@@ -118,6 +118,49 @@ fn only_a_final_bad_bucket_covering_the_requested_end_is_ongoing() {
 }
 
 #[test]
+fn rds_uses_observed_capacity_and_keeps_unbounded_measurements() {
+    let resource = Resource { class: Some("db.custom".into()), iops: Some(100.0), ..Default::default() };
+    let raw = series_of(&[
+        ("credits", &[0.0, 0.0]),
+        ("riops", &[100.0; 3]),
+        ("wiops", &[50.0; 3]),
+        ("storage", &[0.0, 0.0]),
+        ("load", &[100.0; 3]),
+    ]);
+    let start = 1_791_720_000.0;
+    let signals = rds_judge(&resource, raw, start, start + 900.0, 300);
+    assert!(signals.episodes.is_empty());
+    assert!(signals.series("CPUCreditBalance").is_none());
+    assert!(signals.series("FreeStorageSpace").is_none());
+    assert_eq!(signals.series("IOPS").unwrap().limit, None);
+    assert_eq!(signals.series("DBLoad").unwrap().limit, None);
+}
+
+#[test]
+fn rds_floors_need_two_bad_samples_and_highs_need_three_in_display_order() {
+    let resource = Resource {
+        storage_type: Some("gp3".into()),
+        allocated_gb: Some(20.0),
+        iops: Some(100.0),
+        ..Default::default()
+    };
+    let raw = series_of(&[
+        ("cpu", &[90.0; 2]),
+        ("riops", &[90.0; 3]),
+        ("wiops", &[5.0; 3]),
+        ("ebsio", &[0.0]),
+        ("ebsbytes", &[0.0; 2]),
+        ("rlat", &[0.020, 0.010, 0.020]),
+        ("wlat", &[0.010, 0.020, 0.010]),
+        ("storage", &[1e9; 2]),
+    ]);
+    let start = 1_791_720_000.0;
+    let signals = rds_judge(&resource, raw, start, start + 900.0, 300);
+    let episodes: Vec<_> = signals.episodes.iter().map(|e| (e.metric.as_str(), e.worst)).collect();
+    assert_eq!(episodes, [("IOPS", 95.0), ("EBSByteBalance%", 0.0), ("DiskLatency", 20.0), ("FreeStorageSpace", 1e9)]);
+}
+
+#[test]
 fn zero_credit_balance_warns_without_asserting_query_throttling() {
     let resource = Resource {
         service: "Amazon RDS for PostgreSQL".into(),

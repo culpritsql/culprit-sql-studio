@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::AwsCloud;
 use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleEpisode, ThrottleKind, episodes,
@@ -163,7 +165,7 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
         ],
     )
     .await?;
-    let mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>> = Default::default();
+    let mut raw = BTreeMap::new();
     for result in json.get("MetricDataResults").and_then(|r| r.as_array()).into_iter().flatten() {
         let id = result.get("Id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
         let times = result.get("Timestamps").and_then(|t| t.as_array()).cloned().unwrap_or_default();
@@ -181,241 +183,25 @@ pub(crate) async fn rds_signals(client: &AwsCloud, resource: &Resource, start: f
 
 pub(crate) fn rds_judge(
     resource: &Resource,
-    mut raw: std::collections::BTreeMap<String, Vec<CloudPoint>>,
+    raw: BTreeMap<String, Vec<CloudPoint>>,
     start: f64,
     end: f64,
     period: u32,
 ) -> CloudSignals {
-    let mut take = |id: &str| raw.remove(id).unwrap_or_default();
-    let class = resource.class.clone().unwrap_or_default();
-    let vcpus = rds_vcpus(&class);
-    let baseline = rds_cpu_baseline(&class);
-    let storage = resource.storage_type.clone().unwrap_or_default();
+    let class = resource.class.as_deref().unwrap_or_default();
+    let vcpus = rds_vcpus(class);
+    let baseline = rds_cpu_baseline(class);
     let gb = resource.allocated_gb.unwrap_or(0.0);
-    let mut series = Vec::new();
-    let mut found: Vec<ThrottleEpisode> = Vec::new();
 
-    let cpu = CloudSeries::new("CPUUtilization", &t!("engine.cloud.series.cpu"), CloudUnit::Percent, take("cpu"));
-    let cpu = match baseline {
-        Some(b) => cpu.baseline(b, t!("engine.cloud.rds.limit.cpu_baseline", percent = whole(b))),
-        None => cpu,
-    };
-    let saturated = |worst: f64, lasted: &str| t!("engine.cloud.rds.detail.cpu", lasted = lasted, worst = whole(worst));
-    let title = t!("engine.cloud.episode.cpu_high");
-    let said = t!("engine.cloud.episode_said.cpu_high");
-    found.extend(episodes(
-        &cpu,
-        period,
-        &rule("CPUUtilization", ThrottleKind::CpuLimit, 90.0, false, 3, (&title, &said), &saturated),
-    ));
-    series.push(cpu);
+    let mut metrics = RdsMetrics { raw, period, series: Vec::new(), episodes: Vec::new() };
+    metrics.cpu(baseline);
+    metrics.iops(resource.storage_type.as_deref().unwrap_or_default(), gb, resource.iops);
+    metrics.io_balances(class, gb);
+    metrics.disk_latency();
+    metrics.database_load(vcpus);
+    metrics.free_storage(gb);
+    metrics.memory_and_connections();
 
-    let credits = take("credits");
-    let surplus = take("surplus");
-    if baseline.is_some() && !credits.is_empty() {
-        let unlimited = surplus.iter().any(|p| p.value > 0.0);
-        let b = baseline.unwrap_or_default();
-        let detail = move |_: f64, lasted: &str| {
-            if unlimited {
-                t!("engine.cloud.rds.detail.credits_unlimited", lasted = lasted, baseline = whole(b))
-            } else {
-                t!("engine.cloud.rds.detail.credits_standard", lasted = lasted, baseline = whole(b))
-            }
-        };
-        let s =
-            CloudSeries::new("CPUCreditBalance", &t!("engine.cloud.series.cpu_credits"), CloudUnit::Credits, credits)
-                .floor();
-        let title = t!("engine.cloud.episode.cpu_credits");
-        let said = t!("engine.cloud.episode_said.cpu_credits");
-        found.extend(episodes(
-            &s,
-            period,
-            &rule("CPUCreditBalance", ThrottleKind::CpuCredits, 0.0, true, 2, (&title, &said), &detail),
-        ));
-        series.push(s);
-    }
-
-    let (read, write) = (take("riops"), take("wiops"));
-    let read = CloudSeries::new("ReadIOPS", &t!("engine.cloud.rds.series.read_iops"), CloudUnit::Iops, read);
-    let write = CloudSeries::new("WriteIOPS", &t!("engine.cloud.rds.series.write_iops"), CloudUnit::Iops, write);
-    if let Some(iops) = sum_series("IOPS", &t!("engine.cloud.series.iops"), CloudUnit::Iops, &[&read, &write]) {
-        let provisioned = resource.iops.filter(|i| *i > 0.0 && matches!(storage.as_str(), "gp3" | "io1" | "io2"));
-        let iops = match (provisioned, storage.as_str()) {
-            (Some(limit), _) => {
-                let limit_words = t!("engine.cloud.rds.limit.provisioned_iops", iops = format::count(limit));
-                let detail = move |worst: f64, lasted: &str| {
-                    t!(
-                        "engine.cloud.rds.detail.provisioned_iops",
-                        worst = format::count(worst),
-                        limit = format::count(limit),
-                        lasted = lasted,
-                    )
-                };
-                let s = iops.limit(limit, limit_words);
-                let title = t!("engine.cloud.rds.episode.provisioned_iops");
-                let said = t!("engine.cloud.rds.episode_said.provisioned_iops");
-                found.extend(episodes(
-                    &s,
-                    period,
-                    &rule("IOPS", ThrottleKind::IoLimit, limit * 0.95, false, 3, (&title, &said), &detail),
-                ));
-                s
-            }
-            (None, "gp2") if gb > 0.0 => {
-                let base = gp2_baseline_iops(gb);
-                iops.baseline(base, t!("engine.cloud.rds.limit.gp2_baseline", iops = format::count(base)))
-            }
-            _ => iops,
-        };
-        series.push(iops);
-    }
-
-    let burst = take("burst");
-    if !burst.is_empty() {
-        let base = gp2_baseline_iops(gb);
-        let detail = move |_: f64, lasted: &str| {
-            t!("engine.cloud.rds.detail.burst", lasted = lasted, iops = format::count(base))
-        };
-        let label = t!("engine.cloud.rds.series.burst_balance");
-        let s = CloudSeries::new("BurstBalance", &label, CloudUnit::Percent, burst).floor();
-        let title = t!("engine.cloud.rds.episode.burst");
-        let said = t!("engine.cloud.rds.episode_said.burst");
-        found.extend(episodes(
-            &s,
-            period,
-            &rule("BurstBalance", ThrottleKind::IoCredits, 0.0, true, 2, (&title, &said), &detail),
-        ));
-        series.push(s);
-    }
-
-    for (id, metric, label) in [
-        ("ebsio", "EBSIOBalance%", key!("engine.cloud.rds.series.ebs_io_balance")),
-        ("ebsbytes", "EBSByteBalance%", key!("engine.cloud.rds.series.ebs_throughput_balance")),
-    ] {
-        let points = take(id);
-        if points.is_empty() {
-            continue;
-        }
-        let class_words = class.clone();
-        let detail =
-            move |_: f64, lasted: &str| t!("engine.cloud.rds.detail.ebs_burst", class = &class_words, lasted = lasted);
-        let s = CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), CloudUnit::Percent, points).floor();
-        let title = t!("engine.cloud.rds.episode.ebs_burst");
-        let said = t!("engine.cloud.rds.episode_said.ebs_burst");
-        found.extend(episodes(
-            &s,
-            period,
-            &rule(metric, ThrottleKind::IoCredits, 0.0, true, 2, (&title, &said), &detail),
-        ));
-        series.push(s);
-    }
-
-    let read_lat = CloudSeries::new(
-        "ReadLatency",
-        &t!("engine.cloud.rds.series.read_latency"),
-        CloudUnit::Ms,
-        scale(take("rlat"), 1000.0),
-    );
-    let write_lat = CloudSeries::new(
-        "WriteLatency",
-        &t!("engine.cloud.rds.series.write_latency"),
-        CloudUnit::Ms,
-        scale(take("wlat"), 1000.0),
-    );
-    let label = t!("engine.cloud.rds.series.disk_latency");
-    if let Some(latency) = max_series("DiskLatency", &label, CloudUnit::Ms, &read_lat, &write_lat) {
-        let detail = |worst: f64, lasted: &str| {
-            t!("engine.cloud.rds.detail.disk_latency", worst = format::duration(worst), lasted = lasted)
-        };
-        let title = t!("engine.cloud.rds.episode.disk_latency");
-        let said = t!("engine.cloud.rds.episode_said.disk_latency");
-        found.extend(episodes(
-            &latency,
-            period,
-            &rule("DiskLatency", ThrottleKind::DiskLatency, 20.0, false, 3, (&title, &said), &detail),
-        ));
-        series.push(latency);
-    }
-
-    let load = take("load");
-    if !load.is_empty() {
-        let s = CloudSeries::new("DBLoad", &t!("engine.cloud.rds.series.db_load"), CloudUnit::Sessions, load);
-        let s = match vcpus {
-            Some(v) => {
-                let detail = move |worst: f64, lasted: &str| {
-                    t!(
-                        "engine.cloud.rds.detail.load",
-                        worst = format::digits(format!("{worst:.1}")),
-                        n = v,
-                        count = whole(v),
-                        lasted = lasted,
-                    )
-                };
-                let s = s.limit(v, t!("engine.cloud.rds.limit.vcpus", n = v, count = whole(v)));
-                let title = t!("engine.cloud.rds.episode.load");
-                let said = t!("engine.cloud.rds.episode_said.load");
-                found.extend(episodes(
-                    &s,
-                    period,
-                    &rule("DBLoad", ThrottleKind::Load, v * 1.5, false, 3, (&title, &said), &detail),
-                ));
-                s
-            }
-            None => s,
-        };
-        series.push(s);
-    }
-
-    let free = take("storage");
-    if !free.is_empty() && gb > 0.0 {
-        let floor = gb * 1e9 * 0.05;
-        let detail = |worst: f64, lasted: &str| {
-            t!("engine.cloud.rds.detail.free_storage", worst = format::bytes(worst), lasted = lasted)
-        };
-        let s =
-            CloudSeries::new("FreeStorageSpace", &t!("engine.cloud.rds.series.free_storage"), CloudUnit::Bytes, free)
-                .floor()
-                .limit(floor, t!("engine.cloud.rds.limit.free_storage", floor = format::bytes(floor), gb = whole(gb)));
-        let title = t!("engine.cloud.episode.storage_full");
-        let said = t!("engine.cloud.episode_said.storage_full");
-        found.extend(episodes(
-            &s,
-            period,
-            &rule("FreeStorageSpace", ThrottleKind::Storage, floor, true, 2, (&title, &said), &detail),
-        ));
-        series.push(s);
-    }
-    let mem = take("mem");
-    if !mem.is_empty() {
-        let label = t!("engine.cloud.rds.series.freeable_memory");
-        series.push(CloudSeries::new("FreeableMemory", &label, CloudUnit::Bytes, mem).floor());
-    }
-    let conns = take("conns");
-    if !conns.is_empty() {
-        let label = t!("engine.cloud.series.connections");
-        series.push(CloudSeries::new("DatabaseConnections", &label, CloudUnit::Sessions, conns));
-    }
-
-    let mut tier = vec![];
-    if !class.is_empty() {
-        tier.push(match (baseline.is_some(), vcpus) {
-            (true, Some(v)) => t!("engine.cloud.rds.tier.burstable_vcpus", class = &class, n = v, count = whole(v)),
-            (true, None) => t!("engine.cloud.rds.tier.burstable", class = &class),
-            (false, Some(v)) => t!("engine.cloud.rds.tier.vcpus", class = &class, n = v, count = whole(v)),
-            (false, None) => class.clone(),
-        });
-    }
-    if !storage.is_empty() {
-        let size = (gb > 0.0).then(|| whole(gb));
-        tier.push(match (size, resource.iops.filter(|i| *i > 0.0).map(format::count)) {
-            (Some(gb), Some(iops)) => {
-                t!("engine.cloud.rds.tier.storage_size_iops", storage = &storage, gb = gb, iops = iops)
-            }
-            (Some(gb), None) => t!("engine.cloud.rds.tier.storage_size", storage = &storage, gb = gb),
-            (None, Some(iops)) => t!("engine.cloud.rds.tier.storage_iops", storage = &storage, iops = iops),
-            (None, None) => storage.clone(),
-        });
-    }
     let mut notes = Vec::new();
     if !resource.insights {
         notes.push(t!("engine.cloud.rds.note.no_insights"));
@@ -423,9 +209,9 @@ pub(crate) fn rds_judge(
     finish(CloudAssessment {
         provider: CloudProvider::Aws,
         resource,
-        tier,
-        series,
-        episodes: found,
+        tier: rds_tier(resource, baseline.is_some(), vcpus),
+        series: metrics.series,
+        episodes: metrics.episodes,
         notes,
         start,
         end,
@@ -435,22 +221,280 @@ pub(crate) fn rds_judge(
     })
 }
 
+/// Consume CloudWatch samples in display order. A series and its episodes share
+/// the same metric identity, direction and sampling period.
+struct RdsMetrics {
+    raw: BTreeMap<String, Vec<CloudPoint>>,
+    period: u32,
+    series: Vec<CloudSeries>,
+    episodes: Vec<ThrottleEpisode>,
+}
+
+impl RdsMetrics {
+    fn take(&mut self, id: &str) -> Vec<CloudPoint> {
+        self.raw.remove(id).unwrap_or_default()
+    }
+
+    fn assess(
+        &mut self,
+        series: CloudSeries,
+        kind: ThrottleKind,
+        threshold: f64,
+        title: String,
+        said: String,
+        detail: impl Fn(f64, &str) -> String,
+    ) {
+        // Depleted balances or space require two observations. Elevated utilization,
+        // latency and load require three to distinguish sustained pressure from spikes.
+        let rule = Rule {
+            metric: &series.metric,
+            kind,
+            threshold,
+            floor: series.floor,
+            min_points: if series.floor { 2 } else { 3 },
+            title: &title,
+            said: &said,
+            detail: &detail,
+        };
+        self.episodes.extend(episodes(&series, self.period, &rule));
+        self.series.push(series);
+    }
+
+    fn cpu(&mut self, baseline: Option<f64>) {
+        let cpu =
+            CloudSeries::new("CPUUtilization", &t!("engine.cloud.series.cpu"), CloudUnit::Percent, self.take("cpu"));
+        let cpu = match baseline {
+            Some(b) => cpu.baseline(b, t!("engine.cloud.rds.limit.cpu_baseline", percent = whole(b))),
+            None => cpu,
+        };
+        self.assess(
+            cpu,
+            ThrottleKind::CpuLimit,
+            90.0,
+            t!("engine.cloud.episode.cpu_high"),
+            t!("engine.cloud.episode_said.cpu_high"),
+            |worst, lasted| t!("engine.cloud.rds.detail.cpu", lasted = lasted, worst = whole(worst)),
+        );
+
+        let Some(baseline) = baseline else { return };
+        let credits = self.take("credits");
+        if credits.is_empty() {
+            return;
+        }
+        let unlimited = self.take("surplus").iter().any(|p| p.value > 0.0);
+        self.assess(
+            CloudSeries::new("CPUCreditBalance", &t!("engine.cloud.series.cpu_credits"), CloudUnit::Credits, credits)
+                .floor(),
+            ThrottleKind::CpuCredits,
+            0.0,
+            t!("engine.cloud.episode.cpu_credits"),
+            t!("engine.cloud.episode_said.cpu_credits"),
+            |_, lasted| {
+                if unlimited {
+                    t!("engine.cloud.rds.detail.credits_unlimited", lasted = lasted, baseline = whole(baseline))
+                } else {
+                    t!("engine.cloud.rds.detail.credits_standard", lasted = lasted, baseline = whole(baseline))
+                }
+            },
+        );
+    }
+
+    fn iops(&mut self, storage: &str, gb: f64, provisioned: Option<f64>) {
+        let read =
+            CloudSeries::new("ReadIOPS", &t!("engine.cloud.rds.series.read_iops"), CloudUnit::Iops, self.take("riops"));
+        let write = CloudSeries::new(
+            "WriteIOPS",
+            &t!("engine.cloud.rds.series.write_iops"),
+            CloudUnit::Iops,
+            self.take("wiops"),
+        );
+        let Some(iops) = sum_series("IOPS", &t!("engine.cloud.series.iops"), CloudUnit::Iops, &[&read, &write]) else {
+            return;
+        };
+        if let Some(limit) = provisioned.filter(|i| *i > 0.0 && matches!(storage, "gp3" | "io1" | "io2")) {
+            self.assess(
+                iops.limit(limit, t!("engine.cloud.rds.limit.provisioned_iops", iops = format::count(limit))),
+                ThrottleKind::IoLimit,
+                limit * 0.95,
+                t!("engine.cloud.rds.episode.provisioned_iops"),
+                t!("engine.cloud.rds.episode_said.provisioned_iops"),
+                |worst, lasted| {
+                    t!(
+                        "engine.cloud.rds.detail.provisioned_iops",
+                        worst = format::count(worst),
+                        limit = format::count(limit),
+                        lasted = lasted,
+                    )
+                },
+            );
+        } else if storage == "gp2" && gb > 0.0 {
+            let base = gp2_baseline_iops(gb);
+            self.series
+                .push(iops.baseline(base, t!("engine.cloud.rds.limit.gp2_baseline", iops = format::count(base))));
+        } else {
+            self.series.push(iops);
+        }
+    }
+
+    fn io_balances(&mut self, class: &str, gb: f64) {
+        let burst = self.take("burst");
+        if !burst.is_empty() {
+            let base = gp2_baseline_iops(gb);
+            let label = t!("engine.cloud.rds.series.burst_balance");
+            self.assess(
+                CloudSeries::new("BurstBalance", &label, CloudUnit::Percent, burst).floor(),
+                ThrottleKind::IoCredits,
+                0.0,
+                t!("engine.cloud.rds.episode.burst"),
+                t!("engine.cloud.rds.episode_said.burst"),
+                |_, lasted| t!("engine.cloud.rds.detail.burst", lasted = lasted, iops = format::count(base)),
+            );
+        }
+
+        for (id, metric, label) in [
+            ("ebsio", "EBSIOBalance%", key!("engine.cloud.rds.series.ebs_io_balance")),
+            ("ebsbytes", "EBSByteBalance%", key!("engine.cloud.rds.series.ebs_throughput_balance")),
+        ] {
+            let points = self.take(id);
+            if points.is_empty() {
+                continue;
+            }
+            self.assess(
+                CloudSeries::new(metric, &culprit_model::i18n::t(label, &[]), CloudUnit::Percent, points).floor(),
+                ThrottleKind::IoCredits,
+                0.0,
+                t!("engine.cloud.rds.episode.ebs_burst"),
+                t!("engine.cloud.rds.episode_said.ebs_burst"),
+                |_, lasted| t!("engine.cloud.rds.detail.ebs_burst", class = class, lasted = lasted),
+            );
+        }
+    }
+
+    fn disk_latency(&mut self) {
+        let read = CloudSeries::new(
+            "ReadLatency",
+            &t!("engine.cloud.rds.series.read_latency"),
+            CloudUnit::Ms,
+            scale(self.take("rlat"), 1000.0),
+        );
+        let write = CloudSeries::new(
+            "WriteLatency",
+            &t!("engine.cloud.rds.series.write_latency"),
+            CloudUnit::Ms,
+            scale(self.take("wlat"), 1000.0),
+        );
+        let label = t!("engine.cloud.rds.series.disk_latency");
+        if let Some(latency) = max_series("DiskLatency", &label, CloudUnit::Ms, &read, &write) {
+            self.assess(
+                latency,
+                ThrottleKind::DiskLatency,
+                20.0,
+                t!("engine.cloud.rds.episode.disk_latency"),
+                t!("engine.cloud.rds.episode_said.disk_latency"),
+                |worst, lasted| {
+                    t!("engine.cloud.rds.detail.disk_latency", worst = format::duration(worst), lasted = lasted)
+                },
+            );
+        }
+    }
+
+    fn database_load(&mut self, vcpus: Option<f64>) {
+        let load = self.take("load");
+        if load.is_empty() {
+            return;
+        }
+        let series = CloudSeries::new("DBLoad", &t!("engine.cloud.rds.series.db_load"), CloudUnit::Sessions, load);
+        let Some(v) = vcpus else {
+            self.series.push(series);
+            return;
+        };
+        self.assess(
+            series.limit(v, t!("engine.cloud.rds.limit.vcpus", n = v, count = whole(v))),
+            ThrottleKind::Load,
+            v * 1.5,
+            t!("engine.cloud.rds.episode.load"),
+            t!("engine.cloud.rds.episode_said.load"),
+            |worst, lasted| {
+                t!(
+                    "engine.cloud.rds.detail.load",
+                    worst = format::digits(format!("{worst:.1}")),
+                    n = v,
+                    count = whole(v),
+                    lasted = lasted,
+                )
+            },
+        );
+    }
+
+    fn free_storage(&mut self, gb: f64) {
+        let free = self.take("storage");
+        if !free.is_empty() && gb > 0.0 {
+            let floor = gb * 1e9 * 0.05;
+            let limit = t!("engine.cloud.rds.limit.free_storage", floor = format::bytes(floor), gb = whole(gb));
+            self.assess(
+                CloudSeries::new(
+                    "FreeStorageSpace",
+                    &t!("engine.cloud.rds.series.free_storage"),
+                    CloudUnit::Bytes,
+                    free,
+                )
+                .floor()
+                .limit(floor, limit),
+                ThrottleKind::Storage,
+                floor,
+                t!("engine.cloud.episode.storage_full"),
+                t!("engine.cloud.episode_said.storage_full"),
+                |worst, lasted| {
+                    t!("engine.cloud.rds.detail.free_storage", worst = format::bytes(worst), lasted = lasted)
+                },
+            );
+        }
+    }
+
+    fn memory_and_connections(&mut self) {
+        let mem = self.take("mem");
+        if !mem.is_empty() {
+            let label = t!("engine.cloud.rds.series.freeable_memory");
+            self.series.push(CloudSeries::new("FreeableMemory", &label, CloudUnit::Bytes, mem).floor());
+        }
+        let conns = self.take("conns");
+        if !conns.is_empty() {
+            let label = t!("engine.cloud.series.connections");
+            self.series.push(CloudSeries::new("DatabaseConnections", &label, CloudUnit::Sessions, conns));
+        }
+    }
+}
+
+fn rds_tier(resource: &Resource, burstable: bool, vcpus: Option<f64>) -> Vec<String> {
+    let class = resource.class.as_deref().unwrap_or_default();
+    let storage = resource.storage_type.as_deref().unwrap_or_default();
+    let gb = resource.allocated_gb.unwrap_or(0.0);
+    let mut tier = vec![];
+    if !class.is_empty() {
+        tier.push(match (burstable, vcpus) {
+            (true, Some(v)) => t!("engine.cloud.rds.tier.burstable_vcpus", class = class, n = v, count = whole(v)),
+            (true, None) => t!("engine.cloud.rds.tier.burstable", class = class),
+            (false, Some(v)) => t!("engine.cloud.rds.tier.vcpus", class = class, n = v, count = whole(v)),
+            (false, None) => class.to_owned(),
+        });
+    }
+    if !storage.is_empty() {
+        let size = (gb > 0.0).then(|| whole(gb));
+        tier.push(match (size, resource.iops.filter(|i| *i > 0.0).map(format::count)) {
+            (Some(gb), Some(iops)) => {
+                t!("engine.cloud.rds.tier.storage_size_iops", storage = storage, gb = gb, iops = iops)
+            }
+            (Some(gb), None) => t!("engine.cloud.rds.tier.storage_size", storage = storage, gb = gb),
+            (None, Some(iops)) => t!("engine.cloud.rds.tier.storage_iops", storage = storage, iops = iops),
+            (None, None) => storage.to_owned(),
+        });
+    }
+    tier
+}
+
 /// `value` rounded to a whole number, in the current language's digits.
 fn whole(value: f64) -> String {
     format::digits(format!("{value:.0}"))
-}
-
-fn rule<'a>(
-    metric: &'a str,
-    kind: ThrottleKind,
-    threshold: f64,
-    floor: bool,
-    min_points: usize,
-    // The episode's title, and how a summary lists it.
-    (title, said): (&'a str, &'a str),
-    detail: &'a dyn Fn(f64, &str) -> String,
-) -> Rule<'a> {
-    Rule { metric, kind, threshold, floor, min_points, title, said, detail }
 }
 
 fn scale(points: Vec<CloudPoint>, factor: f64) -> Vec<CloudPoint> {
