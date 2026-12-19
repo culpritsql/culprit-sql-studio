@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { openConnection, section } from "./demo";
+import { expect, test, type Page } from "@playwright/test";
+import { openConnection, section, switchConnection, waitForReport } from "./demo";
 
 test("A finding opens in place with its evidence, its fix and how to verify it", async ({ page }) => {
   await openConnection(page, "pg-demo");
@@ -25,6 +25,57 @@ test("The filter narrows the findings as you type", async ({ page }) => {
   await page.getByRole("main").getByPlaceholder("Filter").fill("returns");
   await expect(largeResult).toBeVisible();
   await expect(fullRead).toBeHidden();
+});
+
+async function findSharedIndex(page: Page) {
+  await page.keyboard.press("2");
+  await expect(section(page)).toHaveText("Findings");
+  // The full stable ID occurs on both SQL Server targets and on MySQL.
+  await page.getByRole("main").getByPlaceholder("Filter").fill("duplicate-index:shop.orders.ix_orders_status");
+}
+
+test("Dismissing a finding with D survives reload and leaves the same ID on other targets alone", async ({ page }) => {
+  const staging = "mssql-demo-staging";
+  await openConnection(page, staging);
+  await waitForReport(page);
+  const low = page.locator(".dash-sevbar-legend").getByText(/\d+ low/);
+  const before = Number.parseInt(await low.innerText(), 10);
+  const row = page.getByRole("button", { name: /^ix_orders_status is covered/ });
+  const showDismissed = page.getByRole("button", { name: "Show 1 dismissed", exact: true });
+  const dismiss = page.getByRole("main").getByRole("button", { name: "Dismiss", exact: true });
+
+  await findSharedIndex(page);
+  await row.click();
+  await expect(dismiss).toBeVisible();
+  await page.keyboard.press("d");
+  await expect(showDismissed).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.keyboard.press("1");
+  await expect(low).toHaveText(`${before - 1} low`);
+  await expect(page.getByText("1 dismissed finding is left out here.")).toBeVisible();
+
+  for (const other of ["mssql-demo", "mysql-demo"]) {
+    await switchConnection(page, other);
+    await waitForReport(page);
+    await findSharedIndex(page);
+    await row.click();
+    await expect(dismiss).toBeVisible();
+    await expect(showDismissed).toHaveCount(0);
+  }
+
+  await switchConnection(page, staging);
+  await page.reload();
+  await waitForReport(page);
+  await expect(low).toHaveText(`${before - 1} low`);
+  await findSharedIndex(page);
+  await expect(showDismissed).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await showDismissed.click();
+  await row.click();
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(dismiss).toBeVisible();
+  await page.keyboard.press("1");
+  await expect(low).toHaveText(`${before} low`);
 });
 
 test("Find a table narrows the tables as you type, and Enter opens the one chosen", async ({ page }) => {

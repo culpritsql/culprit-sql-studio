@@ -1,13 +1,13 @@
 import { Check, ChevronDown, ListFilter } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import type { RuntimePopulation } from "../gen/RuntimePopulation";
 import type { RuntimePopulationCatalog } from "../gen/RuntimePopulationCatalog";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import { t } from "../lib/i18n";
-import { useHotkeys } from "../lib/hotkeys";
 import { nativeIdentityKey } from "../lib/native-identity";
 import { samePopulation } from "../lib/report-selection";
 import { setPopulation } from "../lib/store";
+import { usePickerMenu } from "../lib/use-picker-menu";
 
 /** Source labels are rendered by Rust; their native identity and qualifiers still select the exact saved view. */
 function label(population: RuntimePopulation): string {
@@ -17,18 +17,8 @@ function label(population: RuntimePopulation): string {
 export function PopulationPicker({ connection, catalog, selected, actual = null }: {
   connection: string | null; catalog: RuntimePopulationCatalog | null; selected: NativeIdentity | null; actual?: NativeIdentity | null;
 }) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLDivElement>(null);
-  useEffect(() => { setOpen(false); }, [connection]);
-  useHotkeys({ Escape: () => setOpen(false) }, open);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (!anchor.current?.contains(event.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
+  const { anchor, trigger, open, setOpen } = usePickerMenu();
+  useEffect(() => { setOpen(false); }, [connection, setOpen]);
   if (!connection || (!catalog?.partitioned && selected === null)) return null;
   const found = selected && catalog?.populations.find((entry) => samePopulation(entry.identity, selected));
   const observed = actual && catalog?.populations.find((entry) => samePopulation(entry.identity, actual));
@@ -41,7 +31,7 @@ export function PopulationPicker({ connection, catalog, selected, actual = null 
   };
   return (
     <div className="menu-anchor population-picker" ref={anchor}>
-      <button type="button" className="picker" aria-label={t("ui.population_picker.label")} aria-haspopup="listbox" aria-expanded={open} title={chosen} onClick={() => setOpen((value) => !value)}>
+      <button ref={trigger} type="button" className="picker" aria-label={t("ui.population_picker.label")} aria-haspopup="listbox" aria-expanded={open} title={chosen} onClick={() => setOpen((value) => !value)}>
         <ListFilter size={13} /><span className="population-choice">{chosen}</span><ChevronDown size={13} className="muted" />
       </button>
       {open && <div className="menu population-menu" role="listbox" aria-label={t("ui.population_picker.label")}>

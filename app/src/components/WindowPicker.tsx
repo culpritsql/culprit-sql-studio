@@ -1,9 +1,9 @@
 import { CalendarClock, Check, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { windowSpan } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { setWindow, useStore, WINDOW_OPTIONS, type WindowMinutes } from "../lib/store";
+import { usePickerMenu } from "../lib/use-picker-menu";
 
 const LABEL: Record<WindowMinutes, () => string> = {
   60: () => t("ui.window_picker.last_hour"),
@@ -25,17 +25,7 @@ const SHORT: Record<WindowMinutes, () => string> = {
 export function WindowPicker({ coveredHours, source }: { coveredHours: number | null; source: string | null }) {
   const from = source ?? t("ui.window_picker.default_source");
   const minutes = useStore((s) => s.windowMinutes);
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (!anchor.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
+  const { anchor, trigger, open, setOpen } = usePickerMenu();
 
   const choose = (d: WindowMinutes) => {
     setOpen(false);
@@ -45,7 +35,7 @@ export function WindowPicker({ coveredHours, source }: { coveredHours: number | 
     const i = WINDOW_OPTIONS.indexOf(minutes);
     choose(WINDOW_OPTIONS[(i + 1) % WINDOW_OPTIONS.length]!);
   };
-  useHotkeys({ w: cycle, Escape: () => setOpen(false) });
+  useHotkeys({ w: cycle });
 
   const short = coveredHours != null && coveredHours < (minutes / 60) * 0.9;
   const held = coveredHours != null ? windowSpan(coveredHours) : "";
@@ -55,7 +45,7 @@ export function WindowPicker({ coveredHours, source }: { coveredHours: number | 
   // When the source holds less than the chosen window, the button says what the numbers really cover.
   return (
     <div className="menu-anchor" ref={anchor}>
-      <button type="button" className="picker" aria-haspopup="listbox" aria-expanded={open}
+      <button ref={trigger} type="button" className="picker" aria-haspopup="listbox" aria-expanded={open}
         title={short ? t("ui.window_picker.short_history_title", { source: from, held }) : t("ui.window_picker.title")} onClick={() => setOpen((o) => !o)}>
         <CalendarClock size={13} aria-hidden />
         {short ? t("ui.window_picker.effective", { held }) : LABEL[minutes]()}

@@ -18,7 +18,7 @@ import { environmentLabel } from "./lib/environments";
 import { useHotkeys } from "./lib/hotkeys";
 import { installPlanPaste } from "./lib/plans";
 import { currentReport, getState, lastConnection, loadArchives, loadConnections, notifyError, onScanFailureDisplay, openConnection, scan, showConnections, useStore, type View } from "./lib/store";
-import { openArchiveMode, openView, rescanCurrent, setPalette } from "./lib/navigation";
+import { openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
 import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
@@ -65,10 +65,6 @@ function viewTitle(view: View): string {
   }
 }
 
-/** The sources a scan's query history comes from; when one is missing, its reason says why there is no workload. */
-
-
-
 export function App() {
   // A new language re-renders the whole app: every component words itself with t() as it renders.
   useLanguage();
@@ -84,15 +80,10 @@ export function App() {
 
   useEffect(() => installPlanPaste(() => getState().view), []);
   useEffect(() => isArchiveWeb() ? undefined : startUpdateChecks(), []);
-  // Saved archives sit in the sidebar beside connections; a host without any lists none.
-  useEffect(() => { void loadArchives(); }, []);
-
   useEffect(() => {
-    if (isArchiveWeb()) {
-      // The read-only web archive opens on its estate: there is nothing to scan from here.
-      if (getState().view === "connections") openArchiveMode("fleet");
-      return;
-    }
+    // Archive web starts in Archives, whose directory read also populates the sidebar.
+    if (isArchiveWeb()) return;
+    void loadArchives();
     let cancelled = false;
     loadConnections().then((connections) => {
       if (cancelled || getState().active !== null || getState().view !== "connections") return;
@@ -117,7 +108,6 @@ export function App() {
     "mod+r": rescanCurrent,
     ...Object.fromEntries(CONNECTION_VIEWS.map((item) => [item.key, () => openView(item.view)])),
     [PLANS_KEY]: () => openView("plans"),
-    Escape: () => setPalette(false),
   });
 
   const showRefusal = unsupportedEngine !== null && view !== "connections" && view !== "archives" && view !== "plans";
@@ -271,7 +261,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   if (view === "editor" && connection) {
     return (
       <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-        <Editor key={JSON.stringify([editorScope(connection), connection.preference_scope])} connection={connection} />
+        <Editor key={JSON.stringify([connection.name, editorScope(connection)])} connection={connection} />
       </Suspense>
     );
   }

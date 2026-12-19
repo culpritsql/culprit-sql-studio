@@ -154,12 +154,14 @@ export function Schema({ report }: { report: Report }) {
     });
   // While the advisor is open, j/k and the arrows move through its items instead of the tables.
   useHotkeys({
-    j: () => !advising && move(1),
-    k: () => !advising && move(-1),
-    ArrowDown: () => !advising && move(1),
-    ArrowUp: () => !advising && move(-1),
+    j: () => move(1),
+    k: () => move(-1),
+    ArrowDown: () => move(1),
+    ArrowUp: () => move(-1),
+  }, !advising);
+  useHotkeys({
     a: () => setAdvising(true),
-    Escape: () => advising && setAdvising(false),
+    ...(advising ? { Escape: () => setAdvising(false) } : {}),
     "/": () => {
       if (collapsed) toggleList();
       requestAnimationFrame(() => searchRef.current?.focus());
@@ -249,6 +251,7 @@ export function Schema({ report }: { report: Report }) {
                     if (top && !ordered.some((x) => x.key === current?.key)) setSelected(top.key);
                     e.currentTarget.blur();
                   } else if (e.key === "Escape") {
+                    e.preventDefault();
                     setQuery("");
                     e.currentTarget.blur();
                   }

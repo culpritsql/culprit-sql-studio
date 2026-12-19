@@ -8,7 +8,7 @@ import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
 import { comparisonCost, planEngineName, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
-import { api, hostApi, type ApiError } from "../lib/api";
+import { api, hostApi, isArchiveWeb, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import {
@@ -166,7 +166,7 @@ function Welcome({ busy, error, onOpen, onPaste }: { busy: boolean; error: ApiEr
       {error && <ErrorNote error={error} onDismiss={dismissError} />}
       <PlanCatalog onSample={(product) => void trySample(product)} />
       <NativeEventsImport />
-      <p className="muted small">{t("ui.plans.welcome.from_queries")}</p>
+      {!isArchiveWeb() && <p className="muted small">{t("ui.plans.welcome.from_queries")}</p>}
     </WorkspaceWelcome>
   );
 }

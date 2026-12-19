@@ -1,9 +1,53 @@
 import { expect, test } from "@playwright/test";
+import planSamples from "../../fixtures/plan-samples.json" with { type: "json" };
 import english from "../../locales/en.json" with { type: "json" };
 import {
   archiveIncident, archiveState, assertNoNativeArchiveWork, fillArchiveForm, holdArchivePhase,
   installArchiveApi, leaveArchive, openArchives, releaseArchivePhase, selectArchive, selectArchiveResource,
 } from "./archives";
+import { section } from "./demo";
+import { eventOpener } from "./native-events";
+
+test("Archive web supports plan files and keeps native tools out of the palette and keyboard", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "__CULPRIT_ARCHIVE_WEB__", { value: true });
+  });
+  await page.route("**/api/archive/connections", (route) => route.fulfill({ json: [] }));
+  const plan = planSamples[0]!.plans[0]!;
+  await page.route("**/api/plans/parse", (route) => route.fulfill({ json: plan }));
+  await page.goto("/");
+  const empty = page.getByText(english["ui.archives.none"], { exact: true });
+  await expect(empty).toBeVisible();
+  await expect(page.getByRole("button", { name: english["ui.archives.add"] })).toHaveCount(0);
+
+  await page.keyboard.press("7");
+  await expect(section(page)).toHaveText(english["ui.common.view.plans"]);
+  await expect(page.getByRole("complementary").getByText(english["ui.archives.context"], { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: english["ui.plans.welcome.open"] })).toBeVisible();
+  await expect(eventOpener(page)).toHaveCount(0);
+  await expect(page.getByText(english["ui.plans.welcome.from_queries"])).toHaveCount(0);
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("ControlOrMeta+o");
+  await (await chooser).setFiles({ name: "saved-plan.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(plan)) });
+  await expect(page.locator(".plans-single")).toBeVisible();
+  await expect(eventOpener(page)).toHaveCount(0);
+  for (const key of ["1", "4", "6", "ControlOrMeta+r"]) {
+    await page.keyboard.press(key);
+    await expect(section(page)).toHaveText(english["ui.common.view.plans"]);
+  }
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: english["ui.palette.label"], exact: true });
+  await expect(palette.getByRole("option", { name: english["ui.palette.open_plan"] })).toBeVisible();
+  for (const name of [
+    english["ui.palette.view.connections"], english["ui.palette.add_connection"], english["ui.palette.view.dashboard"],
+    english["ui.palette.view.live"], english["ui.palette.view.editor"], english["ui.palette.new_tab"],
+    english["ui.palette.scan_now"], english["ui.palette.check_updates"],
+  ]) {
+    await expect(palette.getByRole("option", { name })).toHaveCount(0);
+  }
+  await palette.getByRole("option", { name: english["ui.archives.title"], exact: true }).click();
+  await expect(empty).toBeVisible();
+});
 
 test("an archive-only user saves typed roles and investigates published originals with escaped causal roles and retained history", async ({ page }, info) => {
   await installArchiveApi(page, { saved: false });

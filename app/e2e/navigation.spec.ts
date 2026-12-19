@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openConnection, openSettings, section } from "./demo";
+import { openConnection, openSettings, section, waitForReport } from "./demo";
 
 test("Number keys move between a connection's sections, and type as text inside the editor", async ({ page }) => {
   await openConnection(page, "pg-demo");
@@ -34,6 +34,44 @@ test("⌘K searches sections and actions; Enter opens the choice and Escape clos
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
   await expect(section(page)).toHaveText("Schema");
+});
+
+test("Escape closes only the active palette, picker or report panel", async ({ page }) => {
+  await openConnection(page, "mssql-demo");
+  await waitForReport(page);
+  await page.keyboard.press("5");
+  const advisor = page.getByRole("option", { name: /^Index advisor/ });
+  await advisor.click();
+  const items = page.locator(".ia-item");
+  await expect(items.first()).toHaveClass(/\bfocus\b/);
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toHaveClass(/\bfocus\b/);
+
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await expect(palette.getByRole("combobox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  await expect(advisor).toHaveAttribute("aria-selected", "true");
+
+  const picker = page.locator(".topbar .menu-anchor:not(.population-picker) > .picker");
+  await picker.click();
+  const windowOptions = page.getByRole("listbox", { name: "Workload window" });
+  await windowOptions.getByRole("option").first().focus();
+  await page.keyboard.press("Escape");
+  await expect(windowOptions).toBeHidden();
+  await expect(picker).toBeFocused();
+  await expect(advisor).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(advisor).toHaveAttribute("aria-selected", "false");
+
+  await page.keyboard.press("2");
+  await expect(section(page)).toHaveText("Findings");
+  await page.keyboard.press("v");
+  const changes = page.getByRole("heading", { name: "What changed", exact: true });
+  await expect(changes).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(changes).toBeHidden();
 });
 
 test("The theme applies at once and is remembered", async ({ page }) => {

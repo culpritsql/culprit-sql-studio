@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../components/ui/Dialog";
 import type { NativeLogAnalysis } from "../gen/NativeLogAnalysis";
-import { api, errorMessage } from "../lib/api";
+import { api, errorMessage, isArchiveWeb } from "../lib/api";
 import { contextPreview } from "../lib/context-preview";
 import { admitEngine, unsupportedEngineMessage } from "../lib/engines";
 import { t, useLanguage } from "../lib/i18n";
 import { RetainedNativeFailures } from "./report-evidence";
 
 type OpenArtifact = (signal: AbortSignal) => Promise<NativeLogAnalysis | null>;
-const openArtifact: OpenArtifact = async (signal) => (await api()).openNativeEvents(signal);
+const openArtifact: OpenArtifact = async (signal) => (await api(signal)).openNativeEvents(signal);
 
 /** Offline source-free entry: a selected file is never attached to the current database or its health. */
 export function NativeEventsImport({ open = openArtifact }: { open?: OpenArtifact }) {
   const language = useLanguage();
+  if (isArchiveWeb()) return null;
   return <EventSelection key={language} open={open} />;
 }
 

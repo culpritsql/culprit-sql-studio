@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { chooseLanguage, openConnection, openSettings } from "./demo";
+import { chooseLanguage, openConnection, openSettings, waitForReport } from "./demo";
 import type { IndexAdvice } from "../src/gen/IndexAdvice";
 import type { ConnectionInfo } from "../src/gen/ConnectionInfo";
 import type { Api } from "../src/lib/api";
@@ -46,8 +46,9 @@ for (const code of catalogCodes.filter((c) => c !== "en")) {
   });
 }
 
-test("Index advice belongs to the selected language, including a cached report", async ({ page }) => {
+test("Index advice follows language changes and is reused only while its report is open", async ({ page }) => {
   await openConnection(page, "pg-demo");
+  await waitForReport(page);
   await page.evaluate(async ({ apiPath, languagePath, navigationPath, advice }) => {
     const requests: string[] = [];
     (window as AdviceCacheProbeWindow).adviceRequests = requests;
@@ -62,14 +63,22 @@ test("Index advice belongs to the selected language, including a cached report",
   }, { apiPath: "/src/lib/api.ts", languagePath: "/src/lib/i18n.ts", navigationPath: "/src/lib/navigation.ts", advice: pgAdvice });
   await expect(page.locator(".ia")).toContainText("advice:en");
   const requests = () => page.evaluate(() => (window as AdviceCacheProbeWindow).adviceRequests);
-  const englishRequests = (await requests()).filter((code) => code === "en").length;
+  const tables = page.getByRole("listbox", { name: "Tables" });
+  await tables.getByRole("option", { name: /^orders\b/ }).click();
+  await expect(page.locator(".ia")).toHaveCount(0);
+  await tables.getByRole("option", { name: /^Index advisor/ }).click();
+  await expect(page.locator(".ia")).toContainText("advice:en");
+  expect(await requests()).toEqual(["en"]);
+
+  // A fresh read replaces the report even when its saved snapshot ID is unchanged.
+  await page.evaluate(async (path) => (await import(path)).reread(), "/src/lib/store.ts");
+  await expect.poll(requests).toEqual(["en", "en"]);
   await chooseLanguage(page, "fr");
   await expect(page.locator(".ia")).toContainText("advice:fr");
   await expect(page.locator(".ia")).not.toContainText("advice:en");
   await chooseLanguage(page, "en");
   await expect(page.locator(".ia")).toContainText("advice:en");
-  expect(new Set(await requests())).toEqual(new Set(["en", "fr"]));
-  expect((await requests()).filter((code) => code === "en")).toHaveLength(englishRequests);
+  expect((await requests()).at(-1)).toBe("en");
 });
 
 type LanguageProbe = {
@@ -81,6 +90,7 @@ type ProbeWindow = typeof window & { languageProbe: LanguageProbe };
 
 async function controlledAdvice(page: Page): Promise<void> {
   await openConnection(page, "pg-demo");
+  await waitForReport(page);
   await page.evaluate(async ({ apiPath, navigationPath, advice }) => {
     const client = await (await import(apiPath!)).api() as Api;
     const probe: LanguageProbe = { backend: "en", requests: [], pending: [] };
@@ -127,8 +137,6 @@ test("Advice waits for language application and skips superseded language choice
   expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en"]);
   await settleLanguage(page, "fr");
   await expect(page.locator(".ia")).toContainText("backend-advice:fr");
-  await page.evaluate(async (path) => (await import(path)).reread(), "/src/lib/store.ts");
-  await expect(page.locator(".ia")).toContainText("backend-advice:fr");
 
   await chooseLanguage(page, "de");
   await expect.poll(() => page.evaluate(() => (window as ProbeWindow).languageProbe.pending[0]?.code)).toBe("de");
@@ -136,24 +144,38 @@ test("Advice waits for language application and skips superseded language choice
   await settleLanguage(page, "de");
   await settleLanguage(page, "es");
   await expect(page.locator(".ia")).toContainText("backend-advice:es");
-  expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "fr", "es"]);
 
   await chooseLanguage(page, "en");
   await settleLanguage(page, "en");
   await expect(page.locator(".ia")).toContainText("backend-advice:en");
-  expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "fr", "es"]);
+  const requests = await page.evaluate(() => (window as ProbeWindow).languageProbe.requests);
+  expect(requests).not.toContain("de");
+  expect(requests.at(-1)).toBe("en");
 });
 
-test("A failed language application cannot cache advice and a later choice recovers", async ({ page }) => {
+test("A failed language choice restores the last confirmed language and leaves reads and retries usable", async ({ page }) => {
   await controlledAdvice(page);
-  await chooseLanguage(page, "fr");
-  await settleLanguage(page, "fr", true);
-  await expect(page.locator(".ia-note")).toContainText("Language application failed");
-  expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en"]);
   await chooseLanguage(page, "de");
   await settleLanguage(page, "de");
   await expect(page.locator(".ia")).toContainText("backend-advice:de");
-  expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).toEqual(["en", "de"]);
+  await chooseLanguage(page, "fr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  await settleLanguage(page, "fr", true);
+  await expect(page.locator(".toast")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  await settleLanguage(page, "de");
+  await expect(page.locator(".ia")).toContainText("backend-advice:de");
+  const names = await page.evaluate(async (path) => {
+    const client = await (await import(path) as typeof import("../src/lib/api")).api();
+    return (await client.connections()).map((connection) => connection.name);
+  }, "/src/lib/api.ts");
+  expect(names).toContain("pg-demo");
+  expect(await page.evaluate(() => (window as ProbeWindow).languageProbe.requests)).not.toContain("fr");
+  await openSettings(page);
+  await expect(page.locator(".language-select")).toHaveValue("de");
+  await chooseLanguage(page, "fr");
+  await settleLanguage(page, "fr");
+  await expect(page.locator(".ia")).toContainText("backend-advice:fr");
 });
 
 test("Connection takeaways refresh when language changes with no report open", async ({ page }) => {

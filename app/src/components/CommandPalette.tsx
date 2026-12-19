@@ -7,7 +7,6 @@ import { rowCount } from "../lib/format";
 import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
-import { useHotkeys } from "../lib/hotkeys";
 import { isArchiveWeb } from "../lib/api";
 import { currentReport, loadSaved, openArchive, showConnections, switchToConnection, useStore, type View } from "../lib/store";
 import { canOpenView, connectionTarget, openEditor, openFinding, openQuery, openSchema, openView, rescanCurrent, setPalette } from "../lib/navigation";
@@ -194,11 +193,16 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
 
   const choose = (i: number) => results[i]?.run();
 
-  useHotkeys({ Escape: () => setPalette(false) });
-
   return (
     <div className="palette-backdrop" onMouseDown={() => setPalette(false)}>
-      <div ref={panel} className="palette" role="dialog" aria-modal="true" aria-label={t("ui.palette.label")} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={panel} className="palette" role="dialog" aria-modal="true" aria-label={t("ui.palette.label")}
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          e.stopPropagation();
+          setPalette(false);
+        }}>
         <input
           autoFocus
           role="combobox"

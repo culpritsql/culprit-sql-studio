@@ -96,6 +96,10 @@ test("Query history keeps an overview and exact group/window caches, preferences
   await picker.click();
   const menu = page.locator(".population-menu");
   await expect(menu.getByRole("option")).toHaveCount(3);
+  await menu.getByRole("option").first().press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(picker).toBeFocused();
+  await picker.press("Enter");
   await expect(menu).toContainText(english["ui.population_picker.required"]);
   await expect(menu).toContainText("<img");
   await expect(page.locator("#population-html")).toHaveCount(0);

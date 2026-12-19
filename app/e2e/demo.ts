@@ -4,6 +4,11 @@ import type { State } from "../src/lib/store";
 /** Open the demo and one of its connections, by name, from the sidebar. */
 export async function openConnection(page: Page, name: string) {
   await page.goto("/");
+  await switchConnection(page, name);
+}
+
+/** Switch through the sidebar without restarting the current workspace. */
+export async function switchConnection(page: Page, name: string) {
   await page.getByRole("complementary").getByRole("button", { name: new RegExp(`^${name} \\d+$`) }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboard");
 }
