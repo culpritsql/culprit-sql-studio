@@ -242,22 +242,9 @@ impl TableFullTextReport {
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
     ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
-        if policy.allows_original() {
-            (self.source_reason.clone(), self.limitations.clone())
-        } else {
-            let known = Self::state_limitations(self.source_state, self.read_complete);
-            let mut limitations: Vec<String> = self
-                .limitations
-                .iter()
-                .map(|text| if known.contains(text) { text.clone() } else { policy.opaque(text).to_owned() })
-                .collect();
-            for item in known {
-                if !limitations.contains(&item) {
-                    limitations.push(item);
-                }
-            }
-            (None, limitations)
-        }
+        disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
+            Self::state_limitations(self.source_state, self.read_complete)
+        })
     }
 }
 
@@ -318,23 +305,34 @@ impl TableTemporalReport {
         &self,
         policy: culprit_model::disclosure::SqlDisclosure,
     ) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
-        if policy.allows_original() {
-            (self.source_reason.clone(), self.limitations.clone())
-        } else {
-            let known = Self::state_limitations(self.source_state, self.read_complete);
-            let mut limitations: Vec<String> = self
-                .limitations
-                .iter()
-                .map(|text| if known.contains(text) { text.clone() } else { policy.opaque(text).to_owned() })
-                .collect();
-            for item in known {
-                if !limitations.contains(&item) {
-                    limitations.push(item);
-                }
-            }
-            (None, limitations)
+        disclose_catalog_source(policy, self.source_reason.as_ref(), &self.limitations, || {
+            Self::state_limitations(self.source_state, self.read_complete)
+        })
+    }
+}
+
+/// Keep the owner's standard qualifications readable. Other notes may contain database text.
+#[cfg(feature = "native-profile")]
+fn disclose_catalog_source(
+    policy: culprit_model::disclosure::SqlDisclosure,
+    reason: Option<&culprit_model::i18n::ReportText>,
+    limitations: &[String],
+    state_limitations: impl FnOnce() -> Vec<String>,
+) -> (Option<culprit_model::i18n::ReportText>, Vec<String>) {
+    if policy.allows_original() {
+        return (reason.cloned(), limitations.to_vec());
+    }
+    let known = state_limitations();
+    let mut disclosed: Vec<_> = limitations
+        .iter()
+        .map(|text| if known.contains(text) { text.clone() } else { policy.opaque(text).to_owned() })
+        .collect();
+    for qualification in known {
+        if !disclosed.contains(&qualification) {
+            disclosed.push(qualification);
         }
     }
+    (None, disclosed)
 }
 
 /// Qualification note for the `tables` catalog source state shared across MSSQL table catalog projections.

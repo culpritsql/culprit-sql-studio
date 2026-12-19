@@ -1,7 +1,8 @@
 //! Classify the leading operation of one complete statement, never a keyword inside text or another command.
 use super::lexer::{Token, readings_for_grammar};
 use crate::{
-    Error, Result,
+    Result,
+    dialect::maintenance::{invalid, name_end, word},
     dialect::{CreateIndexGrammar, GrammarProfile, MaintenanceGrammar, MaintenanceKind},
 };
 
@@ -91,27 +92,6 @@ fn create_index(tokens: &[Token<'_>], grammar: &CreateIndexGrammar) -> Result<Op
     Ok(Some(if replacement { MaintenanceKind::IndexReplace } else { MaintenanceKind::IndexCreate }))
 }
 
-pub(crate) fn word(tokens: &[Token<'_>], at: usize, value: &str) -> bool {
-    matches!(tokens.get(at), Some(Token::Word(word)) if word.eq_ignore_ascii_case(value))
-}
-
-pub(crate) fn name_end(tokens: &[Token<'_>], at: usize) -> Option<usize> {
-    let identifier = |token: Option<&Token<'_>>| {
-        matches!(token, Some(Token::Word(name)) if !name.starts_with('@')) || matches!(token, Some(Token::Quoted(_, _)))
-    };
-    if !identifier(tokens.get(at)) {
-        return None;
-    }
-    let mut at = at + 1;
-    while tokens.get(at) == Some(&Token::Punct('.')) {
-        if !identifier(tokens.get(at + 1)) {
-            return None;
-        }
-        at += 2;
-    }
-    Some(at)
-}
-
 fn balanced(tokens: &[Token<'_>]) -> bool {
     let mut depth = 0usize;
     for token in tokens {
@@ -127,8 +107,4 @@ fn balanced(tokens: &[Token<'_>]) -> bool {
         }
     }
     depth == 0
-}
-
-pub(crate) fn invalid() -> Error {
-    Error::invalid(crate::t!("collection.invalid_source"))
 }
