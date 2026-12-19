@@ -746,19 +746,9 @@ fn compare_in_redacts_literals_for_all_six_engines() {
         }
     };
 
-    let conversion_detail = |diff: &culprit_plans::PlanDiff, engine: &str, label: &str| -> String {
-        diff.scenarios
-            .iter()
-            .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Conversion)
-            .and_then(|scenario| scenario.detail.clone())
-            .unwrap_or_else(|| panic!("{engine} {label} missing Conversion scenario: {diff:?}"))
-    };
-
     let scope = plan_scope(PLAN_REGISTRATIONS);
     for (engine, base) in six_engine_plans() {
         let case = cases_for(engine);
-
-        // 1. Predicate (and MSSQL compiled_parameters) reaching PlanDiff.
         let mut before = base.clone();
         before
             .edit_portable(|plan| {
@@ -773,71 +763,24 @@ fn compare_in_redacts_literals_for_all_six_engines() {
             })
             .unwrap();
         let mut after = base.clone();
-        after
-            .edit_portable(|plan| {
-                if engine == "mssql" {
+        if engine == "mssql" {
+            after
+                .edit_portable(|plan| {
                     plan.facts.compiled_parameters = Some("@p1 = N'can''ary-param-after', @p2 = 135792468".into());
-                }
-                Ok(())
-            })
-            .unwrap();
-
-        // First verify with redaction bypassed that every canary actually reaches PlanDiff.
-        let unredacted = culprit_plans::verify_hypothetical_index_in(before.clone(), after.clone(), scope).unwrap();
-        let unredacted_detail = conversion_detail(unredacted.diff(), engine, "unredacted predicate");
-        for canary in case.predicate_literals.iter().chain(case.predicate_identifiers) {
-            assert!(
-                unredacted_detail.contains(canary),
-                "{engine} unredacted predicate diff did not carry {canary}: {unredacted_detail}"
-            );
-        }
-        if engine == "mssql" {
-            let param_title = unredacted
-                .diff()
-                .scenarios
-                .iter()
-                .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
-                .map(|scenario| scenario.title.as_str())
-                .expect("mssql unredacted diff missing Parameters scenario");
-            for canary in ["ary-param-before", "246813579", "ary-param-after", "135792468", "secret_param_ident_mssql"]
-            {
-                assert!(
-                    param_title.contains(canary),
-                    "mssql unredacted Parameters scenario did not carry {canary}: {param_title}"
-                );
-            }
+                    Ok(())
+                })
+                .unwrap();
         }
 
-        // Now run redacted compare_in: literals must disappear while quoted identifiers stay intact.
-        let diff = compare_fixture(&before, "before", &after, "after");
-        let redacted_detail = conversion_detail(&diff, engine, "redacted predicate");
-        let wire = serde_json::to_string(&diff).unwrap();
-        for canary in case.predicate_literals {
-            assert!(!wire.contains(canary), "{engine} compare_in leaked predicate literal {canary}: {wire}");
-        }
-        for ident in case.predicate_identifiers {
-            assert!(
-                redacted_detail.contains(ident),
-                "{engine} compare_in lost quoted identifier {ident}: {redacted_detail}"
-            );
-        }
-        if engine == "mssql" {
-            let param_title = diff
-                .scenarios
-                .iter()
-                .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
-                .map(|scenario| scenario.title.as_str())
-                .expect("mssql redacted diff missing Parameters scenario");
-            for canary in ["ary-param-before", "246813579", "ary-param-after", "135792468"] {
-                assert!(!wire.contains(canary), "mssql compare_in leaked parameter literal {canary}: {wire}");
-            }
-            assert!(
-                param_title.contains("secret_param_ident_mssql"),
-                "mssql compare_in lost quoted identifier in Parameters scenario: {param_title}"
-            );
-        }
+        let redacted = culprit_plans::redact_plan_in(&before, scope).unwrap();
+        assert_predicate_redaction(
+            (&before, &after),
+            before.root.predicate.as_deref().unwrap(),
+            redacted.root.predicate.as_deref().unwrap(),
+            case.predicate_literals,
+            case.predicate_identifiers,
+        );
 
-        // 2. Seek predicate on the "after" plan reaching PlanDiff.
         let mut seek_after = base.clone();
         seek_after
             .edit_portable(|plan| {
@@ -847,27 +790,86 @@ fn compare_in_redacts_literals_for_all_six_engines() {
                 Ok(())
             })
             .unwrap();
-        let unredacted_seek =
-            culprit_plans::verify_hypothetical_index_in(base.clone(), seek_after.clone(), scope).unwrap();
-        let unredacted_seek_detail = conversion_detail(unredacted_seek.diff(), engine, "unredacted seek_predicate");
-        for canary in case.seek_literals.iter().chain(case.seek_identifiers) {
-            assert!(
-                unredacted_seek_detail.contains(canary),
-                "{engine} unredacted seek_predicate diff did not carry {canary}: {unredacted_seek_detail}"
-            );
+        let redacted = culprit_plans::redact_plan_in(&seek_after, scope).unwrap();
+        assert_predicate_redaction(
+            (&base, &seek_after),
+            seek_after.root.seek_predicate.as_deref().unwrap(),
+            redacted.root.seek_predicate.as_deref().unwrap(),
+            case.seek_literals,
+            case.seek_identifiers,
+        );
+    }
+}
+
+fn assert_predicate_redaction(
+    (before, after): (&BuiltinPlan, &BuiltinPlan),
+    original: &str,
+    redacted: &str,
+    literals: &[&str],
+    identifiers: &[&str],
+) {
+    let engine = before.engine_id().as_str();
+    let scope = plan_scope(PLAN_REGISTRATIONS);
+    let unredacted = culprit_plans::verify_hypothetical_index_in(before.clone(), after.clone(), scope).unwrap();
+    let diff = compare_fixture(before, "before", after, "after");
+    let reply = response(diff_plans(
+        &serde_json::to_string(before).unwrap(),
+        "before",
+        &serde_json::to_string(after).unwrap(),
+        "after",
+    ));
+    assert_eq!(reply["Ok"]["scenarios"], serde_json::to_value(&diff.scenarios).unwrap(), "{engine}");
+    let wire = reply["Ok"].to_string();
+
+    // Every owner redacts its own predicate syntax, including expressions it does not interpret.
+    for literal in literals {
+        assert!(original.contains(literal), "{engine} source predicate missing {literal}");
+        assert!(!redacted.contains(literal), "{engine} redacted predicate retained {literal}");
+        assert!(!wire.contains(literal), "{engine} comparison retained {literal}");
+    }
+    for identifier in identifiers {
+        assert!(original.contains(identifier), "{engine} source predicate missing {identifier}");
+        assert!(redacted.contains(identifier), "{engine} redacted predicate lost {identifier}");
+    }
+
+    // Only the SQL Server owner can turn this warning and expression into a conversion scenario.
+    for (comparison, masked) in [(unredacted.diff(), false), (&diff, true)] {
+        let conversion = comparison.scenarios.iter().find(|s| s.kind == culprit_plans::ScenarioKind::Conversion);
+        if engine != "mssql" {
+            assert!(conversion.is_none(), "{engine} interpreted a foreign conversion");
+            continue;
         }
-        let seek_diff = compare_fixture(&base, "before", &seek_after, "after");
-        let redacted_seek_detail = conversion_detail(&seek_diff, engine, "redacted seek_predicate");
-        let seek_wire = serde_json::to_string(&seek_diff).unwrap();
-        for canary in case.seek_literals {
-            assert!(!seek_wire.contains(canary), "{engine} compare_in leaked seek literal {canary}: {seek_wire}");
+        let detail = conversion.and_then(|scenario| scenario.detail.as_deref()).expect("missing conversion detail");
+        for identifier in identifiers {
+            assert!(detail.contains(identifier), "SQL Server conversion lost {identifier}");
         }
-        for ident in case.seek_identifiers {
-            assert!(
-                redacted_seek_detail.contains(ident),
-                "{engine} compare_in lost seek quoted identifier {ident}: {redacted_seek_detail}"
-            );
+        if !masked {
+            for literal in literals {
+                assert!(detail.contains(literal), "SQL Server unredacted conversion missing {literal}");
+            }
         }
+    }
+
+    if before.facts().compiled_parameters.is_some() {
+        assert_parameter_redaction(unredacted.diff(), &diff, &wire);
+    }
+}
+
+fn assert_parameter_redaction(original: &culprit_plans::PlanDiff, redacted: &culprit_plans::PlanDiff, wire: &str) {
+    fn title(diff: &culprit_plans::PlanDiff) -> &str {
+        diff.scenarios
+            .iter()
+            .find(|scenario| scenario.kind == culprit_plans::ScenarioKind::Parameters)
+            .map(|scenario| scenario.title.as_str())
+            .expect("missing SQL Server parameters scenario")
+    }
+
+    for literal in ["ary-param-before", "246813579", "ary-param-after", "135792468"] {
+        assert!(title(original).contains(literal), "unredacted parameters missing {literal}");
+        assert!(!wire.contains(literal), "redacted comparison retained parameter literal {literal}");
+    }
+    for comparison in [original, redacted] {
+        assert!(title(comparison).contains("secret_param_ident_mssql"), "parameters lost quoted identifier");
     }
 }
 
