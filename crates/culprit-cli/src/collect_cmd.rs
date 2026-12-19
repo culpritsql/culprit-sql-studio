@@ -340,16 +340,12 @@ pub(crate) struct SchemaArgs {
     replicated: bool,
 }
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
-    use std::io::Write;
     let kind = culprit_model::StoreKind::parse(&args.store)?;
     let (value, script) = culprit_workspace::collector_service::deployment_assets(&kind, args.replicated)?;
     if out.format() == Format::Json {
         out.value(&value);
     } else {
-        std::io::stdout()
-            .lock()
-            .write_all(script.as_bytes())
-            .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed")))?;
+        out.bytes(script.as_bytes())?;
     }
     Ok(0)
 }

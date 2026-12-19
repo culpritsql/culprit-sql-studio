@@ -162,7 +162,27 @@ impl Out {
     }
 
     pub(super) fn document(&self, render: impl FnOnce(&mut dyn Write) -> std::io::Result<()>) {
-        self.delivery.write(render);
+        // Non-streaming commands report the first failed document at their common flush.
+        let _ = self.delivery.write(render);
+    }
+
+    pub(super) fn bytes(&self, bytes: &[u8]) -> culprit_model::Result<()> {
+        self.delivery.write(|writer| writer.write_all(bytes))
+    }
+
+    /// A long-running collector must observe a failed consumer before it starts more work.
+    pub(super) fn event(&self, line: impl std::fmt::Display) -> culprit_model::Result<()> {
+        self.delivery.write(|writer| {
+            writeln!(writer, "{line}")?;
+            writer.flush()
+        })
+    }
+
+    pub(super) fn deliver<T>(
+        &self,
+        render: impl FnOnce(&mut dyn Write) -> culprit_model::Result<T>,
+    ) -> culprit_model::Result<T> {
+        self.delivery.deliver(render)
     }
 
     pub(super) fn line(&self, text: impl std::fmt::Display) {

@@ -8,7 +8,7 @@ use culprit_model::{error::Result, error_detail::DeliveryProblem, t};
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::IncidentRequest;
 use culprit_workspace::presentation::native;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
@@ -45,10 +45,7 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
         }
         text.into_bytes()
     };
-    std::io::stdout()
-        .lock()
-        .write_all(&bytes)
-        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
+    out.bytes(&bytes)?;
     Ok(if result.discovery_complete { 0 } else { 2 })
 }
 #[cfg(test)]

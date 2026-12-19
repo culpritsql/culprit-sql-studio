@@ -11,7 +11,7 @@ use culprit_protocol::{
 };
 use culprit_workspace::Workspace;
 use culprit_workspace::collector::outbox::Outbox;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
@@ -53,8 +53,7 @@ pub(crate) async fn run(ws: &Workspace, args: ActivityArgs, out: &Out) -> Result
 }
 fn print(event: &ActivityMonitorEvent, out: &Out) -> Result<()> {
     let line = line(event, out.format())?;
-    writeln!(std::io::stdout().lock(), "{line}")
-        .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed")))
+    out.event(line)
 }
 fn line(event: &ActivityMonitorEvent, format: Format) -> Result<String> {
     Ok(if format == Format::Json {

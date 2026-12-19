@@ -10,7 +10,7 @@ use culprit_evidence::analytical::{
 };
 use culprit_model::{ComponentVersion, error::Result, error_detail::DeliveryProblem, t};
 use culprit_workspace::evidence::EvidenceConfig;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 #[derive(Args)]
 pub(crate) struct QueryAssetsArgs {
@@ -70,10 +70,7 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
 }
 fn emit(assets: QueryHelperAssets, out: &Out, limit: usize) -> Result<u8> {
     let bytes = encoded(assets, out.format(), limit)?;
-    std::io::stdout()
-        .lock()
-        .write_all(&bytes)
-        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
+    out.bytes(&bytes)?;
     Ok(0)
 }
 fn encoded(assets: QueryHelperAssets, format: Format, limit: usize) -> Result<Vec<u8>> {

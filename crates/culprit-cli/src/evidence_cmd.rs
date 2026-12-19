@@ -185,9 +185,10 @@ pub(crate) async fn run(
     let cancellation = CancellationToken::new();
     let reading = read_captures(&service, &request, &plan.companions, &cancellation);
     let captures = crate::collection_shutdown::run(&cancellation, reading).await?;
-    let mut stdout = std::io::stdout().lock();
-    let mut output = EvidenceOutput { format: out.format(), limit: common.max_output_bytes, writer: &mut stdout };
-    present_captures(&service, &plan, captures, &mut output)
+    out.deliver(|writer| {
+        let mut output = EvidenceOutput { format: out.format(), limit: common.max_output_bytes, writer };
+        present_captures(&service, &plan, captures, &mut output)
+    })
 }
 
 fn present_captures(
@@ -210,9 +211,10 @@ async fn source_overhead(common: &CommonArgs, out: &Out, roster: std::sync::Arc<
         session.read_metadata(&common.range).await
     };
     let metadata = crate::collection_shutdown::run(&cancellation, reading).await?;
-    let mut stdout = std::io::stdout().lock();
-    let mut output = EvidenceOutput { format: out.format(), limit: common.max_output_bytes, writer: &mut stdout };
-    present_source_overhead(&metadata, service.roster(), &mut output)
+    out.deliver(|writer| {
+        let mut output = EvidenceOutput { format: out.format(), limit: common.max_output_bytes, writer };
+        present_source_overhead(&metadata, service.roster(), &mut output)
+    })
 }
 
 fn present_source_overhead(

@@ -10,7 +10,7 @@ use culprit_protocol::{
 };
 use culprit_workspace::evidence::{EvidenceConfig, IncidentRequest, NamedWindowQuery};
 use culprit_workspace::presentation::native;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
@@ -84,10 +84,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
             }
             text.into_bytes()
         };
-        std::io::stdout()
-            .lock()
-            .write_all(&bytes)
-            .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
+        out.bytes(&bytes)?;
         return Ok(if complete { 0 } else { 2 });
     }
     let result = crate::collection_shutdown::run(
@@ -104,10 +101,7 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         }
         text.into_bytes()
     };
-    std::io::stdout()
-        .lock()
-        .write_all(&bytes)
-        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
+    out.bytes(&bytes)?;
     Ok(if result.discovery_complete { 0 } else { 2 })
 }
 #[cfg(test)]

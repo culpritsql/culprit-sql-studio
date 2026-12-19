@@ -11,7 +11,6 @@ use culprit_workspace::collector_service::config::CollectorConfig;
 use culprit_workspace::collector_service::{CollectorRuntime, SourceMode};
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -87,13 +86,12 @@ fn finish_service_run(result: Result<FleetSummary>) -> Result<u8> {
 }
 struct Reporter<'a> {
     out: &'a Out,
-    write_event: &'a (dyn Fn(&serde_json::Value) -> Result<()> + Sync),
     delivery_changes: Mutex<DeliveryChanges>,
 }
 
 impl<'a> Reporter<'a> {
     fn new(out: &'a Out) -> Self {
-        Self { out, write_event: &write, delivery_changes: Mutex::default() }
+        Self { out, delivery_changes: Mutex::default() }
     }
 }
 
@@ -168,7 +166,7 @@ impl ServiceReporter for Reporter<'_> {
         omitted: u32,
     ) -> Result<()> {
         if self.out.format() == Format::Json {
-            return (self.write_event)(&serde_json::json!({
+            return self.out.event(serde_json::json!({
                 "kind":"outbox-quarantine-status", "entries":entries,
                 "quarantine_rules":rules, "omitted":omitted, "totals_include_omitted":true,
             }));
@@ -193,7 +191,7 @@ impl ServiceReporter for Reporter<'_> {
     ) -> Result<()> {
         let omitted = backlog.quarantined.saturating_sub(entries.len() as u32);
         if self.out.format() == Format::Json {
-            return (self.write_event)(&serde_json::json!({
+            return self.out.event(serde_json::json!({
                 "kind":"delivery-quarantine-status", "journal":journal, "entries":entries,
                 "quarantine_rules":backlog.quarantine_rules, "omitted":omitted, "totals_include_omitted":true,
             }));
@@ -216,7 +214,7 @@ impl ServiceReporter for Reporter<'_> {
 
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         if self.out.format() == Format::Json {
-            (self.write_event)(&serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
+            self.out.event(serde_json::json!({"kind":"monitoring-enrollment","event":summary}))
         } else {
             print_enrollment(summary);
             Ok(())
@@ -226,15 +224,13 @@ impl ServiceReporter for Reporter<'_> {
         use culprit_workspace::collector::synthesis::SynthesisTurn;
         match turn {
             SynthesisTurn::Committed { primary, output, queue_retired } if self.out.format() == Format::Json => {
-                (self.write_event)(&serde_json::json!({
+                self.out.event(serde_json::json!({
                     "kind": "synthesis", "primary": primary, "output": output, "queue_retired": queue_retired,
                 }))
             }
             SynthesisTurn::Failed { primary, code } => {
                 if self.out.format() == Format::Json {
-                    (self.write_event)(
-                        &serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}),
-                    )
+                    self.out.event(serde_json::json!({"kind": "synthesis-error", "primary": primary, "code": code}))
                 } else {
                     self.out
                         .error(&culprit_model::error::Error::new(*code, culprit_model::t!("service.synthesis.failed")));
@@ -246,7 +242,7 @@ impl ServiceReporter for Reporter<'_> {
     }
     fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
         if self.out.format() == Format::Json {
-            (self.write_event)(&error_fields(
+            self.out.event(error_fields(
                 serde_json::json!({"kind":"source-paused","code":error.code,"detail":error.detail}),
                 error,
             ))
@@ -257,7 +253,7 @@ impl ServiceReporter for Reporter<'_> {
     }
     fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
         if self.out.format() == Format::Json {
-            (self.write_event)(&serde_json::json!({"kind":"collection","event":event}))
+            self.out.event(serde_json::json!({"kind":"collection","event":event}))
         } else {
             crate::fleet_cmd::print(event, self.out)
         }
@@ -270,7 +266,7 @@ impl ServiceReporter for Reporter<'_> {
         match result {
             Ok(entry) => {
                 if self.out.format() == Format::Json {
-                    (self.write_event)(&serde_json::json!({"kind":"delivery","event":entry}))
+                    self.out.event(serde_json::json!({"kind":"delivery","event":entry}))
                 } else {
                     if entry.phase == DeliveryPhase::Quarantined {
                         self.out.warning(&range_quarantine_line(&entry));
@@ -280,7 +276,7 @@ impl ServiceReporter for Reporter<'_> {
             }
             Err(error) => {
                 if self.out.format() == Format::Json {
-                    (self.write_event)(&delivery_error(range_id, &error))
+                    self.out.event(delivery_error(range_id, &error))
                 } else {
                     if let Some(range) = range_id {
                         eprintln!("{}", culprit_model::t!("service.cli.failed_range", range = range));
@@ -372,17 +368,18 @@ fn delivery_error(range_id: Option<&str>, error: &culprit_model::error::Error) -
     )
 }
 
-fn write(value: &impl serde::Serialize) -> Result<()> {
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(&mut stdout, value).map_err(|_| output_failed())?;
-    writeln!(stdout).map_err(|_| output_failed())
-}
 fn output_failed() -> culprit_model::error::Error {
     culprit_model::error::Error::internal(culprit_model::t!("activity.cli.output_failed"))
 }
 
 #[cfg(test)]
 mod tests {
+    fn read_events(mut output: std::fs::File) -> Vec<serde_json::Value> {
+        use std::io::{BufRead, BufReader, Seek};
+        output.rewind().unwrap();
+        BufReader::new(output).lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect()
+    }
+
     use clap::Parser;
     use culprit_model::error_detail::DeliveryProblem;
 
@@ -514,16 +511,11 @@ mod tests {
     async fn production_reporter_forwards_the_collectors_rejected_capture() {
         use super::*;
         let (_, event) = culprit_workspace::collector::fleet::test_support::rejected_pool_capture().await;
-        let output = Mutex::new(Vec::new());
-        let write_event = |value: &serde_json::Value| {
-            output.lock().unwrap().push(value.clone());
-            Ok(())
-        };
-        let out = Out::new(Format::Json);
-        let mut reporter = Reporter::new(&out);
-        reporter.write_event = &write_event;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
         reporter.collection(&event).unwrap();
-        let records = output.into_inner().unwrap();
+        let records = read_events(output);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["kind"], "collection");
         let rule = event.diagnostic.unwrap().code_rule().expect("a stable source refusal rule");
@@ -534,14 +526,9 @@ mod tests {
     #[test]
     fn startup_reports_omitted_details_and_inclusive_rule_totals() {
         use super::*;
-        let output = Mutex::new(Vec::new());
-        let write_event = |value: &serde_json::Value| {
-            output.lock().unwrap().push(value.clone());
-            Ok(())
-        };
-        let out = Out::new(Format::Json);
-        let mut reporter = Reporter::new(&out);
-        reporter.write_event = &write_event;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
         let counts = QuarantineCounts { unknown: 130, ..Default::default() };
         let captures = (0..128)
             .map(|index| RecoveredQuarantine { observation_id: format!("{index:032x}"), rule: None })
@@ -562,7 +549,7 @@ mod tests {
                 &DeliveryBacklog { quarantined: 130, quarantine_rules: counts, ..Default::default() },
             )
             .unwrap();
-        let records = output.into_inner().unwrap();
+        let records = read_events(output);
         assert_eq!(records.len(), 2);
         assert_eq!(records[0]["kind"], "outbox-quarantine-status");
         assert_eq!(records[1]["kind"], "delivery-quarantine-status");
@@ -578,19 +565,14 @@ mod tests {
     #[tokio::test]
     async fn incomplete_artifacts_keep_their_originating_rules_in_cli_events() {
         use super::*;
-        let output = Mutex::new(Vec::new());
-        let write_event = |value: &serde_json::Value| {
-            output.lock().unwrap().push(value.clone());
-            Ok(())
-        };
-        let out = Out::new(Format::Json);
-        let mut reporter = Reporter::new(&out);
-        reporter.write_event = &write_event;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        let reporter = Reporter::new(&out);
         let events = culprit_workspace::collector::fleet::test_support::incomplete_capture_events().await;
         for (event, _) in &events {
             reporter.collection(event).unwrap();
         }
-        let records = output.into_inner().unwrap();
+        let records = read_events(output);
         assert_eq!(records.len(), 3);
         for (record, (_, rule)) in records.iter().zip(events) {
             assert_eq!(record["kind"], "collection");

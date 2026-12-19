@@ -13,7 +13,7 @@ use culprit_protocol::{
     PublishedResourceWindow,
 };
 use culprit_workspace::evidence::EvidenceConfig;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Args)]
@@ -74,10 +74,7 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
         }
         text.into_bytes()
     };
-    std::io::stdout()
-        .lock()
-        .write_all(&bytes)
-        .map_err(|_| culprit_model::error::Error::internal(t!("cli.output_failed")))?;
+    out.bytes(&bytes)?;
     Ok(if report.discovery_complete { 0 } else { 2 })
 }
 fn admit_resources(

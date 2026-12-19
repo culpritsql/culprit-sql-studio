@@ -1,49 +1,65 @@
 //! An output belongs to a single command. A failed stream is never used for another
 //! fragment, and success requires a final flush, including for non-JSON documents.
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::Mutex;
 
 use culprit_model::{Error, Result, t};
 
-pub(super) struct Delivery(Mutex<Destination>);
+type Writer = Box<dyn Write + Send>;
 
-enum Destination {
-    Stdout,
-    #[cfg(test)]
-    Capture(Box<dyn Write + Send>),
-    Failed,
+pub(super) struct Delivery(Mutex<Option<Writer>>);
+
+/// Keep console encoding and terminal behavior. For a redirect, Stdout can silently
+/// accept a bad descriptor. A duplicate owned by this command preserves write errors
+/// without borrowing or closing the process's standard stream.
+fn stdout_writer() -> io::Result<Writer> {
+    let output = io::stdout();
+    if output.is_terminal() {
+        return Ok(Box::new(output));
+    }
+    #[cfg(unix)]
+    let descriptor = std::os::fd::AsFd::as_fd(&output).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let descriptor = std::os::windows::io::AsHandle::as_handle(&output).try_clone_to_owned()?;
+    #[cfg(any(unix, windows))]
+    {
+        Ok(Box::new(io::LineWriter::new(std::fs::File::from(descriptor))))
+    }
+    #[cfg(not(any(unix, windows)))]
+    Ok(Box::new(output))
+}
+
+fn output_failed() -> Error {
+    Error::internal(t!("cli.output_failed"))
 }
 
 impl Delivery {
     pub fn stdout() -> Self {
-        Self(Mutex::new(Destination::Stdout))
+        Self(Mutex::new(stdout_writer().ok()))
     }
 
     #[cfg(test)]
     pub fn capture(writer: impl Write + Send + 'static) -> Self {
-        Self(Mutex::new(Destination::Capture(Box::new(writer))))
+        Self(Mutex::new(Some(Box::new(writer))))
     }
 
     /// Keep a terminal failure while the command completes any remaining cleanup.
-    pub fn write(&self, render: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> bool {
+    pub fn deliver<T>(&self, render: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
         let mut destination = self.0.lock().unwrap_or_else(|error| error.into_inner());
-        let result = match &mut *destination {
-            Destination::Stdout => render(&mut io::stdout().lock()),
-            #[cfg(test)]
-            Destination::Capture(writer) => render(writer.as_mut()),
-            Destination::Failed => return false,
-        };
+        let writer = destination.as_deref_mut().ok_or_else(output_failed)?;
+        let result = render(writer);
         if result.is_err() {
-            *destination = Destination::Failed;
+            *destination = None;
         }
-        result.is_ok()
+        result
+    }
+
+    pub fn write(&self, render: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Result<()> {
+        self.deliver(|writer| render(writer).map_err(|_| output_failed()))
     }
 
     pub fn flush(&self) -> Result<()> {
-        if !self.write(|writer| writer.flush()) {
-            return Err(Error::internal(t!("cli.output_failed")));
-        }
-        Ok(())
+        self.write(|writer| writer.flush())
     }
 }
 
@@ -85,6 +101,14 @@ mod tests {
             assert_eq!(out.flush().unwrap_err().message, t!("cli.output_failed"));
             out.document(|_| panic!("a failed document cannot resume"));
         }
+    }
+
+    #[test]
+    fn streamed_events_fail_before_a_new_event_can_start() {
+        let out = destination(usize::MAX, true);
+        assert!(out.event("first").is_err());
+        assert!(out.event("another").is_err());
+        assert!(out.flush().is_err());
     }
 
     #[test]

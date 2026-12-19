@@ -11,10 +11,7 @@ use culprit_workspace::Workspace;
 use culprit_workspace::collector::fleet::FleetJournal;
 use culprit_workspace::collector::fleet::FleetRunner;
 use culprit_workspace::collector::outbox::Outbox;
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 const MAX_INVENTORY_BYTES: u64 = 16 * 1024 * 1024;
@@ -66,8 +63,7 @@ fn invalid_inventory() -> Error {
 }
 pub(crate) fn print(event: &FleetCollectionEvent, out: &Out) -> Result<()> {
     let line = event_line(event, out.format())?;
-    writeln!(std::io::stdout().lock(), "{line}")
-        .map_err(|_| Error::internal(culprit_model::t!("activity.cli.output_failed")))
+    out.event(line)
 }
 
 fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {

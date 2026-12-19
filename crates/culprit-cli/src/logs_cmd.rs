@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_workspace::NativeLogFormat;
 use culprit_workspace::native_logs::formats::INPUTS;
 use culprit_workspace::presentation::native;
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(Args)]
 pub(crate) struct LogsArgs {
@@ -69,7 +69,7 @@ pub(crate) async fn run(args: LogsArgs, out: &Out, roster: std::sync::Arc<culpri
     )?;
     if out.format() == Format::Json {
         let bytes = bounded_output::presented_json(&analysis, output_limit, target)?;
-        std::io::stdout().lock().write_all(&bytes).map_err(|_| Error::internal(t!("cli.output_failed")))?;
+        out.bytes(&bytes)?;
     } else {
         for line in native::log_lines(&analysis) {
             out.line(format_args!("{line}"));
