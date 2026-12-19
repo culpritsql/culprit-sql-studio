@@ -65,6 +65,22 @@ pub struct StoredConnection {
 }
 
 impl StoredConnection {
+    /// Declarative connections can retain an ID when retargeted. Include the logical endpoint
+    /// and login, leaving alias, credentials, permissions and display settings out of the key.
+    pub(crate) fn preference_scope(&self) -> String {
+        let target = serde_json::json!([
+            "culprit.preferences.v1",
+            self.id,
+            self.engine,
+            self.host,
+            self.port,
+            self.database,
+            self.user,
+            self.ssh.as_ref().map(|ssh| (&ssh.destination, ssh.port)),
+        ]);
+        culprit_model::Digest::sha256(target.to_string().as_bytes()).into_string()
+    }
+
     pub fn spec(&self) -> ConnectionSpec {
         ConnectionSpec {
             engine: Some(self.engine.clone()),

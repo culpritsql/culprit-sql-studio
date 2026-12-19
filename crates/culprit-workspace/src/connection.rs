@@ -449,6 +449,7 @@ impl Connections<'_> {
         let display = connstr::describe_in(&spec, is_file_route(&spec, engine));
         ConnectionInfo {
             save_warning: None,
+            preference_scope: stored.preference_scope(),
             security,
             name: name.to_string(),
             engine: stored.engine.clone(),

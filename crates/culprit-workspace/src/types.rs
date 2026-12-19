@@ -17,6 +17,9 @@ use crate::{AgentAccess, ReportSummary};
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct ConnectionInfo {
     pub name: String,
+    /// Opaque device preference key. Stable across a rename, unrelated to authorization or route revisions.
+    #[serde(default)]
+    pub preference_scope: String,
     pub engine: EngineId,
     pub environment: Environment,
     pub host: String,

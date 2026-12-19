@@ -12,6 +12,27 @@ fn workspace() -> (tempfile::TempDir, Workspace) {
 }
 
 #[test]
+fn preferences_follow_a_saved_connection_across_rename_and_restart_but_never_a_reused_alias() {
+    let (home, ws) = workspace();
+    let original = ws.connections().add(draft("first")).unwrap();
+    let scope = original.preference_scope;
+    assert_eq!(scope.len(), 64);
+    assert_ne!(scope, ws.connections().id("shop").unwrap());
+    assert_eq!(ws.connections().rename("shop", "orders").unwrap().preference_scope, scope);
+    drop(ws);
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let connections = ws.connections();
+    assert_eq!(connections.get("orders").unwrap().preference_scope, scope);
+    ws.store.update("orders", |stored| stored.host = "second".into()).unwrap();
+    assert_ne!(connections.get("orders").unwrap().preference_scope, scope);
+    connections.remove("orders").unwrap().report_retirement.unwrap();
+    let recreated = connections.add(draft("first")).unwrap();
+    assert_ne!(recreated.preference_scope, scope);
+    let (replaced, _) = connections.replace(draft("first")).unwrap();
+    assert_ne!(replaced.preference_scope, recreated.preference_scope);
+}
+
+#[test]
 fn explicit_query_log_is_part_of_the_connection_commit() {
     let (home, ws) = workspace();
     let connections = ws.connections();

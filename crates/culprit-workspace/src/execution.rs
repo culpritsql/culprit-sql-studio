@@ -1386,6 +1386,7 @@ mod tests {
     fn info(engine: EngineId, environment: Environment) -> ConnectionInfo {
         ConnectionInfo {
             save_warning: None,
+            preference_scope: "test-shop".into(),
             security: None,
             name: "shop".into(),
             engine,
