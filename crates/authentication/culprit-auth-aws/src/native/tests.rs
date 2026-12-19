@@ -326,6 +326,23 @@ fn write_projected_token(path: &std::path::Path, version: &str, body: &str) {
 }
 
 #[tokio::test]
+async fn remote_refresh_keeps_the_request_language_through_native_completion() {
+    use culprit_model::i18n::LanguageContext;
+
+    let (url, requests) = server(metadata_replies("metadata-key", &expiration()).into());
+    let mut provider = provider(&[], Some(url));
+    let french = LanguageContext::try_new("fr").unwrap();
+    // The clock is consulted on the caller for cache lookup and on the worker after the fetch.
+    provider.clock = Arc::new(|| {
+        assert_eq!(LanguageContext::current().code(), "fr");
+        ClockReading::now()
+    });
+    let credential = french.run_async(provider.access_keys()).await;
+    requests.join().unwrap();
+    assert_key(&expect_keys(credential), "metadata-key", "temporary-secret", Some("temporary-session"));
+}
+
+#[tokio::test]
 async fn metadata_requires_imdsv2_and_reacquires_temporary_credentials() {
     let now = ClockReading::now();
     let lifetime = Duration::from_secs(3600);

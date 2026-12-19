@@ -62,40 +62,44 @@ pub(super) struct HttpEndpoint;
 impl IdentityEndpoint for HttpEndpoint {
     async fn request(&self, request: IdentityRequest) -> Result<IdentityReply> {
         let permit = IDENTITY_REQUESTS.acquire().await.map_err(|_| transport_error())?;
+        let language = culprit_model::i18n::LanguageContext::current();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let response = match request.config {
-                IdentityConfig::WorkloadIdentity { tenant_id, client_id, token_file } => {
-                    let assertion = read_assertion(&token_file)?;
-                    let scope = format!("{}/.default", request.audience.resource().trim_end_matches('/'));
-                    agent(false)
-                        .post(format!("https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"))
-                        .send_form([
-                            ("client_id", client_id.as_str()),
-                            ("scope", scope.as_str()),
-                            ("grant_type", "client_credentials"),
-                            ("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
-                            ("client_assertion", assertion.expose_secret()),
-                        ])
-                }
-                IdentityConfig::ManagedIdentity { client_id } => {
-                    let mut call = agent(true)
-                        .get("http://169.254.169.254/metadata/identity/oauth2/token")
-                        .header("Metadata", "true")
-                        .query("api-version", "2018-02-01")
-                        .query("resource", request.audience.resource());
-                    if let Some(client_id) = client_id {
-                        call = call.query("client_id", client_id);
-                    }
-                    call.call()
-                }
-            };
-            IdentityReply::read(response.map_err(|_| transport_error())?)
+            language.run(|| fetch_identity(request))
         })
         .await
         .map_err(|_| transport_error())?
     }
 }
+
+fn fetch_identity(request: IdentityRequest) -> Result<IdentityReply> {
+    let response = match request.config {
+        IdentityConfig::WorkloadIdentity { tenant_id, client_id, token_file } => {
+            let assertion = read_assertion(&token_file)?;
+            let scope = format!("{}/.default", request.audience.resource().trim_end_matches('/'));
+            agent(false).post(format!("https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token")).send_form([
+                ("client_id", client_id.as_str()),
+                ("scope", scope.as_str()),
+                ("grant_type", "client_credentials"),
+                ("client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"),
+                ("client_assertion", assertion.expose_secret()),
+            ])
+        }
+        IdentityConfig::ManagedIdentity { client_id } => {
+            let mut call = agent(true)
+                .get("http://169.254.169.254/metadata/identity/oauth2/token")
+                .header("Metadata", "true")
+                .query("api-version", "2018-02-01")
+                .query("resource", request.audience.resource());
+            if let Some(client_id) = client_id {
+                call = call.query("client_id", client_id);
+            }
+            call.call()
+        }
+    };
+    IdentityReply::read(response.map_err(|_| transport_error())?)
+}
+
 fn agent(metadata: bool) -> &'static ureq::Agent {
     static LOGIN: OnceLock<ureq::Agent> = OnceLock::new();
     static METADATA: OnceLock<ureq::Agent> = OnceLock::new();

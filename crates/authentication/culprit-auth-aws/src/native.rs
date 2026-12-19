@@ -124,7 +124,8 @@ impl AccessKeyProvider for NativeAccessKeys {
         let clock = self.clock.clone();
         let unavailable = source.unavailable();
         // Once started, the worker owns the refresh lock and permit through native completion, even if the caller drops.
-        tokio::task::spawn_blocking(move || {
+        let language = culprit_model::i18n::LanguageContext::current();
+        let refresh = move || {
             let _permit = permit;
             let keys = source.fetch(&endpoints)?;
             let acquired = clock();
@@ -143,9 +144,8 @@ impl AccessKeyProvider for NativeAccessKeys {
                 });
             }
             Ok(keys)
-        })
-        .await
-        .map_err(|_| unavailable)?
+        };
+        tokio::task::spawn_blocking(move || language.run(refresh)).await.map_err(|_| unavailable)?
     }
 }
 

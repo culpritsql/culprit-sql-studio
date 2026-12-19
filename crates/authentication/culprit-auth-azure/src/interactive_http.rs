@@ -169,12 +169,20 @@ pub(crate) fn finish(result: std::result::Result<ureq::http::Response<ureq::Body
 
 /// POST an `application/x-www-form-urlencoded` body to Microsoft Entra ID's sign-in endpoints.
 pub async fn post_form(url: String, fields: Vec<(&'static str, culprit_model::Secret)>) -> Result<Reply> {
-    tokio::task::spawn_blocking(move || {
+    sign_in(move || {
         let form: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.expose_secret())).collect();
-        finish(agent().post(&url).header("Accept", "application/json").send_form(form))
+        agent().post(&url).header("Accept", "application/json").send_form(form)
     })
     .await
-    .map_err(|_| Error::internal(t!("engine.http.sign_in_failed")))?
+}
+
+async fn sign_in(
+    request: impl FnOnce() -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error> + Send + 'static,
+) -> Result<Reply> {
+    let language = culprit_model::i18n::LanguageContext::current();
+    tokio::task::spawn_blocking(move || language.run(|| finish(request())))
+        .await
+        .map_err(|_| Error::internal(t!("engine.http.sign_in_failed")))?
 }
 
 #[cfg(test)]
@@ -241,6 +249,27 @@ mod tests {
         assert!(!error.to_string().contains(canary), "{label}: Display leaked {canary}");
         assert!(!format!("{error:?}").contains(canary), "{label}: Debug leaked {canary}");
         assert!(!serde_json::to_string(error).unwrap().contains(canary), "{label}: JSON leaked {canary}");
+    }
+
+    #[tokio::test]
+    async fn concurrent_sign_in_failures_keep_their_own_request_language() {
+        use culprit_model::i18n::LanguageContext;
+
+        let french = LanguageContext::try_new("fr").unwrap();
+        let english = LanguageContext::english();
+        let offline = || Err(ureq::Error::Io(io::Error::other("no response")));
+        let (fr, en) =
+            tokio::join!(french.run_async(super::sign_in(offline)), english.run_async(super::sign_in(offline)));
+        let fr = fr.err().expect("French failure");
+        let en = en.err().expect("English failure");
+        assert_ne!(fr.message, en.message);
+        assert_ne!(fr.hint, en.hint);
+        for (error, language) in [(fr, french), (en, english)] {
+            let expected = language.run(super::sign_in_failed);
+            assert_eq!(error.code, ErrorCode::ConnectionFailed);
+            assert_eq!(error.message, expected.message);
+            assert_eq!(error.hint, expected.hint);
+        }
     }
 
     #[test]

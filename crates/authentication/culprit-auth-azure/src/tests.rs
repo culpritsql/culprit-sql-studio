@@ -45,6 +45,19 @@ fn workload(path: &std::path::Path) -> IdentityConfig {
     }
 }
 
+#[tokio::test]
+async fn identity_worker_uses_the_callers_language_for_assertion_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    let request =
+        IdentityRequest { config: workload(&directory.path().join("missing")), audience: Audience::storage() };
+    let french = culprit_model::i18n::LanguageContext::try_new("fr").unwrap();
+    let failure = french.run_async(endpoint::HttpEndpoint.request(request)).await.err().expect("missing assertion");
+    assert_eq!(failure.code, ErrorCode::AuthFailed);
+    let expected = french.run(|| culprit_model::t!("engine.identity.assertion_unavailable"));
+    assert_ne!(expected, culprit_model::t!("engine.identity.assertion_unavailable"));
+    assert_eq!(failure.message, expected);
+}
+
 #[tokio::test(start_paused = true)]
 async fn token_refresh_reopens_rotated_assertions_and_keeps_audience_caches_separate() {
     let directory = tempfile::tempdir().unwrap();
