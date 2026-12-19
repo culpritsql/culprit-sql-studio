@@ -841,6 +841,26 @@ async fn group_selection_on_non_query_analysis_stops_before_opening_configuratio
 }
 
 #[test]
+fn archive_group_resolution_requires_the_exact_qualified_identity() {
+    let group = NativeIdentity::new("17");
+    let first = group.clone().qualified("context", "first");
+    let second = group.clone().qualified("context", "second");
+    let catalog = population_catalog(vec![first.clone(), second.clone()]);
+    assert_eq!(resolve_population(Some(&catalog), Some(&second)).unwrap(), Some(second.clone()));
+    assert_eq!(resolve_population(Some(&catalog), Some(&first)).unwrap(), Some(first.clone()));
+
+    let catalog = population_catalog(vec![second.clone()]);
+    assert_eq!(resolve_population(Some(&catalog), Some(&group)).unwrap(), Some(second.clone()));
+    for missing in [first, second.clone().qualified("generation", "other")] {
+        let error = resolve_population(Some(&catalog), Some(&missing)).unwrap_err();
+        assert_eq!(error.message, t!("evidence.cli.population_missing", id = "17"));
+    }
+    let catalog = population_catalog(vec![second.clone().qualified("generation", "original")]);
+    let error = resolve_population(Some(&catalog), Some(&second)).unwrap_err();
+    assert_eq!(error.message, t!("evidence.cli.population_missing", id = "17"));
+}
+
+#[test]
 fn archive_group_resolution_rejects_missing_unknown_and_ambiguous_identities_without_guessing_properties() {
     let requested = NativeIdentity::new("17");
     let mut catalog = population_catalog(vec![NativeIdentity::new("18")]);

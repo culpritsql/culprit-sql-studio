@@ -168,8 +168,8 @@ pub fn present_source_overhead(
     Ok(complete)
 }
 
-/// Unqualified IDs select an exact captured identity only when its native ID is unambiguous; labels and native properties
-/// never supply missing qualifiers. The immutable archive read, including all row proofs, remains unchanged.
+/// A qualified request must match the complete captured identity. An unqualified ID
+/// selects a population only when unique. Labels and native properties never disambiguate it.
 pub fn resolve_population(
     catalog: Option<&NativeRuntimePopulationCatalog>,
     requested: Option<&NativeIdentity>,
@@ -177,7 +177,10 @@ pub fn resolve_population(
     let Some(requested) = requested else { return Ok(None) };
     let missing = || culprit_model::error::Error::invalid(t!("evidence.cli.population_missing", id = &requested.id));
     let catalog = catalog.filter(|catalog| catalog.is_valid()).ok_or_else(missing)?;
-    let mut matches = catalog.populations.iter().filter(|population| population.identity.id == requested.id);
+    let mut matches = catalog.populations.iter().filter(|population| {
+        population.identity.id == requested.id
+            && (requested.qualifiers.is_empty() || population.identity.qualifiers == requested.qualifiers)
+    });
     let selected = matches.next().ok_or_else(missing)?;
     if matches.next().is_some() {
         return Err(culprit_model::error::Error::invalid(t!("evidence.cli.population_ambiguous", id = &requested.id)));
