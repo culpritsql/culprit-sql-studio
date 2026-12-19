@@ -160,7 +160,9 @@ async fn fleet_authenticates_derived_diagnoses_and_detects_staleness() {
     assert!(fresh.discovery_complete);
     assert_eq!(fresh.rows.len(), 1);
     let row = &fresh.rows[0];
-    assert!(row.active_incidents > 0 || row.actionable_findings > 0 || row.recent_changes > 0);
+    assert_eq!(row.recent_changes, 1, "the archived deployment mark remains visible");
+    assert_eq!(row.recent_regressions, 0, "a deployment mark carries no measured direction");
+    assert_eq!(fresh.summary.regression_resources, 0);
     assert!(fresh.summary.evaluated_resources == 1);
 
     let mut reply = fresh;

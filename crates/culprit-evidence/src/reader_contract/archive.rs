@@ -139,6 +139,10 @@ impl<F: RecordedFinding + Send + Sync> ArchivedFinding for DerivedFinding<F> {
 pub trait ArchivedChange: Send + Sync {
     fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef>;
     fn minor(&self) -> bool;
+    /// Owners without a measured direction supply ordinary changes only.
+    fn reports_regression(&self, _description: &DerivedDiagnosisDescription) -> bool {
+        false
+    }
     fn clock(&self) -> ChangeClock<'_>;
 }
 
@@ -148,6 +152,9 @@ impl<Identity: Send + Sync> ArchivedChange for culprit_protocol::derived_diagnos
     }
     fn minor(&self) -> bool {
         self.change.minor
+    }
+    fn reports_regression(&self, description: &DerivedDiagnosisDescription) -> bool {
+        culprit_protocol::derived_diagnosis::DerivedChange::reports_regression(self, description)
     }
     fn clock(&self) -> ChangeClock<'_> {
         ChangeClock { at: &self.change.at, after: self.change.after.as_deref(), until: self.change.until.as_deref() }

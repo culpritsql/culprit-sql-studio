@@ -312,7 +312,7 @@ fn project_derived<D: ArchiveDomain>(
             }
             ArchivedRow::Change(change) => {
                 recent_changes = recent_changes.saturating_add(1);
-                if !change.minor() {
+                if capture.is_read_complete() && change.reports_regression(description) {
                     recent_regressions = recent_regressions.saturating_add(1);
                 }
             }

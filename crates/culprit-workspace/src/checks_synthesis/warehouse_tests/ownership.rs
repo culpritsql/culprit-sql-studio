@@ -94,6 +94,7 @@ async fn scoped_job_redaction_preserves_the_serialized_change() {
     .await;
     let (full, scoped) = replay_with_both_policies(&primary, &[]);
     assert!(full.changes.iter().any(|change| change.change.job_execution.is_some()));
+    assert!(full.changes.iter().all(|change| !change.reports_regression(&full.description)));
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
 }
 
@@ -160,7 +161,25 @@ async fn scoped_replication_redaction_preserves_the_serialized_change() {
     assert_eq!(full.description.counts.changes, 1);
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.kind, culprit_model::events::EventKind::Replication);
+    assert!(full.changes[0].reports_regression(&full.description));
+    assert!(scoped.changes[0].reports_regression(&scoped.description));
+    let mut reversed = full.changes[0].clone();
+    reversed.inputs.reverse();
+    assert!(!reversed.reports_regression(&full.description));
+    let mut legacy = full.description.clone();
+    legacy.change_evaluations.clear();
+    assert!(!full.changes[0].reports_regression(&legacy));
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
+}
+
+#[tokio::test]
+async fn falling_replication_pressure_does_not_publish_a_regression() {
+    let earlier = rep_gauge_capture(1, 107).await;
+    let later = rep_gauge_capture(4, 7).await;
+    let (full, scoped) = replay_with_both_policies(&later, &[&earlier]);
+    assert_eq!(full.description.output_coverage.changes, DerivedOutputCoverage::Evaluated);
+    assert!(full.changes.is_empty());
+    assert!(scoped.changes.is_empty());
 }
 
 async fn changed_setting(primary: &CollectionDescription, at: &str, value: &str, sequence: u64) -> EvidenceCapture {
@@ -197,6 +216,8 @@ async fn scoped_setting_redaction_preserves_the_serialized_change() {
     }
     assert_eq!(full.changes.len(), 1);
     assert_eq!(full.changes[0].change.object.as_deref(), Some("MAXDOP"));
+    assert!(!full.changes[0].change.minor);
+    assert!(!full.changes[0].reports_regression(&full.description));
     assert_eq!(serde_json::to_vec(&full.changes).unwrap(), serde_json::to_vec(&scoped.changes).unwrap());
 }
 

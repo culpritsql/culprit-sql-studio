@@ -4,7 +4,7 @@ use super::validation::{valid_context, valid_receipts, within_record_limit};
 use super::{DerivedChangeEvaluation, DerivedDiagnosisDescription, DerivedInputReference, derived_instant};
 use crate::{DiagnosticEvidenceRef, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream};
 use culprit_model::{
-    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, valid_derived_label as label},
+    derived_diagnosis::{DerivedDisplayContext, DerivedInputRole, DerivedOutputCoverage, valid_derived_label as label},
     dialect::grammar::GrammarProfile,
     events::{ChangeEvent, EventKind, EventSource},
     reports::jobs::NativeJobIdentity,
@@ -65,6 +65,18 @@ impl<Identity: NativeJobIdentity> DerivedChange<Identity> {
             && self.display == description.display
             && self.matches_evaluation(description)
             && self.referenced_evidence().all(|reference| description.contains_capture_for(reference))
+    }
+}
+
+impl<Identity> DerivedChange<Identity> {
+    /// Only the replication interpreter publishes a change exclusively for measured growth.
+    /// An older event without its original comparison has no recorded direction.
+    pub fn reports_regression(&self, description: &DerivedDiagnosisDescription) -> bool {
+        self.change.kind == EventKind::Replication
+            && description.output_coverage.changes == DerivedOutputCoverage::Evaluated
+            && self.analysis_id == description.analysis_id
+            && self.display == description.display
+            && self.matches_evaluation(description)
     }
 
     fn matches_evaluation(&self, description: &DerivedDiagnosisDescription) -> bool {
