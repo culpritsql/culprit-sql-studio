@@ -6,17 +6,21 @@ import { TestResult, type TestOutcome } from "../../components/ui/TestResult";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import { sameSsh, sshConfig, sshDraft, type SshDraft } from "../../lib/ssh";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
-import { isSavedConnectionRouteCurrent } from "../../lib/saved-connection-route";
+import { isSavedConnectionRouteCurrent, savedConnectionRouteKey } from "../../lib/saved-connection-route";
 import { engineFacts, UnsupportedEngineError } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import { LatestRequest } from "../../lib/requests";
-import { toast, recordSsh } from "../../lib/store";
+import { loadConnections, toast, recordSsh } from "../../lib/store";
 import { SshFields } from "./SshFields";
 
 type Status = { kind: "idle" } | { kind: "testing" | "saving" } | { kind: "ok"; label: string } | { kind: "error"; error: ApiError; nativeDetail?: string; unsupportedProbe?: boolean };
 
 /** The saved connection's SSH jump host, tested before it is saved. Focus returns where it was. */
 export function SshDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
+  return <SshEditor key={savedConnectionRouteKey(connection)} connection={connection} onClose={onClose} />;
+}
+
+function SshEditor({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const [draft, setDraft] = useState<SshDraft | null>(() => sshDraft(connection.ssh));
   const abort = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
@@ -58,9 +62,12 @@ export function SshDialog({ connection, onClose }: { connection: ConnectionInfo;
       const client = await api();
       if (!current()) return;
       const saved = await client.setSsh(connection, candidate);
-      const close = current();
+      if (!current()) {
+        // The original form retired. Reconcile the committed row without replaying a superseded save.
+        void loadConnections().catch(() => {});
+        return;
+      }
       recordSsh(connection, saved);
-      if (!close) return;
       if (!saved.save_warning) toast(saved.ssh ? t("ui.ssh_setting.saved", { name: connection.name }) : t("ui.ssh_setting.disabled", { name: connection.name }));
       onClose();
     } catch (error) { if (current()) setStatus({ kind: "error", error: errorMessage(error) }); }

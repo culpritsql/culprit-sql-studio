@@ -209,6 +209,26 @@ function noReport(name: string): Promise<never> {
   return Promise.reject({ code: "not_found", message: t("ui.demo_api.no_report", { name }), hint: t("ui.demo_api.no_report_hint") });
 }
 
+function routeChanged() {
+  return { code: "query_failed", message: t("ui.scan_recovery.route_changed"), hint: null, detail: { "collection-stopped": "source-changed" } };
+}
+
+function reportSummary({ snapshot, summary }: Report): ConnectionInfo["last_report"] {
+  return {
+    format: snapshot.format,
+    id: snapshot.id,
+    taken_at: snapshot.taken_at,
+    opportunities: summary.opportunities,
+    headline: summary.headline,
+    takeaway: summary.takeaway ?? null,
+    headline_message: summary.headline_message,
+    takeaway_message: summary.takeaway_message,
+    window_minutes: snapshot.scan_request?.window_minutes ?? null,
+    product: snapshot.server.product,
+    no_workload: snapshot.workload ? null : (summary.no_workload ?? t("ui.demo_api.no_query_history")),
+  };
+}
+
 /** Demo backed by fixtures, for UI work and screenshots outside Tauri. Connection edits live in memory only. */
 export async function demoApi(): Promise<Api> {
   const all = await Promise.all(Object.keys(reports).map((p) => load(nameOf(p))));
@@ -235,19 +255,7 @@ export async function demoApi(): Promise<Api> {
         agent_access: "stats",
         // A report whose statements came from a log: the desktop would have it saved on the connection.
         query_log: r.snapshot.workload?.log != null ? "log/development.log" : null,
-        last_report: {
-          format: r.snapshot.format,
-          id: r.snapshot.id,
-          taken_at: r.snapshot.taken_at,
-          opportunities: r.summary.opportunities,
-          headline: r.summary.headline,
-          takeaway: r.summary.takeaway ?? null,
-          headline_message: r.summary.headline_message,
-          takeaway_message: r.summary.takeaway_message,
-          window_minutes: r.snapshot.scan_request?.window_minutes ?? null,
-          product: r.snapshot.server.product,
-          no_workload: r.snapshot.workload ? null : (r.summary.no_workload ?? t("ui.demo_api.no_query_history")),
-        },
+        last_report: reportSummary(r),
       };
     });
   const demoUpdate = import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo-update");
@@ -279,13 +287,13 @@ export async function demoApi(): Promise<Api> {
     return connection;
   };
   const reportName = (name: string) => aliases.get(name) ?? name;
-  const byConnection = (name: string) => all.find((r) => r?.snapshot.connection === reportName(name)) ?? null;
+  const samples = new Map<string, Report>();
+  for (const report of all) if (report) samples.set(report.snapshot.connection, report);
+  const byConnection = (name: string) => byAlias(name)?.last_report ? samples.get(reportName(name)) ?? null : null;
   const savedConnection = ({ name, preference_scope }: SavedConnectionTarget, lookup = knownConnection) => {
     const current = lookup(name);
     if (!current) throw noConnection(name);
-    if (!preference_scope || current.preference_scope !== preference_scope) {
-      throw { code: "query_failed", message: t("ui.scan_recovery.route_changed"), hint: null, detail: { "collection-stopped": "source-changed" } };
-    }
+    if (!preference_scope || current.preference_scope !== preference_scope) throw routeChanged();
     return current;
   };
   const editConnection = (target: SavedConnectionTarget, edit: (current: ConnectionInfo) => ConnectionInfo) => {
@@ -298,8 +306,7 @@ export async function demoApi(): Promise<Api> {
     if (current.auth !== "password") throw { code: "invalid_input", message: t("ui.demo_api.unsupported"), hint: null };
   };
   const reportForTarget = (target: SavedConnectionTarget) => byConnection(savedConnection(target).name);
-  const selectedReport = (target: SavedConnectionTarget, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
-    const report = reportForTarget(target);
+  const selectedReport = (report: Report | null, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
     if (!report || !samePopulation(report.snapshot.native_workload_selector ?? null, population)) return null;
     const request = report.snapshot.scan_request;
     return { ...report, snapshot: { ...report.snapshot, scan_request: {
@@ -445,7 +452,7 @@ export async function demoApi(): Promise<Api> {
     },
     scanRecoveryStatus: unsupported,
     acknowledgeScanQuiescence: unsupported,
-    latestReport: async (target, windowMinutes, population) => selectedReport(target, windowMinutes, population),
+    latestReport: async (target, windowMinutes, population) => selectedReport(reportForTarget(target), windowMinutes, population),
     reportAt: async (target, reportId) => {
       const report = reportForTarget(target);
       return report?.snapshot.id === reportId ? structuredClone(report) : unsupported();
@@ -460,10 +467,16 @@ export async function demoApi(): Promise<Api> {
       return sample ? { ...sample, taken_at: new Date().toISOString() } : unsupported();
     },
     scan: async (target, windowMinutes, population) => {
+      const current = sshTargets.capture(savedConnection(target));
       await new Promise((r) => setTimeout(r, 900));
-      const report = selectedReport(target, windowMinutes, population);
+      if (!current()) throw routeChanged();
+      const name = reportName(savedConnection(target).name);
+      const report = selectedReport(samples.get(name) ?? null, windowMinutes, population);
       if (!report) return unsupported();
-      return { ...report, snapshot: { ...report.snapshot, taken_at: new Date().toISOString() } };
+      const scanned = { ...report, snapshot: { ...report.snapshot, taken_at: new Date().toISOString() } };
+      editConnection(target, (saved) => ({ ...saved, last_report: reportSummary(scanned) }));
+      samples.set(name, scanned);
+      return scanned;
     },
     brief: async (name, reportId, id) => byConnection(name)?.snapshot.id === reportId
       ? `# ${id}\n\nThe agent brief is generated by the desktop app and the CLI (\`culprit show\`).` : unsupported(),

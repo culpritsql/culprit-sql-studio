@@ -1479,6 +1479,40 @@ fn an_ssh_retarget_hides_only_the_interactive_cache_and_card_until_the_first_sca
 }
 
 #[test]
+fn rotating_only_the_ssh_identity_preserves_preferences_but_detaches_the_previous_report() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let connections = ws.connections();
+    let set_identity = |file: &str| {
+        let ssh = culprit_protocol::connection::SshConfig {
+            destination: "reader@bastion.example".into(),
+            port: Some(2222),
+            identity_file: Some(home.path().join(file).to_string_lossy().into_owned()),
+        };
+        connections.set_ssh("pilot", Some(ssh)).unwrap()
+    };
+    let original = set_identity("old-key");
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
+    let id = saved.snapshot.id.as_str();
+    let path = crate::reports::report_path(&ws.reports().directory("pilot").unwrap(), id).unwrap();
+    assert_eq!(connections.get("pilot").unwrap().last_report.unwrap().id, id);
+
+    let rotated = set_identity("new-key");
+    assert_eq!(rotated.preference_scope, original.preference_scope);
+    assert!(rotated.last_report.is_none());
+    assert!(connections.get("pilot").unwrap().last_report.is_none());
+    let read = |target| ws.report_for_target("pilot", &rotated.preference_scope, target);
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+    let refusal = read(crate::ReportTarget::Exact(id)).unwrap_err();
+    assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
+    let refusal = ws.agent_read("pilot").unwrap().report(None, Some(id)).unwrap_err();
+    assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
+    assert_eq!(crate::reports::load(&path).unwrap().snapshot.id, id);
+}
+
+#[test]
 fn a_legacy_unowned_scan_stays_visible_and_replayable_without_a_route_stamp() {
     let home = tempfile::tempdir().unwrap();
     let ws = configured(home.path(), &Arc::new(State::default()));

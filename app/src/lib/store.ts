@@ -124,8 +124,8 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   if (next.connections && state.active && next.active === undefined) {
     const previous = state.connections.find((row) => row.name === state.active);
     const current = next.connections.find((row) => row.name === state.active);
-    if (previous && (!current || !sameSavedTarget(previous, current))) {
-      // An external removal or replacement retires the report, pending work and editor for this alias.
+    if (previous && (!current || !sameReportRoute(previous, current))) {
+      // Retire pending work even when an SSH credential change keeps the same device preferences.
       next = { ...next, ...closedConnection(state) };
     }
   }
@@ -254,25 +254,32 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
 }
 
 /** Only the initiating target can receive a late save. */
-function editingTarget(connection: ConnectionInfo, saved: ConnectionInfo): ConnectionInfo | undefined {
+function editingTarget(connection: ConnectionInfo, saved = connection): ConnectionInfo | undefined {
   const current = getState().connections.find((row) => row.name === connection.name);
   return current && saved.name === connection.name && sameConnectionTarget(current, connection) ? current : undefined;
 }
 
-/** An identity file changes credentials. A different jump host can change the database. */
+/** Report ownership includes the complete SSH route. Device preferences omit the identity file. */
+function sameReportRoute(a: ConnectionInfo, b: ConnectionInfo): boolean {
+  return sameSavedTarget(a, b) && sameSsh(a.ssh, b.ssh);
+}
+
 export function recordSsh(connection: ConnectionInfo, saved: ConnectionInfo): void {
   const current = editingTarget(connection, saved);
   if (!current) return;
-  const updated = sameSavedTarget(current, saved) ? { ...current, ssh: saved.ssh, save_warning: saved.save_warning } : saved;
-  recordConnectionSaves([updated]);
+  recordConnectionSaves([{
+    ...current, ssh: saved.ssh, preference_scope: saved.preference_scope, save_warning: saved.save_warning,
+    last_report: sameReportRoute(current, saved) ? current.last_report : saved.last_report,
+  }]);
 }
 
 /** Preserve newer scan metadata. A follow-up scan must still belong to the same target. */
 export function showCommittedEdit(connection: ConnectionInfo, saved: ConnectionInfo, close?: () => void): boolean {
   const current = editingTarget(connection, saved);
   if (!current || !sameSavedTarget(current, saved)) return false;
-  showCommittedSave([{ ...saved, last_report: current.last_report }], close);
-  return true;
+  const sameRoute = sameReportRoute(current, saved);
+  showCommittedSave([sameRoute ? { ...saved, last_report: current.last_report } : saved], close);
+  return sameRoute;
 }
 
 /** A refresh can fail independently of an already committed save. */
@@ -286,8 +293,8 @@ export function showCommittedSave(saved: readonly ConnectionInfo[], close?: () =
 }
 
 function sameConnectionTarget(a: ConnectionInfo, b: ConnectionInfo): boolean {
-  return sameSavedTarget(a, b) && a.host === b.host && a.port === b.port && a.database === b.database
-    && a.user === b.user && a.auth === b.auth && sameSsh(a.ssh, b.ssh);
+  return sameReportRoute(a, b) && a.host === b.host && a.port === b.port && a.database === b.database
+    && a.user === b.user && a.auth === b.auth;
 }
 
 export async function loadConnections(onRefreshFailure?: (error: unknown) => void): Promise<ConnectionInfo[]> {
@@ -318,7 +325,7 @@ function stillSaved(owner: ConnectionInfo): boolean {
 export async function renameConnection(expected: ConnectionInfo, next: string): Promise<void> {
   if (!admitEngine(expected.engine)) throw { code: "unsupported", message: unsupportedEngineMessage(expected.engine), hint: null };
   const client = await api();
-  if (!stillSaved(expected)) return;
+  if (!editingTarget(expected)) return;
   const saved = await client.renameConnection(expected, next);
   if (!stillSaved(expected)) return;
   recordConnectionRename(expected, saved);
@@ -330,22 +337,22 @@ export async function renameConnection(expected: ConnectionInfo, next: string): 
 export function recordConnectionRename(expected: ConnectionInfo, saved: ConnectionInfo): void {
   const current = getState();
   const old = expected.name;
-  const previous = current.connections.find((row) => row.name === old);
-  if (!previous || !sameSavedTarget(previous, expected)) return;
+  const previous = editingTarget(expected);
+  if (!previous) return;
   const destination = current.connections.find((row) => row.name === saved.name);
-  if (destination && !sameSavedTarget(destination, expected)) return;
+  if (destination && !sameReportRoute(destination, expected)) return;
   connectionRequests.invalidate();
   const connections = current.connections
     .filter((row) => row.name !== saved.name || row.name === old)
     .map((row) => row.name === old ? saved : row);
-  if (!sameSavedTarget(previous, saved)) {
-    // Another client reused this alias. Removing the old target retires its session.
+  const tabError = renameLegacyEditorTabs(previous, saved);
+  if (tabError) toast(tabError);
+  if (!sameReportRoute(previous, saved)) {
+    // The returned row can keep the same preferences after a concurrent SSH key rotation.
     setState({ connections });
     return;
   }
   const active = current.active === old;
-  const tabError = renameLegacyEditorTabs(previous, saved);
-  if (tabError) toast(tabError);
   const resume = active && (current.report.status === "loading" || (current.report.status === "ready" && current.report.scanning));
   setState({ connections, ...(active ? {
     active: saved.name,
