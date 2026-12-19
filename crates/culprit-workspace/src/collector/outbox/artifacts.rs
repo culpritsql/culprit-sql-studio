@@ -14,7 +14,10 @@ use crate::collector::record_verification::{
 };
 pub(crate) use crate::collector::record_verification::{NoObservation, VerificationObserver};
 use culprit_core::telemetry::*;
-use culprit_model::{Error, Result};
+use culprit_model::{
+    Error, ErrorDetail, Result,
+    error::{FailureClass, IoFailure},
+};
 pub(crate) use read::{CanonicalRows, MAX_CANONICAL_ROWS};
 use std::{collections::HashSet, io::Read, path::Path};
 
@@ -82,26 +85,36 @@ pub(super) fn manifest_observed(
 }
 
 #[derive(Debug)]
-pub(super) enum ValidationError {
-    Admission(Error),
+pub(crate) enum ValidationError {
+    /// The owner or storage was unavailable. Preserve the capture for another verification.
+    Unavailable(Error),
     Artifact(Error),
 }
 
 impl From<Error> for ValidationError {
     fn from(error: Error) -> Self {
-        Self::Artifact(error)
+        if error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Storage))
+            || matches!(
+                error.diagnostic().and_then(|diagnostic| diagnostic.class),
+                Some(FailureClass::Io { kind: IoFailure::Permission | IoFailure::Full, .. })
+            )
+        {
+            Self::Unavailable(error)
+        } else {
+            Self::Artifact(error)
+        }
     }
 }
 
 impl From<ValidationError> for Error {
     fn from(error: ValidationError) -> Self {
         match error {
-            ValidationError::Admission(error) | ValidationError::Artifact(error) => error,
+            ValidationError::Unavailable(error) | ValidationError::Artifact(error) => error,
         }
     }
 }
 
-type ValidationResult = std::result::Result<ValidatedCapture, ValidationError>;
+pub(crate) type ValidationResult<T = ValidatedCapture> = std::result::Result<T, ValidationError>;
 
 pub(super) fn validate(
     admission: &dyn CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
@@ -220,9 +233,12 @@ pub(super) fn validate_authenticated_payload(
     let id = source.target.engine();
     culprit_model::OwnerVisitor::walk(source, &mut |owner| owner == &id)
         .map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
-    let owner = admission.require(&id).map_err(ValidationError::Admission)?;
+    let owner = admission.require(&id).map_err(ValidationError::Unavailable)?;
     if owner.id() != id {
-        return Err(ValidationError::Admission(locate_error!(integrity(), "outbox.manifest.admission_matches_owner")));
+        return Err(ValidationError::Unavailable(locate_error!(
+            integrity(),
+            "outbox.manifest.admission_matches_owner"
+        )));
     }
     admission.check_description(source).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     if !source.observation.covers_request() {

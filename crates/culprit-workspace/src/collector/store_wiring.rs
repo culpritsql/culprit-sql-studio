@@ -4,14 +4,17 @@ use crate::collector::{
     capture::CaptureAdmission,
     diagnostics,
     outbox::{
-        CaptureStore, Outbox, artifacts::ValidatedCapture, extensions::OutboxExtensions,
-        qualification_types::QualificationLeases, repository::Capture,
+        CaptureStore, Outbox,
+        artifacts::{ValidatedCapture, ValidationError, ValidationResult},
+        extensions::OutboxExtensions,
+        qualification_types::QualificationLeases,
+        repository::Capture,
     },
     synthesis,
 };
 use culprit_core::telemetry::{BuiltinCaptureFiles, CollectionRequest, CollectionSelection, OutboxStatus};
-use culprit_model::Result;
-use culprit_protocol::OutboxLimits;
+use culprit_model::{ErrorDetail, Result, error_detail::OutboxProblem, locate_error};
+use culprit_protocol::{OutboxCaptureState, OutboxLimits};
 use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,12 +73,27 @@ impl OutboxExtensions for CollectorExtensions {
         Ok(())
     }
 
-    fn verify_before_commit(&mut self, store: &mut CaptureStore, validated: &ValidatedCapture) -> Result<()> {
+    fn verify_before_commit(&mut self, store: &mut CaptureStore, validated: &ValidatedCapture) -> ValidationResult<()> {
         if validated.manifest.description.as_ref().is_some_and(|source| source.observation.is_source_read_result())
             && let Some(intent) = validated.manifest.investigation_intent()?
+            && let Err(error) = store.verify_investigation_intent(intent)
         {
-            // Authenticate both exact originals before the queue/pin/Ready transaction becomes visible.
-            store.verify_investigation_intent(intent)?;
+            // Only a durable quarantine makes a failed prerequisite terminal. A restored
+            // original may have no local capture, and admission or storage may recover.
+            for parent in intent.focus.references().chain(intent.shared_owner.as_deref()) {
+                match store.journal.capture(&parent.capture.observation_id) {
+                    Ok(capture) if capture.state == OutboxCaptureState::Quarantined => {
+                        return Err(ValidationError::Artifact(locate_error!(
+                            OutboxProblem::Integrity.error(),
+                            "outbox.investigation.prerequisite_quarantined"
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(missing) if missing.detail == Some(ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {}
+                    Err(failure) => return Err(ValidationError::Unavailable(failure)),
+                }
+            }
+            return Err(ValidationError::Unavailable(error));
         }
         Ok(())
     }

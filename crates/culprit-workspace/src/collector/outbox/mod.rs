@@ -89,6 +89,7 @@ pub(crate) struct CaptureStore {
     pub(crate) journal: repository::Journal,
     pub(crate) lifecycle: StoreLifecycle,
     pub(crate) authority: RevisionAuthority,
+    recovery_quarantines: Option<OutboxQuarantines>,
 }
 
 pub(crate) struct Files {
@@ -253,6 +254,7 @@ impl Files {
                 journal,
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
+                recovery_quarantines: None,
             },
             extensions,
             _owner: owner,
@@ -277,6 +279,7 @@ impl Files {
                 journal,
                 lifecycle: StoreLifecycle::initial(),
                 authority: identity.authority,
+                recovery_quarantines: None,
             },
             extensions,
             _owner: owner,
@@ -301,17 +304,33 @@ impl Files {
         self.check_inventory()?;
         self.resume_eviction()?;
         self.resume_discard()?;
+        // A prerequisite can itself be quarantined while checking a sealed result.
+        // Observe actual transitions, including those outside the unfinished list.
+        self.recovery_quarantines = Some(OutboxQuarantines::default());
+        let recovered = self.recover_unfinished();
+        let quarantines = self.recovery_quarantines.take().unwrap_or_default();
+        let mut report = recovered?;
+        report.quarantined = quarantines.entries.len() as u32 + quarantines.omitted;
+        report.quarantine_details = quarantines.entries;
+        report.quarantine_rules = quarantines.quarantine_rules;
+        report.omitted_quarantine_details = quarantines.omitted;
+        report.source_debts = self.journal.debts()?;
+        self.lifecycle.finish_recovery();
+        Ok(report)
+    }
+
+    fn recover_unfinished(&mut self) -> Result<OutboxRecovery> {
         let mut report = OutboxRecovery::default();
         for capture in self.journal.unfinished()? {
             let directory = self.directory(&capture.identity.observation_id)?;
-            if capture.source_work == SourceWorkState::Quiescent && directory.join("manifest.json").is_file() {
-                match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
-                    Ok(validated) => {
-                        self.commit_capture(&capture, &validated)?;
+            if capture.source_work == SourceWorkState::Quiescent && present(&directory.join("manifest.json"))? {
+                match self.commit_candidate(&capture, &directory) {
+                    Ok(candidate) => {
+                        self.prepare_capture_commit(&candidate)?.commit()?;
                         report.committed += 1;
                         continue;
                     }
-                    Err(ValidationError::Admission(error)) => return Err(error),
+                    Err(ValidationError::Unavailable(error)) => return Err(error),
                     Err(ValidationError::Artifact(_))
                         if attempts::read_manifest(&self.root, &self.journal, &capture).is_ok_and(|recorded| {
                             recorded.is_some_and(|original| original.manifest.status != CollectionStatus::Complete)
@@ -323,15 +342,6 @@ impl Files {
                             capture.charge_artifacts(measure(&directory)?)?,
                             rule.as_ref(),
                         )?;
-                        report.quarantined += 1;
-                        crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.clone());
-                        if report.quarantine_details.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
-                            report
-                                .quarantine_details
-                                .push(RecoveredQuarantine { observation_id: capture.identity.observation_id, rule });
-                        } else {
-                            report.omitted_quarantine_details += 1;
-                        }
                         continue;
                     }
                 }
@@ -357,8 +367,6 @@ impl Files {
             )?;
             report.interrupted += 1;
         }
-        report.source_debts = self.journal.debts()?;
-        self.lifecycle.finish_recovery();
         Ok(report)
     }
     pub fn acknowledge_source_quiescence(&mut self, observation_id: &str) -> Result<()> {
@@ -431,7 +439,7 @@ impl CaptureStore {
         });
         match verified {
             Ok(validated) => Ok(validated),
-            Err(ValidationError::Admission(error)) => Err(error),
+            Err(ValidationError::Unavailable(error)) => Err(error),
             Err(ValidationError::Artifact(error)) if observer.caller_refused(&error) => Err(error),
             Err(ValidationError::Artifact(error)) => {
                 self.quarantine_capture(
@@ -459,7 +467,19 @@ impl CaptureStore {
             bytes,
             None,
             rule,
-        )
+        )?;
+        if let Some(report) = &mut self.recovery_quarantines {
+            crate::collector::quarantine::count_rule(&mut report.quarantine_rules, rule.cloned());
+            if report.entries.len() < crate::collector::quarantine::MAX_REPORTED_ENTRIES {
+                report.entries.push(RecoveredQuarantine {
+                    observation_id: capture.identity.observation_id.clone(),
+                    rule: rule.cloned(),
+                });
+            } else {
+                report.omitted += 1;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn fail_capture(
@@ -693,14 +713,26 @@ impl Files {
     }
 }
 
+/// The sealed capture and its exact prerequisites passed the same checks on finish and recovery.
+struct CommitCandidate<'a> {
+    capture: &'a repository::Capture,
+    validated: artifacts::ValidatedCapture,
+}
+
 impl Files {
-    fn prepare_capture_commit<'a>(
-        &'a mut self,
-        capture: &repository::Capture,
-        validated: &artifacts::ValidatedCapture,
-    ) -> Result<repository::PreparedCommit<'a>> {
-        // A complete manifest may have survived a crash. Recheck its parents before either path opens the transaction.
-        self.extensions.verify_before_commit(&mut self.store, validated)?;
+    fn commit_candidate<'a>(
+        &mut self,
+        capture: &'a repository::Capture,
+        directory: &Path,
+    ) -> artifacts::ValidationResult<CommitCandidate<'a>> {
+        let validated = artifacts::validate(self.capture_admission.as_ref(), directory, capture, None)?;
+        self.extensions.verify_before_commit(&mut self.store, &validated)?;
+        Ok(CommitCandidate { capture, validated })
+    }
+
+    fn prepare_capture_commit(&mut self, candidate: &CommitCandidate<'_>) -> Result<repository::PreparedCommit<'_>> {
+        let capture = candidate.capture;
+        let validated = &candidate.validated;
         let extensions = self.extensions.as_ref();
         self.store.journal.prepare_capture_commit(capture, validated, |tx, current| {
             extensions.on_capture_committed(tx, capture, validated)?;
@@ -714,9 +746,6 @@ impl Files {
             connection_control::complete_output(tx, validated)?;
             Ok(())
         })
-    }
-    fn commit_capture(&mut self, capture: &repository::Capture, validated: &artifacts::ValidatedCapture) -> Result<()> {
-        self.prepare_capture_commit(capture, validated)?.commit()
     }
     pub(crate) fn finish(&mut self, reservation: Reservation) -> Result<()> {
         self.finish_with_connection(reservation, None)
@@ -743,7 +772,7 @@ impl Files {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
         let recorded = attempts::read_manifest(&self.root, &self.journal, &capture);
-        if !directory.exists()
+        if !present(&directory)?
             || recorded.as_ref().is_ok_and(|recorded| {
                 recorded.as_ref().is_some_and(|recorded| recorded.manifest.status != CollectionStatus::Complete)
             })
@@ -765,9 +794,9 @@ impl Files {
                 }),
             );
         }
-        match artifacts::validate(self.capture_admission.as_ref(), &directory, &capture, None) {
-            Ok(validated) => self.commit_capture(&capture, &validated),
-            Err(ValidationError::Admission(error)) => Err(error),
+        match self.commit_candidate(&capture, &directory) {
+            Ok(candidate) => self.prepare_capture_commit(&candidate)?.commit(),
+            Err(ValidationError::Unavailable(error)) => Err(error),
             Err(ValidationError::Artifact(error)) => {
                 self.quarantine_capture(
                     &capture,
@@ -780,8 +809,12 @@ impl Files {
     }
 }
 
+fn present(path: &Path) -> Result<bool> {
+    path.try_exists().map_err(|error| io_failure_at(locate_error!(storage()), &error, path))
+}
+
 fn measure(directory: &Path) -> Result<u64> {
-    if !directory.exists() {
+    if !present(directory)? {
         return Ok(0);
     }
     let mut bytes = 0_u64;

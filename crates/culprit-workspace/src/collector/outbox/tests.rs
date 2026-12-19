@@ -934,14 +934,8 @@ async fn crash_child() {
             .run(|| {
                 move |files| -> Result<()> {
                     let capture = files.journal.capture(&manifest.capture.observation_id).unwrap();
-                    let validated = artifacts::validate(
-                        crate::collector::capture::test_capture_admission().as_ref(),
-                        &directory,
-                        &capture,
-                        None,
-                    )
-                    .unwrap();
-                    let _transaction = files.prepare_capture_commit(&capture, &validated).unwrap();
+                    let candidate = files.commit_candidate(&capture, &directory).unwrap();
+                    let _transaction = files.prepare_capture_commit(&candidate).unwrap();
                     std::process::exit(73);
                 }
             })
@@ -951,6 +945,21 @@ async fn crash_child() {
     lease.finish().await.unwrap();
     std::process::exit(73);
 }
+#[test]
+fn temporary_storage_failures_do_not_establish_artifact_damage() {
+    use culprit_model::error::{FailureClass, IoFailure};
+    assert!(matches!(ValidationError::from(storage()), ValidationError::Unavailable(_)));
+    let read_error = |kind| {
+        ValidationError::from(problem(OutboxProblem::Integrity).with_class(FailureClass::Io { kind, code: None }))
+    };
+    for kind in [IoFailure::Permission, IoFailure::Full] {
+        assert!(matches!(read_error(kind), ValidationError::Unavailable(_)));
+    }
+    for kind in [IoFailure::NotFound, IoFailure::Corrupt] {
+        assert!(matches!(read_error(kind), ValidationError::Artifact(_)));
+    }
+}
+
 #[tokio::test]
 async fn process_death_at_each_commit_boundary_recovers_without_a_source_read() {
     for phase in ["reserved", "active", "sealed", "transaction", "committed"] {

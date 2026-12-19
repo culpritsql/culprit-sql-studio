@@ -88,11 +88,11 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
             _ => {}
         }
         let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
-        let recovered = outbox.recover().await;
+        let recovered = outbox.recover().await.unwrap();
         let status = outbox.status(100, None).await.unwrap();
         let entry = status.entries.iter().find(|row| row.capture.observation_id == result).unwrap();
         if damage == "none" {
-            assert_eq!(recovered.unwrap().committed, 1);
+            assert_eq!((recovered.committed, recovered.quarantined), (1, 0));
             assert_eq!(entry.state, OutboxCaptureState::Ready);
             let input = outbox.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
             assert_eq!(
@@ -100,12 +100,86 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
                 DiagnosticInputState::Pending
             );
         } else {
-            assert!(recovered.is_err(), "{damage}");
-            assert_eq!(entry.state, OutboxCaptureState::Capturing, "{damage}");
+            assert_eq!((recovered.committed, recovered.quarantined), (0, 2), "{damage}");
+            assert_eq!(entry.state, OutboxCaptureState::Quarantined, "{damage}");
+            assert_eq!(
+                entry.quarantine_rule.as_ref().unwrap().as_str(),
+                "outbox.investigation.prerequisite_quarantined"
+            );
+            assert_eq!(recovered.quarantine_rules, status.quarantine_rules);
+            let damaged = if damage == "missing basis" { &basis } else { &prerequisite };
+            assert_eq!(recovered.quarantine_details[0].observation_id, *damaged);
+            assert_eq!(recovered.quarantine_details[1].observation_id, result);
             assert!(outbox.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_err());
             assert!(!outbox.investigation_parent_keys().await.unwrap().is_empty());
         }
+        assert_eq!(status.unfinished, 0);
+        drop(outbox);
+        let mut reopened = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+        let second = reopened.recover().await.unwrap();
+        assert_eq!((second.committed, second.interrupted, second.quarantined), (0, 0, 0));
+        assert_eq!(reopened.status(100, None).await.unwrap().quarantine_rules, status.quarantine_rules);
     }
+}
+
+#[tokio::test]
+async fn unavailable_parent_admission_keeps_the_sealed_capture_retryable() {
+    use culprit_model::{EngineId, ResolvedEngine, error_detail::OutboxProblem};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct AdmitChildOnly(AtomicBool);
+    impl culprit_protocol::CaptureFileAdmission<CollectionDescription, TelemetryRecord> for AdmitChildOnly {
+        fn require(&self, id: &EngineId) -> culprit_model::Result<ResolvedEngine> {
+            if self.0.swap(true, Ordering::SeqCst) {
+                return Err(OutboxProblem::Storage.error());
+            }
+            culprit_portable_roster::builtin_roster().require(id)
+        }
+    }
+
+    let mut runtime = Runtime::from_fixture(fixture().await).await;
+    let (result, _, _) = sealed_source_read(&mut runtime).await;
+    let root = runtime.fixture._directory.path().join("outbox");
+    drop(runtime.fixture.outbox);
+    let mut blocked = Outbox::open(Arc::new(AdmitChildOnly(AtomicBool::new(false))), &root).unwrap();
+    let error = blocked.recover().await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Storage)));
+    let status = blocked.status(100, None).await.unwrap();
+    assert_eq!(status.unfinished, 1);
+    assert!(status.entries.iter().all(|row| row.state != OutboxCaptureState::Quarantined));
+    assert!(blocked.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_err());
+    assert!(!blocked.investigation_parent_keys().await.unwrap().is_empty());
+    drop(blocked);
+
+    let mut retry = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    assert_eq!(retry.recover().await.unwrap().committed, 1);
+    assert!(retry.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_ok());
+}
+
+#[tokio::test]
+async fn sealed_result_can_use_the_authenticated_restored_basis_without_local_files() {
+    let archive = tempfile::tempdir().unwrap();
+    let contract =
+        Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
+            .unwrap();
+    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let owner = store.acquire().await.unwrap();
+    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(owner.fence())).await).await;
+    let (result, basis, _) = sealed_source_read(&mut runtime).await;
+    let archived = archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let restored = load_diagnostic_input(&store, &archived[&basis].manifest().range_id).await.unwrap();
+    let root = runtime.fixture._directory.path().join("outbox");
+    drop(runtime.fixture.outbox);
+    std::fs::remove_file(root.join("captures").join(&basis).join("manifest.json")).unwrap();
+
+    let mut reopened = Outbox::open(crate::collector::capture::test_capture_admission(), &root).unwrap();
+    reopened.cache_diagnostic_evidence("saved-source", restored).await.unwrap();
+    let recovered = reopened.recover().await.unwrap();
+    assert_eq!((recovered.committed, recovered.quarantined), (1, 0));
+    assert!(reopened.diagnostic_input(&result, DIAGNOSTIC_CONTROLLER_VERSION).await.is_ok());
 }
 
 pub(in crate::collector::fleet::investigations::tests) async fn restart(
