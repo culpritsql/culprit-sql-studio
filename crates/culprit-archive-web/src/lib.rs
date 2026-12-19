@@ -375,7 +375,7 @@ impl ArchiveWebApp {
                     match parsed {
                         Ok(req) => {
                             let roster = self.roster.clone();
-                            let res = run_blocking(move || {
+                            let res = run_blocking(cancellation, move || {
                                 let plans = plan_scope(&roster);
                                 let plan =
                                     culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
@@ -393,7 +393,7 @@ impl ArchiveWebApp {
                     match parsed {
                         Ok(req) => {
                             let roster = self.roster.clone();
-                            let res = run_blocking(move || -> Result<PlanDiff> {
+                            let res = run_blocking(cancellation, move || -> Result<PlanDiff> {
                                 let plans = plan_scope(&roster);
                                 let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
                                 let diff = culprit_plans::compare_in(
@@ -415,9 +415,10 @@ impl ArchiveWebApp {
                     match parsed {
                         Ok(req) => {
                             let roster = self.roster.clone();
-                            let res =
-                                run_blocking(move || -> Result<ExportFile> { disclosure::export_plan(req, &roster) })
-                                    .await;
+                            let res = run_blocking(cancellation, move || -> Result<ExportFile> {
+                                disclosure::export_plan(req, &roster)
+                            })
+                            .await;
                             respond_result(res)
                         }
                         Err(err) => json_error(400, &err),
@@ -428,9 +429,10 @@ impl ArchiveWebApp {
                     match parsed {
                         Ok(req) => {
                             let roster = self.roster.clone();
-                            let res =
-                                run_blocking(move || -> Result<ExportFile> { disclosure::export_diff(req, &roster) })
-                                    .await;
+                            let res = run_blocking(cancellation, move || -> Result<ExportFile> {
+                                disclosure::export_diff(req, &roster)
+                            })
+                            .await;
                             respond_result(res)
                         }
                         Err(err) => json_error(400, &err),
@@ -658,19 +660,31 @@ fn exported_at() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
 }
 
-async fn run_blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+async fn run_blocking<T: Send + 'static>(
+    cancellation: &CancellationToken,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let guard = OperationGuard::new(QUERY_TIMEOUT)?;
     let handle = guard.handle();
-    let permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire())
-        .await
-        .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
-        .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?;
+    let permit = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(culprit_model::limits::timeout_error()),
+        permit = tokio::time::timeout(handle.remaining(), BLOCKING_TASKS.acquire()) => permit
+            .map_err(|_| Error::new(ErrorCode::Timeout, t!("engine.operation.busy")))?
+            .map_err(|_| Error::internal(t!("engine.operation.unavailable")))?,
+    };
+    let cancellation = cancellation.clone();
     let language = culprit_model::i18n::LanguageContext::current();
     tokio::task::spawn_blocking(move || {
         language.run(move || {
             let _permit = permit;
-            handle.check()?;
-            work()
+            let check = || {
+                if cancellation.is_cancelled() { Err(culprit_model::limits::timeout_error()) } else { handle.check() }
+            };
+            check()?;
+            let result = work();
+            check()?;
+            result
         })
     })
     .await
@@ -697,6 +711,33 @@ mod tests {
     use culprit_core::{IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseWindowReport};
     use culprit_evidence::reader_contract::WarehouseFleetTask;
     use culprit_protocol::{CollectedEvidenceMetrics, WarehouseFleetReport, WarehouseFleetSummary};
+
+    #[tokio::test]
+    async fn cancelled_plan_work_never_starts_or_publishes_a_late_result() {
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let skipped = run_blocking::<()>(&cancelled, || panic!("cancelled before admission")).await;
+        assert_eq!(skipped.unwrap_err().code, ErrorCode::Timeout);
+
+        let cancellation = CancellationToken::new();
+        let child = cancellation.child_token();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let task = tokio::spawn(async move {
+            run_blocking(&child, move || {
+                started.send(()).unwrap();
+                wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                Ok(())
+            })
+            .await
+        });
+        ready.await.unwrap();
+        cancellation.cancel();
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished(), "the worker still owns its permit");
+        release.send(()).unwrap();
+        assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
+    }
 
     fn zero_metrics() -> CollectedEvidenceMetrics {
         CollectedEvidenceMetrics {
