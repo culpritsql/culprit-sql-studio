@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, errorMessage } from "../../../lib/api";
 import { t } from "../../../lib/i18n";
-import { loadConnections } from "../../../lib/store";
+import { showCommittedSave } from "../../../lib/store";
 import { CardEditor } from "./CardEditor";
 
 /** Discovered password-auth databases arrive without a secret; this stores one in the OS keychain. */
@@ -11,10 +11,9 @@ export function PasswordEditor({ name, onDone }: { name: string; onDone: () => v
   const save = async () => {
     if (!password) return;
     try {
-      await (await api()).setPassword(name, password);
+      const saved = await (await api()).setPassword(name, password);
       setPassword("");
-      onDone();
-      await loadConnections();
+      showCommittedSave([saved], onDone);
     } catch (e) {
       setError(errorMessage(e).message);
     }

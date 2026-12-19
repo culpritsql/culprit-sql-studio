@@ -17,7 +17,7 @@ test("an unknown saved connection can be listed and removed without starting a r
     database: "orders",
     user: null,
     auth: "password",
-    has_secret: true,
+    preference_scope: "unknown-fixture", has_secret: true,
     display: "db.example",
     last_report: null,
     agent_access: "off",

@@ -228,7 +228,7 @@ export async function demoApi(): Promise<Api> {
         database: r.snapshot.server.database,
         user: null,
         auth,
-        has_secret: auth === "password",
+        preference_scope: `demo-${r.snapshot.connection}`, has_secret: auth === "password",
         display: r.snapshot.server.database,
         agent_access: "stats",
         // A report whose statements came from a log: the desktop would have it saved on the connection.

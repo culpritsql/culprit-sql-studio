@@ -11,7 +11,7 @@ import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, ENGINE
 import { t, useLanguage } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
 import { LatestRequest } from "../../lib/requests";
-import { loadConnections, openConnection } from "../../lib/store";
+import { openConnection, showCommittedSave } from "../../lib/store";
 import { remember, rememberedChoice } from "../../lib/prefs";
 import { SshFields } from "./SshFields";
 import { sshConfig, type SshDraft } from "../../lib/ssh";
@@ -201,10 +201,10 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       setSaving(true);
       const saved = await client.addConnection(candidate);
       if (engine) remember(ENGINE_KEY, engine);
-      await loadConnections();
-      if (!current()) return;
-      onDone();
-      openConnection(saved.name);
+      showCommittedSave([saved], current() ? () => {
+        onDone();
+        void openConnection(saved.name);
+      } : undefined);
     } catch (e) {
       if (current()) showConnectionError(e);
     } finally {

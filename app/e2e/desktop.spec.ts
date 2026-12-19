@@ -26,7 +26,7 @@ const changes = fixture<Record<typeof name, Changes>>("changes.sample")[name];
 const connection: ConnectionInfo = {
   name, engine: snapshot.server.engine, environment: snapshot.environment,
   host: "localhost", port: 1433, database: snapshot.server.database, user: null, auth: "password",
-  has_secret: true, display: snapshot.server.database, agent_access: "off", query_log: null,
+  preference_scope: "desktop-fixture", has_secret: true, display: snapshot.server.database, agent_access: "off", query_log: null,
   last_report: {
     format: snapshot.format, id: snapshot.id, taken_at: snapshot.taken_at,
     opportunities: summary.opportunities, headline: summary.headline, takeaway: summary.takeaway ?? null,

@@ -12,7 +12,7 @@ import { ago, byPeriod, bytes, count, duration, percent } from "../lib/format";
 import { workloadReadNote, workloadSource, windowPhrase, windowUnknown } from "../lib/rates";
 import { useHotkeys } from "../lib/hotkeys";
 import { key, t, useLanguage } from "../lib/i18n";
-import { changeRequest, setState, useStore } from "../lib/store";
+import { changeRequest, setState, useDismissals, useStore } from "../lib/store";
 import { planFlags, trendNote, WorkloadTrend } from "../components/Trends";
 import { chartEvents } from "../components/ChangeTimeline";
 import { MarkButton } from "../components/MarkButton";
@@ -72,7 +72,7 @@ function requestedRange(request: ChangeRequest | null, end: number): Range | nul
 export function Overview({ report }: { report: Report }) {
   const language = useLanguage();
   const selected = useStore((s) => s.finding);
-  const dismissed = useStore((s) => s.dismissed);
+  const { dismissed } = useDismissals(report);
   const changes = useStore((s) => s.changes);
   const [category, setCategory] = useState<Category | "all">("all");
   const [filter, setFilter] = useState("");
@@ -88,15 +88,15 @@ export function Overview({ report }: { report: Report }) {
     return report.findings.filter((f) => {
       if (!showContext && !q && !isActionable(f) && f.id !== selected) return false;
       if (category !== "all" && f.category !== category) return false;
-      if (!showDismissed && dismissed[f.id]) return false;
+      if (!showDismissed && dismissed.has(f.id)) return false;
       if (!q) return true;
       return `${f.title} ${f.subject.name} ${f.id}`.toLowerCase().includes(q);
     });
   }, [report.findings, category, filter, dismissed, showDismissed, showContext, selected]);
 
-  const dismissedCount = report.findings.filter((f) => dismissed[f.id]).length;
+  const dismissedCount = report.findings.filter((f) => dismissed.has(f.id)).length;
   // Chips count what their filter would list: dismissed findings only while they're shown.
-  const listed = showDismissed ? report.findings : report.findings.filter((f) => !dismissed[f.id]);
+  const listed = showDismissed ? report.findings : report.findings.filter((f) => !dismissed.has(f.id));
   const noOpportunities = listed.length > 0 && !listed.some(isActionable);
   const contextCount = listed.filter((f) => !isActionable(f)).length;
   const counted = showContext ? listed : listed.filter((f) => isActionable(f) || f.id === selected);
@@ -164,7 +164,7 @@ export function Overview({ report }: { report: Report }) {
                   {actionability(f) === "optional-improvement" ? t("ui.overview.optional_improvements") : actionLabel(f)}
                 </div>
               )}
-              <FindingRow finding={f} selected={f.id === current?.id} dismissed={!!dismissed[f.id]} firstScan={firstScan} />
+              <FindingRow finding={f} selected={f.id === current?.id} dismissed={dismissed.has(f.id)} firstScan={firstScan} />
             </div>
           ))}
           {visible.length === 0 && (

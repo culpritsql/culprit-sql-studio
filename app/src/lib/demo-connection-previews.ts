@@ -48,7 +48,7 @@ export function demoConnectionPreview(source: "import" | "discovery", changed: (
         } : undefined;
         return {
           name: alias, engine, environment, host, port, user, auth, database, security,
-          has_secret: false, last_report: null, agent_access: "stats" as const, query_log: null,
+          preference_scope: crypto.randomUUID(), has_secret: false, last_report: null, agent_access: "stats" as const, query_log: null,
           display: `${user ? `${user}@` : ""}${hostAndPort(host, port)}${database ? `/${database}` : ""}`,
         };
       });

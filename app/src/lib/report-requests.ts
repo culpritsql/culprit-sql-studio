@@ -42,6 +42,7 @@ export function withConnectionName(report: Report, name: string): Report {
 
 /** Own the complete cache → scan lifecycle. Target identity alone cannot distinguish A → B → A or two scans of A. */
 export class ReportRequests {
+  private readonly pendingScan = new LatestRequest();
   private readonly owner = new LatestRequest();
   private readonly display = new LatestRequest();
 
@@ -55,6 +56,7 @@ export class ReportRequests {
   }) {}
 
   invalidate(): void {
+    this.pendingScan.invalidate();
     this.owner.invalidate();
     this.retireDisplay();
   }
@@ -73,6 +75,7 @@ export class ReportRequests {
         && samePopulation(current.workloadPopulation, target.population) && this.options.language() === code;
     };
     if (!matches()) return null;
+    this.pendingScan.invalidate();
     const owns = this.owner.start();
     const ownsDisplay = this.display.start();
     this.options.presentFailure?.(null);
@@ -96,6 +99,17 @@ export class ReportRequests {
     } catch (error) {
       this.failed(request, error);
     }
+  }
+
+  /** A delayed credential save cannot acquire a newer scan's place, even after returning to the same target. */
+  prepareScan(selection: ReportSelection, foreground: () => boolean, retry?: ScanRecoveryRoute): () => Promise<void> {
+    const current = this.pendingScan.start();
+    const language = this.options.language();
+    return async () => {
+      if (!current() || this.options.language() !== language) return;
+      this.pendingScan.invalidate();
+      await this.scan(selection, foreground(), retry);
+    };
   }
 
   async scan(selection: ReportSelection, foreground = false, retry?: ScanRecoveryRoute): Promise<void> {

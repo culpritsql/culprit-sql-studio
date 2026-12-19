@@ -6,7 +6,6 @@ import { useEffect, useMemo, useId, useRef, useState } from "react";
 import { EngineBadge } from "../../components/EngineBadge";
 import type { Cloud as CloudKind } from "../../gen/Cloud";
 import type { ConnectionReview } from "../../gen/ConnectionReview";
-import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
 import type { ImportSource } from "../../gen/ImportSource";
@@ -18,7 +17,7 @@ import { t, useLanguage } from "../../lib/i18n";
 import { useResource } from "../../lib/use-resource";
 import { discoveryKey, preselectedDiscoveries, type DiscoveryPage } from "../../lib/discovery-results";
 import { LatestRequest } from "../../lib/requests";
-import { loadConnections, notifyError, recordConnectionSaves } from "../../lib/store";
+import { showCommittedSave } from "../../lib/store";
 import { remember, remembered } from "../../lib/prefs";
 import { slot, withElements } from "../../lib/message-parts";
 
@@ -54,12 +53,6 @@ function selections(rows: Candidate[], aliases: Record<string, string>): ImportS
   return rows.filter(canSelect).map(({ candidate_id, alias, environment }) => ({
     candidate_id, alias: aliases[candidate_id] ?? alias, environment,
   }));
-}
-
-function showCommittedSave(saved: ConnectionInfo[], close?: () => void) {
-  recordConnectionSaves(saved);
-  close?.();
-  void loadConnections((error) => notifyError(errorMessage(error)));
 }
 
 type Save = { status: "idle" | "saving" } | { status: "error"; error: ApiError };

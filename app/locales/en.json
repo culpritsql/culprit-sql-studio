@@ -742,6 +742,7 @@
   "ui.connection_card.removing": "Removing…",
   "ui.connection_card.rename": "Rename {name}",
   "ui.connection_card.rename_keys": "Enter to save · Escape to cancel",
+  "ui.connection_card.replaced_reports_not_moved": "Connection saved. Reports from the previous connection could not be moved.",
   "ui.connection_card.scanned": "Scanned {ago}",
   "ui.connection_card.set_password": "Set password",
   "ui.connection_card.set_password_for": "Set password for {name}",

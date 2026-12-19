@@ -9,6 +9,7 @@ import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, errorMessage, type ApiError } from "./api";
+import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { LatestRequest } from "./requests";
@@ -50,7 +51,7 @@ export type State = {
   advisor: boolean;
   /** Table key supplied by the command palette to open Schema. */
   schemaTable: string | null;
-  dismissed: Record<string, true>;
+  dismissals: Dismissals;
   windowMinutes: WindowMinutes;
   workloadPopulation: NativeIdentity | null;
   populationCatalog: RuntimePopulationCatalog | null;
@@ -131,16 +132,6 @@ function moveReportPreferences(old: string, next: string | null): void {
   } catch {}
 }
 
-const DISMISSED_KEY = "culprit.dismissed";
-
-function loadDismissed(): Record<string, true> {
-  try {
-    return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
 let state: State = {
   connections: [],
   connectionListFailure: null,
@@ -157,7 +148,7 @@ let state: State = {
   saved: null,
   advisor: false,
   schemaTable: null,
-  dismissed: loadDismissed(),
+  dismissals: loadDismissals(),
   windowMinutes: DEFAULT_WINDOW,
   workloadPopulation: null,
   populationCatalog: null,
@@ -177,6 +168,14 @@ let scanViewVersion = 0;
 
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   let next = typeof patch === "function" ? patch(state) : patch;
+  if (next.connections && state.active && next.active === undefined) {
+    const previous = state.connections.find((row) => row.name === state.active);
+    const current = next.connections.find((row) => row.name === state.active);
+    if (previous && previous.preference_scope !== current?.preference_scope) {
+      // An external removal or replacement retires the report, pending work and editor for this alias.
+      next = { ...next, ...closedConnection(state) };
+    }
+  }
   if (next.connections) {
     const engine = next.connections.find((c) => c.name === (next.active === undefined ? state.active : next.active))?.engine;
     if (engine !== undefined && !admitEngine(engine)) next = { ...next, report: { status: "unsupported-engine", engine } };
@@ -296,8 +295,15 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
   setState({ connections: [...connections.values()] });
 }
 
+/** A refresh can fail independently of an already committed save. */
+export function showCommittedSave(saved: readonly ConnectionInfo[], close?: () => void): void {
+  recordConnectionSaves(saved);
+  close?.();
+  void loadConnections((error) => notifyError(errorMessage(error)));
+}
+
 function sameConnectionTarget(a: ConnectionInfo, b: ConnectionInfo): boolean {
-  return a.engine === b.engine && a.host === b.host && a.port === b.port && a.database === b.database
+  return a.preference_scope === b.preference_scope && a.engine === b.engine && a.host === b.host && a.port === b.port && a.database === b.database
     && a.user === b.user && a.auth === b.auth && sameSsh(a.ssh, b.ssh);
 }
 
@@ -353,6 +359,12 @@ export async function renameConnection(old: string, next: string): Promise<Conne
   return saved;
 }
 
+function closedConnection(state: State): Partial<State> {
+  const view = workspaceOf(state).kind === "connection" && state.view !== "plans" ? "connections" : state.view;
+  return { active: null, view, report: { status: "none" }, finding: null, query: null, changes: null,
+    editorSql: null, editorSaved: null, workloadPopulation: null, advisor: false, schemaTable: null };
+}
+
 /** Forget a saved connection, its keychain secret and this device's scratch tabs; leave the workspace if it was open.
  * Saved reports stay on disk. */
 export async function removeConnection(name: string): Promise<void> {
@@ -373,9 +385,7 @@ export async function removeConnection(name: string): Promise<void> {
   moveReportPreferences(name, null);
   setState((s) => ({
     connections: s.connections.filter((c) => c.name !== name),
-    ...(s.active === name
-      ? { active: null, view: "connections", report: { status: "none" }, finding: null, query: null, changes: null, editorSql: null, editorSaved: null, workloadPopulation: null }
-      : {}),
+    ...(s.active === name ? closedConnection(s) : {}),
   }));
   void loadConnections().catch(() => {});
 }
@@ -430,8 +440,7 @@ function showsScanFailure(view: View): boolean {
 export function prepareScan(name: string, retry?: ScanRecoveryRoute): () => Promise<void> {
   const origin = scanViewVersion;
   const visible = showsScanFailure(getState().view);
-  const target = selection(name);
-  return () => reports.scan(target, visible && origin === scanViewVersion, retry);
+  return reports.prepareScan(selection(name), () => visible && origin === scanViewVersion, retry);
 }
 
 /** Refresh only the current report session; a stale view cannot start work for a different connection. */
@@ -439,16 +448,15 @@ export function scan(name: string, retry?: ScanRecoveryRoute): Promise<void> {
   return prepareScan(name, retry)();
 }
 
-export function toggleDismissed(id: string): void {
-  setState((s) => {
-    const dismissed = { ...s.dismissed };
-    if (dismissed[id]) delete dismissed[id];
-    else dismissed[id] = true;
-    try {
-      localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
-    } catch {}
-    return { dismissed };
+/** An attached report follows its saved target across rescans and alias changes. */
+export function useDismissals(report: Report) {
+  const scope = useStore((state) => {
+    const owner = currentReport(state) === report ? state.connections.find((row) => row.name === state.active) : undefined;
+    return dismissalScope(report, owner);
   });
+  const dismissed = useStore((state) => dismissedFindings(state.dismissals, scope));
+  const toggle = (id: string) => setState((state) => ({ dismissals: toggleDismissal(state.dismissals, scope, id) }));
+  return { dismissed, toggle };
 }
 
 /**

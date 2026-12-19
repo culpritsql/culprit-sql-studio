@@ -26,7 +26,7 @@ import { t, useLanguage } from "../lib/i18n";
 import { splitLead } from "../lib/finding-summary";
 import { aboutThePlan, doesRealWork, hottestStep, rowsRead } from "../lib/plan-format";
 import { figures } from "../lib/rates";
-import { setState, toast, toggleDismissed, useStore } from "../lib/store";
+import { setState, toast, useDismissals } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
 import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
@@ -57,7 +57,8 @@ function severityLabel(severity: Finding["severity"]): string {
 }
 
 export function FindingDetail({ report, finding }: { report: Report; finding: Finding }) {
-  const dismissed = useStore((s) => !!s.dismissed[finding.id]);
+  const { dismissed: hidden, toggle } = useDismissals(report);
+  const dismissed = hidden.has(finding.id);
   const rows = report.snapshot.workload?.queries;
   const byId = useMemo(() => queryLookup(rows), [rows]);
   const queries = finding.queries
@@ -86,7 +87,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
     c: copyFix,
     a: copyBrief,
     ...(canOpenFix ? { e: openInEditor } : {}),
-    d: () => toggleDismissed(finding.id),
+    d: () => toggle(finding.id),
   });
 
   return (
@@ -203,7 +204,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
           <VerifyButton running={verify.result?.status === "running"} onRun={verify.run} />
           <FindingShareMenu report={report} finding={finding} />
           <span className="spacer" />
-          <button type="button" className="btn ghost dismiss" onClick={() => toggleDismissed(finding.id)} aria-label={dismissed ? t("ui.finding_detail.restore") : t("ui.common.dismiss")} title={dismissed ? t("ui.finding_detail.restore_title", { key: "D" }) : t("ui.finding_detail.dismiss_title", { key: "D" })}>
+          <button type="button" className="btn ghost dismiss" onClick={() => toggle(finding.id)} aria-label={dismissed ? t("ui.finding_detail.restore") : t("ui.common.dismiss")} title={dismissed ? t("ui.finding_detail.restore_title", { key: "D" }) : t("ui.finding_detail.dismiss_title", { key: "D" })}>
             <EyeOff size={13} /> <span className="btn-label">{dismissed ? t("ui.finding_detail.restore") : t("ui.common.dismiss")}</span> <span className="kbd">D</span>
           </button>
         </div>

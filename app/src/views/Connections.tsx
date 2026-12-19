@@ -73,9 +73,10 @@ export function Connections() {
             {active === "archive" && <AddArchive onCancel={() => setPanel("none")} />}
           </div>
         )}
-        {connections.filter((connection) => connection.save_warning === "legacy_reports_not_moved").map(({ name }) => (
+        {connections.filter((connection) => connection.save_warning).map(({ name, save_warning }) => (
           <div className="notice connection-save-warning" role="status" key={name}>
-            <strong>{name}</strong> {t("ui.connection_card.legacy_reports_not_moved")}
+            <strong>{name}</strong> {save_warning === "replaced_reports_not_moved"
+              ? t("ui.connection_card.replaced_reports_not_moved") : t("ui.connection_card.legacy_reports_not_moved")}
           </div>
         ))}
         {connections.length > 6 && (

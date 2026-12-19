@@ -79,6 +79,37 @@ test("cached, fresh and exact verification reports share unsupported engine refu
   }
 });
 
+test("a prepared scan runs once and cannot displace a later intent after an asynchronous preflight", async () => {
+  let scans = 0;
+  const h = harness(async () => ({
+    latestReport: async () => report("latest"),
+    scan: async () => report(String(++scans)),
+  }));
+  const selection = { name: "a", windowMinutes: 60, population: null };
+  const prepare = () => h.requests.prepareScan(selection, () => true);
+  const old = prepare();
+  h.target("b");
+  h.target("a");
+  await h.requests.scan(selection);
+  await old();
+  const displaced = prepare();
+  await h.requests.open(selection, "reread");
+  await displaced();
+  expect(h.visible()).toEqual(["latest", false, null]);
+  const staleLocale = prepare();
+  h.language("de");
+  h.language("en");
+  await staleLocale();
+  const superseded = prepare();
+  const current = prepare();
+  await superseded();
+  expect(scans).toBe(1);
+  await current();
+  await current();
+  expect(scans).toBe(2);
+  expect(h.visible()).toEqual(["2", false, null]);
+});
+
 test("Report requests: navigation, windows, overlapping scans, cache races and failures retain the current owner", async () => {
   // Re-entering the same connection must not revive its previous request, including stale failures.
   for (const failOld of [false, true]) {

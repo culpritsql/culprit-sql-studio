@@ -22,7 +22,7 @@ import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
 import { useResource } from "../lib/use-resource";
 import { figures } from "../lib/rates";
-import { changeRequest, setState, useStore } from "../lib/store";
+import { changeRequest, setState, useDismissals, useStore } from "../lib/store";
 import { waitColor } from "../lib/waits";
 import { hasNativeTerminationHistory } from "./health-evidence";
 import { NowTile, useLiveNow } from "./dashboard/NowTile";
@@ -319,9 +319,9 @@ function DbTimeTile({ tile, report }: { tile: Tile; report: Report }) {
 
 function FindingsTile({ tile, report }: { tile: Tile; report: Report }) {
   // Findings you dismissed stay out of the tile, as they do in the list; the takeaway still describes the whole scan.
-  const dismissed = useStore((s) => s.dismissed);
-  const hidden = report.findings.filter((f) => isActionable(f) && dismissed[f.id]).length;
-  const open = report.findings.filter((f) => isActionable(f) && !dismissed[f.id]);
+  const { dismissed } = useDismissals(report);
+  const hidden = report.findings.filter((f) => isActionable(f) && dismissed.has(f.id)).length;
+  const open = report.findings.filter((f) => isActionable(f) && !dismissed.has(f.id));
   const counts = (["high", "medium", "low"] as const).map((s) => ({
     s,
     n: hidden > 0 ? open.filter((f) => f.severity === s).length : metricValue(tile, s),
