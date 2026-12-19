@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 
 use culprit_checks::query_ranking::QueryOrder;
 
+use crate::report_target::ReportTarget;
+
 pub(crate) fn error_fields(mut fields: Value, error: &Error) -> Value {
     if let Some(diagnostic) = error.diagnostic() {
         if let Some(locator) = diagnostic.locator() {
@@ -703,6 +705,7 @@ impl Out {
         self.findings_text(
             report,
             &culprit_workspace::presentation::findings::select(report, None, Severity::Low).collect::<Vec<_>>(),
+            ReportTarget::Saved(&s.connection),
         );
         for section in ReportSections::prepared(&report.sections).iter() {
             self.line(format_args!("\n{}", section.text()));
@@ -724,8 +727,9 @@ impl Out {
         &self,
         report: &culprit_core::ResolvedReport<'_>,
         min: Severity,
+        target: ReportTarget<'_>,
     ) -> culprit_model::error::Result<()> {
-        self.findings_published(report, &disclosure::report(report)?, min)
+        self.findings_published(report, &disclosure::report(report)?, min, target)
     }
 
     fn findings_published(
@@ -733,6 +737,7 @@ impl Out {
         admitted: &culprit_core::ResolvedReport<'_>,
         report: &Report,
         min: Severity,
+        target: ReportTarget<'_>,
     ) -> culprit_model::error::Result<()> {
         let list: Vec<_> = culprit_workspace::presentation::findings::select(report, None, min).collect();
         if self.format == Format::Json {
@@ -759,11 +764,11 @@ impl Out {
             self.text(markdown_report_with(report, &list));
             return Ok(());
         }
-        self.findings_text(report, &list);
+        self.findings_text(report, &list, target);
         Ok(())
     }
 
-    fn findings_text(&self, report: &Report, list: &[&Finding]) {
+    fn findings_text(&self, report: &Report, list: &[&Finding], target: ReportTarget<'_>) {
         self.line(self.paint(BOLD, &report.summary.headline));
         self.line("");
         // Findings whose queries stopped running come last, under their own heading: likely fixed or changed by a deploy.
@@ -805,16 +810,15 @@ impl Out {
             self.line("");
             let names: Vec<String> = report.locked.iter().map(|l| l.check.title.clone()).collect();
             let n = names.len();
-            self.line(format_args!(
-                "{} {} {}",
-                self.paint(YELLOW, "!"),
-                t!("cli.findings.locked", n = n, count = n.to_string(), names = format::list(&names)),
-                t!("cli.findings.see_doctor", connection = &report.snapshot.connection)
-            ));
+            let mut message = t!("cli.findings.locked", n = n, count = n.to_string(), names = format::list(&names));
+            if let Some(alias) = target.saved_word() {
+                message.push(' ');
+                message.push_str(&t!("cli.findings.see_doctor", connection = alias));
+            }
+            self.line(format_args!("{} {message}", self.paint(YELLOW, "!")));
         }
-        if let Some(first) = list.first() {
+        if let Some(command) = list.first().and_then(|first| target.show(&first.id)) {
             self.line("");
-            let command = format!("culprit show {} '{}'", report.snapshot.connection, first.id);
             self.line(self.paint(DIM, &t!("cli.next", command = command)));
         }
     }

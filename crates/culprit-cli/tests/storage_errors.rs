@@ -486,6 +486,40 @@ fn owner_findings_and_show_prefer_a_saved_json_alias_for_every_agent_grant() {
 }
 
 #[test]
+fn finding_followups_keep_the_selected_alias_or_file() {
+    let dir = home("followup-source");
+    let _ws = saved_json_alias(dir.path());
+    fs::write(dir.path().join(JSON_ALIAS), FILE_REPORT).unwrap();
+    let text = |args: &[&str]| {
+        let output = cli(&dir)
+            .args(args)
+            .args(["--format", "text"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .env("CULPRIT_LANG", "en")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let saved = text(&["findings", JSON_ALIAS]);
+    assert!(saved.contains("culprit doctor shop.json"));
+    assert!(saved.contains("Next: culprit show shop.json '"));
+
+    let file = text(&["findings", JSON_ALIAS, "--report", JSON_ALIAS]);
+    let show = file.lines().last().unwrap();
+    let id = show.strip_prefix("Next: culprit show ./shop.json '").unwrap().strip_suffix('\'').unwrap();
+    assert!(text(&["show", "./shop.json", id]).contains(id));
+    assert!(!text(&["waits", "--file", JSON_ALIAS]).contains(" --now"));
+
+    let path = "manager's copy";
+    fs::write(dir.path().join(path), SAVED_REPORT).unwrap();
+    let analyzed = text(&["analyze", path, "--connection", JSON_ALIAS]);
+    assert!(!analyzed.contains("culprit doctor"));
+    assert!(analyzed.contains(r"Next: culprit show - --report './manager'\''s copy' '"));
+}
+
+#[test]
 fn drift_indexes_dashboard_and_lint_use_the_same_alias_first_source_selection() {
     let dir = home("other-json-alias-collisions");
     let ws = saved_json_alias(dir.path());

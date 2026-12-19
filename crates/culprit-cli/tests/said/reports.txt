@@ -1,4 +1,4 @@
-$ culprit --format text findings x --report <repo>/fixtures/mssql-demo.report.json
+$ culprit --format text findings x --report fixtures/mssql-demo.report.json
 …
 
   1  ●  …  · …
@@ -60,9 +60,9 @@ Information and history (5)
 
 Check coverage: 5 assessed without a finding; 39 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-! 1 check is locked (Repeated statements within logged requests). See `culprit doctor mssql-demo`.
+! 1 check is locked (Repeated statements within logged requests).
 
-Next: culprit show mssql-demo 'heavy-query:138'
+Next: culprit show fixtures/mssql-demo.report.json 'heavy-query:138'
 $ culprit --format text top x --report <repo>/fixtures/mssql-demo.report.json
 Query Store · the last 5 hours · share of DB time · runs · avg
   34%         4     28.7 s  138       UPDATE [shop].[orders] set [status] = [status] WHERE [id]=?
@@ -220,7 +220,7 @@ Storage (average per operation, since start)
   [database]#00000001 · [redacted]   reads     15 µs × 66      writes     32 µs × 63    
   [database]#00000001 · [redacted]   reads     16 µs × 63      writes     33 µs × 60    
   [database]#00000001 · [redacted]   reads     16 µs × 63      writes     33 µs × 60    
-$ culprit --format text findings x --report <repo>/fixtures/pg-demo.report.json
+$ culprit --format text findings x --report fixtures/pg-demo.report.json
 …
 
   1  ●  …  · …
@@ -262,9 +262,9 @@ Information and history (4)
 
 Check coverage: 5 assessed without a finding; 34 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-! 1 check is locked (Repeated statements within logged requests). See `culprit doctor pg-demo`.
+! 1 check is locked (Repeated statements within logged requests).
 
-Next: culprit show pg-demo 'big-result:9065391607317686058'
+Next: culprit show fixtures/pg-demo.report.json 'big-result:9065391607317686058'
 $ culprit --format text top x --report <repo>/fixtures/pg-demo.report.json
 pg_stat_statements · the 5 hours since statistics were reset · share of DB time · runs · avg
   44%       214     332 ms  9065391607317686058  SELECT id, note FROM orders WHERE created_at > now() - interval $1 ORDER BY note
@@ -394,7 +394,7 @@ Storage (average per operation, since start)
 
 Replication
   slot        [replica]#00000002           inactive · physical · 1.1 GB kept
-$ culprit --format text findings x --report <repo>/fixtures/mysql-demo.report.json
+$ culprit --format text findings x --report fixtures/mysql-demo.report.json
 …
 
   1  ●  … fails 28% of the time ([redacted])  · …
@@ -430,9 +430,9 @@ Information and history (1)
 
 Check coverage: 3 assessed without a finding; 27 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-! 1 check is locked (Repeated statements within logged requests). See `culprit doctor mysql-demo`.
+! 1 check is locked (Repeated statements within logged requests).
 
-Next: culprit show mysql-demo 'failing-query:4515abd524a46f37'
+Next: culprit show fixtures/mysql-demo.report.json 'failing-query:4515abd524a46f37'
 $ culprit --format text top x --report <repo>/fixtures/mysql-demo.report.json
 performance_schema · the 2 minutes since statistics were reset · share of DB time · runs · avg
   40%         4     28.8 s  4167fe7f2c20deb7  SELECT `id` FROM `orders` WHERE `id` = ? FOR UPDATE
@@ -553,7 +553,7 @@ Storage (average per operation, since start)
   [redacted]                         reads      8 µs × 718     writes     78 µs × 57    
   [redacted]                         reads      9 µs × 729     writes                   
   [redacted]                         reads     19 µs × 17      writes    199 µs × 31    
-$ culprit --format text findings x --report <repo>/fixtures/sqlite-demo.report.json
+$ culprit --format text findings x --report fixtures/sqlite-demo.report.json
 …
 
   1  ●  …  · …
@@ -569,7 +569,7 @@ $ culprit --format text findings x --report <repo>/fixtures/sqlite-demo.report.j
 
 Check coverage: 1 assessed without a finding; 10 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-Next: culprit show sqlite-demo 'unindexed-fk:[redacted]-1'
+Next: culprit show fixtures/sqlite-demo.report.json 'unindexed-fk:[redacted]-1'
 $ culprit --format text top x --report <repo>/fixtures/sqlite-demo.report.json
 Rails log · the 90 minutes the Rails log covers · share of DB time · runs · avg
   50%      1.1K      20 ms  c1b0de997fac4faa  SELECT "?".* FROM "?" WHERE "?"."?" = ? ORDER BY "?"."?" DESC LIMIT ?
@@ -641,8 +641,7 @@ Needs a look: Findings · High 1 · Medium 0 · Low 4
 ● Query statistics  Queries 7 · All queries with plans 5 · Covers 90 minutes · Locked checks 0
 $ culprit --format text waits --file <repo>/fixtures/sqlite-demo.report.json
 sqlite-demo's latest scan recorded no waits.
-Sample what it waits on right now: culprit waits sqlite-demo --now
-$ culprit --format text findings x --report <repo>/fixtures/yugabyte-demo.report.json
+$ culprit --format text findings x --report fixtures/yugabyte-demo.report.json
 …
 
   1  ●  …  · …
@@ -660,9 +659,9 @@ Information and history (1)
 
 Check coverage: 5 assessed without a finding; 16 limited by missing or incomplete evidence. JSON includes each check's reason.
 
-! 3 checks are locked (Unused indexes, Overlapping indexes and Repeated statements within logged requests). See `culprit doctor yugabyte-demo`.
+! 3 checks are locked (Unused indexes, Overlapping indexes and Repeated statements within logged requests).
 
-Next: culprit show yugabyte-demo 'heavy-query:8345917977273313509'
+Next: culprit show fixtures/yugabyte-demo.report.json 'heavy-query:8345917977273313509'
 $ culprit --format text top x --report <repo>/fixtures/yugabyte-demo.report.json
 YSQL pg_stat_statements (node 3d2d9e10555b4ae2a683a8402505e416) · the 1 minute since statistics were reset · share of DB time · runs · avg
   47%        30     8.4 ms  8345917977273313509  SELECT id,total FROM public.orders WHERE created_at >= $1::timestamptz ORDER BY…
@@ -961,8 +960,8 @@ The statement `…` builds an index on public.orders (?M rows, ? MB) without `�
 ```sql
 CREATE INDEX CONCURRENTLY ix_orders_status ON orders (status);
 ```
-$ culprit --format text show x nope --report <repo>/fixtures/pg-demo.report.json
+$ culprit --format text show x nope --report fixtures/pg-demo.report.json
 [stderr]
-error: No finding 'nope' in the latest report for x
-hint: List them with `culprit findings x`
+error: No finding nope
+hint: List them with `culprit findings fixtures/pg-demo.report.json`
 [exit 1]

@@ -21,6 +21,7 @@ mod outbox_cmd;
 mod output;
 mod plan_cmd;
 mod query_assets_cmd;
+mod report_target;
 mod resources_cmd;
 #[cfg(test)]
 mod saved_publication;
@@ -686,7 +687,7 @@ pub(crate) fn select_report_source<'a>(
     if let Some(path) = path {
         return Ok(ReportSource::File(path));
     }
-    if connection.to_ascii_lowercase().ends_with(".json") {
+    if report_target::positional_file(connection) {
         let report_path = std::path::Path::new(connection);
         if report_path.is_absolute() || report_path.components().count() > 1 {
             return Ok(ReportSource::File(report_path));

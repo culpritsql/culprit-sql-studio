@@ -15,6 +15,7 @@ use culprit_workspace::{
 use crate::{
     ReportSource,
     output::{Format, Out, age},
+    report_target::{ReportTarget as Target, shell_word},
     select_report_source,
 };
 
@@ -38,18 +39,19 @@ pub struct DashboardArgs {
 
 pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::CommandTask<'a> {
     Box::pin(async move {
-        let saved = Target::Saved(&args.connection);
-        let (dashboard, target) = match select_report_source(ws, &args.connection, None)? {
+        let source = select_report_source(ws, &args.connection, None)?;
+        let target = source.target(&args.connection);
+        let dashboard = match source {
             ReportSource::File(path) => {
                 if args.scan || args.window.is_some() || args.window_days.is_some() {
                     return Err(culprit_model::Error::invalid(culprit_model::t!("cli.dashboard.file_options")));
                 }
-                (from_file(ws, path)?, Target::File(path))
+                from_file(ws, path)?
             }
             ReportSource::Alias => {
-                (from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?, saved)
+                from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
             }
-            ReportSource::Saved(mut source) => (from_connection(ws, &args, out, &mut source).await?, saved),
+            ReportSource::Saved(mut source) => from_connection(ws, &args, out, &mut source).await?,
         };
         print_dashboard(dashboard, target, out, ws.roster())?;
         Ok(0)
@@ -112,12 +114,6 @@ thread_local! {
     static BEFORE_SCAN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
-#[derive(Clone, Copy)]
-enum Target<'a> {
-    Saved(&'a str),
-    File(&'a std::path::Path),
-}
-
 fn print_dashboard(
     mut dashboard: Dashboard,
     target: Target<'_>,
@@ -140,18 +136,7 @@ fn print_dashboard(
 }
 
 fn next(tile: &Tile, target: Target<'_>, profile: &culprit_model::Profile) -> Option<String> {
-    let c = match target {
-        Target::Saved(alias) => shell_word(alias),
-        Target::File(path) => {
-            let file = path.to_str()?;
-            // Qualify a bare filename so a later saved alias cannot change what the command reads.
-            if file.starts_with('-') || path.components().count() == 1 {
-                shell_word(&format!("./{file}"))
-            } else {
-                shell_word(file)
-            }
-        }
-    };
+    let c = target.arguments()?;
     Some(match tile.next_action(profile)? {
         TileAction::Findings => format!("culprit findings {c}"),
         TileAction::TopQueries => format!("culprit top {c}"),
@@ -167,14 +152,6 @@ fn next(tile: &Tile, target: Target<'_>, profile: &culprit_model::Profile) -> Op
         TileAction::Statistics => format!("culprit doctor {c}"),
         TileAction::ConfigureQueryLog => format!("culprit conn set {c} --query-log <file>"),
     })
-}
-
-fn shell_word(text: &str) -> String {
-    if !text.is_empty() && text.chars().all(|ch| ch.is_ascii_alphanumeric() || "-_.:/@".contains(ch)) {
-        text.to_string()
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
 }
 
 fn mark(out: &Out, status: TileStatus) -> String {

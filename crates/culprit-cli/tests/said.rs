@@ -287,12 +287,12 @@ fn reports_read_from_files_say_what_they_said() {
         "yugabyte-demo.report.json",
     ] {
         let file = fixture(report);
-        commands.push(text(&["findings", "x", "--report", &file]));
+        // Keep checkout-specific spaces and platform separators out of the quoted follow-ups.
+        let relative = format!("fixtures/{report}");
+        commands.push(text(&["findings", "x", "--report", &relative]));
         commands.push(text(&["top", "x", "--report", &file]));
         commands.push(text(&["indexes", &file]));
-        // Follow-up commands quote their arguments. A relative path keeps checkout-specific
-        // spaces and platform separators out of those commands without hiding their quoting.
-        commands.push(text(&["dashboard", &format!("fixtures/{report}")]));
+        commands.push(text(&["dashboard", &relative]));
         commands.push(text(&["waits", "--file", &file]));
     }
     let (mssql, pg) = (fixture("mssql-demo.report.json"), fixture("pg-demo.report.json"));
@@ -322,7 +322,7 @@ fn reports_read_from_files_say_what_they_said() {
         "--sql".into(),
         lint.into(),
     ]);
-    commands.push(text(&["show", "x", "nope", "--report", &pg]));
+    commands.push(text(&["show", "x", "nope", "--report", "fixtures/pg-demo.report.json"]));
     let said: Vec<String> =
         commands.iter().map(|c| run(&h, &c.iter().map(String::as_str).collect::<Vec<_>>(), None)).collect();
     pin("reports", &said.join("\n"));

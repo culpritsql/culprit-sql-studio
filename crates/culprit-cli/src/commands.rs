@@ -12,6 +12,7 @@ use culprit_model::{
 use culprit_workspace::{Workspace, presentation::mask::IdentityMasker};
 
 use crate::output::Out;
+use crate::report_target::ReportTarget;
 use crate::{
     ChangesArgs, ExplainArgs, FindingsArgs, ReportSource, RunArgs, SavedCommand, ScanArgs, TopArgs, fail_code, load,
     select_report_source,
@@ -65,9 +66,11 @@ pub(super) fn finish_scan<T>(
 }
 
 pub(super) fn findings(ws: &Workspace, args: FindingsArgs, out: &Out) -> Result<u8> {
-    let report = load(ws, &args.connection, args.report.as_ref())?;
+    let source = select_report_source(ws, &args.connection, args.report.as_deref())?;
+    let target = source.target(&args.connection);
+    let report = source.read(ws, &args.connection)?;
     let min = args.min_severity.unwrap_or(Severity::Low);
-    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, min)?;
+    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, min, target)?;
     Ok(0)
 }
 
@@ -78,13 +81,22 @@ pub(super) fn show(
     report: Option<PathBuf>,
     out: &Out,
 ) -> Result<u8> {
+    let source = select_report_source(ws, &connection, report.as_deref())?;
+    let target = source.target(&connection);
     let select = |report: culprit_workspace::ReportSelection<'_>| {
         report.finding_index_as_published(&finding).ok_or_else(|| {
-            Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
-                .with_hint(t!("cli.list_findings", connection = &connection))
+            let message = match target {
+                ReportTarget::File(_) => t!("engine.brief.no_finding", id = &finding),
+                ReportTarget::Saved(alias) => t!("engine.share.no_finding", id = &finding, name = alias),
+            };
+            let error = Error::not_found(message);
+            match target.arguments() {
+                Some(args) => error.with_hint(t!("cli.list_findings", connection = args)),
+                None => error,
+            }
         })
     };
-    let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref())? {
+    let (report, index) = match source {
         ReportSource::File(path) => ws.reports().select_from_file(path, select)?,
         ReportSource::Saved(source) => source.select(select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
         ReportSource::Alias => ws
@@ -176,7 +188,7 @@ pub(super) fn analyze(ws: &Workspace, file: PathBuf, connection: Option<String>,
     if let Some(name) = connection {
         report.snapshot.connection = name;
     }
-    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, Severity::Low)?;
+    out.findings(&culprit_workspace::resolve_report(&report, ws.roster())?, Severity::Low, ReportTarget::File(&file))?;
     Ok(0)
 }
 

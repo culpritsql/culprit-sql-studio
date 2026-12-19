@@ -21,6 +21,7 @@ use culprit_workspace::{Workspace, presentation::sections::ReportSections, prese
 use serde_json::json;
 
 use crate::output::{Format, Out};
+use crate::report_target::ReportTarget;
 
 #[derive(Args)]
 pub struct WaitsArgs {
@@ -75,7 +76,7 @@ fn read_report(ws: &Workspace, args: &WaitsArgs, out: &Out) -> Result<u8> {
 
 fn from_file(ws: &Workspace, path: &Path, out: &Out) -> Result<u8> {
     let report = ws.reports().analyze_file(path)?;
-    print_snapshot(&report.snapshot.connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
+    print_snapshot(ReportTarget::File(path), &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
@@ -85,14 +86,18 @@ fn from_connection(ws: &Workspace, connection: &str, window: Option<u32>, out: &
             Error::not_found(t!("engine.reporting.no_report_yet", name = connection))
                 .with_hint(t!("engine.reporting.no_report_yet_hint"))
         })?;
-    print_snapshot(connection, &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
+    print_snapshot(ReportTarget::Saved(connection), &culprit_workspace::resolve_report(&report, ws.roster())?, out)?;
     Ok(0)
 }
 
-fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
+fn print_snapshot(target: ReportTarget<'_>, admitted: &culprit_core::ResolvedReport<'_>, out: &Out) -> Result<()> {
     const TEXT_WIDTH: usize = 70;
     const JSON_WIDTH: usize = 160;
     let original = admitted.snapshot();
+    let name = match target {
+        ReportTarget::Saved(name) => name,
+        ReportTarget::File(_) => &original.wire().connection,
+    };
     let policy = SqlDisclosure::redacted(original.engine());
     let masker = IdentityMasker::from_snapshot(original.wire());
     let width = if out.format() == Format::Json { JSON_WIDTH } else { TEXT_WIDTH };
@@ -119,7 +124,7 @@ fn print_snapshot(name: &str, admitted: &culprit_core::ResolvedReport<'_>, out: 
                 out.value(&value);
             }
             format => out.document(|writer| {
-                write_body(writer, format, &report_text(name, pressure, waits.as_ref(), overview))?;
+                write_body(writer, format, &report_text(name, target, pressure, waits.as_ref(), overview))?;
                 for section in sections.iter() {
                     if format == Format::Md {
                         writeln!(writer, "\n{}", section.markdown())?;
@@ -157,6 +162,7 @@ fn bar(share: f64) -> String {
 
 fn report_text(
     name: &str,
+    target: ReportTarget<'_>,
     pressure: Option<&Pressure>,
     waits: Option<&WaitsReport>,
     overview: &RetainedOverview<'_>,
@@ -242,7 +248,10 @@ fn report_text(
             if let Some(reason) = overview.activity_unavailable() {
                 let _ = writeln!(body, "{}", t!("cli.waits.activity_unavailable", reason = reason));
             }
-            let _ = writeln!(body, "{}", t!("cli.waits.sample_now", command = format!("culprit waits {name} --now")));
+            if let Some(alias) = target.saved_word() {
+                let command = format!("culprit waits {alias} --now");
+                let _ = writeln!(body, "{}", t!("cli.waits.sample_now", command = command));
+            }
         }
     }
     if let Some(reason) = overview.sessions_unavailable() {
