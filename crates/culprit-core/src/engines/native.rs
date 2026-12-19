@@ -745,22 +745,9 @@ pub trait NativeEngineSpec: Send + Sync {
         row.page_server_reads.is_none() && history.is_none_or(|history| self.accepts_query_history_properties(history))
     }
 
-    fn claims_settings_source(&self, _source: &str) -> bool {
-        false
-    }
-
-    fn permits_settings_source(&self, _source: &str, _subject: &culprit_protocol::CollectionSubject) -> bool {
-        false
-    }
-
-    fn accepts_setting(
-        &self,
-        _source: &crate::telemetry::CollectionDescription,
-        row: &culprit_protocol::settings::SettingObservation,
-    ) -> bool {
-        row.is_valid()
-            && row.scope != culprit_model::MeasurementScope::Pool
-            && !<dyn NativeEngineSpec>::any_engine_claims_settings_source(&row.source)
+    /// Header-qualified setting observations are independent of plain setting snapshots.
+    fn settings(&self) -> Option<&dyn NativeSettings> {
+        None
     }
 
     fn wait_counter_fits_source(
@@ -793,10 +780,6 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     fn owns_database_replication(&self) -> bool {
-        false
-    }
-
-    fn settings_acquisition_uses_execution_partition(&self) -> bool {
         false
     }
 
@@ -917,31 +900,6 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
-    fn project_settings_format(
-        &self,
-        _format: crate::telemetry::NativeSettingsFormat,
-        _observation: &culprit_protocol::settings::SettingObservation,
-    ) -> Option<culprit_model::catalog::Setting> {
-        None
-    }
-
-    fn settings_format_product_version(
-        &self,
-        _format: crate::telemetry::NativeSettingsFormat,
-        _version: &str,
-    ) -> Option<(&'static str, String)> {
-        None
-    }
-
-    fn settings_format_product_label(
-        &self,
-        _format: crate::telemetry::NativeSettingsFormat,
-        product: &culprit_model::products::ProductDescriptor,
-        version: &str,
-    ) -> String {
-        format!("{} {version}", product.label)
-    }
-
     fn qualifies_query_history_owner(
         &self,
         _name: &str,
@@ -980,70 +938,37 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 }
 
+mod registry;
+mod settings;
+pub use settings::NativeSettings;
+
+pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
+    &registry::builtin().policies
+}
+
 impl dyn NativeEngineSpec {
+    /// Validate typed wire evidence without resolving an unrelated portable profile.
     pub(crate) fn with_engine<R>(id: &culprit_model::EngineId, f: impl FnOnce(&dyn NativeEngineSpec) -> R) -> R {
-        use culprit_portable_roster::engine_ids::*;
-        let spec: &dyn NativeEngineSpec = if *id == MSSQL {
-            &super::mssql::Mssql
-        } else if *id == POSTGRES {
-            &super::postgres::Postgres
-        } else if *id == YUGABYTE {
-            &super::yugabyte::Yugabyte
-        } else if *id == MYSQL {
-            &super::mysql::Mysql
-        } else if *id == SQLITE {
-            &super::sqlite::Sqlite
-        } else if *id == CLICKHOUSE {
-            &super::clickhouse::ClickHouse
-        } else {
-            &UNREGISTERED_NATIVE_SPEC
-        };
-        f(spec)
+        match registry::builtin().find(id) {
+            Some(owner) => f(owner.spec),
+            None => f(&UNREGISTERED_NATIVE_SPEC),
+        }
     }
 
     pub(crate) fn any_engine_claims_scoped_sample_history_source(source: &str) -> bool {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().any(|spec| spec.claims_scoped_sample_history_source(source))
+        registry::builtin().entries().any(|owner| owner.spec.claims_scoped_sample_history_source(source))
     }
 
     pub(crate) fn claimed_replication_view_owner(source: &str) -> Option<culprit_model::EngineId> {
-        use culprit_portable_roster::engine_ids::*;
-        let mut claimed = None;
-        for (id, spec) in [
-            (MSSQL, &super::mssql::Mssql as &dyn NativeEngineSpec),
-            (POSTGRES, &super::postgres::Postgres),
-            (YUGABYTE, &super::yugabyte::Yugabyte),
-            (MYSQL, &super::mysql::Mysql),
-            (SQLITE, &super::sqlite::Sqlite),
-            (CLICKHOUSE, &super::clickhouse::ClickHouse),
-        ] {
-            if spec.claims_replication_view(source) {
-                if claimed.is_some() {
-                    return None;
-                }
-                claimed = Some(id);
-            }
-        }
-        claimed
+        registry::builtin()
+            .claimant(|spec| spec.claims_replication_view(source))
+            .ok()
+            .flatten()
+            .map(|entry| entry.id().clone())
     }
 
     pub(crate) fn any_engine_requires_replication_fact(source: &str) -> bool {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().any(|spec| spec.requires_engine_replication_fact(source))
+        registry::builtin().entries().any(|owner| owner.spec.requires_engine_replication_fact(source))
     }
 
     pub(crate) fn replication_coverage_fits_topology(
@@ -1056,51 +981,25 @@ impl dyn NativeEngineSpec {
                 Self::with_engine(engine, |spec| spec.replication_topology_coverage_valid(source, has_topology))
             }
             None => {
-                let specs: [&dyn NativeEngineSpec; 6] = [
-                    &super::mssql::Mssql,
-                    &super::postgres::Postgres,
-                    &super::yugabyte::Yugabyte,
-                    &super::mysql::Mysql,
-                    &super::sqlite::Sqlite,
-                    &super::clickhouse::ClickHouse,
-                ];
-                !has_topology && specs.into_iter().all(|spec| spec.replication_topology_coverage_valid(source, false))
+                !has_topology
+                    && registry::builtin()
+                        .entries()
+                        .all(|owner| owner.spec.replication_topology_coverage_valid(source, false))
             }
         }
     }
     pub(crate) fn any_engine_claims_generic_section(id: &str) -> bool {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().any(|spec| spec.claims_generic_section(id))
+        registry::builtin().entries().any(|owner| owner.spec.claims_generic_section(id))
     }
     pub(crate) fn claimed_counter_set_owner(
         sample: &culprit_model::native_counters::NativeCounterSet,
         source: &str,
     ) -> Option<culprit_model::EngineId> {
-        use culprit_portable_roster::engine_ids::*;
-        let mut claimed = None;
-        for (id, spec) in [
-            (MSSQL, &super::mssql::Mssql as &dyn NativeEngineSpec),
-            (POSTGRES, &super::postgres::Postgres),
-            (YUGABYTE, &super::yugabyte::Yugabyte),
-            (MYSQL, &super::mysql::Mysql),
-            (SQLITE, &super::sqlite::Sqlite),
-            (CLICKHOUSE, &super::clickhouse::ClickHouse),
-        ] {
-            if spec.claims_counter_set(sample, source) {
-                if claimed.is_some() {
-                    return None;
-                }
-                claimed = Some(id);
-            }
-        }
-        claimed
+        registry::builtin()
+            .claimant(|spec| spec.claims_counter_set(sample, source))
+            .ok()
+            .flatten()
+            .map(|entry| entry.id().clone())
     }
 
     pub(crate) fn portable_counter_set_is_valid(
@@ -1110,51 +1009,9 @@ impl dyn NativeEngineSpec {
         if observed.scope != sample.scope || !sample.is_valid() || !sample.key().is_ok_and(|key| key == observed.key) {
             return false;
         }
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        let mut matched = None;
-        for spec in specs {
-            if spec.claims_counter_set(sample, observed.source) {
-                if matched.is_some() {
-                    return false;
-                }
-                matched = Some(spec);
-            }
-        }
-        matched.is_none_or(|spec| spec.valid_portable_counter_set(sample, observed))
-    }
-
-    pub(crate) fn any_engine_claims_settings_source(source: &str) -> bool {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().any(|spec| spec.claims_settings_source(source))
-    }
-
-    pub(crate) fn permits_any_settings_source(source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
-        if let culprit_protocol::CollectionSubject::Shared { resource } = subject {
-            return native_spec_for_id(&resource.engine).permits_settings_source(source, subject);
-        }
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().any(|spec| spec.permits_settings_source(source, subject))
+        registry::builtin()
+            .claimant(|spec| spec.claims_counter_set(sample, observed.source))
+            .is_ok_and(|owner| owner.is_none_or(|entry| entry.spec.valid_portable_counter_set(sample, observed)))
     }
 
     pub(crate) fn retained_page_summary_for_rows(
@@ -1165,15 +1022,7 @@ impl dyn NativeEngineSpec {
         >],
         limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
     ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        specs.into_iter().find_map(|spec| spec.retained_page_summary(rows, limitations))
+        registry::builtin().entries().find_map(|owner| owner.spec.retained_page_summary(rows, limitations))
     }
 
     pub(crate) fn explain_local_snapshot_report_for_kind(
@@ -1182,17 +1031,9 @@ impl dyn NativeEngineSpec {
         context: culprit_protocol::NativeReadContext,
         access: culprit_model::engine_access::EngineAccess,
     ) -> Option<culprit_model::Result<crate::LocalSnapshotReport>> {
-        let specs: [&dyn NativeEngineSpec; 6] = [
-            &super::mssql::Mssql,
-            &super::postgres::Postgres,
-            &super::yugabyte::Yugabyte,
-            &super::mysql::Mysql,
-            &super::sqlite::Sqlite,
-            &super::clickhouse::ClickHouse,
-        ];
-        for spec in specs {
+        for owner in registry::builtin().entries() {
             let mut out = None;
-            spec.explain_local_snapshot_report(kind, read, context.clone(), access, &mut out);
+            owner.spec.explain_local_snapshot_report(kind, read, context.clone(), access, &mut out);
             if out.is_some() {
                 return out;
             }
@@ -1221,22 +1062,7 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
 /// Dispatch source-native facts for a typed wire owner without reading its portable policy.
 pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec {
     culprit_model::record_native_lookup();
-    use culprit_portable_roster::engine_ids::*;
-    if *id == MSSQL {
-        &super::mssql::Mssql
-    } else if *id == POSTGRES {
-        &super::postgres::Postgres
-    } else if *id == YUGABYTE {
-        &super::yugabyte::Yugabyte
-    } else if *id == MYSQL {
-        &super::mysql::Mysql
-    } else if *id == SQLITE {
-        &super::sqlite::Sqlite
-    } else if *id == CLICKHOUSE {
-        &super::clickhouse::ClickHouse
-    } else {
-        &UNREGISTERED_NATIVE_SPEC
-    }
+    registry::builtin().find(id).map_or(&UNREGISTERED_NATIVE_SPEC, |entry| entry.spec)
 }
 
 struct UnregisteredNativeSpec;

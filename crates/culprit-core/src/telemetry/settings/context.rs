@@ -41,7 +41,7 @@ impl NativeSettingsContext {
             return None;
         }
         <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
-            spec.project_settings_format(self.format, observation)
+            spec.settings()?.project(self.format, observation)
         })
     }
 
@@ -53,7 +53,8 @@ impl NativeSettingsContext {
         let Some(product) = engine.spec().products().iter().find(|product| product.id == id) else {
             return false;
         };
-        server.product = crate::native_spec(engine).settings_format_product_label(self.format, product, &version);
+        let Some(settings) = crate::native_spec(engine).settings() else { return false };
+        server.product = settings.product_label(self.format, product, &version);
         server.version = version;
         true
     }
@@ -64,7 +65,7 @@ impl NativeSettingsContext {
             return None;
         }
         <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
-            spec.settings_format_product_version(self.format, &self.version)
+            spec.settings()?.product_version(self.format, &self.version)
         })
     }
 }

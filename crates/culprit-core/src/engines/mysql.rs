@@ -13,6 +13,10 @@ pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        Some(self)
+    }
+
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
         Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
             culprit_mysql_knowledge::operations::PARTITION_BOUNDS,
@@ -276,8 +280,10 @@ impl NativeEngineSpec for Mysql {
             *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
         }
     }
+}
 
-    fn project_settings_format(
+impl super::NativeSettings for Mysql {
+    fn project(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
         observation: &culprit_protocol::settings::SettingObservation,
@@ -285,7 +291,7 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::settings::project(format.mysql_flavor()?, observation)
     }
 
-    fn settings_format_product_version(
+    fn product_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
         version: &str,
@@ -293,7 +299,7 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::settings::product_version(format.mysql_flavor()?, version)
     }
 
-    fn settings_format_product_label(
+    fn product_label(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
         product: &culprit_model::products::ProductDescriptor,

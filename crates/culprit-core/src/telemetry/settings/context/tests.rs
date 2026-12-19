@@ -229,6 +229,23 @@ fn native_mssql_row(
 }
 
 #[test]
+fn an_unobserved_value_is_distinct_from_an_unsupported_native_format() {
+    use culprit_mssql::catalog::settings::SettingsCatalog;
+    use culprit_portable_roster::engine_ids::{MSSQL, SQLITE};
+    use culprit_protocol::settings::SettingObservation;
+    let roster = culprit_portable_roster::builtin_roster();
+    assert!(crate::native_spec(roster.require(&SQLITE).unwrap()).settings().is_none());
+
+    let settings = crate::native_spec(roster.require(&MSSQL).unwrap()).settings().unwrap();
+    let mut row: SettingObservation = native_mssql_row(SettingsCatalog::Scoped, "MAXDOP").into();
+    let format = NativeSettingsFormat::MssqlSettings;
+    assert!(settings.project(format, &row).is_some());
+    row.value = None;
+    assert!(settings.project(format, &row).is_none());
+    assert!(settings.product_version(format, "16").is_some());
+}
+
+#[test]
 fn sql_server_settings_require_the_captured_catalog_scope_and_source() {
     use culprit_model::MeasurementScope;
     use culprit_mssql::catalog::settings::SettingsCatalog;

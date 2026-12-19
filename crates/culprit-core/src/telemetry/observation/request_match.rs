@@ -11,7 +11,8 @@ impl CollectionDescription {
             input: Some(SnapshotInput::Source(source)),
         } = &request.selection
             && !crate::engines::native_spec_for_id(&self.target.engine())
-                .permits_settings_source(source, &request.subject)
+                .settings()
+                .is_some_and(|policy| policy.permits_source(source, &request.subject))
         {
             return Err(locate_error!(
                 CollectionStop::InvalidPage.error(),

@@ -21,30 +21,17 @@ pub(crate) mod yugabyte;
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
-pub use native::{NativeEngineSpec, native_spec};
+pub use native::{NativeEngineSpec, NativeSettings, native_spec};
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 
 /// Native projection for a plain snapshot that does not carry a settings-format header.
 pub type PlainSettingProjection =
     fn(&culprit_protocol::settings::SettingObservation) -> Option<culprit_model::catalog::Setting>;
 
-static BUILTIN_ANALYSIS_POLICIES: std::sync::OnceLock<culprit_check_kit::engine_policy::AnalysisPolicies> =
-    std::sync::OnceLock::new();
-
 /// Open registry of built-in engine plan-analysis and brief policies. Callers with out-of-tree engines
 /// can extend this set with [`culprit_check_kit::engine_policy::AnalysisPolicies::with_entry`] or build their own.
 pub fn builtin_analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
-    BUILTIN_ANALYSIS_POLICIES.get_or_init(|| {
-        culprit_check_kit::engine_policy::AnalysisPolicies::new([
-            &mssql::ANALYSIS_POLICY as &'static dyn culprit_check_kit::engine_policy::EngineAnalysisPolicyProvider,
-            &postgres::ANALYSIS_POLICY,
-            &yugabyte::ANALYSIS_POLICY,
-            &mysql::ANALYSIS_POLICY,
-            &sqlite::ANALYSIS_POLICY,
-            &clickhouse::ANALYSIS_POLICY,
-        ])
-        .expect("built-in engine analysis policies must have unique ids")
-    })
+    native::analysis_policies()
 }
 
 pub(crate) mod admission_ids {

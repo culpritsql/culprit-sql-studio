@@ -10,6 +10,10 @@ pub(super) struct Mssql;
 pub(crate) use culprit_mssql::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mssql {
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        Some(self)
+    }
+
     fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
         culprit_checks::refine::RefinementInputs {
             matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
@@ -703,22 +707,6 @@ impl NativeEngineSpec for Mssql {
         culprit_mssql::query_store::page_server_reads::matches_declaration(row, history)
     }
 
-    fn claims_settings_source(&self, source: &str) -> bool {
-        source == culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE
-    }
-
-    fn permits_settings_source(&self, source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
-        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
-    }
-
-    fn accepts_setting(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &culprit_protocol::settings::SettingObservation,
-    ) -> bool {
-        source.mssql_accepts_setting(row)
-    }
-
     fn wait_counter_fits_source(
         &self,
         row: &culprit_protocol::wait_semantics::WaitCounterObservation,
@@ -767,10 +755,6 @@ impl NativeEngineSpec for Mssql {
             source.restore_database_counter_reference(details)?;
         }
         Ok(())
-    }
-
-    fn settings_acquisition_uses_execution_partition(&self) -> bool {
-        true
     }
 
     fn reports_sql_agent_step(&self) -> bool {
@@ -920,34 +904,6 @@ impl NativeEngineSpec for Mssql {
         provenance.matches_request(request)
     }
 
-    fn project_settings_format(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        observation: &culprit_protocol::settings::SettingObservation,
-    ) -> Option<culprit_model::catalog::Setting> {
-        format.mssql_format().and_then(|_| culprit_mssql::catalog::settings::project_observation(observation))
-    }
-
-    fn settings_format_product_version(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        version: &str,
-    ) -> Option<(&'static str, String)> {
-        Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, format.mssql_format()?.normalize_version(version)?))
-    }
-
-    fn settings_format_product_label(
-        &self,
-        format: crate::telemetry::NativeSettingsFormat,
-        product: &culprit_model::products::ProductDescriptor,
-        version: &str,
-    ) -> String {
-        format
-            .mssql_format()
-            .and_then(|local| local.deployment()?.hosted_product())
-            .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
-    }
-
     fn qualifies_query_history_owner(
         &self,
         name: &str,
@@ -974,5 +930,55 @@ impl NativeEngineSpec for Mssql {
         source: &str,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
         culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)
+    }
+}
+
+impl super::NativeSettings for Mssql {
+    fn project(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        observation: &culprit_protocol::settings::SettingObservation,
+    ) -> Option<culprit_model::catalog::Setting> {
+        format.mssql_format().and_then(|_| culprit_mssql::catalog::settings::project_observation(observation))
+    }
+
+    fn product_version(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        version: &str,
+    ) -> Option<(&'static str, String)> {
+        Some((culprit_mssql_portable::PRIMARY_PRODUCT.id, format.mssql_format()?.normalize_version(version)?))
+    }
+
+    fn product_label(
+        &self,
+        format: crate::telemetry::NativeSettingsFormat,
+        product: &culprit_model::products::ProductDescriptor,
+        version: &str,
+    ) -> String {
+        format
+            .mssql_format()
+            .and_then(|local| local.deployment()?.hosted_product())
+            .map_or_else(|| format!("{} {version}", product.label), str::to_owned)
+    }
+
+    fn uses_execution_partition(&self) -> bool {
+        true
+    }
+
+    fn claims_source(&self, source: &str) -> bool {
+        source == culprit_mssql::resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE
+    }
+
+    fn permits_source(&self, source: &str, subject: &culprit_protocol::CollectionSubject) -> bool {
+        culprit_mssql::resources::pool::settings::permits_pool_source(source, subject)
+    }
+
+    fn accepts(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        row: &culprit_protocol::settings::SettingObservation,
+    ) -> bool {
+        source.mssql_accepts_setting(row)
     }
 }

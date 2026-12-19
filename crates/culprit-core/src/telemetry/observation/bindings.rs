@@ -27,7 +27,7 @@ impl AcquisitionPolicy<NativeSettingsContext> for NativeDataset {
         settings: &NativeSettingsContext,
     ) -> Option<&'a SourcePartition> {
         let engine = execution.target.engine();
-        let local = crate::engines::native_spec_for_id(&engine).settings_acquisition_uses_execution_partition();
+        let local = crate::engines::native_spec_for_id(&engine).settings()?.uses_execution_partition();
         settings.is_valid_for(engine).then_some(if local { &execution.partition } else { &SourcePartition::Target })
     }
 }

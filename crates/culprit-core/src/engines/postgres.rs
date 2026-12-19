@@ -12,6 +12,10 @@ pub(crate) use culprit_postgres_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        Some(self)
+    }
+
     fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
         let retention_slots = snapshot
             .pressure
@@ -423,8 +427,10 @@ impl NativeEngineSpec for Postgres {
     fn claims_replication_view(&self, source: &str) -> bool {
         culprit_postgres_knowledge::replication::view_owner(source).is_some()
     }
+}
 
-    fn project_settings_format(
+impl super::NativeSettings for Postgres {
+    fn project(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
         observation: &culprit_protocol::settings::SettingObservation,
@@ -434,7 +440,7 @@ impl NativeEngineSpec for Postgres {
             .flatten()
     }
 
-    fn settings_format_product_version(
+    fn product_version(
         &self,
         format: crate::telemetry::NativeSettingsFormat,
         version: &str,
