@@ -30,7 +30,8 @@ test("rename keeps the same report, query plan, editor catalog and approval targ
   expect(latest?.snapshot.scan_request?.window_minutes).toBe(45);
   expect((await reports.reportAt(target, report.snapshot.id)).snapshot.scan_request).toEqual(report.snapshot.scan_request);
   expect(await reports.latestReport(target, 45, { id: "another-population", qualifiers: {} })).toBeNull();
-  const query = report.snapshot.workload!.queries.find((query) => query.plan)!;
+  const query = report.snapshot.workload?.queries.find((entry) => entry.plan);
+  if (!query?.plan) throw new Error("The demo needs a cached query plan for the rename test.");
   expect(await plans.queryPlan(target.name, query.id, null)).toEqual(query.plan);
   expect((await editor.catalog(target.name)).tables).toHaveLength(report.snapshot.tables.length);
   expect((await editor.catalog(original.name)).tables).toHaveLength(0);
