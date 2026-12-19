@@ -269,7 +269,7 @@ mod tests {
             Ok(())
         });
         assert_eq!(client.read_u8().await.unwrap(), b'H');
-        drain(&mut requests, &shutdown, Duration::from_secs(1)).await.unwrap();
+        drain(&mut requests, &shutdown, Duration::from_secs(1), || true).await.unwrap();
         assert!(requests.is_empty());
     }
 

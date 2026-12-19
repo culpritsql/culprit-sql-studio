@@ -8,18 +8,37 @@ use tokio::{net::TcpListener, sync::Semaphore, task::JoinSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const DRAIN_TIMEOUT: Duration = culprit_model::limits::QUERY_TIMEOUT;
+const RETIREMENT_POLL: Duration = Duration::from_millis(10);
 const ABORT_GRACE: Duration = Duration::from_secs(1);
 type Requests = JoinSet<io::Result<()>>;
 
-pub(super) async fn serve(listener: TcpListener, app: Arc<ArchiveWebApp>) -> Result<()> {
+pub(super) async fn serve(
+    listener: TcpListener,
+    app: Arc<ArchiveWebApp>,
+    can_retire: impl FnMut() -> bool,
+) -> Result<()> {
     let shutdown = CancellationToken::new();
     let mut requests = Requests::new();
     let stopped = accept(listener, app, &mut requests, &shutdown).await;
-    let settled = drain(&mut requests, &shutdown, DRAIN_TIMEOUT).await;
+    let settled = drain(&mut requests, &shutdown, DRAIN_TIMEOUT, can_retire).await;
     match (stopped, settled) {
         (Err(primary), Err(cleanup)) => Err(primary.with_hint(cleanup.message)),
         (Ok(()), result) | (result, Ok(())) => result,
     }
+}
+
+async fn shutdown_signal() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            received = terminate.recv() => received.ok_or_else(|| io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }
 
 async fn accept(
@@ -28,7 +47,7 @@ async fn accept(
     requests: &mut Requests,
     shutdown: &CancellationToken,
 ) -> Result<()> {
-    let signal = tokio::signal::ctrl_c();
+    let signal = shutdown_signal();
     tokio::pin!(signal);
     let capacity = Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS));
     loop {
@@ -63,12 +82,22 @@ fn task_failed() -> Error {
     Error::internal(t!("archive_web.cli.task_failed"))
 }
 
-async fn drain(requests: &mut Requests, shutdown: &CancellationToken, budget: Duration) -> Result<()> {
+async fn drain(
+    requests: &mut Requests,
+    shutdown: &CancellationToken,
+    budget: Duration,
+    mut can_retire: impl FnMut() -> bool,
+) -> Result<()> {
     shutdown.cancel();
     let pending = async {
         let mut failed = false;
         while let Some(completed) = requests.join_next().await {
             failed |= completed.is_err();
+        }
+        // A cancelled read can leave a blocking transport running with its permit.
+        // Waiting for that permit shares the same deadline as the request tasks.
+        while !can_retire() {
+            tokio::time::sleep(RETIREMENT_POLL).await;
         }
         if failed { Err(task_failed()) } else { Ok(()) }
     };
@@ -91,7 +120,7 @@ mod tests {
         let shutdown = CancellationToken::new();
         let mut requests = Requests::new();
         requests.spawn(std::future::pending());
-        let error = drain(&mut requests, &shutdown, Duration::from_millis(10)).await.unwrap_err();
+        let error = drain(&mut requests, &shutdown, Duration::from_millis(10), || true).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::Timeout);
         assert!(shutdown.is_cancelled());
         assert!(requests.is_empty());
@@ -108,8 +137,47 @@ mod tests {
             child.cancelled().await;
             Err(io::ErrorKind::BrokenPipe.into())
         });
-        let error = drain(&mut requests, &shutdown, Duration::from_secs(1)).await.unwrap_err();
+        let error = drain(&mut requests, &shutdown, Duration::from_secs(1), || true).await.unwrap_err();
         assert_eq!(error.message, t!("archive_web.cli.task_failed"));
         assert!(requests.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_request_does_not_confirm_a_still_running_native_read() {
+        let shutdown = CancellationToken::new();
+        let mut requests = Requests::new();
+        let child = shutdown.child_token();
+        requests.spawn(async move {
+            child.cancelled().await;
+            Ok(())
+        });
+        let workers = Semaphore::new(1);
+        let permit = workers.try_acquire().unwrap();
+        let checking = tokio::sync::Notify::new();
+        let settling = drain(&mut requests, &shutdown, Duration::from_secs(1), || {
+            checking.notify_one();
+            workers.available_permits() == 1
+        });
+        tokio::pin!(settling);
+        tokio::select! {
+            biased;
+            _ = &mut settling => panic!("a native read still holds its permit"),
+            _ = checking.notified() => {}
+        }
+        assert!(shutdown.is_cancelled());
+        drop(permit);
+        settling.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unsettled_native_read_expires_even_after_all_requests_have_joined() {
+        let shutdown = CancellationToken::new();
+        let mut requests = Requests::new();
+        let workers = Semaphore::new(1);
+        let _permit = workers.try_acquire().unwrap();
+        let error =
+            drain(&mut requests, &shutdown, RETIREMENT_POLL, || workers.available_permits() == 1).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Timeout);
+        assert_eq!(error.message, t!("archive_web.cli.shutdown_incomplete"));
     }
 }

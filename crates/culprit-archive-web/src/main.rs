@@ -6,6 +6,7 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
+use culprit_warehouse::replay::EvidenceService;
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 
@@ -73,10 +74,11 @@ async fn start(cli: Cli) -> Result<()> {
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let runtime = configure_runtime(evidence_runtime(roster.clone()));
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config, &runtime)?;
-    let service = Arc::new(runtime.evidence(&config)?);
+    let mut service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;
-    let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service, options, roster));
-    server::serve(listener, app).await
+    let app = Arc::new(ArchiveWebApp::new(connection, service.clone(), service.clone(), options, roster));
+    // Exclusive ownership prevents new dispatch while both transports report their native worker state.
+    server::serve(listener, app, move || Arc::get_mut(&mut service).is_some_and(EvidenceService::can_retire)).await
 }
 
 fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
