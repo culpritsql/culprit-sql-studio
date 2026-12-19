@@ -362,7 +362,7 @@ fn compare(
         regions: regions(&fa, &fb, &m),
         scenarios: Vec::new(),
     };
-    diff.headlines = headlines(&diff, a, b, &fa, &fb, [name_a, name_b], policies);
+    diff.headlines = headlines(&diff, &fa, &fb, [name_a, name_b], policies);
     diff.scenarios = scenarios(a, b, &diff, name_a, name_b, catalogs, sources);
     diff
 }
@@ -761,8 +761,6 @@ fn rank(kind: ChangeKind) -> u8 {
 
 fn headlines(
     diff: &PlanDiff,
-    a: &Plan,
-    b: &Plan,
     fa: &Flat,
     fb: &Flat,
     [name_a, name_b]: [&PlanName<'_>; 2],
