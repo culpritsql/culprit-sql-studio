@@ -253,8 +253,11 @@ async fn startup_opens_the_validated_recovery_transport_once_before_source_activ
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_recovery_provider(recovery.clone())
         .unwrap();
-    let error =
-        runtime.run(&config, SourceMode::Collect, &CancellationToken::new(), Some(1), &NoWork).await.unwrap_err();
+    let cancellation = CancellationToken::new();
+    let service = runtime.run(&config, SourceMode::Collect, &cancellation, Some(1), &NoWork);
+    let bytes = std::mem::size_of_val(&service);
+    assert!(bytes <= 32 * 1024, "collector service future is {bytes} bytes");
+    let error = service.await.unwrap_err();
     assert_eq!(error.detail, DeliveryProblem::NotReady.error().detail);
     assert_eq!(recovery.configurations.load(Ordering::SeqCst), 1);
     assert!(!config.state.exists());
