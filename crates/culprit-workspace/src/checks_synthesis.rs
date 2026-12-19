@@ -28,8 +28,7 @@ impl ChecksSynthesizer {
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
-        let inner = culprit_core::retained_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
-            .with_report_builder(pipeline);
+        let inner = culprit_core::retained_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?;
         Ok(Self { inner, roster })
     }
 
