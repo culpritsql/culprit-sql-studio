@@ -86,8 +86,8 @@ fn cold_updates_from<'s>(
         .iter()
         .filter_map(|t| {
             let s = t.storage.as_ref()?;
-            let updates = t.updates.filter(|u| *u >= 10_000.0)?;
-            let hot = s.hot_updates?;
+            let updates = t.updates.filter(|u| u.is_finite() && *u >= 10_000.0)?;
+            let hot = s.hot_updates.filter(|n| n.is_finite() && *n >= 0.0)?;
             let ratio = hot / updates;
             // A table without indexes has no entries to rewrite: a non-HOT update there costs what a HOT one does.
             // The catalogs already report resolved names. Quoted siblings can differ in case alone.
@@ -97,7 +97,7 @@ fn cold_updates_from<'s>(
         .map(|(t, s, updates, hot, ratio, indexes)| {
             let cold = updates - hot;
             let fillfactor = s.fillfactor.unwrap_or(100.0);
-            let moved = s.new_page_updates.map(|n| (n / cold.max(1.0)).min(1.0));
+            let moved = s.new_page_updates.filter(|n| n.is_finite() && *n >= 0.0).map(|n| (n / cold).min(1.0));
             let referencing: Vec<&ForeignKey> =
                 foreign_keys.iter().copied().filter(|fk| fk.ref_schema == t.schema && fk.ref_table == t.name).collect();
             let children: Vec<String> = referencing
@@ -109,8 +109,8 @@ fn cold_updates_from<'s>(
             // The counts run from the database's last statistics reset, which PostgreSQL 15+ leaves empty until the first
             // one: then their age is unknown (the counters outlive restarts), and so is any rate. A one-time backfill
             // keeps the share low long after it ran, so only a measured rate raises it.
-            let hours = s.counter_hours.filter(|h| *h >= culprit_model::workload::RATE_MIN_HOURS);
-            let per_day = hours.map(|h| cold / h * 24.0);
+            let per_day = culprit_check_kit::settings::counter_rate_per_day(s.counter_hours, cold)
+                .filter(|rate| rate.is_finite());
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
@@ -124,7 +124,6 @@ fn cold_updates_from<'s>(
                 referencing: referencing.len(),
                 children,
                 severity: match per_day {
-                    Some(rate) if rate >= f64::INFINITY => Severity::High,
                     Some(rate) if rate >= medium_threshold => Severity::Medium,
                     _ => Severity::Low,
                 },

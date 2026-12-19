@@ -92,21 +92,20 @@ fn decide<'a>(base: &'a SnapshotBase, holders: &[OpenTransaction]) -> Vec<XidAge
         .iter()
         .filter(|t| t.xid_age.is_some())
         .max_by(|a, b| a.xid_age.unwrap_or(0.0).total_cmp(&b.xid_age.unwrap_or(0.0)));
-    let age = db_age.or(oldest.and_then(|t| t.xid_age)).unwrap_or(0.0);
     // Autovacuum starts freezing a table on its own once its age passes autovacuum_freeze_max_age (200M by default,
     // and often raised on big databases): an age a little past it is freezing in progress. Twice it, or 500M when the
     // setting is unknown or low, means freezing is falling behind; never later than 1.2B, with 2B the hard stop.
     let freeze_max = base.setting("autovacuum_freeze_max_age").and_then(|s| s.value.trim().parse::<f64>().ok());
-    let threshold = freeze_max.map_or(500_000_000.0, |m| (m * 2.0).max(500_000_000.0)).min(1_200_000_000.0);
-    if age < threshold {
+    let Some(risk) = crate::checks::xid_age(db_age, oldest.and_then(|table| table.xid_age), freeze_max) else {
         return Vec::new();
-    }
+    };
+    let age = risk.age;
     vec![XidAge {
         age,
-        past_freeze_max: freeze_max.filter(|m| age >= *m),
+        past_freeze_max: risk.observed_threshold,
         holders: holders.to_vec(),
         oldest,
-        severity: if age >= 1_200_000_000.0 { Severity::High } else { Severity::Medium },
+        severity: risk.severity,
         score: if age >= 1_500_000_000.0 {
             95.0
         } else if age >= 1_200_000_000.0 {

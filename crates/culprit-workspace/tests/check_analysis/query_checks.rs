@@ -33,6 +33,32 @@ fn set(s: &mut Snapshot, name: &str, value: &str) {
     s.settings.push(Setting { name: name.into(), value: value.into(), default_value: None, scope: "server".into() });
 }
 
+#[test]
+fn parallel_worker_shortfall_requires_measured_unfulfilled_requests_and_executions() {
+    use culprit_model::workload::ParallelWorkerCounts;
+
+    let mut snapshot = snapshot("postgres-demo.json");
+    let id = snapshot.workload.as_ref().unwrap().queries[0].id.clone();
+    let mut findings = |workers: Option<(u64, u64)>, executions| {
+        let q = query(&mut snapshot, &id);
+        q.executions = executions;
+        q.costs.get_or_insert_with(Default::default).parallel_workers = workers.map(|(requested, launched)| {
+            ParallelWorkerCounts { requested: Counter::new(requested), launched: Counter::new(launched) }
+        });
+        super::run("parallel-worker-shortfall", &snapshot)
+    };
+    assert!(findings(None, 1.0).is_empty());
+    assert!(findings(Some((4, 4)), 1.0).is_empty());
+    assert!(findings(Some((4, 5)), 1.0).is_empty());
+    assert!(findings(Some((4, 0)), 0.0).is_empty());
+    let observed = findings(Some((4, 0)), 1.0);
+    assert_eq!(observed.len(), 1);
+    let measured = &observed[0];
+    assert_eq!(measured.id.as_str(), format!("parallel-worker-shortfall:{id}"));
+    assert_eq!(measured.actionability, culprit_model::finding::Actionability::Information);
+    assert!(measured.summary.contains("requested 4 parallel workers across the recorded executions and launched 0."));
+}
+
 fn plan(id: &str, runs: f64, mean: f64, first: &str, last: &str) -> PlanVariant {
     serde_json::from_value(serde_json::json!({
         "id": id, "executions": runs, "total_time_ms": runs * mean, "mean_time_ms": mean,

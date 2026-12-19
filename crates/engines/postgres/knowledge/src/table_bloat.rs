@@ -107,7 +107,7 @@ impl TableBloat<'_> {
     fn severity(&self) -> Severity {
         match self {
             TableBloat::Bloated(b) => b.severity,
-            TableBloat::DefaultPartition(d) => d.verdict.severity,
+            TableBloat::DefaultPartition(d) => d.severity,
             TableBloat::Expiring(e) => e.severity,
             TableBloat::Brin(b) => b.severity,
         }
@@ -309,16 +309,11 @@ fn bloated_words(b: &Bloated<'_>) -> Words {
 
 fn default_partition_words(d: &DefaultPartition<'_>) -> Words {
     let DefaultPartition { table: t, parent, rows, heap_bytes: size, .. } = *d;
-    let labels = d.words();
-    let mut words = Words {
-        title: labels.title,
-        summary: labels.summary,
-        impact_label: if size > 0.0 {
-            t!("check.table_bloat.default.impact_size", size = format::bytes(size))
-        } else {
-            t!("check.table_bloat.default.impact_rows", rows = format::count(rows))
-        },
-        ..Words::default()
+    let mut words = d.words();
+    words.impact_label = if size > 0.0 {
+        t!("check.table_bloat.default.impact_size", size = format::bytes(size))
+    } else {
+        t!("check.table_bloat.default.impact_rows", rows = format::count(rows))
     };
     if rows > 0.0 {
         words.metric_labels.push(t!("check.table_bloat.default.metric.rows"));

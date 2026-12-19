@@ -1,8 +1,8 @@
 //! PostgreSQL range and append-only catalog decisions.
 
-use culprit_model::{Severity, catalog::TableStat, finding::Confidence, format, t};
+use culprit_model::{Severity, catalog::TableStat, format, t};
 
-use super::{Verdict, Words};
+use culprit_check_kit::Words;
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -12,7 +12,7 @@ pub struct DefaultPartition<'a> {
     pub parent: &'a str,
     pub rows: f64,
     pub heap_bytes: f64,
-    pub verdict: Verdict,
+    pub severity: Severity,
 }
 
 pub fn default_partition(table: &TableStat, heap_bytes: Option<f64>) -> Option<DefaultPartition<'_>> {
@@ -27,7 +27,7 @@ pub fn default_partition(table: &TableStat, heap_bytes: Option<f64>) -> Option<D
         return None;
     }
     let severity = if rows >= 1_000_000.0 || heap_bytes >= 1024.0 * MIB { Severity::Medium } else { Severity::Low };
-    Some(DefaultPartition { table, parent, rows, heap_bytes, verdict: Verdict::improve(severity, Confidence::High) })
+    Some(DefaultPartition { table, parent, rows, heap_bytes, severity })
 }
 
 impl DefaultPartition<'_> {
@@ -45,11 +45,13 @@ impl DefaultPartition<'_> {
                     rows = &count,
                     size = &size
                 ),
+                ..Default::default()
             }
         } else {
             Words {
                 title: t!("check.table_bloat.default.title", name = name, rows = &count),
                 summary: t!("check.table_bloat.default.summary", name = name, parent = self.parent, rows = &count),
+                ..Default::default()
             }
         }
     }

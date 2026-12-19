@@ -11,7 +11,7 @@ use culprit_check_kit::{
     maintenance::cleanup_holders_phrase,
     severity_score,
 };
-use culprit_model::catalog::TableStat;
+use culprit_model::catalog::{Setting, TableStat};
 use culprit_model::finding::{
     Actionability, CatalogObjectRef, Category, Confidence, FindingCause, Subject, SubjectKind,
 };
@@ -148,8 +148,12 @@ pub struct Disabled<'s> {
 }
 
 fn decide<'s>(snapshot: &'s SnapshotBase, holders: &[OpenTransaction]) -> Vec<DeadRows<'s>> {
-    let backlogs: Vec<Backlog<'_>> =
-        snapshot.fields().tables.iter().filter_map(|table| backlog(snapshot, table, holders)).collect();
+    let fields = snapshot.fields();
+    let backlogs: Vec<_> = fields
+        .tables
+        .iter()
+        .filter_map(|table| backlog(table, &fields.settings, fields.taken_at.as_str(), holders))
+        .collect();
     let behind: Vec<String> = backlogs.iter().map(|b| b.table.qualified()).collect();
     let mut out: Vec<DeadRows<'_>> = backlogs.into_iter().map(DeadRows::Backlog).collect();
     out.extend(large_table_autovacuum_scale(snapshot, &behind).into_iter().map(DeadRows::ScaleFactor));
@@ -157,16 +161,21 @@ fn decide<'s>(snapshot: &'s SnapshotBase, holders: &[OpenTransaction]) -> Vec<De
     out
 }
 
-fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTransaction]) -> Option<Backlog<'s>> {
-    let live = t.rows?;
-    let dead = t.dead_rows?;
+fn backlog<'s>(
+    t: &'s TableStat,
+    settings: &[Setting],
+    taken_at: &str,
+    holders: &[OpenTransaction],
+) -> Option<Backlog<'s>> {
+    let live = t.rows.filter(|n| n.is_finite() && *n >= 0.0)?;
+    let dead = t.dead_rows.filter(|n| n.is_finite() && *n >= 10_000.0)?;
     // A busy table reaches its trigger (by default 20% of it dead) between every two autovacuum runs: that is
     // autovacuum's rhythm. Past twice the trigger it is behind; with autovacuum off for the table, any real pile of
     // dead rows stays.
-    let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
+    let maintenance = Autovacuum::new(autovacuum::options(t), settings);
     let trigger = maintenance.vacuum_trigger(live);
     let limit = trigger.map_or(live * 0.2, |tr| tr * DEAD_MARGIN);
-    if dead < 10_000.0 || dead < limit {
+    if !limit.is_finite() || dead < limit {
         return None;
     }
     let ratio = dead / (live + dead).max(1.0);
@@ -175,7 +184,7 @@ fn backlog<'s>(snapshot: &'s SnapshotBase, t: &'s TableStat, holders: &[OpenTran
         .as_deref()
         .and_then(|date| {
             let start = format::epoch_seconds(date)?;
-            let finish = format::epoch_seconds(snapshot.fields().taken_at.as_str())?;
+            let finish = format::epoch_seconds(taken_at)?;
             Some((finish - start) / 86_400.0)
         })
         .filter(|days| *days >= 0.0);
@@ -278,7 +287,7 @@ fn verdict(case: &DeadRows<'_>) -> Verdict {
     let (severity, actionability) = match case {
         DeadRows::Backlog(row) => (row.severity, Actionability::default()),
         DeadRows::ScaleFactor(_) => (Severity::Low, Actionability::OptionalImprovement),
-        DeadRows::Disabled(row) => (row.setting.verdict.severity, row.setting.verdict.actionability),
+        DeadRows::Disabled(row) => return row.setting.verdict,
     };
     Verdict { category: Category::Maintenance, severity, confidence: Confidence::High, actionability }
 }
@@ -447,13 +456,8 @@ fn disabled_words(d: &Disabled<'_>) -> Words {
     let t = d.table;
     let table_name = t.qualified();
     let param = d.setting.parameter();
-    let labels = d.setting.words(t);
-    let mut words = Words {
-        title: labels.title,
-        summary: labels.summary,
-        impact_label: t!("check.dead_rows.disabled.impact", param = param),
-        ..Words::default()
-    };
+    let mut words = d.setting.words(t);
+    words.impact_label = t!("check.dead_rows.disabled.impact", param = param);
     if d.live > 0.0 {
         words.metric_labels.push(t!("check.dead_rows.metric.live"));
     }
@@ -468,4 +472,27 @@ fn disabled_words(d: &Disabled<'_>) -> Words {
     words.verify =
         vec![t!("check.dead_rows.disabled.verify", param = param, option = d.setting.option, table = &table_name)];
     words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cleanup_holder_explains_a_measured_backlog_even_after_a_recent_vacuum() {
+        let mut table: TableStat = serde_json::from_value(serde_json::json!({
+            "schema":"shop","name":"orders","has_primary_key":true,"rows":100_000.0,
+            "last_vacuum":"2026-09-10T10:45:00Z"
+        }))
+        .unwrap();
+        let taken_at = "2026-09-10T11:00:00Z";
+        let holder = OpenTransaction { session: "42".into(), ..Default::default() };
+        let observed = [holder];
+        assert!(backlog(&table, &[], taken_at, &observed).is_none());
+        table.dead_rows = Some(50_000.0);
+        assert!(matches!(backlog(&table, &[], taken_at, &[]).unwrap().cause, Cause::RecentVacuum));
+        assert!(
+            matches!(backlog(&table,&[], taken_at, &observed).unwrap().cause, Cause::Held(holders) if holders == observed)
+        );
+    }
 }

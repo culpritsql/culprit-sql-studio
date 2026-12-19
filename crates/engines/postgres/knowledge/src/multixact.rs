@@ -32,20 +32,11 @@ pub struct MultixactAge<'s> {
 
 pub fn assess<'s>(ages: impl IntoIterator<Item = AgeReading<'s>>) -> Option<MultixactAge<'s>> {
     ages.into_iter()
-        .filter(|a| {
-            a.age.is_finite()
-                && a.age
-                    >= a.freeze_max_age
-                        .filter(|v| v.is_finite() && *v > 0.0)
-                        .map(|v| (v * 2.0).max(500_000_000.0))
-                        .unwrap_or(800_000_000.0)
-                        .min(1_200_000_000.0)
+        .filter_map(|oldest| {
+            let risk = crate::checks::multixact_age(oldest.age, oldest.freeze_max_age)?;
+            Some(MultixactAge { oldest, severity: risk.severity })
         })
-        .max_by(|a, b| a.age.total_cmp(&b.age))
-        .map(|oldest| MultixactAge {
-            oldest,
-            severity: if oldest.age >= 1_200_000_000.0 { Severity::High } else { Severity::Medium },
-        })
+        .max_by(|a, b| a.oldest.age.total_cmp(&b.oldest.age))
 }
 
 pub fn verdict(case: &MultixactAge<'_>) -> Verdict {

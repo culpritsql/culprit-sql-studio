@@ -54,9 +54,9 @@ impl Diagnosis for JitOverheadDiagnosis {
             .application_queries()
             .map(|(_, query)| query)
             .filter_map(|q| {
-                let jit = q.costs.as_ref()?.jit_ms.filter(|ms| *ms >= 1_000.0)?;
+                let jit = q.costs.as_ref()?.jit_ms.filter(|ms| ms.is_finite() && *ms >= 1_000.0)?;
                 let share = per_run(jit, q.total_time_ms);
-                if share < 0.25 || share.is_nan() {
+                if !share.is_finite() || share < 0.25 {
                     return None;
                 }
                 let severity = if share >= 0.5

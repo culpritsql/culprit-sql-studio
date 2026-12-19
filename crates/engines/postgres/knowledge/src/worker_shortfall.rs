@@ -35,8 +35,26 @@ pub struct Shortfall<'s> {
     requested: u64,
     launched: u64,
     comparison: Option<WorkComparison<'s>>,
-    stopped: bool,
+    actionability: Actionability,
     totals_window: Option<&'s Workload>,
+}
+
+impl<'s> Shortfall<'s> {
+    fn measure(query: &'s QueryStat, workload: &'s Workload, complete: bool) -> Option<Self> {
+        let (requested, launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
+        if requested == launched || !query.executions.is_finite() || query.executions <= 0.0 {
+            return None;
+        }
+        let stopped = query_stopped(workload, query, complete).is_some();
+        Some(Self {
+            query,
+            requested,
+            launched,
+            comparison: WorkComparison::workers(query),
+            actionability: if stopped { Actionability::History } else { Actionability::Information },
+            totals_window: workload.scans_of(query).filter(|scans| !scans.is_recent(query)).map(|_| workload),
+        })
+    }
 }
 
 impl Diagnosis for ParallelWorkerShortfallDiagnosis {
@@ -52,17 +70,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
         let complete = complete_workload(workload, &fields.sources);
         let mut decisions = Vec::new();
         for (_, query) in scan.application_queries() {
-            let Some((requested, launched)) = query
-                .costs
-                .as_ref()
-                .and_then(|costs| costs.parallel_workers.as_ref())
-                .and_then(|workers| workers.counts())
-            else {
-                continue;
-            };
-            if requested <= launched || query.executions <= 0.0 {
-                continue;
-            }
+            let Some(case) = Shortfall::measure(query, workload, complete) else { continue };
             decisions.push(Decision {
                 subject_key: query.id.clone(),
                 subject: Subject { kind: SubjectKind::Query, name: query.id.clone() },
@@ -73,14 +81,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
                 facts: Default::default(),
                 tense: Default::default(),
                 rate_basis: culprit_check_kit::evidence::RateBasis::ObservedTotal,
-                case: Shortfall {
-                    query,
-                    requested,
-                    launched,
-                    comparison: WorkComparison::workers(query),
-                    stopped: query_stopped(workload, query, complete).is_some(),
-                    totals_window: workload.scans_of(query).filter(|scans| !scans.is_recent(query)).map(|_| workload),
-                },
+                case,
             });
         }
         Ok(decisions)
@@ -91,7 +92,7 @@ impl Diagnosis for ParallelWorkerShortfallDiagnosis {
             category: Category::Queries,
             severity: Severity::Low,
             confidence: Confidence::High,
-            actionability: if case.stopped { Actionability::History } else { Actionability::Information },
+            actionability: case.actionability,
         }
     }
 

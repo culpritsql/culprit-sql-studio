@@ -28,14 +28,18 @@ fn applies_wal_in_storage(platform: Platform) -> bool {
     matches!(platform, Platform::AmazonAurora | Platform::GoogleAlloyDb | Platform::Neon)
 }
 
-fn checkpoint_case<'a>(
-    server: &culprit_model::ServerInfo,
+fn checkpoint_case(
+    platform: Option<Platform>,
     requested: Option<f64>,
     total: Option<f64>,
-    current: Option<&'a str>,
-) -> Option<RequestedCheckpoints<'a>> {
+    current: Option<&str>,
+) -> Option<RequestedCheckpoints<'_>> {
     let (requested, total) = requested.zip(total)?;
-    if requested < 30.0 || total < 10.0 || server.platform().is_some_and(applies_wal_in_storage) {
+    if !(30.0..=100.0).contains(&requested)
+        || !total.is_finite()
+        || total < 10.0
+        || platform.is_some_and(applies_wal_in_storage)
+    {
         return None;
     }
     let proposed_mb = current.and_then(size_in_mb).map_or(8192.0, |mb| (mb * 2.0).max(8192.0));
@@ -145,7 +149,7 @@ impl Diagnosis for CheckpointPressureDiagnosis {
             fields.pressure.as_ref()?.signal(&culprit_model::MetricKey::from_static(key)).map(|signal| signal.value)
         };
         Ok(checkpoint_case(
-            scan.server(),
+            scan.server().platform(),
             signal(signal_id::CHECKPOINTS_REQUESTED),
             signal(signal_id::CHECKPOINTS),
             fields.settings.iter().find(|setting| setting.name == WAL_SIZE).map(|setting| setting.value.as_str()),
@@ -179,4 +183,21 @@ fn size_in_mb(text: &str) -> Option<f64> {
         _ => return None,
     };
     Some(number * factor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkpoint_pressure_requires_measured_counters_on_a_server_applying_its_own_wal() {
+        let assess = |platform, requested, total| checkpoint_case(platform, requested, total, None);
+        assert!(assess(Some(Platform::AmazonAurora), Some(50.0), Some(20.0)).is_none());
+        assert!(assess(None, Some(50.0), None).is_none());
+        assert!(assess(None, None, Some(20.0)).is_none());
+        assert!(assess(None, Some(101.0), Some(20.0)).is_none());
+        let case = assess(None, Some(50.0), Some(20.0)).unwrap();
+        assert_eq!(CheckpointPressureDiagnosis.verdict(&case).confidence, Confidence::Medium);
+        assert_eq!(case.proposed, "8GB");
+    }
 }
