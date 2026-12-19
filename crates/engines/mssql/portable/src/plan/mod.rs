@@ -45,6 +45,7 @@ pub use catalog_identity::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 
 /// Portable operator tree with its SQL Server statement facts.
 pub type MssqlPlan = culprit_model::plan::PlanWire<MssqlPlanFacts>;
+pub(crate) use conversion::implicit_conversions;
 pub use conversion::{convert_calls, convert_operands, converts_column, is_column_operand};
 pub use event_types::*;
 pub use native::{MssqlPlanFacts, MssqlPlanStatistic};

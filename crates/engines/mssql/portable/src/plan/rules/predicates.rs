@@ -1,214 +1,24 @@
 use super::conversions::ConversionEvidence;
 use super::*;
-use crate::plan::{convert_calls, is_column_operand};
+use crate::plan::{implicit_conversions, is_column_operand};
 use culprit_model::dialect::lexical::identifier_parts;
+use culprit_model::plan::{ConversionCall, ConversionUse};
 use culprit_model::{
     i18n::{Message, MessageValue},
     message,
 };
 
-const NOT_COLUMNS: &[&str] = &[
-    "and",
-    "or",
-    "not",
-    "is",
-    "null",
-    "true",
-    "false",
-    "like",
-    "in",
-    "any",
-    "all",
-    "between",
-    "as",
-    "text",
-    "date",
-    "integer",
-    "bigint",
-    "numeric",
-    "timestamp",
-    "timestamptz",
-    "varchar",
-    "nvarchar",
-    "char",
-    "bpchar",
-    "interval",
-    "subplan",
-    "hashed",
-    "exists",
-    "case",
-    "when",
-    "then",
-    "else",
-    "end",
-    "col1",
-    "double",
-    "decimal",
-    "int",
-    "cast",
-    "convert_implicit",
-    "convert",
-    "scalar_operator",
-    "getdate",
-    "now",
-    "current_date",
-    "current_timestamp",
-    "day",
-    "month",
-    "year",
-    "hour",
-    "minute",
-    "second",
-    "week",
-    "quarter",
-    "escape",
-    "collate",
-    // Type names a CONVERT or CAST writes beside its operand.
-    "datetime",
-    "datetime2",
-    "datetimeoffset",
-    "smalldatetime",
-    "time",
-    "money",
-    "smallmoney",
-    "float",
-    "real",
-    "bit",
-    "smallint",
-    "tinyint",
-    "uniqueidentifier",
-    "binary",
-    "varbinary",
-    "nchar",
-    "ntext",
-    "xml",
-    "signed",
-    "unsigned",
-    "json",
-    "jsonb",
-    "boolean",
-    "bool",
-    "uuid",
-    "bytea",
-    "character",
-    "varying",
-    "precision",
-    "const",
-];
-
-pub(super) fn identifiers(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\'' {
-            i += 1;
-            while i < chars.len() {
-                if chars[i] == '\'' {
-                    if chars.get(i + 1) == Some(&'\'') {
-                        i += 2;
-                        continue;
-                    }
-                    break;
-                }
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '[' || c == '`' || c == '"' || c.is_ascii_alphabetic() || c == '_' {
-            // A dotted name: [a].[b].[c], `a`.`b`, a.b.c, "a"."b"
-            let start = i;
-            loop {
-                match chars.get(i) {
-                    Some('[' | '`' | '"') => {
-                        let end = if chars[i] == '[' { ']' } else { chars[i] };
-                        i += 1;
-                        while i < chars.len() {
-                            if chars[i] == end {
-                                i += 1;
-                                if chars.get(i) != Some(&end) {
-                                    break;
-                                }
-                            }
-                            i += 1;
-                        }
-                    }
-                    Some(ch) if ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '$' || *ch == '#' => {
-                        while i < chars.len()
-                            && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '_' | '$' | '#'))
-                        {
-                            i += 1;
-                        }
-                    }
-                    _ => break,
-                }
-                if chars.get(i) == Some(&'.') && chars.get(i + 1).is_some_and(|n| *n != ' ') {
-                    i += 1;
-                    continue;
-                }
-                break;
-            }
-            let token: String = chars[start..i.min(chars.len())].iter().collect();
-            let Some(leaf) = identifier_parts(&token).and_then(|mut parts| parts.pop()) else { continue };
-            let previous = chars[..start].iter().rev().find(|c| !c.is_whitespace()).copied();
-            let next = chars[i.min(chars.len())..].iter().find(|c| !c.is_whitespace()).copied();
-            let is_type = previous == Some(':');
-            let is_function = next == Some('(') && !token.starts_with('[') && !token.starts_with('`');
-            let is_literal_prefix = chars.get(i) == Some(&'\'');
-            let lower = leaf.to_ascii_lowercase();
-            if !leaf.is_empty()
-                && !leaf.starts_with('@')
-                && !leaf.starts_with('$')
-                && !is_type
-                && !is_function
-                && !is_literal_prefix
-                && !NOT_COLUMNS.contains(&lower.as_str())
-                && !leaf.chars().all(|c| c.is_ascii_digit())
-                && !out.iter().any(|o| o.eq_ignore_ascii_case(&leaf))
-            {
-                out.push(leaf);
-            }
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
-
-pub(super) fn filter_columns(text: &str) -> Vec<String> {
-    let mut equality = Vec::new();
-    let mut other = Vec::new();
-    for part in top_level_and(text) {
-        let lower = part.to_ascii_lowercase();
-        let ids = identifiers(part);
-        let Some(first) = ids.first() else { continue };
-        let is_eq = lower.contains('=') && !lower.contains(">=") && !lower.contains("<=") && !lower.contains("<>")
-            || lower.contains(" in (");
-        let list = if is_eq { &mut equality } else { &mut other };
-        if !list.iter().any(|c: &String| c.eq_ignore_ascii_case(first)) {
-            list.push(first.clone());
-        }
-    }
-    let mut cols = equality;
-    for c in other {
-        if !cols.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
-            cols.push(c);
-        }
-    }
-    cols
-}
+pub(super) use culprit_model::plan::predicates::{identifiers, ordered_filter_columns as filter_columns};
 
 /// The columns `text` implicitly converts, as ("table.column", the type SQL Server converts it to), leaving out those
 /// the plan captured before a type change no longer describe the current mismatch.
 /// `CONVERT_IMPLICIT(nvarchar(64),[db].[s].[jobs].[name],0)=[@p1]` → [("jobs.name", "nvarchar(64)")].
 pub fn current_conversions(plan: &PortablePlan, text: &str) -> Vec<(String, String)> {
     let facts = &plan.facts;
-    convert_calls(text)
+    implicit_conversions(text)
         .into_iter()
-        .filter(|(_, operand)| is_column_operand(operand))
-        .filter_map(|(target, operand)| {
+        .filter(|call| is_column_operand(call.operand))
+        .filter_map(|ConversionCall { target, operand, .. }| {
             let reference = column_reference(plan, operand)?;
             let changed = facts.changed_columns.iter().any(|column| column.resolves(&reference, target));
             (!changed).then(|| (reference.label, target.to_string()))
@@ -281,15 +91,17 @@ impl MismatchAdvice {
         if target.is_empty() {
             return Self::ColumnTypes;
         }
-        let operands: Vec<_> = convert_calls(evidence.expression())
+        let operands: Vec<_> = implicit_conversions(evidence.expression())
             .into_iter()
-            .filter(|(to, operand)| {
-                *to == target
+            .filter(|call| {
+                let operand = call.operand;
+                call.target == target
                     && is_column_operand(operand)
                     && column_reference(plan, operand).is_some_and(|reference| reference.label == evidence.column())
             })
             .collect();
-        let [(_, operand)] = operands.as_slice() else { return Self::ColumnTypes };
+        let [call] = operands.as_slice() else { return Self::ColumnTypes };
+        let operand = call.operand;
         if let Some(input) = tvp_column_input(plan, evidence.dialect(), operand) {
             return Self::TableValuedParameter {
                 input,
@@ -297,10 +109,11 @@ impl MismatchAdvice {
                 target: target.to_string(),
             };
         }
-        Self::counterpart(evidence, operand).unwrap_or(Self::ColumnTypes)
+        Self::counterpart(evidence, *call).unwrap_or(Self::ColumnTypes)
     }
 
-    fn counterpart(evidence: &ConversionEvidence<'_>, operand: &str) -> Option<Self> {
+    fn counterpart(evidence: &ConversionEvidence<'_>, call: ConversionCall<'_>) -> Option<Self> {
+        let operand = call.operand;
         evidence.node()?;
         let selected = NativeComparisonColumn::read(evidence.plan(), evidence.dialect(), operand)?;
         if !matches!(selected.node.kind, NodeKind::Scan | NodeKind::Seek)
@@ -323,8 +136,7 @@ impl MismatchAdvice {
             }
             return Some(direct);
         }
-        let call = format!("CONVERT_IMPLICIT({},{operand},0)", evidence.target());
-        if evidence.expression().trim_matches(|ch: char| ch.is_ascii_whitespace()) != call {
+        if call.usage != ConversionUse::Standalone {
             return None;
         }
         Self::comparison(evidence, owned.first()?, &selected)
@@ -335,21 +147,23 @@ impl MismatchAdvice {
         expression: &str,
         selected: &NativeComparisonColumn<'_>,
     ) -> Option<Self> {
-        let comparison = NativeConversionEquality::read(expression)?;
-        if comparison.target != evidence.target() {
+        let calls = implicit_conversions(expression);
+        let [call] = calls.as_slice() else { return None };
+        let ConversionUse::Equality { counterpart } = call.usage else { return None };
+        if call.target != evidence.target() {
             return None;
         }
         let plan = evidence.plan();
-        let column = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.converted)?;
+        let column = NativeComparisonColumn::read(plan, evidence.dialect(), call.operand)?;
         if column.node.id != selected.node.id || column.identity != selected.identity {
             return None;
         }
-        let input = NativeComparisonColumn::read(plan, evidence.dialect(), comparison.counterpart)?;
+        let input = NativeComparisonColumn::read(plan, evidence.dialect(), counterpart)?;
         if input.node.id == column.node.id {
             return None;
         }
         Some(Self::TableValuedParameterCounterpart {
-            input: tvp_column_input(plan, evidence.dialect(), comparison.counterpart)?,
+            input: tvp_column_input(plan, evidence.dialect(), counterpart)?,
             input_column: input.label,
             column: evidence.column().to_string(),
             target: evidence.target().to_string(),
@@ -433,29 +247,6 @@ impl<'a> NativeComparisonColumn<'a> {
         let references = native_conversion_references(dialect, operand)?;
         let column = references.first()?.last()?.clone();
         Some(Self { node, label: column_reference(plan, operand)?.label, identity: vec![node.object.clone()?, column] })
-    }
-}
-
-struct NativeConversionEquality<'a> {
-    target: &'a str,
-    converted: &'a str,
-    counterpart: &'a str,
-}
-
-impl<'a> NativeConversionEquality<'a> {
-    fn read(expression: &'a str) -> Option<Self> {
-        let calls = convert_calls(expression);
-        let [(target, converted)] = calls.as_slice() else { return None };
-        let (target, converted) = (*target, *converted);
-        let call = format!("CONVERT_IMPLICIT({target},{converted},0)");
-        let trim = |value: &'a str| value.trim_matches(|ch: char| ch.is_ascii_whitespace());
-        let expression = trim(expression);
-        let counterpart = if let Some(rest) = expression.strip_prefix(call.as_str()) {
-            trim(trim(rest).strip_prefix('=')?)
-        } else {
-            trim(trim(expression.strip_suffix(call.as_str())?).strip_suffix('=')?)
-        };
-        Some(Self { target, converted, counterpart })
     }
 }
 

@@ -38,6 +38,75 @@ fn concern(plan: &Plan) -> PlanInsight {
 }
 
 #[test]
+fn shared_and_native_conversion_readers_agree_on_quoted_columns_nested_calls_and_values() {
+    let source = converted_plan();
+    let policy = crate::fixture_admission::admit_plan(&source).policy();
+    let other = crate::fixture_admission::fixture_engine(ids::POSTGRES).plan_policy();
+    let postgres = plan(ids::POSTGRES, node(1, "Seq Scan", NodeKind::Scan));
+    for (expression, columns) in [
+        (CONVERSION, 1),
+        ("CONVERT_IMPLICIT(decimal(12,2),[a].[name]],suffix],0)=[@p]", 1),
+        ("CONVERT_IMPLICIT(int,COALESCE(CONVERT_IMPLICIT(int,[a].[name],0),N'1,2'),0)", 1),
+        ("CONVERT_IMPLICIT(int,[@p],0)", 0),
+        ("N'CONVERT_IMPLICIT(int,[a].[name],0)'", 0),
+        ("CONVERT_IMPLICIT(int,[a].[unfinished", 0),
+    ] {
+        let shared = culprit_plans::insights::predicates::current_conversions_in(
+            source.portable(),
+            policy.dialect(),
+            policy.grammar(),
+            expression,
+        );
+        let native = culprit_mssql_portable::plan::current_conversions(source.portable(), expression);
+        assert_eq!(native.len(), columns, "{expression}");
+        assert_eq!(shared, native, "{expression}");
+        assert!(
+            culprit_plans::insights::predicates::current_conversions_in(
+                postgres.portable(),
+                other.dialect(),
+                other.grammar(),
+                expression
+            )
+            .is_empty()
+        );
+    }
+}
+
+#[test]
+fn saved_and_borrowed_conversions_keep_the_native_seek_verdict_only_with_the_owner() {
+    use culprit_model::EngineRefusal;
+    use culprit_portable_roster::builtin_subset;
+    let mut source = converted_plan();
+    source.facts_mut().conversions =
+        vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
+    crate::plan_boundary::fixture::edit(&mut source, |plan| {
+        plan.root.children[0].kind = NodeKind::Seek;
+        plan.root.children[0].op = "Index Seek".into();
+    });
+    let installed = builtin_subset(&[ids::POSTGRES, ids::MSSQL]).unwrap();
+    let excluded = builtin_subset(&[ids::POSTGRES]).unwrap();
+    let encoded = serde_json::to_string(&source).unwrap();
+    let saved = crate::plan_io::read(&encoded, &installed).unwrap();
+    assert!(matches!(crate::plan_io::read(&encoded,&excluded),
+        Err(culprit_plans::PlanReadError::Refused(EngineRefusal::UnknownEngine {tag})) if tag.as_ref()==ids::MSSQL.as_str()));
+    let expected = rules(&source);
+    assert_eq!(expected.iter().filter(|rule| *rule == "implicit-conversion").count(), 1);
+    for plan in [&source, &saved] {
+        assert!(
+            matches!(PlanView::resolve(plan,&excluded), Err(EngineRefusal::UnknownEngine {tag}) if tag.as_ref()==ids::MSSQL.as_str())
+        );
+        let view = PlanView::resolve(plan, &installed).unwrap();
+        let native = culprit_mssql_portable::plan::conversion_evidence(plan.portable(), &view.policy()).unwrap();
+        let shared = conversion_evidence_in(crate::plan_boundary::portable_input(plan)).unwrap();
+        assert_eq!(shared.effect(), ConversionEffect::SeekObserved);
+        assert!(!native.blocks_seek());
+        assert_eq!(shared.column(), native.column());
+        assert_eq!(shared.target(), native.target());
+        assert_eq!(rules(plan), expected);
+    }
+}
+
+#[test]
 fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict() {
     for issue in [
         culprit_model::plan::facts::PlanConversionIssue::SeekPlan,
@@ -114,7 +183,7 @@ fn duplicate_native_node_ids_cannot_supply_an_operator_even_for_a_node_scoped_wa
         vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     plan.root.children[1].id = 1;
     assert_eq!(Plan::new(plan.clone()).unwrap_err().message, t!("collection.invalid_source"));
-    let input = PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY);
+    let input = PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap();
     let evidence = conversion_evidence_in(input).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());

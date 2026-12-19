@@ -4,183 +4,14 @@
 use std::collections::HashMap;
 
 use culprit_model::DateCastIndexUse;
+use culprit_model::plan::{ConversionCall, ConversionUse};
 use culprit_model::plan::{INDEX_KEEPS_AT_MOST, NodeKind, PlanNode, PortablePlan as Plan};
-use culprit_model::sql::{balanced_parens as balanced, identifier_parts, split_top_level_and as top_level_and};
+use culprit_model::sql::{balanced_parens as balanced, split_top_level_and as top_level_and};
 use culprit_model::t;
 
 use super::{ConversionEvidence, Cx, MANY_ROWS, conditions, rows_read};
 
-const NOT_COLUMNS: &[&str] = &[
-    "and",
-    "or",
-    "not",
-    "is",
-    "null",
-    "true",
-    "false",
-    "like",
-    "in",
-    "any",
-    "all",
-    "between",
-    "as",
-    "text",
-    "date",
-    "integer",
-    "bigint",
-    "numeric",
-    "timestamp",
-    "timestamptz",
-    "varchar",
-    "nvarchar",
-    "char",
-    "bpchar",
-    "interval",
-    "subplan",
-    "hashed",
-    "exists",
-    "case",
-    "when",
-    "then",
-    "else",
-    "end",
-    "col1",
-    "double",
-    "decimal",
-    "int",
-    "cast",
-    "convert_implicit",
-    "convert",
-    "scalar_operator",
-    "getdate",
-    "now",
-    "current_date",
-    "current_timestamp",
-    "day",
-    "month",
-    "year",
-    "hour",
-    "minute",
-    "second",
-    "week",
-    "quarter",
-    "escape",
-    "collate",
-    // Type names a CONVERT or CAST writes beside its operand.
-    "datetime",
-    "datetime2",
-    "datetimeoffset",
-    "smalldatetime",
-    "time",
-    "money",
-    "smallmoney",
-    "float",
-    "real",
-    "bit",
-    "smallint",
-    "tinyint",
-    "uniqueidentifier",
-    "binary",
-    "varbinary",
-    "nchar",
-    "ntext",
-    "xml",
-    "signed",
-    "unsigned",
-    "json",
-    "jsonb",
-    "boolean",
-    "bool",
-    "uuid",
-    "bytea",
-    "character",
-    "varying",
-    "precision",
-    "const",
-];
-
-/// Identifiers in a condition, in order: bracketed (SQL Server), backticked (MySQL) or bare/qualified (Postgres, MySQL
-/// trees). Quoted literals, parameters, numbers, function names and type names are skipped.
-pub(super) fn identifiers(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\'' {
-            i += 1;
-            while i < chars.len() {
-                if chars[i] == '\'' {
-                    if chars.get(i + 1) == Some(&'\'') {
-                        i += 2;
-                        continue;
-                    }
-                    break;
-                }
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '[' || c == '`' || c == '"' || c.is_ascii_alphabetic() || c == '_' {
-            // A dotted name: [a].[b].[c], `a`.`b`, a.b.c, "a"."b"
-            let start = i;
-            loop {
-                match chars.get(i) {
-                    Some('[' | '`' | '"') => {
-                        let end = if chars[i] == '[' { ']' } else { chars[i] };
-                        i += 1;
-                        while i < chars.len() {
-                            if chars[i] == end {
-                                i += 1;
-                                if chars.get(i) != Some(&end) {
-                                    break;
-                                }
-                            }
-                            i += 1;
-                        }
-                    }
-                    Some(ch) if ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '$' || *ch == '#' => {
-                        while i < chars.len()
-                            && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '_' | '$' | '#'))
-                        {
-                            i += 1;
-                        }
-                    }
-                    _ => break,
-                }
-                if chars.get(i) == Some(&'.') && chars.get(i + 1).is_some_and(|n| *n != ' ') {
-                    i += 1;
-                    continue;
-                }
-                break;
-            }
-            let token: String = chars[start..i.min(chars.len())].iter().collect();
-            let Some(leaf) = identifier_parts(&token).and_then(|mut parts| parts.pop()) else { continue };
-            let previous = chars[..start].iter().rev().find(|c| !c.is_whitespace()).copied();
-            let next = chars[i.min(chars.len())..].iter().find(|c| !c.is_whitespace()).copied();
-            let is_type = previous == Some(':');
-            let is_function = next == Some('(') && !token.starts_with('[') && !token.starts_with('`');
-            let is_literal_prefix = chars.get(i) == Some(&'\'');
-            let lower = leaf.to_ascii_lowercase();
-            if !leaf.is_empty()
-                && !leaf.starts_with('@')
-                && !leaf.starts_with('$')
-                && !is_type
-                && !is_function
-                && !is_literal_prefix
-                && !NOT_COLUMNS.contains(&lower.as_str())
-                && !leaf.chars().all(|c| c.is_ascii_digit())
-                && !out.iter().any(|o| o.eq_ignore_ascii_case(&leaf))
-            {
-                out.push(leaf);
-            }
-            continue;
-        }
-        i += 1;
-    }
-    out
-}
+pub(super) use culprit_model::plan::predicates::{filter_columns, identifiers};
 
 /// The columns of a scan's filter an index could seek on, equality columns first, then ranges: only conditions that
 /// compare one plain column with a value. A condition no B-tree index can serve gives no key, which `filter_columns`
@@ -258,31 +89,6 @@ pub(super) fn push_unique(list: &mut Vec<String>, column: &str) {
     if !list.iter().any(|c| c.eq_ignore_ascii_case(column)) {
         list.push(column.to_string());
     }
-}
-
-/// Columns compared in a condition, suitable as index keys: equality columns first, then ranges.
-pub(super) fn filter_columns(text: &str) -> Vec<String> {
-    let mut equality = Vec::new();
-    let mut other = Vec::new();
-    for part in top_level_and(text) {
-        let lower = part.to_ascii_lowercase();
-        let ids = identifiers(part);
-        let Some(first) = ids.first() else { continue };
-        let is_eq = lower.contains('=') && !lower.contains(">=") && !lower.contains("<=") && !lower.contains("<>")
-            || lower.contains(" in (");
-        let list = if is_eq { &mut equality } else { &mut other };
-        if !list.iter().any(|c: &String| c.eq_ignore_ascii_case(first)) {
-            list.push(first.clone());
-        }
-    }
-    let mut cols = equality;
-    for c in other {
-        if !cols.iter().any(|x| x.eq_ignore_ascii_case(&c)) {
-            cols.push(c);
-        }
-    }
-    cols.truncate(4);
-    cols
 }
 
 /// The share of the rows a scan reads that its filter keeps, from the plan's own numbers: measured counts when the
@@ -391,57 +197,9 @@ pub(super) fn possible_keys_for_filter(cx: &Cx, n: &PlanNode) -> Vec<String> {
         .collect()
 }
 
-/// Each CONVERT_IMPLICIT as (the type it converts to, its operand): `nvarchar(64)`, `[db].[s].[t].[c]`.
-pub fn convert_calls(text: &str) -> Vec<(&str, &str)> {
-    const CALL: &str = "CONVERT_IMPLICIT(";
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(i) = rest.find(CALL) {
-        let after = &rest[i + CALL.len()..];
-        // The target type comes first and may have its own parentheses: nvarchar(200).
-        let mut depth = 0i32;
-        let start = after.char_indices().find_map(|(j, ch)| {
-            match ch {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => return Some(j + 1),
-                _ => {}
-            }
-            None
-        });
-        if let Some(start) = start {
-            let operand = &after[start..];
-            let (mut depth, mut bracket, mut quote) = (0i32, false, false);
-            let mut end = None;
-            for (j, ch) in operand.char_indices() {
-                match ch {
-                    '[' if !quote => bracket = true,
-                    ']' if !quote => bracket = false,
-                    '\'' if !bracket => quote = !quote,
-                    '(' if !bracket && !quote => depth += 1,
-                    ')' if !bracket && !quote => {
-                        if depth == 0 {
-                            end = Some(j);
-                            break;
-                        }
-                        depth -= 1;
-                    }
-                    ',' if depth == 0 && !bracket && !quote => {
-                        end = Some(j);
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            // An incomplete saved expression is not a column name. Older parsers shortened predicates in the
-            // middle of operands; retain no advice from those fragments when the raw plan is unavailable.
-            if let Some(end) = end {
-                out.push((after[..start - 1].trim(), operand[..end].trim()));
-            }
-        }
-        rest = after;
-    }
-    out
+/// A plan may carry expressions in a grammar distinct from ordinary query SQL.
+pub fn convert_calls<'a>(dialect: &dyn culprit_model::dialect::Dialect, text: &'a str) -> Vec<ConversionCall<'a>> {
+    dialect.plan_expressions().map(|owner| owner.implicit_conversions(text)).unwrap_or_default()
 }
 
 /// The columns `text` implicitly converts, as ("table.column", the type converted to), leaving out those `plan` was
@@ -452,15 +210,12 @@ pub fn current_conversions_in(
     grammar: &'static culprit_model::dialect::GrammarProfile,
     text: &str,
 ) -> Vec<(String, String)> {
-    current_conversions_with(plan, ColumnReferenceSyntax::from_owner(dialect, grammar), text)
-}
-
-fn current_conversions_with(plan: &Plan, syntax: ColumnReferenceSyntax, text: &str) -> Vec<(String, String)> {
+    let syntax = ColumnReferenceSyntax::from_owner(dialect, grammar);
     let facts = plan.facts();
-    convert_calls(text)
+    convert_calls(dialect, text)
         .into_iter()
-        .filter(|(_, operand)| is_column_operand_with(operand, syntax))
-        .filter_map(|(target, operand)| {
+        .filter(|call| is_column_operand_with(call.operand, syntax))
+        .filter_map(|ConversionCall { target, operand, .. }| {
             let reference = column_reference_with(plan, syntax, operand)?;
             let changed = facts.changed_columns.iter().any(|column| column.resolves(&reference, target));
             (!changed).then(|| (reference.label, target.to_string()))
@@ -497,7 +252,10 @@ impl ColumnReferenceSyntax {
         dialect: &dyn culprit_model::dialect::Dialect,
         grammar: &'static culprit_model::dialect::GrammarProfile,
     ) -> Self {
-        Self { grammar, allow_alias_suffix: dialect.plan_column_reference_alias_suffix() }
+        Self {
+            grammar,
+            allow_alias_suffix: dialect.plan_expressions().is_some_and(|owner| owner.column_alias_suffix()),
+        }
     }
 
     fn closing_delimiter(self, open: u8) -> Option<u8> {
@@ -667,16 +425,18 @@ impl MismatchAdvice {
         if target.is_empty() {
             return Self::ColumnTypes;
         }
-        let operands: Vec<_> = convert_calls(evidence.expression())
+        let operands: Vec<_> = convert_calls(dialect, evidence.expression())
             .into_iter()
-            .filter(|(to, operand)| {
-                *to == target
+            .filter(|call| {
+                let operand = call.operand;
+                call.target == target
                     && is_column_operand_in(dialect, grammar, operand)
                     && column_reference_in(plan, dialect, grammar, operand)
                         .is_some_and(|reference| reference.label == evidence.column())
             })
             .collect();
-        let [(_, operand)] = operands.as_slice() else { return Self::ColumnTypes };
+        let [call] = operands.as_slice() else { return Self::ColumnTypes };
+        let operand = call.operand;
         if let Some(input) = tvp_column_input(plan, dialect, grammar, operand) {
             return Self::TableValuedParameter {
                 input,
@@ -684,10 +444,11 @@ impl MismatchAdvice {
                 target: target.to_string(),
             };
         }
-        Self::counterpart(evidence, operand).unwrap_or(Self::ColumnTypes)
+        Self::counterpart(evidence, *call).unwrap_or(Self::ColumnTypes)
     }
 
-    fn counterpart(evidence: &ConversionEvidence<'_>, operand: &str) -> Option<Self> {
+    fn counterpart(evidence: &ConversionEvidence<'_>, call: ConversionCall<'_>) -> Option<Self> {
+        let operand = call.operand;
         evidence.node()?;
         let policy = evidence.policy();
         let selected = NativeComparisonColumn::read(evidence.plan(), policy.dialect(), policy.grammar(), operand)?;
@@ -711,8 +472,7 @@ impl MismatchAdvice {
             }
             return Some(direct);
         }
-        let call = format!("CONVERT_IMPLICIT({},{operand},0)", evidence.target());
-        if evidence.expression().trim_matches(|ch: char| ch.is_ascii_whitespace()) != call {
+        if call.usage != ConversionUse::Standalone {
             return None;
         }
         Self::comparison(evidence, owned.first()?, &selected)
@@ -723,24 +483,26 @@ impl MismatchAdvice {
         expression: &str,
         selected: &NativeComparisonColumn<'_>,
     ) -> Option<Self> {
-        let comparison = NativeConversionEquality::read(expression)?;
-        if comparison.target != evidence.target() {
+        let calls = convert_calls(evidence.policy().dialect(), expression);
+        let [call] = calls.as_slice() else { return None };
+        let ConversionUse::Equality { counterpart } = call.usage else { return None };
+        if call.target != evidence.target() {
             return None;
         }
         let plan = evidence.plan();
         let policy = evidence.policy();
         let dialect = policy.dialect();
         let grammar = policy.grammar();
-        let column = NativeComparisonColumn::read(plan, dialect, grammar, comparison.converted)?;
+        let column = NativeComparisonColumn::read(plan, dialect, grammar, call.operand)?;
         if column.node.id != selected.node.id || column.identity != selected.identity {
             return None;
         }
-        let input = NativeComparisonColumn::read(plan, dialect, grammar, comparison.counterpart)?;
+        let input = NativeComparisonColumn::read(plan, dialect, grammar, counterpart)?;
         if input.node.id == column.node.id {
             return None;
         }
         Some(Self::TableValuedParameterCounterpart {
-            input: tvp_column_input(plan, dialect, grammar, comparison.counterpart)?,
+            input: tvp_column_input(plan, dialect, grammar, counterpart)?,
             input_column: input.label,
             column: evidence.column().to_string(),
             target: evidence.target().to_string(),
@@ -821,29 +583,6 @@ impl<'a> NativeComparisonColumn<'a> {
             label: column_reference_in(plan, dialect, grammar, operand)?.label,
             identity: vec![node.object.clone()?, column],
         })
-    }
-}
-
-struct NativeConversionEquality<'a> {
-    target: &'a str,
-    converted: &'a str,
-    counterpart: &'a str,
-}
-
-impl<'a> NativeConversionEquality<'a> {
-    fn read(expression: &'a str) -> Option<Self> {
-        let calls = convert_calls(expression);
-        let [(target, converted)] = calls.as_slice() else { return None };
-        let (target, converted) = (*target, *converted);
-        let call = format!("CONVERT_IMPLICIT({target},{converted},0)");
-        let trim = |value: &'a str| value.trim_matches(|ch: char| ch.is_ascii_whitespace());
-        let expression = trim(expression);
-        let counterpart = if let Some(rest) = expression.strip_prefix(call.as_str()) {
-            trim(trim(rest).strip_prefix('=')?)
-        } else {
-            trim(trim(expression.strip_suffix(call.as_str())?).strip_suffix('=')?)
-        };
-        Some(Self { target, converted, counterpart })
     }
 }
 
@@ -1104,8 +843,20 @@ mod relocated_predicate_tests {
         fn end_session(&self, _: &str) -> Option<String> {
             None
         }
-        fn plan_column_reference_alias_suffix(&self) -> bool {
+        fn plan_expressions(&self) -> Option<&dyn culprit_model::plan::PlanExpressions> {
+            Some(self)
+        }
+    }
+
+    impl culprit_model::plan::PlanExpressions for ScopedTestDialect {
+        fn column_alias_suffix(&self) -> bool {
             true
+        }
+        fn is_internal_index_build(&self, _: &str) -> bool {
+            false
+        }
+        fn implicit_conversions<'a>(&self, _: &'a str) -> Vec<ConversionCall<'a>> {
+            Vec::new()
         }
     }
 

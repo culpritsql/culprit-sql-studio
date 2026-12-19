@@ -60,6 +60,32 @@ fn a_completed_qualified_tvp_scan_distinguishes_consumed_input_kept_rows_and_sta
 }
 
 #[test]
+fn the_same_completed_scan_can_be_under_a_consuming_or_short_circuit_operator() {
+    use culprit_model::plan::access::AccessMeasurement;
+    for (kind, op, complete) in [(NodeKind::Aggregate, "Stream Aggregate", true), (NodeKind::Other, "Top", false)] {
+        let mut parent = measured(0, op, kind, 1.0, 1.0, 1.0);
+        parent.facts_mut().serial_execution_count = Some("1".into());
+        parent.children.push(completed_input().root.clone());
+        let source = actual(ids::MSSQL, parent, 400.0);
+        let saved: Plan = serde_json::from_slice(&serde_json::to_vec(&source).unwrap()).unwrap();
+        for plan in [&source, &saved] {
+            let root = &plan.root;
+            let evidence = AccessMeasurement::from_node(
+                plan.portable(),
+                root.has_unique_node_ids(),
+                &root.children[0],
+                std::iter::once(root),
+            )
+            .unwrap();
+            assert_eq!(evidence.completed_input(), complete, "{op}");
+            assert_eq!(evidence.actual_accessed(), 10_000.0);
+            assert_eq!(evidence.output_counts(), Some((100.0, 1000.0)));
+        }
+        assert_eq!(rules(&source), rules(&saved));
+    }
+}
+
+#[test]
 fn completed_input_volume_and_filter_selectivity_have_different_evidence_and_investigations() {
     let mut volume = access_plan(100.0, 10_000.0, 100.0, 10_000.0);
     crate::plan_boundary::fixture::edit(&mut volume, |volume| {

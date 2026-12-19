@@ -17,6 +17,24 @@ use culprit_model::dialect::{
 
 pub(super) struct Mssql;
 
+impl culprit_model::plan::PlanExpressions for Mssql {
+    fn column_alias_suffix(&self) -> bool {
+        true
+    }
+
+    fn is_internal_index_build(&self, statement: &str) -> bool {
+        let mut words = statement.split_whitespace();
+        let (Some("insert"), Some(target)) = (words.next(), words.next()) else { return false };
+        target.starts_with('[')
+            && !target.bytes().any(|byte| byte.is_ascii_uppercase())
+            && words.eq(["select", "*", "from", target])
+    }
+
+    fn implicit_conversions<'a>(&self, expression: &'a str) -> Vec<culprit_model::plan::ConversionCall<'a>> {
+        crate::plan::implicit_conversions(expression)
+    }
+}
+
 impl Dialect for Mssql {
     fn online_index_ddl(&self) -> culprit_model::OnlineIndexDdlKind {
         culprit_model::OnlineIndexDdlKind::OnlineOn
@@ -33,8 +51,8 @@ impl Dialect for Mssql {
         quote_event_session_identifier(ident)
     }
 
-    fn plan_column_reference_alias_suffix(&self) -> bool {
-        true
+    fn plan_expressions(&self) -> Option<&dyn culprit_model::plan::PlanExpressions> {
+        Some(self)
     }
 
     fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
@@ -824,6 +842,21 @@ pub fn mssql_statistics_target_for_readings(readings: &[Vec<Token<'_>>]) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lowercase_self_copy_has_the_internal_index_build_shape() {
+        let owner = Mssql.plan_expressions().unwrap();
+        assert!(owner.is_internal_index_build("insert [dbo].[orders] select * from [dbo].[orders]"));
+        for statement in [
+            "insert [orders] select * from [archive]",
+            "insert [Orders] select * from [Orders]",
+            "INSERT [orders] SELECT * FROM [orders]",
+            "insert orders select * from orders",
+            "insert [orders] select * from [orders] where 1 = 1",
+        ] {
+            assert!(!owner.is_internal_index_build(statement), "{statement}");
+        }
+    }
 
     #[test]
     fn index_ddl_keeps_quoting_columns_filter_and_online_mode() {

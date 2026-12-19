@@ -150,9 +150,10 @@ pub fn apply_changed_columns(
     texts.extend(plan.nodes().into_iter().map(conditions));
     let mut changed: Vec<PlanChangedColumn> = Vec::new();
     for text in &texts {
-        for (target, operand) in
-            convert_calls(text).into_iter().filter(|(_, o)| is_column_operand_in(dialect, grammar, o))
+        for call in
+            convert_calls(dialect, text).into_iter().filter(|call| is_column_operand_in(dialect, grammar, call.operand))
         {
+            let (target, operand) = (call.target, call.operand);
             let Some(reference) = column_reference_in(plan, dialect, grammar, operand) else { continue };
             let Some(relation) = reference.catalog_relation().filter(|name| in_database(name, database)) else {
                 continue;

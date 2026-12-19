@@ -818,10 +818,9 @@ pub trait Dialect: Send + Sync {
     /// has no sessions to end or the target session id lacks required node/generation qualification.
     fn end_session(&self, session: &str) -> Option<String>;
 
-    /// Whether this engine's plan expressions append a trailing `as <alias>.<column>` suffix to physical column
-    /// references (e.g. Showplan).
-    fn plan_column_reference_alias_suffix(&self) -> bool {
-        false
+    /// Optional syntax for native expressions embedded in plans.
+    fn plan_expressions(&self) -> Option<&dyn crate::plan::PlanExpressions> {
+        None
     }
 
     /// Typed product-generated `CREATE INDEX` advice (never passes through the statement redactor).

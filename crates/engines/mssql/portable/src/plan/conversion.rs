@@ -1,59 +1,102 @@
-/// Each CONVERT_IMPLICIT operand in a predicate as written: `[db].[s].[t].[c]`, `[@1]`, `N'x'`, `[Expr1004]`.
+//! Native calls in Showplan scalar expressions.
+
+use culprit_model::{
+    dialect::lexical::skip_quoted_bytes,
+    plan::{ConversionCall, ConversionUse},
+};
+
+/// Each CONVERT_IMPLICIT operand in encounter order.
 pub fn convert_operands(text: &str) -> Vec<&str> {
-    convert_calls(text).into_iter().map(|(_, operand)| operand).collect()
+    implicit_conversions(text).into_iter().map(|call| call.operand).collect()
 }
 
-/// Each CONVERT_IMPLICIT as (the type it converts to, its operand): `nvarchar(64)`, `[db].[s].[t].[c]`.
 pub fn convert_calls(text: &str) -> Vec<(&str, &str)> {
-    const CALL: &str = "CONVERT_IMPLICIT(";
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(i) = rest.find(CALL) {
-        let after = &rest[i + CALL.len()..];
-        // The target type comes first and may have its own parentheses: nvarchar(200).
-        let mut depth = 0i32;
-        let start = after.char_indices().find_map(|(j, ch)| {
-            match ch {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => return Some(j + 1),
-                _ => {}
+    implicit_conversions(text).into_iter().map(|call| (call.target, call.operand)).collect()
+}
+
+struct PendingCall {
+    depth: usize,
+    slot: usize,
+    target_start: usize,
+    operand_start: Option<usize>,
+}
+
+impl PendingCall {
+    fn finish<'a>(&self, text: &'a str, end: usize) -> Option<ConversionCall<'a>> {
+        let start = self.operand_start?;
+        let target = text[self.target_start..start - 1].trim();
+        let operand = text[start..end].trim();
+        (!target.is_empty() && !operand.is_empty()).then_some(ConversionCall {
+            target,
+            operand,
+            usage: ConversionUse::Embedded,
+        })
+    }
+}
+
+/// Reserve the outer call's position before reading a nested operand. An
+/// incomplete operand in a shortened saved predicate never becomes evidence.
+pub(crate) fn implicit_conversions(text: &str) -> Vec<ConversionCall<'_>> {
+    const NAME: &str = "CONVERT_IMPLICIT";
+    let bytes = text.as_bytes();
+    let mut pending = Vec::new();
+    let mut calls = Vec::new();
+    let mut depth = 0usize;
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'\'' | b'"' | b'[' => {
+                let close = if byte == b'[' { b']' } else { byte };
+                at = skip_quoted_bytes(bytes, at, close, false);
+                continue;
             }
-            None
-        });
-        if let Some(start) = start {
-            let operand = &after[start..];
-            let (mut depth, mut bracket, mut quote) = (0i32, false, false);
-            let mut end = None;
-            for (j, ch) in operand.char_indices() {
-                match ch {
-                    '[' if !quote => bracket = true,
-                    ']' if !quote => bracket = false,
-                    '\'' if !bracket => quote = !quote,
-                    '(' if !bracket && !quote => depth += 1,
-                    ')' if !bracket && !quote => {
-                        if depth == 0 {
-                            end = Some(j);
-                            break;
-                        }
-                        depth -= 1;
-                    }
-                    ',' if depth == 0 && !bracket && !quote => {
-                        end = Some(j);
-                        break;
-                    }
-                    _ => {}
+            b'(' => {
+                depth += 1;
+                if text[..at].ends_with(NAME) {
+                    pending.push(PendingCall { depth, slot: calls.len(), target_start: at + 1, operand_start: None });
+                    calls.push(None);
                 }
             }
-            // An incomplete saved expression is not a column name. Older parsers shortened predicates in the
-            // middle of operands; retain no advice from those fragments when the raw plan is unavailable.
-            if let Some(end) = end {
-                out.push((after[..start - 1].trim(), operand[..end].trim()));
+            b',' | b')' => {
+                if let Some(call) = pending.last_mut().filter(|call| call.depth == depth) {
+                    if byte == b',' && call.operand_start.is_none() {
+                        call.operand_start = Some(at + 1);
+                    } else {
+                        calls[call.slot] = call.finish(text, at);
+                        pending.pop();
+                    }
+                }
+                if byte == b')' {
+                    depth = depth.saturating_sub(1);
+                }
             }
+            _ => {}
         }
-        rest = after;
+        at += 1;
     }
-    out
+    let mut calls: Vec<_> = calls.into_iter().flatten().collect();
+    if let [call] = calls.as_mut_slice() {
+        call.usage = conversion_use(text, call.target, call.operand);
+    }
+    calls
+}
+
+/// The native equality proof needs a single canonical call on one side.
+fn conversion_use<'a>(expression: &'a str, target: &str, operand: &str) -> ConversionUse<'a> {
+    let call = format!("CONVERT_IMPLICIT({target},{operand},0)");
+    let trim = |value: &'a str| value.trim_matches(|ch: char| ch.is_ascii_whitespace());
+    let expression = trim(expression);
+    if expression == call {
+        return ConversionUse::Standalone;
+    }
+    let other = expression
+        .strip_prefix(call.as_str())
+        .and_then(|rest| trim(rest).strip_prefix('='))
+        .or_else(|| expression.strip_suffix(call.as_str()).and_then(|rest| trim(rest).strip_suffix('=')));
+    match other.map(trim).filter(|other| !other.is_empty()) {
+        Some(counterpart) => ConversionUse::Equality { counterpart },
+        None => ConversionUse::Embedded,
+    }
 }
 
 /// A CONVERT_IMPLICIT operand that is a column, not a parameter (`@1`), variable, literal or a value the optimizer made
@@ -81,4 +124,31 @@ pub fn is_column_operand(op: &str) -> bool {
 /// share.
 pub fn converts_column(text: &str) -> bool {
     convert_operands(text).into_iter().any(is_column_operand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_calls_keep_escaped_names_nested_operands_and_literal_commas_intact() {
+        let nested = "CONVERT_IMPLICIT(decimal(12,2),COALESCE(CONVERT_IMPLICIT(int,[t].[x]],y],0),N'a,b'),0)";
+        assert_eq!(
+            convert_calls(nested),
+            [("decimal(12,2)", "COALESCE(CONVERT_IMPLICIT(int,[t].[x]],y],0),N'a,b')"), ("int", "[t].[x]],y]"),]
+        );
+        assert!(implicit_conversions("N'CONVERT_IMPLICIT(int,[x],0)'").is_empty());
+        assert!(implicit_conversions("CONVERT_IMPLICIT(int,[unfinished").is_empty());
+        assert!(implicit_conversions("CONVERT_IMPLICIT(int,[name]").is_empty());
+    }
+
+    #[test]
+    fn canonical_equality_identifies_the_counterpart_in_either_direction() {
+        let call = "CONVERT_IMPLICIT(nvarchar(40),[t].[c],0)";
+        assert_eq!(implicit_conversions(call)[0].usage, ConversionUse::Standalone);
+        for expression in [format!("{call} = [x]"), format!("[x] = {call}")] {
+            assert_eq!(implicit_conversions(&expression)[0].usage, ConversionUse::Equality { counterpart: "[x]" });
+        }
+        assert_eq!(implicit_conversions(&format!("{call} > [x]"))[0].usage, ConversionUse::Embedded);
+    }
 }

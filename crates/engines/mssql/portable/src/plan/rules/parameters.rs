@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::plan::access::{AccessMeasurement, differs_materially, exact_count, serial_executions};
 use culprit_model::plan_facts::PlanParameter;
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -10,7 +11,7 @@ pub(super) mod retained;
 
 pub(super) struct ParameterAccess<'a> {
     parameter: &'a PlanParameter,
-    comparison: AccessComparison,
+    comparison: AccessMeasurement,
 }
 
 /// The use and both native counts belong to this node. This does not explain why its estimate differed.
@@ -33,7 +34,7 @@ fn bound_access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAc
     if !node.facts().access_rows?.actual_total.is_some_and(exact_count) {
         return None;
     }
-    let comparison = AccessComparison::from_node(cx, node)?;
+    let comparison = AccessMeasurement::from_node(cx.plan, cx.node_ids_unique, node, cx.ancestors(node))?;
     comparison.underestimated().then_some(ParameterAccess { parameter, comparison })
 }
 
@@ -45,153 +46,18 @@ fn parameter_label(parameter: &PlanParameter) -> Message {
     }
 }
 
-pub(super) struct AccessComparison {
-    estimated: f64,
-    actual: f64,
-    estimated_output: Option<f64>,
-    actual_output: Option<f64>,
-    completed_input: bool,
-}
-
-impl AccessComparison {
-    pub(super) fn from_node(cx: &Cx, node: &PlanNode) -> Option<Self> {
-        let access = node.facts().access_rows.filter(|access| access.is_valid())?;
-        let executions =
-            node.act_executions.filter(|value| value.is_finite() && *value >= 1.0 && value.fract() == 0.0)?;
-        // Worker totals remain useful raw evidence, but repeated parallel execution scope is not established by
-        // summing worker invocation counts. Do not normalize that population as serial operator executions.
-        if !matches!(node.kind, NodeKind::Scan | NodeKind::Seek) || node.facts().parallel_threads.is_some() {
-            return None;
-        }
-        let estimated = access.estimated_per_execution? * executions;
-        let actual = access.actual_total?;
-        let estimated_output = (!node.facts().estimated_rows_unavailable).then_some(node.est_rows * executions);
-        let actual_output = node.act_rows;
-        let invalid_output = |output: Option<f64>, accessed: f64| {
-            output.is_some_and(|value| !value.is_finite() || value < 0.0 || value > accessed)
-        };
-        if ![estimated, actual].into_iter().all(|value| value.is_finite() && value >= 0.0)
-            || invalid_output(estimated_output, estimated)
-            || invalid_output(actual_output, actual)
-        {
-            return None;
-        }
-        let completed_input = completed_tvp_input(cx, node, actual, actual_output);
-        Some(Self { estimated, actual, estimated_output, actual_output, completed_input })
-    }
-
-    pub(super) fn output_counts(&self) -> Option<(f64, f64)> {
-        self.estimated_output.zip(self.actual_output)
-    }
-
-    pub(super) fn actual_accessed(&self) -> f64 {
-        self.actual
-    }
-
-    pub(super) fn overestimated_complete_input(&self) -> bool {
-        self.completed_input
-            && self.estimated >= culprit_model::plan::MISESTIMATE_MIN_ROWS
-            && self.estimated > self.actual
-            && differs_materially(self.estimated, self.actual)
-    }
-
-    fn underestimated(&self) -> bool {
-        self.actual > self.estimated
-            && self.actual >= culprit_model::plan::MISESTIMATE_MIN_ROWS
-            && differs_materially(self.estimated, self.actual)
-    }
-}
-fn exact_observed_rows(rows: f64) -> bool {
-    rows.is_finite() && rows >= 0.0 && rows <= (1u64 << 53) as f64 && rows.fract() == 0.0
-}
-
-/// EOF proves only this native operator exhausted its stream. Input size additionally needs one complete serial
-/// TVP table scan, actual before-filter counts, and an enclosing path without repetition or early-stop semantics.
-fn completed_tvp_input(cx: &Cx, node: &PlanNode, accessed: f64, output: Option<f64>) -> bool {
-    use culprit_model::plan_facts::RelationalInputKind;
-    cx.plan.kind == PlanKind::Actual
-        && cx.node_ids_unique
-        && node
-            .facts()
-            .relational_input
-            .is_some_and(|input| input.qualified_kind() == RelationalInputKind::TableValuedParameter)
-        && node.kind == NodeKind::Scan
-        && node.index.is_none()
-        && node.seek_predicate.is_none()
-        && node.children.is_empty()
-        && node.act_executions == Some(1.0)
-        && node.facts().estimated_rows_without_goal.is_none()
-        && node.facts().scan_completion.as_ref().is_some_and(|completion| completion.is_single_completed_serial_scan())
-        && exact_observed_rows(accessed)
-        && output.is_some_and(exact_observed_rows)
-        && complete_input_path(cx, node)
-}
-
-fn complete_input_path(cx: &Cx, input: &PlanNode) -> bool {
-    let mut child = input.id;
-    for parent in cx.ancestors(input) {
-        if parent.facts().estimated_rows_without_goal.is_some()
-            || parent.facts().parallel_operator == Some(true)
-            || serial_executions(parent) != Some(1.0)
-            || !consumes_complete_input(parent, child)
-        {
-            return false;
-        }
-        child = parent.id;
-    }
-    true
-}
-
-fn consumes_complete_input(parent: &PlanNode, child: u32) -> bool {
-    match parent.kind {
-        NodeKind::Sort | NodeKind::Aggregate | NodeKind::Compute => {
-            matches!(parent.children.as_slice(), [input] if input.id == child)
-        }
-        NodeKind::Join => {
-            parent.facts().hash_build_input == Some(child)
-                && parent.facts().inner_join == Some(true)
-                && parent.facts().parallel_operator == Some(false)
-                && parent.children.len() == 2
-                && parent.children.iter().any(|input| input.id == child)
-                && parent.children.iter().all(|input| {
-                    input.facts().parallel_operator == Some(false)
-                        && input.facts().estimated_rows_without_goal.is_none()
-                        && serial_executions(input) == Some(1.0)
-                })
-        }
-        _ => false,
-    }
-}
-
-const MAX_EXACT_COUNT: u64 = (1 << 53) - 1;
-
-/// The source-issued count is exact native text. Binary64 totals are comparable only within its integer range,
-/// and an embedder's contradictory worker/output facts cannot turn it into stronger serial evidence.
-pub(super) fn serial_executions(node: &PlanNode) -> Option<f64> {
-    let native = node.facts().serial_execution_count.as_deref()?;
-    let count = native.parse::<u64>().ok()?;
-    (count > 0
-        && count <= MAX_EXACT_COUNT
-        && count.to_string() == native
-        && node.act_executions == Some(count as f64)
-        && node.facts().parallel_threads.is_none()
-        && node.act_rows.is_some_and(exact_count))
-    .then_some(count as f64)
-}
-
-pub(super) fn exact_count(value: f64) -> bool {
-    value.is_finite() && value >= 0.0 && value <= MAX_EXACT_COUNT as f64 && value.fract() == 0.0
-}
-
-fn differs_materially(left: f64, right: f64) -> bool {
-    let smaller = left.min(right);
-    let larger = left.max(right);
-    larger > 0.0 && (smaller == 0.0 || larger / smaller >= culprit_model::plan::MISESTIMATE_FACTOR)
+fn overestimated_complete_input(access: &AccessMeasurement) -> bool {
+    let estimated = access.estimated_accessed();
+    let actual = access.actual_accessed();
+    access.completed_input()
+        && estimated >= culprit_model::plan::MISESTIMATE_MIN_ROWS
+        && estimated > actual
+        && differs_materially(estimated, actual)
 }
 
 pub(super) struct GrantInput<'a> {
     pub(super) node: &'a PlanNode,
-    comparison: AccessComparison,
+    comparison: AccessMeasurement,
 }
 
 impl GrantInput<'_> {
@@ -199,8 +65,8 @@ impl GrantInput<'_> {
         message!(
             "insight.memory_grant.tvp.input",
             input = what_for(self.node, grammar),
-            estimated = format::plan_rows(self.comparison.estimated),
-            actual = format::plan_rows(self.comparison.actual)
+            estimated = format::plan_rows(self.comparison.estimated_accessed()),
+            actual = format::plan_rows(self.comparison.actual_accessed())
         )
     }
 }
@@ -213,11 +79,11 @@ pub(super) fn oversized_grant_input<'a>(cx: &Cx<'a>) -> Option<GrantInput<'a>> {
     cx.nodes
         .iter()
         .filter_map(|node| {
-            let comparison = AccessComparison::from_node(cx, node)?;
-            (comparison.overestimated_complete_input() && cx.ancestors(node).any(|parent| parent.id == memory))
+            let comparison = AccessMeasurement::from_node(cx.plan, cx.node_ids_unique, node, cx.ancestors(node))?;
+            (overestimated_complete_input(&comparison) && cx.ancestors(node).any(|parent| parent.id == memory))
                 .then_some(GrantInput { node, comparison })
         })
-        .max_by(|left, right| left.comparison.estimated.total_cmp(&right.comparison.estimated))
+        .max_by(|left, right| left.comparison.estimated_accessed().total_cmp(&right.comparison.estimated_accessed()))
 }
 
 const MIN_LOOKUP_LOGICAL_READS: f64 = MANY_RUNS;

@@ -3,6 +3,7 @@
 #[cfg(not(target_family = "wasm"))]
 const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024;
 
+pub mod access;
 mod activity;
 pub mod actual;
 mod assessment;
@@ -11,6 +12,7 @@ mod codec;
 pub mod deadlock;
 mod definition;
 pub mod export;
+mod expressions;
 pub mod facts;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -20,6 +22,7 @@ mod native_log;
 mod node_map;
 mod parse_failure;
 mod portable;
+pub mod predicates;
 mod redact;
 #[cfg(test)]
 pub(crate) use redact::sanitize_deadlock_identifier;
@@ -40,6 +43,7 @@ pub use deadlock::{
 };
 pub use definition::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest};
 pub use export::*;
+pub use expressions::{ConversionCall, ConversionUse, PlanExpressions};
 pub use facts as plan_facts;
 pub use facts::*;
 pub use insight::{InsightDraft, subtree_share};
