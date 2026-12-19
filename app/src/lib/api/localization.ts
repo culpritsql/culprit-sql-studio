@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import type { Invoke } from "../owned-requests";
+import { waitForShared } from "../requests";
 
 export interface LocalizationApi {
   /** Write what the desktop app words (findings, notes, plan insights) in `code`, the language the app is shown in. */
@@ -19,7 +20,10 @@ export class LanguageApplications {
   private settled = Promise.resolve();
   private applied = "en";
 
-  constructor(private readonly apply: LocalizationApi["setLanguage"]) {}
+  constructor(
+    private readonly apply: LocalizationApi["setLanguage"],
+    private readonly pendingCatalog: () => Promise<void> | undefined = () => undefined,
+  ) {}
 
   get confirmed(): string {
     return this.applied;
@@ -37,10 +41,12 @@ export class LanguageApplications {
   async ready(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     for (;;) {
-      const pending = this.settled;
-      await pending;
+      // Publishing a catalog queues its host update. Both can change while a read waits.
+      const catalog = this.pendingCatalog();
+      const host = this.settled;
+      await waitForShared(catalog ?? host, signal);
       signal?.throwIfAborted();
-      if (pending === this.settled) return;
+      if (!catalog && host === this.settled && !this.pendingCatalog()) return;
     }
   }
 }

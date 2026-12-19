@@ -25,6 +25,7 @@ export function registerCatalogs(found: Record<string, CatalogSource>): Promise<
   return catalogs.choose(chosen(available), false);
 }
 
+export function pendingLanguage(): Promise<void> | undefined { return catalogs.pending; }
 export function languages(): Language[] { return catalogs.languages(); }
 export function language(): string { return catalogs.code; }
 export function locale(): LanguageMeta { return catalogs.catalog._meta; }

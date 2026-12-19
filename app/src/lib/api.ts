@@ -1,5 +1,5 @@
 import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
-import { t } from "./i18n";
+import { pendingLanguage, t } from "./i18n";
 import type { WarehousesApi } from "./api/warehouses";
 import type { ConnectionsApi } from "./api/connections";
 import type { DiscoveryApi } from "./api/discovery";
@@ -15,7 +15,7 @@ import type { UpdatesApi } from "./api/updates";
 import { LanguageApplications, type LocalizationApi } from "./api/localization";
 export type { UpdateInfo, UpdateProgress } from "./api/updates";
 export type { ScreenArea } from "./api/files";
-import { lazyResource } from "./requests";
+import { lazyResource, waitForShared } from "./requests";
 import type { Error as BackendError } from "../gen/Error";
 
 export type ApiError = BackendError & { native_detail?: never };
@@ -90,7 +90,7 @@ const loadApi = lazyResource<HostApi>(() =>
       ? import("./api/archive-web").then((m) => m.archiveWebApi())
       : import("./demo-api").then((m) => m.demoApi()),
 );
-const languages = new LanguageApplications(async (code) => (await loadApi()).setLanguage(code));
+const languages = new LanguageApplications(async (code) => (await loadApi()).setLanguage(code), pendingLanguage);
 
 export function applyApiLanguage(code: string): Promise<void> {
   return languages.choose(code);
@@ -103,7 +103,7 @@ export function confirmedApiLanguage(): string {
 /** A retired read must not start an operation after waiting for module or language loading. */
 export async function hostApi(signal?: AbortSignal): Promise<HostApi> {
   signal?.throwIfAborted();
-  const client = await loadApi();
+  const client = await waitForShared(loadApi(), signal);
   await languages.ready(signal);
   signal?.throwIfAborted();
   return client;

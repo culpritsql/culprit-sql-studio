@@ -1,16 +1,24 @@
 import { isLanguageCode } from "./language-code";
 import type { Locale } from "./message-format";
-import { LatestRequest, lazyResource } from "./requests";
+import { lazyResource } from "./requests";
 
 export type LanguageMeta = Locale & { name: string; english_name: string; direction?: "ltr" | "rtl" };
 export type Catalog = { _meta: LanguageMeta } & Record<string, unknown>;
 export type Language = { code: string; name: string; englishName: string };
 export type CatalogSource = Catalog | { meta: LanguageMeta; load: () => Promise<Catalog> };
 
+/** Readers wait for publication or retirement. A stalled superseded import cannot hold newer reads. */
+class CatalogLoad {
+  private release!: () => void;
+  readonly settled = new Promise<void>((resolve) => { this.release = resolve; });
+
+  finish(): void { this.release(); }
+}
+
 /** A choice is visible only once its messages are available. English is always resident. */
 export class LanguageCatalogs {
   private readonly sources = new Map<string, CatalogSource>();
-  private readonly choice = new LatestRequest();
+  private loading?: CatalogLoad;
   private active: { code: string; catalog: Catalog };
 
   constructor(english: Catalog, private readonly changed: (code: string, remember: boolean) => void) {
@@ -18,6 +26,7 @@ export class LanguageCatalogs {
     this.active = { code: "en", catalog: english };
   }
 
+  get pending(): Promise<void> | undefined { return this.loading?.settled; }
   get code(): string { return this.active.code; }
   get catalog(): Catalog { return this.active.catalog; }
 
@@ -39,21 +48,25 @@ export class LanguageCatalogs {
   async choose(code: string, remember = true): Promise<void> {
     const source = this.sources.get(code);
     if (!source) return;
-    const owns = this.choice.start();
+    this.loading?.finish();
+    this.loading = undefined;
     if ("_meta" in source) {
       this.publish(code, source, remember);
       return;
     }
-    let catalog: Catalog;
+    const request = new CatalogLoad();
+    this.loading = request;
     try {
-      catalog = await source.load();
+      const catalog = await source.load();
+      if (this.loading !== request) return;
+      this.sources.set(code, catalog);
+      this.publish(code, catalog, remember);
     } catch (error) {
-      if (owns()) throw error;
-      return;
+      if (this.loading === request) throw error;
+    } finally {
+      if (this.loading === request) this.loading = undefined;
+      request.finish();
     }
-    if (!owns()) return;
-    this.sources.set(code, catalog);
-    this.publish(code, catalog, remember);
   }
 
   /** A rejected host change can restore its last applied catalog while a newer choice loads. */

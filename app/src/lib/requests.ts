@@ -25,3 +25,19 @@ export function lazyResource<T>(load: () => Promise<T>): () => Promise<T> {
     return current;
   };
 }
+
+/** A caller may leave a shared load without cancelling it for other readers. */
+export async function waitForShared<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return pending;
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([pending, cancelled]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}

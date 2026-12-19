@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { LanguageApplications } from "./api/localization";
 import { type Catalog, LanguageCatalogs } from "./language-catalogs";
 
 function catalog(name: string): Catalog {
@@ -71,4 +72,35 @@ test("a host refusal restores the confirmed catalog without cancelling a newer c
   await latest;
   expect(languages.catalog).toBe(french);
   expect(events.map((event) => event.code)).toEqual(["de", "en", "fr"]);
+});
+
+test("a read follows the newest catalog and its host application even if the earlier load never returns", async () => {
+  const german = Promise.withResolvers<Catalog>();
+  const french = Promise.withResolvers<Catalog>();
+  const applied = Promise.withResolvers<void>();
+  const submitted: string[] = [];
+  const languages: LanguageCatalogs = new LanguageCatalogs(catalog("English"), (code) => { void host.choose(code); });
+  const host = new LanguageApplications(async (code) => {
+    submitted.push(code);
+    await applied.promise;
+  }, () => languages.pending);
+  languages.register({
+    de: { meta: catalog("German")._meta, load: () => german.promise },
+    fr: { meta: catalog("French")._meta, load: () => french.promise },
+  });
+  const slow = languages.choose("de");
+  const waiting = host.ready().then(() => host.confirmed);
+  const controller = new AbortController();
+  const retired = host.ready(controller.signal);
+  controller.abort();
+  await expect(retired).rejects.toHaveProperty("name", "AbortError");
+
+  const latest = languages.choose("fr");
+  french.resolve(catalog("French"));
+  await latest;
+  applied.resolve();
+  expect(await waiting).toBe("fr");
+  german.resolve(catalog("German"));
+  await slow;
+  expect(submitted).toEqual(["fr"]);
 });
