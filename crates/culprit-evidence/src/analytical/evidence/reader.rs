@@ -382,23 +382,12 @@ impl EvidenceReader {
         catalog: &dyn ProjectionCatalog,
         state: &mut ReadState<'_>,
     ) -> Result<bool> {
+        let expected =
+            publication::ExpectedPublication::new(catalog.publication(), &publication::input(catalog, range)?)?;
         state.query()?;
         let publications = self.store.publication_rows(range, state.byte_limit()?).await?;
         state.response(&publications)?;
-        if publications.rows.is_empty() {
-            return Ok(false);
-        }
-        if publications.rows.len() > 2 {
-            return Err(locate_error!(invalid()));
-        }
-        let schema = catalog.publication();
-        let wanted = super::super::projection::digest(&schema.project(&publication::input(catalog, range)?)?)?;
-        for row in publications.rows {
-            if schema.returned_digest(&row)? != wanted {
-                return Err(locate_error!(invalid()));
-            }
-        }
-        Ok(true)
+        expected.is_visible(&publications.rows)
     }
 
     async fn batch<D: EvidenceDomain>(

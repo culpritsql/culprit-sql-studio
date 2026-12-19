@@ -40,6 +40,8 @@ pub trait AnalyticalReadStore: Send + Sync {
         until: usize,
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage>;
+    /// Return up to two distinct publication rows. Collapse identical transport retries before
+    /// limiting the result so a conflicting publication cannot be hidden behind a retry.
     async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage>;
     /// Optional source-free publication discovery. The common reader authenticates each selected original separately.
     async fn resource_candidates(
@@ -67,5 +69,67 @@ pub trait AnalyticalReadStore: Send + Sync {
         _byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
         Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()))
+    }
+}
+
+/// A composed store exposes its existing reader. Every read, including optional discovery
+/// and native worker settlement, uses that same reader's destination and catalog.
+pub trait BoundReadback: Send + Sync {
+    fn readback(&self) -> &dyn AnalyticalReadStore;
+}
+
+#[async_trait]
+impl<T: BoundReadback> AnalyticalReadStore for T {
+    fn native_reads_settled(&self) -> bool {
+        self.readback().native_reads_settled()
+    }
+    fn destination(&self) -> &str {
+        self.readback().destination()
+    }
+    fn catalog(&self) -> Arc<dyn ProjectionCatalog> {
+        self.readback().catalog()
+    }
+    fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
+        self.readback().logical_values(stream, row)
+    }
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
+        self.readback().audit_membership(range, byte_limit).await
+    }
+    async fn rows(
+        &self,
+        range: &dyn RangeProof,
+        batch: &str,
+        after: usize,
+        until: usize,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().rows(range, batch, after, until, byte_limit).await
+    }
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
+        self.readback().publication_rows(range, byte_limit).await
+    }
+    async fn resource_candidates(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().resource_candidates(contract, request, byte_limit).await
+    }
+    async fn incident_candidates(
+        &self,
+        contract: &Contract,
+        request: &IncidentDiscoveryRequest,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().incident_candidates(contract, request, byte_limit).await
+    }
+    async fn fleet_candidates(
+        &self,
+        contract: &Contract,
+        request: &FleetResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        self.readback().fleet_candidates(contract, request, byte_limit).await
     }
 }

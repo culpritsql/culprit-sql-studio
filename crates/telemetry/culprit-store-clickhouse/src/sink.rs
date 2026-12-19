@@ -5,18 +5,12 @@ use crate::{
     ingestion::IngestionTransport,
 };
 use async_trait::async_trait;
-use culprit_evidence::analytical::ProjectionCatalog;
-use culprit_evidence::analytical::evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery};
-use culprit_evidence::analytical::read_store::AnalyticalReadPage;
-use culprit_evidence::analytical::read_store::AnalyticalReadStore;
-use culprit_evidence::analytical::write_store::AnalyticalStore;
-use culprit_evidence::analytical::write_store::BatchUpload;
-use culprit_evidence::analytical::write_store::DeliveryAttempt;
-use culprit_evidence::analytical::write_store::Submission;
-use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::analytical::{
+    read_store::{AnalyticalReadStore, BoundReadback},
+    write_store::{AnalyticalStore, BatchUpload, DeliveryAttempt, Submission},
+};
 use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
-use serde_json::Value;
 use std::sync::Arc;
 
 pub struct ClickHouseStore {
@@ -31,60 +25,9 @@ impl ClickHouseStore {
         Ok(Self { read: ClickHouseReadStore::new(query)?, ingestion })
     }
 }
-#[async_trait]
-impl AnalyticalReadStore for ClickHouseStore {
-    fn destination(&self) -> &str {
-        self.read.destination()
-    }
-    fn catalog(&self) -> Arc<dyn ProjectionCatalog> {
-        self.read.catalog()
-    }
-    fn logical_values(
-        &self,
-        stream: culprit_protocol::TelemetryStream,
-        row: &[Value],
-    ) -> Result<serde_json::Map<String, Value>> {
-        self.read.logical_values(stream, row)
-    }
-    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
-        self.read.audit_membership(range, byte_limit).await
-    }
-    async fn rows(
-        &self,
-        range: &dyn RangeProof,
-        batch: &str,
-        after: usize,
-        until: usize,
-        byte_limit: usize,
-    ) -> Result<AnalyticalReadPage> {
-        self.read.rows(range, batch, after, until, byte_limit).await
-    }
-    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
-        self.read.publication_rows(range, byte_limit).await
-    }
-    async fn resource_candidates(
-        &self,
-        contract: &Contract,
-        request: &PublishedResourceQuery,
-        byte_limit: usize,
-    ) -> Result<AnalyticalReadPage> {
-        self.read.resource_candidates(contract, request, byte_limit).await
-    }
-    async fn incident_candidates(
-        &self,
-        contract: &Contract,
-        request: &IncidentDiscoveryRequest,
-        byte_limit: usize,
-    ) -> Result<AnalyticalReadPage> {
-        self.read.incident_candidates(contract, request, byte_limit).await
-    }
-    async fn fleet_candidates(
-        &self,
-        contract: &Contract,
-        request: &FleetResourceQuery,
-        byte_limit: usize,
-    ) -> Result<AnalyticalReadPage> {
-        self.read.fleet_candidates(contract, request, byte_limit).await
+impl BoundReadback for ClickHouseStore {
+    fn readback(&self) -> &dyn AnalyticalReadStore {
+        &self.read
     }
 }
 #[async_trait]
@@ -137,6 +80,9 @@ mod tests {
     struct CountingQuery(AtomicUsize);
     #[async_trait]
     impl QueryTransport for CountingQuery {
+        fn native_reads_settled(&self) -> bool {
+            true
+        }
         fn destination(&self) -> &str {
             "clickhouse:fixture"
         }
@@ -161,6 +107,7 @@ mod tests {
     async fn clickhouse_store_forwards_discovery_reads_to_inner_read_store() {
         let query = Arc::new(CountingQuery(AtomicUsize::new(0)));
         let store = ClickHouseStore::new(query.clone(), Arc::new(UnusedIngestion)).unwrap();
+        assert!(store.native_reads_settled());
         let contract =
             Contract::new("pipe".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
                 .unwrap();

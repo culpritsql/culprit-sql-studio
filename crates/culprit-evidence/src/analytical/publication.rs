@@ -2,8 +2,9 @@
 mod context;
 mod domain;
 use super::{
-    ProjectionCatalog,
+    ProjectionCatalog, RowProjection,
     evidence::EvidenceDomain,
+    projection,
     schema::{ProjectedRow, control::PublishedRange},
 };
 use crate::delivery::{range::RangeManifest, recovery::CommittedRange};
@@ -30,6 +31,28 @@ pub struct PublicationContent<'a, Metrics> {
     pub continuity: &'a SourceContinuity,
     pub observation: Value,
     pub read_metrics: Option<Metrics>,
+}
+
+/// Delivery and replay both require a single logical publication with the expected content.
+/// The adapter collapses identical physical retries before applying its row limit.
+pub struct ExpectedPublication<'a> {
+    schema: &'a dyn RowProjection,
+    digest: [u8; 32],
+}
+
+impl<'a> ExpectedPublication<'a> {
+    pub fn new(schema: &'a dyn RowProjection, input: &ProjectedRow) -> Result<Self> {
+        Ok(Self { schema, digest: projection::digest(&schema.project(input)?)? })
+    }
+
+    pub fn is_visible(&self, rows: &[Vec<Value>]) -> Result<bool> {
+        match rows {
+            [] => Ok(false),
+            [row] if self.schema.returned_digest(row)? == self.digest => Ok(true),
+            [_] => Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.control.visibility.digest_matches")),
+            _ => Err(locate_error!(DeliveryProblem::Integrity.error(), "delivery.control.visibility.unique_row")),
+        }
+    }
 }
 
 pub fn input<D: EvidenceDomain>(catalog: &dyn ProjectionCatalog, range: &CommittedRange<D>) -> Result<ProjectedRow> {

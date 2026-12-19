@@ -5,7 +5,9 @@ use crate::delivery::sink::Publication;
 use crate::delivery::sink::VerifiedRange;
 use culprit_evidence::analytical::evidence::EvidenceDomain;
 use culprit_evidence::analytical::schema::ProjectedRow;
-use culprit_evidence::analytical::{ProjectionCatalog, projection, read_store::MAX_READ_RESPONSE_BYTES};
+use culprit_evidence::analytical::{
+    ProjectionCatalog, publication::ExpectedPublication, read_store::MAX_READ_RESPONSE_BYTES,
+};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -48,19 +50,9 @@ impl<D: EvidenceDomain> ControlPublisher<D> {
         if publication.range_id != range.manifest().range_id || publication.manifest_digest != range.manifest_digest() {
             return Err(locate_error!(invalid(), "delivery.control.visibility.publication_matches_range"));
         }
-        let schema = self.catalog.publication();
-        let wanted = projection::digest(&schema.project(&self.input(range)?)?)?;
+        let expected = ExpectedPublication::new(self.catalog.publication(), &self.input(range)?)?;
         let rows = self.store.publication_rows(range, MAX_READ_RESPONSE_BYTES).await?.rows;
-        if rows.len() > 1 {
-            return Err(locate_error!(invalid(), "delivery.control.visibility.unique_row"));
-        }
-        let Some(row) = rows.first() else {
-            return Ok(false);
-        };
-        if schema.returned_digest(row)? != wanted {
-            return Err(locate_error!(invalid(), "delivery.control.visibility.digest_matches"));
-        }
-        Ok(true)
+        expected.is_visible(&rows)
     }
     fn validate(&self, range: &CommittedRange<D>) -> Result<()> {
         let contract = &range.manifest().contract;
@@ -82,7 +74,6 @@ impl<D: EvidenceDomain> ControlPublisher<D> {
         (self.input)(self.catalog.as_ref(), range, self.publication.as_ref())
     }
 }
-/// The expected completion row is the same for publishing and read-only evidence validation.
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

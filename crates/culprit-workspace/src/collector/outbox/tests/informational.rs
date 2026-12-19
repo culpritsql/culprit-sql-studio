@@ -191,8 +191,8 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     }
     let verified = verify(&sink, &committed, VerificationBudget { page_rows: 1, ..Default::default() }).await.unwrap();
     let published = sink.publish(&verified, &attempt).await.unwrap();
-    assert!(sink.publication_visible(&published, &committed).await.unwrap());
     let reader = EvidenceReader::new(warehouse.clone(), indexes.reader());
+    warehouse.assert_publication_visibility(&sink, &reader, &published, &committed).await;
     let families = [EvidenceFamily::QueryRuntime, EvidenceFamily::QueryWaits];
     let captured = reader
         .read_capture(&committed, &families, EvidenceReadBudget { page_rows: 1, ..Default::default() }, None)

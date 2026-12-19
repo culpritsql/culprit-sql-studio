@@ -2,14 +2,15 @@
 
 use super::*;
 use crate::collector::analytical::sink::AnalyticalStore;
-use crate::collector::delivery::sink::Submission;
+use crate::collector::delivery::sink::{Publication, Submission};
+use culprit_core::evidence::{CommittedRange, NativeRange};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::analytical::write_store::BatchUpload;
 use culprit_evidence::delivery::recovery::RangeProof;
-use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::Mutex};
@@ -17,14 +18,40 @@ use std::{collections::BTreeMap, sync::Mutex};
 pub(super) struct Warehouse {
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     rows: Mutex<BTreeMap<String, Vec<Vec<Value>>>>,
-    publication: Mutex<Option<Vec<Value>>>,
+    publications: Mutex<Vec<Vec<Value>>>,
 }
 impl Warehouse {
     pub fn new(catalog: Arc<PhysicalCatalog<JsonProjection>>) -> Self {
-        Self { catalog, rows: Mutex::new(BTreeMap::new()), publication: Mutex::new(None) }
+        Self { catalog, rows: Mutex::new(BTreeMap::new()), publications: Mutex::new(Vec::new()) }
     }
     pub fn omit(&self, batch: &str, index: usize) {
         drop(self.rows.lock().unwrap().get_mut(batch).unwrap().remove(index));
+    }
+    pub async fn assert_publication_visibility(
+        &self,
+        sink: &dyn TelemetrySink<NativeRange>,
+        reader: &EvidenceReader,
+        publication: &Publication,
+        range: &CommittedRange,
+    ) {
+        let [row]: [_; 1] = std::mem::take(&mut *self.publications.lock().unwrap()).try_into().unwrap();
+        assert!(!sink.publication_visible(publication, range).await.unwrap());
+        let missing = reader.read_metadata(range, EvidenceReadBudget::default()).await.unwrap();
+        assert_eq!(missing.gaps()[0].reason, EvidenceGapReason::NotPublished);
+
+        let mut conflict = row.clone();
+        conflict[0] = Value::String("different-publication".into());
+        let integrity = Some(ErrorDetail::Delivery(DeliveryProblem::Integrity));
+        for rows in [vec![row.clone(), row.clone()], vec![row.clone(), conflict.clone()], vec![conflict]] {
+            *self.publications.lock().unwrap() = rows;
+            assert_eq!(sink.publication_visible(publication, range).await.unwrap_err().detail, integrity);
+            let replay = reader.read_metadata(range, EvidenceReadBudget::default()).await;
+            assert_eq!(replay.unwrap_err().detail, integrity);
+        }
+
+        *self.publications.lock().unwrap() = vec![row];
+        assert!(sink.publication_visible(publication, range).await.unwrap());
+        assert!(reader.read_metadata(range, EvidenceReadBudget::default()).await.unwrap().is_read_complete());
     }
     fn page(rows: Vec<Vec<Value>>, limit: usize) -> Result<AnalyticalReadPage> {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
@@ -70,7 +97,7 @@ impl AnalyticalReadStore for Warehouse {
         Self::page(selected, limit)
     }
     async fn publication_rows(&self, _: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
-        Self::page(self.publication.lock().unwrap().clone().into_iter().collect(), limit)
+        Self::page(self.publications.lock().unwrap().clone(), limit)
     }
 }
 #[async_trait::async_trait]
@@ -96,8 +123,8 @@ impl AnalyticalStore for Warehouse {
     }
     async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
         let fields: Map<String, Value> = serde_json::from_slice(&bytes).unwrap();
-        *self.publication.lock().unwrap() =
-            Some(self.catalog.publication().columns().iter().map(|column| fields[&column.name].clone()).collect());
+        *self.publications.lock().unwrap() =
+            vec![self.catalog.publication().columns().iter().map(|column| fields[&column.name].clone()).collect()];
         Ok(())
     }
 }
