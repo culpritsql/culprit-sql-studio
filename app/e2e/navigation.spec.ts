@@ -1,6 +1,44 @@
 import { expect, test } from "@playwright/test";
 import { openConnection, openSettings, section, waitForReport } from "./demo";
 
+test("leaving a loading view keeps the next screen active when the module arrives", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await waitForReport(page);
+  const release = Promise.withResolvers<void>();
+  const live = "/src/views/Live.tsx";
+  await page.route((url) => url.pathname === live, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const dashboard = page.locator(".dash .dash-pulse");
+  try {
+    await page.keyboard.press("4");
+    await expect(page.getByRole("status", { name: "Live" })).toBeVisible();
+    await page.keyboard.press("1");
+    await expect(dashboard).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await page.evaluate(async (path) => { await import(path); }, live);
+  await expect(section(page)).toHaveText("Dashboard");
+  await expect(dashboard).toBeVisible();
+  await expect(page.locator(".live-view")).toHaveCount(0);
+});
+
+test("a failed view download leaves the report and navigation usable", async ({ page }) => {
+  await openConnection(page, "pg-demo");
+  await waitForReport(page);
+  await page.route("**/src/views/Queries.tsx*", (route) => route.abort(), { times: 1 });
+  await page.keyboard.press("3");
+  const unavailable = page.locator(".view").getByRole("alert");
+  await expect(unavailable).toContainText("Culprit couldn’t load this view.");
+  await unavailable.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".queries-table")).toBeVisible();
+  await page.keyboard.press("1");
+  await expect(page.locator(".dash .dash-pulse")).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+});
+
 test("Number keys move between a connection's sections, and type as text inside the editor", async ({ page }) => {
   await openConnection(page, "pg-demo");
   for (const [key, title] of [["2", "Findings"], ["3", "Queries"], ["5", "Schema"], ["1", "Dashboard"], ["6", "Editor"]] as const) {

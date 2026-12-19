@@ -65,7 +65,7 @@ function requestedRange(request: ChangeRequest | null, end: number): Range | nul
   return null;
 }
 
-export function Overview({ report }: { report: Report }) {
+export default function Overview({ report }: { report: Report }) {
   const language = useLanguage();
   const selected = useStore((s) => s.finding);
   const { dismissed } = useDismissals(report);

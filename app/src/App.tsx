@@ -1,4 +1,5 @@
 import { admitEngine, evidencePresentation } from "./lib/engines";
+import { deferredView } from "./components/deferredView";
 import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
@@ -24,10 +25,6 @@ import { openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
 import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
-import { Live } from "./views/Live";
-import { Overview } from "./views/Overview";
-import { Queries } from "./views/Queries";
-import { Schema } from "./views/Schema";
 import { PasswordNeeded } from "./components/PasswordNeeded";
 import { DashboardSkeleton } from "./components/DashboardSkeleton";
 import { startUpdateChecks } from "./lib/updates";
@@ -36,13 +33,17 @@ import { errorMessage, isArchiveWeb } from "./lib/api";
 import type { ScanErrorDisplay } from "./lib/report-requests";
 import { queryHistoryEmptyState } from "./lib/query-history";
 
-const Editor = lazy(() => import("./views/Editor"));
+const Live = deferredView(() => import("./views/Live"));
+const Overview = deferredView(() => import("./views/Overview"));
+const Queries = deferredView(() => import("./views/Queries"));
+const Schema = deferredView(() => import("./views/Schema"));
+const Editor = deferredView(() => import("./views/Editor"));
 // Where a connection opens; its skeleton (and stylesheet) are in the main bundle so the grid never jumps.
-const Dashboard = lazy(() => import("./views/Dashboard"));
+const Dashboard = deferredView(() => import("./views/Dashboard"));
 // Statements coding agents want to run; loaded after first paint, polls only in the desktop app.
 const ApprovalDialog = lazy(() => import("./components/ApprovalDialog"));
-const Archives = lazy(() => import("./views/Archives"));
-const Plans = lazy(() => import("./views/Plans").then((m) => ({ default: m.Plans })));
+const Archives = deferredView(() => import("./views/Archives"));
+const Plans = deferredView(() => import("./views/Plans"));
 
 function viewTitle(view: View): string {
   switch (view) {
@@ -77,7 +78,6 @@ export function App() {
   const palette = useStore((s) => s.palette);
   const toast = useStore((s) => s.toast);
   const [scanFailure, setScanFailure] = useState<ScanErrorDisplay | null>(null);
-  const connectionListFailure = useStore((s) => s.connectionListFailure);
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
   useEffect(() => installPlanPaste(() => getState().view), []);
@@ -123,23 +123,10 @@ export function App() {
               <EngineRefusal engine={unsupportedEngine}>
                 <button type="button" className="btn" onClick={() => showConnections()}>{viewTitle("connections")}</button>
               </EngineRefusal>
-            ) : view === "archives" ? (
-              <Suspense fallback={<div className="empty"><div className="spinner" /></div>}><Archives /></Suspense>
-            ) : view === "plans" ? (
-              <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-                <Plans />
-              </Suspense>
-            ) : view === "connections" || !active ? (
-              <>
-                {connectionListFailure?.hint && (
-                  <div className="notice error" role="alert">
-                    <div><b>{connectionListFailure.message}</b><div>{connectionListFailure.hint}</div></div>
-                  </div>
-                )}
-                <Connections />
-              </>
             ) : (
-              <Workspace view={view} name={active} scanFailure={scanFailure} />
+              <Suspense fallback={<ViewLoading view={view} />}>
+                <CurrentView view={view} active={active} scanFailure={scanFailure} />
+              </Suspense>
             )}
           </EngineBoundary>
         </div>
@@ -153,6 +140,36 @@ export function App() {
       </>}
       {toast && <div className="toast">{toast}</div>}
     </div>
+  );
+}
+
+function ViewLoading({ view }: { view: View }) {
+  if (view === "dashboard") return <DashboardSkeleton />;
+  return (
+    <div className="empty" role="status" aria-busy="true" aria-label={viewTitle(view)}>
+      <Spinner size="md" />
+    </div>
+  );
+}
+
+function CurrentView({ view, active, scanFailure }: { view: View; active: string | null; scanFailure: ScanErrorDisplay | null }) {
+  if (view === "archives") return <Archives />;
+  if (view === "plans") return <Plans />;
+  if (active && view !== "connections") return <Workspace view={view} name={active} scanFailure={scanFailure} />;
+  return <ConnectionList />;
+}
+
+function ConnectionList() {
+  const failure = useStore((s) => s.connectionListFailure);
+  return (
+    <>
+      {failure?.hint && (
+        <div className="notice error" role="alert">
+          <div><b>{failure.message}</b><div>{failure.hint}</div></div>
+        </div>
+      )}
+      <Connections />
+    </>
   );
 }
 
@@ -260,13 +277,9 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   if (state.status === "unsupported-engine") return null;
   if (view === "live") return <Live connection={name} />;
   if (view === "editor" && connection) {
-    return (
-      <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-        <Editor key={JSON.stringify([connection.name, editorScope(connection)])} connection={connection} />
-      </Suspense>
-    );
+    return <Editor key={JSON.stringify([connection.name, editorScope(connection)])} connection={connection} />;
   }
-  if (state.status === "loading" || state.status === "none") return view === "dashboard" ? <DashboardSkeleton /> : <Loading />;
+  if (state.status === "loading" || state.status === "none") return view === "dashboard" ? <DashboardSkeleton /> : <ReportLoading />;
   if (state.status === "error") {
     if (!scanNeedsVerification(state.error) && connection?.auth === "password" && (state.error.code === "auth_failed" || !connection.has_secret)) {
       return <PasswordNeeded key={connectionDraftKey(connection)} connection={connection} message={state.error.message} nativeDetail={nativeDetail} />;
@@ -277,11 +290,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   const report = state.report;
   let content: ReactNode;
   if (view === "dashboard" && connection) {
-    content = (
-      <Suspense fallback={<DashboardSkeleton />}>
-        <Dashboard key={name} report={report} connection={connection} />
-      </Suspense>
-    );
+    content = <Dashboard key={name} report={report} connection={connection} />;
   } else if (view === "queries") {
     content = <Queries report={report} />;
   } else if (view === "schema") {
@@ -304,7 +313,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   );
 }
 
-function Loading() {
+function ReportLoading() {
   return (
     <div className="overview">
       <div className="ov-list" style={{ padding: 18, gap: 12, display: "flex", flexDirection: "column" }}>

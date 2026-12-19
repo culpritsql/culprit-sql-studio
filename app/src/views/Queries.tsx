@@ -190,7 +190,7 @@ function MeasureHeader({ measure, measures, selected, onSort, onChoose }: {
   );
 }
 
-export function Queries({ report }: { report: Report }) {
+export default function Queries({ report }: { report: Report }) {
   const workload = report.snapshot.workload;
   const storageEntries = workload?.queries.some(hasStorageEntries) ?? false;
   const selected = useStore((s) => s.query);

@@ -9,7 +9,7 @@ import { savedConnectionRouteKey } from "../lib/saved-connection-route";
 import { LIVE_REFRESH_MS, type Sample, useLiveSessions } from "../lib/use-live-sessions";
 import { useSessionDetail, useSessionLocation } from "../lib/use-session-detail";
 import { EngineBoundary } from "../components/EngineBoundary";
-import type { Engine } from "../gen/Engine";
+import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Session } from "../gen/Session";
 import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
@@ -25,7 +25,7 @@ import { t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
 import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
-import { openLive } from "../lib/navigation";
+import { canOpenDeadlocks, openLive } from "../lib/navigation";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
 
@@ -35,7 +35,7 @@ const Deadlocks = lazy(() => import("./Deadlocks"));
 const QueryProgressPanel = lazy(() => import("../components/QueryProgress").then((m) => ({ default: m.QueryProgressPanel })));
 
 /** Live for engines with sessions; for one without a server (SQLite) a calm word on where lock waits show instead. */
-export function Live({ connection }: { connection: string }) {
+export default function Live({ connection }: { connection: string }) {
   return <EngineBoundary key={connection}><LiveContents connection={connection} /></EngineBoundary>;
 }
 
@@ -51,13 +51,14 @@ function LiveContents({ connection }: { connection: string }) {
       </div>
     );
   }
-  return <LiveSessions key={savedConnectionRouteKey(owner)} connection={connection} engine={engine} />;
+  return <LiveSessions key={savedConnectionRouteKey(owner)} owner={owner} />;
 }
 
-function LiveSessions({ connection, engine }: { connection: string; engine: Engine }) {
+function LiveSessions({ owner }: { owner: ConnectionInfo }) {
+  const { name: connection, engine } = owner;
   const [showIdle, setShowIdle] = useState(false);
   const [censusOpen, setCensusOpen] = useState(false);
-  const canDeadlocks = can(engine, "deadlocks");
+  const canDeadlocks = canOpenDeadlocks(owner);
   const activeTab = useStore((state) => canDeadlocks ? state.liveTab : "sessions");
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
   const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh } =

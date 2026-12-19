@@ -33,7 +33,7 @@ import { engineFacts } from "../lib/engines";
 import { keys } from "../lib/keys";
 import { copyAndTell } from "../lib/clipboard";
 
-export function Plans() {
+export default function Plans() {
   const items = usePlans((s) => s.items);
   const mode = usePlans((s) => s.mode);
   const a = usePlans((s) => s.a);

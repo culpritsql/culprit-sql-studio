@@ -8,8 +8,8 @@ import { t } from "../lib/i18n";
 import { fromRust, partial } from "../test/fixtures";
 import { setState } from "../lib/store";
 import Dashboard from "./Dashboard";
-import { Overview } from "./Overview";
-import { Queries } from "./Queries";
+import Overview from "./Overview";
+import Queries from "./Queries";
 import { honest } from "../lib/rates";
 import { Connections } from "./Connections";
 

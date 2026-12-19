@@ -54,7 +54,7 @@ type Entry = {
 
 const SEVERITY_RANK = { high: 3, medium: 2, low: 1 } as const;
 
-export function Schema({ report }: { report: Report }) {
+export default function Schema({ report }: { report: Report }) {
   const { snapshot } = report;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>(() => rememberedAs(SORT_KEY, (v) => (SORTS.some((s) => s === v) ? (v as SortKey) : null), "size"));

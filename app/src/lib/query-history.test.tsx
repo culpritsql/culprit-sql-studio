@@ -5,7 +5,7 @@ import { WorkloadUnlock } from "../components/WorkloadUnlock";
 import type { Report } from "../gen/Report";
 import type { Tile } from "../gen/Tile";
 import { fromRust, partial } from "../test/fixtures";
-import { Queries } from "../views/Queries";
+import Queries from "../views/Queries";
 import demo from "../../../fixtures/demo/pg-demo.report.json";
 import { GROUP_A, POPULATIONS } from "../test/populations";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";

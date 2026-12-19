@@ -7519,6 +7519,7 @@
   "ui.app.production_title": "Production: reads run as they are; anything that changes data asks first",
   "ui.app.reading_statistics": "Reading statistics views…",
   "ui.app.scan_failed": "Couldn't scan {name}",
+  "ui.app.view_unavailable": "Culprit couldn’t load this view.",
   "ui.approval_dialog.countdown": "Denied automatically in {seconds} s",
   "ui.approval_dialog.countdown_waiting": "Denied automatically in {seconds} s · {more} more waiting",
   "ui.approval_dialog.deny": "Deny",
