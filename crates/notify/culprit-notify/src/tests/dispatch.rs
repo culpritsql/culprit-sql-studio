@@ -1,7 +1,8 @@
 use super::{
-    AlertBatchInput, AlertCategory, AlertSeverity, AvailabilityAlertInput, CustomSink, NotificationRoute,
-    NotificationTransport, Notifier, OutboundHttpRequest, OutboundHttpResponse, RecordedTransport, fake_credentials,
-    fixture_evaluator, sample_availability,
+    AlertBatchInput, AlertCategory, AlertSeverity, AlertTransition, AvailabilityAlertInput, CustomSink,
+    DeduplicationStore, DurableFileDeduplicationStore, NotificationRoute, NotificationTransport, Notifier,
+    OutboundHttpRequest, OutboundHttpResponse, RecordedTransport, fake_credentials, fixture_evaluator,
+    sample_availability, sample_finding, stage_routed_batch,
 };
 use async_trait::async_trait;
 use culprit_model::Result;
@@ -23,6 +24,56 @@ impl NotificationTransport for PausedAfterFirst {
     }
 }
 
+fn route(category: AlertCategory) -> NotificationRoute {
+    NotificationRoute {
+        name: "ops".into(),
+        sink: "custom-test".into(),
+        categories: [category].into(),
+        min_severity: AlertSeverity::Warning,
+        send_resolutions: true,
+        settings: serde_json::json!({"credential":"test"}),
+    }
+}
+
+#[tokio::test]
+async fn an_acknowledged_closed_trigger_cannot_mark_a_reopening_delivered() {
+    let start = "2026-11-25T11:58:00Z";
+    let end = "2026-11-25T12:00:00Z";
+    let mut inactive = sample_finding("slow", "2026-11-25T11:59:00Z");
+    inactive.inactive = true;
+    let id = inactive.finding_id.clone();
+    let mut state = stage_routed_batch(AlertBatchInput {
+        evaluated_at: end.into(),
+        assessed_finding_resources: ["res-1".into()].into(),
+        findings: vec![sample_finding("slow", end), inactive, sample_finding("slow", start)],
+        ..Default::default()
+    });
+    let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
+    let credentials = fake_credentials("test", "value");
+    let routes = [route(AlertCategory::HighFinding)];
+    let cancel = CancellationToken::new();
+    let partial = RecordedTransport::with_replies([
+        Ok(OutboundHttpResponse { status: 200, body: Vec::new() }),
+        Err(culprit_model::Error::internal("offline")),
+    ]);
+    let sent = notifier.dispatch_pending(&mut state, &routes, &credentials, &partial, &cancel).await;
+    assert_eq!(sent.deliveries.len(), 1);
+    assert_eq!(sent.deliveries[0].transition, AlertTransition::Triggered);
+    assert_eq!(sent.failures.len(), 1);
+    assert!(!state.findings["res-1"][&id].delivered);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
+    store.save(&state).unwrap();
+    let mut saved = store.load().unwrap().state;
+    let retried =
+        notifier.dispatch_pending(&mut saved, &routes, &credentials, &RecordedTransport::default(), &cancel).await;
+    let transitions: Vec<_> = retried.deliveries.iter().map(|delivery| delivery.transition).collect();
+    assert_eq!(transitions, [AlertTransition::Resolved, AlertTransition::Triggered]);
+    assert!(saved.findings["res-1"][&id].delivered);
+    assert!(saved.pending_deliveries.is_empty());
+}
+
 #[tokio::test]
 async fn dropping_dispatch_commits_only_acknowledgements_and_preserves_retry_order() {
     let stamp = "2026-11-25T12:00:00Z";
@@ -34,14 +85,7 @@ async fn dropping_dispatch_commits_only_acknowledgements_and_preserves_retry_ord
             .collect(),
         ..Default::default()
     };
-    let routes = [NotificationRoute {
-        name: "ops".into(),
-        sink: "custom-test".into(),
-        categories: [AlertCategory::EvidenceAvailability].into(),
-        min_severity: AlertSeverity::Warning,
-        send_resolutions: true,
-        settings: serde_json::json!({"credential":"test"}),
-    }];
+    let routes = [route(AlertCategory::EvidenceAvailability)];
     let notifier = Notifier::new().with_sink(Arc::new(CustomSink));
     let credentials = fake_credentials("test", "value");
     let cancel = CancellationToken::new();

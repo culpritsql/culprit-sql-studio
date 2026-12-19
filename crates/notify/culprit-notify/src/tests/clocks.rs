@@ -45,6 +45,65 @@ fn windows_are_distinct_instants_in_observation_order() {
 }
 
 #[test]
+fn complete_inactive_windows_break_a_streak_before_the_next_observation() {
+    let evaluator = fixture_evaluator();
+    let mut batch = findings(&[LATER, OFFSET, BEFORE]);
+    batch.assessed_finding_resources.insert("res-1".into());
+    batch.findings[1].inactive = true;
+    let mut combined = DeduplicationState::default();
+    assert!(evaluator.evaluate(&batch, &mut combined).unwrap().is_empty());
+    assert_eq!(combined.findings["res-1"][&batch.findings[0].finding_id].consecutive_windows, 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
+    let mut separate = DeduplicationState::default();
+    for index in [2, 1, 0] {
+        let single = AlertBatchInput { findings: vec![batch.findings[index].clone()], ..batch.clone() };
+        assert!(evaluator.evaluate(&single, &mut separate).unwrap().is_empty());
+        store.save(&separate).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(!loaded.requires_replacement);
+        separate = loaded.state;
+    }
+    assert!(evaluator.evaluate(&batch, &mut separate).unwrap().is_empty());
+    assert_eq!(combined, separate);
+}
+
+#[test]
+fn partial_or_contradictory_evidence_cannot_clear_a_finding() {
+    let evaluator = fixture_evaluator();
+    for complete in [false, true] {
+        let mut batch = findings(&[BEFORE, NOON, LATER]);
+        batch.findings[1].inactive = true;
+        if complete {
+            batch.assessed_finding_resources.insert("res-1".into());
+            batch.findings.push(sample_finding("slow", OFFSET));
+        }
+        let mut state = DeduplicationState::default();
+        let events = evaluator.evaluate(&batch, &mut state).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].observed_at, if complete { NOON } else { LATER });
+        batch.findings.reverse();
+        let mut reversed = DeduplicationState::default();
+        assert_eq!(evaluator.evaluate(&batch, &mut reversed).unwrap(), events);
+        assert_eq!(reversed, state);
+    }
+}
+
+#[test]
+fn an_unrelated_finding_cannot_make_an_old_inactive_observation_current() {
+    let evaluator = fixture_evaluator();
+    let mut state = DeduplicationState::default();
+    evaluator.evaluate(&findings(&[BEFORE, NOON]), &mut state).unwrap();
+    let mut batch = findings(&[BEFORE, LATER]);
+    batch.assessed_finding_resources.insert("res-1".into());
+    batch.findings[0].inactive = true;
+    batch.findings[1].finding_id = "another".into();
+    assert!(evaluator.evaluate(&batch, &mut state).unwrap().is_empty());
+    assert!(state.findings["res-1"][&batch.findings[0].finding_id].alerted);
+}
+
+#[test]
 fn replay_across_restart_cannot_page_or_recover_from_older_or_equivalent_observations() {
     let evaluator = fixture_evaluator();
     let dir = tempfile::tempdir().unwrap();

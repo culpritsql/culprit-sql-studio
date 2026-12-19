@@ -38,24 +38,21 @@ impl<'a> Window<'a> {
     }
 }
 
-/// A later assessment can close an opening. At the same instant positive evidence wins over absence.
+/// Only a missing finding inherits the resource's assessment time. An explicit observation
+/// must keep its own clock even when the batch includes newer findings for the same resource.
 #[derive(Default)]
 struct Assessment<'a> {
     latest: BTreeMap<&'a str, DateTime<Utc>>,
-    active: BTreeSet<(&'a str, &'a str)>,
+    observed: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Assessment<'a> {
     fn record(&mut self, window: &Window<'a>) {
         self.latest.insert(window.key().0, window.until);
-        if window.active {
-            self.active.insert(window.key());
-        } else {
-            self.active.remove(&window.key());
-        }
+        self.observed.insert(window.key());
     }
 
-    fn resolve(
+    fn resolve_absent(
         &self,
         evaluator: &AlertEvaluator,
         resource: &str,
@@ -69,24 +66,11 @@ impl<'a> Assessment<'a> {
             return Ok(());
         }
         state.assessed_until.insert(resource.to_owned(), until);
-        let Some(records) = state.findings.get_mut(resource) else { return Ok(()) };
-        let mut closed = Vec::new();
-        for (id, tracked) in records.iter() {
-            if self.active.contains(&(resource, id.as_str()))
-                || tracked.retention_time()?.is_some_and(|last| last >= until)
-            {
-                continue;
-            }
-            if tracked.alerted {
-                emitted.push(finding_resolution(evaluator, resource, id, tracked, &timestamp(until)));
-            }
-            closed.push(id.clone());
-        }
-        for id in closed {
-            records.remove(&id);
-        }
-        if records.is_empty() {
-            state.findings.remove(resource);
+        let Some(records) = state.findings.get(resource) else { return Ok(()) };
+        let absent: Vec<_> =
+            records.keys().filter(|id| !self.observed.contains(&(resource, id.as_str()))).cloned().collect();
+        for id in absent {
+            evaluator.close_finding((resource, &id), until, state, emitted)?;
         }
         Ok(())
     }
@@ -102,17 +86,49 @@ impl AlertEvaluator {
         emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
         let mut windows = batch.findings.iter().map(Window::read).collect::<Result<Vec<_>>>()?;
-        // Process a same-time active row last, so an inactive copy cannot erase it.
-        windows.sort_by_key(|window| (window.until, window.active));
+        // Decide ties before changing a streak. A contradictory copy cannot resolve and reopen an alert.
+        windows.sort_by_key(|window| (window.until, window.key(), !window.active));
+        windows.dedup_by(|a, b| a.until == b.until && a.key() == b.key());
         let mut assessment = Assessment::default();
         for window in windows {
-            assessment.record(&window);
+            let resource = window.key().0;
+            let complete = batch.assessed_finding_resources.contains(resource);
+            if complete {
+                assessment.record(&window);
+            }
+            if state.assessed_until.get(resource).is_some_and(|last| *last > window.until) {
+                continue;
+            }
             if window.active && window.until >= horizon_cutoff {
                 self.observe_finding(&window, state, emitted)?;
+            } else if complete && !window.active {
+                self.close_finding(window.key(), window.until, state, emitted)?;
             }
         }
         for resource in &batch.assessed_finding_resources {
-            assessment.resolve(self, resource, now, state, emitted)?;
+            assessment.resolve_absent(self, resource, now, state, emitted)?;
+        }
+        Ok(())
+    }
+
+    fn close_finding(
+        &self,
+        (resource, id): (&str, &str),
+        until: DateTime<Utc>,
+        state: &mut DeduplicationState,
+        emitted: &mut Vec<SanitizedAlertEvent>,
+    ) -> Result<()> {
+        let Some(records) = state.findings.get_mut(resource) else { return Ok(()) };
+        let Some(tracked) = records.get(id) else { return Ok(()) };
+        if tracked.retention_time()?.is_some_and(|last| last >= until) {
+            return Ok(());
+        }
+        if tracked.alerted {
+            emitted.push(finding_resolution(self, resource, id, tracked, &timestamp(until)));
+        }
+        records.remove(id);
+        if records.is_empty() {
+            state.findings.remove(resource);
         }
         Ok(())
     }
@@ -124,9 +140,6 @@ impl AlertEvaluator {
         emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
         let finding = window.finding;
-        if state.assessed_until.get(&finding.resource_id).is_some_and(|last| *last > window.until) {
-            return Ok(());
-        }
         let records = state.findings.entry(finding.resource_id.clone()).or_default();
         let entry = records.entry(finding.finding_id.clone()).or_insert_with(|| TrackedFinding {
             delivered: false,
