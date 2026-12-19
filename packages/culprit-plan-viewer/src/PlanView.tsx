@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Flame, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { key } from "./messages.js";
 import { heat, operatorTree } from "./operator-tree.js";
 import { PlanSearch, useExpandedPaths, usePlanSearch } from "./PlanSearch.js";
 import { ActualSummary } from "./ActualSummary.js";
@@ -37,13 +38,13 @@ type Props = {
 };
 
 const WARNING_LABEL: Record<string, string> = {
-  "implicit-conversion": "ui.plan_view.warning.implicit_conversion",
-  spill: "ui.plan_view.warning.spill",
-  "no-join-predicate": "ui.plan_view.warning.no_join_predicate",
-  "missing-statistics": "ui.plan_view.warning.missing_statistics",
-  "memory-grant": "ui.plan_view.warning.memory_grant",
-  misestimate: "ui.plan_view.warning.misestimate",
-  "residual-predicate": "ui.plan_view.warning.residual_predicate",
+  "implicit-conversion": key("ui.plan_view.warning.implicit_conversion"),
+  spill: key("ui.plan_view.warning.spill"),
+  "no-join-predicate": key("ui.plan_view.warning.no_join_predicate"),
+  "missing-statistics": key("ui.plan_view.warning.missing_statistics"),
+  "memory-grant": key("ui.plan_view.warning.memory_grant"),
+  misestimate: key("ui.plan_view.warning.misestimate"),
+  "residual-predicate": key("ui.plan_view.warning.residual_predicate"),
 };
 
 export function PlanView({

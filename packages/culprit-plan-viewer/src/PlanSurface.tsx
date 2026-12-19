@@ -1,5 +1,6 @@
 import { Database, FileCode, ListTree, Network, TableProperties } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { key } from "./messages.js";
 import { PlanStorage, PlanTypeSchema } from "./engines/panels.js";
 import { useViewer } from "./host.js";
 import { allNodes, canPlanEstimates, genericPlanContextKey, insightsByNode, type PlanInput, type PlanQueryIdentity } from "./plan.js";
@@ -28,11 +29,11 @@ export function rememberLook(look: PlanLook): void {
 }
 
 const LOOKS: { look: PlanLook; label: string; icon: typeof Network; hint: string }[] = [
-  { look: "diagram", label: "ui.plan_surface.diagram", icon: Network, hint: "ui.plan_surface.diagram_hint" },
-  { look: "tree", label: "ui.plan_surface.tree", icon: ListTree, hint: "ui.plan_surface.tree_hint" },
-  { look: "operations", label: "ui.plan_surface.operations", icon: TableProperties, hint: "ui.plan_surface.operations_hint" },
-  { look: "objects", label: "ui.plan_surface.objects", icon: Database, hint: "ui.plan_surface.objects_hint" },
-  { look: "raw", label: "ui.plan_surface.raw", icon: FileCode, hint: "ui.plan_surface.raw_hint" },
+  { look: "diagram", label: key("ui.plan_surface.diagram"), icon: Network, hint: key("ui.plan_surface.diagram_hint") },
+  { look: "tree", label: key("ui.plan_surface.tree"), icon: ListTree, hint: key("ui.plan_surface.tree_hint") },
+  { look: "operations", label: key("ui.plan_surface.operations"), icon: TableProperties, hint: key("ui.plan_surface.operations_hint") },
+  { look: "objects", label: key("ui.plan_surface.objects"), icon: Database, hint: key("ui.plan_surface.objects_hint") },
+  { look: "raw", label: key("ui.plan_surface.raw"), icon: FileCode, hint: key("ui.plan_surface.raw_hint") },
 ];
 
 /** Diagram · Tree · Operations · Tables · Raw. */

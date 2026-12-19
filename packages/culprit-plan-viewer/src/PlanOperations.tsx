@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { key } from "./messages.js";
 import { useViewer } from "./host.js";
 import {
   allNodes,
@@ -27,15 +28,15 @@ type Row = {
 };
 
 const COLUMNS: { key: SortKey; label: string; title: string; actual?: boolean }[] = [
-  { key: "cost", label: "ui.plan_operations.column.self", title: "ui.plan_operations.column.self_title" },
-  { key: "subtree", label: "ui.plan_operations.column.subtree", title: "ui.plan_operations.column.subtree_title" },
-  { key: "est", label: "ui.plan_operations.column.est", title: "ui.plan_operations.column.est_title" },
-  { key: "act", label: "ui.plan_operations.column.act", title: "ui.plan_operations.column.act_title", actual: true },
-  { key: "error", label: "ui.plan_operations.column.error", title: "ui.plan_operations.column.error_title", actual: true },
-  { key: "runs", label: "common.metric.runs", title: "ui.plan_operations.column.runs_title" },
-  { key: "read", label: "ui.plan_operations.column.read", title: "ui.plan_operations.column.read_title" },
-  { key: "time", label: "ui.plan_operations.column.time", title: "ui.plan_operations.column.time_title", actual: true },
-  { key: "issues", label: "ui.plan_operations.column.issues", title: "ui.plan_operations.column.issues_title" },
+  { key: "cost", label: key("ui.plan_operations.column.self"), title: key("ui.plan_operations.column.self_title") },
+  { key: "subtree", label: key("ui.plan_operations.column.subtree"), title: key("ui.plan_operations.column.subtree_title") },
+  { key: "est", label: key("ui.plan_operations.column.est"), title: key("ui.plan_operations.column.est_title") },
+  { key: "act", label: key("ui.plan_operations.column.act"), title: key("ui.plan_operations.column.act_title"), actual: true },
+  { key: "error", label: key("ui.plan_operations.column.error"), title: key("ui.plan_operations.column.error_title"), actual: true },
+  { key: "runs", label: key("common.metric.runs"), title: key("ui.plan_operations.column.runs_title") },
+  { key: "read", label: key("ui.plan_operations.column.read"), title: key("ui.plan_operations.column.read_title") },
+  { key: "time", label: key("ui.plan_operations.column.time"), title: key("ui.plan_operations.column.time_title"), actual: true },
+  { key: "issues", label: key("ui.plan_operations.column.issues"), title: key("ui.plan_operations.column.issues_title") },
 ];
 
 export function PlanOperations({

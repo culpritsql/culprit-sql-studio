@@ -1,5 +1,6 @@
 import { Flame, Map as MapIcon, Maximize2, Minus, Plus, Scan, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { key } from "./messages.js";
 import { CARD_H, CARD_W, PAD, diagramEdges, drawn, layout, px, py } from "./diagram-layout.js";
 import { DiagramEdges, DiagramMinimap } from "./DiagramGraphics.js";
 import { heat, operatorTree } from "./operator-tree.js";
@@ -37,9 +38,9 @@ export type Mark = "changed" | "added" | "removed";
 export type DiagramLens = "time" | "cost" | "rows" | "reads";
 
 const MARK_LABEL: Record<Mark, string> = {
-  changed: "ui.plan_diagram.mark_changed",
-  added: "ui.plan_diagram.mark_only_here",
-  removed: "ui.plan_diagram.mark_only_here",
+  changed: key("ui.plan_diagram.mark_changed"),
+  added: key("ui.plan_diagram.mark_only_here"),
+  removed: key("ui.plan_diagram.mark_only_here"),
 };
 
 export const costBasis = basis;

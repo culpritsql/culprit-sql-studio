@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { key } from "./messages.js";
 import { useViewer, type Viewer } from "./host.js";
 import { bySeverity, canPlanEstimates, statedInsightShare } from "./plan.js";
 import { Prose } from "./Prose.js";
@@ -20,24 +21,24 @@ import { Sql } from "./Sql.js";
 import type { InsightArea, Plan, PlanInsight, Severity } from "./types.js";
 
 const AREA: Record<InsightArea, { icon: LucideIcon; label: string }> = {
-  index: { icon: KeyRound, label: "ui.plan_insights.area.index" },
-  query: { icon: SquareCode, label: "ui.plan_insights.area.query" },
-  statistics: { icon: ChartColumn, label: "ui.plan_insights.area.statistics" },
-  memory: { icon: MemoryStick, label: "ui.plan_insights.area.memory" },
-  parallelism: { icon: Cpu, label: "ui.plan_insights.area.parallelism" },
-  server: { icon: Server, label: "ui.plan_insights.area.server" },
+  index: { icon: KeyRound, label: key("ui.plan_insights.area.index") },
+  query: { icon: SquareCode, label: key("ui.plan_insights.area.query") },
+  statistics: { icon: ChartColumn, label: key("ui.plan_insights.area.statistics") },
+  memory: { icon: MemoryStick, label: key("ui.plan_insights.area.memory") },
+  parallelism: { icon: Cpu, label: key("ui.plan_insights.area.parallelism") },
+  server: { icon: Server, label: key("ui.plan_insights.area.server") },
 };
 
 const SEVERITY_LABEL: Record<Severity, string> = {
-  high: "ui.plan_insights.severity.high",
-  medium: "ui.plan_insights.severity.medium",
-  low: "ui.plan_insights.severity.low",
+  high: key("ui.plan_insights.severity.high"),
+  medium: key("ui.plan_insights.severity.medium"),
+  low: key("ui.plan_insights.severity.low"),
 };
 
 const SEVERITY_COUNT: Record<Severity, string> = {
-  high: "ui.plan_insights.count.high",
-  medium: "ui.plan_insights.count.medium",
-  low: "ui.plan_insights.count.low",
+  high: key("ui.plan_insights.count.high"),
+  medium: key("ui.plan_insights.count.medium"),
+  low: key("ui.plan_insights.count.low"),
 };
 
 const shareOf = (plan: Plan, i: PlanInsight): number | null =>

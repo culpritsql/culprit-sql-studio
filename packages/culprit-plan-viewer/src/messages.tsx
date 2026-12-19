@@ -9,6 +9,11 @@ import {
   type ViewerLocaleMeta,
 } from "./defaults.js";
 
+/** Mark a catalog key stored in a definition for later translation by the active viewer. */
+export function key<K extends `${"ui" | "common" | "view"}.${string}`>(id: K): K {
+  return id;
+}
+
 export type MessageArgs = Record<string, string | number>;
 export type Translate = (key: string, args?: MessageArgs) => string;
 
