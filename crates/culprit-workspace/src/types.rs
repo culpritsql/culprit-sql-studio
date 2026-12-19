@@ -73,31 +73,57 @@ pub struct EventsRequest {
     pub refresh: bool,
 }
 
+/// Preserve both endpoints for event selection. File discovery and cloud reads use a coarser clock.
+#[derive(Clone, Copy)]
+pub(crate) struct EventRange {
+    pub start: chrono::DateTime<chrono::Utc>,
+    pub end: chrono::DateTime<chrono::Utc>,
+}
+
+impl EventRange {
+    pub fn search_bounds(self) -> (f64, f64) {
+        let seconds = |instant: chrono::DateTime<chrono::Utc>| instant.timestamp_millis() as f64 / 1000.0;
+        (seconds(self.start), seconds(self.end))
+    }
+}
+
 impl EventsRequest {
-    /// `(start, end)` in epoch seconds.
+    /// Candidate lookup bounds in epoch seconds at the comparison clock's millisecond precision.
     pub fn range(&self) -> Result<(f64, f64)> {
-        let parse = |field: &str, value: &Option<String>| -> Result<Option<f64>> {
+        Ok(self.event_range()?.search_bounds())
+    }
+
+    pub(crate) fn event_range(&self) -> Result<EventRange> {
+        use chrono::SubsecRound;
+
+        let parse = |field: &str, value: &Option<String>| {
             value
                 .as_deref()
-                .map(|v| {
-                    culprit_model::changes::epoch(v).ok_or_else(|| {
-                        Error::invalid(t!("engine.types.bad_timestamp", field = field, value = v))
+                .map(|value| {
+                    culprit_model::parse_utc_instant(value).map_err(|_| {
+                        Error::invalid(t!("engine.types.bad_timestamp", field = field, value = value))
                             .with_hint(t!("engine.types.timestamp_hint"))
                     })
                 })
                 .transpose()
         };
-        let now = chrono::Utc::now().timestamp() as f64;
-        let end = parse("end", &self.end)?.unwrap_or(now).min(now);
-        let start = match (parse("start", &self.start)?, self.hours.filter(|h| *h > 0.0)) {
-            (Some(start), _) => start,
-            (None, Some(hours)) => end - hours * 3600.0,
-            (None, None) => end - 7.0 * 86_400.0,
+        let empty = || Error::invalid(t!("engine.types.empty_period"));
+        let now = chrono::Utc::now();
+        let end = parse("end", &self.end)?.map_or_else(|| now.trunc_subsecs(0), |end| end.min(now));
+        let start = match parse("start", &self.start)? {
+            Some(start) => start,
+            None => {
+                const DEFAULT_HOURS: f64 = 7.0 * 24.0;
+                let hours = self.hours.filter(|h| *h > 0.0).unwrap_or(DEFAULT_HOURS);
+                let elapsed = std::time::Duration::try_from_secs_f64(hours * 3600.0).map_err(|_| empty())?;
+                let span = chrono::TimeDelta::from_std(elapsed).map_err(|_| empty())?;
+                end.checked_sub_signed(span).ok_or_else(empty)?
+            }
         };
         if start >= end {
-            return Err(Error::invalid(t!("engine.types.empty_period")));
+            return Err(empty());
         }
-        Ok((start, end))
+        Ok(EventRange { start, end })
     }
 }
 

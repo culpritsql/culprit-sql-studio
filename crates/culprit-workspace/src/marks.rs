@@ -4,12 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::SubsecRound;
 use culprit_core::ChangeEvent;
-use culprit_model::changes::epoch;
 use culprit_model::{
     error::{Error, Result},
     events::{EventKind, EventSource},
-    format, t,
+    format, parse_utc_instant, t,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,6 +19,7 @@ use crate::private_fs;
 /// Marks kept per connection; the oldest go first.
 const MAX_MARKS: usize = 500;
 const MAX_TEXT: usize = 200;
+const MAX_CLOCK_SKEW: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct Mark {
@@ -32,6 +33,10 @@ pub struct Mark {
 }
 
 impl Mark {
+    fn instant(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        parse_utc_instant(&self.at).ok()
+    }
+
     pub fn event(&self) -> ChangeEvent {
         let mut event = ChangeEvent::new(EventKind::Mark, EventSource::Mark, &self.id, &self.at, self.text.clone());
         event.by = Some(self.by.clone());
@@ -58,7 +63,7 @@ fn load(dir: &Path) -> Result<Vec<Mark>> {
     };
     let mut marks: Vec<Mark> = serde_json::from_slice(&bytes)
         .map_err(|_| private_fs::io_error(&file, std::io::ErrorKind::InvalidData.into()))?;
-    marks.sort_by(|a, b| a.at.cmp(&b.at));
+    marks.sort_by_cached_key(Mark::instant);
     Ok(marks)
 }
 
@@ -88,15 +93,15 @@ fn normalized(
     }
     let at = match at {
         Some(at) => {
-            let t = epoch(at).ok_or_else(|| {
+            let instant = parse_utc_instant(at).map_err(|_| {
                 Error::invalid(t!("engine.marks.bad_timestamp", at = at)).with_hint(t!("engine.types.timestamp_hint"))
             })?;
-            if t > now.timestamp() as f64 + 60.0 {
+            if instant > now + MAX_CLOCK_SKEW {
                 return Err(Error::invalid(t!("engine.marks.future")));
             }
-            chrono::DateTime::from_timestamp(t as i64, 0).unwrap_or(now)
+            instant
         }
-        None => now,
+        None => now.trunc_subsecs(0),
     };
     Ok((text, at))
 }
@@ -114,13 +119,13 @@ pub fn add(dir: &Path, text: &str, at: Option<&str>, by: &str) -> Result<Mark> {
     }
     let mark = Mark {
         id: format!("m{stamp}"),
-        at: at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        at: at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
         text,
         by: by.chars().take(60).collect(),
         created_at: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     };
-    marks.push(mark.clone());
-    marks.sort_by(|a, b| a.at.cmp(&b.at));
+    let position = marks.partition_point(|saved| saved.instant() <= Some(at));
+    marks.insert(position, mark.clone());
     if marks.len() > MAX_MARKS {
         marks.drain(..marks.len() - MAX_MARKS);
     }
@@ -173,6 +178,28 @@ mod tests {
         let legacy: ChangeEvent = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(legacy.mark_id, None);
         assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
+    }
+
+    #[test]
+    fn retention_drops_the_oldest_instant_and_keeps_simultaneous_marks_in_insertion_order() {
+        let home = tempfile::tempdir().unwrap();
+        let mut saved: Vec<_> = (0..MAX_MARKS)
+            .map(|index| Mark {
+                id: format!("existing-{index}"),
+                at: "2026-03-04T12:00:00.000000001Z".into(),
+                text: "release".into(),
+                by: "ci".into(),
+                created_at: "2026-03-04T12:00:01Z".into(),
+            })
+            .collect();
+        saved[0].at = "2026-03-04T13:00:00+01:00".into();
+        std::fs::write(path(home.path()), serde_json::to_vec(&saved).unwrap()).unwrap();
+
+        let new = add(home.path(), "deployed", Some("2026-03-04T14:00:00.000000001+02:00"), "ci").unwrap();
+        assert_eq!(new.at, "2026-03-04T12:00:00.000000001Z");
+        let retained = list(home.path());
+        assert_eq!(retained[..MAX_MARKS - 1], saved[1..]);
+        assert_eq!(retained.last(), Some(&new));
     }
 
     #[test]

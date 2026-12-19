@@ -7,6 +7,7 @@ use crate::{
     history, marks,
     reporting::Reports,
     reports,
+    types::EventRange,
 };
 use culprit_checks::history::{periods, trends::Counters};
 use culprit_cloud::MetricsRequest;
@@ -199,14 +200,14 @@ impl Timeline<'_> {
         };
         let mut notes = Vec::new();
         let metrics = MetricsRequest { start, end, rolling: request.is_default(), refresh: false };
-        let mut events = self.events_in(route, engine, metrics, request.cloud, &mut notes).await?;
+        let mut events = self.event_candidates(route, engine, metrics, request.cloud, &mut notes).await?;
         events.extend(live);
         out.notes.extend(notes);
         culprit_model::events::correlate_in(out, events, engine)
     }
 
     /// Marks, what Culprit's scans noticed and, for cloud databases, throttling episodes between `start` and `end`.
-    async fn events_in(
+    async fn event_candidates(
         &self,
         route: &SavedRoute,
         engine: ResolvedEngine,
@@ -225,7 +226,7 @@ impl Timeline<'_> {
             .run(move || {
                 let mut events: Vec<culprit_core::ChangeEvent> =
                     marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
-                events.extend(history::events(&saved_dir, start, end, &roster)?);
+                events.extend(history::read_candidates(&saved_dir, start, end, None, &roster)?.events);
                 Ok(events)
             })
             .await
@@ -255,37 +256,38 @@ impl Timeline<'_> {
                 Err(error) => notes.push(cloud::unavailable(&error).render()),
             }
         }
-        Ok(culprit_model::events::in_range(events, start, end))
+        Ok(events)
     }
 
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
     pub async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
-        let range = request.range()?;
+        let range = request.event_range()?;
         let route = self.connections.saved_route(name)?;
         self.events_in_range(&route, request, range).await
     }
 
     pub(crate) async fn events_on(&self, route: &SavedRoute, request: &EventsRequest) -> Result<EventLog> {
-        self.events_in_range(route, request, request.range()?).await
+        self.events_in_range(route, request, request.event_range()?).await
     }
 
     async fn events_in_range(
         &self,
         route: &SavedRoute,
         request: &EventsRequest,
-        (start, end): (f64, f64),
+        range: EventRange,
     ) -> Result<EventLog> {
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let mut notes = Vec::new();
-        let metrics = requested_metrics(request, (start, end));
-        let events = self.events_in(route, engine, metrics, request.cloud, &mut notes).await?;
+        let metrics = requested_metrics(request, range.search_bounds());
+        let candidates = self.event_candidates(route, engine, metrics, request.cloud, &mut notes).await?;
         self.connections.require_current_route(route)?;
+        let events = culprit_model::events::in_utc_range(candidates, range.start, range.end);
         Ok(EventLog {
             connection: route.name.clone(),
-            start: changes::iso(start),
-            end: changes::iso(end),
+            start: range.start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+            end: range.end.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
             events,
             notes,
         })
@@ -367,6 +369,46 @@ mod tests {
         plan::digest,
         reports::jobs::JobAcquisitionReference,
     };
+
+    #[tokio::test]
+    async fn fractional_event_window_displays_the_bounds_used_to_select_marks() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        workspace
+            .connections()
+            .add(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let timeline = workspace.timeline();
+        let deploy = timeline.mark("orders", "deploy", Some("2026-03-04T13:00:00.900+01:00"), "ci").unwrap();
+        timeline.mark("orders", "build", Some("2026-03-04T12:00:00.499Z"), "ci").unwrap();
+        let next = "2026-03-04T12:00:00.900000001Z";
+        let after = "2026-03-04T12:00:00.900000002Z";
+        timeline.mark("orders", "verify", Some(next), "ci").unwrap();
+        timeline.mark("orders", "done", Some(after), "ci").unwrap();
+        let request = EventsRequest {
+            start: Some("2026-03-04T14:00:00.500+02:00".into()),
+            end: Some("2026-03-04T12:00:00.900Z".into()),
+            cloud: Some(false),
+            ..Default::default()
+        };
+        let log = timeline.events("orders", &request).await.unwrap();
+        assert_eq!(log.start, "2026-03-04T12:00:00.500Z");
+        assert_eq!(log.end, "2026-03-04T12:00:00.900Z");
+        assert_eq!(log.events.len(), 1);
+        assert_eq!(log.events[0].at, log.end);
+        assert_eq!(log.events[0].mark_id.as_ref(), Some(&deploy.id));
+
+        let narrow = EventsRequest { start: Some(next.into()), end: Some(after.into()), ..request };
+        let log = timeline.events("orders", &narrow).await.unwrap();
+        assert_eq!(log.start, next);
+        assert_eq!(log.end, after);
+        assert_eq!(log.events.iter().map(|event| event.at.as_str()).collect::<Vec<_>>(), [next, after]);
+    }
 
     #[tokio::test]
     async fn invalid_event_range_is_refused_before_selecting_engine_policy() {
