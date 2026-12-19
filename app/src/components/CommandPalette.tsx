@@ -1,7 +1,6 @@
 import { queryLookup } from "../lib/report-workload";
 import { Activity, Archive, Bookmark, Camera, CircleArrowUp, CircleDot, Database, Gauge, GitCompareArrows, Languages, ListOrdered, Moon, Plus, RefreshCw, RotateCw, Skull, SquareTerminal, Sun, Table2, TextSearch } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { engineFacts } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
 import { chooseLanguage } from "../lib/language-choice";
@@ -10,7 +9,7 @@ import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { isArchiveWeb } from "../lib/api";
 import { currentReport, loadSaved, openArchive, showConnections, switchToConnection, useStore, type View } from "../lib/store";
-import { canOpenView, connectionTarget, openEditor, openFinding, openQuery, openSchema, openView, rescanCurrent, setPalette } from "../lib/navigation";
+import { canOpenDeadlocks, canOpenView, connectionTarget, openDeadlockGraphs, openEditor, openFinding, openQuery, openSchema, openView, rescanCurrent, setPalette } from "../lib/navigation";
 import { queryLabel } from "../lib/query-label";
 import { archiveName, archiveStore } from "./archive-names";
 import { keys } from "../lib/keys";
@@ -71,7 +70,7 @@ function matchTier(text: string, query: string): number {
   return at === 0 || /[\s._\-·/]/.test(lower[at - 1] ?? "") ? 2 : 1;
 }
 
-export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void }) {
+export function CommandPalette() {
   const connections = useStore((s) => s.connections);
   const archives = useStore((s) => s.archives);
   const target = useStore(connectionTarget);
@@ -98,13 +97,12 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     const actions = t("ui.palette.section.actions");
     const goTo = t("ui.palette.section.go_to");
     // Unsearched, the palette lists where to go, then the findings, then what to do.
-    const engine = target?.engine;
     const nativeWorkspace = !isArchiveWeb();
     views().filter((item) => canOpenView(item.view, target)).forEach((v) =>
       list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => openView(v.view) }),
     );
-    if (active && engine && engineFacts(engine).abilities.deadlocks) {
-      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: () => (close(), openDeadlocks()) });
+    if (canOpenDeadlocks(target)) {
+      list.push({ id: "view:deadlocks", section: goTo, title: t("ui.palette.deadlocks"), hint: t("ui.palette.deadlocks_hint"), icon: icon(<Skull size={13} />), run: openDeadlockGraphs });
     }
     report?.findings.forEach((f, rank) =>
       list.push({ id: `f:${f.id}`, section: t("ui.palette.section.findings"), title: f.title, hint: f.impact.label, rank, icon: icon(<CircleDot size={12} color={SEVERITY_COLOR[f.severity]} />), run: () => openFinding(f.id) }),
@@ -174,7 +172,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       list.push({ id: `q:${q.id}`, section: t("ui.palette.section.queries"), title: queryLabel(q) ?? t("ui.palette.query", { id: q.id }), keywords: `${q.id} ${q.text}`, icon: icon(<TextSearch size={13} />), run: () => openQuery(q.id) });
     });
     return list;
-  }, [connections, archives, report, active, target, saved, theme, setTheme, update, autoCheck, language, selected, openDeadlocks]);
+  }, [connections, archives, report, active, target, saved, theme, setTheme, update, autoCheck, language, selected]);
 
   const results = useMemo(() => {
     const scored = items

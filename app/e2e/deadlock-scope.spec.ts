@@ -22,6 +22,24 @@ async function installHistory(page: Page, history: DeadlockReport) {
   }, { apiPath: "/src/lib/api.ts", storePath: "/src/lib/store.ts", history });
 }
 
+test("the command palette selects deadlocks while Live is showing sessions", async ({ page }) => {
+  await openConnection(page, "mssql-demo");
+  await waitForReport(page);
+  await installHistory(page, fromRust<DeadlockReport>(samples.mssql));
+  const sessions = page.getByRole("tab", { name: english["ui.live.tab.sessions"] });
+  await expect(sessions).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByRole("dialog", { name: english["ui.palette.label"] });
+  await palette.getByRole("combobox").fill(english["ui.palette.deadlocks"]);
+  await palette.getByRole("option", { name: /^Deadlocks\b/ }).first().click();
+  await expect(palette).toBeHidden();
+  await expect(page.getByRole("tab", { name: english["ui.live.tab.deadlocks"] })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".dl-view")).toBeVisible();
+  await sessions.click();
+  await expect(sessions).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".dl-view")).toHaveCount(0);
+});
+
 test("shared incidents remain readable without a database badge or a healthy empty-history claim", async ({ page }, info) => {
   await openConnection(page, "mssql-demo");
   await waitForReport(page);

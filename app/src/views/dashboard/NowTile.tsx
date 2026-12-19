@@ -9,7 +9,7 @@ import { svgPoint } from "../../lib/svg";
 import { t } from "../../lib/i18n";
 import { pollResource } from "../../lib/use-resource";
 import { usePollClock } from "../../lib/use-poll-clock";
-import { openLive } from "../Live";
+import { openLive } from "../../lib/navigation";
 import { Detail, Frame, metricText, metricValue } from "./Tiles";
 
 /** Sessions are read this often while the dashboard is on screen; never while the window is hidden. */

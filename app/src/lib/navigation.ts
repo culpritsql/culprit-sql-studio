@@ -2,6 +2,7 @@ import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import { isArchiveWeb } from "./api";
 import { can } from "./engines";
+import { DEADLOCK_GRAPHS_TAB, type LiveTab, rememberLiveTab } from "./live-tabs";
 import { askForPlanRead, retirePlanRead } from "./query-plan-reads";
 import { type DetailTab, initialQueryPlanId, rememberQueryTab } from "./query-tabs";
 import { queryLookup } from "./report-workload";
@@ -36,6 +37,23 @@ export function openView(view: View): void {
   if (view === "archives") openArchive(null);
   else if (view === "connections") showConnections();
   else setState({ view, palette: false });
+}
+
+export function canOpenDeadlocks(connection: ConnectionInfo | null): boolean {
+  return !!connection && canOpenView("live", connection) && can(connection.engine, "deadlocks");
+}
+
+/** Selecting a tab updates an already open Live view as well as the next visit. */
+export function openLive(tab: LiveTab): void {
+  const target = connectionTarget(getState());
+  const available = tab === DEADLOCK_GRAPHS_TAB ? canOpenDeadlocks(target) : canOpenView("live", target);
+  if (!available) return;
+  rememberLiveTab(tab);
+  setState({ view: "live", liveTab: tab, palette: false });
+}
+
+export function openDeadlockGraphs(): void {
+  openLive(DEADLOCK_GRAPHS_TAB);
 }
 
 export function openArchiveMode(archiveMode: ArchiveMode): void {

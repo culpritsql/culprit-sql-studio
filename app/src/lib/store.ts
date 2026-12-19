@@ -12,6 +12,7 @@ import { api, errorMessage, hostApi, isArchiveWeb, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 import { removeEditorTabs, renameLegacyEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
+import { type LiveTab, rememberedLiveTab } from "./live-tabs";
 import { LatestRequest } from "./requests";
 import { retirePlanRead } from "./query-plan-reads";
 import { t } from "./i18n";
@@ -47,6 +48,7 @@ export type State = {
   connectionListFailure: ApiError | null;
   active: string | null;
   view: View;
+  liveTab: LiveTab;
   report: ReportState;
   finding: string | null;
   query: string | null;
@@ -97,6 +99,7 @@ let state: State = {
   connectionListFailure: null,
   active: null,
   view: isArchiveWeb() ? "archives" : "connections",
+  liveTab: rememberedLiveTab(),
   report: { status: "none" },
   ...emptyConnection,
   palette: false,

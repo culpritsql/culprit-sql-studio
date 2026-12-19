@@ -3,7 +3,7 @@ import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
 import {
-  canOpenView, compareRange, connectionTarget, openChanges, openEditor, openFinding, openQuery,
+  canOpenDeadlocks, canOpenView, compareRange, connectionTarget, openChanges, openDeadlockGraphs, openEditor, openFinding, openLive, openQuery,
   openSchema, openView, rescanCurrent, setPalette, takeEditorRequest, takeSchemaRequest,
 } from "./navigation";
 import { queryLinks } from "./query-navigation";
@@ -28,6 +28,22 @@ beforeEach(() => {
   });
 });
 afterEach(() => setState(before));
+
+test("Live tab navigation updates the current view and refuses unavailable destinations", () => {
+  openLive("sessions");
+  setPalette(true);
+  openDeadlockGraphs();
+  expect(getState()).toMatchObject({ view: "live", liveTab: "deadlock-graphs", palette: false });
+  openLive("sessions");
+  expect(getState().liveTab).toBe("sessions");
+  const local = { ...shop, engine: "sqlite" } as const;
+  expect(canOpenDeadlocks(local)).toBe(false);
+  setState({ view: "dashboard", connections: [local], palette: true });
+  const denied = getState();
+  openDeadlockGraphs();
+  openLive("sessions");
+  expect(getState()).toBe(denied);
+});
 
 test("opening a finding closes comparisons and the palette while view changes preserve the active scan", () => {
   const running = getState().report;

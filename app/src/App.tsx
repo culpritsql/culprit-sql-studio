@@ -24,7 +24,7 @@ import { openView, rescanCurrent, setPalette } from "./lib/navigation";
 import { Spinner } from "./components/ui/Spinner";
 import { Connections } from "./views/Connections";
 import { EditConnectionButton } from "./views/connections/ConnectionSettingsDialog";
-import { Live, openDeadlockGraphs } from "./views/Live";
+import { Live } from "./views/Live";
 import { Overview } from "./views/Overview";
 import { Queries } from "./views/Queries";
 import { Schema } from "./views/Schema";
@@ -144,7 +144,7 @@ export function App() {
           </EngineBoundary>
         </div>
       </main>
-      {palette && <CommandPalette openDeadlocks={openDeadlockGraphs} />}
+      {palette && <CommandPalette />}
       {!isArchiveWeb() && <>
         <SignInDialog />
         <Suspense fallback={null}>

@@ -18,8 +18,7 @@ import { keys } from "../../lib/keys";
 import { queryLookup, type QueryStat } from "../../lib/report-workload";
 import { querySummary } from "../../lib/query-summary";
 import { scan } from "../../lib/store";
-import { openFinding, openQuery, openSchema, openView } from "../../lib/navigation";
-import { openDeadlockGraphs } from "../Live";
+import { openDeadlockGraphs, openFinding, openQuery, openSchema, openView } from "../../lib/navigation";
 import { queryHistoryEmptyState } from "../../lib/query-history";
 
 /** The tile whose sentence is the page's headline: it isn't said twice (`Dashboard` provides it). */

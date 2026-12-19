@@ -17,38 +17,19 @@ import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
 import { SessionActionControls } from "../components/SessionActionControls";
 import { api } from "../lib/api";
-import { can, engineFacts, serverName } from "../lib/engines";
+import { can, serverName } from "../lib/engines";
 import { bytes, count, duration, oneLine, when } from "../lib/format";
 import { svgPoint } from "../lib/svg";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import { waitResourceLabel } from "../lib/wait-resources";
 import { currentReport, useStore } from "../lib/store";
-import { openView } from "../lib/navigation";
-import { remember, rememberedChoice } from "../lib/prefs";
+import { DEADLOCK_GRAPHS_TAB, type LiveTab } from "../lib/live-tabs";
+import { openLive } from "../lib/navigation";
 import { tabListKeys } from "../lib/keys";
 import { slot, withElements } from "../lib/message-parts";
 
 const Deadlocks = lazy(() => import("./Deadlocks"));
-
-const TAB_KEY = "culprit.live.tab";
-const DEADLOCK_GRAPHS_TAB = "deadlock-graphs";
-
-type Tab = "sessions" | typeof DEADLOCK_GRAPHS_TAB;
-
-function rememberedTab(): Tab {
-  return rememberedChoice<Tab>(TAB_KEY, "sessions", ["sessions", DEADLOCK_GRAPHS_TAB]);
-}
-
-/** Open Live on a tab, e.g. from the dashboard's Right now and Deadlocks tiles. */
-export function openLive(tab: Tab): void {
-  remember(TAB_KEY, tab);
-  openView("live");
-}
-
-export function openDeadlockGraphs(): void {
-  openLive(DEADLOCK_GRAPHS_TAB);
-}
 
 // Per-operator progress of a running statement; loaded when a session is opened.
 const QueryProgressPanel = lazy(() => import("../components/QueryProgress").then((m) => ({ default: m.QueryProgressPanel })));
@@ -76,9 +57,8 @@ function LiveContents({ connection }: { connection: string }) {
 function LiveSessions({ connection, engine }: { connection: string; engine: Engine }) {
   const [showIdle, setShowIdle] = useState(false);
   const [censusOpen, setCensusOpen] = useState(false);
-  const [tab, setTab] = useState<Tab>(rememberedTab);
-  const canDeadlocks = engineFacts(engine).abilities.deadlocks;
-  const activeTab: Tab = canDeadlocks ? tab : "sessions";
+  const canDeadlocks = can(engine, "deadlocks");
+  const activeTab = useStore((state) => canDeadlocks ? state.liveTab : "sessions");
   const recentDeadlocks = useStore((s) => databaseDeadlockGraphCount(currentReport(s)?.snapshot.deadlocks));
   const { state, failure, census, history, age, paused, hidden, togglePolling, returningToSessions, refresh } =
     useLiveSessions(connection, activeTab === "sessions");
@@ -94,14 +74,13 @@ function LiveSessions({ connection, engine }: { connection: string; engine: Engi
   }, []);
   useHotkeys({ " ": togglePolling });
 
-  const chooseTab = (next: Tab) => {
+  const chooseTab = (next: LiveTab) => {
     if (next !== activeTab) {
       const sessions = next === "sessions";
       if (sessions) returningToSessions();
       requestedDeadlocks.current = !sessions;
     }
-    setTab(next);
-    remember(TAB_KEY, next);
+    openLive(next);
   };
 
   const interrupt = async (request: SessionActionRequest): Promise<SessionActionOutcome> => {
