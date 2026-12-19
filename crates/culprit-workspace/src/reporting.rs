@@ -108,11 +108,11 @@ impl crate::Workspace {
         target: ReportTarget<'_>,
     ) -> Result<Option<Report>> {
         let route = self.saved_report_route(alias, preference_scope)?;
-        let (report_id, options) = match target {
-            ReportTarget::Latest(options) => (None, options),
-            ReportTarget::Exact(id) => (Some(id), ReportOptions::default()),
+        let (selection, options) = match target {
+            ReportTarget::Latest(options) => (RouteSelection::CachedLatest, options),
+            ReportTarget::Exact(id) => (RouteSelection::Exact(id), ReportOptions::default()),
         };
-        let report = self.reports().report_on(&route, report_id, options.window_minutes, options.population);
+        let report = self.reports().replay_on(&route, selection, options);
         self.connections().require_current_route(&route)?;
         report
     }
@@ -233,6 +233,21 @@ pub struct Reports<'a> {
     pub(crate) secrets: Option<&'a Arc<dyn crate::secrets::SecretStore>>,
 }
 
+/// Only an interactive cache lookup can pass over a previous endpoint's latest pointer.
+/// Explicit selections and granted reads keep their original refusal behavior.
+#[derive(Clone, Copy)]
+enum RouteSelection<'a> {
+    Exact(&'a str),
+    Latest,
+    CachedLatest,
+}
+
+impl<'a> RouteSelection<'a> {
+    fn requested(id: Option<&'a str>) -> Self {
+        id.map_or(Self::Latest, Self::Exact)
+    }
+}
+
 struct RouteReportInput {
     path: std::path::PathBuf,
     input: analysis::Input,
@@ -346,8 +361,21 @@ impl Reports<'_> {
         window: Option<u32>,
         population: Option<&culprit_model::identity::NativeIdentity>,
     ) -> Result<Option<Report>> {
+        self.replay_on(
+            route,
+            RouteSelection::requested(report_id),
+            ReportOptions { window_minutes: window, population },
+        )
+    }
+
+    fn replay_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        selection: RouteSelection<'_>,
+        options: ReportOptions<'_>,
+    ) -> Result<Option<Report>> {
         let Some(RouteReportInput { path, input, .. }) =
-            self.route_report_input(route, report_id, window, population, reports::ReplayPurpose::Analyze)?
+            self.route_report_input(route, selection, options, reports::ReplayPurpose::Analyze)?
         else {
             return Ok(None);
         };
@@ -357,20 +385,23 @@ impl Reports<'_> {
     fn route_report_input(
         &self,
         route: &crate::connection::SavedRoute,
-        report_id: Option<&str>,
-        window: Option<u32>,
-        population: Option<&culprit_model::identity::NativeIdentity>,
+        selection: RouteSelection<'_>,
+        options: ReportOptions<'_>,
         purpose: reports::ReplayPurpose,
     ) -> Result<Option<RouteReportInput>> {
-        let window = crate::window::validate_optional_minutes(window)?;
+        let window = crate::window::validate_optional_minutes(options.window_minutes)?;
+        let population = options.population;
         let directory = self.paths.reports_dir(&route.stored.id);
         let summary;
-        let selected = match report_id {
-            Some(id) => id,
-            None => {
-                let Some(latest) = reports::latest_selected_summary(&directory, window, population)? else {
-                    return Ok(None);
+        let selected = match selection {
+            RouteSelection::Exact(id) => id,
+            RouteSelection::Latest | RouteSelection::CachedLatest => {
+                let latest = if matches!(selection, RouteSelection::CachedLatest) {
+                    reports::latest_for_connection(&directory, &route.stored, window, population)?
+                } else {
+                    reports::latest_selected_summary(&directory, window, population)?
                 };
+                let Some(latest) = latest else { return Ok(None) };
                 summary = latest;
                 &summary.id
             }
@@ -378,7 +409,7 @@ impl Reports<'_> {
         let path = report_path_at(&directory, &route.name, selected, Some(route))?;
         let (mut input, collected, owned) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
         self.bind_saved_input(&mut input, owned.then_some(&route.stored))?;
-        if report_id.is_none()
+        if !matches!(selection, RouteSelection::Exact(_))
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
             }) || population.is_some_and(|population| {
@@ -444,8 +475,12 @@ impl Reports<'_> {
         report_id: Option<&str>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
-        let Some(RouteReportInput { path, input, collected }) =
-            self.route_report_input(route, report_id, window_minutes, None, reports::ReplayPurpose::SelectRoute)?
+        let Some(RouteReportInput { path, input, collected }) = self.route_report_input(
+            route,
+            RouteSelection::requested(report_id),
+            ReportOptions::window(window_minutes),
+            reports::ReplayPurpose::SelectRoute,
+        )?
         else {
             return Ok(None);
         };

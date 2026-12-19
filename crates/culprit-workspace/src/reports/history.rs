@@ -16,8 +16,8 @@ use std::{
 mod inputs;
 #[cfg(test)]
 mod tests;
-pub(super) use inputs::summary;
 use inputs::{Baseline, ReadFailure, ReadResult};
+pub(super) use inputs::{pointer, summary};
 
 const HISTORY_NOTE: &str = "saved-history";
 

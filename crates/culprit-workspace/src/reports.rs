@@ -20,8 +20,10 @@ use ts_rs::TS;
 #[cfg(test)]
 mod compilation;
 mod history;
+mod latest;
 mod storage;
 pub use history::{HistoryReadCounts, SavedHistory};
+pub(crate) use latest::for_connection as latest_for_connection;
 
 mod display;
 #[cfg(feature = "test-support")]
@@ -42,6 +44,15 @@ pub fn displayed_detail<'a>(wire: &'a serde_json::Value, family: &str, id: &str)
     assert_eq!(section["header"]["id"], id);
     assert_eq!(section["detail"]["kind"], id);
     Some(section["detail"].get("body").expect("tagged section body"))
+}
+
+/// Only private sidecars carry a route hint. Replay still checks the report itself.
+#[derive(Serialize, Deserialize)]
+struct StoredSummary {
+    #[serde(flatten)]
+    summary: ReportSummary,
+    #[serde(default, rename = "_culprit_owner", skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
@@ -194,13 +205,21 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
         write_atomic(&path.with_extension("counters.json"), &json)?;
     }
-    let json = serde_json::to_vec_pretty(&summary.for_storage()).map_err(|e| Error::internal(e.to_string()))?;
+    let pointer = StoredSummary { summary: summary.for_storage(), owner: route };
+    let json = serde_json::to_vec_pretty(&pointer).map_err(|e| Error::internal(e.to_string()))?;
     write_atomic(&path.with_extension("summary.json"), &json)?;
-    if latest_selected_summary(dir, None, population)?.is_none_or(|old| may_replace_latest(&old, &summary)) {
+    // A missing or unreadable cache entry cannot establish a later scan for this owner.
+    let can_publish = |window| {
+        latest::selected(dir, window, population, pointer.owner.as_deref())
+            .ok()
+            .flatten()
+            .is_none_or(|old| may_replace_latest(&old, &summary))
+    };
+    if can_publish(None) {
         write_atomic(&any_path, &json)?;
     }
     if let Some((minutes, path)) = summary.window_minutes.zip(window_path)
-        && latest_selected_summary(dir, Some(minutes), population)?.is_none_or(|old| may_replace_latest(&old, &summary))
+        && can_publish(Some(minutes))
     {
         write_atomic(&path, &json)?;
     }
@@ -363,8 +382,7 @@ pub(crate) fn latest_selected_summary(
     window_minutes: Option<u32>,
     population: Option<&culprit_model::identity::NativeIdentity>,
 ) -> Result<Option<ReportSummary>> {
-    Ok(read_summary(&selected_summary_path(dir, window_minutes, population)?)
-        .filter(|summary| summary.workload_population.as_ref() == population))
+    latest::selected(dir, window_minutes, population, None)
 }
 
 /// The comparison command explicitly selected the newest report. A bad selection is an error.
@@ -1282,6 +1300,31 @@ mod tests {
         );
         assert!(latest_selected_summary(&dir, None, Some(&NativeIdentity::new(""))).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_newer_scan_of_the_same_owner_can_block_publication_for_a_population() {
+        let root = tempfile::tempdir().unwrap();
+        let population = culprit_model::identity::NativeIdentity::new("17");
+        let first = culprit_model::plan::digest(b"old owner");
+        let current = culprit_model::plan::digest(b"current owner");
+        let publish = |id, owner: &str| {
+            let mut report = fixture_report(id, 60);
+            report.snapshot.options.as_mut().unwrap().workload_population = Some(population.clone());
+            report.snapshot.workload.as_mut().unwrap().population = Some(population.clone());
+            save_report(root.path(), &report, Some(owner.to_owned())).unwrap();
+        };
+        let latest = |window| latest::selected(root.path(), window, Some(&population), Some(&current)).unwrap();
+        publish("20261101T120000.000Z", &first);
+        for window in [None, Some(60)] {
+            assert!(latest(window).is_none());
+        }
+        let current_id = "20261101T110000.000Z";
+        publish(current_id, &current);
+        publish("20261101T100000.000Z", &current);
+        for window in [None, Some(60)] {
+            assert_eq!(latest(window).unwrap().id, current_id);
+        }
     }
 
     #[test]

@@ -484,7 +484,9 @@ impl Connections<'_> {
             has_secret: stored.auth == AuthKind::PASSWORD
                 && (stored.password_env.is_some() || stored.password_account.is_some()),
             display,
-            last_report: reports::latest_summary(&self.paths.reports_dir(&stored.id), None),
+            last_report: reports::latest_for_connection(&self.paths.reports_dir(&stored.id), stored, None, None)
+                .ok()
+                .flatten(),
             agent_access: stored.agent.unwrap_or_default(),
             query_log: stored.query_log.clone(),
             ssh: stored.ssh.clone(),

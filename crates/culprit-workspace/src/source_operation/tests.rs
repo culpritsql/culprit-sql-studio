@@ -1424,6 +1424,76 @@ async fn displayed_endpoint_binds_cached_reports_and_first_scan_before_provider_
 }
 
 #[test]
+fn an_ssh_retarget_hides_only_the_interactive_cache_and_card_until_the_first_scan() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
+    let connections = ws.connections();
+    let id = connections.id("pilot").unwrap();
+    let original = connections.get("pilot").unwrap();
+    assert_eq!(original.last_report.as_ref().unwrap().id, saved.snapshot.id);
+    assert!(serde_json::to_value(&original.last_report).unwrap().get("_culprit_owner").is_none());
+
+    let ssh = culprit_protocol::connection::SshConfig {
+        destination: "reader@bastion.example".into(),
+        port: None,
+        identity_file: None,
+    };
+    let changed = connections.set_ssh("pilot", Some(ssh)).unwrap();
+    assert_eq!(connections.id("pilot").unwrap(), id);
+    assert_ne!(original.preference_scope, changed.preference_scope);
+    assert!(changed.last_report.is_none());
+    assert!(connections.list().unwrap()[0].last_report.is_none());
+    let read = |target| ws.report_for_target("pilot", &changed.preference_scope, target);
+    let window = crate::ReportTarget::Latest(crate::ReportOptions::window(Some(10080)));
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+    assert!(read(window).unwrap().is_none());
+
+    let refusal = read(crate::ReportTarget::Exact(&saved.snapshot.id)).unwrap_err();
+    assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
+    let refusal = ws.agent_read("pilot").unwrap().report(None, None).unwrap_err();
+    assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
+    assert!(ws.reports().latest("pilot", crate::ReportOptions::default()).is_err());
+
+    // Earlier latest pointers had no provenance. Only the private report carried the route.
+    let directory = ws.reports().directory("pilot").unwrap();
+    let latest = directory.join("latest.json");
+    let mut previous: serde_json::Value = serde_json::from_slice(&std::fs::read(&latest).unwrap()).unwrap();
+    previous.as_object_mut().unwrap().remove("_culprit_owner").unwrap();
+    std::fs::write(&latest, serde_json::to_vec(&previous).unwrap()).unwrap();
+    assert!(connections.get("pilot").unwrap().last_report.is_none());
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+
+    // The pointer is a hint. Forging it cannot authorize replay from a different owner.
+    let current = connections.saved_route("pilot").unwrap();
+    previous["_culprit_owner"] = crate::reports::report_route(&current.stored).unwrap().into();
+    std::fs::write(&latest, serde_json::to_vec(&previous).unwrap()).unwrap();
+    let refusal = read(crate::ReportTarget::default()).unwrap_err();
+    assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
+
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
+    assert_eq!(connections.get("pilot").unwrap().last_report.unwrap().id, saved.snapshot.id);
+    assert_eq!(read(window).unwrap().unwrap().snapshot.id, saved.snapshot.id);
+}
+
+#[test]
+fn a_legacy_unowned_scan_stays_visible_and_replayable_without_a_route_stamp() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save(&ws.reports().directory("pilot").unwrap(), &saved).unwrap();
+    let current = ws.connections().get("pilot").unwrap();
+    assert_eq!(current.last_report.unwrap().id, saved.snapshot.id);
+    for target in [crate::ReportTarget::default(), crate::ReportTarget::Exact(&saved.snapshot.id)] {
+        let report = ws.report_for_target("pilot", &current.preference_scope, target).unwrap().unwrap();
+        assert_eq!(report.snapshot.id, saved.snapshot.id);
+    }
+}
+
+#[test]
 fn a_replacement_between_saved_route_selection_and_replay_cannot_publish_the_old_report() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

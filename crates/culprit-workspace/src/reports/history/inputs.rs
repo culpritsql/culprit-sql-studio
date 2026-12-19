@@ -45,8 +45,13 @@ fn sidecar(path: &Path) -> ReadResult<Vec<u8>> {
 }
 
 pub(in crate::reports) fn summary(path: &Path) -> ReadResult<ReportSummary> {
+    pointer(path).map(|pointer| pointer.summary)
+}
+
+pub(in crate::reports) fn pointer(path: &Path) -> ReadResult<reports::StoredSummary> {
     let bytes = sidecar(path)?;
-    let mut summary: ReportSummary = serde_json::from_slice(&bytes).map_err(|_| ReadFailure::Unreadable)?;
+    let mut pointer: reports::StoredSummary = serde_json::from_slice(&bytes).map_err(|_| ReadFailure::Unreadable)?;
+    let summary = &mut pointer.summary;
     if summary.format != culprit_core::SNAPSHOT_FORMAT {
         return Err(ReadFailure::Incompatible);
     }
@@ -54,7 +59,7 @@ pub(in crate::reports) fn summary(path: &Path) -> ReadResult<ReportSummary> {
         return Err(ReadFailure::Unreadable);
     }
     summary.render_messages();
-    Ok(summary)
+    Ok(pointer)
 }
 
 pub(super) fn counters(path: &Path, roster: &Roster) -> ReadResult<Counters> {
