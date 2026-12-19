@@ -26,8 +26,13 @@ type Item =
   | { kind: "cleanup"; key: string; cleanup: IndexCleanup }
   | { kind: "tables"; key: string; table: TableAdvice };
 
-/** Advice belongs to a connection, report and language. */
-const cache = new Map<string, IndexAdvice>();
+/** Let advice expire with its report, retaining at most one language per report. */
+const cache = new WeakMap<Report, { language: string; advice: IndexAdvice }>();
+
+function cachedAdvice(report: Report, language: string): IndexAdvice | undefined {
+  const cached = cache.get(report);
+  return cached?.language === language ? cached.advice : undefined;
+}
 
 /** Where a candidate index comes from, in words. */
 function sourceLabel(source: IndexCandidate["source"]): string {
@@ -96,9 +101,10 @@ function advisorCatalogTableKey(tables: Report["snapshot"]["tables"] | undefined
 export default function IndexAdvisor({ report, onOpenTable }: { report: Report; onOpenTable: (key: string) => void }) {
   const id = report.snapshot.id;
   const language = useLanguage();
-  const key = JSON.stringify([report.snapshot.connection, id, language]);
-  const [loaded, setLoaded] = useState<{ key: string; value: Load }>(() => ({ key, value: cache.has(key) ? { status: "ready", advice: cache.get(key)! } : { status: "loading" } }));
-  const load: Load = loaded.key === key ? loaded.value : cache.has(key) ? { status: "ready", advice: cache.get(key)! } : { status: "loading" };
+  const [loaded, setLoaded] = useState<{ report: Report; language: string; value: Load }>();
+  const cached = cachedAdvice(report, language);
+  const load: Load = loaded?.report === report && loaded.language === language
+    ? loaded.value : cached ? { status: "ready", advice: cached } : { status: "loading" };
   const [filter, setFilter] = useState<Section | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [focus, setFocus] = useState(0);
@@ -106,32 +112,32 @@ export default function IndexAdvisor({ report, onOpenTable }: { report: Report; 
 
   useEffect(() => {
     const ready = (advice: IndexAdvice) => {
-      setLoaded({ key, value: { status: "ready", advice } });
+      setLoaded({ report, language, value: { status: "ready", advice } });
       const first = advice.candidates[0] ? "add:0" : advice.cleanups[0] ? "cleanup:0" : null;
       setOpen(new Set(first ? [first] : []));
       setFocus(0);
       setFilter(null);
     };
-    const cached = cache.get(key);
+    const cached = cachedAdvice(report, language);
     if (cached) {
       ready(cached);
       return;
     }
     let live = true;
     const ownsRequest = () => live && selectedLanguage() === language;
-    setLoaded({ key, value: { status: "loading" } });
+    setLoaded({ report, language, value: { status: "loading" } });
     api()
       .then((client) => ownsRequest() ? client.indexAdvice(report.snapshot.connection, id) : null)
       .then((advice) => {
         if (!advice || !ownsRequest()) return;
-        cache.set(key, advice);
+        cache.set(report, { language, advice });
         ready(advice);
       })
-      .catch((e) => ownsRequest() && setLoaded({ key, value: { status: "error", error: errorMessage(e) } }));
+      .catch((e) => ownsRequest() && setLoaded({ report, language, value: { status: "error", error: errorMessage(e) } }));
     return () => {
       live = false;
     };
-  }, [id, key, language, report.snapshot.connection]);
+  }, [id, report, language]);
 
   const advice = load.status === "ready" ? load.advice : null;
   const items = useMemo<Item[]>(() => {

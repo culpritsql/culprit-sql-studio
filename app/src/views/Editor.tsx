@@ -11,6 +11,8 @@ import type { ExplainMode } from "../gen/ExplainMode";
 import type { Finding } from "../gen/Finding";
 import type { SavedQuery } from "../gen/SavedQuery";
 import { api, errorMessage } from "../lib/api";
+import { EditorCatalog } from "../lib/editor-catalog";
+import { LatestRequest } from "../lib/requests";
 import { catalogFromReport } from "../lib/completion";
 import { EditorTabStorage, MAX_EDITOR_TABS, newEditorTab, tabTitle, type EditorTab as Tab, type EditorTabs as Tabs } from "../lib/editor-tabs";
 import { measuresRuns } from "../lib/engines";
@@ -32,8 +34,7 @@ import { slot, withElements } from "../lib/message-parts";
 const RAIL_KEY = "culprit.editor.rail";
 const ROW_LIMIT = 1000;
 
-/** Catalogs fetched this session, per connection. */
-const catalogs = new Map<string, Catalog>();
+const catalogs = new EditorCatalog();
 
 export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const [tabStorage] = useState(() => new EditorTabStorage(connection, placeholder()));
@@ -72,7 +73,9 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   const [naming, setNaming] = useState<string | null>(null);
   const [rail, setRail] = useState(() => rememberedChoice(RAIL_KEY, "open", ["open", "closed"] as const));
   const [look, setLook] = useState<PlanLook>(rememberedLook);
-  const [catalog, setCatalog] = useState<Catalog | null>(() => catalogs.get(connection.name) ?? null);
+  const [catalogRequests] = useState(() => new LatestRequest());
+  const { name, preference_scope: scope } = connection;
+  const [catalog, setCatalog] = useState<Catalog | null>(() => catalogs.forTarget(scope));
   const [catalogBusy, setCatalogBusy] = useState(false);
   const report = useStore(currentReport);
   const saved = useStore((s) => s.saved);
@@ -272,22 +275,25 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   );
   // ── lifecycle ──────────────────────────────────────────────────────────────────────────────────
   const refreshCatalog = useCallback(async () => {
+    const owns = catalogRequests.start();
+    const current = () => owns() && getState().connections.some((row) => row.name === name && row.preference_scope === scope);
     setCatalogBusy(true);
     try {
-      const fresh = await (await api()).catalog(connection.name);
-      catalogs.set(connection.name, fresh);
-      setCatalog(fresh);
+      const fresh = await catalogs.refresh({ name, preference_scope: scope }, api(), current);
+      if (fresh && current()) setCatalog(fresh);
     } catch {
-      // Completion falls back to the latest report's tables; nothing to tell the person here.
+      // Completion falls back to the latest report's tables.
     } finally {
-      setCatalogBusy(false);
+      if (owns()) setCatalogBusy(false);
     }
-  }, [connection.name]);
+  }, [catalogRequests, name, scope]);
 
   useEffect(() => {
-    setCatalog(catalogs.get(connection.name) ?? null);
-    if (!catalogs.has(connection.name)) void refreshCatalog();
-  }, [connection.name, refreshCatalog]);
+    const cached = catalogs.forTarget(scope);
+    setCatalog(cached);
+    if (!cached) void refreshCatalog();
+    return () => catalogRequests.invalidate();
+  }, [catalogRequests, scope, refreshCatalog]);
 
   useEffect(() => {
     if (saved === null) void loadSaved();
