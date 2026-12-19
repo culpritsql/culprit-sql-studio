@@ -92,7 +92,8 @@ fn a_damaged_finding_record_cannot_resolve_another_resources_alert() {
     assert!(damaged.requires_replacement);
 }
 
-const PAIRS: [(&str, &str); 2] = [("a|b", "c"), ("a", "b|c")];
+// Equal instants are emitted in identity order, independent of input order.
+const PAIRS: [(&str, &str); 2] = [("a", "b|c"), ("a|b", "c")];
 
 fn assert_independent_triggers(expected_keys: [&str; 2], batch: AlertBatchInput) -> DeduplicationState {
     let mut state = DeduplicationState::default();
@@ -114,12 +115,15 @@ fn assert_independent_triggers(expected_keys: [&str; 2], batch: AlertBatchInput)
 #[test]
 fn finding_pairs_with_the_same_joined_text_trigger_independently() {
     let expected_keys = [
-        "culprit:high-finding:26e03ed9be023298bc1125157d603237",
         "culprit:high-finding:3eb6dcfe000320e9b46ea779273d5e12",
+        "culprit:high-finding:26e03ed9be023298bc1125157d603237",
     ];
     let mut state = assert_independent_triggers(
         expected_keys,
-        AlertBatchInput { findings: PAIRS.map(|(resource, id)| finding(resource, id)).into(), ..Default::default() },
+        AlertBatchInput {
+            findings: PAIRS.into_iter().rev().map(|(resource, id)| finding(resource, id)).collect(),
+            ..Default::default()
+        },
     );
     for ((resource, id), expected_key) in PAIRS.into_iter().zip(expected_keys) {
         assert!(state.findings[resource][id].alerted);
@@ -136,15 +140,17 @@ fn finding_pairs_with_the_same_joined_text_trigger_independently() {
 #[test]
 fn regression_pairs_with_the_same_joined_text_trigger_independently() {
     let state = assert_independent_triggers(
-        ["culprit:regression:08e92cd376b5c4f3755f092cce61762a", "culprit:regression:7649c3d946860835562165a4250ac5d8"],
+        ["culprit:regression:7649c3d946860835562165a4250ac5d8", "culprit:regression:08e92cd376b5c4f3755f092cce61762a"],
         AlertBatchInput {
             regressions: PAIRS
+                .into_iter()
+                .rev()
                 .map(|(resource, id)| RegressionAlertInput {
                     resource_id: resource.into(),
                     regression_id: id.into(),
                     ..sample_regression(STAMP)
                 })
-                .into(),
+                .collect(),
             ..Default::default()
         },
     );

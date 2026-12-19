@@ -320,8 +320,24 @@ impl AlertEvaluator {
         state: &mut DeduplicationState,
         emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
-        for regression in regressions {
-            let obs_until = parse_utc(&regression.observed_until)?;
+        // A regression pages only on discovery. A later copy cannot make a backfilled
+        // regression new. On equal instants use the identity and the facts sent to routes.
+        let mut observations = regressions
+            .iter()
+            .map(|row| parse_utc(&row.observed_until).map(|until| (until, row)))
+            .collect::<Result<Vec<_>>>()?;
+        observations.sort_by_key(|&(until, row)| {
+            (
+                until,
+                &row.resource_id,
+                &row.regression_id,
+                &row.engine,
+                row.database_name.is_some(),
+                &row.environment,
+                &row.query_sql,
+            )
+        });
+        for (obs_until, regression) in observations {
             let resource_regressions = state.regressions.entry(regression.resource_id.clone()).or_default();
             let Entry::Vacant(record) = resource_regressions.entry(regression.regression_id.clone()) else { continue };
             let observed_at = record.insert(timestamp(obs_until));

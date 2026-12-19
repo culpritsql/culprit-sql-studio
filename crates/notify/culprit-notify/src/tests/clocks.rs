@@ -1,7 +1,7 @@
 use super::{
     AlertBatchInput, AlertEvaluationPolicy, AlertEvaluator, AlertTransition, AvailabilityAlertInput,
     DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore, fixture_evaluator, sample_availability,
-    sample_finding, sample_incident,
+    sample_finding, sample_incident, sample_regression,
 };
 
 const BEFORE: &str = "2026-11-25T11:59:00Z";
@@ -42,6 +42,50 @@ fn windows_are_distinct_instants_in_observation_order() {
         assert_eq!(evaluator.evaluate(&findings(&order), &mut state).unwrap(), events);
         assert_eq!(state, baseline);
     }
+}
+
+#[test]
+fn regression_novelty_uses_the_first_observation_across_permutations_and_restart() {
+    let evaluator = fixture_evaluator();
+    let backfill = "2026-11-25T11:03:59Z";
+    let recent = |stamp| {
+        let mut row = sample_regression(stamp);
+        row.regression_id = "recent".into();
+        row
+    };
+    let mut same_instant = recent(NOON);
+    same_instant.query_sql = None;
+    let mut batch = AlertBatchInput {
+        evaluated_at: LATER.into(),
+        regressions: vec![
+            sample_regression(LATER),
+            recent(LATER),
+            sample_regression(backfill),
+            recent(OFFSET),
+            same_instant,
+        ],
+        ..Default::default()
+    };
+    let mut state = DeduplicationState::default();
+    let events = evaluator.evaluate(&batch, &mut state).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].observed_at, NOON);
+    assert!(events[0].culprit_query.is_none());
+    assert_eq!(state.regressions["res-1"][&batch.regressions[0].regression_id], backfill);
+    assert_eq!(state.regressions["res-1"]["recent"], NOON);
+
+    batch.regressions.reverse();
+    let mut reversed = DeduplicationState::default();
+    assert_eq!(evaluator.evaluate(&batch, &mut reversed).unwrap(), events);
+    assert_eq!(reversed, state);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
+    store.save(&state).unwrap();
+    let mut loaded = store.load().unwrap().state;
+    batch.regressions = vec![sample_regression(LATER), recent(LATER)];
+    assert!(evaluator.evaluate(&batch, &mut loaded).unwrap().is_empty());
+    assert_eq!(loaded, state);
 }
 
 #[test]
