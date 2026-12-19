@@ -418,3 +418,36 @@ async fn same_population_costs_do_not_bypass_retained_native_interval_verificati
     assert_eq!(reader.queries(), 9);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
+
+#[tokio::test]
+async fn requesters_use_a_stable_bounded_database_read_and_optional_failure_keeps_the_workload() {
+    for denied in [false, true] {
+        let mut replies = complete_replies(definition_row(SQL), None, summary_row());
+        if denied {
+            replies[3] = Err(ReadError::Source(culprit_model::Error::new(
+                culprit_model::ErrorCode::PermissionDenied,
+                "requester links denied",
+            )));
+        }
+        let mut reader = Reader::new(FakeRead::new(replies));
+        let result = from_query_store(&mut reader, &SnapshotOptions { plans: 0, ..options() }).await.unwrap();
+        assert_eq!(result.workload.queries.len(), 1);
+        let request = &reader.session().calls[3];
+        assert_eq!(request.parameters, [crate::read::Parameter::Integer(201)]);
+        assert!(request.sql.contains("mid.database_id=DB_ID()"));
+        assert!(request.sql.contains("ORDER BY qsq.last_execution_time DESC, qsq.query_id ASC"));
+        let unavailable = culprit_model::message!("provider.mssql.query_store.requesters_unavailable");
+        let notes = result.coverage.finish().2;
+        assert_eq!(notes.iter().any(|note| note.message.source() == Some(&unavailable)), denied);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_requester_read_stops_before_query_definitions() {
+    let mut replies = runtime_replies(vec![summary_row()]);
+    replies.push(Err(ReadError::Stopped(CollectionStop::Cancelled)));
+    let mut reader = Reader::new(FakeRead::new(replies));
+    let err = from_query_store(&mut reader, &SnapshotOptions { plans: 0, ..options() }).await.err().unwrap();
+    assert_eq!(CollectionStop::from_error(&err), CollectionStop::Cancelled);
+    assert_eq!(reader.queries(), 4);
+}

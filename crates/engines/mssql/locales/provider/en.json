@@ -135,6 +135,8 @@
   "provider.mssql.query_store.population_required": "Choose one Query Store replica group to compare its workload. This database retains more than one group.",
   "provider.mssql.query_store.population_unavailable": "Query Store does not expose the native replica-group metadata needed to analyze this workload.",
   "provider.mssql.query_store.population_unobserved": "This bounded Query Store read did not establish an execution group in a trustworthy native window.",
+  "provider.mssql.query_store.requesters_truncated": "Only the most recently executed queries that requested missing indexes were considered for extra workload details. Other requesters may be missing.",
+  "provider.mssql.query_store.requesters_unavailable": "Query Store workload totals are available, but the missing-index requester links could not be verified.",
   "provider.mssql.query_store.role.geo_primary": "geo-primary role",
   "provider.mssql.query_store.role.geo_secondary": "geo-secondary role",
   "provider.mssql.query_store.role.native": "native role {role}",

@@ -2,12 +2,14 @@
 mod cache;
 mod history;
 mod projection;
+mod requesters;
 mod selection;
 pub use cache::from_plan_cache;
 pub use history::{finish_query_store, read_query_store, verify_runtime_window};
 pub use projection::split_parameters;
 use projection::to_query_stat;
-pub use selection::population_trend_queries;
+pub(super) use requesters::Requesters;
+pub(super) use selection::population_trend_queries;
 use selection::{aggregate_runtime, select_queries, select_top};
 
 use std::collections::{BTreeMap, HashMap, HashSet};

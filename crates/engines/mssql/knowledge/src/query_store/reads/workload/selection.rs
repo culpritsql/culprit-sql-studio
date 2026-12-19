@@ -62,28 +62,24 @@ pub(super) fn aggregate_runtime(
     Ok(by_query.into_values().collect())
 }
 
-pub(super) fn select_queries<'a>(
-    all: &'a [QueryAgg],
-    limit: usize,
-    askers: &[crate::row::NativeRow],
-) -> Vec<&'a QueryAgg> {
+pub(super) fn select_queries<'a>(all: &'a [QueryAgg], limit: usize, askers: Option<&Requesters>) -> Vec<&'a QueryAgg> {
     let mut selected = select_top(all, limit);
-    let askers = askers.iter().map(|row| row.string("query_id")).collect::<HashSet<_>>();
+    let Some(askers) = askers else { return selected };
     let mut extra = all
         .iter()
         .filter(|query| {
             askers.contains(&query.query_id) && !selected.iter().any(|selected| selected.query_id == query.query_id)
         })
         .collect::<Vec<_>>();
-    extra.sort_by(|a, b| b.executions().total_cmp(&a.executions()));
+    extra.sort_by(|a, b| b.executions().total_cmp(&a.executions()).then_with(|| a.query_id.cmp(&b.query_id)));
     selected.extend(extra.into_iter().take(MAX_ASKERS));
     selected
 }
 
-pub fn population_trend_queries(
+pub(in crate::query_store::reads) fn population_trend_queries(
     summaries: &[crate::query_store::reads::runtime::PlanSummary],
     top_queries: usize,
-    askers: &[crate::row::NativeRow],
+    askers: Option<&Requesters>,
 ) -> culprit_model::Result<Vec<String>> {
     let mut populations = BTreeMap::new();
     for summary in summaries {
@@ -97,4 +93,39 @@ pub fn population_trend_queries(
         }
     }
     Ok(ids.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::row::{NativeRow, Val};
+
+    #[test]
+    fn only_distinct_extras_join_the_primary_selection_in_stable_execution_order() {
+        let mut queries = (1..=24)
+            .map(|id| QueryAgg {
+                query_id: id.to_string(),
+                plans: vec![PlanAgg {
+                    total_ms: if id == 1 { 100.0 } else { 1.0 },
+                    executions: if id == 24 { 300.0 } else { 1.0 },
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let rows = (1..=24).map(|id| NativeRow::of(&[("query_id", Val::Int(id))])).collect();
+        let candidates = Requesters::decode(Ok(rows)).unwrap();
+        let ids = |queries: &[QueryAgg]| {
+            select_queries(queries, 1, Some(&candidates))
+                .into_iter()
+                .map(|query| query.query_id.clone())
+                .collect::<Vec<_>>()
+        };
+        let selected = ids(&queries);
+        assert_eq!(selected.len(), 21);
+        assert_eq!(&selected[..2], ["1", "24"]);
+        queries.reverse();
+        assert_eq!(ids(&queries), selected);
+        assert_eq!(select_queries(&queries, 1, None).len(), 1);
+    }
 }

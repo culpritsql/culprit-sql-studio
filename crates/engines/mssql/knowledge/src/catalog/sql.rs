@@ -360,14 +360,24 @@ ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
     )
 }
 
-pub const MISSING_INDEX_QUERIES_SQL: &str = r#"
-SELECT DISTINCT q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash
+/// Both the catalog links and Query Store enrichment must use the connected database's requests.
+macro_rules! database_missing_index_requests {
+    () => {
+        r#"
 FROM sys.dm_db_missing_index_group_stats_query q
 JOIN sys.dm_db_missing_index_groups mig ON mig.index_group_handle=q.group_handle
 JOIN sys.dm_db_missing_index_details mid ON mid.index_handle=mig.index_handle
 WHERE mid.database_id=DB_ID()
-OPTION(MAXDOP 1)
-"#;
+"#
+    };
+}
+pub(crate) use database_missing_index_requests;
+
+pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
+    "SELECT DISTINCT q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash",
+    database_missing_index_requests!(),
+    "OPTION(MAXDOP 1)"
+);
 
 /// The DMV returns delimited identifiers. The shared lexer owns bracket escaping and quote boundaries.
 pub fn bracket_list(value: Option<String>) -> Result<Vec<String>> {

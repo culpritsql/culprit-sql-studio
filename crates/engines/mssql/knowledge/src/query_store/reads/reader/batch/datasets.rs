@@ -181,12 +181,10 @@ impl<R: SqlServerSession> Reader<R> {
             return Err(invalid_data());
         }
         if batch.series_minutes.is_none() {
-            let askers =
-                batch.askers.as_ref().and_then(|result| result.as_ref().ok()).map(Vec::as_slice).unwrap_or_default();
             let queries = crate::query_store::reads::workload::population_trend_queries(
                 self.summaries()?,
                 batch.top_queries,
-                askers,
+                batch.askers.as_ref(),
             )?;
             let batch = self.batch.as_mut().ok_or_else(invalid_data)?;
             batch.series_minutes = Some(bucket_minutes);

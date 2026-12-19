@@ -1,4 +1,4 @@
-use culprit_mssql_knowledge::row::{NativeRow, Val};
+pub use culprit_mssql_knowledge::row::replace;
 use culprit_mssql_knowledge::session::SqlServerSession;
 pub(crate) mod traced;
 use crate::{
@@ -92,10 +92,3 @@ impl SqlServerSession for FakeRead {
 }
 
 impl NativeRead for FakeRead {}
-
-pub fn replace(row: &NativeRow, values: &[(&str, Val)]) -> NativeRow {
-    NativeRow::new(row.columns().map(|(name, original)| {
-        let replacement = values.iter().find(|(key, _)| *key == name).map(|(_, value)| value);
-        (name, replacement.unwrap_or(original).clone())
-    }))
-}

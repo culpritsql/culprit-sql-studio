@@ -26,8 +26,8 @@ pub async fn read_query_store<R: crate::session::SqlServerSession>(
 
     // The queries the optimizer asked for a missing index for, when SQL Server says which (2019+, Azure SQL), join the
     // top ones, so the missing-index finding can name them. A failure here leaves the finding without them.
-    let askers = reader.missing_index_askers().await.unwrap_or_default();
-    let selected = select_queries(&all, options.top_queries as usize, &askers);
+    let askers = reader.missing_index_askers().await?;
+    let selected = select_queries(&all, options.top_queries as usize, Some(&askers));
     let ids: Vec<String> = selected.iter().map(|q| q.query_id.clone()).collect();
     let query_identities = selected
         .iter()
@@ -71,6 +71,7 @@ pub async fn read_query_store<R: crate::session::SqlServerSession>(
     let all_plan_ids: Vec<String> =
         selected.iter().flat_map(|query| query.plans.iter().map(|plan| plan.plan_id.clone())).collect();
     let mut coverage = Coverage::default();
+    askers.record(&mut coverage);
     if reader.variant_family_availability() == crate::query_store::reads::variants_sql::Availability::Unavailable {
         coverage.partial(
             &crate::sources::QUERY_STORE,

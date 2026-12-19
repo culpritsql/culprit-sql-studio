@@ -185,6 +185,15 @@ pub fn optional_nonnegative_number(row: &NativeRow, name: &str) -> Result<Option
     }
 }
 
+/// Preserve native projection order and types when a scripted row changes a subset of columns.
+#[cfg(any(test, feature = "native-test-support"))]
+pub fn replace(row: &NativeRow, values: &[(&str, Val)]) -> NativeRow {
+    NativeRow::new(row.columns().map(|(name, original)| {
+        let replacement = values.iter().find(|(key, _)| *key == name).map(|(_, value)| value);
+        (name, replacement.unwrap_or(original).clone())
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

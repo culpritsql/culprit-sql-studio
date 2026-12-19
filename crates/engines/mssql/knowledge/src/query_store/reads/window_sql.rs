@@ -1,4 +1,9 @@
 //! Parameterized native queries to freeze or recheck Query Store membership on the held connection.
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(all(test, feature = "plan-codecs"))]
+mod tests;
+
 pub use crate::query_store::WindowVerification;
 pub use crate::query_store::sql::{DECLARATION, IntervalFilter, MAX_INTERVALS, MEMBERSHIP};
 #[cfg(feature = "plan-codecs")]

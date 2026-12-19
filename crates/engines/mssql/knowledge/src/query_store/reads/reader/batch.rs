@@ -1,6 +1,7 @@
 //! Multiple runtime populations share one owned native budget and immutable, incarnation-qualified definitions.
 use super::*;
 use crate::query_store::reads::definitions::{Definition, Kind};
+use crate::query_store::reads::workload::Requesters;
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity};
 use std::collections::{BTreeMap, HashMap};
 
@@ -10,7 +11,7 @@ const MAX_BATCH_ROWS: usize = 100_000;
 pub(super) struct Batch {
     budget: culprit_protocol::ReadBudget,
     definitions: BTreeMap<String, Definition>,
-    askers: Option<Result<Vec<NativeRow>>>,
+    askers: Option<Requesters>,
     waits: Option<Result<Vec<datasets::PlanWait>>>,
     interval: Option<Result<u32>>,
     totals: Option<Result<Vec<NativeRow>>>,
@@ -183,16 +184,22 @@ impl<R: SqlServerSession> Reader<R> {
         Ok(())
     }
 
-    pub async fn missing_index_askers(&mut self) -> Result<Vec<NativeRow>> {
+    pub(in crate::query_store::reads) async fn missing_index_askers(&mut self) -> Result<Requesters> {
         self.admit()?;
         if let Some(cached) = self.batch.as_ref().and_then(|batch| batch.askers.as_ref()) {
-            return cached.clone();
+            return Ok(cached.clone());
         }
-        let result = self.read_rows(super::super::catalog_sql::MISSING_INDEX_ASKERS_SQL).await;
+        let parameters = crate::sql_parameter::limit_parameter(Requesters::READ_LIMIT)?;
+        let result =
+            self.read(super::super::catalog_sql::MISSING_INDEX_ASKERS_SQL, parameters, Requesters::READ_LIMIT).await;
+        if let Some(error) = self.retirement_reason() {
+            return Err(error.clone());
+        }
+        let askers = Requesters::decode(result)?;
         if let Some(batch) = &mut self.batch {
-            batch.askers = Some(result.clone());
+            batch.askers = Some(askers.clone());
         }
-        result
+        Ok(askers)
     }
 
     pub async fn query_definitions(

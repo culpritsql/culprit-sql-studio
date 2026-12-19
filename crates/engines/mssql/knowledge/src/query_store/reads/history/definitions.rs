@@ -285,7 +285,7 @@ fn payload(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::row::Val;
+    use crate::row::{Val, replace};
     fn definition_row(sql: &str) -> NativeRow {
         NativeRow::of(&[
             ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64)),
@@ -293,12 +293,6 @@ mod tests {
             ("encrypted", Val::Bool(false)),
             ("payload", Val::Text(sql.into())),
         ])
-    }
-    fn replace(row: &NativeRow, replacements: &[(&str, Val)]) -> NativeRow {
-        NativeRow::new(row.columns().map(|(name, value)| {
-            let replacement = replacements.iter().find(|(key, _)| name == *key);
-            (name, replacement.map_or(value, |(_, v)| v).clone())
-        }))
     }
     fn export_row(row: &NativeRow, stream: TelemetryStream, bytes: Option<usize>, limit: usize) -> DefinitionPayload {
         payload(native_payload(row, bytes, limit), stream, culprit_mssql_portable::PROFILE.grammar())
