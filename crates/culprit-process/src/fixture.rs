@@ -94,14 +94,23 @@ impl Fixture {
         })
     }
 
+    /// Exercise the program's real inherited file handles, including redirected I/O failures.
+    pub fn status_with_files(mut self, stdout: std::fs::File, stderr: std::fs::File) -> io::Result<ExitStatus> {
+        self.0.stdin(Stdio::null()).stdout(stdout).stderr(stderr);
+        self.status(OwnedChild::spawn)
+    }
+
     /// The descendant must stay in the fixture parent's process group or Windows job
     /// so the outer process-tree cancellation test can exercise its real owner.
     pub fn run_in_parent_group(mut self) -> io::Result<ExitStatus> {
         self.0.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        self.status(|command| OwnedChild::spawn_with_group(command, |_| {}))
+    }
+
+    fn status(self, spawn: fn(Command) -> io::Result<OwnedChild>) -> io::Result<ExitStatus> {
         blocking(move |runtime| {
             runtime.block_on(async move {
-                // The caller already owns the process tree containing this test.
-                let mut child = OwnedChild::spawn_with_group(self.0, |_| {})?;
+                let mut child = spawn(self.0)?;
                 let (status, timed_out) = child.wait_for_fixture(FIXTURE_TIMEOUT).await?;
                 if timed_out { Err(io::ErrorKind::TimedOut.into()) } else { Ok(status) }
             })
