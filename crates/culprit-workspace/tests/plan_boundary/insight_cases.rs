@@ -2001,6 +2001,43 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
 }
 
 #[test]
+fn redacted_schema_changes_keep_their_purpose_when_saved_with_or_without_advice() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let scope = culprit_core::analysis::plan_presentation::scope(&roster);
+    let schema_note = culprit_model::t!("insight.note.changes_schema");
+    for (owner, sql) in [
+        (ids::MSSQL, "-- stage\r(@p nvarchar(10)) ; /* private_text */ CrEaTe INDEX ix ON t(id)"),
+        (ids::POSTGRES, "/* private_text */ CREATE TABLE copy AS SELECT * FROM events"),
+    ] {
+        let mut sort = node(1, "Sort", NodeKind::Sort);
+        sort.est_rows = 400_000.0;
+        sort.self_cost = 90.0;
+        let mut source = plan(owner, sort);
+        assert!(rules(&source).contains(&"big-sort".to_owned()));
+        super::fixture::edit(&mut source, |plan| plan.statement = Some(sql.into()));
+        assert_eq!(scope.open(&source).unwrap().purpose(), PlanPurpose::SchemaChange);
+        let annotated = culprit_plans::finish_in(source.clone(), scope).unwrap();
+        for original in [&source, &annotated] {
+            let shared = culprit_plans::redact_plan_in(original, scope).unwrap();
+            assert_eq!(shared.insights.is_some(), original.insights.is_some());
+            if let Some(recorded) = &shared.insights {
+                assert!(recorded.items.is_empty());
+                assert_eq!(recorded.note.as_ref(), Some(&schema_note));
+            }
+            let saved = shared.encode_wire_pretty().unwrap();
+            assert!(!saved.contains("private_text"));
+            let replay =
+                culprit_plans::read_plan_in(&saved, culprit_plans::PlanSource::Detect, true, scope, |_, _| {}).unwrap();
+            assert_eq!(scope.open(&replay).unwrap().purpose(), PlanPurpose::SchemaChange);
+            let advice = replay.insights.as_ref().unwrap();
+            assert!(advice.items.is_empty());
+            assert_eq!(advice.note.as_ref(), Some(&schema_note));
+            assert_eq!(culprit_plans::redact_plan_in(&replay, scope).unwrap().statement, shared.statement);
+        }
+    }
+}
+
+#[test]
 fn the_plan_owner_decides_which_prefixes_are_comments() {
     for (engine, sql, expected) in [
         (ids::MYSQL, "# migration\n; CREATE TABLE copy AS SELECT 1", PlanPurpose::SchemaChange),
@@ -2027,6 +2064,15 @@ fn only_the_owner_recognizes_internal_index_builds() {
             p.statement = Some("/* build */ insert [t] select * from [t]".into());
         });
         assert_eq!(crate::plan_boundary::portable_input(&p).purpose(), purpose);
+        let roster = culprit_portable_roster::builtin_roster();
+        let scope = culprit_core::analysis::plan_presentation::scope(&roster);
+        for prefix in ["", "(@p nvarchar(10)) ; "] {
+            crate::plan_boundary::fixture::edit(&mut p, |p| {
+                p.statement = Some(format!("{prefix}insert [dbo].[orders] select * from [dbo].[orders]"));
+            });
+            let saved = culprit_plans::redact_plan_in(&p, scope).unwrap();
+            assert_eq!(scope.open(&saved).unwrap().purpose(), purpose, "{:?}", saved.statement);
+        }
     }
 }
 

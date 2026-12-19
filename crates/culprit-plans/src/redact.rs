@@ -11,7 +11,7 @@ use culprit_model::plan::{
 use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
 
 pub use culprit_model::plan::is_measurement;
-use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
+use culprit_model::sql::redact_expression_for_grammar;
 
 #[derive(Clone, Copy)]
 struct PlanRedaction {
@@ -208,15 +208,6 @@ fn sanitize_index_columns(list: &[PlanIndexColumns], policy: PlanRedaction) -> V
         .collect()
 }
 
-/// Redact an admitted portable plan using its owner's grammar and type policy.
-pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
-    redact_portable_plan(input.wire(), input.policy())
-}
-
-fn redact_portable_plan(plan: &Plan, policy: PlanPolicy) -> Plan {
-    redact_plan_for(plan, PlanRedaction::from_policy(policy))
-}
-
 fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan::PlanNodeFacts {
     let mut f = n.facts.clone();
     f.scan_completion = f.scan_completion.take().filter(|scan| scan.is_valid());
@@ -340,7 +331,10 @@ fn redact_tree(root: &PlanNode, policy: PlanRedaction) -> PlanNode {
     public
 }
 
-fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
+/// Redact an admitted portable plan using its owner's grammar and type policy.
+pub fn portable(input: crate::insights::PlanInput<'_>) -> Plan {
+    let plan = input.wire();
+    let policy = PlanRedaction::from_policy(input.policy());
     let mut portable = Plan {
         engine: plan.engine.clone(),
         kind: plan.kind,
@@ -349,10 +343,7 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         index_hints: plan.index_hints.clone(),
         warnings: plan.warnings.clone(),
         view: None,
-        statement: plan
-            .statement
-            .as_deref()
-            .map(|s| if s.len() > MAX_PLAN_BYTES { "…".into() } else { redact_sql_for_grammar(s, policy.grammar) }),
+        statement: input.redacted_statement(),
         root: redact_tree(&plan.root, policy),
         props: redact_props(&plan.props, policy),
         raw: None,
@@ -532,6 +523,10 @@ mod tests {
     use culprit_model::{Dialect, EngineId, PlanQueryWork, ReadUnit};
 
     static TEST_ENGINE: EngineId = EngineId::from_static("portable-test");
+
+    fn redact_portable_plan(plan: &Plan, policy: PlanPolicy) -> Plan {
+        portable(crate::insights::PlanInput::for_policy(plan, policy).unwrap())
+    }
 
     struct TestDialect;
 

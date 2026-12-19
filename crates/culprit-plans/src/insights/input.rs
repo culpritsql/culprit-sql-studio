@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use culprit_model::plan::{
     AdmittedPlan, NativePlanFacts, NodeKind, PlanKind, PlanNode, PlanPurpose, PortablePlan as Plan,
 };
+use culprit_model::sql::{redact_sql_for_grammar, statement_body_for_grammar};
 use culprit_model::{
     DateCastIndexUse, EngineId, EngineRefusal, ParallelWorkerRows, PlanCoverageWording, PlanPolicy, ResolveResult,
 };
@@ -37,6 +38,31 @@ impl<'a> PlanInput<'a> {
 
     pub fn purpose(self) -> PlanPurpose {
         self.purpose
+    }
+
+    /// Saved plans derive purpose again from the masked text. An opaque parameter header
+    /// can hide either a DDL verb or the owner's internal index build.
+    pub(crate) fn redacted_statement(self) -> Option<String> {
+        let source = self.plan.statement.as_deref()?;
+        let grammar = self.grammar();
+        let redacted = redact_sql_for_grammar(source, grammar);
+        if self.purpose != PlanPurpose::SchemaChange {
+            return Some(redacted);
+        }
+        let body = statement_body_for_grammar(source, grammar);
+        if let Some(verb) = schema_verb(body) {
+            if schema_verb(statement_body_for_grammar(&redacted, grammar)) != Some(verb) {
+                return Some(format!("{verb} …"));
+            }
+        } else if body.len() < source.len() {
+            // An internal build has no DDL verb. Only remove the prefix if the full redactor
+            // already published every byte of the independently masked body.
+            let masked_body = redact_sql_for_grammar(body, grammar);
+            if redacted.ends_with(&masked_body) {
+                return Some(masked_body);
+            }
+        }
+        Some(redacted)
     }
 
     pub(crate) fn presentation(self, redact: bool) -> PlanPresentation<'a> {
@@ -139,11 +165,8 @@ fn plan_purpose(plan: &Plan, policy: PlanPolicy) -> PlanPurpose {
     if super::catalog::updates_statistics(plan) {
         return PlanPurpose::StatisticsMaintenance;
     }
-    let statement =
-        culprit_model::sql::statement_body_for_grammar(plan.statement.as_deref().unwrap_or_default(), policy.grammar());
-    let first = statement.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$')).next().unwrap_or_default();
-    const SCHEMA_VERBS: &[&str] = &["create", "alter", "drop", "truncate", "reindex", "cluster", "vacuum", "analyze"];
-    if SCHEMA_VERBS.iter().any(|verb| first.eq_ignore_ascii_case(verb))
+    let statement = statement_body_for_grammar(plan.statement.as_deref().unwrap_or_default(), policy.grammar());
+    if schema_verb(statement).is_some()
         || (plan.root.kind == NodeKind::Modify
             && policy.dialect().plan_expressions().is_some_and(|owner| owner.is_internal_index_build(statement)))
     {
@@ -151,4 +174,10 @@ fn plan_purpose(plan: &Plan, policy: PlanPolicy) -> PlanPurpose {
     } else {
         PlanPurpose::Statement
     }
+}
+
+fn schema_verb(statement: &str) -> Option<&'static str> {
+    const VERBS: &[&str] = &["CREATE", "ALTER", "DROP", "TRUNCATE", "REINDEX", "CLUSTER", "VACUUM", "ANALYZE"];
+    let first = statement.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$')).next()?;
+    VERBS.iter().copied().find(|verb| first.eq_ignore_ascii_case(verb))
 }
