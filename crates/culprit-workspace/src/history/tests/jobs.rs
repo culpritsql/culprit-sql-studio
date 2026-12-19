@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::job_executions::JobExecutionCase;
 use crate::capture_fixtures::job_executions::job_execution_evidence;
-use culprit_checks::views::history_diff::HISTORY_DAYS;
+use culprit_checks::history::HISTORY_DAYS;
 use culprit_core::telemetry::TelemetryRecord;
 use culprit_model::{
     changes::epoch,

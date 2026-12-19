@@ -20,7 +20,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_checks::views::history_diff::HISTORY_DAYS;
+use culprit_checks::history::HISTORY_DAYS;
 use culprit_core::analysis::history::{Preparation, PreparedHistory, ScanHistory};
 
 #[cfg(feature = "collector")]

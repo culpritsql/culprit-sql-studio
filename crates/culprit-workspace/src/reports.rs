@@ -227,19 +227,32 @@ fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()>
     Ok(())
 }
 
-fn may_replace_latest(old: &ReportSummary, new: &ReportSummary) -> bool {
-    fn time(summary: &ReportSummary) -> Option<chrono::DateTime<chrono::Utc>> {
-        let at = chrono::DateTime::parse_from_rfc3339(&summary.taken_at).ok()?.to_utc();
-        // Workspace timestamps have second precision, but their IDs distinguish scans within that second.
-        let timestamp = summary.id.split_inclusive('Z').next().unwrap_or_default();
-        let precise = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ")
-            .ok()
-            .map(|t| t.and_utc())
-            .filter(|id| at.timestamp_subsec_nanos() == 0 && id.timestamp() == at.timestamp());
-        Some(precise.unwrap_or(at))
+/// Native scan IDs can carry milliseconds omitted from a whole-second observation.
+/// A different second or an explicit subsecond observation always wins over the locator.
+fn scan_time(taken_at: &str, id: Option<&str>) -> Option<chrono::DateTime<chrono::Utc>> {
+    let at = culprit_model::parse_utc_instant(taken_at).ok()?;
+    if at.timestamp_subsec_nanos() == 0
+        && let Some(locator) = id.and_then(locator_time)
+        && locator.timestamp() == at.timestamp()
+    {
+        return Some(locator);
     }
+    Some(at)
+}
+
+fn locator_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let timestamp = id.split_inclusive('Z').next()?;
+    let time = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ")
+        .ok()
+        .or_else(|| chrono::NaiveDateTime::parse_from_str(id.get(..15)?, "%Y%m%dT%H%M%S").ok())?;
+    Some(time.and_utc())
+}
+
+fn may_replace_latest(old: &ReportSummary, new: &ReportSummary) -> bool {
     // A timestamp that doesn't parse can't establish an ordering: the last writer wins.
-    time(old).zip(time(new)).is_none_or(|(old, new)| old <= new)
+    scan_time(&old.taken_at, Some(&old.id))
+        .zip(scan_time(&new.taken_at, Some(&new.id)))
+        .is_none_or(|(old, new)| old <= new)
 }
 
 // A report can contain a full acquired snapshot, plans and its derived findings. Apply the
@@ -329,11 +342,11 @@ pub(crate) fn try_report_ids(dir: &Path) -> Result<Vec<String>> {
         if is_report_file(&path)
             && let Some(id) = path.file_stem().and_then(|stem| stem.to_str())
         {
-            ids.push(id.to_owned());
+            ids.push((locator_time(id), id.to_owned()));
         }
     }
-    ids.sort();
-    Ok(ids)
+    ids.sort_unstable();
+    Ok(ids.into_iter().map(|(_, id)| id).collect())
 }
 
 /// Running totals of recent saved scans, oldest first. Use `SavedHistory` to inspect coverage.
@@ -369,8 +382,7 @@ pub(crate) fn rebase_on_scans_in(
 }
 
 pub(crate) fn id_epoch(id: &str) -> Option<f64> {
-    let t = chrono::NaiveDateTime::parse_from_str(id.get(..15)?, "%Y%m%dT%H%M%S").ok()?;
-    Some(t.and_utc().timestamp() as f64)
+    Some(locator_time(id)?.timestamp() as f64)
 }
 
 pub fn latest_summary(dir: &Path, window_minutes: Option<u32>) -> Option<ReportSummary> {
@@ -904,7 +916,7 @@ pub fn list(dir: &Path) -> Result<Vec<ReportSummary>> {
             read_summary(&p.with_extension("summary.json")).filter(|s| s.id == id)
         })
         .collect();
-    out.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
+    out.sort_by_cached_key(|summary| std::cmp::Reverse(scan_time(&summary.taken_at, Some(&summary.id))));
     Ok(out)
 }
 
@@ -1614,6 +1626,8 @@ mod tests {
         save(&dir, &fixture_report("20261021T100000.500Z", 60)).unwrap();
         save(&dir, &fixture_report("20261021T100000.250Z", 60)).unwrap();
         assert_latest("20261021T100000.500Z");
+        assert_eq!(report_ids(&dir), ["20261021T100000Z", "20261021T100000.250Z", "20261021T100000.500Z"]);
+        assert_eq!(list(&dir).unwrap()[0].id, "20261021T100000.500Z");
 
         let mut newer = fixture_report("release-10", 60);
         newer.snapshot.taken_at = "2026-10-21T12:00:01+02:00".into();

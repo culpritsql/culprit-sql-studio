@@ -60,6 +60,32 @@ fn a_bad_counter_sidecar_preserves_both_valid_neighbors_and_does_not_expose_path
 }
 
 #[test]
+fn counter_windows_and_full_history_preserve_observed_clock_order_and_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let times = ["2026-10-19T10:00:00+02:00", "2026-10-19T08:00:00.000000001Z", "2026-10-19T08:00:00.5Z"];
+    for (hour, time) in [10, 9, 8].into_iter().zip(times) {
+        let path = dir.path().join(format!("20261019T{hour:02}0000.000Z.json"));
+        fs::write(&path, SCAN).unwrap();
+        let counters = serde_json::json!({
+            "reference": null, "measurement": null,
+            "taken_at": time, "database": "shop", "total_time_ms": 10, "total_executions": hour,
+            "queries": {}, "meta": {}
+        });
+        fs::write(path.with_extension("counters.json"), counters.to_string()).unwrap();
+    }
+    let history = SavedHistory::new(dir.path(), fixture_roster());
+    for rows in [history.counters_history(NOW), history.counters(HistoryWindow::before(NOW).unwrap())] {
+        assert_eq!(rows.iter().map(|row| row.taken_at.as_str()).collect::<Vec<_>>(), times);
+    }
+
+    let boundary = culprit_model::parse_utc_instant(times[2]).unwrap();
+    let end = (boundary + chrono::TimeDelta::seconds(HISTORY_SECONDS as i64)).to_rfc3339();
+    for rows in [history.counters_history(&end), history.counters(HistoryWindow::before(&end).unwrap())] {
+        assert_eq!(rows.iter().map(|row| row.taken_at.as_str()).collect::<Vec<_>>(), [times[2]]);
+    }
+}
+
+#[test]
 fn incompatible_engines_and_versions_are_distinct_from_corrupt_saved_reports() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("known.json"), SCAN).unwrap();

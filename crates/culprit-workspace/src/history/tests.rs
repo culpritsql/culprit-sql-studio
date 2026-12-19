@@ -83,7 +83,8 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     let end = epoch(&snapshot.taken_at).unwrap();
     let start = epoch("2026-10-10T08:00:00Z").unwrap();
     HISTORY_FULL_DECODES.with(|count| count.set(0));
-    let (actual, inputs) = events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
+    let EventHistory { events: actual, inputs } =
+        events_traced(dir.path(), start, end, Some(&snapshot), &roster).unwrap();
     assert_eq!(actual, in_range(expected, start, end));
     assert_eq!(inputs, references);
     let ages = date_new_indexes(&reports::SavedHistory::new(dir.path(), &roster), &mut snapshot, &[], engine).unwrap();
@@ -96,6 +97,44 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
     }
     let _ = events(dir.path(), start, end, crate::fixture_admission::fixture_roster());
     assert_eq!(HISTORY_FULL_DECODES.with(std::cell::Cell::get), MAX_BACKFILL);
+}
+
+#[test]
+fn stored_scan_inputs_include_the_earlier_observation_within_the_same_millisecond() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut previous = demo();
+    previous.id = "20261010T080000.000Z".into();
+    previous.taken_at = "2026-10-10T10:00:00+02:00".into();
+    let mut current = previous.clone();
+    current.id = "20261010T080000.001Z".into();
+    current.taken_at = "2026-10-10T08:00:00.000000001Z".into();
+    previous.indexes.pop();
+    let engine = crate::fixture_admission::fixture_engine(&current.server.engine);
+    let observed = ChangeEvent::new(
+        EventKind::Code,
+        EventSource::Database,
+        "native-procedure",
+        &current.taken_at,
+        "native change",
+    )
+    .object("native-procedure");
+    let events = diff_in(
+        Some(&previous),
+        &current,
+        vec![observed.clone()],
+        culprit_model::engine_access::EngineAccess::admitted(engine),
+    );
+    assert!(events.iter().any(|e| e.after.as_deref() == Some(previous.taken_at.as_str())));
+    keep_scan(dir.path(), &current, Some(&previous), &events);
+    let saved = read(dir.path(), &current.id).unwrap();
+    let current_input = culprit_model::identity::ScanReference::from(&current);
+    let previous_input = culprit_model::identity::ScanReference::from(&previous);
+    assert_eq!(saved.inputs, [current_input.clone(), previous_input]);
+
+    assert!(saved.events.contains(&observed));
+
+    previous.taken_at = "2026-10-10T10:00:00.000000001+02:00".into();
+    assert_eq!(event_inputs(&current, Some(&previous)), [current_input]);
 }
 
 #[test]

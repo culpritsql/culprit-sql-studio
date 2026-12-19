@@ -205,6 +205,30 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 }
 
 #[test]
+fn replay_prefers_the_newest_compilation_read_across_offsets_and_submillisecond_instants() {
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let newer = ("20200101T120001.100Z", "2020-01-01T12:00:01.000000002Z");
+    let older = ("20200101T120001.900Z", "2020-01-01T14:00:01.000000001+02:00");
+    // Both the filename order and the wall-clock spelling favor the older observation.
+    for (id, taken_at) in [newer, older] {
+        let mut previous = snapshot(0);
+        previous.id = id.into();
+        previous.taken_at = taken_at.into();
+        save(directory.path(), &crate::fixture_admission::analyze_fixture(previous)).unwrap();
+    }
+
+    let mut current = snapshot(1);
+    apply(directory.path(), &mut current, None, &roster);
+    let reference = current.compilations_before.unwrap().reference.unwrap();
+    assert_eq!(reference.id.as_deref(), Some(newer.0));
+    assert_eq!(reference.taken_at, newer.1);
+    assert_eq!(latest_summary(directory.path(), None).unwrap().id, newer.0);
+    let history = list(directory.path()).unwrap();
+    assert_eq!(history.iter().map(|scan| scan.taken_at.as_str()).collect::<Vec<_>>(), [newer.1, older.1]);
+}
+
+#[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
     use crate::capture_fixtures::readable_secondary_recovery::ReadableSecondaryCase;
     use crate::capture_fixtures::readable_secondary_recovery::readable_secondary_evidence;

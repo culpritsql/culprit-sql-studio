@@ -9,7 +9,7 @@ use crate::indexes::catalog::SearchIndex;
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
 use culprit_model::{
-    Profile, SourceOutcome, SourceState,
+    Profile, SourceOutcome, SourceState, UtcInstant,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, Setting, StatisticsInfo},
     dialect::GrammarProfile,
     events::{ChangeEvent, EventAction, EventKind, EventSource, EventTable, qualified_subject, reconcile_records},
@@ -22,15 +22,12 @@ use culprit_model::{
 
 use culprit_model::reports::drift::server_label;
 
-/// Clocks drift by a second or two between readings of the same start time.
-pub const SAME_TIME: f64 = 120.0;
-/// Subject of the events that say usage counters started over.
-pub const USAGE: &str = "index usage";
-/// Default timeline lookback window in days when no prior scan exists.
-pub const HISTORY_DAYS: f64 = 30.0;
+use crate::history::scan_precedes;
+pub use crate::history::{HISTORY_DAYS, SAME_TIME, USAGE};
 
 /// Optimizer statistics updates kept per scan (tables the heaviest queries use, most recent first).
 const MAX_STATISTICS: usize = 200;
+const MAX_QUERIES_FOR_STATISTICS: usize = 100;
 /// Setting changes in one scan beyond this are folded into one event.
 const MAX_SETTINGS: usize = 12;
 
@@ -75,6 +72,22 @@ pub struct HistoryDiffInput<'a> {
     pub constraint_sources: &'a [&'a str],
 }
 
+/// A real baseline keeps its full precision. Only the first scan falls back to a day-based lookback.
+#[derive(Clone, Copy)]
+enum HistoryStart<'a> {
+    PreviousScan(&'a str),
+    Lookback(f64),
+}
+
+impl HistoryStart<'_> {
+    fn precedes(self, observed: &str) -> bool {
+        match self {
+            Self::PreviousScan(previous) => scan_precedes(previous, observed),
+            Self::Lookback(start) => epoch(observed).is_some_and(|at| at > start),
+        }
+    }
+}
+
 /// A scan can date a change only inside the admitted comparison window. Native job
 /// identity stays attached to recorded events throughout reconciliation.
 pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
@@ -84,14 +97,9 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
 ) -> Vec<ChangeEvent<Identity>> {
     let current = input.current;
     let now = epoch(current.taken_at).unwrap_or(0.0);
-    let previous = input.previous.filter(|p| {
-        input.same_database
-            && culprit_model::parse_utc_instant(p.taken_at)
-                .ok()
-                .zip(culprit_model::parse_utc_instant(current.taken_at).ok())
-                .is_some_and(|(before, after)| before < after)
-    });
-    let since = previous.and_then(|p| epoch(p.taken_at)).unwrap_or(now - HISTORY_DAYS * 86_400.0);
+    let previous = input.previous.filter(|p| input.same_database && scan_precedes(p.taken_at, current.taken_at));
+    let lookback = now - crate::history::HISTORY_SECONDS;
+    let since = previous.map_or(HistoryStart::Lookback(lookback), |p| HistoryStart::PreviousScan(p.taken_at));
     let mut out = Vec::new();
     if let Some(p) = previous {
         let at = (p.taken_at, current.taken_at);
@@ -112,9 +120,9 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
         // belongs in retained history even if collection happened much later.
         let in_window = start <= now + 60.0
             && if event.kind == EventKind::JobExecution {
-                event.end() >= now - HISTORY_DAYS * 86_400.0
+                event.end() >= lookback
             } else {
-                start > since
+                since.precedes(event.after.as_deref().unwrap_or(&event.at))
             };
         if !in_window || date_scan_events(&event, start, &mut out) {
             continue;
@@ -126,7 +134,7 @@ pub fn diff<Identity: NativeJobIdentity, P, C, V, W>(
     }
     out.extend(retained);
     let mut events = reconcile_records(out);
-    events.sort_by(|a, b| a.start().total_cmp(&b.start()));
+    events.sort_by_cached_key(ChangeEvent::start_instant);
     events
 }
 
@@ -784,7 +792,7 @@ fn version<Identity>(
     )
     .action(EventAction::Changed);
     // Upgrades restart the server, which dates them.
-    match c.started_at.filter(|s| epoch(s).is_some_and(|t| t > epoch(after).unwrap_or(0.0))) {
+    match c.started_at.filter(|started| scan_precedes(after, started)) {
         Some(started) => {
             event.at = started.to_string();
             event.source = EventSource::Database;
@@ -797,7 +805,7 @@ fn version<Identity>(
 fn restart<Identity>(
     p: Option<&HistorySnapshot<'_>>,
     c: &HistorySnapshot<'_>,
-    since: f64,
+    since: HistoryStart<'_>,
     out: &mut Vec<ChangeEvent<Identity>>,
 ) {
     let Some(started) = c.started_at else { return };
@@ -806,7 +814,7 @@ fn restart<Identity>(
         Some(before) => (t - before).abs() > SAME_TIME,
         None => true,
     };
-    if !moved || t <= since {
+    if !moved || !since.precedes(started) {
         return;
     }
     let title = if p.is_some() { message!("engine.history.restarted") } else { message!("engine.history.started") };
@@ -931,7 +939,7 @@ fn stats_reset<Identity, P, C, V, W>(
     previous: Option<&HistorySnapshot<'_>>,
     started_at: Option<&str>,
     workload: &Workload<P, C, V, W>,
-    since: f64,
+    since: HistoryStart<'_>,
     out: &mut Vec<ChangeEvent<Identity>>,
     profile: &Profile,
 ) {
@@ -942,7 +950,7 @@ fn stats_reset<Identity, P, C, V, W>(
     let Some(t) = epoch(reset) else { return };
     let before = previous.and_then(|p| p.workload_start).and_then(epoch);
     let started = started_at.and_then(epoch);
-    if t <= since
+    if !since.precedes(reset)
         || before.is_some_and(|b| (t - b).abs() <= SAME_TIME)
         || started.is_some_and(|s| (t - s).abs() <= SAME_TIME)
     {
@@ -965,14 +973,14 @@ fn statistics<Identity, P, C, V, W>(
     p: Option<&HistorySnapshot<'_>>,
     c: &HistorySnapshot<'_>,
     workload: &Workload<P, C, V, W>,
-    since: f64,
+    since: HistoryStart<'_>,
     out: &mut Vec<ChangeEvent<Identity>>,
     grammar: &'static GrammarProfile,
 ) {
     let mut used = BTreeMap::<String, BTreeSet<EventTable>>::new();
     let mut queries: Vec<_> = workload.queries.iter().collect();
     queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-    for q in queries.iter().take(100) {
+    for q in queries.iter().take(MAX_QUERIES_FOR_STATISTICS) {
         for table in EventTable::mentioned_in(&q.text, grammar) {
             used.entry(table.name.to_ascii_lowercase()).or_default().insert(table);
         }
@@ -980,53 +988,72 @@ fn statistics<Identity, P, C, V, W>(
     if used.is_empty() {
         return;
     }
-    let latest = |s: &HistorySnapshot<'_>| -> BTreeMap<TableKey, (EventTable, String)> {
-        let mut map: BTreeMap<TableKey, (EventTable, String)> = BTreeMap::new();
-        let mut keep = |schema: &str, table: &str, at: &str| {
-            let key = key(schema, table);
-            if !used.contains_key(&key.1) {
-                return;
-            }
-            let entry = map.entry(key).or_insert_with(|| (EventTable::new(schema, table), at.to_string()));
-            if epoch(at) > epoch(&entry.1) {
-                entry.1 = at.to_string();
-            }
-        };
-        for t in &s.catalog.tables {
-            if let Some(at) = t.last_analyze {
-                keep(t.schema, t.name, at);
-            }
+    let before = p.map(|snapshot| latest_statistics(snapshot, &used)).unwrap_or_default();
+    let current = latest_statistics(c, &used);
+    out.extend(statistics_changes(current, &before, since));
+}
+
+type StatisticsTimes = BTreeMap<TableKey, (EventTable, UtcInstant)>;
+
+/// ANALYZE and individual statistics can name the same table. Keep its newest measured clock.
+fn latest_statistics(snapshot: &HistorySnapshot<'_>, used: &BTreeMap<String, BTreeSet<EventTable>>) -> StatisticsTimes {
+    let mut latest = StatisticsTimes::new();
+    let mut keep = |schema: &str, name: &str, at: &str| {
+        let key = key(schema, name);
+        let Some(references) = used.get(&key.1) else { return };
+        let table = EventTable::new(schema, name);
+        if !references.iter().any(|reference| table.referenced_by(reference)) {
+            return;
         }
-        for st in s.statistics {
-            if let Some(at) = &st.last_updated {
-                keep(&st.schema, &st.table, at);
-            }
+        let Ok(at) = UtcInstant::parse(at) else { return };
+        if latest.get(&key).is_none_or(|(_, previous)| previous.datetime() < at.datetime()) {
+            latest.insert(key, (table, at));
         }
-        map
     };
-    let before = p.map(latest).unwrap_or_default();
-    let mut found: Vec<ChangeEvent<Identity>> = latest(c)
+    for table in &snapshot.catalog.tables {
+        if let Some(at) = table.last_analyze {
+            keep(table.schema, table.name, at);
+        }
+    }
+    for statistic in snapshot.statistics {
+        if let Some(at) = &statistic.last_updated {
+            keep(&statistic.schema, &statistic.table, at);
+        }
+    }
+    latest
+}
+
+fn statistics_changes<Identity>(
+    current: StatisticsTimes,
+    previous: &StatisticsTimes,
+    since: HistoryStart<'_>,
+) -> Vec<ChangeEvent<Identity>> {
+    let mut changed: Vec<_> = current
         .into_iter()
-        .filter(|(key, (table, _))| {
-            used.get(&key.1).is_some_and(|references| references.iter().any(|reference| table.referenced_by(reference)))
+        .filter_map(|(key, (table, at))| {
+            let instant = at.datetime();
+            let in_window = since.precedes(at.as_str());
+            let advanced = previous.get(&key).is_none_or(|(_, prior)| instant > prior.datetime());
+            (in_window && advanced).then_some((instant, table, at))
         })
-        .filter(|(k, (_, at))| epoch(at).is_some_and(|t| t > since) && before.get(k).is_none_or(|(_, b)| b != at))
-        .map(|(_, (table, at))| {
+        .collect();
+    changed.sort_by_key(|(instant, ..)| std::cmp::Reverse(*instant));
+    changed
+        .into_iter()
+        .take(MAX_STATISTICS)
+        .map(|(_, table, at)| {
             let name = table.qualified();
             ChangeEvent::new(
                 EventKind::Statistics,
                 EventSource::Database,
                 &name,
-                &at,
+                at.as_str(),
                 message!("engine.history.statistics", table = &name),
             )
             .table(table)
             .minor()
         })
-        .collect();
-    found.sort_by(|a, b| b.at.cmp(&a.at));
-    found.truncate(MAX_STATISTICS);
-    out.extend(found);
+        .collect()
 }
 
 #[cfg(test)]
@@ -1036,6 +1063,35 @@ mod tests {
     const START: &str = "2026-03-04T10:00:00Z";
     const CHANGED: &str = "2026-03-04T10:05:00Z";
     const END: &str = "2026-03-04T10:10:00Z";
+
+    fn statistics_time(name: &str, at: &str) -> (TableKey, (EventTable, UtcInstant)) {
+        (key("shop", name), (EventTable::new("shop", name), UtcInstant::parse(at).unwrap()))
+    }
+
+    #[test]
+    fn statistics_limit_keeps_the_newest_instants_before_formatting_the_timeline() {
+        let fraction = "2026-03-04T10:00:00.000000001Z";
+        let mut current = StatisticsTimes::from([statistics_time("first", START), statistics_time("later", fraction)]);
+        current.extend((1..MAX_STATISTICS).map(|i| statistics_time(&format!("t{i}"), CHANGED)));
+        let retained = statistics_changes::<()>(current, &StatisticsTimes::new(), HistoryStart::Lookback(0.0));
+        assert_eq!(retained.len(), MAX_STATISTICS);
+        assert_eq!(retained.last().unwrap().at, fraction);
+        assert!(!retained.iter().any(|event| event.at == START));
+    }
+
+    #[test]
+    fn statistics_require_an_advance_beyond_the_previous_read_and_observation() {
+        let previous = StatisticsTimes::from([statistics_time("unchanged", CHANGED)]);
+        let later = "2026-03-04T12:00:00.000000001+02:00";
+        let current = StatisticsTimes::from([
+            statistics_time("at_scan", START),
+            statistics_time("updated", later),
+            statistics_time("unchanged", "2026-03-04T12:05:00+02:00"),
+        ]);
+        let retained = statistics_changes::<()>(current, &previous, HistoryStart::PreviousScan(START));
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].at, later);
+    }
 
     #[test]
     fn one_table_clock_cannot_assign_the_same_instant_to_two_possible_changes() {

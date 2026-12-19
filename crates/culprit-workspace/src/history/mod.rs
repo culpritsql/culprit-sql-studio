@@ -17,7 +17,7 @@ use crate::{private_fs, reports};
 
 #[cfg(test)]
 use culprit_checks::views::history_diff::setting_text;
-use culprit_core::analysis::history::MAX_BACKFILL;
+use culprit_core::analysis::history::{EventHistory, MAX_BACKFILL};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
 
@@ -68,9 +68,9 @@ fn append_cached(
 
 fn event_inputs(current: &Snapshot, previous: Option<&Snapshot>) -> Vec<culprit_model::identity::ScanReference> {
     let mut inputs = vec![culprit_model::identity::ScanReference::from(current)];
-    if let Some(previous) = previous.filter(|p| {
-        p.same_database(current) && epoch(&p.taken_at).zip(epoch(&current.taken_at)).is_some_and(|(a, b)| a < b)
-    }) {
+    if let Some(previous) = previous
+        .filter(|p| p.same_database(current) && culprit_checks::history::scan_precedes(&p.taken_at, &current.taken_at))
+    {
         inputs.push(culprit_model::identity::ScanReference::from(previous));
     }
     inputs
@@ -97,7 +97,7 @@ pub fn events(
     end: f64,
     roster: &culprit_model::Roster,
 ) -> culprit_model::error::Result<Vec<ChangeEvent>> {
-    events_traced(dir, start, end, None, roster).map(|(events, _)| events)
+    Ok(events_traced(dir, start, end, None, roster)?.events)
 }
 
 pub(super) fn events_traced(
@@ -106,7 +106,19 @@ pub(super) fn events_traced(
     end: f64,
     current: Option<&Snapshot>,
     roster: &culprit_model::Roster,
-) -> culprit_model::error::Result<(Vec<ChangeEvent>, Vec<culprit_model::identity::ScanReference>)> {
+) -> culprit_model::error::Result<EventHistory> {
+    let EventHistory { events, inputs } = read_candidates(dir, start, end, current, roster)?;
+    Ok(EventHistory { events: in_range(events, start, end), inputs })
+}
+
+/// Load admitted records before the caller applies its clock precision and reconciles event identities.
+pub(super) fn read_candidates(
+    dir: &Path,
+    start: f64,
+    end: f64,
+    current: Option<&Snapshot>,
+    roster: &culprit_model::Roster,
+) -> culprit_model::error::Result<EventHistory> {
     let ids = reports::try_report_ids(dir)?;
     let mut out = Vec::new();
     let mut inputs = Vec::new();
@@ -170,7 +182,7 @@ pub(super) fn events_traced(
         // An interval ending after this scan cannot date an index yet, even if its beginning is inside the window.
         out.retain(|e| e.end() <= end);
     }
-    Ok((in_range(out, start, end), inputs))
+    Ok(EventHistory { events: out, inputs })
 }
 
 fn reference_matches(reference: &culprit_model::identity::ScanReference, current: &Snapshot, end: f64) -> bool {

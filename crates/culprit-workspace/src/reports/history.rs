@@ -1,8 +1,5 @@
 //! One operation's file inventory. Every decoded input is admitted before it reaches history preparation.
-use culprit_checks::{
-    history::{HistoryReader, HistoryWindow, trends::Counters},
-    views::history_diff::HISTORY_DAYS,
-};
+use culprit_checks::history::{HISTORY_SECONDS, HistoryReader, HistoryWindow, trends::Counters};
 use culprit_core::{
     SnapshotDraft as Snapshot,
     analysis::history::{DatedScan, EventHistory, OverviewScan, Preparation, PreparedHistory, ScanHistory},
@@ -111,27 +108,37 @@ impl<'a> SavedHistory<'a> {
     }
 
     pub fn counters_history(&self, now: &str) -> Vec<Counters> {
-        let oldest = epoch(now).map(|time| time - HISTORY_DAYS * 86_400.0).unwrap_or(f64::MIN);
-        let mut history: Vec<_> = self
+        let oldest = epoch(now).map(|time| time - HISTORY_SECONDS).unwrap_or(f64::MIN);
+        // The filename can narrow the read to a second. Only the observation decides the boundary.
+        let oldest_file_second = oldest.floor();
+        let history = self
             .ids()
             .iter()
-            .filter(|id| super::id_epoch(id).is_none_or(|at| at >= oldest))
+            .filter(|id| super::id_epoch(id).is_none_or(|at| at >= oldest_file_second))
             .filter_map(|id| self.counters_for(id))
-            .filter(|c| epoch(&c.taken_at).is_some_and(|at| at >= oldest))
-            .collect();
-        history.sort_by(|a, b| a.taken_at.cmp(&b.taken_at));
-        history
+            .filter(|c| epoch(&c.taken_at).is_some_and(|at| at >= oldest));
+        ordered_counters(history)
     }
+}
+
+fn ordered_counters(history: impl Iterator<Item = Counters>) -> Vec<Counters> {
+    let mut counters: Vec<_> = history.collect();
+    counters.sort_by_cached_key(|point| {
+        let id = point.reference.as_ref().and_then(|reference| reference.id.as_deref());
+        super::scan_time(&point.taken_at, id)
+    });
+    counters
 }
 
 impl HistoryReader for SavedHistory<'_> {
     fn counters(&self, window: HistoryWindow) -> Vec<Counters> {
-        self.scans()
+        let history = self
+            .scans()
             .iter()
             .filter(|scan| window.includes_file(scan.at))
             .filter_map(|scan| self.counters_for(&scan.id))
-            .filter(|c| window.includes(&c.taken_at))
-            .collect()
+            .filter(|c| window.includes(&c.taken_at));
+        ordered_counters(history)
     }
 }
 
@@ -155,7 +162,7 @@ impl ScanHistory for SavedHistory<'_> {
             .filter(|s| s.workload_population.is_none())
             .map(|s| OverviewScan { id: s.id, taken_at: s.taken_at })
             .collect();
-        scans.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
+        scans.sort_by_cached_key(|scan| std::cmp::Reverse(super::scan_time(&scan.taken_at, Some(&scan.id))));
         scans
     }
 
@@ -168,8 +175,7 @@ impl ScanHistory for SavedHistory<'_> {
     }
 
     fn events(&self, current: &Snapshot, start: f64, end: f64) -> Result<EventHistory> {
-        let (events, inputs) = crate::history::events_traced(self.dir, start, end, Some(current), self.roster)?;
-        Ok(EventHistory { events, inputs })
+        crate::history::events_traced(self.dir, start, end, Some(current), self.roster)
     }
 
     fn index_events(&self, current: &Snapshot, start: f64, end: f64) -> Result<Option<EventHistory>> {

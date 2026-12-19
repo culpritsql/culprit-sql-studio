@@ -1,5 +1,5 @@
 //! Select the latest reliable lower bound for index age, including resets of usage counters.
-use crate::views::history_diff::{SAME_TIME, USAGE};
+use super::{SAME_TIME, USAGE};
 use culprit_model::{
     CounterStartOverride, ResolvedServer, ServerInfo,
     events::{EventAction, EventKind, EventSource, EventTable},
