@@ -1551,7 +1551,33 @@ as well as planning. Native YSQL omits heap enrichment and retains the virtual-i
 replay. Connection Manager workers are refused before invoking HypoPG: session-memory indexes must not cross logical
 clients on a reusable physical backend. The provider's observation deadline bounds the complete native operation.
 
+### Fleet decisions and notification history
+
+[Warehouse replay](../crates/culprit-warehouse/src/replay/fleet.rs) collects the row facts.
+[Protocol](../crates/culprit-protocol/src/warehouse_fleet.rs) publishes them with one
+`needs_attention` decision. Consumers use that decision for attention counts, sorting and filtering.
+`recent_changes` counts observed changes. `recent_regressions` counts the subset supported by evidence of worsening.
+
+The [notification evaluator](../crates/notify/culprit-notify/src/evaluator.rs) orders observation windows by
+UTC instant. Different offsets or timestamp precision cannot extend a streak. Within a batch, an active
+finding wins a tie with an inactive copy, and a degraded reading wins a tie with a healthy reading.
+A healthy reading must be strictly newer to clear a degradation. A repeated regression keeps its earliest
+observation in the batch, including when a later copy falls inside the notification horizon.
+
+A complete assessment records the latest time it covered for each resource. This lets a restart reject
+older findings even after a resolution removed the last active finding. The
+[notification journal](../crates/notify/culprit-notify/src/store.rs) reads `culprit.notify.v4` and
+`culprit.notify.v5`. The writer uses v5 when it needs to persist those assessment times and v4 otherwise.
+Keep older binaries away from a state directory containing a v5 `notify-dedup.json`. Older readers can
+replace an unrecognized journal, losing pending deliveries or repeating alerts. A dry run leaves it unchanged.
+
 ## Desktop request lifecycles
+
+The desktop carries `name` and `preference_scope` together for report selection, scans and verification.
+Workspace resolves both against a single saved row and checks its revision when publishing a result.
+The scope identifies a saved target for preferences and stale requests. It grants no access. Each
+[report request](../app/src/lib/report-requests.ts) also owns its callbacks so a late reply cannot replace
+a newer request, including a return to the same selection.
 
 The admitted engine's policy validates session identities before resolving a provider or its credentials.
 SQL Server, PostgreSQL and MySQL use numeric IDs. YugabyteDB requires the node, backend PID and backend
