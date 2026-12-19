@@ -10,6 +10,11 @@ use crate::sql_parameter::SqlParameter;
 use culprit_model::workload::{QueryVariantFamily, StatementOrigin};
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
 use std::collections::BTreeMap;
+
+/// Per-definition limits are shared by workload, comparison and individual plan reads.
+pub(super) const MAX_QUERY_BYTES: usize = 256 * 1024;
+pub(super) const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
+
 const LENGTH_BATCH: usize = 128;
 const PAGE_NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const METADATA_ALLOWANCE: usize = 16 * 1024;
@@ -48,8 +53,7 @@ impl<'a> StoredPlan<'a> {
         self,
         mut reader: Reader<R>,
     ) -> Result<Option<crate::plan_capture::MssqlPlan>> {
-        const MAX_STORED_PLAN_BYTES: usize = 2 * 1024 * 1024;
-        let result = reader.definitions(&[self.plan_id.to_owned()], Kind::Plan, MAX_STORED_PLAN_BYTES).await;
+        let result = reader.definitions(&[self.plan_id.to_owned()], Kind::Plan, MAX_PLAN_BYTES).await;
         let definitions = crate::session::finish(&mut reader, result).await?;
         let Some(definition) = definitions
             .into_iter()

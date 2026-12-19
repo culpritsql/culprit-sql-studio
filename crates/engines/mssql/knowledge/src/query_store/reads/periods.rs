@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use culprit_model::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_model::workload::TimelineSource;
 
+use crate::query_store::reads::definitions::{Kind, MAX_QUERY_BYTES};
 use crate::query_store::reads::workload::split_parameters;
 
 use crate::query_store::reads::period_sql::{coverage_sql, literal, per_plan_sql, totals_sql};
@@ -115,7 +116,7 @@ pub async fn collect<R: crate::session::SqlServerSession>(
     }
 
     let ids = queries.keys().cloned().collect::<Vec<_>>();
-    for row in reader.definitions(&ids, crate::query_store::reads::definitions::Kind::Query, 256 * 1024).await? {
+    for row in reader.definitions(&ids, Kind::Query, MAX_QUERY_BYTES).await? {
         if let Some(query) = queries.get_mut(&row.id) {
             let (_, text) = split_parameters(row.payload.text().unwrap_or_default());
             query.text = text;

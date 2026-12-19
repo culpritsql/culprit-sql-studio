@@ -5,14 +5,13 @@ use std::collections::HashMap;
 
 use culprit_model::{Coverage, NativePlanIdentity, Result};
 
-use crate::query_store::reads::definitions::Definition;
+use crate::query_store::reads::definitions::{Definition, MAX_PLAN_BYTES};
 use crate::query_store::reads::reader::Reader;
 use crate::session::SqlServerSession;
 
 /// Supplementary plans are bounded independently of the number of runtime rows in the selected workload.
 const MAX_QUERIES: usize = 20;
 const MAX_PLANS: usize = 60;
-const MAX_PLAN_BYTES: usize = 2 * 1024 * 1024;
 
 pub async fn attach<R: SqlServerSession>(
     reader: &mut Reader<R>,

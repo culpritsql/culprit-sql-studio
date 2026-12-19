@@ -35,8 +35,6 @@ pub struct CreateIndex<'s> {
     widen: bool,
     /// A heavy statement on exactly these keys, reading for nothing: evidence of its own that the index would pay.
     heavy: Option<HeavyReader<'s>>,
-    /// A heavy statement whose plan reads the table through another index, picked on an estimate.
-    picked: Option<PickedElsewhere<'s>>,
     /// Azure's score, where it says the index is hardly worth having.
     low: Option<f64>,
     advice: Advice<'s>,
@@ -53,9 +51,9 @@ enum Advice<'s> {
     /// An index leads with the keys but lacks these included columns: widen it.
     Widen { existing: &'s IndexStat, lacking: Vec<String> },
     /// Azure scores it low, and the heavy statement reads past an index there is: the plan's choice, not this index.
-    PickedElsewhere,
-    /// Create it; an index there may lead with some of its keys.
-    Create(Option<Leading<'s>>),
+    PickedElsewhere(PickedElsewhere<'s>),
+    /// A higher score can still support creation. Keep competing access paths for the caveat.
+    Create { leading: Option<Leading<'s>>, picked: Option<PickedElsewhere<'s>> },
 }
 
 /// An index on the table that leads with some of the recommended keys.
@@ -164,7 +162,7 @@ fn create_index_advice<'s>(
                 .fold((f64::MAX, 0.0f64), |(lo, hi), t| (lo.min(t), hi.max(t)))
         })
         .filter(|(_, slowest)| *slowest < SLOW_RUN_MS);
-    let advice = match (same_keys, picked.as_ref().filter(|_| low.is_some())) {
+    let advice = match (same_keys, picked) {
         (None, None) if let Some((fastest, slowest)) = fast => {
             // A key of two values (a bit, a boolean) splits the table in two at most: it narrows little.
             let bits = ix.columns.iter().all(|c| {
@@ -181,16 +179,19 @@ fn create_index_advice<'s>(
         (Some(existing), _) => Advice::Widen { existing, lacking },
         // Azure's low score, and the one statement that would say otherwise reads past an index there is: nothing to
         // create, and the heavy-query finding has the fix.
-        (None, Some(_)) => Advice::PickedElsewhere,
-        (None, None) => Advice::Create(leading_with_some(&input.fields.indexes, ix).map(|(index, keys)| {
-            // The heavy statement's plan says which index it reads the table through: the engine's own choice.
-            let instead = heavy.as_ref().and_then(|h| {
-                let used = indexes_read_through(&h.accesses);
-                (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
-                    .then_some((h.query.id.as_str(), used))
-            });
-            Leading { index, keys, instead }
-        })),
+        (None, Some(picked)) if low.is_some() => Advice::PickedElsewhere(picked),
+        (None, picked) => Advice::Create {
+            picked,
+            leading: leading_with_some(&input.fields.indexes, ix).map(|(index, keys)| {
+                // The heavy statement's plan says which index it reads the table through: the engine's own choice.
+                let instead = heavy.as_ref().and_then(|h| {
+                    let used = indexes_read_through(&h.accesses);
+                    (!used.is_empty() && !used.iter().any(|u| u.eq_ignore_ascii_case(&index.name)))
+                        .then_some((h.query.id.as_str(), used))
+                });
+                Leading { index, keys, instead }
+            }),
+        },
     };
     let create_sql =
         input.can_change_index(&ix.schema, &ix.table).then(|| create_sql(input.server, r, ix, &include)).flatten();
@@ -213,7 +214,6 @@ fn create_index_advice<'s>(
         create_sql,
         widen,
         heavy,
-        picked,
         low,
         advice,
         severity: if r.score.is_some_and(|s| s.is_finite() && s >= 50.0) { Severity::Medium } else { Severity::Low },
@@ -225,236 +225,265 @@ fn returns(rows: f64) -> &'static str {
     if rows <= 0.0 { "nothing" } else { "less_than_a_row" }
 }
 
-pub(super) fn create_index_words<'a>(c: &CreateIndex<'a>, taken_at: &str, server: ResolvedServer<'_>) -> Words {
-    let CreateIndex { r, ix, filtering, large, heavy, picked, low, advice, .. } = c;
-    let table_name = format!("{}.{}", ix.schema, ix.table);
+pub(super) fn create_index_words(c: &CreateIndex<'_>, taken_at: &str, server: ResolvedServer<'_>) -> Words {
+    let ix = c.ix;
     let columns = format::list(&ix.columns);
-    let mut f = Words {
-        title: t!("check.tuning_advice.create.title", table = &ix.table, columns = &columns),
-        ..Words::default()
-    };
     let keys = if ix.columns.len() == 1 {
         columns.clone()
     } else {
         t!("check.tuning_advice.create.all_of", columns = &columns)
     };
-    let behind = match filtering.len() {
-        0 => t!("check.tuning_advice.create.summary.behind_none", keys = &keys),
-        1 => t!(
-            "check.tuning_advice.create.summary.behind_one",
-            statement = handle(filtering[0].query).words(),
-            keys = &keys
-        ),
-        n if n <= LISTED => {
-            t!("check.tuning_advice.create.summary.behind_listed", count = n.to_string(), keys = &keys)
+
+    let fix = c.word_fix(server, &columns, &keys);
+    Words {
+        title: t!("check.tuning_advice.create.title", table = &ix.table, columns = &columns),
+        summary: c.word_summary(&columns, &keys, taken_at),
+        impact_label: t!("check.tuning_advice.azure_recommended"),
+        caveats: c.caveats(&fix),
+        fix: Some(fix),
+        verify: vec![c.verification()],
+        ..Words::default()
+    }
+}
+
+impl CreateIndex<'_> {
+    fn word_summary(&self, columns: &str, keys: &str, taken_at: &str) -> String {
+        let Self { r, ix, filtering, .. } = self;
+        let table_name = format!("{}.{}", ix.schema, ix.table);
+        let behind = match filtering.len() {
+            0 => t!("check.tuning_advice.create.summary.behind_none", keys = keys),
+            1 => t!(
+                "check.tuning_advice.create.summary.behind_one",
+                statement = handle(filtering[0].query).words(),
+                keys = keys
+            ),
+            n if n <= LISTED => {
+                t!("check.tuning_advice.create.summary.behind_listed", count = n.to_string(), keys = keys)
+            }
+            n => t!(
+                "check.tuning_advice.create.summary.behind_heaviest",
+                count = n.to_string(),
+                keys = keys,
+                listed = LISTED.to_string()
+            ),
+        };
+        [
+            t!(
+                "check.tuning_advice.create.summary.recommends",
+                table = &table_name,
+                columns = columns,
+                included = if ix.include.is_empty() { "no" } else { "yes" },
+                include = format::list(&ix.include),
+                dated = if r.valid_since.is_some() { "yes" } else { "no" },
+                since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
+                scored = if r.score.is_some() { "yes" } else { "no" },
+                score = r.score.map(|s| format!("{s:.0}")).unwrap_or_default()
+            ),
+            t!("check.tuning_advice.create.summary.weighs", table = &ix.table),
+            behind,
+        ]
+        .join(" ")
+    }
+
+    fn conditional(&self) -> bool {
+        self.low.is_some() && self.heavy.is_none()
+    }
+
+    fn with_rating(&self, summary: String) -> String {
+        // Azure's word on its score, said before what to do.
+        let rated = match (self.low, &self.heavy) {
+            (Some(s), Some(h)) => Some(t!(
+                "check.tuning_advice.create.rated_but_heavy",
+                score = format!("{s:.0}"),
+                statement = handle(h.query).words(),
+                query = &h.query.id,
+                share = format::percent(h.share),
+                pages = format::count(h.pages),
+                returns = returns(h.rows)
+            )),
+            (Some(s), None) => Some(t!("check.tuning_advice.create.rated_low", score = format!("{s:.0}"))),
+            (None, _) => None,
+        };
+        match rated {
+            Some(rating) => format!("{rating} {summary}"),
+            None => summary,
         }
-        n => t!(
-            "check.tuning_advice.create.summary.behind_heaviest",
-            count = n.to_string(),
-            keys = &keys,
-            listed = LISTED.to_string()
-        ),
-    };
-    f.summary = [
-        t!(
-            "check.tuning_advice.create.summary.recommends",
-            table = &table_name,
-            columns = &columns,
-            included = if ix.include.is_empty() { "no" } else { "yes" },
-            include = format::list(&ix.include),
-            dated = if r.valid_since.is_some() { "yes" } else { "no" },
-            since = r.valid_since.as_deref().map(|s| format::friendly_date(s, taken_at)).unwrap_or_default(),
-            scored = if r.score.is_some() { "yes" } else { "no" },
-            score = r.score.map(|s| format!("{s:.0}")).unwrap_or_default()
-        ),
-        t!("check.tuning_advice.create.summary.weighs", table = &ix.table),
-        behind,
-    ]
-    .join(" ");
-    f.impact_label = t!("check.tuning_advice.azure_recommended");
-    // Azure's word on its score, said before what to do.
-    let rated = match (*low, heavy) {
-        (Some(s), Some(h)) => Some(t!(
-            "check.tuning_advice.create.rated_but_heavy",
-            score = format!("{s:.0}"),
-            statement = handle(h.query).words(),
-            query = &h.query.id,
-            share = format::percent(h.share),
-            pages = format::count(h.pages),
-            returns = returns(h.rows)
-        )),
-        (Some(s), None) => Some(t!("check.tuning_advice.create.rated_low", score = format!("{s:.0}"))),
-        (None, _) => None,
-    };
-    let with_rated = |summary: String| rated.iter().cloned().chain([summary]).collect::<Vec<_>>().join(" ");
-    let conditional = low.is_some() && heavy.is_none();
-    let create = |why: Option<String>| Fix {
-        summary: why
-            .into_iter()
-            .chain(rated.iter().cloned())
-            .chain([if conditional {
-                t!("check.tuning_advice.create.fix.create_if_slow", table = &ix.table)
-            } else if low.is_some() {
-                t!("check.tuning_advice.create.fix.create")
-            } else {
-                t!("check.tuning_advice.create.fix.create_or_let_azure")
-            }])
-            .collect::<Vec<_>>()
-            .join(" "),
-        sql: c.create_sql.clone(),
-        cost: None,
-    };
-    let fix = match &advice {
-        Advice::Fast { fastest, slowest, bits } => {
-            let average = if format::duration(*fastest) == format::duration(*slowest) {
-                format::duration(*slowest)
-            } else {
-                t!(
-                    "check.tuning_advice.create.average_range",
-                    fastest = format::duration(*fastest),
-                    slowest = format::duration(*slowest)
-                )
-            };
-            Fix {
-                summary: with_rated(t!(
+    }
+
+    fn creation_fix(&self, reason: Option<String>) -> Fix {
+        let action = if self.conditional() {
+            t!("check.tuning_advice.create.fix.create_if_slow", table = &self.ix.table)
+        } else if self.low.is_some() {
+            t!("check.tuning_advice.create.fix.create")
+        } else {
+            t!("check.tuning_advice.create.fix.create_or_let_azure")
+        };
+        let summary = self.with_rating(action);
+        let summary = match reason {
+            Some(reason) => format!("{reason} {summary}"),
+            None => summary,
+        };
+        Fix { summary, sql: self.create_sql.clone(), cost: None }
+    }
+
+    fn word_fix(&self, server: ResolvedServer<'_>, columns: &str, keys: &str) -> Fix {
+        let Self { ix, filtering, .. } = self;
+        let information = |summary| Fix { summary: self.with_rating(summary), sql: None, cost: None };
+        match &self.advice {
+            Advice::Fast { fastest, slowest, bits } => {
+                let average = if format::duration(*fastest) == format::duration(*slowest) {
+                    format::duration(*slowest)
+                } else {
+                    t!(
+                        "check.tuning_advice.create.average_range",
+                        fastest = format::duration(*fastest),
+                        slowest = format::duration(*slowest)
+                    )
+                };
+                information(t!(
                     "check.tuning_advice.create.fix.fast",
                     n = filtering.len(),
                     count = filtering.len().to_string(),
-                    keys = &keys,
+                    keys = keys,
                     average = average,
                     bits = match (*bits, ix.columns.len()) {
                         (false, _) => "none",
                         (true, 1) => "one",
                         (true, _) => "many",
                     },
-                    columns = &columns,
+                    columns = columns,
                     copies = if ix.include.is_empty() { "no" } else { "yes" },
                     included = ix.include.len().to_string()
-                )),
-                sql: None,
-                cost: None,
+                ))
             }
-        }
-        // The fix says what the existing index has and what the recommendation would add: no caveat repeats it.
-        Advice::AlreadyThere(existing) => Fix {
-            summary: with_rated(t!(
+            // The fix says what the existing index has and what the recommendation would add: no caveat repeats it.
+            Advice::AlreadyThere(existing) => information(t!(
                 "check.tuning_advice.create.fix.already_there",
                 index = &existing.name,
                 keys = leads(existing, ix),
-                large = format::list(large)
+                large = format::list(&self.large)
             )),
-            sql: None,
-            cost: None,
-        },
-        Advice::Widen { existing, lacking } => {
-            f.caveats.push(t!(
-                "check.tuning_advice.create.caveat.lacking",
-                index = &existing.name,
-                keys = leads(existing, ix),
-                lacking = format::list(lacking),
-                n = lacking.len()
-            ));
-            with_widening(server, existing, lacking, |result, target, requested| match result {
-                WideningDecision::Applicable(assessment) => {
-                    let mut fix = assessment.word();
-                    fix.summary = with_rated(fix.summary);
-                    if c.create_sql.is_none() {
-                        fix.sql = None;
+            Advice::Widen { existing, lacking } => {
+                with_widening(server, existing, lacking, |result, target, requested| match result {
+                    WideningDecision::Applicable(assessment) => {
+                        let mut fix = assessment.word();
+                        fix.summary = self.with_rating(fix.summary);
+                        if self.create_sql.is_none() {
+                            fix.sql = None;
+                        }
+                        fix
                     }
-                    fix
-                }
-                WideningDecision::Refused(why) => create(Some(why.word(target, requested))),
-            })
-            .unwrap_or_else(|_| create(Some(t!("view.plan_advice.index.definitions_unavailable"))))
-        }
-        Advice::PickedElsewhere => {
-            let p = picked.as_ref().expect("a plan that picked another index");
-            Fix {
-                summary: with_rated(t!(
-                    "check.tuning_advice.create.fix.picked",
-                    index = &p.other.name,
-                    keys = format::list(&p.keys),
-                    query = &p.query.id,
-                    used = &p.used,
-                    expected = rows_expected(p.estimate),
-                    pages = format::count(p.pages),
-                    returns = returns(p.rows)
-                )),
-                sql: None,
-                cost: None,
+                    WideningDecision::Refused(why) => self.creation_fix(Some(why.word(target, requested))),
+                })
+                .unwrap_or_else(|_| self.creation_fix(Some(t!("view.plan_advice.index.definitions_unavailable"))))
             }
+            Advice::PickedElsewhere(p) => information(t!(
+                "check.tuning_advice.create.fix.picked",
+                index = &p.other.name,
+                keys = format::list(&p.keys),
+                query = &p.query.id,
+                used = &p.used,
+                expected = rows_expected(p.estimate),
+                pages = format::count(p.pages),
+                returns = returns(p.rows)
+            )),
+            Advice::Create { .. } => self.creation_fix(None),
         }
-        Advice::Create(leading) => {
-            if let Some(Leading { index, keys: leading_keys, instead }) = leading {
-                let (filtered, filter) = match index.filter.as_deref() {
-                    Some(filter) => ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
-                    None => ("no", String::new()),
-                };
-                let (keys, count, total) =
-                    (format::list(leading_keys), leading_keys.len().to_string(), ix.columns.len().to_string());
-                f.caveats.push(match (instead, &picked) {
-                    (Some((id, used)), _) => t!(
-                        "check.tuning_advice.create.caveat.leading_not_serving",
-                        index = &index.name,
-                        keys = keys,
-                        filtered = filtered,
-                        filter = filter,
-                        count = count,
-                        total = total,
-                        query = *id,
-                        table = &ix.table,
-                        used = format::list(used)
-                    ),
-                    (None, Some(p)) => t!(
-                        "check.tuning_advice.create.caveat.leading_picked",
-                        index = &index.name,
-                        keys = keys,
-                        filtered = filtered,
-                        filter = filter,
-                        count = count,
-                        total = total,
-                        query = &p.query.id,
-                        table = &ix.table,
-                        used = &p.used,
-                        expected = rows_expected(p.estimate)
-                    ),
-                    (None, None) => t!(
-                        "check.tuning_advice.create.caveat.leading_check",
-                        index = &index.name,
-                        keys = keys,
-                        filtered = filtered,
-                        filter = filter,
-                        count = count,
-                        total = total,
-                        table = &ix.table
-                    ),
-                });
-            }
-            create(None)
-        }
-    };
-    // Columns left out of INCLUDE matter only for an index worth creating.
-    if let Some(note) = c.large_note.as_ref().filter(|_| fix.sql.is_some()) {
-        f.caveats.push(note.note(&ix.schema, &ix.table));
     }
-    let nothing_to_create = matches!(advice, Advice::AlreadyThere(_) | Advice::Fast { .. });
-    let picked_nothing = matches!(advice, Advice::PickedElsewhere);
-    f.fix = Some(fix);
-    f.verify = vec![if nothing_to_create {
-        t!("check.tuning_advice.create.verify.nothing_to_change")
-    } else if let Some(p) = picked.as_ref().filter(|_| picked_nothing) {
-        t!("check.tuning_advice.create.verify.picked", query = &p.query.id)
-    } else if conditional {
-        t!("check.tuning_advice.create.verify.if_applied", table = &ix.table)
-    } else {
-        match &heavy {
-            Some(h) => {
-                t!("check.tuning_advice.create.verify.fewer_pages", query = &h.query.id, pages = format::count(h.pages))
+
+    fn caveats(&self, fix: &Fix) -> Vec<String> {
+        let ix = self.ix;
+        let mut caveats = Vec::new();
+        match &self.advice {
+            Advice::Widen { existing, lacking } => {
+                caveats.push(t!(
+                    "check.tuning_advice.create.caveat.lacking",
+                    index = &existing.name,
+                    keys = leads(existing, ix),
+                    lacking = format::list(lacking),
+                    n = lacking.len()
+                ));
             }
-            None => t!("check.tuning_advice.create.verify.fewer_reads", table = &ix.table),
+            Advice::Create { leading: Some(leading), picked } => {
+                caveats.push(leading.caveat(ix, picked.as_ref()));
+            }
+            _ => {}
         }
-    }];
-    f
+        // Columns left out of INCLUDE matter only for an index worth creating.
+        if let Some(note) = self.large_note.as_ref().filter(|_| fix.sql.is_some()) {
+            caveats.push(note.note(&ix.schema, &ix.table));
+        }
+        caveats
+    }
+
+    fn verification(&self) -> String {
+        match &self.advice {
+            Advice::AlreadyThere(_) | Advice::Fast { .. } => {
+                t!("check.tuning_advice.create.verify.nothing_to_change")
+            }
+            Advice::PickedElsewhere(picked) => {
+                t!("check.tuning_advice.create.verify.picked", query = &picked.query.id)
+            }
+            _ if self.conditional() => t!("check.tuning_advice.create.verify.if_applied", table = &self.ix.table),
+            _ => match &self.heavy {
+                Some(heavy) => t!(
+                    "check.tuning_advice.create.verify.fewer_pages",
+                    query = &heavy.query.id,
+                    pages = format::count(heavy.pages)
+                ),
+                None => t!("check.tuning_advice.create.verify.fewer_reads", table = &self.ix.table),
+            },
+        }
+    }
+}
+
+impl Leading<'_> {
+    fn caveat(&self, ix: &RecommendedIndex, picked: Option<&PickedElsewhere<'_>>) -> String {
+        let Self { index, keys: leading_keys, instead } = self;
+        let (filtered, filter) = match index.filter.as_deref() {
+            Some(filter) => ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
+            None => ("no", String::new()),
+        };
+        let (keys, count, total) =
+            (format::list(leading_keys), leading_keys.len().to_string(), ix.columns.len().to_string());
+        match (instead, picked) {
+            (Some((id, used)), _) => t!(
+                "check.tuning_advice.create.caveat.leading_not_serving",
+                index = &index.name,
+                keys = keys,
+                filtered = filtered,
+                filter = filter,
+                count = count,
+                total = total,
+                query = *id,
+                table = &ix.table,
+                used = format::list(used)
+            ),
+            (None, Some(p)) => t!(
+                "check.tuning_advice.create.caveat.leading_picked",
+                index = &index.name,
+                keys = keys,
+                filtered = filtered,
+                filter = filter,
+                count = count,
+                total = total,
+                query = &p.query.id,
+                table = &ix.table,
+                used = &p.used,
+                expected = rows_expected(p.estimate)
+            ),
+            (None, None) => t!(
+                "check.tuning_advice.create.caveat.leading_check",
+                index = &index.name,
+                keys = keys,
+                filtered = filtered,
+                filter = filter,
+                count = count,
+                total = total,
+                table = &ix.table
+            ),
+        }
+    }
 }
 
 /// What an index really leads with, as far as the recommended keys go: its own key order, which needn't be the
@@ -705,7 +734,7 @@ fn unpartitioned_workload(fields: &SnapshotBaseFields) -> Option<&Workload> {
 
 impl CreateIndex<'_> {
     fn has_action(&self) -> bool {
-        self.create_sql.is_some() && matches!(self.advice, Advice::Create(_) | Advice::Widen { .. })
+        self.create_sql.is_some() && matches!(self.advice, Advice::Create { .. } | Advice::Widen { .. })
     }
 }
 

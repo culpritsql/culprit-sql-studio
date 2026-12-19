@@ -26,9 +26,7 @@ pub async fn from_plan_cache(
         .collect();
     let window_hours =
         rows.iter().map(|(summary, _)| summary.oldest_entry_age_seconds as f64 / 3600.0).fold(0.0, f64::max);
-    let total_time_ms: f64 = all.iter().map(QueryAgg::total_ms).sum();
-    let total_cpu_ms: f64 = all.iter().map(|q| q.sum(|p| p.cpu_ms)).sum();
-    let total_executions: f64 = all.iter().map(QueryAgg::executions).sum();
+    let totals = RuntimeTotals::measure(&all);
     let plan_counts: HashMap<String, f64> =
         rows.iter().map(|(summary, counts)| (summary.query_hash.clone(), f64::from(counts.plans))).collect();
 
@@ -134,10 +132,10 @@ pub async fn from_plan_cache(
         window_start: rows.iter().map(|(summary, _)| summary.first_seen_utc_estimate.clone()).min(),
         window_end,
         window_hours: rows.first().map(|_| window_hours),
-        total_time_ms,
-        total_cpu_ms: Some(total_cpu_ms),
-        total_executions,
-        query_count: all.len() as f64,
+        total_time_ms: totals.time_ms,
+        total_cpu_ms: Some(totals.cpu_ms),
+        total_executions: totals.executions,
+        query_count: totals.query_count,
         queries,
         timeline: None,
         untracked_time_ms: None,

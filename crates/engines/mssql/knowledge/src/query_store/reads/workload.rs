@@ -211,6 +211,25 @@ pub fn parse_query_ids(ids: &[String]) -> culprit_model::Result<Vec<i64>> {
         .collect()
 }
 
+/// The denominator includes every measured statement, before ranking or payload filtering.
+struct RuntimeTotals {
+    time_ms: f64,
+    cpu_ms: f64,
+    executions: f64,
+    query_count: f64,
+}
+
+impl RuntimeTotals {
+    fn measure(all: &[QueryAgg]) -> Self {
+        Self {
+            time_ms: all.iter().map(QueryAgg::total_ms).sum(),
+            cpu_ms: all.iter().map(|query| query.sum(|plan| plan.cpu_ms)).sum(),
+            executions: all.iter().map(QueryAgg::executions).sum(),
+            query_count: all.len() as f64,
+        }
+    }
+}
+
 pub struct WorkloadResult {
     pub database: Option<crate::database_identity::DatabaseAuthority>,
     pub workload: Workload,
