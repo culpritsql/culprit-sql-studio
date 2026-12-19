@@ -163,11 +163,25 @@ mod journal {
     pub(super) enum Journal<State> {
         #[serde(rename = "culprit.notify.v4")]
         V4(State),
+        #[serde(rename = "culprit.notify.v5")]
+        V5(State),
+    }
+
+    impl DeduplicationState {
+        /// Keep writing v4 while it can express the entire history. Older readers deny
+        /// unknown fields, so a saved assessment time must have its own format.
+        pub(super) fn journal(&self) -> Journal<&Self> {
+            if self.assessed_until.is_empty() { Journal::V4(self) } else { Journal::V5(self) }
+        }
     }
 
     pub(super) fn decode(bytes: &[u8], disclosure: &AlertDisclosure) -> Option<DeduplicationState> {
-        let Journal::V4(state): Journal<journal::State<crate::RedactedAlertEvent>> =
-            serde_json::from_slice(bytes).ok()?;
+        let journal: Journal<journal::State<crate::RedactedAlertEvent>> = serde_json::from_slice(bytes).ok()?;
+        let state = match journal {
+            Journal::V4(state) if state.assessed_until.is_empty() => state,
+            Journal::V5(state) if !state.assessed_until.is_empty() => state,
+            _ => return None,
+        };
         // Admit every pending event before returning any delivery to the notifier.
         let pending_deliveries = state
             .pending_deliveries
@@ -375,7 +389,7 @@ impl DeduplicationState {
     fn journal_bytes(&self) -> Result<Vec<u8>> {
         self.validate_metadata()?;
         let mut buffer = JournalBuffer::default();
-        serde_json::to_writer_pretty(&mut buffer, &journal::Journal::V4(self))
+        serde_json::to_writer_pretty(&mut buffer, &self.journal())
             .map_err(|_| Error::internal(t!("notify.store.failed")))?;
         buffer.write_all(b"\n").map_err(|_| Error::internal(t!("notify.store.failed")))?;
         if buffer.size > MAX_STATE_FILE_BYTES {

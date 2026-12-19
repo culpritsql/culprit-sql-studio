@@ -135,6 +135,24 @@ fn partial_or_contradictory_evidence_cannot_clear_a_finding() {
 }
 
 #[test]
+fn same_instant_copies_route_identically_regardless_of_input_order() {
+    let evaluator = fixture_evaluator();
+    let mut batch = findings(&[BEFORE, OFFSET, NOON]);
+    batch.findings[1].title = "alternate title".into();
+    batch.findings[1].environment = Some("alternate".into());
+    batch.availability = vec![sample_availability(OFFSET), sample_availability(NOON)];
+    batch.availability[1].connection_alias = "another".into();
+    let mut state = DeduplicationState::default();
+    let events = evaluator.evaluate(&batch, &mut state).unwrap();
+    assert_eq!(events.len(), 2);
+    batch.findings.reverse();
+    batch.availability.reverse();
+    let mut reversed = DeduplicationState::default();
+    assert_eq!(evaluator.evaluate(&batch, &mut reversed).unwrap(), events);
+    assert_eq!(reversed, state);
+}
+
+#[test]
 fn an_unrelated_finding_cannot_make_an_old_inactive_observation_current() {
     let evaluator = fixture_evaluator();
     let mut state = DeduplicationState::default();
@@ -203,7 +221,15 @@ fn a_complete_assessment_must_be_newer_to_resolve_and_prevents_reopening_on_repl
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap();
     store.save(&state).unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(saved["format"], "culprit.notify.v5");
+    assert_eq!(saved["state"]["assessed_until"]["res-1"], LATER);
     let mut replayed = store.load().unwrap().state;
+    saved["format"] = "culprit.notify.v4".into();
+    std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert!(store.load().unwrap().requires_replacement);
     assert!(evaluator.evaluate(&opening, &mut replayed).unwrap().is_empty());
     assert_eq!(replayed, state);
     assert!(state.findings.is_empty());

@@ -50,8 +50,12 @@ impl AlertEvaluator {
         observations.sort_by(|left, right| {
             left.instant
                 .cmp(&right.instant)
+                .then_with(|| left.item.resource_id.cmp(&right.item.resource_id))
                 .then_with(|| right.degraded.cmp(&left.degraded))
                 .then_with(|| right.item.state.cmp(&left.item.state))
+                .then_with(|| left.item.connection_alias.cmp(&right.item.connection_alias))
+                .then_with(|| left.item.database_name.cmp(&right.item.database_name))
+                .then_with(|| left.item.environment.cmp(&right.item.environment))
         });
         for observation in observations {
             let item = observation.item;

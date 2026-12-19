@@ -87,7 +87,20 @@ impl AlertEvaluator {
     ) -> Result<()> {
         let mut windows = batch.findings.iter().map(Window::read).collect::<Result<Vec<_>>>()?;
         // Decide ties before changing a streak. A contradictory copy cannot resolve and reopen an alert.
-        windows.sort_by_key(|window| (window.until, window.key(), !window.active));
+        windows.sort_by_key(|window| {
+            let item = window.finding;
+            (
+                window.until,
+                window.key(),
+                !window.active,
+                &item.engine,
+                &item.connection_alias,
+                &item.database_name,
+                &item.environment,
+                &item.title,
+                &item.query_sql,
+            )
+        });
         windows.dedup_by(|a, b| a.until == b.until && a.key() == b.key());
         let mut assessment = Assessment::default();
         for window in windows {
