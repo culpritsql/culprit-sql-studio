@@ -1,5 +1,6 @@
 //! Portable deadlock evidence and display DTOs.
 
+mod diagnosis;
 pub mod disclosure;
 mod recording;
 
@@ -8,7 +9,7 @@ use recording::MessageSlot;
 use crate::i18n::{Message, MessageValue};
 use crate::{MeasurementScope, catalog_key, key, t};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
@@ -220,6 +221,14 @@ pub enum DeadlockFixKind {
 }
 
 impl DeadlockFixKind {
+    fn related_finding(self) -> Option<&'static str> {
+        match self {
+            Self::ParallelPlan => Some(PARALLELISM_FINDING),
+            Self::ReadCommittedSnapshot => Some(RCSI_FINDING),
+            _ => None,
+        }
+    }
+
     /// The message key of the fix offered as another way after "Or" ("let reads stop taking shared locks"): its title
     /// as a sentence continues with it. Only fixes with a statement to run are offered so.
     pub fn alternative_key(self) -> Option<&'static str> {
@@ -560,20 +569,6 @@ pub struct DeadlockPolicy {
     pub retry_detail: Option<Message>,
 }
 
-fn is_intent(mode: &str) -> bool {
-    matches!(mode, "IS" | "IX" | "IU" | "SIX" | "SIU" | "UIX")
-}
-
-fn table_level(kind: &str) -> bool {
-    let k = kind.to_ascii_lowercase();
-    k == "objectlock" || k == "table" || k == "hobtlock"
-}
-
-fn row_level(kind: &str) -> bool {
-    let k = kind.to_ascii_lowercase();
-    k == "keylock" || k == "ridlock" || k == "pagelock" || k == "record" || k == "transaction" || k == "tuple"
-}
-
 pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
     let database = deadlock.processes.iter().find_map(|p| p.database.as_ref()).map(|name| {
         crate::AdvicePart::sensitive(crate::SensitiveKind::DatabaseName, name, crate::AdviceIdentifierQuote::Strict)
@@ -586,243 +581,14 @@ pub(crate) fn classify_with_database(
     deadlock: &mut Deadlock,
     database: Option<crate::AdvicePart>,
 ) {
-    let d = &*deadlock;
     let objects: Vec<String> =
-        d.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
-    let sessions: BTreeSet<&str> = d.processes.iter().filter_map(|p| p.session.as_deref()).collect();
-
-    let parallel = d.resources.iter().any(|r| {
-        let k = r.kind.to_ascii_lowercase();
-        k == "exchangeevent" || k == "threadpool" || k == "resourcewait"
-    }) || (sessions.len() == 1 && d.processes.len() > 1);
-    let conversion = d.resources.iter().any(|r| {
-        let holders: BTreeSet<&str> = r.holders.iter().map(|h| h.process.as_str()).collect();
-        let waiters: BTreeSet<&str> = r.waiters.iter().map(|h| h.process.as_str()).collect();
-        holders.len() >= 2 && holders.is_subset(&waiters)
-    });
-    let escalation = d.resources.iter().any(|r| {
-        table_level(&r.kind)
-            && r.holders.iter().chain(&r.waiters).any(|h| h.mode.as_deref().is_some_and(|m| !is_intent(m)))
-    });
-    let rows: Vec<&DeadlockResource> = d.resources.iter().filter(|r| row_level(&r.kind)).collect();
-    let indexes_per_object: BTreeMap<&str, BTreeSet<&str>> = rows.iter().fold(BTreeMap::new(), |mut acc, r| {
-        if let (Some(o), Some(i)) = (r.object.as_deref(), r.index.as_deref()) {
-            acc.entry(o).or_insert_with(BTreeSet::new).insert(i);
-        }
-        acc
-    });
-    let key_lookup = indexes_per_object.values().any(|ixs| ixs.len() >= 2);
-
-    let pattern = if parallel {
-        DeadlockPattern::Parallelism
-    } else if conversion {
-        DeadlockPattern::LockConversion
-    } else if key_lookup {
-        DeadlockPattern::KeyLookup
-    } else if escalation {
-        DeadlockPattern::LockEscalation
-    } else if d.resources.len() >= 2 && d.processes.len() >= 2 {
-        DeadlockPattern::OppositeOrder
-    } else {
-        DeadlockPattern::Cycle
-    };
-
-    let victim_msg = d.victim().map(|v| d.participant_message(&v.id, false));
+        deadlock.resources.iter().filter_map(|r| r.object.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let tables = tables_arg(&objects);
-    let (lookup_object, lookup_indexes) = indexes_per_object
-        .iter()
-        .find(|(_, ixs)| ixs.len() >= 2)
-        .map(|(o, ixs)| (o.to_string(), ixs.iter().map(|s| s.to_string()).collect::<Vec<_>>()))
-        .unwrap_or_default();
-    let secondary = lookup_indexes
-        .iter()
-        .find(|i| {
-            let l = i.to_ascii_lowercase();
-            !(l.starts_with("pk") || l == "primary" || l.contains("clust"))
-        })
-        .cloned();
-
-    let n = d.processes.len().max(2);
-    let headline_msg = match (pattern, victim_msg) {
-        (DeadlockPattern::KeyLookup, None) => match &secondary {
-            Some(index) => Message::catalog(
-                catalog_key!("core.deadlock.headline.key_lookup"),
-                &[("table", MessageValue::Text(lookup_object.clone())), ("index", MessageValue::Text(index.clone()))],
-            ),
-            None => Message::catalog(
-                catalog_key!("core.deadlock.headline.key_lookup_unnamed"),
-                &[("table", MessageValue::Text(lookup_object.clone()))],
-            ),
-        },
-        (DeadlockPattern::KeyLookup, Some(victim)) => match &secondary {
-            Some(index) => Message::catalog(
-                catalog_key!("core.deadlock.headline.key_lookup_victim"),
-                &[
-                    ("table", MessageValue::Text(lookup_object.clone())),
-                    ("index", MessageValue::Text(index.clone())),
-                    ("victim", MessageValue::Message(Box::new(victim))),
-                ],
-            ),
-            None => Message::catalog(
-                catalog_key!("core.deadlock.headline.key_lookup_unnamed_victim"),
-                &[
-                    ("table", MessageValue::Text(lookup_object.clone())),
-                    ("victim", MessageValue::Message(Box::new(victim))),
-                ],
-            ),
-        },
-        (DeadlockPattern::LockConversion, None) => {
-            Message::catalog(catalog_key!("core.deadlock.headline.lock_conversion"), &[("tables", tables.clone())])
-        }
-        (DeadlockPattern::LockConversion, Some(victim)) => Message::catalog(
-            catalog_key!("core.deadlock.headline.lock_conversion_victim"),
-            &[("tables", tables.clone()), ("victim", MessageValue::Message(Box::new(victim)))],
-        ),
-        (DeadlockPattern::OppositeOrder, None) => {
-            Message::catalog(catalog_key!("core.deadlock.headline.opposite_order"), &[("tables", tables.clone())])
-        }
-        (DeadlockPattern::OppositeOrder, Some(victim)) => Message::catalog(
-            catalog_key!("core.deadlock.headline.opposite_order_victim"),
-            &[("tables", tables.clone()), ("victim", MessageValue::Message(Box::new(victim)))],
-        ),
-        (DeadlockPattern::LockEscalation, None) => {
-            Message::catalog(catalog_key!("core.deadlock.headline.lock_escalation"), &[("tables", tables.clone())])
-        }
-        (DeadlockPattern::LockEscalation, Some(victim)) => Message::catalog(
-            catalog_key!("core.deadlock.headline.lock_escalation_victim"),
-            &[("tables", tables.clone()), ("victim", MessageValue::Message(Box::new(victim)))],
-        ),
-        (DeadlockPattern::Parallelism, _) => Message::catalog(catalog_key!("core.deadlock.headline.parallelism"), &[]),
-        (DeadlockPattern::Cycle, None) => Message::catalog(
-            catalog_key!("core.deadlock.headline.cycle"),
-            &[
-                ("n", MessageValue::Number(n as f64)),
-                ("count", MessageValue::Digits(n.to_string())),
-                ("tables", tables.clone()),
-            ],
-        ),
-        (DeadlockPattern::Cycle, Some(victim)) => Message::catalog(
-            catalog_key!("core.deadlock.headline.cycle_victim"),
-            &[
-                ("n", MessageValue::Number(n as f64)),
-                ("count", MessageValue::Digits(n.to_string())),
-                ("tables", tables.clone()),
-                ("victim", MessageValue::Message(Box::new(victim))),
-            ],
-        ),
-    };
-
-    let explanation_msg = match pattern {
-        DeadlockPattern::KeyLookup => match &secondary {
-            Some(index) => Message::catalog(
-                catalog_key!("core.deadlock.explanation.key_lookup"),
-                &[("index", MessageValue::Text(index.clone()))],
-            ),
-            None => Message::catalog(catalog_key!("core.deadlock.explanation.key_lookup_unnamed"), &[]),
-        },
-        DeadlockPattern::LockConversion => {
-            Message::catalog(catalog_key!("core.deadlock.explanation.lock_conversion"), &[])
-        }
-        DeadlockPattern::OppositeOrder => match who_held_what_message(d).or_else(|| who_ran_what_message(d)) {
-            Some(story) => Message::catalog(
-                catalog_key!("core.deadlock.explanation.opposite_order_story"),
-                &[("story", MessageValue::Message(Box::new(story)))],
-            ),
-            None => Message::catalog(catalog_key!("core.deadlock.explanation.opposite_order"), &[]),
-        },
-        DeadlockPattern::LockEscalation => {
-            Message::catalog(catalog_key!("core.deadlock.explanation.lock_escalation"), &[])
-        }
-        DeadlockPattern::Parallelism => Message::catalog(catalog_key!("core.deadlock.explanation.parallelism"), &[]),
-        DeadlockPattern::Cycle => Message::catalog(catalog_key!("core.deadlock.explanation.cycle"), &[]),
-    };
-
-    let fix_from_messages = |title_msg: Message,
-                             detail_msg: Message,
-                             sql: Option<crate::AdviceSql>,
-                             finding: Option<String>,
-                             kind: Option<DeadlockFixKind>| DeadlockFix {
-        title: title_msg.render(),
-        detail: detail_msg.render(),
-        sql,
-        finding,
-        kind,
-        messages: DeadlockFixMessages { title: Some(title_msg), detail: Some(detail_msg) },
-    };
-
-    let mut fixes = match pattern {
-        DeadlockPattern::KeyLookup if policy.key_lookup_uses_rcsi => vec![
-            fix_from_messages(
-                Message::catalog(catalog_key!("core.deadlock.fix.skip_lookup.title"), &[]),
-                match &secondary {
-                    Some(index) => Message::catalog(
-                        catalog_key!("core.deadlock.fix.skip_lookup.detail"),
-                        &[("index", MessageValue::Text(index.clone()))],
-                    ),
-                    None => Message::catalog(catalog_key!("core.deadlock.fix.skip_lookup.detail_unnamed"), &[]),
-                },
-                None,
-                None,
-                Some(DeadlockFixKind::SkipLookup),
-            ),
-            rcsi(database, policy.rcsi_sql),
-        ],
-        DeadlockPattern::KeyLookup => vec![fix_from_messages(
-            Message::catalog(catalog_key!("core.deadlock.fix.primary_key.title"), &[]),
-            Message::catalog(catalog_key!("core.deadlock.fix.primary_key.detail"), &[]),
-            None,
-            None,
-            Some(DeadlockFixKind::PrimaryKey),
-        )],
-        DeadlockPattern::LockConversion => vec![fix_from_messages(
-            Message::catalog(catalog_key!("core.deadlock.fix.write_lock.title"), &[]),
-            Message::catalog(catalog_key!("core.deadlock.fix.write_lock.detail"), &[]),
-            policy.write_lock_hint_sql.map(crate::AdviceSql::from_fragment),
-            None,
-            Some(DeadlockFixKind::WriteLock),
-        )],
-        DeadlockPattern::OppositeOrder | DeadlockPattern::Cycle => vec![
-            fix_from_messages(
-                Message::catalog(catalog_key!("core.deadlock.fix.same_order.title"), &[]),
-                Message::catalog(catalog_key!("core.deadlock.fix.same_order.detail"), &[("tables", tables)]),
-                None,
-                None,
-                Some(DeadlockFixKind::SameOrder),
-            ),
-            fix_from_messages(
-                Message::catalog(catalog_key!("core.deadlock.fix.short_transactions.title"), &[]),
-                Message::catalog(catalog_key!("core.deadlock.fix.short_transactions.detail"), &[]),
-                None,
-                None,
-                Some(DeadlockFixKind::ShortTransactions),
-            ),
-        ],
-        DeadlockPattern::LockEscalation => vec![fix_from_messages(
-            Message::catalog(catalog_key!("core.deadlock.fix.fewer_rows.title"), &[]),
-            Message::catalog(catalog_key!("core.deadlock.fix.fewer_rows.detail"), &[]),
-            None,
-            None,
-            Some(DeadlockFixKind::FewerRows),
-        )],
-        DeadlockPattern::Parallelism => vec![fix_from_messages(
-            Message::catalog(catalog_key!("core.deadlock.fix.parallel_plan.title"), &[]),
-            Message::catalog(catalog_key!("core.deadlock.fix.parallel_plan.detail"), &[]),
-            None,
-            Some(PARALLELISM_FINDING.into()),
-            Some(DeadlockFixKind::ParallelPlan),
-        )],
-    };
-    if pattern != DeadlockPattern::Parallelism
-        && let Some(detail_msg) = policy.retry_detail
-    {
-        fixes.push(fix_from_messages(
-            Message::catalog(catalog_key!("core.deadlock.fix.retry.title"), &[]),
-            detail_msg,
-            None,
-            None,
-            Some(DeadlockFixKind::Retry),
-        ));
-    }
+    let cause = diagnosis::detect(deadlock);
+    let pattern = cause.pattern();
+    let headline_msg = cause.headline(deadlock, &tables);
+    let explanation_msg = cause.explanation(deadlock);
+    let fixes = cause.fixes(&policy, database, tables);
 
     deadlock.pattern = pattern;
     deadlock.objects = objects;
@@ -940,28 +706,6 @@ fn who_ran_what_message(d: &Deadlock) -> Option<Message> {
             ("second_sql", MessageValue::Text(clip_statement(sb))),
         ],
     ))
-}
-
-fn rcsi(
-    database: Option<crate::AdvicePart>,
-    rcsi_sql: Option<(crate::AdviceFragment, crate::AdviceFragment)>,
-) -> DeadlockFix {
-    let title_msg = Message::catalog(catalog_key!("core.deadlock.fix.rcsi.title"), &[]);
-    let detail_msg = Message::catalog(catalog_key!("core.deadlock.fix.rcsi.detail"), &[]);
-    DeadlockFix {
-        title: title_msg.render(),
-        detail: detail_msg.render(),
-        sql: database.zip(rcsi_sql).map(|(db, (prefix, suffix))| {
-            crate::AdviceSql::from_parts(vec![
-                crate::AdvicePart::fragment(prefix),
-                db,
-                crate::AdvicePart::fragment(suffix),
-            ])
-        }),
-        finding: Some(RCSI_FINDING.into()),
-        kind: Some(DeadlockFixKind::ReadCommittedSnapshot),
-        messages: DeadlockFixMessages { title: Some(title_msg), detail: Some(detail_msg) },
-    }
 }
 
 const PARALLELISM_FINDING: &str = "config:cost-threshold-for-parallelism";
@@ -1220,13 +964,8 @@ fn redact_deadlock_body(
         &redaction,
     );
     for fix in &mut deadlock.fixes {
-        fix.finding = fix.finding.take().filter(|id| {
-            matches!(
-                (fix.kind, id.as_str()),
-                (Some(DeadlockFixKind::ParallelPlan), PARALLELISM_FINDING)
-                    | (Some(DeadlockFixKind::ReadCommittedSnapshot), RCSI_FINDING)
-            )
-        });
+        let allowed = fix.kind.and_then(DeadlockFixKind::related_finding);
+        fix.finding = fix.finding.take().filter(|id| Some(id.as_str()) == allowed);
         redact_recorded_prose(&mut fix.title, &mut fix.messages.title, MessageSlot::FixTitle, &redaction);
         redact_recorded_prose(&mut fix.detail, &mut fix.messages.detail, MessageSlot::FixDetail, &redaction);
     }

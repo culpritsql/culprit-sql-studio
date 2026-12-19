@@ -123,6 +123,30 @@ fn opposite_order_conversion_and_parallelism() {
     assert_eq!(p.pattern, DeadlockPattern::Parallelism);
 }
 
+#[test]
+fn parallelism_requires_a_native_wait_or_a_shared_observed_session() {
+    let roster = builtin_roster();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap().spec();
+    let mut graph = Deadlock::new("pasted", None, vec![process("p1", "70", false), process("p2", "70", false)], vec![]);
+    let classify = |graph: &mut Deadlock| {
+        culprit_model::deadlock::classify_in(owner, graph);
+        graph.pattern
+    };
+    assert_eq!(classify(&mut graph), DeadlockPattern::Parallelism);
+    graph.processes[1].session = None;
+    for _ in 0..2 {
+        assert_eq!(classify(&mut graph), DeadlockPattern::Cycle);
+        assert!(graph.fixes.iter().all(|fix| fix.finding.is_none()));
+        graph.processes.reverse();
+    }
+    for process in &mut graph.processes {
+        process.session = Some(" ".into());
+    }
+    assert_eq!(classify(&mut graph), DeadlockPattern::Cycle);
+    graph.resources.push(DeadlockResource { kind: "exchangeEvent".into(), ..Default::default() });
+    assert_eq!(classify(&mut graph), DeadlockPattern::Parallelism);
+}
+
 /// Every pattern, with and without a victim, a session or tables, as each engine words it.
 fn every_case() -> Vec<(&'static str, Deadlock)> {
     let held = |kind: &str, object: Option<&str>, index: Option<&str>, holder: &str, waiter: &str| DeadlockResource {
