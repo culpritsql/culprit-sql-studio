@@ -200,9 +200,10 @@ async fn verify_closed_interval_discovery(pool: &Arc<Pool>) {
         Box::pin(async move {
             use crate::query_store::intervals;
             let (at, metadata_from) = intervals::clock(reader).await?;
-            assert!(metadata_from.is_some());
             let page = intervals::page(reader, &discovery, &at, None).await?;
-            let after = intervals::Position { end: discovery.from.clone(), id: 1 };
+            // Every interval ends after the earliest native start. The host clock used for the
+            // discovery bounds can fall between SQL Server ticks and cannot name a cursor.
+            let after = intervals::Position { end: metadata_from.expect("Query Store has an interval"), id: 1 };
             let resumed = intervals::page(reader, &discovery, &at, Some(&after)).await?;
             assert_eq!(resumed, page);
             assert!(page.iter().all(|interval| {
