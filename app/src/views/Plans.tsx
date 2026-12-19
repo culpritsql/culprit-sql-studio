@@ -8,7 +8,7 @@ import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
 import { comparisonCost, planEngineName, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
-import { api, type ApiError } from "../lib/api";
+import { api, hostApi, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import {
@@ -246,7 +246,7 @@ function Single({ item }: { item: LoadedPlan }) {
               label: t("ui.common.share.copy_pr"),
               hint: t("ui.plans.share.copy_pr_hint"),
               redacts: true,
-              run: (redact) => deliver(api().then((c) => c.exportPlan(plan, item.name, "markdown", exportOptions(redact))), "copy", redact),
+              run: (redact) => deliver(hostApi().then((c) => c.exportPlan(plan, item.name, "markdown", exportOptions(redact))), "copy", redact),
             },
             {
               id: "html",
@@ -254,7 +254,7 @@ function Single({ item }: { item: LoadedPlan }) {
               label: t("ui.common.share.save_html"),
               hint: t("ui.plans.share.save_html_hint"),
               redacts: true,
-              run: (redact) => deliver(api().then((c) => c.exportPlan(plan, item.name, "html", exportOptions(redact))), "save", redact),
+              run: (redact) => deliver(hostApi().then((c) => c.exportPlan(plan, item.name, "html", exportOptions(redact))), "save", redact),
             },
             {
               id: "native",
@@ -265,11 +265,10 @@ function Single({ item }: { item: LoadedPlan }) {
               unavailable: file.native || item.source ? undefined : t("ui.plans.share.no_native"),
               run: (redact) =>
                 deliver(
-                  api().then((c) =>
-                    file.native
-                      ? c.exportPlan(plan, item.name, "native", exportOptions(redact))
-                      : c.exportQueryPlan(item.source!.connection, item.source!.reportId, item.source!.queryId, item.source!.planId, "native", exportOptions(redact)),
-                  ),
+                  file.native
+                    ? hostApi().then((client) => client.exportPlan(plan, item.name, "native", exportOptions(redact)))
+                    : api().then((client) => client.exportQueryPlan(item.source!.connection, item.source!.reportId,
+                      item.source!.queryId, item.source!.planId, "native", exportOptions(redact))),
                   "save",
                   redact,
                 ),

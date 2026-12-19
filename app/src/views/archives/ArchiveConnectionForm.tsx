@@ -3,11 +3,11 @@ import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type React
 import type { WarehouseConnectionInfo } from "../../gen/WarehouseConnectionInfo";
 import { errorMessage } from "../../lib/api";
 import { archiveConnectionInput, type ArchiveField, type ArchiveForms } from "../../lib/archive-connection";
-import type { ArchiveLoader } from "../../lib/archive-reads";
+import type { ArchiveManagerLoader } from "../../lib/archive-reads";
 import { key, t } from "../../lib/i18n";
 
 interface Props {
-  client: ArchiveLoader;
+  client: ArchiveManagerLoader;
   forms: ArchiveForms;
   onSaved: (value: WarehouseConnectionInfo) => void;
   onCancel: () => void;

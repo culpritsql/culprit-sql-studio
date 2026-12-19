@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { QueryStat } from "./report-workload";
 import type { Plan } from "../gen/Plan";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
-import { api, errorMessage, type ApiError } from "./api";
+import { hostApi, errorMessage, type ApiError } from "./api";
 import { admittedAdapters } from "./engine-adapters";
 import * as clipboardHints from "./providers/plan-paste";
 import { engineFacts, ENGINES, PRODUCTS } from "./engines";
@@ -134,7 +134,7 @@ export async function importText(text: string, name: string, origin: string): Pr
   update({ busy: true, error: null });
   setState({ view: "plans" });
   try {
-    const plan = await (await api()).parsePlan(text);
+    const plan = await (await hostApi()).parsePlan(text);
     addPlan(plan, name, origin);
     update({ busy: false });
     return true;
@@ -217,7 +217,7 @@ export function exportable(item: LoadedPlan, format: "original" | "json" = "orig
 export async function savePlan(item: LoadedPlan, asJson: boolean): Promise<void> {
   const file = exportable(item, asJson ? "json" : "original");
   try {
-    const where = await (await api()).saveFile(file.name, file.contents);
+    const where = await (await hostApi()).saveFile(file.name, file.contents);
     toast(where.includes("/") || where.includes("\\") ? t("ui.plans.saved_to", { path: where.split(/[\\/]/).slice(-2).join("/") }) : t("ui.common.saved_file", { file: where }));
   } catch (e) {
     toast(errorMessage(e).message);

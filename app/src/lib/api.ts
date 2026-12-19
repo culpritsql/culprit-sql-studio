@@ -1,3 +1,5 @@
+import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
+import { t } from "./i18n";
 import type { WarehousesApi } from "./api/warehouses";
 import type { ConnectionsApi } from "./api/connections";
 import type { DiscoveryApi } from "./api/discovery";
@@ -10,7 +12,7 @@ import type { EditorApi } from "./api/editor";
 import type { FilesApi } from "./api/files";
 import type { ApprovalsApi } from "./api/approvals";
 import type { UpdatesApi } from "./api/updates";
-import type { LocalizationApi } from "./api/localization";
+import { LanguageApplications, type LocalizationApi } from "./api/localization";
 export type { UpdateInfo, UpdateProgress } from "./api/updates";
 export type { ScreenArea } from "./api/files";
 import { lazyResource } from "./requests";
@@ -42,8 +44,15 @@ export function operationError(value: unknown): { error: ApiError; nativeDetail?
 }
 
 export interface Api extends WarehousesApi, ConnectionsApi, DiscoveryApi, AuthenticationApi, ReportsApi, PlansApi, ActivityApi, TimelineApi, EditorApi, FilesApi, ApprovalsApi, UpdatesApi, LocalizationApi {
-  readonly kind: "desktop" | "demo" | "archive-web";
+  readonly kind: "desktop" | "demo";
 }
+
+export interface ArchiveWebApi extends ArchiveReader, LocalizationApi,
+  Pick<PlansApi, "parsePlan" | "diffPlans" | "exportPlan" | "exportDiff">, Pick<FilesApi, "saveFile"> {
+  readonly kind: "archive-web";
+}
+
+export type HostApi = Api | ArchiveWebApi;
 
 function isErrorReply(value: unknown): value is DesktopWireError {
   return typeof value === "object" && value !== null && "message" in value && "code" in value;
@@ -74,34 +83,39 @@ export function isArchiveWeb(): boolean {
   );
 }
 
-const loadApi = lazyResource<Api>(() =>
+const loadApi = lazyResource<HostApi>(() =>
   isDesktop()
     ? import("./api/desktop").then((m) => m.desktopApi())
     : isArchiveWeb()
       ? import("./api/archive-web").then((m) => m.archiveWebApi())
       : import("./demo-api").then((m) => m.demoApi()),
 );
-let languageApplication: Promise<void> = Promise.resolve();
+const languages = new LanguageApplications(async (code) => (await loadApi()).setLanguage(code));
 
-/** Apply choices in order; every subsequent API read waits for the latest choice. */
 export function applyApiLanguage(code: string): Promise<void> {
-  languageApplication = languageApplication.catch(() => {}).then(async () => {
-    const client = await loadApi();
-    await client.setLanguage(code);
-  });
-  return languageApplication;
+  return languages.choose(code);
+}
+
+export function confirmedApiLanguage(): string {
+  return languages.confirmed;
 }
 
 /** A retired read must not start an operation after waiting for module or language loading. */
-export async function api(signal?: AbortSignal): Promise<Api> {
+export async function hostApi(signal?: AbortSignal): Promise<HostApi> {
   signal?.throwIfAborted();
   const client = await loadApi();
-  for (;;) {
-    const applying = languageApplication;
-    await applying;
-    signal?.throwIfAborted();
-    if (applying === languageApplication) return client;
+  await languages.ready(signal);
+  signal?.throwIfAborted();
+  return client;
+}
+
+/** Native and demo workspaces support live operations. The archive host has no such service. */
+export async function api(signal?: AbortSignal): Promise<Api> {
+  const client = await hostApi(signal);
+  if (client.kind === "archive-web") {
+    throw { code: "permission_denied", message: t("archive_web.http.read_only"), hint: null } satisfies ApiError;
   }
+  return client;
 }
 
 export async function copyText(text: string): Promise<void> {

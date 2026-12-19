@@ -4,9 +4,9 @@ import { archiveName, archiveStore } from "../components/archive-names";
 import { ResourceFailure } from "../components/ResourceFailure";
 import { Spinner } from "../components/ui/Spinner";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
-import { api, isArchiveWeb } from "../lib/api";
+import { api, hostApi, isArchiveWeb } from "../lib/api";
 import { archiveForms } from "../lib/archive-connection";
-import type { ArchiveLoader } from "../lib/archive-reads";
+import type { ArchiveLoader, ArchiveManagerLoader } from "../lib/archive-reads";
 import { t, useLanguage } from "../lib/i18n";
 import { openArchive, recordArchives, sameArchive, useStore } from "../lib/store";
 import { useResource } from "../lib/use-resource";
@@ -22,12 +22,13 @@ function adapterNames(entries: readonly { label: string }[], language: string) {
  * The archive workspace. With an archive open (chosen in the sidebar, like a connection) it browses that archive in
  * the mode the sidebar shows; with none, it lists the saved archives and offers to add one.
  */
-export default function Archives({ load = api }: { load?: ArchiveLoader }) {
+export default function Archives({ load = hostApi, manage = isArchiveWeb() ? null : api }: {
+  load?: ArchiveLoader; manage?: ArchiveManagerLoader | null;
+}) {
   const language = useLanguage();
-  const webReadOnly = isArchiveWeb();
   const archive = useStore((s) => s.archive);
   const mode = useStore((s) => s.archiveMode);
-  const installed = useResource(webReadOnly ? null : load, async (loadClient, signal) => {
+  const installed = useResource(manage, async (loadClient, signal) => {
     const client = await loadClient(signal);
     signal.throwIfAborted();
     return archiveForms(await client.warehouseConnectionKinds());
@@ -55,11 +56,11 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
     }
   }, [adding]);
 
-  if (adding && forms) {
+  if (adding && forms && manage) {
     return (
       <div className="connections archives">
         <div className="connections-inner archive-setup">
-          <ArchiveConnectionForm forms={forms} client={load} onCancel={() => {
+          <ArchiveConnectionForm forms={forms} client={manage} onCancel={() => {
             returnToAdd.current = true;
             setAdding(false);
           }} onSaved={(saved) => {
@@ -91,7 +92,8 @@ export default function Archives({ load = api }: { load?: ArchiveLoader }) {
               key={JSON.stringify([selected.reference, language])}
               source={{ load, connection: selected.reference }}
               mode={mode}
-              onRemoved={webReadOnly ? undefined : () => {
+              remove={manage === null ? undefined : async () => {
+                await (await manage()).removeWarehouseConnection(selected.reference);
                 openArchive(null);
                 directory.reload();
               }}

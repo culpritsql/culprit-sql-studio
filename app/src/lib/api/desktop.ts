@@ -1,7 +1,6 @@
 import { desktopWarehouses } from "./warehouses";
 import { type Api, desktopRejection } from "../api";
 import type { Invoke } from "../owned-requests";
-import { language } from "../i18n";
 import { desktopConnections } from "./connections";
 import { desktopDiscovery } from "./discovery";
 import { desktopAuthentication } from "./authentication";
@@ -29,9 +28,6 @@ export async function desktopApi(): Promise<Api> {
   const connections = desktopConnections(invoke);
   const editor = desktopEditor(invoke);
   const files = desktopFiles(invoke);
-  const localization = desktopLocalization(invoke);
-  // Before anything is read: the backend words what it reads in the app's language.
-  await localization.setLanguage(language());
   return {
     kind: "desktop",
     ...desktopWarehouses(invoke),
@@ -46,6 +42,6 @@ export async function desktopApi(): Promise<Api> {
     ...files,
     ...desktopApprovals(invoke),
     ...desktopUpdates(invoke),
-    ...localization,
+    ...desktopLocalization(invoke),
   };
 }

@@ -1,6 +1,6 @@
 import type { ExportFile } from "../gen/ExportFile";
 import type { ExportOptions } from "../gen/ExportOptions";
-import { api, copyText, errorMessage } from "./api";
+import { hostApi, copyText, errorMessage } from "./api";
 import { t } from "./i18n";
 import { toast } from "./store";
 import { remember, remembered } from "./prefs";
@@ -28,7 +28,7 @@ export async function deliver(file: Promise<ExportFile>, how: "copy" | "save", r
       await copyText(f.contents);
       toast(redact ? t("ui.share.copied_redacted") : t("ui.share.copied"));
     } else {
-      const where = await (await api()).saveFile(f.name, f.contents);
+      const where = await (await hostApi()).saveFile(f.name, f.contents);
       const shown = where.includes("/") || where.includes("\\") ? where.split(/[\\/]/).slice(-2).join("/") : where;
       toast(t("ui.common.saved_file", { file: shown }));
     }

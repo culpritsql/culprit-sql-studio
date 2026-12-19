@@ -22,12 +22,12 @@ type BrowserProps = {
   source: ArchiveSource;
   /** Chosen in the sidebar; a change reads the same range in the other mode. */
   mode: BrowseMode;
-  onRemoved?: () => void;
+  remove?: () => Promise<void>;
 };
 
 /** Mounted for one saved revision and language. An edited range is a draft until
  * refresh, so it cannot retain the previous page, target or comparison. */
-export function ArchiveBrowser({ source, mode, onRemoved }: BrowserProps) {
+export function ArchiveBrowser({ source, mode, remove }: BrowserProps) {
   const [range, setRange] = useState<RangeInputs>(EMPTY_RANGE);
   const [request, setRequest] = useState<BrowseRequest | null>(() => browseRequest(mode, EMPTY_RANGE));
   const [shownMode, setShownMode] = useState(mode);
@@ -74,7 +74,7 @@ export function ArchiveBrowser({ source, mode, onRemoved }: BrowserProps) {
           </button>
           {mode === "fleet" && target && <button type="button" className="btn"
             onClick={() => setTarget(null)}>{t("ui.archives.fleet.back_to_fleet")}</button>}
-          {onRemoved && <RemoveConnection source={source} disabled={busy} onRemoved={onRemoved} />}
+          {remove && <RemoveConnection disabled={busy} onRemove={remove} />}
         </div>
       </div>
       {busy && <p className="muted" role="status">{t("ui.archives.reading")}</p>}
@@ -119,10 +119,9 @@ function Publications({ page, select, onNext }: {
 
 type Removal = { status: "idle" | "confirm" | "pending" } | { status: "error"; message: string };
 
-function RemoveConnection({ source, disabled, onRemoved }: {
-  source: ArchiveSource;
+function RemoveConnection({ disabled, onRemove }: {
   disabled: boolean;
-  onRemoved: () => void;
+  onRemove: () => Promise<void>;
 }) {
   const [removal, setRemoval] = useState<Removal>({ status: "idle" });
   const busy = disabled || removal.status === "pending";
@@ -130,8 +129,7 @@ function RemoveConnection({ source, disabled, onRemoved }: {
     if (busy) return;
     setRemoval({ status: "pending" });
     try {
-      await (await source.load()).removeWarehouseConnection(source.connection);
-      onRemoved();
+      await onRemove();
     } catch (failure) {
       setRemoval({ status: "error", message: errorMessage(failure).message });
     }

@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
+import type { Engine } from "../gen/Engine";
 import type { Report } from "../gen/Report";
 import { partial } from "../test/fixtures";
 import { dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 
-const report = (connection: string, id: string, engine = "postgres") =>
+const report = (connection: string, id: string, engine: Engine = "postgres") =>
   partial<Report>({ snapshot: { connection, id, server: { engine }, taken_at: "2026-01-01T00:00:00Z" } });
-const target = { name: "shop", engine: "postgres", preference_scope: "saved" };
+const target = { name: "shop", engine: "postgres", preference_scope: "saved" } as const;
 const finding = "duplicate-index:shop.orders.ix_orders_status";
 
 test("dismissals follow a saved target across restart, rescan and rename and stay separate from imported reports", () => {

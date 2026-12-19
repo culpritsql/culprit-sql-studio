@@ -2,7 +2,7 @@ import { PlanDiffViewer, type PlanDiffNavigation } from "@culpritsql/plan-viewer
 import { ArrowLeftRight, ClipboardCopy, FileCode, Info } from "lucide-react";
 import { useMemo } from "react";
 import { ShareMenu } from "../components/ShareMenu";
-import { api, type ApiError } from "../lib/api";
+import { hostApi, type ApiError } from "../lib/api";
 import { engineFacts } from "../lib/engines";
 import { useHotkeys } from "../lib/hotkeys";
 import { t, useLanguage } from "../lib/i18n";
@@ -86,7 +86,7 @@ function SidePicker({ side, value, onChange }: { side: "A" | "B"; value: string;
 function ShareComparison({ comparison }: { comparison: Comparison }) {
   const { a, b, nameA, nameB, sources } = comparison;
   const exportDiff = (format: "markdown" | "html", redact: boolean) =>
-    api().then((client) => client.exportDiff(a.plan, b.plan, nameA, nameB, format, exportOptions(redact), sources));
+    hostApi().then((client) => client.exportDiff(a.plan, b.plan, nameA, nameB, format, exportOptions(redact), sources));
   return (
     <ShareMenu actions={[
       {

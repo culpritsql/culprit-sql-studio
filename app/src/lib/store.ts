@@ -8,7 +8,7 @@ import type { SavedQuery } from "../gen/SavedQuery";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
 import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
-import { api, errorMessage, type ApiError } from "./api";
+import { api, errorMessage, hostApi, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
 import { removeEditorTabs, renameEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
@@ -503,7 +503,7 @@ const archiveRequests = new LatestRequest();
 export async function loadArchives(): Promise<void> {
   const owns = archiveRequests.start();
   try {
-    const archives = await (await api()).warehouseConnections();
+    const archives = await (await hostApi()).warehouseConnections();
     if (owns()) setState({ archives });
   } catch {
     if (owns()) setState((s) => ({ archives: s.archives ?? [] }));

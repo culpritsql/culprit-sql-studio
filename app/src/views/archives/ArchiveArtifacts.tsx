@@ -4,7 +4,7 @@ import { ObservationList } from "../../components/ObservationList";
 import { PlanView } from "../../components/PlanView";
 import { useResource } from "../../lib/use-resource";
 import type { WarehouseArtifactReport } from "../../gen/WarehouseArtifactReport";
-import { api } from "../../lib/api";
+import { hostApi } from "../../lib/api";
 import { type ArchivedComparablePlan, extractComparablePlans } from "../../lib/archive-plan-compare";
 import { key, t, useLanguage } from "../../lib/i18n";
 import { compare as openInPlanCompare } from "../../lib/plans";
@@ -20,7 +20,7 @@ export function ArchiveArtifacts({ value }: { value: WarehouseArtifactReport }) 
   const [pinB, setPinB] = useState<ArchivedComparablePlan | null>(null);
   const comparison = useMemo(() => pinA && pinB ? { pinA, pinB, language } : null, [pinA, pinB, language]);
   const diffState = useResource(comparison, async ({ pinA, pinB }, signal) =>
-    (await api(signal)).diffPlans(pinA.plan, pinB.plan, pinA.label, pinB.label, null));
+    (await hostApi(signal)).diffPlans(pinA.plan, pinB.plan, pinA.label, pinB.label, null, signal));
 
   const byKey = useMemo(() => new Map(extracted.complete.map((item) => [item.key, item])), [extracted.complete]);
 

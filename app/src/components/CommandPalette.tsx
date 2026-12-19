@@ -8,6 +8,7 @@ import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { useHotkeys } from "../lib/hotkeys";
+import { isArchiveWeb } from "../lib/api";
 import { currentReport, loadSaved, openArchive, scan, setState, showConnections, switchToConnection, useStore, useWorkspace, type View } from "../lib/store";
 import { queryLabel } from "../lib/query-label";
 import { archiveName, archiveStore } from "./archive-names";
@@ -105,7 +106,8 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     // Unsearched, the palette lists where to go, then the findings, then what to do.
     const engine = connections.find((c) => c.name === active)?.engine;
     const sessions = !engine || can(engine, "sessions");
-    views().filter((v) => (active || v.view === "plans" || v.view === "connections" || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
+    const nativeWorkspace = !isArchiveWeb();
+    views().filter((v) => (active || v.view === "plans" || (nativeWorkspace && v.view === "connections") || v.view === "archives") && (v.view !== "live" || sessions)).forEach((v) =>
       list.push({ id: `view:${v.view}`, section: goTo, title: v.title, icon: icon(v.icon), run: () => goToView(v.view) }),
     );
     if (active && engine && engineFacts(engine).abilities.deadlocks) {
@@ -133,22 +135,24 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
     for (const l of languages().filter((l) => l.code !== language)) {
       list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (setLanguage(l.code), close()), searched: true });
     }
-    if (update.status === "available" || update.status === "failed") {
-      list.push({ id: "update-install", section: actions, title: t("ui.palette.update", { version: update.info.version }), icon: icon(<CircleArrowUp size={13} />), run: () => (close(), void installUpdate()) });
-    } else if (update.status === "ready") {
-      list.push({ id: "update-restart", section: actions, title: t("ui.palette.restart_to_update", { version: update.info.version }), icon: icon(<RotateCw size={13} />), run: () => void restartToUpdate() });
-    } else {
-      list.push({ id: "update-check", section: actions, title: t("ui.palette.check_updates"), icon: icon(<CircleArrowUp size={13} />), run: () => (close(), void checkForUpdates(true)) });
+    if (nativeWorkspace) {
+      if (update.status === "available" || update.status === "failed") {
+        list.push({ id: "update-install", section: actions, title: t("ui.palette.update", { version: update.info.version }), icon: icon(<CircleArrowUp size={13} />), run: () => (close(), void installUpdate()) });
+      } else if (update.status === "ready") {
+        list.push({ id: "update-restart", section: actions, title: t("ui.palette.restart_to_update", { version: update.info.version }), icon: icon(<RotateCw size={13} />), run: () => void restartToUpdate() });
+      } else {
+        list.push({ id: "update-check", section: actions, title: t("ui.palette.check_updates"), icon: icon(<CircleArrowUp size={13} />), run: () => (close(), void checkForUpdates(true)) });
+      }
+      list.push({
+        id: "update-auto",
+        section: actions,
+        title: autoCheck ? t("ui.palette.stop_daily_check") : t("ui.palette.daily_check"),
+        hint: autoCheck ? t("ui.palette.on") : t("ui.palette.off"),
+        icon: icon(<CircleArrowUp size={13} />),
+        run: () => (setAutoCheck(!autoCheck), close()),
+      });
+      list.push({ id: "new", section: actions, title: t("ui.palette.add_connection"), icon: icon(<Plus size={13} />), run: () => showConnections("new") });
     }
-    list.push({
-      id: "update-auto",
-      section: actions,
-      title: autoCheck ? t("ui.palette.stop_daily_check") : t("ui.palette.daily_check"),
-      hint: autoCheck ? t("ui.palette.on") : t("ui.palette.off"),
-      icon: icon(<CircleArrowUp size={13} />),
-      run: () => (setAutoCheck(!autoCheck), close()),
-    });
-    list.push({ id: "new", section: actions, title: t("ui.palette.add_connection"), icon: icon(<Plus size={13} />), run: () => showConnections("new") });
     if (active) saved?.forEach((q) => {
       const hint = q.connection ? t("ui.palette.saved_query_on", { connection: q.connection }) : t("ui.palette.saved_query");
       list.push({ id: `s:${q.name}`, section: t("ui.palette.section.saved"), title: t("ui.palette.run_saved", { name: q.name }), hint, icon: icon(<Bookmark size={13} />), run: () => setState({ view: "editor", editorSaved: { name: q.name, run: true }, palette: false }) });

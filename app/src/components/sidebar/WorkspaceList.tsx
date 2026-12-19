@@ -5,6 +5,7 @@ import type { WarehouseConnectionInfo } from "../../gen/WarehouseConnectionInfo"
 import { environmentLabel, groupByEnvironment } from "../../lib/environments";
 import { t } from "../../lib/i18n";
 import { useOverflowEdges } from "../../lib/overflow-edges";
+import { isArchiveWeb } from "../../lib/api";
 import { openArchive, sameArchive, showConnections, switchToConnection, useStore, useWorkspace, type Workspace } from "../../lib/store";
 import { EngineBadge } from "../EngineBadge";
 import { ArchiveMark } from "../ArchiveMark";
@@ -21,14 +22,15 @@ export function WorkspaceList() {
   const fade = `${edges.top ? " sidebar-list-fade-top" : ""}${edges.bottom ? " sidebar-list-fade-bottom" : ""}`;
   return (
     <div className="sidebar-workspaces">
-      <GroupHead label={t("ui.common.view.connections")} addLabel={t("ui.sidebar.add_connection")} onAdd={() => showConnections("new")} />
+      {isArchiveWeb() ? <GroupHead label={t("ui.archives.title")} /> :
+        <GroupHead label={t("ui.common.view.connections")} addLabel={t("ui.sidebar.add_connection")} onAdd={() => showConnections("new")} />}
       <div ref={list} className={`sidebar-list${fade}`}>
         {groupByEnvironment(connections).flatMap((group) => group.items).map((connection) => (
           <ConnectionRow key={connection.name} connection={connection} workspace={workspace} />
         ))}
         {archives.length > 0 && (
           <>
-            <GroupHead label={t("ui.archives.title")} addLabel={t("ui.sidebar.add_archive")} onAdd={() => showConnections("archive")} />
+            {!isArchiveWeb() && <GroupHead label={t("ui.archives.title")} addLabel={t("ui.sidebar.add_archive")} onAdd={() => showConnections("archive")} />}
             {archives.map((archive) => (
               <ArchiveRow key={JSON.stringify(archive.reference)} archive={archive} workspace={workspace} />
             ))}
@@ -39,13 +41,13 @@ export function WorkspaceList() {
   );
 }
 
-function GroupHead({ label, addLabel, onAdd }: { label: string; addLabel: string; onAdd: () => void }) {
+function GroupHead({ label, addLabel, onAdd }: { label: string; addLabel?: string; onAdd?: () => void }) {
   return (
     <div className="sidebar-group-head">
       <span>{label}</span>
-      <button type="button" className="sidebar-group-add" onClick={onAdd} aria-label={addLabel} title={addLabel}>
+      {onAdd && <button type="button" className="sidebar-group-add" onClick={onAdd} aria-label={addLabel} title={addLabel}>
         <Plus size={13} aria-hidden />
-      </button>
+      </button>}
     </div>
   );
 }

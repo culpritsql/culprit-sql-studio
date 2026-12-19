@@ -82,14 +82,14 @@ export function App() {
   useEffect(() => onScanFailureDisplay(setScanFailure), []);
 
   useEffect(() => installPlanPaste(() => getState().view), []);
-  useEffect(() => startUpdateChecks(), []);
+  useEffect(() => isArchiveWeb() ? undefined : startUpdateChecks(), []);
   // Saved archives sit in the sidebar beside connections; a host without any lists none.
   useEffect(() => { void loadArchives(); }, []);
 
   useEffect(() => {
-    if (isArchiveWeb() && getState().view === "connections") {
+    if (isArchiveWeb()) {
       // The read-only web archive opens on its estate: there is nothing to scan from here.
-      setState({ view: "archives", archiveMode: "fleet" });
+      if (getState().view === "connections") setState({ view: "archives", archiveMode: "fleet" });
       return;
     }
     let cancelled = false;
@@ -166,11 +166,13 @@ export function App() {
         </div>
       </main>
       {palette && <CommandPalette openDeadlocks={openDeadlockGraphs} />}
-      <SignInDialog />
+      {!isArchiveWeb() && <>
+        <SignInDialog />
+        <Suspense fallback={null}>
+          <ApprovalDialog />
+        </Suspense>
+      </>}
       {toast && <div className="toast">{toast}</div>}
-      <Suspense fallback={null}>
-        <ApprovalDialog />
-      </Suspense>
     </div>
   );
 }
@@ -281,7 +283,7 @@ function Workspace({ view, name, scanFailure }: { view: View; name: string; scan
   if (view === "editor" && connection) {
     return (
       <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-        <Editor key={editorScope(connection)} connection={connection} />
+        <Editor key={JSON.stringify([editorScope(connection), connection.preference_scope])} connection={connection} />
       </Suspense>
     );
   }

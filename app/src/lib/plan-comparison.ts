@@ -1,4 +1,4 @@
-import { api, type Api } from "./api";
+import { hostApi, type HostApi } from "./api";
 import { t } from "./i18n";
 import type { LoadedPlan, PlanSource } from "./plans";
 
@@ -24,7 +24,7 @@ export function comparisonFor(a: LoadedPlan, b: LoadedPlan): Comparison {
 export async function comparePlans(
   { a, b, nameA, nameB, sources }: Comparison,
   signal: AbortSignal,
-  connect: () => Promise<Pick<Api, "diffPlans">> = api,
+  connect: () => Promise<Pick<HostApi, "diffPlans">> = hostApi,
 ) {
   const client = await connect();
   signal.throwIfAborted();

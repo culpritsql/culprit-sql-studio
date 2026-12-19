@@ -3,6 +3,7 @@ import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { WarehouseConnectionInfo } from "../../gen/WarehouseConnectionInfo";
 import { groupByEnvironment } from "../../lib/environments";
 import { t } from "../../lib/i18n";
+import { isArchiveWeb } from "../../lib/api";
 import { currentReport, openArchive, sameArchive, showConnections, switchToConnection, useStore, useWorkspace, type Workspace } from "../../lib/store";
 import { EngineBadge } from "../EngineBadge";
 import { Menu, MenuGroup, MenuItem, MenuSeparator } from "../ui/Menu";
@@ -30,8 +31,12 @@ export function WorkspaceSwitcher() {
         </MenuGroup>
       )}
       {(connections.length > 0 || archives.length > 0) && <MenuSeparator />}
-      <MenuItem icon={<LayoutGrid size={14} />} onSelect={() => showConnections()}>{t("ui.sidebar.manage")}</MenuItem>
-      <MenuItem icon={<Plus size={14} />} onSelect={() => showConnections("archive")}>{t("ui.sidebar.add_archive")}</MenuItem>
+      {isArchiveWeb() ? (
+        <MenuItem icon={<LayoutGrid size={14} />} onSelect={() => openArchive(null)}>{t("ui.archives.title")}</MenuItem>
+      ) : <>
+        <MenuItem icon={<LayoutGrid size={14} />} onSelect={() => showConnections()}>{t("ui.sidebar.manage")}</MenuItem>
+        <MenuItem icon={<Plus size={14} />} onSelect={() => showConnections("archive")}>{t("ui.sidebar.add_archive")}</MenuItem>
+      </>}
     </Menu>
   );
 }

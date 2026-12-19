@@ -87,23 +87,49 @@ export interface ArchivePlanClient {
   ): Promise<ExportFile>;
 }
 
-async function sameOrigin<T>(
-  method: "GET" | "POST",
-  path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    signal,
-    credentials: "same-origin",
-    headers:
-      body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json() as Promise<T>;
+
+export interface ArchiveHttpOptions {
+  language?: () => string;
+  httpError?: (status: number, body: unknown) => unknown;
+  invalidResponse?: () => Error;
 }
+
+/** All archive reads return an object, except the connection directory which returns an array. */
+export function createArchiveTransport(options: ArchiveHttpOptions = {}): ArchiveTransport {
+  return async <T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> => {
+    signal?.throwIfAborted();
+    const response = await fetch(path, {
+      method,
+      signal,
+      credentials: "same-origin",
+      headers: {
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...(options.language ? { "x-culprit-lang": options.language() } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      // A failure can carry HTML or no body. A successful read must always carry JSON.
+      if (response.ok) throw options.invalidResponse?.() ?? error;
+    }
+    signal?.throwIfAborted();
+    if (!response.ok) {
+      throw options.httpError?.(response.status, payload) ?? new Error(`HTTP ${response.status}`);
+    }
+    const directory = path === "/api/archive/connections";
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload) !== directory) {
+      throw options.invalidResponse?.() ?? new TypeError("Invalid archive response");
+    }
+    return payload as T;
+  };
+}
+
+const sameOrigin = createArchiveTransport();
 
 export function createArchiveClient(
   send: ArchiveTransport = sameOrigin,

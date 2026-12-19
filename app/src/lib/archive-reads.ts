@@ -7,6 +7,7 @@ import type { WarehouseFleetReport } from "../gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../gen/WarehouseFleetRequest";
 import type { WarehouseFleetRow } from "../gen/WarehouseFleetRow";
 import type { WarehouseWindowQuery } from "../gen/WarehouseWindowQuery";
+import type { ArchiveReader } from "../../../packages/culprit-archive-client/src/index";
 import type { WarehousesApi } from "./api/warehouses";
 import { type ArtifactSelection, artifactRequest, matchesArtifactRequest } from "./archive-artifacts";
 import { matchesFleetRequest } from "./archive-fleet";
@@ -14,7 +15,8 @@ import { archiveSearchWindowInputs, archiveTimeInput, archiveUtcInput } from "./
 import { matchesWindowRequest } from "./archive-window";
 import { t } from "./i18n";
 
-export type ArchiveLoader = (signal?: AbortSignal) => Promise<WarehousesApi>;
+export type ArchiveLoader = (signal?: AbortSignal) => Promise<ArchiveReader>;
+export type ArchiveManagerLoader = (signal?: AbortSignal) => Promise<WarehousesApi>;
 export type RangeInputs = { from: string; until: string };
 export const EMPTY_RANGE: RangeInputs = { from: "", until: "" };
 
