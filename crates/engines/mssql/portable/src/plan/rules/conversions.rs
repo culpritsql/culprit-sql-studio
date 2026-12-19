@@ -5,7 +5,7 @@ use culprit_model::{i18n::Message, message};
 
 use super::conditions;
 use super::predicates::{column_reference, current_conversions, native_conversion_owner, native_conversion_references};
-use crate::plan::convert_calls;
+use crate::plan::implicit_conversions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
@@ -179,12 +179,13 @@ fn selected_references(
     column: &str,
     target: &str,
 ) -> Vec<Vec<String>> {
-    convert_calls(expression)
+    implicit_conversions(expression)
         .into_iter()
-        .filter(|(to, operand)| {
-            *to == target && column_reference(plan, operand).is_some_and(|reference| reference.label == column)
+        .filter(|call| {
+            call.target == target
+                && column_reference(plan, call.operand).is_some_and(|reference| reference.label == column)
         })
-        .filter_map(|(_, operand)| scoped_references(plan, dialect, operand, None))
+        .filter_map(|call| scoped_references(plan, dialect, call.operand, None))
         .flatten()
         .collect()
 }
@@ -197,9 +198,9 @@ fn matches_conversion(
     selected: &[Vec<String>],
     node: Option<&PlanNode>,
 ) -> bool {
-    convert_calls(expression).into_iter().any(|(to, operand)| {
-        to == target
-            && scoped_references(plan, dialect, operand, node)
+    implicit_conversions(expression).into_iter().any(|call| {
+        call.target == target
+            && scoped_references(plan, dialect, call.operand, node)
                 .is_some_and(|references| references.iter().any(|reference| selected.contains(reference)))
     })
 }

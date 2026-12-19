@@ -50,6 +50,8 @@ fn shared_and_native_conversion_readers_agree_on_quoted_columns_nested_calls_and
         ("CONVERT_IMPLICIT(int,[@p],0)", 0),
         ("N'CONVERT_IMPLICIT(int,[a].[name],0)'", 0),
         ("CONVERT_IMPLICIT(int,[a].[unfinished", 0),
+        ("CONVERT_IMPLICIT(int,[a].[name],", 0),
+        ("CONVERT_IMPLICIT(int,[a].[name],0", 0),
     ] {
         let shared = culprit_plans::insights::predicates::current_conversions_in(
             source.portable(),
