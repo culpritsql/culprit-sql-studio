@@ -62,6 +62,10 @@ struct Adapters {
     destination: Box<dyn StoreWriteDestination>,
     contract: Contract,
 }
+enum RecoveryStart {
+    Initialize,
+    Open,
+}
 struct ConfiguredAdapters {
     workspace: Workspace,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
@@ -105,23 +109,16 @@ impl ConfiguredAdapters {
         )?;
         Ok(Self { workspace, credentials, recovery: transport, destination, contract })
     }
+    async fn open(self, start: RecoveryStart) -> Result<Adapters> {
+        let Self { workspace, credentials, recovery: transport, destination, contract } = self;
+        let recovery = Arc::new(match start {
+            RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
+            RecoveryStart::Open => ObjectRecoveryStore::open(transport, contract.clone()).await?,
+        });
+        Ok(Adapters { workspace, credentials, recovery, destination, contract })
+    }
 }
 impl Adapters {
-    async fn open(
-        config: &CollectorConfig,
-        initialize: bool,
-        mode: SourceMode,
-        runtime: &CollectorRuntime,
-    ) -> Result<Self> {
-        let ConfiguredAdapters { workspace, credentials, recovery: transport, destination, contract } =
-            ConfiguredAdapters::new(config, mode, runtime)?;
-        let recovery = Arc::new(if initialize {
-            ObjectRecoveryStore::create(transport, contract.clone()).await?
-        } else {
-            ObjectRecoveryStore::open(transport, contract.clone()).await?
-        });
-        Ok(Self { workspace, credentials, recovery, destination, contract })
-    }
     fn activate_sources(mut self, config: &CollectorConfig) -> Result<Self> {
         self.workspace = bind_sources(self.workspace, config, self.credentials.as_ref())?;
         Ok(self)
@@ -166,7 +163,7 @@ async fn run_with_runtime(
 ) -> Result<FleetSummary> {
     // Startup must inspect durable source debt and restore native evidence before resolving source profiles.
     // Explicit validate() still checks every configured source offline.
-    ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime)?;
+    let delivery = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime)?;
     if mode == SourceMode::DeliveryOnly && max_work.is_some() {
         return Err(DeliveryProblem::InvalidContract.error());
     }
@@ -175,9 +172,10 @@ async fn run_with_runtime(
         health.source_disabled()?;
     }
     let probes = HealthServer::bind(config.health_listen, health.clone()).await?;
+    let observed = ObservedReporter { health: &health, delegate: reporter };
     with_background(
         cancellation,
-        run_configured(runtime, config, mode, cancellation, max_work, reporter, &health),
+        run_configured(runtime, config, delivery, mode, cancellation, max_work, observed),
         probes.run(cancellation),
     )
     .await
@@ -185,13 +183,15 @@ async fn run_with_runtime(
 async fn run_configured(
     runtime: &CollectorRuntime,
     config: &CollectorConfig,
+    delivery: ConfiguredAdapters,
     mode: SourceMode,
     cancellation: &CancellationToken,
     max_work: Option<u32>,
-    reporter: &dyn ServiceReporter,
-    health: &CollectorHealth,
+    observed: ObservedReporter<'_>,
 ) -> Result<FleetSummary> {
-    let mut adapters = Adapters::open(config, false, SourceMode::DeliveryOnly, runtime).await?;
+    let health = observed.health;
+    let reporter = observed.delegate;
+    let mut adapters = delivery.open(RecoveryStart::Open).await?;
     if cancellation.is_cancelled() {
         return Ok(FleetSummary::default());
     }
@@ -285,12 +285,11 @@ async fn run_configured(
         health.source_paused()?;
         reporter.source_paused(&CollectionStop::CancellationUnconfirmed.error())?;
     }
-    let reporter = ObservedReporter { health, delegate: reporter };
     health.initialized()?;
     let synthesis_delivery = outbox.delivery();
     let work = async {
         if mode == SourceMode::DeliveryOnly || source_paused {
-            run_delivery(&mut delivery, cancellation, &reporter).await?;
+            run_delivery(&mut delivery, cancellation, &observed).await?;
             if source_paused {
                 return Err(CollectionStop::CancellationUnconfirmed.error());
             }
@@ -301,19 +300,19 @@ async fn run_configured(
             if max_work.is_some() {
                 return Err(CollectionStop::SourceNotReady.error());
             }
-            run_delivery(&mut delivery, cancellation, &reporter).await?;
+            run_delivery(&mut delivery, cancellation, &observed).await?;
             return Ok(FleetSummary::default());
         };
         let backend = enrollment.backend(&adapters.workspace);
         let fleet = FleetJournal::open(&config.state.join("fleet"), inventory, &config.shard).await?;
         let source = FleetRunner::new(&backend, inventory, &config.shard, &fleet, &mut outbox)?
             .with_recovery(&*adapters.recovery)?;
-        CollectorService::new(source, delivery).run(cancellation, max_work, &reporter).await
+        CollectorService::new(source, delivery).run(cancellation, max_work, &observed).await
     };
     let background = with_background(
         cancellation,
         refresh_health(health_sources, health, cancellation),
-        synthesis::run(synthesis_delivery, &automatic, cancellation, health, &reporter),
+        synthesis::run(synthesis_delivery, &automatic, cancellation, health, &observed),
     );
     with_background(cancellation, work, background).await
 }

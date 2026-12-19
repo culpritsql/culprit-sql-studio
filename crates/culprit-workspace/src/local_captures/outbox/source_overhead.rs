@@ -9,25 +9,7 @@ use culprit_core::{
 use culprit_model::error::Result;
 use culprit_model::message;
 
-impl OutboxCaptureReader {
-    pub(super) fn metadata_projection(
-        &self,
-        label: String,
-    ) -> impl FnOnce(Option<InspectedCaptureManifest>) -> Result<LocalCapturedAnalysis> + Send + 'static {
-        #[cfg(test)]
-        let boundary = self.projection_boundary.clone();
-        move |capture| {
-            let result =
-                explain(label, capture).map(|analysis| LocalCapturedAnalysis::SourceOverhead(Box::new(analysis)));
-            #[cfg(test)]
-            if let Some(boundary) = boundary {
-                boundary()?;
-            }
-            result
-        }
-    }
-}
-fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
+pub(super) fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
     let Some(capture) = capture else {
         let reason = message!("view.source_overhead.initial_missing");
         return Ok(LocalSourceOverhead {

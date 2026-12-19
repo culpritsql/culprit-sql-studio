@@ -19,6 +19,8 @@ use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedStreamRows};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 mod blocking;
+mod projection;
+use projection::CaptureProjection;
 mod source_overhead;
 
 enum LocalOutbox {
@@ -147,7 +149,8 @@ impl OutboxCaptureReader {
             .map_err(|_| DeliveryProblem::Storage.error())?;
         check(&operation)?;
         let permit = Arc::new(permit);
-        let route_engine = admitted_route.as_ref().map(|route| route.owner.id());
+        let projection = CaptureProjection::new(self, analysis, admitted_route);
+        let route_engine = projection.route_engine();
         let captured = if matches!(analysis.read_plan(), LocalCaptureReadPlan::SourceOverhead)
             && let LocalOutbox::Directory(directory) = &self.source
         {
@@ -157,13 +160,13 @@ impl OutboxCaptureReader {
                 self.budget,
                 operation,
                 permit,
-                self.metadata_projection(label.to_owned()),
+                projection.metadata(label.to_owned()),
             )
             .await?
         } else {
             match &self.source {
                 LocalOutbox::Delivery(delivery) => {
-                    self.project(delivery, lookup, label, analysis, operation, permit.clone(), admitted_route).await
+                    projection.read(delivery, lookup, label, operation, permit.clone()).await
                 }
                 LocalOutbox::Directory(directory) => {
                     let directory = directory.clone();
@@ -183,17 +186,7 @@ impl OutboxCaptureReader {
                     .map_err(|_| DeliveryProblem::Storage.error())??;
                     let ownership = DirectoryOwnership { outbox, permit };
                     let delivery = ownership.outbox.delivery();
-                    let result = self
-                        .project(
-                            &delivery,
-                            lookup,
-                            label,
-                            analysis,
-                            operation,
-                            ownership.permit.clone(),
-                            admitted_route,
-                        )
-                        .await;
+                    let result = projection.read(&delivery, lookup, label, operation, ownership.permit.clone()).await;
                     drop(delivery);
                     drop(ownership);
                     result
@@ -202,218 +195,6 @@ impl OutboxCaptureReader {
         };
         captured.admit_in(&self.roster, route_engine.as_ref())?;
         Ok(captured)
-    }
-
-    #[allow(clippy::too_many_arguments)] // The collector owns and retains the reader permit.
-    async fn project(
-        &self,
-        delivery: &OutboxDelivery,
-        lookup: CaptureLookup<'_>,
-        label: &str,
-        analysis: LocalCaptureAnalysisKind,
-        operation: culprit_model::limits::OperationHandle,
-        permit: Arc<OwnedSemaphorePermit>,
-        admitted_route: Option<AdmittedCaptureRoute>,
-    ) -> Result<LocalCapturedAnalysis> {
-        #[cfg(test)]
-        let boundary = self.projection_boundary.clone();
-        match analysis.read_plan() {
-            LocalCaptureReadPlan::IncidentHistory => {
-                let (roster, route_engine) = match &admitted_route {
-                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
-                    None => (self.roster.clone(), None),
-                };
-                delivery
-                    .with_completed_diagnostics(lookup, self.budget, operation, permit, move |capture| {
-                        if capture.records().len() != capture.row_ordinals().len() {
-                            return Err(invalid());
-                        }
-                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
-                        culprit_evidence::original_projection::admit_records_in(
-                            capture.source(),
-                            capture.records().iter(),
-                            &roster,
-                        )?;
-                        let rows = capture
-                            .records()
-                            .iter()
-                            .zip(capture.row_ordinals())
-                            .map(|(row, ordinal)| (row, *ordinal))
-                            .collect::<Vec<_>>();
-                        let report =
-                            crate::incident_history::from_original(capture.source(), capture.original(), &rows, true)?;
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        Ok(LocalCapturedAnalysis::IncidentHistory(Box::new(LocalIncidentHistory {
-                            connection: capture.connection().into(),
-                            engine: capture.source().target.engine(),
-                            original: capture.original().clone(),
-                            report: Box::new(report),
-                            collected_from: capture.collected_from().into(),
-                            collected_until: capture.collected_until().into(),
-                            bytes_read: capture.bytes_read(),
-                        })))
-                    })
-                    .await
-            }
-
-            LocalCaptureReadPlan::SourceOverhead => {
-                delivery
-                    .with_inspected_manifest(
-                        lookup,
-                        self.budget,
-                        operation,
-                        permit,
-                        self.metadata_projection(label.to_owned()),
-                    )
-                    .await
-            }
-            LocalCaptureReadPlan::ResourceSamples => {
-                let (roster, route_engine) = match &admitted_route {
-                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
-                    None => (self.roster.clone(), None),
-                };
-                delivery
-                    .with_completed_resource_samples(lookup, self.budget, operation, permit, move |capture| {
-                        let result = mssql::resource_samples(analysis, capture, &roster, route_engine.as_ref());
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        result
-                    })
-                    .await
-            }
-
-            LocalCaptureReadPlan::Replication => {
-                let (roster, route_engine) = match &admitted_route {
-                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
-                    None => (self.roster.clone(), None),
-                };
-                delivery
-                    .with_completed_snapshot(
-                        lookup,
-                        SnapshotDataset::Replication,
-                        self.budget,
-                        operation,
-                        permit,
-                        move |capture| {
-                            super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
-                            culprit_evidence::original_projection::admit_records_in(
-                                capture.source(),
-                                capture.records().iter(),
-                                &roster,
-                            )?;
-                            let result = explain_replication(capture)
-                                .map(|read| LocalCapturedAnalysis::Replication(Box::new(read)));
-                            #[cfg(test)]
-                            if let Some(boundary) = boundary {
-                                boundary()?;
-                            }
-                            result
-                        },
-                    )
-                    .await
-            }
-            selection @ (LocalCaptureReadPlan::QueryRuntime | LocalCaptureReadPlan::QueryWaits) => {
-                let (roster, route_engine) = match &admitted_route {
-                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
-                    None => (self.roster.clone(), None),
-                };
-                let selection = if matches!(selection, LocalCaptureReadPlan::QueryRuntime) {
-                    crate::collector::outbox::QueryHistoryReadKind::Runtime
-                } else {
-                    crate::collector::outbox::QueryHistoryReadKind::Waits
-                };
-                delivery
-                    .with_completed_query_history(lookup, selection, self.budget, operation, permit, move |capture| {
-                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
-                        roster.admit_value(capture.source())?;
-                        let result = explain_history(capture, analysis, &roster);
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        result
-                    })
-                    .await
-            }
-            LocalCaptureReadPlan::Snapshot(datasets) => {
-                let (roster, admitted_owner) = match admitted_route {
-                    Some(route) => (route.roster, Some(route.owner)),
-                    None => (self.roster.clone(), None),
-                };
-                delivery
-                    .with_completed_snapshots(lookup, datasets, self.budget, operation, permit, move |capture| {
-                        let owner = match admitted_owner {
-                            Some(owner) => {
-                                super::require_owner(&capture.source().target.engine(), &roster, Some(&owner.id()))?;
-                                owner
-                            }
-                            None => roster.require(&capture.source().target.engine())?,
-                        };
-                        culprit_evidence::original_projection::admit_records_in(
-                            capture.source(),
-                            capture.records().iter(),
-                            &roster,
-                        )?;
-                        let result = explain_snapshot(capture, analysis, owner, &roster);
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        result
-                    })
-                    .await
-            }
-            LocalCaptureReadPlan::Activity => {
-                let (roster, route_engine) = match &admitted_route {
-                    Some(route) => (route.roster.clone(), Some(route.owner.id())),
-                    None => (self.roster.clone(), None),
-                };
-                delivery
-                    .with_completed_activity(lookup, self.budget, operation, permit, move |capture| {
-                        super::require_owner(&capture.source().target.engine(), &roster, route_engine.as_ref())?;
-                        culprit_evidence::original_projection::admit_records_in(
-                            capture.source(),
-                            capture.records().iter(),
-                            &roster,
-                        )?;
-                        let original = blocking::local_read(capture)?;
-                        let report =
-                            Box::new(culprit_core::analysis::session_census::explain_frame(&original.frame()?)?);
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        Ok(LocalCapturedAnalysis::SessionCensus(Box::new(LocalSessionCensus { original, report })))
-                    })
-                    .await
-            }
-            LocalCaptureReadPlan::Blocking => {
-                let roster = self.roster.clone();
-                let blocking_owner = admitted_route.map(|route| route.owner);
-                let project = move |capture| {
-                    let result = blocking::explain(capture, blocking_owner, &roster)
-                        .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
-                    #[cfg(test)]
-                    if let Some(boundary) = boundary {
-                        boundary()?;
-                    }
-                    result
-                };
-                match blocking_owner {
-                    Some(engine) => {
-                        delivery
-                            .with_completed_blocking_in(lookup, self.budget, operation, permit, engine, project)
-                            .await
-                    }
-                    None => delivery.with_completed_blocking(lookup, self.budget, operation, permit, project).await,
-                }
-            }
-        }
     }
 }
 impl LocalCaptureReader for OutboxCaptureReader {

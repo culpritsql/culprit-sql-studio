@@ -114,7 +114,7 @@ impl CollectorRuntime {
     }
     /// Explicit namespace provisioning. Normal startup refuses a missing remote history.
     pub async fn initialize(&self, config: &CollectorConfig) -> Result<()> {
-        Adapters::open(config, true, SourceMode::Collect, self).await.map(|_| ())
+        ConfiguredAdapters::new(config, SourceMode::Collect, self)?.open(RecoveryStart::Initialize).await.map(|_| ())
     }
     /// The host must first establish that the previous source owner is quiescent.
     /// A storage epoch fences writes, never an orphan SQL request. Delivery-only mode needs no source assertion.

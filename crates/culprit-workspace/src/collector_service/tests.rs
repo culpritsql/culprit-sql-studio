@@ -13,6 +13,7 @@ use culprit_protocol::{
     collector_fleet::{ActivityPolicy, MonitoringPolicy},
 };
 use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) fn config(root: &Path) -> CollectorConfig {
     let workspace = root.join("workspace");
@@ -174,7 +175,15 @@ impl culprit_evidence::delivery::object_store::transport::ObjectTransport for No
         panic!("offline object upload")
     }
 }
-struct ExternalRecovery;
+struct ExternalRecovery {
+    transport: Arc<dyn culprit_evidence::delivery::object_store::transport::ObjectTransport>,
+    configurations: AtomicUsize,
+}
+impl ExternalRecovery {
+    fn new(transport: impl culprit_evidence::delivery::object_store::transport::ObjectTransport + 'static) -> Self {
+        Self { transport: Arc::new(transport), configurations: AtomicUsize::new(0) }
+    }
+}
 impl culprit_evidence::delivery::object_store::provider::RecoveryProvider for ExternalRecovery {
     fn name(&self) -> &str {
         "external"
@@ -187,31 +196,67 @@ impl culprit_evidence::delivery::object_store::provider::RecoveryProvider for Ex
     ) -> Result<culprit_evidence::delivery::object_store::provider::RecoveryTarget> {
         assert_eq!(profile, "external-profile");
         assert_eq!(options["namespace"], "foreign");
+        self.configurations.fetch_add(1, Ordering::SeqCst);
         Ok(culprit_evidence::delivery::object_store::provider::RecoveryTarget {
-            transport: Arc::new(NoObjectWork),
+            transport: self.transport.clone(),
             access_scope: "external:foreign".into(),
         })
     }
 }
-#[test]
-fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configuration_or_io() {
-    let root = tempfile::tempdir().unwrap();
-    let mut config = config(root.path());
+fn external_config(root: &Path) -> CollectorConfig {
+    let mut config = config(root);
     config.recovery = RecoveryConfig {
         provider: "external".into(),
         options: RecoveryOptions::from_entries([("namespace", "foreign")]).unwrap(),
         credential: "external-profile".into(),
     };
+    config
+}
+
+#[test]
+fn recovery_plugins_use_the_same_runtime_registration_without_builtin_configuration_or_io() {
+    let root = tempfile::tempdir().unwrap();
+    let config = external_config(root.path());
     assert!(
         CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&config)
             .is_err()
     );
     let runtime = CollectorRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_recovery_provider(Arc::new(ExternalRecovery))
+        .with_recovery_provider(Arc::new(ExternalRecovery::new(NoObjectWork)))
         .unwrap();
     runtime.validate(&config).unwrap();
-    assert!(runtime.with_recovery_provider(Arc::new(ExternalRecovery)).is_err());
+    assert!(runtime.with_recovery_provider(Arc::new(ExternalRecovery::new(NoObjectWork))).is_err());
+    assert!(!config.state.exists());
+}
+
+#[tokio::test]
+async fn startup_opens_the_validated_recovery_transport_once_before_source_activation() {
+    struct NoWork;
+    impl ServiceReporter for NoWork {
+        fn source_paused(&self, _: &culprit_model::Error) -> Result<()> {
+            panic!("source work before recovery")
+        }
+        fn collection(&self, _: &FleetCollectionEvent) -> Result<()> {
+            panic!("collection before recovery")
+        }
+        fn delivery(&self, _: Option<&DeliveryEntry>, _: Result<DeliveryEntry>) -> Result<()> {
+            panic!("delivery before recovery")
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let mut config = external_config(root.path());
+    config.health_listen.set_port(0);
+    // The target cannot be activated. The missing recovery root must still fail first.
+    config.workspace = root.path().join("no-source");
+    let recovery = Arc::new(ExternalRecovery::new(culprit_evidence::analytical::test_support::Blobs::default()));
+    let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_recovery_provider(recovery.clone())
+        .unwrap();
+    let error =
+        runtime.run(&config, SourceMode::Collect, &CancellationToken::new(), Some(1), &NoWork).await.unwrap_err();
+    assert_eq!(error.detail, DeliveryProblem::NotReady.error().detail);
+    assert_eq!(recovery.configurations.load(Ordering::SeqCst), 1);
     assert!(!config.state.exists());
 }
 

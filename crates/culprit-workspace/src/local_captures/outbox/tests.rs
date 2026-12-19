@@ -567,7 +567,7 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
 
     let full_roster = Arc::new(culprit_portable_roster::builtin_roster());
     for kind in kinds {
-        let fixture = settlement::fixture(kind).await;
+        let mut fixture = settlement::fixture(kind).await;
         let actual_engine =
             fixture.manifest.description.as_ref().expect("complete fixture carries source description").target.engine();
         let other_engine = if actual_engine == culprit_portable_roster::engine_ids::POSTGRES {
@@ -581,48 +581,9 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
         let delivery = fixture.outbox.as_ref().unwrap().delivery();
         let reader = OutboxCaptureReader::delivery(delivery.clone(), Default::default(), full_roster.clone()).unwrap();
 
-        // 1. Positive control: matching route engine under full roster succeeds.
-        let guard = OperationGuard::new(reader.timeout()).unwrap();
-        let ok = reader
-            .analyze_authorized(AuthorizedLocalCaptureRequest {
-                authority: CaptureReadAuthority {
-                    alias: "local-evidence".into(),
-                    id: "local-evidence".into(),
-                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
-                    check: Arc::new(|| Ok(())),
-                    roster: full_roster.clone(),
-                    engine: actual_engine.clone(),
-                },
-                observation_id: id,
-                analysis: kind,
-                operation: guard.handle(),
-            })
-            .await;
-        assert!(ok.is_ok(), "matching route engine for {kind:?} ({actual_engine}) should succeed: {ok:?}");
+        assert_scoped_admission(&reader, id, kind, &actual_engine, &other_engine).await;
 
-        // 2. Mismatched route engine: full roster admits both engines, but route engine != capture engine -> refused.
-        let guard = OperationGuard::new(reader.timeout()).unwrap();
-        let mismatched = reader
-            .analyze_authorized(AuthorizedLocalCaptureRequest {
-                authority: CaptureReadAuthority {
-                    alias: "local-evidence".into(),
-                    id: "local-evidence".into(),
-                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
-                    check: Arc::new(|| Ok(())),
-                    roster: full_roster.clone(),
-                    engine: other_engine.clone(),
-                },
-                observation_id: id,
-                analysis: kind,
-                operation: guard.handle(),
-            })
-            .await;
-        assert!(
-            mismatched.is_err(),
-            "OutboxCaptureReader must refuse mismatched route engine {other_engine} for {kind:?} ({actual_engine})"
-        );
-
-        // 3. Excluded engine in reader roster: scoped analyze and local-by-id analyze both refuse.
+        // The reader's roster is independent of the owner admitted by a route.
         let restricted =
             OutboxCaptureReader::delivery(delivery.clone(), Default::default(), subset_roster.clone()).unwrap();
         let guard = OperationGuard::new(restricted.timeout()).unwrap();
@@ -656,6 +617,45 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
             denied_by_id.is_err(),
             "OutboxLocalCaptureReader::analyze must refuse {kind:?} ({actual_engine}) when excluded from roster"
         );
+
+        drop((reader, restricted, restricted_local));
+        drop(fixture.outbox.take());
+        let directory =
+            OutboxCaptureReader::directory(fixture.directory.clone(), Default::default(), full_roster.clone()).unwrap();
+        assert_scoped_admission(&directory, id, kind, &actual_engine, &other_engine).await;
+    }
+}
+
+async fn assert_scoped_admission(
+    reader: &OutboxCaptureReader,
+    id: &str,
+    kind: LocalCaptureAnalysisKind,
+    actual_engine: &culprit_model::EngineId,
+    other_engine: &culprit_model::EngineId,
+) {
+    let excluded = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(other_engine)).unwrap());
+    for (roster, engine, allowed) in [
+        (reader.roster.clone(), actual_engine, true),
+        (reader.roster.clone(), other_engine, false),
+        (excluded, actual_engine, false),
+    ] {
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let result = reader
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: "local-evidence".into(),
+                    generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster,
+                    engine: engine.clone(),
+                },
+                observation_id: id,
+                analysis: kind,
+                operation: guard.handle(),
+            })
+            .await;
+        assert_eq!(result.is_ok(), allowed, "{kind:?} for {actual_engine} via {engine} returned {result:?}");
     }
 }
 
