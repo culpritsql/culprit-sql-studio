@@ -412,7 +412,7 @@ mod tests {
                 high_findings: 2,
                 actionable_findings: 3,
                 recent_regressions: 1,
-                recent_changes: 1,
+                recent_changes: 3,
                 input_read_complete: true,
                 limitations: vec![],
                 telemetry: None,
@@ -449,6 +449,8 @@ mod tests {
         let fleet_json = body(&fleet_res);
         assert_eq!(fleet_json["rows"][0]["connection_alias"], "orders-prod");
         assert_eq!(fleet_json["rows"][0]["active_incidents"], 1);
+        assert_eq!(fleet_json["rows"][0]["recent_changes"], 3);
+        assert_eq!(fleet_json["rows"][0]["recent_regressions"], 1);
         assert_eq!(fleet_json["rows"][0]["needs_attention"], true);
 
         // 2. warehouse_plan_insights

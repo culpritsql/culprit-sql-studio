@@ -141,6 +141,7 @@ impl CulpritMcp {
                     "uncertain_incidents": row.uncertain_incidents,
                     "high_findings": row.high_findings,
                     "actionable_findings": row.actionable_findings,
+                    "recent_changes": row.recent_changes,
                     "recent_regressions": row.recent_regressions,
                     "latest_collected_until": row.latest_collected_until,
                     "latest_observed_until": row.latest_observed_until,

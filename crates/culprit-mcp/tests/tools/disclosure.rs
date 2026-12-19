@@ -1449,7 +1449,7 @@ impl SweepWarehouse {
                 high_findings: 2,
                 actionable_findings: 3,
                 recent_regressions: 1,
-                recent_changes: 1,
+                recent_changes: 2,
                 input_read_complete: true,
                 limitations: vec![],
                 telemetry: None,
@@ -2722,7 +2722,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                 );
             }
             "resources" => assert_eq!(body["resources"].as_array().unwrap().len(), 1),
-            "fleet_attention" => assert_eq!(body["rows"].as_array().unwrap().len(), 1),
+            "fleet_attention" => {
+                assert_eq!(body["rows"].as_array().unwrap().len(), 1);
+                assert_eq!(body["rows"][0]["recent_changes"], 2);
+                assert_eq!(body["rows"][0]["recent_regressions"], 1);
+            }
             "incident" => assert!(!body["incidents"].as_array().unwrap().is_empty()),
             "warehouse_plan_insights" => {
                 assert_eq!(body["engine"], "mssql");

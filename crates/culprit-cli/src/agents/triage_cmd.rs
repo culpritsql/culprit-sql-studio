@@ -62,6 +62,7 @@ pub struct WarehouseTriageReport {
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
+    pub recent_changes: u32,
     pub recent_regressions: u32,
     pub findings: Vec<TriageFindingBrief>,
     pub lint_gate: TriageLintGate,
@@ -81,6 +82,7 @@ pub struct TriageEvaluationInput<'a> {
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
+    pub recent_changes: u32,
     pub recent_regressions: u32,
     pub findings: Vec<(culprit_core::Finding, Option<String>)>,
     pub snapshot: culprit_core::ResolvedSnapshot<'a>,
@@ -96,6 +98,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         window,
         active_incidents,
         high_findings,
+        recent_changes,
         recent_regressions,
         findings,
         snapshot,
@@ -110,7 +113,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
     }
 
     for (finding, raw_query) in findings {
-        if !finding.is_actionable() || finding.inactive {
+        if !finding.is_actionable() {
             continue;
         }
         let source_locations =
@@ -160,6 +163,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         window,
         active_incidents,
         high_findings,
+        recent_changes,
         recent_regressions,
         findings: briefs,
         lint_gate,
@@ -361,6 +365,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         window,
         active_incidents: selected.active_incidents,
         high_findings: selected.high_findings,
+        recent_changes: selected.recent_changes,
         recent_regressions: selected.recent_regressions,
         findings: extracted,
         snapshot: culprit_workspace::resolve_snapshot(&snapshot, ws.roster())?,
@@ -442,6 +447,7 @@ mod tests {
             window: window.clone(),
             active_incidents: 0,
             high_findings: 1,
+            recent_changes: 2,
             recent_regressions: 1,
             findings: vec![(report.findings[0].clone(), Some(sql_with_tag.into()))],
             snapshot: culprit_workspace::resolve_snapshot(&report.snapshot, ws.roster()).unwrap(),
@@ -450,6 +456,7 @@ mod tests {
         })
         .unwrap();
         assert!(!blocked.lint_gate.passed);
+        assert_eq!((blocked.recent_changes, blocked.recent_regressions), (2, 1));
         assert!(!blocked.lint_gate.blocking_titles.is_empty());
         assert!(blocked.pr_markdown.contains("app/repositories/order_repo.rs:142"));
         assert!(blocked.pr_markdown.contains("culprit verify orders-prod"));
@@ -463,6 +470,7 @@ mod tests {
             window,
             active_incidents: 0,
             high_findings: 1,
+            recent_changes: 1,
             recent_regressions: 0,
             findings: vec![(report.findings[0].clone(), Some(sql_with_tag.into()))],
             snapshot: culprit_workspace::resolve_snapshot(&report.snapshot, ws.roster()).unwrap(),
@@ -471,6 +479,7 @@ mod tests {
         })
         .unwrap();
         assert!(passed.lint_gate.passed);
+        assert_eq!((passed.recent_changes, passed.recent_regressions), (1, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
