@@ -1,0 +1,92 @@
+import { expect, test } from "bun:test";
+import pg from "../../../fixtures/demo/pg-demo.report.json" with { type: "json" };
+import sqlite from "../../../fixtures/demo/sqlite-demo.report.json" with { type: "json" };
+import type { Report } from "../gen/Report";
+import { fromRust } from "../test/fixtures";
+import { demoApi } from "./demo-api";
+import { demoActivity } from "./demo-api/activity";
+import { demoConnections } from "./demo-api/connections";
+import { demoEditorApi } from "./demo-api/editor";
+import { demoApprovals } from "./demo-api/host";
+import { demoPlans } from "./demo-api/plans";
+import { demoReports } from "./demo-api/reports";
+import { demoWorkspace } from "./demo-api/workspace";
+import { refusal } from "./engines";
+import { savedConnectionTarget } from "./saved-target";
+
+test("rename keeps the same report, query plan, editor catalog and approval target in one demo only", async () => {
+  const report = fromRust<Report>(pg);
+  const workspace = demoWorkspace([report]);
+  const connections = demoConnections(workspace);
+  const reports = demoReports(workspace);
+  const plans = demoPlans(workspace, "mssql");
+  const editor = demoEditorApi(workspace);
+  const approvals = demoApprovals(workspace, true, "unused");
+  const original = (await connections.connections())[0]!;
+  const target = await connections.renameConnection(savedConnectionTarget(original), "customer-staging");
+  expect(target.preference_scope).toBe(original.preference_scope);
+  await expect(reports.latestReport(original, null, null)).rejects.toMatchObject({ code: "not_found" });
+  const latest = await reports.latestReport(target, 45, null);
+  expect(latest?.snapshot.scan_request?.window_minutes).toBe(45);
+  expect((await reports.reportAt(target, report.snapshot.id)).snapshot.scan_request).toEqual(report.snapshot.scan_request);
+  expect(await reports.latestReport(target, 45, { id: "another-population", qualifiers: {} })).toBeNull();
+  const query = report.snapshot.workload!.queries.find((query) => query.plan)!;
+  expect(await plans.queryPlan(target.name, query.id, null)).toEqual(query.plan);
+  expect((await editor.catalog(target.name)).tables).toHaveLength(report.snapshot.tables.length);
+  expect((await editor.catalog(original.name)).tables).toHaveLength(0);
+  await approvals.setAgentAccess(target, "off");
+  expect((await connections.connections())[0]?.agent_access).toBe("off");
+  const separate = demoWorkspace([fromRust<Report>(pg)]);
+  expect(separate.connections()[0]).toMatchObject({ name: original.name, agent_access: "stats" });
+  expect(demoWorkspace([report], { firstRun: true }).connections()).toEqual([]);
+});
+
+test("SSH changes retire pending scans even when the previous route returns before publication", async () => {
+  let release!: () => void;
+  const read = new Promise<void>((resolve) => { release = resolve; });
+  const workspace = demoWorkspace([fromRust<Report>(pg)], { waitForScan: () => read });
+  const connections = demoConnections(workspace);
+  const reports = demoReports(workspace);
+  const original = (await connections.connections())[0]!;
+  const pending = reports.scan(original, 60, null);
+  const jumped = await connections.setSsh(original, { destination: "bastion", port: null, identity_file: null });
+  expect(jumped.preference_scope).not.toBe(original.preference_scope);
+  expect(await reports.latestReport(jumped, null, null)).toBeNull();
+  await expect(reports.latestReport(original, null, null)).rejects.toMatchObject({ code: "query_failed" });
+  await expect(connections.setPassword(original, "stale")).rejects.toMatchObject({ code: "query_failed" });
+  const restored = await connections.setSsh(jumped, null);
+  expect(restored.last_report).toEqual(original.last_report);
+  release();
+  await expect(pending).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  expect((await connections.connections())[0]?.last_report).toEqual(original.last_report);
+  const scanned = await reports.scan(restored, 90, null);
+  expect((await connections.connections())[0]?.last_report).toMatchObject({
+    window_minutes: 90, taken_at: scanned.snapshot.taken_at,
+  });
+  expect(await reports.reportAt(restored, scanned.snapshot.id)).toEqual(scanned);
+});
+
+test("fixture fallbacks cannot grant commands the connection owner refuses", async () => {
+  const workspace = demoWorkspace([fromRust<Report>(sqlite)]);
+  const connection = workspace.connections()[0]!;
+  const activity = demoActivity(workspace, "postgres");
+  const plans = demoPlans(workspace, "mssql");
+  await expect(activity.live(connection.name)).rejects.toEqual(refusal(connection.engine, "sessions"));
+  await expect(activity.deadlocks(connection.name, 1)).rejects.toEqual(refusal(connection.engine, "deadlocks"));
+  await expect(plans.lastActualPlan(connection.name, "1", null)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
+  await expect(demoConnections(workspace).validatePasswordTarget(connection)).rejects.toMatchObject({ code: "invalid_input" });
+});
+
+test("the browser host keeps timeline marks private and leaves unsupported commands disabled", async () => {
+  const first = await demoApi();
+  const second = await demoApi();
+  const request = { start: "2026-01-01T10:00:00Z", end: "2026-01-01T11:00:00Z", hours: null, cloud: false, refresh: false };
+  const mark = await first.mark("local", "  deploy  ", request.start);
+  expect((await first.events("local", request)).events).toMatchObject([{ mark_id: mark.id, title: { text: "deploy" } }]);
+  expect((await second.events("local", request)).events).toEqual([]);
+  await first.unmark("local", mark.id);
+  expect((await first.events("local", request)).events).toEqual([]);
+  await expect(first.runApproved("local", "DELETE FROM example", 1, "token")).rejects.toMatchObject({ code: "unsupported" });
+  expect((await first.checkStatement("postgres", "DELETE FROM example")).warning).toBeTruthy();
+  expect((await first.checkStatement("postgres", "SELECT 1")).reads_only).toBe(true);
+});
