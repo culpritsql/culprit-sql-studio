@@ -209,13 +209,19 @@ pub fn database_epochs_sql(database_oid: u32, limit: u32) -> String {
     )
 }
 
+/// Retain the identity of every contributor to each sum. The server bounds the identity list by the
+/// same inventory ceiling used on both sides of this read. NULL counters invalidate the whole sum.
 pub fn index_usage_sql(global_index_view: bool, limit: u32) -> Option<String> {
     let limit = limit.min(culprit_protocol::CollectionBudget::upper_limits().max_snapshot_rows) + 1;
+    let max_nodes = crate::probe::MAX_FANOUT_NODES;
     global_index_view.then(|| {
         format!(
-            "SELECT schemaname,relname,indexrelname,sum(idx_scan)::text AS reads,
-        count(DISTINCT server_uuid)::text AS nodes FROM pg_catalog.\"gv$pg_stat_user_indexes\"
-        GROUP BY schemaname,relname,indexrelname ORDER BY schemaname,relname,indexrelname LIMIT {limit}"
+            r#"SELECT schemaname,relname,indexrelname,
+        CASE WHEN count(idx_scan)=count(*) THEN sum(idx_scan)::text END AS reads,
+        count(*)::text AS nodes,
+        CASE WHEN count(*)<={max_nodes} THEN pg_catalog.string_agg(server_uuid::text, ',') END AS contributors
+        FROM pg_catalog."gv$pg_stat_user_indexes"
+        GROUP BY schemaname,relname,indexrelname ORDER BY schemaname,relname,indexrelname LIMIT {limit}"#
         )
     })
 }

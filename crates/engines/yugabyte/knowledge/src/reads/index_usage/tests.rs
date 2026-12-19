@@ -76,6 +76,7 @@ fn reader(indexes: &[IndexStat]) -> Reader {
         ("indexrelname", Some(&index.name)),
         ("reads", Some("9264")),
         ("nodes", Some("2")),
+        ("contributors", Some(&format!("{FIRST},{SECOND}"))),
     ]);
     Reader { replies: vec![nodes(), epochs(), vec![usage], epochs(), nodes()].into(), calls: 0, notice_on: None }
 }
@@ -111,6 +112,7 @@ async fn old_epochs_and_zero_reads_on_all_current_members_never_establish_histor
         ("indexrelname", Some(&index.name)),
         ("reads", Some("0")),
         ("nodes", Some("2")),
+        ("contributors", Some(&format!("{FIRST},{SECOND}"))),
     ]);
     let mut coverage = Coverage::default();
     let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
@@ -200,4 +202,50 @@ async fn a_duplicate_database_epoch_cannot_qualify_index_totals() {
             .iter()
             .any(|source| { source.source == sources::INDEX_USAGE.name && source.state == SourceState::Partial })
     );
+}
+
+#[tokio::test]
+async fn the_aggregate_requires_every_expected_member_once_with_an_exact_total() {
+    let other = "33333333333333333333333333333333";
+    for (members, reads, expected) in [
+        (format!("{FIRST},{other}"), Some("0"), None),
+        (format!("{FIRST},{FIRST}"), Some("0"), None),
+        (format!("{FIRST},{SECOND}"), None, None),
+        (format!("{FIRST},{SECOND}"), Some("9007199254740993"), None),
+        (format!("{SECOND},{FIRST}"), Some("9007199254740992"), Some(9_007_199_254_740_992.0)),
+    ] {
+        let mut indexes = indexes();
+        let mut reader = reader(&indexes);
+        reader.replies[2][0] = row(&[
+            ("schemaname", Some("public")),
+            ("relname", Some("orders")),
+            ("indexrelname", Some("orders_id_idx")),
+            ("reads", reads),
+            ("nodes", Some("2")),
+            ("contributors", Some(&members)),
+        ]);
+        let mut coverage = Coverage::default();
+        let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut coverage).await;
+        assert_eq!(indexes[0].reads, expected);
+        assert_eq!(indexes[0].counters_since.is_some(), expected.is_some());
+        assert_eq!(population == IndexPopulation::ObservedMembers, expected.is_some());
+        let state = if expected.is_some() { SourceState::Collected } else { SourceState::Partial };
+        assert!(
+            coverage
+                .outcomes()
+                .iter()
+                .any(|source| source.source == sources::INDEX_USAGE.name && source.state == state)
+        );
+    }
+}
+
+#[tokio::test]
+async fn repeated_aggregates_do_not_select_a_winner() {
+    let mut indexes = indexes();
+    let mut reader = reader(&indexes);
+    let duplicate = reader.replies[2][0].clone();
+    reader.replies[2].push(duplicate);
+    let (population, _) = read(&mut reader, &probe(true), &mut indexes, &mut Coverage::default()).await;
+    assert_eq!(population, IndexPopulation::Unqualified);
+    assert_eq!(indexes[0].reads, None);
 }

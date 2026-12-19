@@ -85,27 +85,12 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
             partial = true;
             continue;
         };
-        let (Some(ms), Some(mean)) = (point.total_ms, point.mean_ms) else {
+        let query = point.query.to_string();
+        let Some(plan) = project_plan(point) else {
             partial = true;
             continue;
         };
-        plans.entry(point.query.to_string()).or_default().push(PlanVariant {
-            native_identity: None,
-            id: point.id.to_string(),
-            executions: point.calls.get() as f64,
-            total_time_ms: ms,
-            mean_time_ms: mean,
-            first_seen: point.first.map(Into::into),
-            last_seen: point.last.map(Into::into),
-            is_forced: None,
-            min_time_ms: None,
-            max_time_ms: point.max_ms,
-            stddev_time_ms: None,
-            compiled: None,
-            cpu_time_ms: None,
-            logical_reads: None,
-            page_server_reads: None,
-        });
+        plans.entry(query).or_default().push(plan);
     }
     for q in &mut workload.queries {
         q.plans = plans.remove(&q.id).unwrap_or_default();
@@ -122,6 +107,26 @@ pub async fn collect(session: &mut impl NoticeRead, probe: &Probe, workload: &mu
             }
         }
     }
+}
+
+fn project_plan(point: crate::docdb::PlanHistoryRow) -> Option<PlanVariant> {
+    Some(PlanVariant {
+        native_identity: None,
+        id: point.id.to_string(),
+        executions: point.calls.exact_count()? as f64,
+        total_time_ms: point.total_ms?,
+        mean_time_ms: point.mean_ms?,
+        first_seen: point.first.map(Into::into),
+        last_seen: point.last.map(Into::into),
+        is_forced: None,
+        min_time_ms: None,
+        max_time_ms: point.max_ms,
+        stddev_time_ms: None,
+        compiled: None,
+        cpu_time_ms: None,
+        logical_reads: None,
+        page_server_reads: None,
+    })
 }
 
 fn history_row(row: &culprit_protocol::text_query::Row) -> Result<crate::docdb::PlanHistoryRow> {
@@ -310,6 +315,10 @@ mod tests {
         assert_eq!(history.calls.get(), 9_007_199_254_740_993);
         assert_eq!(history.total_ms, Some(0.0));
         assert_eq!(history.max_ms, None);
+        assert!(project_plan(history).is_none());
+        let mut exact = fields;
+        exact[2].1 = Some("9007199254740992");
+        assert_eq!(project_plan(decode(&exact).unwrap()).unwrap().executions, 9_007_199_254_740_992.0);
         assert!(decode(&fields[1..]).is_err());
     }
 }

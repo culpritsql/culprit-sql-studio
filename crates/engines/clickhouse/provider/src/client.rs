@@ -188,23 +188,38 @@ impl Client {
         }
     }
 
+    /// The caller and the native operation have separate clocks. Queueing and request construction
+    /// consume both. A zero ClickHouse execution limit would disable the server timeout.
+    fn remaining(&self, operation: &limits::OperationHandle) -> Result<Duration> {
+        operation.check()?;
+        let statement = operation.remaining();
+        let allowance = self
+            .deadline
+            .map_or(statement, |end| statement.min(end.saturating_duration_since(std::time::Instant::now())));
+        if allowance < Duration::from_micros(1) {
+            return Err(CollectionStop::TimedOut.error());
+        }
+        Ok(allowance)
+    }
+
     pub(crate) async fn dispatch(&self, sql: String, params: Parameters, output: QueryOutput) -> Result<Vec<u8>> {
         self.check_admission()?;
         let id = request_id()?;
         let client = self.clone();
         let guard = limits::OperationGuard::new(self.timeout)?;
         let operation = guard.handle();
+        let remaining = self.remaining(&operation)?;
         // Reserve synchronously. Dropping the future between spawning and first dispatch cannot hide native work.
         if self.endpoint.outstanding.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
-        let body = tokio::task::spawn_blocking(move || {
+        let task = tokio::task::spawn_blocking(move || {
             if let Err(error) = operation.check().and_then(|()| client.check_admission()) {
                 client.endpoint.outstanding.store(false, Ordering::Release);
                 return Err(error);
             }
             let settle = client.endpoint.observer.as_ref().map(|observer| observer.statement_started(client.engine()));
-            let (settled, reply) = client.request(&sql, params, &id, output);
+            let (settled, reply) = client.request(&sql, params, &id, output, &operation);
             if settled {
                 client.endpoint.outstanding.store(false, Ordering::Release);
             }
@@ -212,11 +227,15 @@ impl Client {
                 settle(if settled { SourceShutdown::Quiescent } else { SourceShutdown::Unconfirmed });
             }
             reply
-        })
-        .await
-        .map_err(|_| invalid_response())??;
+        });
+        // A caller timeout cancels admission. The worker alone can release the reservation on settlement.
+        let reply = tokio::time::timeout(remaining, task)
+            .await
+            .map_err(|_| CollectionStop::TimedOut.error())?
+            .map_err(|_| invalid_response())?;
         self.check_admission()?;
-        Ok(body)
+        guard.handle().check()?;
+        reply
     }
 }
 
@@ -385,7 +404,14 @@ pub(crate) fn escaped(value: &str) -> String {
 }
 
 impl Client {
-    fn request(&self, sql: &str, params: Parameters, id: &str, output: QueryOutput) -> (bool, Result<Vec<u8>>) {
+    fn request(
+        &self,
+        sql: &str,
+        params: Parameters,
+        id: &str,
+        output: QueryOutput,
+        operation: &limits::OperationHandle,
+    ) -> (bool, Result<Vec<u8>>) {
         let mut request = self
             .endpoint
             .agent
@@ -393,8 +419,7 @@ impl Client {
             .header("X-ClickHouse-User", &self.endpoint.user)
             .header("X-ClickHouse-Key", self.endpoint.password.expose_secret())
             .query("database", &self.endpoint.database)
-            .query("query_id", id)
-            .query("max_execution_time", self.timeout.as_secs_f64().to_string());
+            .query("query_id", id);
         for &(name, value) in READ_SETTINGS {
             request = request.query(name, value);
         }
@@ -414,6 +439,15 @@ impl Client {
         for (key, value) in params {
             request = request.query(format!("param_{key}"), escaped(&value));
         }
+        let timeout = match self.check_admission().and_then(|()| self.remaining(operation)) {
+            Ok(remaining) => remaining,
+            Err(error) => return (true, Err(error)),
+        };
+        let request = request
+            .query("max_execution_time", format!("{}.{:06}", timeout.as_secs(), timeout.subsec_micros()))
+            .config()
+            .timeout_global(Some(timeout))
+            .build();
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,
             Err(error) => {
@@ -523,6 +557,90 @@ mod failure_tests {
         let error = client.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
         assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
+    }
+
+    fn local_client(port: u16) -> Client {
+        let mut spec = ConnectionSpec {
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            engine: Some(culprit_clickhouse_portable::ID),
+            ..Default::default()
+        };
+        spec.options.insert("sslmode".into(), "disable".into());
+        Client::new(&spec, crate::DRIVER.owner(), None).unwrap()
+    }
+
+    #[test]
+    fn queued_work_expires_before_dispatch_and_releases_only_after_worker_exit() {
+        let runtime =
+            tokio::runtime::Builder::new_current_thread().enable_time().max_blocking_threads(1).build().unwrap();
+        runtime.block_on(async {
+            let client = local_client(1);
+            let budget = CollectionBudget { total_timeout_ms: 50, statement_timeout_ms: 5000, ..Default::default() };
+            let (release, queued) = std::sync::mpsc::channel();
+            let (start, started) = tokio::sync::oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                start.send(()).unwrap();
+                queued.recv_timeout(Duration::from_secs(3)).unwrap();
+            });
+            started.await.unwrap();
+            let limited = client.with_budget(&budget, None).unwrap();
+            let error = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+            assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
+            let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
+            assert_eq!(CollectionStop::from_error(&refused), CollectionStop::CancellationUnconfirmed);
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            assert_eq!(client.shutdown(), SourceShutdown::Quiescent);
+        });
+    }
+
+    #[tokio::test]
+    async fn dispatch_limits_native_execution_and_an_unanswered_request_keeps_the_fence() {
+        use std::{
+            io::{BufRead, BufReader},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = local_client(listener.local_addr().unwrap().port());
+        let budget = CollectionBudget { total_timeout_ms: 400, statement_timeout_ms: 5000, ..Default::default() };
+        let limited = client.with_budget(&budget, None).unwrap();
+        let operation = limits::OperationGuard::new(Duration::from_secs(5)).unwrap();
+        let initial = limited.remaining(&operation.handle()).unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let received = tokio::task::spawn_blocking(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("missing local request: {error}"),
+                }
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            wait.recv_timeout(Duration::from_secs(2)).unwrap();
+            line
+        });
+        let result = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await;
+        release.send(()).unwrap();
+        let line = received.await.unwrap();
+        let seconds =
+            line.split("max_execution_time=").nth(1).unwrap().split(['&', ' ']).next().unwrap().parse::<f64>().unwrap();
+        assert!(seconds > 0.0 && seconds <= initial.as_secs_f64());
+        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::TimedOut);
+        assert_eq!(client.shutdown(), SourceShutdown::Unconfirmed);
+        let refused = client.dispatch("SELECT 2".into(), vec![], QueryOutput::Native).await.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refused), CollectionStop::CancellationUnconfirmed);
     }
 
     #[test]

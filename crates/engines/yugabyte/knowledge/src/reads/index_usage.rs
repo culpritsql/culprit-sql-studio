@@ -103,33 +103,7 @@ pub async fn read(
     let nodes = epochs.iter().map(|epoch| epoch.node.clone()).collect::<BTreeSet<NodeId>>();
     let observations = ReadOutcome::Complete(epochs);
     let reset = common_epoch(&nodes, &nodes, &observations, &observations).map(|at| at.as_str());
-    let count = nodes.len();
-    let mut usage = BTreeMap::new();
-    let mut partial = false;
-    for row in rows {
-        let Ok(YugabyteRow::IndexUsage(row)) = DocdbRead::IndexUsage.decode(|name| row.value(name)) else {
-            partial = true;
-            continue;
-        };
-        if row.nodes as usize != count {
-            partial = true;
-            continue;
-        }
-        let reads = index_reads(&row, count, complete).map(|value| value.get() as f64);
-        let key = (row.schemaname, row.relname, row.indexrelname);
-        if usage.insert(key, reads).is_some() {
-            partial = true;
-        }
-    }
-    for index in indexes {
-        let key = (index.schema.clone(), index.table.clone(), index.name.clone());
-        if let Some(reads) = usage.get(&key) {
-            index.reads = *reads;
-            index.counters_since = reset.map(str::to_string);
-        } else {
-            partial = true;
-        }
-    }
+    let partial = apply_usage(rows, &nodes, indexes, reset);
     let population = if partial {
         coverage.partial(
             &DocdbRead::IndexUsage.source(),
@@ -160,4 +134,54 @@ pub async fn read(
         coverage.note("YSQL index history", culprit_model::message!("provider.yugabyte.coverage.index_usage_epochs"));
     }
     (population, uptime_hours)
+}
+
+/// Only a complete set of distinct native contributors can qualify this index. A repeated aggregate
+/// for the same catalog key is also ambiguous, regardless of which row arrived first.
+fn apply_usage(
+    rows: Vec<culprit_protocol::text_query::Row>,
+    nodes: &BTreeSet<NodeId>,
+    indexes: &mut [IndexStat],
+    reset: Option<&str>,
+) -> bool {
+    use std::collections::btree_map::Entry;
+    let mut usage = BTreeMap::new();
+    let mut partial = false;
+    for native in rows {
+        let Ok(YugabyteRow::IndexUsage(row)) = DocdbRead::IndexUsage.decode(|name| native.value(name)) else {
+            partial = true;
+            continue;
+        };
+        let observed = native.value("contributors").flatten().is_some_and(|ids| same_members(ids, nodes));
+        let reads = index_reads(&row, nodes.len(), observed).and_then(|value| value.exact_count());
+        partial |= reads.is_none();
+        let key = (row.schemaname, row.relname, row.indexrelname);
+        match usage.entry(key) {
+            Entry::Vacant(slot) => {
+                slot.insert(reads);
+            }
+            Entry::Occupied(mut slot) => {
+                slot.insert(None);
+                partial = true;
+            }
+        }
+    }
+    for index in indexes {
+        let key = (index.schema.clone(), index.table.clone(), index.name.clone());
+        index.reads = usage.get(&key).copied().flatten().map(|count| count as f64);
+        index.counters_since = index.reads.and(reset).map(str::to_string);
+        partial |= index.reads.is_none();
+    }
+    partial
+}
+
+fn same_members(ids: &str, expected: &BTreeSet<NodeId>) -> bool {
+    let mut observed = BTreeSet::new();
+    for raw in ids.split(',') {
+        let Ok(node) = NodeId::parse(raw) else { return false };
+        if !expected.contains(&node) || !observed.insert(node) {
+            return false;
+        }
+    }
+    &observed == expected
 }

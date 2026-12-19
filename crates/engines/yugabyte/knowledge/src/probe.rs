@@ -204,7 +204,10 @@ pub fn decode_configured_global_view(row: &impl NativeRow) -> (String, String) {
 }
 
 pub fn decode_nodes(rows: &[impl NativeRow]) -> Option<BTreeSet<String>> {
-    rows.iter().map(|row| node_id(&string(row, "node"))).collect::<Option<BTreeSet<_>>>().filter(|ids| !ids.is_empty())
+    rows.iter()
+        .map(|row| node_id(&string(row, "node")))
+        .collect::<Option<BTreeSet<_>>>()
+        .filter(|ids| !ids.is_empty() && ids.len() == rows.len())
 }
 
 #[cfg(test)]
