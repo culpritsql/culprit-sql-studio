@@ -1,3 +1,4 @@
+import type { ReportConnection } from "./api/reports";
 import { previewArchiveKinds } from "./archive-connection";
 import type { ApprovalRequest } from "../gen/ApprovalRequest";
 import type { ChangeEvent, Changes } from "./report-events";
@@ -278,9 +279,14 @@ export async function demoApi(): Promise<Api> {
   };
   const reportName = (name: string) => aliases.get(name) ?? name;
   const byConnection = (name: string) => all.find((r) => r?.snapshot.connection === reportName(name)) ?? null;
-  const selectedReport = (name: string, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
-    knownConnection(name);
-    const report = byConnection(name);
+  const reportForTarget = ({ name, preference_scope }: ReportConnection) => {
+    if (!preference_scope || knownConnection(name)?.preference_scope !== preference_scope) {
+      throw { code: "query_failed", message: t("ui.scan_recovery.route_changed"), hint: null, detail: { "collection-stopped": "source-changed" } };
+    }
+    return byConnection(name);
+  };
+  const selectedReport = (target: ReportConnection, windowMinutes: number | null, population: NativeIdentity | null): Report | null => {
+    const report = reportForTarget(target);
     if (!report || !samePopulation(report.snapshot.native_workload_selector ?? null, population)) return null;
     const request = report.snapshot.scan_request;
     return { ...report, snapshot: { ...report.snapshot, scan_request: {
@@ -444,10 +450,9 @@ export async function demoApi(): Promise<Api> {
     },
     scanRecoveryStatus: unsupported,
     acknowledgeScanQuiescence: unsupported,
-    latestReport: async (name, windowMinutes, population) => selectedReport(name, windowMinutes, population),
-    reportAt: async (name, reportId) => {
-      knownConnection(name);
-      const report = byConnection(name);
+    latestReport: async (target, windowMinutes, population) => selectedReport(target, windowMinutes, population),
+    reportAt: async (target, reportId) => {
+      const report = reportForTarget(target);
       return report?.snapshot.id === reportId ? structuredClone(report) : unsupported();
     },
     waits: async (name) => (await waitsSample())?.reports[reportName(name)] ?? null,
@@ -459,9 +464,9 @@ export async function demoApi(): Promise<Api> {
       await new Promise((r) => setTimeout(r, seconds * 100));
       return sample ? { ...sample, taken_at: new Date().toISOString() } : unsupported();
     },
-    scan: async (name, windowMinutes, population) => {
+    scan: async (target, windowMinutes, population) => {
       await new Promise((r) => setTimeout(r, 900));
-      const report = selectedReport(name, windowMinutes, population);
+      const report = selectedReport(target, windowMinutes, population);
       if (!report) return unsupported();
       return { ...report, snapshot: { ...report.snapshot, taken_at: new Date().toISOString() } };
     },

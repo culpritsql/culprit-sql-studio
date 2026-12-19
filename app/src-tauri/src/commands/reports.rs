@@ -26,51 +26,74 @@ fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
 pub(crate) fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {
     culprit_workspace::window::validate_optional_minutes(window_minutes)
 }
+
+#[derive(serde::Deserialize)]
+pub(crate) struct ReportConnection {
+    name: String,
+    preference_scope: String,
+}
+
+impl ReportConnection {
+    fn read(
+        &self,
+        ws: &culprit_workspace::Workspace,
+        selection: culprit_workspace::ReportTarget<'_>,
+    ) -> Result<Option<PresentedJson>> {
+        ws.report_for_target(&self.name, &self.preference_scope, selection)?
+            .map(|report| present_report(ws.roster(), report))
+            .transpose()
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn latest_report(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: ReportConnection,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
 ) -> Result<Option<PresentedJson>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.reports()
-            .latest(
-                &name,
-                culprit_workspace::ReportOptions {
-                    window_minutes: requested_window(window_minutes)?,
-                    population: population.as_ref(),
-                },
-            )?
-            .map(|report| present_report(ws.roster(), report))
-            .transpose()
+        let options = culprit_workspace::ReportOptions {
+            window_minutes: requested_window(window_minutes)?,
+            population: population.as_ref(),
+        };
+        target.read(ws, culprit_workspace::ReportTarget::Latest(options))
     })
     .await
 }
+
 #[tauri::command]
-pub(crate) async fn report_at(ws: Ws<'_>, lang: AppLang<'_>, name: String, report_id: String) -> Result<PresentedJson> {
+pub(crate) async fn report_at(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    target: ReportConnection,
+    report_id: String,
+) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        present_report(ws.roster(), ws.reports().at(&name, &report_id)?)
+        target
+            .read(ws, culprit_workspace::ReportTarget::Exact(&report_id))?
+            .ok_or_else(|| Error::from(culprit_model::EngineRefusal::InvalidSource))
     })
     .await
 }
+
 #[tauri::command]
 pub(crate) async fn scan(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: ReportConnection,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
     retry: Option<culprit_workspace::ScanRecoveryRoute>,
 ) -> DesktopResult<DesktopAttempt> {
-    lang.current().run_async(scan_report(&ws, &name, window_minutes, population, asked_for, retry.as_ref())).await
+    lang.current().run_async(scan_report(&ws, &target, window_minutes, population, asked_for, retry.as_ref())).await
 }
 
 pub(super) async fn scan_report(
     ws: &culprit_workspace::Workspace,
-    name: &str,
+    target: &ReportConnection,
     window_minutes: Option<u32>,
     population: Option<culprit_model::identity::NativeIdentity>,
     asked_for: Option<bool>,
@@ -84,7 +107,10 @@ pub(super) async fn scan_report(
         workload_population: population,
         ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
     };
-    let (attempt, route) = ws.observed_scan(name, &options, retry).await.map_err(DesktopError::for_call(asked_for))?;
+    let (attempt, route) = ws
+        .observed_scan_for_target(&target.name, Some(&target.preference_scope), &options, retry)
+        .await
+        .map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
         culprit_core::ObservedScanAttempt::Complete { report } => culprit_core::ObservedScanAttempt::Complete {
             report: Box::new(for_ui(*report).map_err(DesktopError::for_call(asked_for))?),
@@ -159,15 +185,17 @@ pub(crate) async fn export_finding(
 pub(crate) async fn verify_findings(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: ReportConnection,
     report_id: String,
     ids: Vec<String>,
     asked_for: Option<bool>,
 ) -> DesktopResult<Verification> {
     lang.current()
-        .run_async(
-            ws.verify(&name, culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids }),
-        )
+        .run_async(ws.verify_for_target(
+            &target.name,
+            &target.preference_scope,
+            culprit_workspace::VerifyOptions { report_id: Some(&report_id), finding_ids: &ids },
+        ))
         .await
         .map_err(DesktopError::for_call(asked_for))
 }

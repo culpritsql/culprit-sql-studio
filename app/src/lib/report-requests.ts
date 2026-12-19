@@ -1,3 +1,4 @@
+import type { ReportConnection } from "./api/reports";
 import type { ProviderAcquisitionReport } from "./acquisition";
 import type { Report } from "../gen/Report";
 import type { ScanRecoveryRoute } from "../gen/ScanRecoveryRoute";
@@ -28,12 +29,27 @@ export function retainReportState(state: ReportState): ReportState {
   }
 }
 
-type Context = { active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
+type Context = { connections: readonly ReportConnection[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null };
 type Update = { report: ReportState; finding?: string | null; selection?: ReportSelection };
 type Client = Pick<Api, "latestReport" | "reportAt" | "scan">;
-type Request = ReportSelection & { canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport; recovery?: ScanRecoveryRoute };
+type Request = ReportSelection & { connection: ReportConnection; canPresent: () => boolean; current: () => boolean; acquisition?: ProviderAcquisitionReport; recovery?: ScanRecoveryRoute };
 export type ScanErrorDisplay = { report: ReportState; nativeDetail: string };
 type ReadIntent = "open" | "refresh" | "reread";
+
+type ConnectionContext = Pick<Context, "active" | "connections">;
+
+function displayedScope(state: ConnectionContext, name: string): string | undefined {
+  return state.active === name ? state.connections.find((row) => row.name === name)?.preference_scope : undefined;
+}
+
+export function displayedConnection(state: ConnectionContext, name: string): ReportConnection | null {
+  const scope = displayedScope(state, name);
+  return scope ? { name, preference_scope: scope } : null;
+}
+
+export function stillDisplayed(state: ConnectionContext, target: ReportConnection): boolean {
+  return displayedScope(state, target.name) === target.preference_scope;
+}
 
 /** Saved observations keep their original alias on disk; UI actions address the connection's current name. */
 export function withConnectionName(report: Report, name: string): Report {
@@ -67,11 +83,13 @@ export class ReportRequests {
   }
 
   private begin(selection: ReportSelection, foreground = false): Request | null {
-    const target = { ...selection, population: selection.population === null ? null : structuredClone(selection.population) };
+    const connection = displayedConnection(this.options.read(), selection.name);
+    if (!connection) return null;
+    const target = { ...selection, connection, population: selection.population === null ? null : structuredClone(selection.population) };
     const code = this.options.language();
     const matches = () => {
       const current = this.options.read();
-      return current.active === target.name && current.windowMinutes === target.windowMinutes
+      return stillDisplayed(current, connection) && current.windowMinutes === target.windowMinutes
         && samePopulation(current.workloadPopulation, target.population) && this.options.language() === code;
     };
     if (!matches()) return null;
@@ -89,7 +107,7 @@ export class ReportRequests {
     try {
       const client = await this.options.client();
       if (!request.current()) return;
-      const saved = await client.latestReport(request.name, request.windowMinutes, request.population);
+      const saved = await client.latestReport(request.connection, request.windowMinutes, request.population);
       if (!request.current()) return;
       if (saved && this.refuseUnknownEngine(saved)) return;
       const cached = saved && reportMatchesSelection(saved, request) ? saved : null;
@@ -105,8 +123,10 @@ export class ReportRequests {
   prepareScan(selection: ReportSelection, foreground: () => boolean, retry?: ScanRecoveryRoute): () => Promise<void> {
     const current = this.pendingScan.start();
     const language = this.options.language();
+    const connection = displayedConnection(this.options.read(), selection.name);
     return async () => {
-      if (!current() || this.options.language() !== language) return;
+      if (!current() || this.options.language() !== language || !connection) return;
+      if (!stillDisplayed(this.options.read(), connection)) return;
       this.pendingScan.invalidate();
       await this.scan(selection, foreground(), retry);
     };
@@ -140,7 +160,7 @@ export class ReportRequests {
     try {
       const client = await this.options.client();
       if (!request.current() || !displayed()) return;
-      const report = await client.reportAt(selection.name, afterId);
+      const report = await client.reportAt(request.connection, afterId);
       if (!request.current() || !displayed()) return;
       if (this.refuseUnknownEngine(report)) return;
       const target: ReportSelection = {
@@ -186,7 +206,7 @@ export class ReportRequests {
     if (!request.current()) return;
     this.scanning();
     if (!request.current()) return;
-    const report = await client.scan(request.name, request.windowMinutes, request.population, (acquisition) => {
+    const report = await client.scan(request.connection, request.windowMinutes, request.population, (acquisition) => {
       if (request.current()) request.acquisition = acquisition;
     }, request.canPresent(), {
       retry: request.recovery,

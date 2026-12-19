@@ -63,7 +63,7 @@ test("scan replies show native text only for the current foreground request", as
         kind: "failed", error, acquisition, ...(askedFor ? { native_detail: text } : {}),
       }), observe),
     }),
-    read: () => ({ active: "shop", windowMinutes: 60, workloadPopulation: null, report: retained, finding: null }),
+    read: () => ({ connections: [{ name: "shop", preference_scope: "original" }], active: "shop", windowMinutes: 60, workloadPopulation: null, report: retained, finding: null }),
     publish: ({ report }) => { retained = report; },
     presentFailure: (failure) => shown.push(failure),
     collected: async () => {},

@@ -42,7 +42,7 @@ async function controlledGroups(page: Page): Promise<void> {
         }
       }
     }
-    client.latestReport = async (name, minutes, population) => {
+    client.latestReport = async ({ name }, minutes, population) => {
       const selected = minutes ?? 10080;
       probe.calls.push({ kind: "cache", name, minutes: selected, population, language: language() });
       const report = probe.cache.get(key(name, selected, population));
@@ -55,7 +55,7 @@ async function controlledGroups(page: Page): Promise<void> {
       }
       return structuredClone(report);
     };
-    client.scan = async (name, minutes, population) => {
+    client.scan = async ({ name }, minutes, population) => {
       const selected = minutes ?? 10080;
       probe.calls.push({ kind: "scan", name, minutes: selected, population, language: language() });
       const report = fixture.executionGroupReport(base, name, selected, population);
@@ -166,7 +166,9 @@ test("Finding actions and the verified view use exact saved references instead o
     store.setState({ view: "overview", finding: finding.id, report: { ...current.report, report } });
     client.brief = async (_name, reportId) => { probe.actions.push({ kind: "brief", reportId }); return "Scoped brief fixture"; };
     client.exportFinding = async (_name, reportId) => { probe.actions.push({ kind: "export", reportId }); return { name: "fixture.md", contents: "Scoped export fixture", format: "markdown" }; };
-    client.verifyFindings = async (name, reportId, ids) => {
+    client.verifyFindings = async ({ name, preference_scope }, reportId, ids) => {
+      const owner = current.connections.find((row) => row.name === name);
+      if (!owner || preference_scope !== owner.preference_scope) throw new Error("Verification lost the displayed endpoint");
       probe.actions.push({ kind: "verify", reportId });
       const after = structuredClone(report);
       after.snapshot.id = `verified-${reportId}`;
@@ -177,7 +179,7 @@ test("Finding actions and the verified view use exact saved references instead o
         before_taken_at: report.snapshot.taken_at, after_taken_at: after.snapshot.taken_at, summary: "Scoped verification fixture",
         findings: [{ id: ids[0]!, title: "Scoped action fixture", status: "unknown", before: null, after: null, note: null }], new_findings: [] };
     };
-    client.reportAt = async (name, reportId) => {
+    client.reportAt = async ({ name }, reportId) => {
       probe.actions.push({ kind: "exact", reportId });
       const found = [...probe.cache.values()].find((value) => value.snapshot.connection === name && value.snapshot.id === reportId);
       if (!found) throw new Error("Exact report missing");

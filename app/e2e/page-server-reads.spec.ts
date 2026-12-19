@@ -72,9 +72,9 @@ test("language reread replaces derived words and preserves the exact historical 
     const { setNative } = await import(storePath) as typeof import("./report-store");
     const client = await (await import(apiPath)).api() as Pick<Api, "latestReport">;
     const original = client.latestReport.bind(client);
-    client.latestReport = async (name, windowMinutes, population) => {
+    client.latestReport = async (target, windowMinutes, population) => {
       if (population === undefined) throw new Error("Original population selector required");
-      const report = await original(name, windowMinutes, population);
+      const report = await original(target, windowMinutes, population);
       if (!report) return report;
       if (windowMinutes !== null && report.snapshot.scan_request?.window_minutes !== windowMinutes) {
         throw new Error("A language reread changed the original window");

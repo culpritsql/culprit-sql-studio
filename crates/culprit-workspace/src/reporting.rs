@@ -86,6 +86,35 @@ impl LocalSavedReport<'_> {
 }
 
 impl crate::Workspace {
+    /// Bind the alias and the displayed endpoint to the same row used for replay or provider admission.
+    pub(crate) fn saved_report_route(
+        &self,
+        alias: &str,
+        preference_scope: &str,
+    ) -> Result<crate::connection::SavedRoute> {
+        self.connections()
+            .optional_saved_route(alias)?
+            .filter(|route| route.stored.preference_scope() == preference_scope)
+            .ok_or_else(|| culprit_model::error_detail::CollectionStop::SourceChanged.error())
+    }
+
+    /// Only a latest selection may return no report. An exact selection requires the named report.
+    pub fn report_for_target(
+        &self,
+        alias: &str,
+        preference_scope: &str,
+        target: ReportTarget<'_>,
+    ) -> Result<Option<Report>> {
+        let route = self.saved_report_route(alias, preference_scope)?;
+        let (report_id, options) = match target {
+            ReportTarget::Latest(options) => (None, options),
+            ReportTarget::Exact(id) => (Some(id), ReportOptions::default()),
+        };
+        let report = self.reports().report_on(&route, report_id, options.window_minutes, options.population);
+        self.connections().require_current_route(&route)?;
+        report
+    }
+
     pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
         self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
     }

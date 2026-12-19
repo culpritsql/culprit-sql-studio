@@ -9,7 +9,7 @@ import {
 import { queryLinks } from "./query-navigation";
 import { takePlanRead } from "./query-plan-reads";
 import { savedConnectionRouteKey } from "./saved-connection-route";
-import { getState, openArchive, setState, showConnections, switchToConnection } from "./store";
+import { getState, openArchive, setState, showConnections, switchToConnection, workspaceOf } from "./store";
 
 const shop = partial<ConnectionInfo>({ name: "shop", host: "db", engine: "postgres", preference_scope: "first" });
 const report = partial<Report>({
@@ -149,6 +149,8 @@ test("archive web offers only archive and plan navigation even with a retained c
     expect(getState().view).toBe("archives");
     openView("plans");
     expect(getState().view).toBe("plans");
+    expect(workspaceOf(getState())).toEqual({ kind: "archive", archive: null });
+    expect(workspaceOf({ view: "plans", active: null, archive: null })).toEqual({ kind: "archive", archive: null });
   } finally {
     if (original) Object.defineProperty(globalThis, "window", original);
     else Reflect.deleteProperty(globalThis, "window");

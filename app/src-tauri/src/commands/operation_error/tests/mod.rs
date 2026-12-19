@@ -1,5 +1,9 @@
 use super::*;
-use crate::commands::{activity::read_live, editor::run_read_or_statement, reports::scan_report};
+use crate::commands::{
+    activity::read_live,
+    editor::run_read_or_statement,
+    reports::{ReportConnection, scan_report},
+};
 use culprit_core::ProviderAcquisitionReport;
 use culprit_model::error::{DatabaseCode, DatabaseFailure};
 use culprit_model::{AuthKind, error::ErrorCode};
@@ -10,6 +14,13 @@ use std::{path::Path, sync::Arc};
 
 const MARKER: &str = "desktop_sample_orders";
 const SERVER_SENTENCE: &str = "relation \"desktop_sample_orders\" does not exist";
+
+fn displayed_shop(ws: &Workspace) -> ReportConnection {
+    serde_json::from_value(serde_json::json!({
+        "name": "shop", "preference_scope": ws.connections().get("shop").unwrap().preference_scope,
+    }))
+    .unwrap()
+}
 
 fn database_failure() -> Error {
     Error::database(ErrorCode::QueryFailed, DatabaseFailure::MissingObject, DatabaseCode::sql_state("42P01"))
@@ -66,7 +77,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     let error = run_read_or_statement(&workspace, "shop", "SELECT 1", 10, None, Some(true)).await.err().unwrap();
     let public = serde_json::to_value(database_failure()).unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(error).0), public);
-    let Ok(scan) = scan_report(&workspace, "shop", None, None, Some(true), None).await else {
+    let Ok(scan) = scan_report(&workspace, &displayed_shop(&workspace), None, None, Some(true), None).await else {
         panic!("a native scan failure travels inside a successful IPC result");
     };
     let wire = check_wire_detail(serde_json::to_value(scan).unwrap());
@@ -81,7 +92,8 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         let background = tauri::ipc::InvokeError::from(error).0;
         assert_eq!(background, public);
         assert!(!background.to_string().contains(MARKER));
-        let Ok(attempt) = scan_report(&workspace, "shop", None, None, asked_for, None).await else {
+        let Ok(attempt) = scan_report(&workspace, &displayed_shop(&workspace), None, None, asked_for, None).await
+        else {
             panic!("a background scan also returns the failure inside a successful IPC result");
         };
         let background = serde_json::to_value(attempt).unwrap();
@@ -104,9 +116,10 @@ async fn desktop_fenced_rescan_explains_the_original_target_after_an_in_place_ed
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     async fn scan_wire(ws: &Workspace, retry: Option<&ScanRecoveryRoute>) -> Value {
-        let attempt = scan_report(ws, "shop", None, None, Some(false), retry).await.unwrap_or_else(|error| {
-            panic!("expected a desktop scan attempt, got {}", serde_json::to_value(error).unwrap())
-        });
+        let attempt =
+            scan_report(ws, &displayed_shop(ws), None, None, Some(false), retry).await.unwrap_or_else(|error| {
+                panic!("expected a desktop scan attempt, got {}", serde_json::to_value(error).unwrap())
+            });
         serde_json::to_value(attempt).unwrap()
     }
 

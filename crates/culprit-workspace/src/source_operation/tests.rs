@@ -1386,6 +1386,65 @@ fn a_saved_report_refuses_an_invalid_selection_before_engine_admission() {
     }
 }
 
+#[tokio::test]
+async fn displayed_endpoint_binds_cached_reports_and_first_scan_before_provider_setup() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let original = ws.connections().get("pilot").unwrap();
+    ws.connections().rename("pilot", "moved").unwrap();
+    add_pilot(&ws);
+    let current = ws.connections().get("pilot").unwrap();
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
+    let id = saved.snapshot.id.as_str();
+    for selection in
+        [crate::ReportTarget::Latest(crate::ReportOptions::window(Some(10080))), crate::ReportTarget::Exact(id)]
+    {
+        let refusal = ws.report_for_target("pilot", &original.preference_scope, selection).unwrap_err();
+        assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceChanged);
+        let report = ws.report_for_target("pilot", &current.preference_scope, selection).unwrap().unwrap();
+        assert_eq!(report.snapshot.id, id);
+    }
+    let (attempt, retry) = ws
+        .observed_scan_for_target("pilot", Some(&original.preference_scope), &SnapshotOptions::default(), None)
+        .await
+        .unwrap();
+    let culprit_core::ObservedScanAttempt::Failed { error, .. } = attempt else {
+        panic!("a replaced alias must refuse before provider setup");
+    };
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert!(retry.is_none());
+
+    let options = crate::VerifyOptions { report_id: Some(id), finding_ids: &[] };
+    let refusal = ws.verify_for_target("pilot", &original.preference_scope, options).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceChanged);
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_replacement_between_saved_route_selection_and_replay_cannot_publish_the_old_report() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let original = ws.connections().get("pilot").unwrap();
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
+    let writer = workspace(home.path(), &state);
+    crate::connection::route_change_test::change_once(move || {
+        writer.connections().rename("pilot", "moved").unwrap();
+        add_pilot(&writer);
+    });
+
+    let refusal = ws
+        .report_for_target("pilot", &original.preference_scope, crate::ReportTarget::Exact(&saved.snapshot.id))
+        .unwrap_err();
+    assert_eq!(refusal.detail, Some(culprit_model::error::ErrorDetail::SessionActionChanged));
+    assert_ne!(ws.connections().get("pilot").unwrap().preference_scope, original.preference_scope);
+}
+
 #[test]
 fn a_saved_report_selection_requires_its_granted_owner_and_target() {
     let home = tempfile::tempdir().unwrap();

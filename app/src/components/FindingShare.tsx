@@ -8,9 +8,10 @@ import { api, operationError, type ApiError } from "../lib/api";
 import { copyAndTell } from "../lib/clipboard";
 import { Spinner } from "./ui/Spinner";
 import { language, subscribe, t } from "../lib/i18n";
+import { displayedConnection, stillDisplayed } from "../lib/report-requests";
 import { LatestRequest } from "../lib/requests";
 import { deliver, exportOptions } from "../lib/share";
-import { getState, showVerifiedReport } from "../lib/store";
+import { currentReport, getState, showVerifiedReport } from "../lib/store";
 import { ShareMenu } from "./ShareMenu";
 
 import { NativeErrorDetail } from "./NativeErrorDetail";
@@ -66,18 +67,21 @@ export function useVerify(report: Report, finding: Finding) {
     return () => { alive.current = false; owner.current.invalidate(); stop(); };
   }, []);
   const run = async () => {
-    if (result?.status === "running") return;
+    const state = getState();
+    const target = displayedConnection(state, report.snapshot.connection);
+    if (!target || currentReport(state) !== report || result?.status === "running") return;
     const owns = owner.current.start();
     const current = () => {
       const view = getState();
-      return alive.current && owns() && language() === code && view.active === report.snapshot.connection
-        && view.report.status === "ready" && view.report.report.snapshot.id === report.snapshot.id;
+      return alive.current && owns() && language() === code
+        && stillDisplayed(view, target)
+        && currentReport(view)?.snapshot.id === report.snapshot.id;
     };
     setResult({ status: "running" });
     try {
       const client = await api();
       if (!current()) return;
-      const v = await client.verifyFindings(report.snapshot.connection, report.snapshot.id, [finding.id], true);
+      const v = await client.verifyFindings(target, report.snapshot.id, [finding.id], true);
       if (!current()) return;
       if (v.before_report_id !== report.snapshot.id) throw new Error(t("ui.population_picker.report_scope_mismatch"));
       const item = v.findings[0];

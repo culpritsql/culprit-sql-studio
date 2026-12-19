@@ -220,6 +220,19 @@ impl crate::Workspace {
         retry: Option<&culprit_protocol::ScanRecoveryRoute>,
     ) -> culprit_model::error::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)>
     {
+        self.observed_scan_for_target(name, None, request, retry).await
+    }
+
+    /// An interactive client supplies the endpoint it displayed. A separate alias lookup here
+    /// could switch the scan to a different database after the client selected a saved report.
+    pub async fn observed_scan_for_target<'a>(
+        &self,
+        name: &str,
+        preference_scope: Option<&str>,
+        request: impl Into<ScanRequest<'a>>,
+        retry: Option<&culprit_protocol::ScanRecoveryRoute>,
+    ) -> culprit_model::error::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)>
+    {
         use crate::source_operation::scan_recovery_route;
 
         let ScanRequest { options, query_log } = request.into();
@@ -227,22 +240,19 @@ impl crate::Workspace {
         let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
         let changed = || culprit_model::error_detail::CollectionStop::SourceChanged.error();
-        let selected = self
-            .connections()
-            .saved_route(name)
-            .map_err(|error| {
-                if retry.is_some() && error.code == culprit_model::error::ErrorCode::NotFound {
-                    changed()
-                } else {
-                    error
-                }
-            })
-            .and_then(|route| {
-                if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
-                    return Err(changed());
-                }
-                Ok(route)
-            });
+        let selected = match preference_scope {
+            Some(scope) => self.saved_report_route(name, scope),
+            None => self.connections().saved_route(name),
+        }
+        .map_err(|error| {
+            if retry.is_some() && error.code == culprit_model::error::ErrorCode::NotFound { changed() } else { error }
+        })
+        .and_then(|route| {
+            if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
+                return Err(changed());
+            }
+            Ok(route)
+        });
         let (call, target) = match selected {
             Ok(route) => {
                 let result =

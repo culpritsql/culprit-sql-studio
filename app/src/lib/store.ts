@@ -264,8 +264,7 @@ function rememberReportView(name: string, population: NativeIdentity | null, win
 /** Adopt the exact report returned by verification only while its original displayed report still owns the view. */
 export async function showVerifiedReport(before: Report, afterId: string): Promise<void> {
   const current = getState();
-  if (current.active !== before.snapshot.connection || current.report.status !== "ready"
-    || current.report.report.snapshot.id !== before.snapshot.id) return;
+  if (current.active !== before.snapshot.connection || currentReport(current) !== before) return;
   await reports.showVerified(selection(current.active), before.snapshot.id, afterId);
 }
 const connectionRequests = new LatestRequest();
@@ -499,7 +498,7 @@ export type Workspace =
 
 export function workspaceOf(state: Pick<State, "view" | "active" | "archive">): Workspace {
   if (state.archive) return { kind: "archive", archive: state.archive };
-  if (state.view === "archives") return { kind: "archive", archive: null };
+  if (state.view === "archives" || isArchiveWeb()) return { kind: "archive", archive: null };
   return state.active ? { kind: "connection", name: state.active } : { kind: "none" };
 }
 

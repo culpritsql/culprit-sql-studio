@@ -35,7 +35,8 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
     const client = await api();
     const update = client.setConnectionSettings;
     const connections = client.connections;
-    const sample = (await client.latestReport("pg-demo", 10080, null))!;
+    const saved = (await connections()).find((row) => row.name === "pg-demo")!;
+    const sample = (await client.latestReport(saved, 10080, null))!;
     const recorded: Recorded = { edits: [], tests: [], newTests: [], adds: [] };
     const probe = {
       outcome: { kind: "connected", server: sample.snapshot.server },

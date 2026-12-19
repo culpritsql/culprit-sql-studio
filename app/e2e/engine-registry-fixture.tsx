@@ -45,7 +45,7 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
   installSeventhProfile();
   const connections = await client.connections();
   const original = connections.find((c) => c.name === "pg-demo")!;
-  const sample = (await client.latestReport(original.name, 10080, null))!;
+  const sample = (await client.latestReport(original, 10080, null))!;
   const [dashboard, binding] = await client.dashboard(original.name, 10080, sample.snapshot.id);
   const snapshot = sample.snapshot;
   const table = { ...snapshot.tables[0]!, schema: "observed", name: "orders", storage: null, last_analyze: null };
@@ -83,7 +83,7 @@ export async function installParsedEngine(known: boolean) {
   const client = await api();
   const connections = await client.connections();
   const original = connections.find((c) => c.name === "pg-demo")!;
-  const sample = (await client.latestReport(original.name, 10080, null))!;
+  const sample = (await client.latestReport(original, 10080, null))!;
   if (known) saveSeventhSelection();
   client.parseConnection = async () => ({
     engine: known ? seventh : unknownEngine, host: "localhost", port: null, database: "orders",

@@ -83,7 +83,7 @@ for (const saved of [false, true]) {
         }
         acknowledged = true;
       };
-      client.scan = async (name, _minutes, _population, _acquisition, _askedFor, recovery) => {
+      client.scan = async ({ name }, _minutes, _population, _acquisition, _askedFor, recovery) => {
         const retry = recovery?.retry;
         if (!retry || !acknowledged || name !== recoveryRoute.name || retry.revision !== recoveryRoute.revision
           || retry.connection_id !== recoveryRoute.connection_id) throw new Error("scan lost the acknowledged route");
@@ -218,7 +218,7 @@ for (const retargetAt of ["before failure", "acknowledgement", "retry", "before 
         if (when === "acknowledgement") current = second;
         pending = false;
       };
-      client.scan = async (name, _minutes, _population, _acquisition, _askedFor, recovery) => {
+      client.scan = async ({ name }, _minutes, _population, _acquisition, _askedFor, recovery) => {
         if (name !== second.name || pending) throw new Error("scan started before verification");
         if (recovery?.retry) {
           document.body.dataset.recoveryRetryAttempts = String(++attempts);

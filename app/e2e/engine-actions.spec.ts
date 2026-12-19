@@ -16,7 +16,7 @@ async function installConnectionProbe(page: Page, held: boolean) {
   await page.evaluate(async ({ apiPath, held, engine }) => {
     const client = await (await import(apiPath) as typeof import("../src/lib/api")).api();
     const [saved] = (await client.connections()).filter((row) => row.name === "pg-demo");
-    const server = (await client.latestReport("pg-demo", 10080, null))!.snapshot.server;
+    const server = (await client.latestReport(saved!, 10080, null))!.snapshot.server;
     const probe: Probe = { parseRefused: false, tests: 0, saves: 0, aborted: false, release: null, releaseParse: null };
     (window as ProbeWindow).admissionProbe = probe;
     client.parseConnection = async () => {

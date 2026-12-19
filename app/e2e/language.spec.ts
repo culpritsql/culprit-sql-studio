@@ -204,9 +204,9 @@ test("Workload source labels refresh with the report without displaying its coun
     const client = await (await import(apiPath!)).api() as Pick<Api, "latestReport">;
     const { language } = await import(languagePath!);
     const original = client.latestReport;
-    client.latestReport = async (name, windowMinutes, population) => {
+    client.latestReport = async (target, windowMinutes, population) => {
       if (population === undefined) throw new Error("The exact default/group selector must be explicit");
-      const report = await original(name, windowMinutes, population);
+      const report = await original(target, windowMinutes, population);
       if (report && windowMinutes !== null && report.snapshot.scan_request?.window_minutes !== windowMinutes) {
         throw new Error("A language reread changed the requested report window");
       }

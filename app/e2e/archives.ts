@@ -148,7 +148,7 @@ export async function installArchiveApi(page: Page, {
     const client = await api();
     // This is the existing saved browser-demo report, never a source scan/login.
     const native = nativeView ? (await client.connections()).find((connection) => connection.name === "mssql-demo") : null;
-    const report = native ? await client.latestReport(native.name, null, null) : null;
+    const report = native ? await client.latestReport(native, null, null) : null;
     if (nativeView && (!native || !report)) throw new Error("A saved native-view fixture is required");
     const selectedConnections = native ? [native] : [];
     const deniedNative = (name: string) => async () => { state.nativeCalls.push(name); throw new Error(`Archive flow attempted native ${name}`); };

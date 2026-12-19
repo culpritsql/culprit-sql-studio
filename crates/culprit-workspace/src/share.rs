@@ -335,13 +335,27 @@ impl Workspace {
 
     /// Re-scan and compare the selected saved report. An exact selection never falls back to the latest report.
     pub async fn verify(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
-        let (verified, _) = self.verify_for_owner(name, options).await?;
+        let route = self.verification_route(name, options.report_id)?;
+        let (verified, _) = self.verify_for_owner(&route, options).await?;
+        Ok(verified.verification)
+    }
+
+    /// Re-scan the displayed endpoint. A matching baseline ID alone cannot identify a saved database.
+    pub async fn verify_for_target(
+        &self,
+        name: &str,
+        preference_scope: &str,
+        options: VerifyOptions<'_>,
+    ) -> Result<Verification> {
+        let route = self.saved_report_route(name, preference_scope)?;
+        let (verified, _) = self.verify_for_owner(&route, options).await?;
         Ok(verified.verification)
     }
 
     /// Keep the identifiers issued by the selected scans, including findings that are now fixed.
     pub async fn verify_redacted(&self, name: &str, options: VerifyOptions<'_>) -> Result<Verification> {
-        let (mut verified, route) = self.verify_for_owner(name, options).await?;
+        let route = self.verification_route(name, options.report_id)?;
+        let (mut verified, route) = self.verify_for_owner(&route, options).await?;
         let masker = self.identity_masker_for_route(&route)?;
         crate::presentation::disclosure::redact_verification(
             &mut verified.verification,
@@ -354,11 +368,10 @@ impl Workspace {
 
     async fn verify_for_owner(
         &self,
-        name: &str,
+        route: &SavedRoute,
         options: VerifyOptions<'_>,
     ) -> Result<(crate::agent::AgentVerification, SavedRoute)> {
-        let route = self.verification_route(name, options.report_id)?;
-        let (verified, successor) = Box::pin(self.verify_on(&route, options, true)).await?;
+        let (verified, successor) = Box::pin(self.verify_on(route, options, true)).await?;
         Ok((verified?, successor))
     }
 

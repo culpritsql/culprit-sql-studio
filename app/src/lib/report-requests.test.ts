@@ -3,7 +3,8 @@ import type { Report } from "../gen/Report";
 import type { ProviderAcquisitionReport } from "./acquisition";
 import type { NativeIdentity } from "../gen/NativeIdentity";
 import type { Api } from "./api";
-import { ReportRequests, type ReportState } from "./report-requests";
+import { desktopReports, type ReportConnection } from "./api/reports";
+import { displayedConnection, ReportRequests, type ReportState, stillDisplayed } from "./report-requests";
 import { LatestRequest, lazyResource } from "./requests";
 import { partial } from "../test/fixtures";
 import { unknownEngine } from "../test/seventh-engine";
@@ -29,8 +30,8 @@ const report = (id: string, windowMinutes = 60, population: NativeIdentity | nul
 type Client = Pick<Api, "latestReport" | "scan"> & Partial<Pick<Api, "reportAt">>;
 function harness(client: () => Promise<Client>, collected: () => Promise<unknown> = async () => {}) {
   let code = "en";
-  let state: { active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
-    active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
+  let state: { connections: ReportConnection[]; active: string | null; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
+    connections: [{ name: "a", preference_scope: "first" }], active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
   };
   const requests = new ReportRequests({ client: async () => {
     const supplied = await client();
@@ -43,8 +44,9 @@ function harness(client: () => Promise<Client>, collected: () => Promise<unknown
   return { requests, read: () => state,
     target(name: string, minutes = 60, population: NativeIdentity | null = null) {
       requests.invalidate();
-      state = { ...state, active: name, windowMinutes: minutes, workloadPopulation: population, report: { status: "loading" }, finding: null };
+      state = { ...state, connections: [{ name, preference_scope: "first" }], active: name, windowMinutes: minutes, workloadPopulation: population, report: { status: "loading" }, finding: null };
     },
+    replaceAlias() { state.connections = [{ name: "a", preference_scope: "second" }]; },
     language(next: string) { requests.invalidate(); code = next; },
     seed(value: Report) { state.report = { status: "ready", report: value, scanning: false, scanError: null }; },
     select(id: string) { state.finding = id; },
@@ -55,6 +57,66 @@ function harness(client: () => Promise<Client>, collected: () => Promise<unknown
     },
   };
 }
+
+test("desktop replay and collection submit the endpoint selected by the user", async () => {
+  const calls: unknown[] = [];
+  const client = desktopReports(async <T>(command: string, args?: Record<string, unknown>) => {
+    calls.push([command, args?.target]);
+    if (command === "scan") throw new Error("offline");
+    return report("saved") as T;
+  });
+  const h = harness(async () => client);
+  const selection = { name: "a", windowMinutes: 60, population: null };
+  await h.requests.open(selection, "refresh");
+  const target = displayedConnection(h.read(), selection.name)!;
+  await client.verifyFindings(target, "saved", ["issue"], true);
+  await h.requests.showVerified(selection, "saved", "saved");
+  const expected = { name: "a", preference_scope: "first" };
+  expect(calls).toEqual([["latest_report", expected], ["scan", expected], ["verify_findings", expected], ["report_at", expected]]);
+  h.replaceAlias();
+  expect(stillDisplayed(h.read(), target)).toBe(false);
+});
+
+test("a same-alias replacement retires cached, exact and live results before publication", async () => {
+  const selection = { name: "a", windowMinutes: 60, population: null };
+  for (const route of ["cached", "verified", "scan"] as const) {
+    const reply = deferred<Report>();
+    const calls: ReportConnection[] = [];
+    const read = (target: ReportConnection) => { calls.push(target); return reply.promise; };
+    let refreshes = 0;
+    const h = harness(async () => ({ latestReport: read, reportAt: read, scan: read }), async () => { refreshes++; });
+    h.seed(report("before"));
+    const pending = route === "cached" ? h.requests.open(selection, "refresh")
+      : route === "verified" ? h.requests.showVerified(selection, "before", "after")
+      : h.requests.scan(selection);
+    await tick();
+    h.replaceAlias();
+    // Even the displayed report ID can coincide across targets.
+    h.seed(report("before"));
+    reply.resolve(report("after"));
+    await pending;
+    expect(calls).toEqual([{ name: "a", preference_scope: "first" }]);
+    expect(h.visible()).toEqual(["before", false, null]);
+    expect(refreshes).toBe(0);
+  }
+});
+
+test("a preflight and a delayed failure stay with the endpoint that requested them", async () => {
+  const selection = { name: "a", windowMinutes: 60, population: null };
+  const reply = deferred<Report>();
+  let scans = 0;
+  const h = harness(async () => ({ latestReport: () => reply.promise, scan: async () => report(String(++scans)) }));
+  const pending = h.requests.open(selection, "open");
+  await tick();
+  const afterCredentialSave = h.requests.prepareScan(selection, () => true);
+  h.replaceAlias();
+  h.seed(report("replacement"));
+  await afterCredentialSave();
+  reply.reject(new Error("old connection failed"));
+  await pending;
+  expect(scans).toBe(0);
+  expect(h.visible()).toEqual(["replacement", false, null]);
+});
 
 test("cached, fresh and exact verification reports share unsupported engine refusal", async () => {
   const foreign = report("after");
@@ -218,8 +280,8 @@ test("API initialization retries after failure; retired cache continuations laun
   // Navigation triggered by a state subscriber must retire the cache-to-scan continuation too.
   {
     let scans = 0;
-    let state: { active: string; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
-      active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
+    let state: { connections: ReportConnection[]; active: string; windowMinutes: number; workloadPopulation: NativeIdentity | null; report: ReportState; finding: string | null } = {
+      connections: [{ name: "a", preference_scope: "first" }], active: "a", windowMinutes: 60, workloadPopulation: null, report: { status: "loading" }, finding: null,
     };
     const requests = new ReportRequests({ read: () => state,
       client: async () => ({ latestReport: async () => report("cache"), scan: async () => { scans++; return report("fresh"); },
@@ -241,7 +303,7 @@ test("Verification opens its exact report reference and atomically adopts its ac
   const h = harness(async () => ({
     latestReport: async () => { throw new Error("verification must not use latest"); },
     scan: async () => { throw new Error("showing verification must not scan"); },
-    reportAt: async (name, id) => { exactReads.push(`${name}:${id}`); return report(id, 60, population); },
+    reportAt: async ({ name }, id) => { exactReads.push(`${name}:${id}`); return report(id, 60, population); },
   }));
   h.seed(before);
   await h.requests.showVerified({ name: "a", windowMinutes: 60, population: null }, "before", "verified");
