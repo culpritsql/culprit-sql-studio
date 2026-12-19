@@ -81,7 +81,7 @@ test("an SSH identity change retires report actions, honors the saved card and k
   const restored = targets.update(next, shop.ssh!);
   expect(originalScan()).toBe(false);
   recordSsh(next, restored);
-  expect(getState().connections[0].last_report).toEqual(latest.last_report);
+  expect(getState().connections[0]?.last_report).toEqual(latest.last_report);
 });
 
 test("a refreshed SSH identity retires a delayed report, pending scan and save on the original key", async () => {
