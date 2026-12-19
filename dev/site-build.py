@@ -45,7 +45,7 @@ from site_lib.pages import (
     render_footer,
     render_header,
 )
-from site_lib.releases import load_releases, write_releases_rss
+from site_lib.releases import load_releases, release_markdown, write_releases_rss
 
 
 def publish_documentation(root: Path, site: Path) -> tuple[list[dict[str, Any]], str]:
@@ -216,7 +216,9 @@ def write_sitemap(
     for r in releases:
         if r.get("slug"):
             r_url = canonical_url(f"/releases/{r['slug']}/")
-            entries.append(f"  <url><loc>{html.escape(r_url)}</loc><lastmod>{html.escape(r['dateShort'])}</lastmod></url>")
+            date = r.get("dateShort")
+            lastmod = f"<lastmod>{html.escape(date)}</lastmod>" if date else ""
+            entries.append(f"  <url><loc>{html.escape(r_url)}</loc>{lastmod}</url>")
 
     sitemap_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -276,8 +278,7 @@ def build(root: Path, lastmod: str = "2026-11-27") -> None:
         if not slug:
             continue
         write_page(site, f"/releases/{slug}/", build_release_detail_page(r))
-        md_content = f"# {r['name']} ({r['dateShort']})\n\nCanonical URL: https://culpritsql.com/releases/{slug}/\nGitHub Release: {r['url']}\n\n{r['body']}\n"
-        (site / "releases" / f"{slug}.md").write_text(md_content, encoding="utf-8")
+        (site / "releases" / f"{slug}.md").write_text(release_markdown(r), encoding="utf-8")
         if len(rel_llms_lines) <= 12:
             rel_llms_lines.append(f"- [{r['name']}](https://culpritsql.com/releases/{slug}.md): {r['summary']}")
 

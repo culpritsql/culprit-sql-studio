@@ -16,6 +16,7 @@ from .locales_meta import (
     explain_url_for_locale,
     localized_path,
 )
+from .downloads import DEBIAN_URL, LINUX, MAC, STUDIO_DOWNLOADS, WINDOWS
 from .markdown_render import render_markdown
 from .releases import format_bytes, latest_by_product
 
@@ -497,6 +498,18 @@ def render_sample_diagnoses(locale: LocaleSpec, check_count: int) -> str:
     </section>"""
 
 
+def render_primary_download(locale: LocaleSpec, fallback: str) -> str:
+    labels = BUNDLES[locale.code]["common"]
+    attributes = " ".join(
+        f'data-download-{item.platform}="{e(item.href)}" data-label-{item.platform}="{e(labels[item.label_key])}"'
+        for item in STUDIO_DOWNLOADS
+    )
+    return f"""<a class="btn primary large" href="{e(fallback)}" data-os-download {attributes}>
+            <span class="os-icon" aria-hidden="true"></span>
+            <span data-os-label>{e(labels["download_studio"])}</span>
+          </a>"""
+
+
 def render_download_block(locale: LocaleSpec) -> str:
     c = BUNDLES[locale.code]["common"]
     return f"""      <div class="dl-grid">
@@ -504,21 +517,21 @@ def render_download_block(locale: LocaleSpec) -> str:
           <span class="mono-badge amber">macOS 11+ · Universal</span>
           <h3 class="mt-10">macOS</h3>
           <p>Apple Silicon &amp; Intel · Signed and notarized by Apple</p>
-          <a class="btn primary" href="https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/Culprit-SQL-Studio-macOS.dmg">{e(c["download_mac"])} (.dmg)</a>
+          <a class="btn primary" href="{e(MAC.href)}">{e(c["download_mac"])} (.dmg)</a>
         </article>
         <article class="dl" data-os="windows">
           <span class="mono-badge">Windows 10 / 11 · x64</span>
           <h3 class="mt-10">Windows</h3>
           <p>Native WebView2 installer · 14 MB footprint</p>
-          <a class="btn primary" href="https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/Culprit-SQL-Studio-Windows-x64-setup.exe">{e(c["download_win"])} (.exe)</a>
+          <a class="btn primary" href="{e(WINDOWS.href)}">{e(c["download_win"])} (.exe)</a>
         </article>
         <article class="dl" data-os="linux">
           <span class="mono-badge">Linux · x86_64</span>
           <h3 class="mt-10">Linux</h3>
           <p>Portable AppImage and Debian/Ubuntu package</p>
           <div class="dl-pair">
-            <a class="btn primary" href="https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/Culprit-SQL-Studio-Linux-x86_64.AppImage">AppImage</a>
-            <a class="btn ghost" href="https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/Culprit-SQL-Studio-Linux-amd64.deb">.deb</a>
+            <a class="btn primary" href="{e(LINUX.href)}">AppImage</a>
+            <a class="btn ghost" href="{e(DEBIAN_URL)}">.deb</a>
           </div>
         </article>
       </div>
@@ -663,11 +676,7 @@ def build_home_page(locale: LocaleSpec, *, version: str, check_count: int, provi
         <h1>{e(h["h1"])}</h1>
         <p class="lede">{e(h["lede"])}</p>
         <div class="hero-cta">
-          <a class="btn primary large" href="{e(studio_href)}#download" data-os-download
-             data-label-mac="{e(c['download_mac'])}" data-label-windows="{e(c['download_win'])}" data-label-linux="{e(c['download_linux'])}">
-            <span class="os-icon" aria-hidden="true"></span>
-            <span data-os-label>{e(c["download_studio"])}</span>
-          </a>
+          {render_primary_download(locale, studio_href + '#download')}
           <a class="btn ghost large" href="https://fleet.culpritsql.com">{e(c["open_fleet"])}</a>
           <a class="btn ghost large" href="{e(explain_url_for_locale(locale.code))}">{e(c["open_explain"])}</a>
           <a class="btn ghost large" href="https://github.com/culpritsql" rel="noopener">{e(c["view_github"])}</a>
@@ -847,11 +856,7 @@ def build_studio_page(locale: LocaleSpec, *, version: str, check_count: int) -> 
         <h1>{e(s["h1"])}</h1>
         <p class="lede">{e(s["lede"])}</p>
         <div class="hero-cta">
-          <a class="btn primary large" href="#download" data-os-download
-             data-label-mac="{e(c['download_mac'])}" data-label-windows="{e(c['download_win'])}" data-label-linux="{e(c['download_linux'])}">
-            <span class="os-icon" aria-hidden="true"></span>
-            <span data-os-label>{e(c["download_studio"])}</span>
-          </a>
+          {render_primary_download(locale, '#download')}
           <a class="btn ghost large" href="https://github.com/culpritsql/culprit-sql-studio" rel="noopener">{e(c["view_github"])}</a>
         </div>
       </div>
@@ -1584,6 +1589,13 @@ def render_release_assets(assets: list[dict[str, Any]], github_url: str) -> str:
     return '<div class="release-assets">' + "".join(chips) + "</div>"
 
 
+def release_time(release: dict[str, Any], css_class: str) -> str:
+    date = release.get("dateShort")
+    if not date:
+        return ""
+    return f'<time class="{e(css_class)}" datetime="{e(date)}">{e(date)}</time>'
+
+
 def build_releases_index_page(locale: LocaleSpec, *, releases: list[dict[str, Any]], studio_version: str) -> str:
     b = BUNDLES[locale.code]
     rel_copy = b["releases"]
@@ -1613,7 +1625,7 @@ def build_releases_index_page(locale: LocaleSpec, *, releases: list[dict[str, An
                 f'<div class="release-meta">'
                 f'<span class="mono-badge amber">{e(r["productLabel"])}</span>'
                 f'<span class="release-tag">{e(r["tag"])}</span>'
-                f'<time class="release-date" datetime="{e(r["dateShort"])}">{e(r["dateShort"])}</time>'
+                f'{release_time(r, "release-date")}'
                 f'<a class="perm-link" href="{e(perm_href)}">{e(rel_copy["permalink_label"])}</a>'
                 f"</div>"
                 f'<div class="release-body prose">'
@@ -1627,7 +1639,7 @@ def build_releases_index_page(locale: LocaleSpec, *, releases: list[dict[str, An
                 f'<article class="release-entry compact" data-release-group="{e(grp)}">'
                 f'<div class="release-meta release-meta-row">'
                 f'<span class="mono-badge">{e(r["product"])}</span>'
-                f'<time class="release-date" datetime="{e(r["dateShort"])}">{e(r["dateShort"])}</time>'
+                f'{release_time(r, "release-date")}'
                 f"</div>"
                 f'<div class="release-compact-row">'
                 f'<strong><a href="{e(r["url"])}" rel="noopener">{e(r["name"])}</a></strong>'
@@ -1697,7 +1709,7 @@ def build_release_detail_page(release: dict[str, Any]) -> str:
         <div class="doc-hero-badges">
           <span class="mono-badge amber">{e(release["productLabel"])}</span>
           <span class="mono-badge">{e(release["tag"])}</span>
-          <time class="mono-badge" datetime="{e(release['dateShort'])}">{e(release["dateShort"])}</time>
+          {release_time(release, "mono-badge")}
           <a class="mono-badge" href="{e(md_twin)}">Markdown (.md)</a>
         </div>
         <h1>{e(release["name"])} Release Notes</h1>
@@ -1726,7 +1738,7 @@ def build_release_detail_page(release: dict[str, Any]) -> str:
         {
             "@type": "TechArticle",
             "headline": f"{release['name']} Release Notes",
-            "datePublished": release["dateShort"],
+            **({"datePublished": release["dateShort"]} if release.get("dateShort") else {}),
             "description": release["summary"],
             "url": canonical_url(this_path),
             "author": {"@id": "https://culpritsql.com/#org"},

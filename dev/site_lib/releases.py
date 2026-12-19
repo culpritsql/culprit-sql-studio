@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import urllib.request
 
+from .downloads import STUDIO_DOWNLOADS, validate_downloads
 from .markdown_render import summarize_markdown
 
 REPOS: tuple[tuple[str, str, str, str], ...] = (
@@ -20,10 +21,16 @@ REPOS: tuple[tuple[str, str, str, str], ...] = (
 
 GROUP_BY_PRODUCT: dict[str, str] = {prod: grp for _, prod, _, grp in REPOS}
 
-HISTORICAL_TAG_DATES: dict[str, str] = {
-    "v0.6.1": "2026-11-26T16:22:22Z",
-    "v0.6.0": "2026-11-25T11:48:44Z",
-}
+
+def publication_time(value: object) -> datetime | None:
+    """Keep unknown or malformed publication timestamps out of every projection."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return timestamp.astimezone(timezone.utc) if timestamp.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def parse_semver(tag: str) -> tuple[int, int, int]:
@@ -81,7 +88,7 @@ def fetch_github_releases_live() -> list[dict]:
                     "productLabel": product_label,
                     "tag": r["tag_name"],
                     "name": r.get("name") or f"{product_label} {r['tag_name']}",
-                    "publishedAt": r.get("published_at") or r.get("created_at") or "",
+                    "publishedAt": r.get("published_at"),
                     "prerelease": bool(r.get("prerelease")),
                     "url": r["html_url"],
                     "body": sanitize_release_body(r.get("body") or ""),
@@ -124,6 +131,8 @@ def release_slug(item: dict) -> str | None:
 def load_releases(root: Path) -> list[dict]:
     """Load releases (live API when CULPRIT_FETCH_RELEASES=1, else seed JSON) merged with CHANGELOG.md."""
     seed_path = root / "site/data/releases.json"
+    recorded = json.loads(seed_path.read_text(encoding="utf-8")) if seed_path.exists() else []
+    dates = {item["tag"]: item.get("publishedAt") for item in recorded if item.get("product") == "studio"}
     items: list[dict] = []
 
     if os.environ.get("CULPRIT_FETCH_RELEASES") == "1":
@@ -132,8 +141,8 @@ def load_releases(root: Path) -> list[dict]:
         except Exception as exc:
             print(f"Warning: live GitHub release fetch failed ({exc}); using {seed_path}", flush=True)
 
-    if not items and seed_path.exists():
-        items = json.loads(seed_path.read_text(encoding="utf-8"))
+    if not items:
+        items = recorded
 
     items = [r for r in items if r.get("repo") == "culprit-sql-studio" or r.get("product") == "studio"]
 
@@ -151,26 +160,9 @@ def load_releases(root: Path) -> list[dict]:
                 curated = f"{curated}\n\n{compare_match.group(1)}"
             r["body"] = sanitize_release_body(curated)
 
-    max_published_studio = max(
-        (parse_semver(r["tag"]) for r in items if r["product"] == "studio" and not r.get("prerelease")),
-        default=(0, 0, 0),
-    )
-    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
     for tag, body in changelog_map.items():
         if tag not in seen_studio_tags:
             ver = tag.removeprefix("v")
-            sem = parse_semver(tag)
-            if tag in HISTORICAL_TAG_DATES:
-                pub_at = HISTORICAL_TAG_DATES[tag]
-            elif sem > max_published_studio:
-                pub_at = today_iso
-            else:
-                next_dates = [
-                    r["publishedAt"]
-                    for r in items
-                    if r["product"] == "studio" and parse_semver(r["tag"]) > sem and r.get("publishedAt")
-                ]
-                pub_at = min(next_dates) if next_dates else "1970-01-01T00:00:00Z"
             items.append(
                 {
                     "repo": "culprit-sql-studio",
@@ -178,7 +170,7 @@ def load_releases(root: Path) -> list[dict]:
                     "productLabel": "Culprit SQL Studio",
                     "tag": tag,
                     "name": f"Culprit SQL Studio {ver}",
-                    "publishedAt": pub_at,
+                    "publishedAt": dates.get(tag),
                     "prerelease": False,
                     "url": f"https://github.com/culpritsql/culprit-sql-studio/releases/tag/{tag}",
                     "body": sanitize_release_body(body),
@@ -186,18 +178,15 @@ def load_releases(root: Path) -> list[dict]:
                 }
             )
 
-    items.sort(
-        key=lambda r: (
-            r.get("publishedAt") or "",
-            parse_semver(r["tag"]) if r["product"] == "studio" else (0, 0, 0),
-        ),
-        reverse=True,
-    )
+    # Version order also positions changelog entries with no known publication date.
+    items.sort(key=lambda item: (parse_semver(item["tag"]), not item.get("prerelease"), item["tag"]), reverse=True)
 
     for r in items:
         r["group"] = GROUP_BY_PRODUCT.get(r["product"], "ci")
         r["slug"] = release_slug(r)
-        r["dateShort"] = (r.get("publishedAt") or "")[:10] or "2026-11-27"
+        published = publication_time(r.get("publishedAt")) or publication_time(dates.get(r["tag"]))
+        r["publishedAt"] = published.isoformat().replace("+00:00", "Z") if published else None
+        r["dateShort"] = published.date().isoformat() if published else None
         fallback = f"Official release notes, downloads, and SHA-256 checksums for {r['name']} ({r['tag']})."
         r["summary"] = summarize_markdown(r["body"], fallback)
 
@@ -206,40 +195,39 @@ def load_releases(root: Path) -> list[dict]:
 
 def latest_by_product(releases: list[dict], studio_version: str) -> list[dict]:
     """Return the 4-tile current Culprit SQL Studio & CLI artifact matrix."""
-    studio_rel = next(
-        (r for r in releases if r["product"] == "studio" and not r.get("prerelease") and r.get("assets")),
-        next((r for r in releases if r["product"] == "studio" and not r.get("prerelease")), None),
-    )
+    stable = [r for r in releases if r["product"] == "studio" and not r.get("prerelease")]
+    studio_rel = next((r for r in stable if r.get("assets")), stable[0] if stable else None)
+    if studio_rel and studio_rel.get("assets"):
+        validate_downloads(studio_rel)
     studio_tag = studio_rel["tag"] if studio_rel else f"v{studio_version}"
-    studio_date = studio_rel["dateShort"] if studio_rel else "2026-11-27"
-    dl_base = "https://github.com/culpritsql/culprit-sql-studio/releases/latest/download/"
-
-    return [
+    date = studio_rel.get("dateShort") if studio_rel else None
+    prefix = f"{date} · " if date else ""
+    tiles = [
         {
-            "title": "Culprit SQL Studio · macOS",
+            "title": f"Culprit SQL Studio · {download.title}",
             "version": studio_tag,
-            "meta": f"{studio_date} · Apple Silicon & Intel (.dmg)",
-            "href": f"{dl_base}Culprit-SQL-Studio-macOS.dmg",
-        },
-        {
-            "title": "Culprit SQL Studio · Windows",
-            "version": studio_tag,
-            "meta": f"{studio_date} · Windows x64 Installer (.exe)",
-            "href": f"{dl_base}Culprit-SQL-Studio-Windows-x64-setup.exe",
-        },
-        {
-            "title": "Culprit SQL Studio · Linux",
-            "version": studio_tag,
-            "meta": f"{studio_date} · x86_64 AppImage & .deb",
-            "href": f"{dl_base}Culprit-SQL-Studio-Linux-x86_64.AppImage",
-        },
-        {
-            "title": "Culprit CLI & Checksums",
-            "version": studio_tag,
-            "meta": f"{studio_date} · CLI tarballs & SHA256SUMS",
-            "href": f"/releases/{studio_rel['slug']}/" if studio_rel and studio_rel.get("slug") else "/studio/#download",
-        },
+            "meta": prefix + download.description,
+            "href": download.href,
+        }
+        for download in STUDIO_DOWNLOADS
     ]
+    tiles.append({
+        "title": "Culprit CLI & Checksums",
+        "version": studio_tag,
+        "meta": prefix + "CLI tarballs & SHA256SUMS",
+        "href": f"/releases/{studio_rel['slug']}/" if studio_rel and studio_rel.get("slug") else "/studio/#download",
+    })
+    return tiles
+
+
+def release_markdown(release: dict) -> str:
+    date = release.get("dateShort")
+    suffix = f" ({date})" if date else ""
+    return (
+        f"# {release['name']}{suffix}\n\n"
+        f"Canonical URL: https://culpritsql.com/releases/{release['slug']}/\n"
+        f"GitHub Release: {release['url']}\n\n{release['body']}\n"
+    )
 
 
 def format_bytes(size: int) -> str:
@@ -257,17 +245,14 @@ def write_releases_rss(site_dir: Path, releases: list[dict]) -> None:
     items_xml: list[str] = []
     for r in releases[:40]:
         link = f"https://culpritsql.com/releases/{r['slug']}/" if r.get("slug") else r["url"]
-        try:
-            dt = datetime.fromisoformat(r["publishedAt"].replace("Z", "+00:00"))
-        except ValueError:
-            dt = datetime(2026, 11, 27, tzinfo=timezone.utc)
-        pub_rfc = format_datetime(dt)
+        timestamp = publication_time(r.get("publishedAt"))
+        pub_date = f"      <pubDate>{format_datetime(timestamp)}</pubDate>\n" if timestamp else ""
         items_xml.append(
             "    <item>\n"
             f"      <title>{html.escape(r['name'])}</title>\n"
             f"      <link>{html.escape(link)}</link>\n"
             f"      <guid isPermaLink=\"true\">{html.escape(link)}</guid>\n"
-            f"      <pubDate>{html.escape(pub_rfc)}</pubDate>\n"
+            f"{pub_date}"
             f"      <description>{html.escape(r['summary'])}</description>\n"
             "    </item>"
         )
