@@ -6,6 +6,7 @@ import { count, duration } from "../lib/format";
 import { svgPoint } from "../lib/svg";
 import { t } from "../lib/i18n";
 import { workloadSource } from "../lib/rates";
+import { compareInstants, recordedInstant, type RecordedInstant } from "../lib/recorded-instant";
 import { slot, withElements } from "../lib/message-parts";
 import { isPartial, TimeChart, VH, VW, when, type Bucket, type ChartEvent, type Flag, type Range } from "./TimeChart";
 
@@ -87,17 +88,27 @@ export function trendNote(workload: Workload): string | null {
   return t("ui.trends.running_totals", { source: workloadSource(workload) });
 }
 
+/** Only starts strictly later than the earliest dated plan establish a change. Keep storage order for colors and ranking. */
+function planStarts(query: QueryStat) {
+  const plans = query.plan_history?.kind === "cache" ? [] : query.plans.map(({ id, first_seen }, index) => ({
+    id, index, at: recordedInstant(first_seen),
+  }));
+  let first: RecordedInstant | null = null;
+  for (const { at } of plans) {
+    if (at && (!first || compareInstants(at, first) < 0)) first = at;
+  }
+  const changes = plans.flatMap(({ id, index, at }) => at && first && compareInstants(at, first) > 0 ? [{ id, index, at }] : []);
+  return { plans, changes };
+}
+
 /** Plan changes worth a flag on the workload chart: new plans of the queries that matter most. */
 export function planFlags(workload: Workload, onSince?: (at: number) => void): Flag[] {
   const total = workload.total_time_ms || 1;
   return workload.queries
-    .filter((q) => q.plan_history?.kind !== "cache" && q.plans.length >= 2 && q.total_time_ms / total >= 0.02)
-    .flatMap((q) => {
-      const first = Math.min(...q.plans.map((p) => (p.first_seen ? Date.parse(p.first_seen) : Infinity)));
-      return q.plans
-        .filter((p) => p.first_seen && Date.parse(p.first_seen) > first)
-        .map((p) => ({ at: Date.parse(p.first_seen!), label: t("ui.trends.plan", { id: p.id }), share: q.total_time_ms / total }));
-    })
+    .filter((q) => q.plans.length >= 2 && q.total_time_ms / total >= 0.02)
+    .flatMap((q) => planStarts(q).changes.map(({ id, at }) => ({
+      at: at.milliseconds, label: t("ui.trends.plan", { id }), share: q.total_time_ms / total,
+    })))
     .sort((a, b) => b.share - a.share)
     .slice(0, 5)
     .map((f) => ({ at: f.at, label: f.label, tone: "plan" as const, onClick: onSince ? () => onSince(f.at) : undefined }));
@@ -280,29 +291,27 @@ export function QueryTrend({ query, timeline, onSince }: { query: QueryStat; tim
   const runs = b.map((_, i) => statementBucket(timeline, query, i)?.[1] ?? null);
   const maxMean = Math.max(...known);
   const maxRuns = Math.max(...runs.map((r) => r ?? 0), 1e-9);
-  const ordered = (query.plan_history?.kind === "cache" ? [] : [...query.plans]).sort((a, c) => (a.first_seen ?? "").localeCompare(c.first_seen ?? ""));
-  const firstPlan = ordered[0]?.first_seen ? Date.parse(ordered[0].first_seen) : -Infinity;
-  const flags: Flag[] = ordered
-    .map((p) => ({ p, color: planColor(query.plans.indexOf(p)) }))
-    .filter(({ p }) => p.first_seen && Date.parse(p.first_seen) > firstPlan)
-    .map(({ p, color }) => ({
-      at: Date.parse(p.first_seen!),
-      label: t("ui.trends.plan", { id: p.id }),
+  const { plans, changes } = planStarts(query);
+  const flags: Flag[] = changes
+    .sort((a, b) => compareInstants(a.at, b.at))
+    .map(({ id, index, at }) => ({
+      at: at.milliseconds,
+      label: t("ui.trends.plan", { id }),
       tone: "plan" as const,
-      color,
-      onClick: onSince ? () => onSince(Date.parse(p.first_seen!)) : undefined,
+      color: planColor(index),
+      onClick: onSince ? () => onSince(at.milliseconds) : undefined,
     }));
   const peak = points.indexOf(maxMean);
   return (
     <section>
       <h3>{t("ui.trends.over_time")}</h3>
-      {query.plan_history?.kind !== "cache" && query.plans.length > 1 && (
+      {plans.length > 1 && (
         <div className="plan-keys">
-          {query.plans.map((p, i) => (
-            <span key={p.id} className="plan-key">
-              <i style={{ background: planColor(i) }} />
-              {t("ui.trends.plan", { id: p.id })}
-              {p.first_seen && <span className="muted"> · {t("ui.trends.plan_from", { when: when(Date.parse(p.first_seen)) })}</span>}
+          {plans.map(({ id, index, at }) => (
+            <span key={id} className="plan-key">
+              <i style={{ background: planColor(index) }} />
+              {t("ui.trends.plan", { id })}
+              {at && <span className="muted"> · {t("ui.trends.plan_from", { when: when(at.milliseconds) })}</span>}
             </span>
           ))}
         </div>

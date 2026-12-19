@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hasSparkline, Sparkline, statementBucket, workloadSeries, WorkloadTrend } from "../components/Trends";
+import { hasSparkline, planFlags, QueryTrend, Sparkline, statementBucket, workloadSeries, WorkloadTrend } from "../components/Trends";
 import type { Timeline } from "../gen/Timeline";
-import type { QueryStat } from "./report-workload";
+import type { QueryStat, Workload } from "./report-workload";
 import { partial } from "../test/fixtures";
 
 const timeline = partial<Timeline>({
@@ -16,6 +16,41 @@ const timeline = partial<Timeline>({
 });
 
 const query = (time_ms: (number | null)[], executions: (number | null)[]) => partial<QueryStat>({ trend: { time_ms, executions } });
+
+function flagsFor(plans: { id: string; first_seen: string | null }[], cache = false) {
+  const workload = partial<Workload>({
+    total_time_ms: 100,
+    queries: [{ plans, plan_history: cache ? { kind: "cache" } : undefined, total_time_ms: 100, trend: { time_ms: [10, 20, 30, 40], executions: [1, 2, 3, 4] } }],
+  });
+  const chart = renderToStaticMarkup(createElement(QueryTrend, { timeline, query: workload.queries[0]! }));
+  const labels = [...chart.matchAll(/class="tc-flag plan"[^>]*title="([^"]+)"/g)].map((match) => match[1]);
+  return { labels, flags: planFlags(workload) };
+}
+
+test("both charts flag only later plans across offsets, mixed precision and a single millisecond", () => {
+  for (const later of ["2026-12-15T11:00:00.500Z", "2026-12-15T07:00:00.000000001-04:00"]) {
+    const { labels, flags } = flagsFor([
+      { id: "later", first_seen: later },
+      { id: "first", first_seen: "2026-12-15T11:00:00Z" },
+      { id: "same", first_seen: "2026-12-15T12:00:00.000000+01:00" },
+    ]);
+    expect(labels).toEqual(["Plan later"]);
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({ label: "Plan later", at: Date.parse(later) });
+  }
+});
+
+test("undated and invalid plans cannot establish an earlier change and cache entries have no plan flags", () => {
+  const plans = [
+    { id: "dated", first_seen: "2026-12-15T11:00:00Z" },
+    { id: "invalid", first_seen: "not a timestamp" },
+    { id: "missing", first_seen: null },
+  ];
+  expect(flagsFor(plans)).toEqual({ labels: [], flags: [] });
+  plans.push({ id: "later", first_seen: "2026-12-15T12:00:00Z" });
+  expect(flagsFor(plans).labels).toEqual(["Plan later"]);
+  expect(flagsFor(plans, true)).toEqual({ labels: [], flags: [] });
+});
 
 test("a sparkline needs three buckets where the query ran", () => {
   expect(hasSparkline(query([10, 20, 30, null], [1, 2, 3, null]), timeline)).toBe(true);
