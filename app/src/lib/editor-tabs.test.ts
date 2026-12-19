@@ -112,6 +112,7 @@ test("older SQL is only offered for the matching endpoint and requires an explic
   }
   expect(storage.writes).toEqual([]);
   const tabs = current.recover(current.initial);
+  if (typeof tabs === "string") throw new Error(tabs);
   expect(tabs).toEqual({
     active: "prior", tabs: [{ id: "prior", title: "Scratch", saved: null, sql: "SELECT 'original'" }],
   });
