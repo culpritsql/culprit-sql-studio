@@ -765,12 +765,42 @@ where
 {
     Box::pin(async move { factory().await.map(ToolOutput::Value) })
 }
-pub(crate) struct ToolCall {
-    pub(crate) input: CallArguments,
-    pub(crate) connections: AgentConnections,
+pub(crate) enum ToolCall {
+    Independent { id: ToolId, input: CallArguments },
+    Native(NativeCall),
+}
+
+pub(crate) struct NativeCall {
+    input: CallArguments,
+    connections: AgentConnections,
 }
 
 impl CulpritMcp {
+    /// Only native work and local captures consume a saved connection snapshot.
+    pub(crate) fn admit_tool(&self, tool: &str, input: CallArguments) -> Result<ToolCall> {
+        match ToolId::find(tool) {
+            Some(id) => match id.policy() {
+                Policy::Warehouse | Policy::Document => return Ok(ToolCall::Independent { id, input }),
+                Policy::Saved | Policy::Bound if self.options.tool_mode == crate::ToolMode::EvidenceOnly => {
+                    return Err(Error::new(
+                        ErrorCode::PermissionDenied,
+                        culprit_model::t!("mcp.warehouse.native_disabled"),
+                    ));
+                }
+                Policy::Capture | Policy::Saved | Policy::Bound => {}
+            },
+            #[cfg(test)]
+            None if tool == contract_tests::BROKEN_TOOL => {}
+            None => return Err(unknown_tool(tool)),
+        }
+        let connections = self.ws.agent_connection_snapshot().map_err(|_| self.store_unavailable())?;
+        #[cfg(test)]
+        if let Some(after_snapshot) = &self.after_store_snapshot {
+            after_snapshot();
+        }
+        Ok(ToolCall::Native(NativeCall { input, connections }))
+    }
+
     pub(crate) fn dispatch<'a>(
         &'a self,
         client: &'a str,
@@ -780,26 +810,52 @@ impl CulpritMcp {
         provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
         warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
     ) -> ToolTask<'a> {
-        let ToolCall { input, connections } = call;
-        match ToolId::find(tool) {
-            Some(ToolId::Window) => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
-            Some(ToolId::Artifacts) => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
-            Some(ToolId::Incident) => tool_task(move || self.incident(input.value, warehouse_cancellation)),
-            Some(ToolId::Resources) => tool_task(move || self.resources(input.value, warehouse_cancellation)),
-            Some(ToolId::FleetAttention) => {
-                tool_task(move || self.fleet_attention(input.value, warehouse_cancellation))
+        match call {
+            ToolCall::Independent { id, input } => {
+                self.dispatch_independent(id, input, operation, warehouse_cancellation)
             }
-            Some(ToolId::WarehousePlanInsights) => {
+            ToolCall::Native(call) => self.dispatch_native(client, tool, call, operation, provider_observation),
+        }
+    }
+
+    fn dispatch_independent(
+        &self,
+        id: ToolId,
+        input: CallArguments,
+        operation: Option<culprit_model::limits::OperationHandle>,
+        warehouse_cancellation: Option<tokio_util::sync::CancellationToken>,
+    ) -> ToolTask<'_> {
+        match id {
+            ToolId::Window => tool_task(move || self.warehouse_window(input.value, warehouse_cancellation)),
+            ToolId::Artifacts => tool_task(move || self.warehouse_artifacts(input.value, warehouse_cancellation)),
+            ToolId::Incident => tool_task(move || self.incident(input.value, warehouse_cancellation)),
+            ToolId::Resources => tool_task(move || self.resources(input.value, warehouse_cancellation)),
+            ToolId::FleetAttention => tool_task(move || self.fleet_attention(input.value, warehouse_cancellation)),
+            ToolId::WarehousePlanInsights => {
                 tool_task(move || self.warehouse_plan_insights(input.value, warehouse_cancellation))
             }
-            Some(ToolId::WarehousePlanCompare) => {
+            ToolId::WarehousePlanCompare => {
                 tool_task(move || self.warehouse_plan_compare(input.value, warehouse_cancellation))
             }
+            ToolId::NativeEvents => tool_task(move || self.analyze_event_xml(input.value, operation)),
+            ToolId::NativeEventsXel => tool_task(move || self.analyze_event_xel(input.value, operation)),
+            _ => tool_task(move || async move { Err(unknown_tool(id.name()).into()) }),
+        }
+    }
+
+    fn dispatch_native<'a>(
+        &'a self,
+        client: &'a str,
+        tool: &'a str,
+        call: NativeCall,
+        operation: Option<culprit_model::limits::OperationHandle>,
+        provider_observation: Option<culprit_workspace::ProviderOperationObservation>,
+    ) -> ToolTask<'a> {
+        let NativeCall { input, connections } = call;
+        match ToolId::find(tool) {
             Some(ToolId::LocalCapture) => {
                 tool_task(move || async move { self.analyze_capture(&connections, input, operation).await })
             }
-            Some(ToolId::NativeEvents) => tool_task(move || self.analyze_event_xml(input.value, operation)),
-            Some(ToolId::NativeEventsXel) => tool_task(move || self.analyze_event_xel(input.value, operation)),
             Some(ToolId::Scan) => Box::pin(async move {
                 let (a, window) = input.checked(with_window!(ScanArgs))?;
                 let source = match self.start_agent_read(&connections, &a.connection) {
@@ -1144,15 +1200,15 @@ impl CulpritMcp {
                 let client = client.to_owned();
                 let tool = tool.to_owned();
                 self.blocking
-                    .run(move || Ok(server.dispatch_saved(&client, &tool, ToolCall { input, connections })))
+                    .run(move || Ok(server.dispatch_saved(&client, &tool, NativeCall { input, connections })))
                     .await?
             }),
         }
     }
 
     /// Report replay, shaping and disk-only tools share the bounded engine workers, including their policy checks.
-    fn dispatch_saved(&self, client: &str, tool: &str, call: ToolCall) -> ToolResult<Value> {
-        let ToolCall { input, connections } = call;
+    fn dispatch_saved(&self, client: &str, tool: &str, call: NativeCall) -> ToolResult<Value> {
+        let NativeCall { input, connections } = call;
         match ToolId::find(tool) {
             #[cfg(test)]
             None if tool == contract_tests::BROKEN_TOOL => {

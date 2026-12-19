@@ -436,6 +436,35 @@ fn tools_are_explicitly_delegated_and_evidence_only_roster_and_instructions_excl
     assert!(combined.get_tool("resources").is_some());
 }
 #[tokio::test]
+async fn documents_and_delegated_evidence_do_not_open_the_native_connection_store() {
+    let host = Host::new();
+    let (evidence, _) = host.install(reader(&host));
+    let standard = host.standard_server_with_warehouse();
+    std::fs::write(host.server.ws.paths().connections_file(), "[unfinished").unwrap();
+    for server in [&standard, &evidence] {
+        let incident = server.handle("fixture", INCIDENT_TOOL, arguments(&host)).await;
+        assert_ne!(incident.is_error, Some(true), "{:?}", body(&incident));
+        let xml = r#"<events><event name="attention" package="sqlserver" timestamp="2020-01-01T12:00:00Z"><action name="sql_text" package="sqlserver"><value>SELECT 1</value></action></event></events>"#;
+        let document =
+            server.handle("fixture", "analyze_event_xml", json!({"xml": xml}).as_object().unwrap().clone()).await;
+        assert_ne!(document.is_error, Some(true), "{:?}", body(&document));
+        let unknown = server.handle("fixture", "unregistered", Default::default()).await;
+        assert_eq!(body(&unknown)["error"], json!(crate::tools::unknown_tool("unregistered")));
+    }
+
+    let disabled = evidence.handle("fixture", "list_connections", Default::default()).await;
+    assert_eq!(
+        body(&disabled)["error"],
+        json!(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("mcp.warehouse.native_disabled")))
+    );
+    for tool in ["list_connections", "live", crate::tools::LOCAL_CAPTURE_TOOL] {
+        let unavailable = standard.handle("fixture", tool, Default::default()).await;
+        assert_eq!(body(&unavailable)["error"], json!(crate::store_unavailable_error()));
+    }
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn canonical_roles_history_clocks_and_nulls_are_preserved_without_native_connections_or_source_credentials() {
     let host = Host::new();
     let reader = reader(&host);

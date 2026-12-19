@@ -245,22 +245,14 @@ impl CulpritMcp {
         audit: &RequestAudit,
     ) -> (CallToolResult, bool) {
         culprit_model::i18n::scope_async("en", async {
-            let connections = match self.ws.agent_connection_snapshot() {
-                Ok(snapshot) => snapshot,
-                Err(_) => {
-                    let error = self.store_unavailable();
+            let call = match self.admit_tool(tool, input) {
+                Ok(call) => call,
+                Err(error) => {
                     audit.completed(Some(&error));
                     return CompletedTool::plain(Err(error)).publish();
                 }
             };
-            #[cfg(test)]
-            if let Some(after_snapshot) = &self.after_store_snapshot {
-                after_snapshot();
-            }
-            let call = tools::ToolCall { input, connections };
-            let observation = if let Err(error) = self.admit_tool(tool) {
-                Err(error)
-            } else if tool == "scan" {
+            let observation = if tool == "scan" {
                 self.ws.begin_provider_read(culprit_protocol::provider_observation::ProviderReadKind::Scan).map(Some)
             } else {
                 Ok(None)
@@ -351,19 +343,6 @@ impl CulpritMcp {
         error
     }
 
-    fn admit_tool(&self, tool: &str) -> culprit_model::error::Result<()> {
-        if self.options.tool_mode == ToolMode::EvidenceOnly
-            && !tools::is_warehouse_tool(tool)
-            && tool != tools::LOCAL_CAPTURE_TOOL
-            && !tools::is_native_events_tool(tool)
-        {
-            return Err(culprit_model::error::Error::new(
-                culprit_model::error::ErrorCode::PermissionDenied,
-                culprit_model::t!("mcp.warehouse.native_disabled"),
-            ));
-        }
-        Ok(())
-    }
     fn instructions(&self) -> String {
         culprit_model::i18n::scope("en", || {
             if self.options.tool_mode == ToolMode::EvidenceOnly {
