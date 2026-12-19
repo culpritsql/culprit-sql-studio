@@ -2,7 +2,7 @@
 
 mod record;
 mod table;
-pub use record::{ChangeEvent, in_range, reconcile_records};
+pub use record::{ChangeEvent, in_range, in_utc_range, reconcile_records};
 pub use table::{EventTable, qualified_subject};
 
 use std::collections::BTreeSet;
@@ -364,6 +364,64 @@ pub fn correlate_for_grammar<Identity: crate::reports::jobs::NativeJobIdentity>(
         events,
         grammar,
     );
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::{ChangeEvent, EventKind, EventSource, in_range, in_utc_range};
+
+    fn event(time: &str) -> ChangeEvent<()> {
+        ChangeEvent::new(
+            EventKind::Restart,
+            EventSource::Database,
+            "server",
+            time,
+            crate::message!("engine.history.restarted"),
+        )
+    }
+
+    #[test]
+    fn exact_window_uses_inclusive_instant_edges_and_requires_ordered_clocks() {
+        let before = "2026-03-04T10:00:00Z";
+        let from = "2026-03-04T10:00:00.000000001Z";
+        let until = "2026-03-04T10:00:00.000000002Z";
+        let after = "2026-03-04T10:00:00.000000003Z";
+        let spanning = event(before).until(after);
+        let edge = event("2026-03-04T12:00:00.000000002+02:00");
+        let select = |events| {
+            in_utc_range(events, crate::parse_utc_instant(from).unwrap(), crate::parse_utc_instant(until).unwrap())
+        };
+        assert_eq!(
+            select(vec![event(after), edge.clone(), event(from), spanning.clone()]),
+            [spanning.clone(), event(from), edge]
+        );
+        assert!(
+            select(vec![
+                event(before),
+                event(until).until(from),
+                event(from).until("unknown"),
+                event(from).between("unknown")
+            ])
+            .is_empty()
+        );
+        assert!(
+            in_utc_range(
+                vec![spanning],
+                crate::parse_utc_instant(until).unwrap(),
+                crate::parse_utc_instant(from).unwrap()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn retained_history_orders_submillisecond_events_and_uses_the_start_of_an_inferred_window() {
+        let first = "2026-03-04T10:00:00Z";
+        let last = "2026-03-04T12:00:00.000000002+02:00";
+        let inferred = event("2026-03-04T10:10:00Z").between("2026-03-04T10:00:00.000000001Z");
+        let ordered = in_range(vec![event(last), inferred.clone(), event(first)], 0.0, f64::MAX);
+        assert_eq!(ordered, [event(first), inferred, event(last)]);
+    }
 }
 
 #[cfg(test)]

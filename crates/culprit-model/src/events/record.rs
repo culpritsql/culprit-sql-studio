@@ -180,6 +180,19 @@ impl<Identity> ChangeEvent<Identity> {
         self
     }
 
+    /// The original clock for ordering events. An inferred change starts at the earlier scan.
+    pub fn start_instant(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        crate::parse_utc_instant(self.after.as_deref().unwrap_or(&self.at)).ok()
+    }
+
+    /// Exact inclusive bounds for a point, an observed episode or a change between scans.
+    fn overlaps(&self, from: chrono::DateTime<chrono::Utc>, until: chrono::DateTime<chrono::Utc>) -> bool {
+        let end = self.until.as_deref().unwrap_or(&self.at);
+        self.start_instant().is_some_and(|start| {
+            start <= until && crate::parse_utc_instant(end).is_ok_and(|end| end >= from && start <= end)
+        })
+    }
+
     /// Earliest moment it may have happened (epoch seconds).
     pub fn start(&self) -> f64 {
         self.after.as_deref().and_then(epoch).or_else(|| epoch(&self.at)).unwrap_or(0.0)
@@ -284,9 +297,27 @@ pub fn in_range<Identity: NativeJobIdentity>(
     start: f64,
     end: f64,
 ) -> Vec<ChangeEvent<Identity>> {
-    let mut out =
-        reconcile_records(events.into_iter().filter(|event| event.end() >= start && event.start() <= end).collect());
-    out.sort_by(|a, b| a.start().total_cmp(&b.start()).then(a.kind.cmp(&b.kind)));
+    selected_events(events, |event| event.end() >= start && event.start() <= end)
+}
+
+/// Select at the precision of the recorded UTC clocks before reconciling native identities.
+pub fn in_utc_range<Identity: NativeJobIdentity>(
+    events: Vec<ChangeEvent<Identity>>,
+    from: chrono::DateTime<chrono::Utc>,
+    until: chrono::DateTime<chrono::Utc>,
+) -> Vec<ChangeEvent<Identity>> {
+    if from > until {
+        return Vec::new();
+    }
+    selected_events(events, |event| event.overlaps(from, until))
+}
+
+fn selected_events<Identity: NativeJobIdentity>(
+    events: Vec<ChangeEvent<Identity>>,
+    selected: impl Fn(&ChangeEvent<Identity>) -> bool,
+) -> Vec<ChangeEvent<Identity>> {
+    let mut out = reconcile_records(events.into_iter().filter(selected).collect());
+    out.sort_by_cached_key(|event| (event.start_instant(), event.kind));
     out
 }
 
