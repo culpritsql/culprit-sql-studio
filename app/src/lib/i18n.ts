@@ -1,71 +1,42 @@
 import { useSyncExternalStore } from "react";
 import { bindPlanViewerI18n } from "@culpritsql/plan-viewer";
 import english from "../../../locales/en.json" with { type: "json" };
-import { type Args, type Locale, formatMessage } from "./message-format";
-import { isLanguageCode } from "./language-code";
+import { type Args, formatMessage } from "./message-format";
+import { type Catalog, type CatalogSource, type Language, LanguageCatalogs, type LanguageMeta } from "./language-catalogs";
 
-/** A language's own description, from its catalog's `_meta`. */
-export type LanguageMeta = Locale & { name: string; english_name: string; direction?: "ltr" | "rtl" };
-
-/** A language's assembled owner messages and locale metadata. */
-export type Catalog = { _meta: LanguageMeta } & Record<string, unknown>;
-
-/** A language the app can be shown in. */
-export type Language = { code: string; name: string; englishName: string };
+export type { Catalog, CatalogSource, Language, LanguageMeta } from "./language-catalogs";
 
 const KEY = "culprit.language";
-// The same generated English projection works in Bun tests without Vite.
 const ENGLISH = english as unknown as Catalog;
-const catalogs = new Map<string, Catalog>([["en", ENGLISH]]);
 const listeners = new Set<() => void>();
-let current = "en";
-
-/**
- * Every locale with metadata and its fragments, as assembled by catalogs.ts.
- */
-export function registerCatalogs(found: Record<string, Catalog>): void {
-  for (const [code, catalog] of Object.entries(found)) {
-    if (isLanguageCode(code) && catalog?._meta) catalogs.set(code, catalog);
+const catalogs = new LanguageCatalogs(ENGLISH, (code, remember) => {
+  if (remember) {
+    try {
+      localStorage.setItem(KEY, code);
+    } catch {
+      // Remembering is a convenience. The choice still applies now.
+    }
   }
-  current = chosen();
-  notify();
+  for (const listener of listeners) listener();
+});
+
+export function registerCatalogs(found: Record<string, CatalogSource>): Promise<void> {
+  const available = catalogs.register(found);
+  return catalogs.choose(chosen(available), false);
 }
 
-/** The languages the app has a catalog for, English first, then by their own names. */
-export function languages(): Language[] {
-  return [...catalogs.entries()]
-    .map(([code, c]) => ({ code, name: c._meta.name, englishName: c._meta.english_name }))
-    .sort((a, b) => (a.code === "en" ? -1 : b.code === "en" ? 1 : a.name.localeCompare(b.name)));
-}
-
-/** The language the app is shown in. */
-export function language(): string {
-  return current;
-}
-
-/** How the app's language writes numbers and counts: its catalog's `_meta`. */
-export function locale(): LanguageMeta {
-  return (catalogs.get(current) ?? ENGLISH)._meta;
-}
-
-/** Show the app in `code` from now on, on this device. */
-export function setLanguage(code: string): void {
-  if (!catalogs.has(code) || code === current) return;
-  current = code;
-  try {
-    localStorage.setItem(KEY, code);
-  } catch {
-    // Remembering is a convenience; the choice still applies now.
-  }
-  notify();
-}
+export function languages(): Language[] { return catalogs.languages(); }
+export function language(): string { return catalogs.code; }
+export function locale(): LanguageMeta { return catalogs.catalog._meta; }
+export function setLanguage(code: string): Promise<void> { return catalogs.choose(code); }
+export function restoreLanguage(code: string): void { catalogs.restore(code); }
 
 /**
  * The message `key` in the app's language, with `args` in it. A key the language hasn't translated reads in English;
  * one English doesn't have either reads as the key itself, so a missing message shows rather than vanishing.
  */
 export function t(key: string, args: Args = {}): string {
-  const catalog = catalogs.get(current) ?? ENGLISH;
+  const catalog = catalogs.catalog;
   const own = catalog[key];
   const message = typeof own === "string" ? own : ENGLISH[key];
   if (typeof message !== "string") return key;
@@ -90,10 +61,6 @@ export function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function notify() {
-  for (const listener of listeners) listener();
-}
-
 /** Match an exact BCP 47 tag, a language-script/region fallback (`zh-CN` -> `zh-Hans`, `pt` -> `pt-BR`), or a base tag. */
 export function matchCatalogTag(tag: string, available: ReadonlySet<string>): string | undefined {
   if (available.has(tag)) return tag;
@@ -110,14 +77,13 @@ export function matchCatalogTag(tag: string, available: ReadonlySet<string>): st
 }
 
 /** The remembered choice, else the system's language when the app has it, else English. */
-function chosen(): string {
+function chosen(available: ReadonlySet<string>): string {
   try {
     const saved = localStorage.getItem(KEY);
-    if (saved && catalogs.has(saved)) return saved;
+    if (saved && available.has(saved)) return saved;
   } catch {
     // No storage: fall through to the system's language.
   }
-  const available = new Set(catalogs.keys());
   const system = typeof navigator === "undefined" ? [] : (navigator.languages ?? [navigator.language]);
   for (const tag of system.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)) {
     const matched = matchCatalogTag(tag, available);

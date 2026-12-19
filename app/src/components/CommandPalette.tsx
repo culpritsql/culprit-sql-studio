@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { engineFacts } from "../lib/engines";
 import { useFocusTrap } from "../lib/focus";
 import { rowCount } from "../lib/format";
-import { languages, setLanguage, t, useLanguage } from "../lib/i18n";
+import { chooseLanguage } from "../lib/language-choice";
+import { languages, t, useLanguage } from "../lib/i18n";
 import { useTheme } from "../lib/theme";
 import { EngineBadge } from "./EngineBadge";
 import { isArchiveWeb } from "../lib/api";
@@ -125,7 +126,7 @@ export function CommandPalette({ openDeadlocks }: { openDeadlocks: () => void })
       run: () => (setTheme(dark ? "light" : "dark"), close()),
     });
     for (const l of languages().filter((l) => l.code !== language)) {
-      list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (setLanguage(l.code), close()), searched: true });
+      list.push({ id: `language-${l.code}`, section: actions, title: t("ui.palette.show_in", { language: l.name }), hint: l.englishName, icon: icon(<Languages size={13} />), run: () => (chooseLanguage(l.code), close()), searched: true });
     }
     if (nativeWorkspace) {
       if (update.status === "available" || update.status === "failed") {

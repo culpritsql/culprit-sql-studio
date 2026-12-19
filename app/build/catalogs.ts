@@ -24,10 +24,14 @@ export function frontendKeys(source: string, english: Catalog): Set<string> {
   return keys;
 }
 
+function languageMeta(catalog: Catalog) {
+  const { name, english_name, plural, decimal, group, direction } = catalog._meta;
+  return { name, english_name, plural, decimal, group, direction };
+}
+
 /** Backend prose is rendered by Rust. Its translations and contributor metadata don't belong in browser assets. */
 export function frontendCatalog(catalog: Catalog, keys: Set<string>): Catalog {
-  const { name, english_name, plural, decimal, group, direction } = catalog._meta;
-  return { _meta: { name, english_name, plural, decimal, group, direction }, ...Object.fromEntries(Object.entries(catalog).filter(([key]) => keys.has(key))) };
+  return { _meta: languageMeta(catalog), ...Object.fromEntries(Object.entries(catalog).filter(([key]) => keys.has(key))) };
 }
 
 export function uiCatalogs(root: string): Plugin {
@@ -43,9 +47,9 @@ export function uiCatalogs(root: string): Plugin {
     load(id) {
       const path = normalizePath(id.split("?")[0]!);
       if (!path.startsWith(`${locales}/`) || !path.endsWith(".json") || path.slice(locales.length + 1).includes("/")) return;
-      const english = JSON.parse(readFileSync(join(locales, "en.json"), "utf8")) as Catalog;
-      keys ??= frontendKeys(join(root, "src"), english);
       const catalog = JSON.parse(readFileSync(path, "utf8")) as Catalog;
+      if (new URLSearchParams(id.split("?")[1]).has("language-meta")) return `export default ${JSON.stringify(languageMeta(catalog))}`;
+      keys ??= frontendKeys(join(root, "src"), JSON.parse(readFileSync(join(locales, "en.json"), "utf8")) as Catalog);
       return JSON.stringify(frontendCatalog(catalog, keys));
     },
   };

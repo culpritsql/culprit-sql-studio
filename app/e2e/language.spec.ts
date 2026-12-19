@@ -31,6 +31,23 @@ test("The language picked in the sidebar is the page's, and stays across a reloa
   await expect(page.getByRole("complementary").getByRole("combobox")).toHaveValue("es");
 });
 
+test("An unavailable language leaves the current choice intact and can be retried", async ({ page }) => {
+  let requests = 0;
+  await page.route(
+    (url) => url.pathname.endsWith("/locales/fr.json") && !url.searchParams.has("language-meta"),
+    (route) => ++requests === 1 ? route.abort() : route.continue(),
+  );
+  await openConnection(page, "pg-demo");
+  await openSettings(page);
+  expect(requests).toBe(0);
+  await chooseLanguage(page, "fr");
+  await expect(page.locator(".toast")).toContainText(String(catalog("en")["ui.sidebar.language_unavailable"]));
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await chooseLanguage(page, "fr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "fr");
+  expect(requests).toBe(2);
+});
+
 // Every catalog the build found, each read as the app shows it: the sidebar's own words come from that file.
 for (const code of catalogCodes.filter((c) => c !== "en")) {
   test(`The app reads in ${code} once it is picked`, async ({ page }) => {
