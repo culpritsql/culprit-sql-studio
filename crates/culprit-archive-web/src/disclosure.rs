@@ -64,6 +64,24 @@ pub(crate) fn schema(schema: &mut culprit_core::WindowSchemaCatalog) {
     schema.redact_unauthenticated();
 }
 
+pub(super) fn verify_blocking_targets(
+    report: &culprit_core::WarehouseWindowReport,
+    database: &culprit_protocol::IncidentDatabaseSelector,
+) -> Result<()> {
+    let expected = Some(database.clone());
+    let blocking = report
+        .telemetry
+        .iter()
+        .flat_map(|telemetry| &telemetry.activity)
+        .filter_map(|activity| activity.blocking.as_ref());
+    for evidence in blocking {
+        if !culprit_protocol::IncidentDatabaseSelector::matches_target(&expected, &evidence.context.target) {
+            return Err(DeliveryProblem::DestinationChanged.error());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn collect_claimed_engines<T: culprit_model::EngineOwners<EngineId>>(value: &T) -> Result<Vec<EngineId>> {
     let mut engines = Vec::new();
     OwnerVisitor::walk(value, &mut |id| {

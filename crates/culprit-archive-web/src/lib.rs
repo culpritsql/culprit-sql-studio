@@ -3,10 +3,12 @@
 #[cfg(test)]
 use culprit_protocol::WarehouseAzureProfile;
 
+mod api;
 mod disclosure;
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
+use api::{ApiFailure, ApiRequest, ApiResult};
 use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
 use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 
@@ -21,12 +23,13 @@ use culprit_model::{
     limits::{OperationGuard, QUERY_TIMEOUT},
     plan::{
         digest,
-        export::{ExportFile, ExportFormat, ExportOptions},
+        export::{ExportFormat, ExportOptions},
     },
     t,
 };
-use culprit_plans::PlanDiff;
-use culprit_plans::{PlanReadError, PlanScope, PlanSource};
+use culprit_plans::PlanScope;
+#[cfg(test)]
+use culprit_plans::{PlanReadError, PlanSource};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
 use culprit_protocol::{
@@ -173,7 +176,11 @@ impl ArchiveWebApp {
             }
         }
         if path.starts_with("/api/") {
-            return self.dispatch_api(method, path, headers, body, cancellation).await;
+            let request = ApiRequest::new(&self.connection.reference, headers, body, cancellation);
+            return culprit_model::i18n::scope_async(request.language, async {
+                self.dispatch_api(method, path, &request).await.unwrap_or_else(ApiFailure::response)
+            })
+            .await;
         }
         if method != "GET" && method != "HEAD" {
             return HttpResponse {
@@ -185,277 +192,89 @@ impl ArchiveWebApp {
         self.serve_static(path)
     }
 
-    async fn dispatch_api(
-        &self,
-        method: &str,
-        path: &str,
-        headers: &BTreeMap<String, String>,
-        body: &[u8],
-        cancellation: &CancellationToken,
-    ) -> HttpResponse {
-        let lang = headers
-            .get("x-culprit-lang")
-            .map(String::as_str)
-            .filter(|code| culprit_model::i18n::language(code).is_some())
-            .unwrap_or("en");
-
-        culprit_model::i18n::scope_async(lang, async {
-            match (method, path) {
-                ("GET", "/api/archive/mode") => json_ok(&serde_json::json!({ "kind": "archive-web" })),
-                ("GET", "/api/archive/connections") => json_ok(&vec![self.connection.clone()]),
-                ("POST", "/api/archive/fleet") => {
-                    let parsed: Result<ConnectionEnvelope<WarehouseFleetRequest>> = parse_json(body);
-                    match parsed {
-                        Ok(envelope) => {
-                            if let Err(err) = self.verify_ref(&envelope.connection) {
-                                return json_error(409, &err);
-                            }
-                            if let Err(error) = envelope.request.validate() {
-                                return json_error(400, &error);
-                            }
-                            if let Some(engine) = envelope.request.filter.engine.as_ref()
-                                && let Err(error) = self.roster.require(engine)
-                            {
-                                return json_error(400, &error);
-                            }
-                            match self.fleet.fleet_for_request(&envelope.request, cancellation).await {
-                                Ok(report) => {
-                                    if self.roster.admit_value(&report).is_err() {
-                                        archive_reader_failure()
-                                    } else {
-                                        json_ok(&report)
-                                    }
-                                }
-                                Err(FleetReadFailure::Request(error)) => json_error(400, &error),
-                                Err(FleetReadFailure::Reader(error)) => archive_reader_error(&error),
-                            }
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
+    async fn dispatch_api(&self, method: &str, path: &str, request: &ApiRequest<'_>) -> ApiResult<HttpResponse> {
+        let cancellation = request.cancellation;
+        let response = match (method, path) {
+            ("GET", "/api/archive/mode") => json_ok(&serde_json::json!({ "kind": "archive-web" })),
+            ("GET", "/api/archive/connections") => json_ok(&[&self.connection]),
+            ("POST", "/api/archive/fleet") => {
+                let query: WarehouseFleetRequest = request.archive()?;
+                query.validate().map_err(ApiFailure::BadRequest)?;
+                if let Some(engine) = query.filter.engine.as_ref() {
+                    self.roster.require(engine).map_err(ApiFailure::BadRequest)?;
                 }
-                ("POST", "/api/archive/resources") => {
-                    let parsed: Result<ConnectionEnvelope<PublishedResourceRequest>> = parse_json(body);
-                    match parsed {
-                        Ok(envelope) => {
-                            if let Err(err) = self.verify_ref(&envelope.connection) {
-                                return json_error(409, &err);
-                            }
-                            respond_result(
-                                async {
-                                    envelope.request.validate()?;
-                                    let report = self.incidents.resources(&envelope.request, cancellation).await?;
-                                    for resource in &report.resources {
-                                        self.roster.require(&resource.engine)?;
-                                    }
-                                    Ok(report)
-                                }
-                                .await,
-                            )
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
+                match self.fleet.fleet_for_request(&query, cancellation).await {
+                    Ok(report) if self.roster.admit_value(&report).is_ok() => json_ok(&report),
+                    Ok(_) => archive_reader_failure(),
+                    Err(FleetReadFailure::Request(error)) => return Err(ApiFailure::BadRequest(error)),
+                    Err(FleetReadFailure::Reader(error)) => archive_reader_error(&error),
                 }
-                ("POST", "/api/archive/incident") => {
-                    let parsed: Result<IncidentEnvelope> = parse_json(body);
-                    match parsed {
-                        Ok(envelope) => {
-                            if let Err(err) = self.verify_ref(&envelope.connection) {
-                                return json_error(409, &err);
-                            }
-                            if let Err(err) = envelope.resource.validate() {
-                                return json_error(400, &err);
-                            }
-                            respond_result(
-                                async {
-                                    let mut report = self
-                                        .incidents
-                                        .incident(&envelope.resource, &envelope.around, cancellation)
-                                        .await?;
-                                    disclosure::incident_report(
-                                        &mut report,
-                                        &envelope.resource.database,
-                                        &self.roster,
-                                        &[],
-                                    )?;
-                                    let view = WarehouseIncidentView::new(report);
-                                    culprit_model::present_json_for_owners(
-                                        &view,
-                                        &self.roster,
-                                        culprit_model::AdviceDisclosure::Redacted,
-                                    )
-                                }
-                                .await,
-                            )
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/archive/window") => {
-                    let parsed: Result<ConnectionEnvelope<WarehouseWindowQuery>> = parse_json(body);
-                    match parsed {
-                        Ok(envelope) => {
-                            if let Err(err) = self.verify_ref(&envelope.connection) {
-                                return json_error(409, &err);
-                            }
-                            respond_result(
-                                async {
-                                    envelope.request.validate()?;
-                                    let mut report = self.incidents.window(&envelope.request, cancellation).await?;
-                                    self.roster.admit_value(&report)?;
-                                    let database = Some(envelope.request.resource.database.clone());
-                                    let blocking = report
-                                        .telemetry
-                                        .iter()
-                                        .flat_map(|telemetry| &telemetry.activity)
-                                        .filter_map(|activity| activity.blocking.as_ref());
-                                    for blocking in blocking {
-                                        if !culprit_protocol::IncidentDatabaseSelector::matches_target(
-                                            &database,
-                                            &blocking.context.target,
-                                        ) {
-                                            return Err(
-                                                culprit_model::error_detail::DeliveryProblem::DestinationChanged
-                                                    .error(),
-                                            );
-                                        }
-                                    }
-                                    let fallback_engines =
-                                        disclosure::collect_claimed_engines(&(&report.originals, &report.published))?;
-                                    disclosure::incident_report(
-                                        &mut report.incidents,
-                                        &envelope.request.resource.database,
-                                        &self.roster,
-                                        &fallback_engines,
-                                    )?;
-                                    if let Some(schema) =
-                                        report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut())
-                                    {
-                                        disclosure::schema(schema);
-                                    }
-                                    culprit_model::present_json_for_owners(
-                                        &report,
-                                        &self.roster,
-                                        culprit_model::AdviceDisclosure::Redacted,
-                                    )
-                                }
-                                .await,
-                            )
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/archive/artifacts") => {
-                    let parsed: Result<ConnectionEnvelope<WarehouseArtifactQuery>> = parse_json(body);
-                    match parsed {
-                        Ok(envelope) => {
-                            if let Err(err) = self.verify_ref(&envelope.connection) {
-                                return json_error(409, &err);
-                            }
-                            self.respond_with_plans(
-                                async {
-                                    envelope.request.validate()?;
-                                    let mut report = self.incidents.artifacts(&envelope.request, cancellation).await?;
-                                    for record in &mut report.records {
-                                        disclosure::artifact_plans(
-                                            &mut record.artifacts,
-                                            &record.engine,
-                                            &self.roster,
-                                        )?;
-                                    }
-                                    Ok(report)
-                                }
-                                .await,
-                            )
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/plans/parse") => {
-                    let parsed: Result<ParsePlanBody> = parse_plan_json(body, lang);
-                    match parsed {
-                        Ok(req) => {
-                            let roster = self.roster.clone();
-                            let res = run_blocking(cancellation, move || {
-                                let plans = plan_scope(&roster);
-                                let plan =
-                                    culprit_plans::read_plan_in(&req.text, PlanSource::Detect, true, plans, |_, _| {})
-                                        .map_err(PlanReadError::into_error)?;
-                                disclosure::plan(&plan, &roster)
-                            })
-                            .await;
-                            self.respond_with_plans(res)
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/plans/diff") => {
-                    let parsed: Result<DiffPlansBody> = parse_plan_json(body, lang);
-                    match parsed {
-                        Ok(req) => {
-                            let roster = self.roster.clone();
-                            let res = run_blocking(cancellation, move || -> Result<PlanDiff> {
-                                let plans = plan_scope(&roster);
-                                let [a, b] = decode_plan_pair(&plans, &req.a, &req.b)?;
-                                let diff = culprit_plans::compare_in(
-                                    (&a, &req.name_a),
-                                    (&b, &req.name_b),
-                                    culprit_plans::CompareCatalogs::default(),
-                                    plans,
-                                )?;
-                                disclosure::diff(diff, &a, &roster)
-                            })
-                            .await;
-                            respond_result(res)
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/plans/export-plan") => {
-                    let parsed: Result<ExportPlanBody> = parse_plan_json(body, lang);
-                    match parsed {
-                        Ok(req) => {
-                            let roster = self.roster.clone();
-                            let res = run_blocking(cancellation, move || -> Result<ExportFile> {
-                                disclosure::export_plan(req, &roster)
-                            })
-                            .await;
-                            respond_result(res)
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                ("POST", "/api/plans/export-diff") => {
-                    let parsed: Result<ExportDiffBody> = parse_plan_json(body, lang);
-                    match parsed {
-                        Ok(req) => {
-                            let roster = self.roster.clone();
-                            let res = run_blocking(cancellation, move || -> Result<ExportFile> {
-                                disclosure::export_diff(req, &roster)
-                            })
-                            .await;
-                            respond_result(res)
-                        }
-                        Err(err) => json_error(400, &err),
-                    }
-                }
-                _ => json_error(404, &Error::not_found(t!("archive_web.http.read_only"))),
             }
-        })
-        .await
+            ("POST", "/api/archive/resources") => {
+                let query: PublishedResourceRequest = request.archive()?;
+                query.validate()?;
+                let report = self.incidents.resources(&query, cancellation).await?;
+                for resource in &report.resources {
+                    self.roster.require(&resource.engine)?;
+                }
+                json_ok(&report)
+            }
+            ("POST", "/api/archive/incident") => {
+                let (resource, around) = request.incident()?;
+                resource.validate().map_err(ApiFailure::BadRequest)?;
+                let mut report = self.incidents.incident(&resource, &around, cancellation).await?;
+                disclosure::incident_report(&mut report, &resource.database, &self.roster, &[])?;
+                let view = WarehouseIncidentView::new(report);
+                json_ok(&culprit_model::present_json_for_owners(
+                    &view,
+                    &self.roster,
+                    culprit_model::AdviceDisclosure::Redacted,
+                )?)
+            }
+            ("POST", "/api/archive/window") => {
+                let query: WarehouseWindowQuery = request.archive()?;
+                query.validate()?;
+                let mut report = self.incidents.window(&query, cancellation).await?;
+                let database = &query.resource.database;
+                self.roster.admit_value(&report).map_err(Error::from)?;
+                disclosure::verify_blocking_targets(&report, database)?;
+                let fallback_engines = disclosure::collect_claimed_engines(&(&report.originals, &report.published))?;
+                disclosure::incident_report(&mut report.incidents, database, &self.roster, &fallback_engines)?;
+                if let Some(schema) = report.telemetry.as_mut().and_then(|telemetry| telemetry.schema.as_mut()) {
+                    disclosure::schema(schema);
+                }
+                json_ok(&culprit_model::present_json_for_owners(
+                    &report,
+                    &self.roster,
+                    culprit_model::AdviceDisclosure::Redacted,
+                )?)
+            }
+            ("POST", "/api/archive/artifacts") => {
+                let query: WarehouseArtifactQuery = request.archive()?;
+                query.validate()?;
+                let mut report = self.incidents.artifacts(&query, cancellation).await?;
+                for record in &mut report.records {
+                    disclosure::artifact_plans(&mut record.artifacts, &record.engine, &self.roster)?;
+                }
+                self.respond_with_plans(&report)
+            }
+            ("POST", "/api/plans/parse") => self.respond_with_plans(&request.plan(&self.roster, api::parse).await?),
+            ("POST", "/api/plans/diff") => json_ok(&request.plan(&self.roster, api::compare).await?),
+            ("POST", "/api/plans/export-plan") => json_ok(&request.plan(&self.roster, disclosure::export_plan).await?),
+            ("POST", "/api/plans/export-diff") => json_ok(&request.plan(&self.roster, disclosure::export_diff).await?),
+            _ => json_error(404, &Error::not_found(t!("archive_web.http.read_only"))),
+        };
+        Ok(response)
     }
 
     /// Only the final HTTP encoding sees rendered SQL. Each projected plan selects
     /// its own admitted owner, including plans nested in an artifact collection.
-    fn respond_with_plans<T: Serialize>(&self, result: Result<T>) -> HttpResponse {
+    fn respond_with_plans<T: Serialize>(&self, value: &T) -> HttpResponse {
         culprit_model::advice_sql::with_roster_presentation(
             &self.roster,
             culprit_model::AdviceDisclosure::Redacted,
-            || respond_result(result),
+            || json_ok(value),
         )
-    }
-
-    fn verify_ref(&self, supplied: &WarehouseConnectionRef) -> Result<()> {
-        if supplied == &self.connection.reference { Ok(()) } else { Err(Error::invalid(t!("ui.archives.changed"))) }
     }
 
     fn serve_static(&self, path: &str) -> HttpResponse {
@@ -582,10 +401,6 @@ struct ExportDiffBody {
     options: ExportOptions,
 }
 
-fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
-    serde_json::from_slice(body).map_err(|err| Error::invalid(err.to_string()))
-}
-
 fn parse_plan_json<T: serde::de::DeserializeOwned>(body: &[u8], lang: &str) -> Result<T> {
     serde_json::from_slice(body).map_err(|error| {
         culprit_model::i18n::scope(lang, || {
@@ -621,23 +436,6 @@ fn archive_reader_error(error: &Error) -> HttpResponse {
         return json_error(504, &CollectionStop::TimedOut.error());
     }
     archive_reader_failure()
-}
-
-fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
-    match result {
-        Ok(value) => json_ok(&value),
-        Err(error) => {
-            let status = match error.code {
-                ErrorCode::InvalidInput => 400,
-                ErrorCode::PermissionDenied | ErrorCode::AuthFailed => 403,
-                ErrorCode::NotFound => 404,
-                ErrorCode::Unsupported => 422,
-                ErrorCode::Timeout => 504,
-                _ => 500,
-            };
-            json_error(status, &error)
-        }
-    }
 }
 
 static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -1143,7 +941,7 @@ mod tests {
         disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &app.roster).unwrap();
         let saved = serde_json::to_value(&artifacts).unwrap();
         assert!(scan_insight(&saved[0]["plan"])["fix_sql"]["parts"].is_array());
-        let response = app.respond_with_plans(Ok(&artifacts));
+        let response = app.respond_with_plans(&artifacts);
         assert_eq!(response.status, 200);
         let presented: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(saved[0]["payload"], presented[0]["payload"]);
@@ -1352,6 +1150,48 @@ mod tests {
             "request": WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() }
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn archive_envelopes_check_shape_then_revision_then_query() {
+        use culprit_model::identity::DatabaseIdentity;
+        use culprit_protocol::IncidentDatabaseSelector;
+        use serde_json::json;
+
+        let app = test_app(test_options());
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let mut stale = app.connection.reference.clone();
+        stale.revision = "b".repeat(64);
+        let target = DatabaseIdentity::server(ids::MSSQL, "orders", "fixture.invalid", 14333, None);
+        let invalid = PublishedResourceSelector {
+            namespace_id: "missing-digest".into(),
+            database: IncidentDatabaseSelector::from_route(&target).unwrap(),
+        };
+        let fleet = WarehouseFleetRequest { page_rows: 0, ..Default::default() };
+        for (path, mut body) in [
+            ("/api/archive/fleet", json!({"connection": stale, "request": fleet})),
+            (
+                "/api/archive/incident",
+                json!({"connection": stale, "resource": invalid, "around":"2026-04-01T12:00:00Z"}),
+            ),
+        ] {
+            let post = |body: Vec<u8>| {
+                let app = &app;
+                let headers = &headers;
+                async move {
+                    app.dispatch(LOOPBACK.parse().unwrap(), "POST", path, headers, &body, &Default::default())
+                        .await
+                        .status
+                }
+            };
+            let mut malformed = body.clone();
+            malformed["unexpected"] = json!(true);
+            assert_eq!(post(serde_json::to_vec(&malformed).unwrap()).await, 400, "{path}");
+            assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 409, "{path}");
+            body["connection"] = json!(app.connection.reference);
+            assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 400, "{path}");
+        }
     }
 
     #[tokio::test]
