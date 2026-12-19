@@ -41,3 +41,19 @@ export async function waitForShared<T>(pending: Promise<T>, signal?: AbortSignal
     signal.removeEventListener("abort", abort);
   }
 }
+
+/** Clear both the timer and its listener when the owner retires. */
+export async function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}

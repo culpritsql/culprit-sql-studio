@@ -142,6 +142,94 @@ test("only the current pasted route can supply defaults after a delayed preview"
   await expect(page.locator(".new-conn .new-conn-help")).toContainText("/current");
 });
 
+test("a late file selection cannot replace a manually corrected database path", async ({ page }) => {
+  await page.goto("/");
+  await installTestApi(page);
+  await page.evaluate(async () => {
+    const path = "/src/lib/api.ts";
+    const client = await (await import(path) as typeof import("../src/lib/api")).api();
+    client.chooseDatabaseFile = async () => {
+      const choice = Promise.withResolvers<string>();
+      Object.assign(window, { settlePath: () => choice.resolve("stale.db") });
+      return choice.promise;
+    };
+  });
+  await page.getByRole("button", { name: "New connection", exact: true }).click();
+  await page.getByRole("button", { name: "Database type", exact: true }).click();
+  await page.getByRole("option").filter({ hasText: "SQLite" }).click();
+  const form = page.locator(".new-conn");
+  const field = form.getByLabel("Database file", { exact: true });
+  const choose = form.getByRole("button", { name: english["ui.new_connection_form.choose_file"], exact: true });
+  await choose.click();
+  await page.waitForFunction(() => "settlePath" in window);
+  await expect(choose).toBeDisabled();
+  await field.fill("current.db");
+  await expect(choose).toBeEnabled();
+  await page.evaluate(() => (window as typeof window & { settlePath(): void }).settlePath());
+  await expect(form.getByRole("button", { name: "Test", exact: true })).toBeEnabled();
+  await expect(field).toHaveValue("current.db");
+});
+
+async function newDraft(page: Page) {
+  await page.goto("/");
+  await installTestApi(page);
+  await page.getByRole("button", { name: "New connection", exact: true }).click();
+  await page.getByRole("button", { name: "Database type", exact: true }).click();
+  await page.getByRole("option").filter({ hasText: "MySQL / MariaDB" }).click();
+  const form = page.locator(".new-conn");
+  await form.getByLabel("Connection string", { exact: true }).fill("mariadb://db.example.test/orders");
+  await expect(form.getByLabel("User", { exact: true })).toBeVisible();
+  return form;
+}
+
+test("a new draft keeps supplemental credentials only for their intended target", async ({ page }) => {
+  const form = await newDraft(page);
+  const user = form.getByLabel("User", { exact: true });
+  const password = form.getByLabel("Password", { exact: true });
+  await user.fill("reader");
+  await password.fill("draft-only");
+  await form.getByLabel("Name", { exact: true }).fill("my orders");
+  await expect(password).toHaveValue("draft-only");
+  await form.getByLabel("Connection string", { exact: true }).fill("mariadb://other.example.test/orders");
+  await expect(password).toHaveValue("");
+  await expect(user).toHaveValue("");
+  await user.fill("second");
+  await password.fill("second-only");
+  await user.fill("different");
+  await expect(password).toHaveValue("");
+  await password.fill("direct-only");
+  await form.getByRole("checkbox", { name: /SSH jump host/ }).check();
+  await expect(password).toHaveValue("");
+  await form.getByLabel("SSH host or alias", { exact: true }).fill("jump");
+  await password.fill("jump-only");
+  await form.getByLabel("SSH host or alias", { exact: true }).fill("other");
+  await expect(password).toHaveValue("");
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("my orders");
+});
+
+test("a new draft reports an out-of-range SSH port and can retry without a lost rejection", async ({ page }) => {
+  const failures: Error[] = [];
+  page.on("pageerror", (error) => failures.push(error));
+  const form = await newDraft(page);
+  await form.getByRole("checkbox", { name: /SSH jump host/ }).check();
+  await form.getByLabel("SSH host or alias", { exact: true }).fill("jump");
+  await form.getByText("Identity file & port", { exact: true }).click();
+  const port = form.getByLabel("SSH port", { exact: true });
+  await port.fill("65536");
+  const probe = form.getByRole("button", { name: "Test", exact: true });
+  await probe.click();
+  await expect(form).toContainText(english["ui.ssh.port_range"]);
+  const drafts = () => page.evaluate(() =>
+    (window as unknown as { connectionSettingsTest: { newDrafts: NewConnection[] } }).connectionSettingsTest.newDrafts);
+  expect(await drafts()).toHaveLength(0);
+  await port.fill("2222");
+  await form.getByLabel("TLS mode", { exact: true }).selectOption("DISABLED");
+  await probe.click();
+  await expect(form.locator(".test-result-ok")).toContainText("MariaDB");
+  expect((await drafts()).map((draft) => draft.ssh?.port)).toEqual([2222]);
+  expect(failures).toEqual([]);
+});
+
 test("A new connection can recover from TLS failure and override its pasted mode", async ({ page }) => {
   await page.goto("/"); await installTestApi(page);
   await page.getByRole("button", { name: "New connection", exact: true }).click();

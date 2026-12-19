@@ -1,3 +1,4 @@
+import { abortableDelay } from "./requests";
 import { errorMessage } from "./api";
 import type { Plan } from "../gen/Plan";
 
@@ -12,24 +13,9 @@ async function readAfterAdmission(read: () => Promise<Plan>, signal: AbortSignal
     } catch (error) {
       const delay = admissionDelaysMs[attempt];
       if (delay === undefined || errorMessage(error).detail !== "source-admission-busy") throw error;
-      await waitForAdmission(delay, signal);
+      await abortableDelay(delay, signal);
     }
   }
-}
-
-function waitForAdmission(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) throw signal.reason;
-  return new Promise((resolve, reject) => {
-    const cancel = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", cancel);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", cancel, { once: true });
-  });
 }
 
 /** Query details remount when navigating. Keep their in-flight source ownership across row and tab changes. */
