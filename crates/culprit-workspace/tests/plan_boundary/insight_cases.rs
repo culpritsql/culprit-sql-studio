@@ -1994,7 +1994,9 @@ fn statement_purpose_stays_with_the_owner_through_assessment_and_coverage() {
             p.kind = PlanKind::Generic;
             p.statement = Some(ddl.into());
         });
-        assert_eq!(coverage_note_in(scope.open(&p).unwrap()), Some(culprit_model::t!("insight.note.changes_schema")));
+        let generic = scope.open(&p).unwrap();
+        assert_eq!(generic.purpose(), PlanPurpose::SchemaChange);
+        assert_eq!(coverage_note_in(generic), Some(culprit_model::t!("insight.note.generic")));
     }
 }
 

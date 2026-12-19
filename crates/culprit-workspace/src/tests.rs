@@ -135,13 +135,11 @@ async fn a_connection_saved_without_a_password_never_sends_one_left_under_its_na
 }
 
 fn leave_report(ws: &Workspace, name: &str, id: &str) {
-    let dir = ws.reports().directory(name).unwrap();
-    std::fs::create_dir_all(&dir).unwrap();
-    let format = culprit_core::SNAPSHOT_FORMAT;
-    let summary = format!(
-        r#"{{"format":{format},"id":"{id}","taken_at":"2026-10-01T00:00:00Z","opportunities":3,"headline":"{name}"}}"#
-    );
-    std::fs::write(dir.join("latest.json"), summary).unwrap();
+    let mut report: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    report.snapshot.id = id.into();
+    report.snapshot.connection = name.into();
+    crate::reports::save_for_connection(ws, name, &report).unwrap();
 }
 
 fn last_report_id(ws: &Workspace, name: &str) -> Option<String> {
@@ -150,8 +148,8 @@ fn last_report_id(ws: &Workspace, name: &str) -> Option<String> {
 
 #[test]
 fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
-    let home = temp_home("retired-reports");
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let add = |name: &str, host: &str| {
         ws.connections()
             .add(NewConnection {
@@ -233,7 +231,6 @@ fn a_name_given_to_another_connection_never_shows_the_removed_ones_reports() {
     assert_ne!(ws.connections().id("Shop").unwrap(), ws.connections().id("shop").unwrap());
     assert_eq!(last_report_id(&ws, "Shop").as_deref(), Some("shop-scan"));
     assert_eq!(last_report_id(&ws, "shop"), None);
-    let _ = std::fs::remove_dir_all(home);
 }
 
 /// Records interrupts; supports cancelling statements only.

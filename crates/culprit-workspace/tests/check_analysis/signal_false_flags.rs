@@ -1571,7 +1571,9 @@ fn log_volume_reports_only_the_observed_denominators_in_metrics_and_verification
             [(None, Some(0.99)), (Some(0.0), Some(0.99)), (Some(1000.0), Some(0.99)), (Some(1000.0), None)]
         {
             let mut snapshot = wal(10.0 * GB, 1000.0, 24.0);
-            snapshot.workload.as_mut().unwrap().windowed = windowed;
+            if windowed {
+                crate::check_analysis::last_hours(snapshot.workload.as_mut().unwrap(), 24.0);
+            }
             let query = heaviest(&mut snapshot);
             // The demo events table has its own large-rows finding. Give this writer an
             // independent target so refinement cannot fold the WAL evidence into that finding.
