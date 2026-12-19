@@ -2,23 +2,22 @@
 
 ## Purpose
 
-Define the database facts and contracts shared by the rest of Culprit.
+Compose admitted database evidence into native snapshots, diagnoses and reports.
 
 ## Responsibilities
 
-- Model snapshots, queries, plans, findings and telemetry evidence.
-- Define provider and check interfaces.
-- Describe engine capabilities, units and terminology.
-- Supply shared formatting, localization and pure evidence helpers.
-- Generate the TypeScript types used by the app.
+- Assemble native facts over Model and Protocol contracts.
+- Register engine analysis policies, check declarations and operational sections.
+- Prepare and refine evidence, rank findings and annotate plans.
+- Build live and retained reports and export their TypeScript contracts.
 
 ## How it fits
 
-Providers produce these types; checks analyze them; the engine and user interfaces consume the results.
+Workspace binds settled driver results to Core. Native reports combine portable analysis with the admitted engine’s evidence and policies.
 
 ## Main entry points
 
 - [Model](src/model/mod.rs): snapshots, sessions and workload types.
-- [Provider contract](src/provider.rs): operations a database adapter can offer.
-- [Engine facts](src/engines/mod.rs): capabilities and native semantics.
+- [Workspace provider contract](../culprit-workspace/src/provider.rs) defines operations a database adapter can offer.
+- [Native registry](src/engines/native/registry.rs) pairs each native owner with its analysis policy.
 - [Telemetry contracts](src/telemetry/mod.rs): identities, observations and delivery evidence.

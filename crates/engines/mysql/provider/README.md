@@ -13,15 +13,14 @@ Read MySQL and MariaDB diagnostics and native plans for Culprit.
 
 ## How it fits
 
-`culprit-workspace` supplies resolved connection inputs. This provider produces `culprit-core` facts for the pure
-`culprit-checks` pipeline. Native feature and permission gaps remain explicit; a declared telemetry route does
-not establish its availability or production cost on a particular server.
+Workspace supplies resolved connection settings and credentials. It binds settled provider observations to Core.
+Each read records native feature and permission gaps. Availability and production cost depend on the server.
 
 ## Main entry points
 
-- [`MysqlProvider`](src/lib.rs): implementation of the core `Provider` interface for both products.
-- [`telemetry_recipes`](src/lib.rs): static declarations from the native dispatch catalog.
-- [`culprit_plans::mysql`](../../culprit-plans/src/mysql/mod.rs): shared pure MySQL/MariaDB native plan parsing.
+- [`MysqlProvider`](src/lib.rs): native acquisition and sessions.
+- [Workspace registration](../../../culprit-workspace/src/registry/mysql.rs) declares and selects the installed telemetry routes.
+- [Portable plan parser](../portable/src/plan/mod.rs) interprets MySQL and MariaDB plans.
 - [`read`](src/read.rs): bounded native reads, accounting and response retirement.
 - [`sources`](src/sources.rs): native sources and their permissions.
 
@@ -39,5 +38,5 @@ Performance Schema disabled does not enable instrumentation or qualify other sou
 missing SQL-definition, application-origin, population and denominator limitations rather than a healthy verdict.
 
 Source credentials are independent of warehouse and recovery credentials. See the
-[collector's admission and budgets](../../../docs/collector.md#configure-and-validate),
-[MySQL setup](../../../docs/providers/mysql.md) and [MariaDB setup](../../../docs/providers/mariadb.md).
+[collector's admission and budgets](../../../../docs/collector.md#configure-and-validate),
+[MySQL setup](../../../../docs/providers/mysql.md) and [MariaDB setup](../../../../docs/providers/mariadb.md).

@@ -7,20 +7,20 @@ Read PostgreSQL diagnostics and native plans for Culprit.
 ## Responsibilities
 
 - Collect database catalogs, statement statistics, activity, waits and resource observations.
-- Acquire native plans and retain their measured facts and limitations; pure parsing lives in `culprit-plans`.
+- Acquire native plans and retain the [portable parser’s](../portable/src/plan/mod.rs) measured facts and limitations.
 - Share native projections between scans and optional telemetry captures.
 - Bound native work and retain ownership through cancellation and connection close.
 
 ## How it fits
 
-`culprit-workspace` supplies connection settings and resolved credentials. This provider returns `culprit-core`
-models; `culprit-checks` analyzes them without a connection. YugabyteDB reuses the public wire interface while
-owning its own storage and source semantics.
+Workspace supplies resolved connection settings and credentials. It binds settled provider observations to Core.
+Each read records native feature and permission gaps. Availability and production cost depend on the server.
+YugabyteDB shares the wire interface and owns its storage and source semantics.
 
 ## Main entry points
 
-- [`PostgresProvider`](src/lib.rs): implementation of the core `Provider` interface.
-- [`telemetry_recipes`](src/lib.rs): static declarations for implemented telemetry routes.
+- [`PostgresProvider`](src/lib.rs): native acquisition and sessions.
+- [Workspace registration](../../../culprit-workspace/src/registry/postgres/recipes.rs) declares and selects the installed telemetry routes.
 - [PostgreSQL plan capture](../knowledge/src/plan_capture.rs) finalizes JSON EXPLAIN with the PostgreSQL codec and plan policy.
 - [`wire`](src/wire.rs): shared PostgreSQL transport, bounded readers and activity layouts.
 - [`sources`](src/sources.rs): native sources and their permissions.
@@ -38,5 +38,5 @@ facts but lacks the source-bound SQL, application origin and compatible workload
 findings. It does not acquire definitions from Activity or manufacture Query Store intervals.
 
 Source credentials are resolved independently of warehouse and recovery credentials. See the
-[collector's admission, budgets and Settings coverage](../../../docs/collector.md#configure-and-validate),
-[PostgreSQL setup](../../../docs/providers/postgres.md) and the [architecture](../../../docs/ARCHITECTURE.md).
+[collector's admission, budgets and Settings coverage](../../../../docs/collector.md#configure-and-validate),
+[PostgreSQL setup](../../../../docs/providers/postgres.md) and the [architecture](../../../../docs/ARCHITECTURE.md).

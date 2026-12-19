@@ -6,7 +6,7 @@ Capture database telemetry unattended and deliver it durably to an analytical st
 
 ## Responsibilities
 
-- Schedule fleet collection and enforce capture budgets.
+- Enforce capture budgets for scheduled collection.
 - Persist captured ranges and pending delivery state.
 - Coordinate recovery objects, delivery receipts and publication.
 - Prepare shared analytical rows for destination adapters.
@@ -19,6 +19,6 @@ Authenticated database providers supply evidence. Recovery adapters preserve it;
 ## Main entry points
 
 - [Capture](src/capture.rs): bounded evidence acquisition.
-- [Fleet](src/fleet/mod.rs): scheduling and source ownership.
+- [Collector Host](../culprit-workspace/collector-host/src/fleet/mod.rs) schedules collection and owns fleet sources.
 - [Delivery](src/delivery/mod.rs): recovery, verification and publication.
 - [Analytical projection](src/analytical/mod.rs): shared warehouse preparation.

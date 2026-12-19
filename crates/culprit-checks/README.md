@@ -19,5 +19,5 @@ The engine supplies captured facts. This crate analyzes them without opening dat
 
 - [Public API](src/lib.rs): analysis, registered checks and report views.
 - [Pipeline](src/pipeline.rs): prepare → detect → refine → rank.
-- [Checks](src/checks/mod.rs): diagnostic areas and registration.
+- [Core registration](../culprit-core/src/analysis/checks/mod.rs) groups the installed diagnoses by area.
 - [Views](src/views/mod.rs): explanations built from reports.

@@ -24,8 +24,8 @@ The [new engine checklist](docs/ARCHITECTURE.md#adding-an-engine) covers registr
 - Keep providers on lower contracts (Model, Protocol, Read and their engine's owner crates). PostgreSQL and
   YugabyteDB supply their planning policies to `culprit-pgwire-host`. Keep wire cancellation and settlement in
   `culprit-pgwire`. Workspace binds settled acquisitions to Core's `SnapshotAcquisition`.
-- Implement [`ProviderReads`](crates/culprit-core/src/provider.rs) for observations and `Provider` for interactive
-  work in the Workspace adapter. Use `&dyn ProviderReads` when a caller only needs observations. A successful
+- Implement [`ProviderReads`](crates/culprit-workspace/src/provider.rs) for observations and `Provider` for interactive
+  work in the Workspace adapter. Declare `source_shutdown` explicitly, including for stateless adapters. Use `&dyn ProviderReads` when a caller only needs observations. A successful
   empty lock read requires an observed empty result. Keep background `TelemetryProvider` optional and list its
   recipes from saved metadata without resolving credentials.
 - Register shipped portable owners in `crates/culprit-portable-roster/engines.toml`. Resolve a saved `EngineId`

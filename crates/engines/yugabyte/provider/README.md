@@ -22,7 +22,7 @@ to Core for snapshot composition and paged delivery.
 - [`YugabyteProvider`](src/lib.rs): provider construction and operation dispatch.
 - [Workspace recipes](../../../culprit-workspace/src/registry/yugabyte/recipes.rs) declare and open the installed telemetry routes.
 - [Plan capture](../knowledge/src/plan_capture.rs) retains the native DocDB plan.
-- [`native`](src/native/mod.rs): source projections and decoders.
+- [Knowledge reads](../knowledge/src/reads.rs) own source projections and decoders.
 - [`sources`](../knowledge/src/scan_sources.rs): native sources and their permissions.
 
 See [YugabyteDB setup](../../../../docs/providers/yugabyte.md) and the [architecture](../../../../docs/ARCHITECTURE.md).
