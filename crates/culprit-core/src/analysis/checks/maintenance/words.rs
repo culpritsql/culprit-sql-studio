@@ -531,7 +531,7 @@ metric: Dead rows
 metric: Live rows
 metric: Dead share
 metric: Autovacuum trigger
-fix: Vacuum it now, and make autovacuum visit this table sooner. If dead rows come back quickly, look for long-running transactions in Live: they stop vacuum from cleaning up.
+fix: Run VACUUM on this table now. If dead rows return quickly, check Live for long-running transactions that could prevent cleanup.
 sql: VACUUM (ANALYZE) public.orders;
 cost: VACUUM doesn't block reads or writes; it does add I/O while it runs.
 verify: Re-scan after VACUUM (ANALYZE): the dead-row count should fall below the table's autovacuum trigger, the last analyze time should be newer, and changes since analyze should fall. Check again after representative writes to confirm autovacuum keeps the dead-row count near its trigger rather than letting the backlog return."#,

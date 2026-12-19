@@ -49,12 +49,12 @@ pub struct DisabledAutovacuum<'a> {
 }
 
 pub fn disabled_autovacuum(table: &TableStat, backlog_already_reported: bool) -> Option<DisabledAutovacuum<'_>> {
-    use crate::autovacuum::{VacuumTarget, disabled_options, options};
+    use crate::autovacuum::{VacuumTarget, disabled_options, measured_rows, options};
     let (target, option) = disabled_options(options(table))
         .find(|(target, _)| *target == VacuumTarget::Toast || !backlog_already_reported)?;
     let toast = target == VacuumTarget::Toast;
-    let severe = table.dead_rows.is_some_and(|dead| dead >= 10_000.0)
-        || table.rows.is_some_and(|rows| rows >= 100_000.0)
+    let severe = measured_rows(table.dead_rows).is_some_and(|dead| dead >= 10_000.0)
+        || measured_rows(table.rows).is_some_and(|rows| rows >= 100_000.0)
         || table.xid_age.is_some_and(|age| age >= 50.0 * MILLION);
     Some(DisabledAutovacuum {
         option,

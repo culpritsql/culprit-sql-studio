@@ -282,6 +282,61 @@ fn stale_statistics_and_dead_rows_on_different_postgres_tables_stay_separate() {
     }
 }
 
+#[test]
+fn vacuum_backlogs_take_precedence_before_the_five_configuration_targets_are_ranked() {
+    let mut scan = snapshot("postgres-demo.json");
+    super::native_inputs::autovacuum_settings(&mut scan);
+    for table in &mut scan.tables {
+        table.rows = Some(20_000_000.0);
+        table.updates = Some(2_000_000.0);
+    }
+    let mut behind = scan.tables[0].clone();
+    behind.name = "behind".into();
+    behind.rows = Some(30_000_000.0);
+    behind.dead_rows = Some(14_000_000.0);
+    behind.last_vacuum = None;
+    let mut recent = behind.clone();
+    recent.name = "recent".into();
+    recent.last_vacuum = Some(scan.taken_at.clone());
+    let mut capped = behind.clone();
+    capped.name = "capped".into();
+    capped.storage.get_or_insert_default().base.options = vec!["autovacuum_vacuum_max_threshold=100000".into()];
+    scan.tables.extend([behind, recent, capped]);
+
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&scan.server.engine)).unwrap();
+    let owner = roster.require(&scan.server.engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner).unwrap();
+    let sql = |id| super::granted_fix(&report.snapshot.server.engine, find(&report.findings, id).unwrap());
+    let changes = sql("config:autovacuum-scale").unwrap();
+    assert_eq!(changes.lines().count(), 5);
+    for table in ["orders", "customers", "order_items", "products", "events"] {
+        assert!(changes.contains(&format!("ALTER TABLE public.{table} SET ")), "{changes}");
+    }
+    assert_eq!(
+        sql("dead-rows:public.behind").as_deref(),
+        Some("VACUUM (ANALYZE) public.behind;\nALTER TABLE public.behind SET (autovacuum_vacuum_scale_factor = 0.02);")
+    );
+    assert_eq!(sql("dead-rows:public.capped").as_deref(), Some("VACUUM (ANALYZE) public.capped;"));
+    assert!(sql("dead-rows:public.recent").is_none());
+    assert!(!report.findings.iter().any(|finding| finding.id.as_str().starts_with("dead-rows:scale-factor:")));
+}
+
+#[test]
+fn only_a_qualified_server_scale_can_take_over_a_table_finding() {
+    let mut scan = snapshot("postgres-demo.json");
+    let orders = scan.tables.iter_mut().find(|table| table.name == "orders").unwrap();
+    orders.rows = Some(20_000_000.0);
+    orders.updates = Some(2_000_000.0);
+    let owns = |scan: &Snapshot, check, id| find(&super::pins::run(check, scan), id).is_some();
+    for qualified in [false, true] {
+        if qualified {
+            super::native_inputs::autovacuum_settings(&mut scan);
+        }
+        assert_eq!(owns(&scan, "config", "config:autovacuum-scale"), qualified);
+        assert_eq!(owns(&scan, "dead-rows", "dead-rows:scale-factor:public.orders"), !qualified);
+    }
+}
+
 // C12: a table at its autovacuum trigger is between two runs, not behind; the demo's archive.wide (2.8 times its live
 // rows dead) is, and its stale statistics are the same backlog: one finding, with ANALYZE in it.
 #[test]

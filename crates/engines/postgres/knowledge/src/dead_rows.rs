@@ -2,8 +2,9 @@
 
 use std::sync::LazyLock;
 
-use crate::autovacuum::{self, Autovacuum};
+use crate::autovacuum::{self, VacuumAdjustment, VacuumBacklog, VacuumDecision, VacuumPolicy};
 use crate::maintenance_advice::{alter_table, vacuum};
+use crate::settings::cohort::PostgresConfigurationAdvice;
 use culprit_check_kit::{
     Applicability, CheckDecl, Contributed, Decision, Diagnosis, Evidence, MetricEvidence, MetricValue, Scan,
     ScoreBasis, Verdict, Wording, Words,
@@ -11,20 +12,13 @@ use culprit_check_kit::{
     maintenance::cleanup_holders_phrase,
     severity_score,
 };
-use culprit_model::catalog::{Setting, TableStat};
+use culprit_model::catalog::TableStat;
 use culprit_model::finding::{
     Actionability, CatalogObjectRef, Category, Confidence, FindingCause, Subject, SubjectKind,
 };
 use culprit_model::resources::OpenTransaction;
 use culprit_model::{Capability, CheckId, Fix, MetricKey, Result, Severity, SnapshotBase, Unit, format, key, t};
 use culprit_postgres_portable::advice_fragments as sql;
-
-const DEAD_MARGIN: f64 = 2.0;
-const LARGE_TABLE_ROWS: f64 = 5_000_000.0;
-const BUSY_DEAD_ROWS: f64 = 100_000.0;
-const BUSY_CHANGES: f64 = 250_000.0;
-const HIGH_SCALE: f64 = 0.1;
-const HIGH_TRIGGER: f64 = 500_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let id = CheckId::parse("dead-rows").expect("declared check ID");
@@ -44,11 +38,17 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
 
 pub struct DeadRowsDiagnosis {
     holders: Contributed<Vec<OpenTransaction>>,
+    configuration: Option<Contributed<PostgresConfigurationAdvice>>,
 }
 
 impl DeadRowsDiagnosis {
     pub fn bind(holders: Contributed<Vec<OpenTransaction>>) -> Self {
-        Self { holders }
+        Self { holders, configuration: None }
+    }
+
+    pub fn with_configuration(mut self, configuration: Option<Contributed<PostgresConfigurationAdvice>>) -> Self {
+        self.configuration = configuration;
+        self
     }
 }
 
@@ -61,7 +61,8 @@ impl Diagnosis for DeadRowsDiagnosis {
 
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
         let holders = scan.contribution(&self.holders)?;
-        Ok(decide(scan.base(), holders).into_iter().map(evidence).collect())
+        let configuration = self.configuration.as_ref().map(|read| scan.contribution(read)).transpose()?;
+        Ok(decide(scan.base(), holders, configuration).into_iter().map(evidence).collect())
     }
 
     fn verdict(&self, case: &DeadRows<'_>) -> Verdict {
@@ -148,41 +149,61 @@ pub struct ScaleFactor<'s> {
 pub struct Disabled<'s> {
     table: &'s TableStat,
     setting: crate::checks::DisabledAutovacuum<'s>,
-    live: f64,
-    dead: f64,
 }
 
-fn decide<'s>(snapshot: &'s SnapshotBase, holders: &[OpenTransaction]) -> Vec<DeadRows<'s>> {
+impl Disabled<'_> {
+    fn live(&self) -> Option<f64> {
+        autovacuum::measured_rows(self.table.rows)
+    }
+
+    fn dead(&self) -> Option<f64> {
+        autovacuum::measured_rows(self.table.dead_rows)
+    }
+}
+
+fn decide<'s>(
+    snapshot: &'s SnapshotBase,
+    holders: &[OpenTransaction],
+    configuration: Option<&PostgresConfigurationAdvice>,
+) -> Vec<DeadRows<'s>> {
     let fields = snapshot.fields();
-    let backlogs: Vec<_> = fields
-        .tables
-        .iter()
-        .filter_map(|table| backlog(table, &fields.settings, fields.taken_at.as_str(), holders))
-        .collect();
-    let behind: Vec<String> = backlogs.iter().map(|b| b.table.qualified()).collect();
-    let mut out: Vec<DeadRows<'_>> = backlogs.into_iter().map(DeadRows::Backlog).collect();
-    out.extend(large_table_autovacuum_scale(snapshot, &behind).into_iter().map(DeadRows::ScaleFactor));
-    out.extend(disabled_autovacuum(snapshot, &behind).into_iter().map(DeadRows::Disabled));
-    out
+    let policy = VacuumPolicy::new(&fields.settings, configuration);
+    if !policy.active() {
+        return Vec::new();
+    }
+    let mut backlogs = Vec::new();
+    let mut scales = Vec::new();
+    let mut disabled = Vec::new();
+    for table in &fields.tables {
+        let assessment = policy.assess(table);
+        // Keep the table identity intact, including case and dots in quoted identifiers.
+        if let Some(setting) =
+            crate::checks::disabled_autovacuum(table, matches!(assessment, Some(VacuumDecision::Backlog(_))))
+        {
+            disabled.push(DeadRows::Disabled(Disabled { table, setting }));
+        }
+        match assessment {
+            Some(VacuumDecision::Backlog(measurement)) => {
+                backlogs.push(DeadRows::Backlog(backlog(table, measurement, fields.taken_at.as_str(), holders)));
+            }
+            Some(VacuumDecision::TableScale { live, dead, trigger, factor }) => {
+                scales.push(DeadRows::ScaleFactor(ScaleFactor { table, live, dead, trigger, factor }));
+            }
+            Some(VacuumDecision::ServerScale { .. }) | None => {}
+        }
+    }
+    backlogs.extend(scales);
+    backlogs.extend(disabled);
+    backlogs
 }
 
 fn backlog<'s>(
     t: &'s TableStat,
-    settings: &[Setting],
+    measurement: VacuumBacklog,
     taken_at: &str,
     holders: &[OpenTransaction],
-) -> Option<Backlog<'s>> {
-    let live = t.rows.filter(|n| n.is_finite() && *n >= 0.0)?;
-    let dead = t.dead_rows.filter(|n| n.is_finite() && *n >= 10_000.0)?;
-    // A busy table reaches its trigger (by default 20% of it dead) between every two autovacuum runs: that is
-    // autovacuum's rhythm. Past twice the trigger it is behind; with autovacuum off for the table, any real pile of
-    // dead rows stays.
-    let maintenance = Autovacuum::new(autovacuum::options(t), settings);
-    let trigger = maintenance.vacuum_trigger(live);
-    let limit = trigger.map_or(live * 0.2, |tr| tr * DEAD_MARGIN);
-    if !limit.is_finite() || dead < limit {
-        return None;
-    }
+) -> Backlog<'s> {
+    let VacuumBacklog { live, dead, trigger, adjustment } = measurement;
     let ratio = dead / (live + dead).max(1.0);
     let last = t
         .last_vacuum
@@ -202,15 +223,12 @@ fn backlog<'s>(
         (Some(tr), None) => Cause::Behind(tr),
         (None, _) => Cause::Off,
     };
-    // Sooner, never later: a table already set below 0.02 keeps its own factor.
-    let factor = maintenance.vacuum_scale();
-    let options = match (factor > 0.02, trigger.is_none()) {
-        (true, true) => Some(sql::ENABLE_VACUUM_SOONER),
-        (true, false) => Some(sql::VACUUM_SOONER),
-        (false, true) => Some(sql::ENABLE_VACUUM),
-        (false, false) => None,
-    };
-    Some(Backlog {
+    let options = adjustment.map(|change| match change {
+        VacuumAdjustment::Enable => sql::ENABLE_VACUUM,
+        VacuumAdjustment::LowerScale => sql::VACUUM_SOONER,
+        VacuumAdjustment::EnableAndLowerScale => sql::ENABLE_VACUUM_SOONER,
+    });
+    Backlog {
         table: t,
         live,
         dead,
@@ -230,62 +248,7 @@ fn backlog<'s>(
         } else {
             Severity::Low
         },
-    })
-}
-
-/// A large table with measured churn can benefit from a lower vacuum threshold.
-/// Skip tables already covered by a backlog or the server configuration check.
-fn large_table_autovacuum_scale<'s>(snapshot: &'s SnapshotBase, behind: &[String]) -> Vec<ScaleFactor<'s>> {
-    let server_scale = snapshot.setting(autovacuum::SCALE_FACTOR).and_then(|s| s.value.trim().parse::<f64>().ok());
-    snapshot
-        .fields()
-        .tables
-        .iter()
-        .filter_map(|t| {
-            if t.partition_of.is_some() {
-                return None;
-            }
-            let live = t.rows.filter(|rows| rows.is_finite() && *rows >= LARGE_TABLE_ROWS)?;
-            let dead = t.dead_rows.filter(|rows| rows.is_finite() && *rows >= 0.0);
-            let busy = dead.is_some_and(|rows| rows >= BUSY_DEAD_ROWS)
-                || autovacuum::measured_churn(t).is_some_and(|changes| changes >= BUSY_CHANGES);
-            if !busy {
-                return None;
-            }
-            let table_name = t.qualified();
-            if behind.contains(&table_name) {
-                return None;
-            }
-            if autovacuum::server_scale_applies(t, server_scale) {
-                return None;
-            }
-            let maintenance = Autovacuum::new(autovacuum::options(t), &snapshot.fields().settings);
-            let trigger = maintenance.reducible_trigger(live)?;
-            let factor = maintenance.vacuum_scale();
-            if factor < HIGH_SCALE || trigger < HIGH_TRIGGER {
-                return None;
-            }
-            Some(ScaleFactor { table: t, live, dead, trigger, factor })
-        })
-        .collect()
-}
-
-/// PostgreSQL tables where per-table `autovacuum_enabled` (or `toast.autovacuum_enabled`) was explicitly set to
-/// `false` / `off` in `reloptions`.
-fn disabled_autovacuum<'s>(snapshot: &'s SnapshotBase, behind: &[String]) -> Vec<Disabled<'s>> {
-    snapshot
-        .fields()
-        .tables
-        .iter()
-        .filter_map(|t| {
-            let table_name = t.qualified();
-            // A table whose main heap already has a backlog finding includes `autovacuum_enabled = true` in that
-            // finding's fix; a separate finding only when it hasn't one or `toast.autovacuum_enabled` is off.
-            let has_main_dead_rows = behind.iter().any(|b| b.eq_ignore_ascii_case(&table_name));
-            let setting = crate::checks::disabled_autovacuum(t, has_main_dead_rows)?;
-            Some(Disabled { table: t, setting, live: t.rows.unwrap_or(0.0), dead: t.dead_rows.unwrap_or(0.0) })
-        })
-        .collect()
+    }
 }
 
 fn verdict(case: &DeadRows<'_>) -> Verdict {
@@ -329,10 +292,7 @@ fn evidence(case: DeadRows<'_>) -> Decision<DeadRows<'_>> {
         }
         DeadRows::Disabled(row) => {
             let name = row.table.qualified();
-            let metrics = [(row.live > 0.0).then(|| live(row.live)), (row.dead > 0.0).then(|| dead(row.dead))]
-                .into_iter()
-                .flatten()
-                .collect();
+            let metrics = [row.live().map(live), row.dead().map(dead)].into_iter().flatten().collect();
             (name.clone(), format!("autovacuum-disabled:{name}"), metrics, None, ScoreBasis::Severity)
         }
     };
@@ -409,7 +369,11 @@ fn backlog_words(b: &Backlog<'_>) -> Words {
         Cause::Held(_) => Fix { summary: t!("check.dead_rows.fix.held"), sql: None, cost: None },
         Cause::RecentVacuum => Fix { summary: t!("check.dead_rows.fix.recent_vacuum"), sql: None, cost: None },
         Cause::Behind(_) | Cause::Off => Fix {
-            summary: t!("check.dead_rows.fix.vacuum"),
+            summary: if b.options.is_some() {
+                t!("check.dead_rows.fix.vacuum")
+            } else {
+                t!("check.dead_rows.fix.vacuum_only")
+            },
             sql: Some(vacuum(t, b.options)),
             cost: Some(t!("check.dead_rows.fix_cost.vacuum")),
         },
@@ -462,10 +426,10 @@ fn disabled_words(d: &Disabled<'_>) -> Words {
     let param = d.setting.parameter();
     let mut words = d.setting.words(t);
     words.impact_label = t!("check.dead_rows.disabled.impact", param = param);
-    if d.live > 0.0 {
+    if d.live().is_some() {
         words.metric_labels.push(t!("check.dead_rows.metric.live"));
     }
-    if d.dead > 0.0 {
+    if d.dead().is_some() {
         words.metric_labels.push(t!("check.dead_rows.metric.dead"));
     }
     words.fix = Some(Fix {
@@ -483,6 +447,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_disabled_table_keeps_measured_zeroes_without_inventing_missing_rows() {
+        let mut table: TableStat = serde_json::from_value(serde_json::json!({
+            "schema":"shop","name":"orders","has_primary_key":true
+        }))
+        .unwrap();
+        table.storage.get_or_insert_default().options = vec!["autovacuum_enabled=off".into()];
+        for (live, dead, expected) in [
+            (None, None, 0),
+            (Some(0.0), None, 1),
+            (None, Some(0.0), 1),
+            (Some(0.0), Some(0.0), 2),
+            (Some(-1.0), Some(f64::INFINITY), 0),
+        ] {
+            table.rows = live;
+            table.dead_rows = dead;
+            let setting = crate::checks::disabled_autovacuum(&table, false).unwrap();
+            let case = DeadRows::Disabled(Disabled { table: &table, setting });
+            assert_eq!(words(&case).metric_labels.len(), expected);
+            assert_eq!(evidence(case).evidence.metrics.len(), expected);
+        }
+    }
+
+    #[test]
     fn a_cleanup_holder_explains_a_measured_backlog_even_after_a_recent_vacuum() {
         let mut table: TableStat = serde_json::from_value(serde_json::json!({
             "schema":"shop","name":"orders","has_primary_key":true,"rows":100_000.0,
@@ -492,11 +479,16 @@ mod tests {
         let taken_at = "2026-09-10T11:00:00Z";
         let holder = OpenTransaction { session: "42".into(), ..Default::default() };
         let observed = [holder];
-        assert!(backlog(&table, &[], taken_at, &observed).is_none());
+        let policy = VacuumPolicy::new(&[], None);
+        assert!(policy.assess(&table).is_none());
         table.dead_rows = Some(50_000.0);
-        assert!(matches!(backlog(&table, &[], taken_at, &[]).unwrap().cause, Cause::RecentVacuum));
-        assert!(
-            matches!(backlog(&table,&[], taken_at, &observed).unwrap().cause, Cause::Held(holders) if holders == observed)
-        );
+        let cause = |holders: &[OpenTransaction]| {
+            let Some(VacuumDecision::Backlog(measured)) = policy.assess(&table) else {
+                panic!("expected a measured backlog")
+            };
+            backlog(&table, measured, taken_at, holders).cause
+        };
+        assert!(matches!(cause(&[]), Cause::RecentVacuum));
+        assert!(matches!(cause(&observed), Cause::Held(holders) if holders == observed));
     }
 }

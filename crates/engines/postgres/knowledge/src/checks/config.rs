@@ -20,7 +20,10 @@ use culprit_model::{
     workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS, Workload},
 };
 
-use crate::settings::cohort::PostgresConfigurationAdvice;
+use crate::{
+    autovacuum::{VacuumDecision, VacuumPolicy},
+    settings::cohort::PostgresConfigurationAdvice,
+};
 use culprit_model::{AdviceSizeUnit, SettingValue, SuggestedSql};
 use culprit_postgres_portable::advice_fragments as frag;
 
@@ -99,19 +102,13 @@ pub struct VacuumScaleAdvice<'s> {
 }
 
 impl<'s> VacuumScaleAdvice<'s> {
-    fn select(tables: &'s [TableStat], configuration: &PostgresConfigurationAdvice) -> Option<Self> {
-        use crate::autovacuum::{self, Autovacuum};
-
-        let configured = configuration.setting(autovacuum::SCALE_FACTOR)?;
-        let factor = configured.value.trim().parse::<f64>().ok()?;
+    fn select(tables: &'s [TableStat], policy: VacuumPolicy<'_>) -> Option<Self> {
+        let configured = policy.configured_scale()?;
         let mut targets: Vec<_> = tables
             .iter()
-            .filter(|table| autovacuum::server_scale_applies(table, Some(factor)))
             .filter_map(|table| {
-                let rows = table.rows?;
-                let maintenance = Autovacuum::new(autovacuum::options(table), &configuration.settings);
-                let trigger = maintenance.reducible_trigger(rows)?;
-                Some(VacuumTarget { table, rows, trigger })
+                let VacuumDecision::ServerScale { live, trigger } = policy.assess(table)? else { return None };
+                Some(VacuumTarget { table, rows: live, trigger })
             })
             .collect();
         targets.sort_unstable_by(|a, b| {
@@ -201,7 +198,8 @@ fn health<'s>(base: &'s SnapshotBase, configuration: Option<&PostgresConfigurati
         out.push(Case::AutovacuumOff);
     }
 
-    if let Some(advice) = configuration.and_then(|read| VacuumScaleAdvice::select(&fields.tables, read)) {
+    let maintenance = VacuumPolicy::new(&fields.settings, configuration);
+    if let Some(advice) = VacuumScaleAdvice::select(&fields.tables, maintenance) {
         out.push(Case::AutovacuumScale(advice));
     }
 
@@ -787,17 +785,19 @@ mod tests {
             }))
             .unwrap()
         });
-        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+        let select =
+            |read: &PostgresConfigurationAdvice| VacuumScaleAdvice::select(&tables, VacuumPolicy::new(&[], Some(read)));
+        assert!(select(&read).is_none());
         read.settings[1].value = "900000".into();
-        let advice = VacuumScaleAdvice::select(&tables, &read).unwrap();
+        let advice = select(&read).unwrap();
         assert_eq!(advice.largest.table.qualified(), "a.orders");
         assert_eq!(advice.largest.trigger, 900_000.0);
         assert_eq!(advice.additional[0].qualified(), "a.sales");
         assert_eq!(advice.additional[1].qualified(), "b.orders");
         read.settings[2].value = "off".into();
-        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+        assert!(select(&read).is_none());
         read.settings.clear();
-        assert!(VacuumScaleAdvice::select(&tables, &read).is_none());
+        assert!(select(&read).is_none());
     }
 
     #[test]

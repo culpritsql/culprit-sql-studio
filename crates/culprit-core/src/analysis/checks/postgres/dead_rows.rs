@@ -11,10 +11,11 @@ use culprit_postgres_knowledge::dead_rows::DeadRowsDiagnosis;
 check!(DeadRowsCheck: culprit_postgres_knowledge::dead_rows::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> DeadRowsDiagnosis {
-    DeadRowsDiagnosis::bind(Contributed::new(
-        crate::analysis::portable::scan_origin(source, base),
-        super::data_cleanup_holders(source.wire()),
-    ))
+    let origin = crate::analysis::portable::scan_origin(source, base);
+    let snapshot = source.wire();
+    let configuration = snapshot.postgres_configuration().map(|settings| Contributed::new(origin.clone(), settings));
+    DeadRowsDiagnosis::bind(Contributed::new(origin, super::data_cleanup_holders(snapshot)))
+        .with_configuration(configuration)
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
