@@ -13,9 +13,17 @@ async function showSnapshot(page: Page, snapshot: Snapshot, view: "dashboard" | 
   await waitForReport(page);
   await page.evaluate(async ({ path, snapshot, view }) => {
     const store = await import(path) as typeof import("../src/lib/store");
-    const state = store.getState().report;
-    if (state.status !== "ready") throw new Error("expected saved report");
-    store.setState({view, report: { ...state, report: { ...state.report, snapshot } }, query: snapshot.workload?.queries[0]?.id ?? null });
+    const { active, connections, report } = store.getState();
+    if (!active || report.status !== "ready") throw new Error("expected saved report");
+    // Install the captured evidence under the demo alias used for dashboard sidecars.
+    const displayed = { ...snapshot, connection: active };
+    const saved = connections.map((row) => row.name !== active ? row : {
+      ...row, engine: snapshot.server.engine, preference_scope: "clickhouse-fixture", database: snapshot.server.database,
+    });
+    store.setState({
+      view, active, connections: saved, report: { ...report, report: { ...report.report, snapshot: displayed } },
+      query: snapshot.workload?.queries[0]?.id ?? null,
+    });
   }, { path: "/src/lib/store.ts", snapshot, view });
 }
 

@@ -132,8 +132,9 @@ test("Desktop startup loads the selected report and removes a mark through its o
   const calls = await page.evaluate(() => window.desktopTransport.calls);
   const first = (command: string) => calls.find((call) => call.command === command)?.args;
   expect(calls[0]).toEqual({ command: "set_language", args: { code: "en" } });
-  expect(first("latest_report")).toMatchObject({ name, windowMinutes: 10080 });
-  expect(first("scan")).toMatchObject({ name, windowMinutes: 10080 });
+  const target = { name, preference_scope: connection.preference_scope };
+  expect(first("latest_report")).toMatchObject({ target, windowMinutes: 10080 });
+  expect(first("scan")).toMatchObject({ target, windowMinutes: 10080 });
   expect(first("dashboard")).toEqual({ name, reportId: snapshot.id, windowMinutes: 10080 });
   expect(first("dashboard_live")).toEqual({ name, reportId: snapshot.id, binding: "saved binding" });
   expect(first("unmark")).toEqual({ name, id: "Deploy:Blue" });
