@@ -2,13 +2,13 @@
 pub mod recorded;
 pub mod workload;
 
-use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, iso_seconds, statements as family};
+use crate::family::{CULPRIT_TAG, QuotedRelation, iso_micros, statements as family};
 use crate::instance::{Metadata, StatementCatalog};
 use crate::row_helpers::{integer, invalid, number as opt_number, opt_text, text};
 use crate::scan::pressure::statements_io_column;
 use culprit_model::{
     Counter, Error, ErrorCode, MeasurementScope, NativeQueryIdentity, ObservationBounds, Profile, ResetMarker, Result,
-    native_counters::MeasurementValue,
+    native_counters::{MeasurementValue, exact_count},
     runtime_measurement::{RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, StatementCounter},
     time::canonical_time,
     workload::{ParallelWorkerCounts, QueryCosts, StatementTemporaryWork},
@@ -720,6 +720,8 @@ pub fn costs_columns(version_num: u32) -> Vec<&'static str> {
     let mut columns = Vec::new();
     if version_num >= 130_000 {
         columns.extend([
+            "sum(calls)::text AS calls",
+            "sum(rows)::text AS rows",
             "sum(total_plan_time)::text AS plan_ms",
             "sum(plans)::text AS plans",
             "sum(wal_bytes)::text AS wal_bytes",
@@ -760,22 +762,72 @@ pub fn statement_costs_sql(
     if columns.is_empty() {
         return None;
     }
+    let columns = columns.join(", ");
     let scope = costs_scope(toplevel);
+    let requested = "queryid = ANY($1::bigint[])";
+    let selected = |source: &str, predicate: &str| {
+        format!("SELECT {identity_projection}, {columns} FROM {source} WHERE {predicate} GROUP BY {identity_group}")
+    };
+    if version_num < 170_000 {
+        return Some(selected(relation.as_str(), &format!("{scope} AND {requested}")));
+    }
+
+    // PG17 exposes per-entry reset clocks. Read the selected costs and their database denominator
+    // from one population, without materializing query text or returning unrelated entries.
     Some(format!(
-        "SELECT {identity_projection}, {} FROM {relation} WHERE {scope} AND queryid = ANY($1::bigint[]) GROUP BY {identity_group}",
-        columns.join(", "),
+        "WITH population AS MATERIALIZED (
+             SELECT {identity_group}, calls, rows, total_plan_time, plans, wal_bytes, wal_fpi, wal_records,
+                    jit_generation_time, jit_inlining_time, jit_optimization_time, jit_emission_time,
+                    jit_deform_time, jit_functions
+             FROM {relation} WHERE {scope}
+         )
+         SELECT selected.*, totals.*
+         FROM ({entries}) selected CROSS JOIN (SELECT {totals} FROM population) totals",
+        entries = selected("population", requested),
+        totals = wal_total_projection(),
     ))
 }
 
+fn wal_total_projection() -> String {
+    format!(
+        "sum(wal_bytes)::text AS wal, {} AS reset_from, {} AS reset_until,
+         (count(*) FILTER (WHERE stats_since IS NULL))::text AS unknown_reset",
+        iso_micros("min(stats_since)"),
+        iso_micros("max(stats_since)"),
+    )
+}
+
+/// Standalone database total. Scan enrichment takes this projection from the selected costs read.
 pub fn total_wal_sql(relation: &QuotedRelation, version_num: u32, toplevel: bool) -> Option<String> {
     (version_num >= 170_000).then(|| {
         let scope = costs_scope(toplevel);
-        format!(
-            "SELECT sum(wal_bytes) AS wal, {} AS reset_from, {} AS reset_until, count(*) FILTER (WHERE stats_since IS NULL) AS unknown_reset FROM {relation} WHERE {scope}",
-            iso_seconds("min(stats_since)"),
-            iso_seconds("max(stats_since)"),
-        )
+        format!("SELECT {} FROM {relation} WHERE {scope}", wal_total_projection())
     })
+}
+
+/// A busy entry can advance while plans are collected. Do not mix its new WAL, planning or JIT
+/// totals with the earlier execution and affected-row counts used by shared checks.
+fn matches_ranked_counters(query: &crate::scan::PostgresStatement, row: &impl NativeRow) -> bool {
+    let count = |field| row.value(field).flatten().and_then(exact_count).map(|value| value as f64);
+    count("calls") == Some(query.executions) && query.rows.is_none_or(|rows| count("rows") == Some(rows))
+}
+
+fn matching_database_wal(
+    identity: &NativeQueryIdentity,
+    entry: &impl NativeRow,
+    total: &impl NativeRow,
+) -> Option<f64> {
+    let since = identity.qualifiers.get("stats_since")?;
+    let reset = |field| canonical_time(total.value(field).flatten()?).ok();
+    if total.value("unknown_reset").flatten()? != "0"
+        || reset("reset_from").as_ref() != Some(since)
+        || reset("reset_until").as_ref() != Some(since)
+    {
+        return None;
+    }
+    let total_bytes = opt_number(total, "wal")?;
+    let own = opt_number(entry, "wal_bytes")?;
+    (total_bytes > 0.0 && (0.0..=total_bytes).contains(&own)).then_some(total_bytes)
 }
 
 /// Optional cost enrichment cannot repair a changed or missing native entry. Different user/reset/process rows
@@ -794,20 +846,14 @@ pub fn attach_cost_rows<R: NativeRow>(
     }
     for query in queries {
         let Some(identity) = &query.native_identity else { continue };
-        let Some(row) = by_identity.get(&identity.native().key()?) else { continue };
-        let denominator = total_wal.and_then(|total| {
-            let since = identity.qualifiers.get("stats_since")?;
-            let canonical = |name| opt_text(total, name).and_then(|value| canonical_time(&value).ok());
-            (opt_number(total, "unknown_reset") == Some(0.0)
-                && canonical("reset_from").as_ref() == Some(since)
-                && canonical("reset_until").as_ref() == Some(since))
-            .then(|| {
-                opt_number(total, "wal")
-                    .filter(|value| *value > 0.0 && opt_number(*row, "wal_bytes").is_some_and(|own| own <= *value))
-            })
-            .flatten()
-        });
-        let costs = statement_costs(query.costs.take().unwrap_or_default(), |name| opt_number(*row, name), denominator);
+        let Some(&row) = by_identity.get(&identity.native().key()?) else { continue };
+        if !matches_ranked_counters(query, row) {
+            continue;
+        }
+        // Prefer the same-read denominator, even when it is explicitly unknown.
+        let total = if row.value("wal").is_some() { Some(row) } else { total_wal };
+        let denominator = total.and_then(|total| matching_database_wal(identity, row, total));
+        let costs = statement_costs(query.costs.take().unwrap_or_default(), |name| opt_number(row, name), denominator);
         query.costs = (!costs.is_empty()).then_some(costs);
     }
     Ok(())

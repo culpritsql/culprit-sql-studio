@@ -103,12 +103,7 @@ async fn attach_costs(
     };
     let rows =
         client.query_array_rows(&sql, ArrayParameter::Signed(ids), culprit_model::limits::MAX_RESULT_ROWS).await?;
-    let total_wal = match pg_statements::total_wal_sql(relation, version_num, layout.toplevel) {
-        Some(sql) => query_one(client, &sql).await.ok().flatten(),
-        None => None,
-    };
-    pg_statements::attach_cost_rows(queries, &rows, total_wal.as_ref())?;
-    Ok(())
+    pg_statements::attach_cost_rows(queries, &rows, None)
 }
 
 async fn storage(
