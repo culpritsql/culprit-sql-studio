@@ -1,4 +1,4 @@
-import { ActualSummary, NodeDetails, PlanSurface, PlanView, type DocdbMetrics } from "@culpritsql/plan-viewer";
+import { ActualSummary, NodeDetails, PlanSurface, PlanView, PlanViewerHostProvider, type DocdbMetrics } from "@culpritsql/plan-viewer";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import samples from "../../../fixtures/plan-view.sample.json";
@@ -6,8 +6,12 @@ import type { Plan } from "../gen/Plan";
 import { fromRust, partial } from "../test/fixtures";
 import { registerCatalogs, setLanguage, t } from "./i18n";
 
+function triggerPlan() {
+  return fromRust<Plan>(samples.find(({ name }) => name === "triggers")!.plan);
+}
+
 function measuredPlan() {
-  const plan = fromRust<Plan>(samples.find(({ name }) => name === "triggers")!.plan);
+  const plan = triggerPlan();
   plan.total_cost = 1.25;
   plan.root.facts.sort_space_kb = 1536;
   plan.root.facts.wal_bytes = 2560;
@@ -85,6 +89,61 @@ test("filter and I/O details preserve measured zeroes and ignore untyped display
   expect(measured).toContain("Thrown away by the filter</dt><dd>7</dd>");
   expect(measured).toContain("WAL written</dt><dd>0 B</dd>");
   expect(measured).not.toContain("999");
+});
+
+test("operator warnings survive absent runtime groups and measured zeroes stay distinct from missing counters", () => {
+  const plan = triggerPlan();
+  const node = plan.root;
+  node.props = {};
+  node.warnings = ["spill"];
+  node.runtime = { logical_reads: null, physical_reads: null, cpu_ms: null, spill_pages: 0, thread_rows: [9] };
+  const absent = details(plan);
+  expect(absent).toContain(t("ui.node_details.warning.spill"));
+  expect(absent).not.toContain("Buffers &amp; I/O");
+  expect(absent).not.toContain(t("ui.node_details.parallelism"));
+  expect(absent).not.toContain('class="nd-all"');
+
+  node.runtime.logical_reads = 0;
+  node.runtime.cpu_ms = 0;
+  node.facts.workers_planned = 3;
+  node.facts.workers_launched = 0;
+  const measured = details(plan);
+  expect(measured).toContain("Buffers / pages read</dt><dd>0</dd>");
+  expect(measured).toContain("CPU time</dt><dd>0 ms</dd>");
+  expect(measured).toContain("Workers launched</dt><dd>0 of 3</dd>");
+  expect(measured).not.toContain('class="nd-workers"');
+  expect(measured).not.toContain(t("ui.node_details.from_cache"));
+  expect(measured).not.toContain(t("ui.node_details.spill_pages"));
+});
+
+test("operator I/O, workers and raw properties use the viewer host even without estimates", () => {
+  const plan = measuredPlan();
+  plan.root.runtime = {
+    logical_reads: 8, physical_reads: 2, cpu_ms: 1.5, spill_pages: 1,
+    thread_rows: [1500, 0, 1, 2, 3, 4, 5, 6, 3000],
+  };
+  plan.root.props = { Zulu: "last", Alpha: "1234", Empty: "", "Workers Launched": "999" };
+  const html = renderToStaticMarkup(
+    <PlanViewerHostProvider i18n={{
+      t: (key, args) => key.startsWith("ui.node_details.") ? `Scoped ${t(key, args)}` : t(key, args),
+      language: () => "fr",
+      locale: () => ({ plural: "fr", decimal: ",", group: "." }),
+      subscribe: () => () => {},
+    }}>
+      <NodeDetails plan={plan} node={plan.root} share={null} estimates={false} />
+    </PlanViewerHostProvider>,
+  );
+  expect(html).toContain("Scoped From cache</dt><dd>6 (48 KB)</dd>");
+  expect(html).toContain("Scoped CPU time</dt><dd>1,5 ms</dd>");
+  expect(html).toContain("Scoped Cache 75%");
+  expect(html).toContain("Scoped Worker 1");
+  expect(html.match(/class="nd-worker-row"/g)).toHaveLength(8);
+  expect(html).toContain('class="nd-worker-bar"><span style="width:50%"');
+  expect(html).toContain('class="num">1,5K</span>');
+  expect(html).toContain('placeholder="Scoped Find a property"');
+  expect(html).toContain("<dt>Alpha</dt><dd>1.234</dd>");
+  expect(html.indexOf("<dt>Zulu</dt>")).toBeGreaterThan(html.indexOf("<dt>Alpha</dt>"));
+  expect(html.match(/class="nd-prop"/g)).toHaveLength(2);
 });
 
 test("native storage separates the whole execution from the exact selected operator", () => {

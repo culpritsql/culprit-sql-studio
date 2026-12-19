@@ -1,14 +1,13 @@
-import { ChevronRight, Search, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
-import { DEFAULT_ENGINES } from "./defaults.js";
+import { TriangleAlert } from "lucide-react";
 import { PageServerIoDetails, PlanStorage } from "./engines/panels.js";
-import * as projectedFields from "./engines/properties.js";
 import { useViewer, type Viewer } from "./host.js";
 import type { Translate } from "./messages.js";
 import { estRowsForRuns, misestimate, operatorRuns, operatorView, shortPredicate } from "./plan.js";
+import { NodeProperties } from "./NodeProperties.js";
+import { NodeIoDetails, NodeParallelism } from "./NodeRuntimeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Engine, Plan, PlanInsight, PlanNode } from "./types.js";
+import type { Plan, PlanInsight, PlanNode } from "./types.js";
 
 function warningLabel(t: Translate, warning: string): string {
   switch (warning) {
@@ -29,19 +28,6 @@ function warningLabel(t: Translate, warning: string): string {
     default:
       return warning;
   }
-}
-
-const SHOWN = new Set<string>(Object.values(projectedFields).flat());
-
-function pageSizeKb(engine?: Engine): number | null {
-  return engine ? DEFAULT_ENGINES[engine]?.page_size_kb ?? null : null;
-}
-
-function formatPages({ dataSize, exact }: Pick<Viewer, "dataSize" | "exact">, pages: number, engine?: Engine): string {
-  const base = exact(pages);
-  const sizeKb = pageSizeKb(engine);
-  if (sizeKb == null || pages <= 0) return base;
-  return `${base} (${dataSize(pages * sizeKb, "kb")})`;
 }
 
 function ratio({ exact, t }: Pick<Viewer, "exact" | "t">, plan: Plan | undefined, n: PlanNode) {
@@ -81,52 +67,10 @@ export function NodeDetails({
   className?: string;
 }) {
   const viewer = useViewer();
-  const { cost, count, dataSize, duration, exact, percent, propValue, t } = viewer;
-  const [filter, setFilter] = useState("");
-  const props = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return Object.entries(node.props)
-      .filter(([k, v]) => v != null && v !== "" && !SHOWN.has(k))
-      .filter(([k, v]) => !q || k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
-      .sort(([a], [b]) => a.localeCompare(b));
-  }, [node, filter]);
+  const { cost, duration, exact, percent, t } = viewer;
   const split = node.facts.estimated_cpu_share;
   const removed = node.facts.rows_removed_by_filter;
   const executions = operatorRuns(plan, node) ?? 0;
-
-  const rt = node.runtime;
-  const logicalReads = rt?.logical_reads ?? null;
-  const physicalReads = rt?.physical_reads ?? null;
-  const cachedReads = logicalReads != null && physicalReads != null ? Math.max(0, logicalReads - physicalReads) : null;
-  const hitShare = logicalReads != null && logicalReads > 0 && cachedReads != null ? cachedReads / logicalReads : null;
-  const spillPages = rt?.spill_pages != null && rt.spill_pages > 0 ? rt.spill_pages : null;
-  const cpuMs = rt?.cpu_ms ?? null;
-  const heapFetches = node.facts.heap_fetches != null && node.facts.heap_fetches > 0 ? node.facts.heap_fetches : null;
-  const sortSpaceKb = node.facts.sort_space_kb != null && node.facts.sort_space_kb > 0 ? node.facts.sort_space_kb : null;
-  const diskUsageKb = node.facts.disk_usage_kb != null && node.facts.disk_usage_kb > 0 ? node.facts.disk_usage_kb : null;
-  const ioReadMs = node.facts.io_read_ms;
-  const ioWriteMs = node.facts.io_write_ms;
-  const walBytes = node.facts.wal_bytes;
-  const execMode = node.facts.actual_execution_mode ?? null;
-
-  const hasIoCard =
-    logicalReads != null ||
-    physicalReads != null ||
-    spillPages != null ||
-    cpuMs != null ||
-    heapFetches != null ||
-    sortSpaceKb != null ||
-    diskUsageKb != null ||
-    ioReadMs != null ||
-    ioWriteMs != null ||
-    walBytes != null ||
-    execMode != null;
-
-  const workersPlanned = node.facts.workers_planned ?? null;
-  const workersLaunched = node.facts.workers_launched ?? null;
-  const threadRows = rt?.thread_rows ?? [];
-  const maxWorkerRows = threadRows.length > 0 ? Math.max(1, ...threadRows) : 1;
-  const hasParallelCard = workersPlanned != null || workersLaunched != null || threadRows.length > 1;
 
   return (
     <div className={`culprit-pv nd ${className ?? ""}`} data-theme={theme && theme !== "system" ? theme : undefined}>
@@ -275,141 +219,8 @@ export function NodeDetails({
             )}
           </section>
         )}
-        {hasIoCard && (
-          <section className="nd-card">
-            <h4>{t("ui.node_details.io_buffers")}</h4>
-            <dl>
-              {logicalReads != null && (
-                <>
-                  <dt>{t("ui.node_details.logical_reads")}</dt>
-                  <dd>{formatPages(viewer, logicalReads, plan?.engine)}</dd>
-                </>
-              )}
-              {cachedReads != null && cachedReads > 0 && (
-                <>
-                  <dt>{t("ui.node_details.from_cache")}</dt>
-                  <dd>{formatPages(viewer, cachedReads, plan?.engine)}</dd>
-                </>
-              )}
-              {physicalReads != null && physicalReads > 0 && (
-                <>
-                  <dt>{t("ui.node_details.from_disk")}</dt>
-                  <dd>{formatPages(viewer, physicalReads, plan?.engine)}</dd>
-                </>
-              )}
-              {spillPages != null && (
-                <>
-                  <dt>{t("ui.node_details.spill_pages")}</dt>
-                  <dd>
-                    <span className="nd-ratio bad">{formatPages(viewer, spillPages, plan?.engine)}</span>
-                  </dd>
-                </>
-              )}
-              {sortSpaceKb != null && (
-                <>
-                  <dt>{t("ui.node_details.sort_memory")}</dt>
-                  <dd>{dataSize(sortSpaceKb, "kb")}</dd>
-                </>
-              )}
-              {diskUsageKb != null && sortSpaceKb == null && (
-                <>
-                  <dt>{t("ui.node_details.work_memory")}</dt>
-                  <dd>{dataSize(diskUsageKb, "kb")}</dd>
-                </>
-              )}
-              {heapFetches != null && (
-                <>
-                  <dt>{t("ui.node_details.heap_fetches")}</dt>
-                  <dd>{exact(heapFetches)}</dd>
-                </>
-              )}
-              {cpuMs != null && (
-                <>
-                  <dt>{t("ui.node_details.cpu_time")}</dt>
-                  <dd>{duration(cpuMs)}</dd>
-                </>
-              )}
-              {ioReadMs != null && (
-                <>
-                  <dt>{t("ui.node_details.io_read_time")}</dt>
-                  <dd>{duration(ioReadMs)}</dd>
-                </>
-              )}
-              {ioWriteMs != null && (
-                <>
-                  <dt>{t("ui.node_details.io_write_time")}</dt>
-                  <dd>{duration(ioWriteMs)}</dd>
-                </>
-              )}
-              {walBytes != null && (
-                <>
-                  <dt>{t("ui.node_details.wal_bytes")}</dt>
-                  <dd>{dataSize(walBytes, "bytes")}</dd>
-                </>
-              )}
-              {execMode != null && (
-                <>
-                  <dt>{t("ui.node_details.execution_mode")}</dt>
-                  <dd>
-                    {execMode.kind === "batch"
-                      ? t("ui.node_details.mode_batch")
-                      : execMode.kind === "row"
-                        ? t("ui.node_details.mode_row")
-                        : execMode.value}
-                  </dd>
-                </>
-              )}
-            </dl>
-            {hitShare != null && (
-              <div className="nd-split">
-                <div className="nd-split-bar">
-                  <span className="hit" style={{ width: `${hitShare * 100}%` }} />
-                  <span className="disk" style={{ width: `${(1 - hitShare) * 100}%` }} />
-                </div>
-                <div className="nd-split-legend">
-                  <span>
-                    <i className="hit" />
-                    {t("ui.node_details.cache_hit_share", { share: percent(hitShare) })}
-                  </span>
-                  <span>
-                    <i className="disk" />
-                    {t("ui.node_details.disk_read_share", { share: percent(1 - hitShare) })}
-                  </span>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-        {hasParallelCard && (
-          <section className="nd-card">
-            <h4>{t("ui.node_details.parallelism")}</h4>
-            <dl>
-              {(workersLaunched != null || workersPlanned != null) && (
-                <>
-                  <dt>{t("ui.node_details.workers_launched")}</dt>
-                  <dd>
-                    {workersLaunched != null && workersPlanned != null
-                      ? t("ui.node_details.workers_of_planned", { launched: String(workersLaunched), planned: String(workersPlanned) })
-                      : String(workersLaunched ?? workersPlanned)}
-                  </dd>
-                </>
-              )}
-            </dl>
-            {threadRows.length > 1 && (
-              <div className="nd-workers">
-                {threadRows.slice(0, 8).map((wRows, idx) => (
-                  <div key={idx} className="nd-worker-row">
-                    <span className="muted">{t("ui.node_details.worker_rows", { worker: String(idx + 1) })}</span>
-                    <span className="nd-worker-bar">
-                      <span style={{ width: `${Math.max(3, (wRows / maxWorkerRows) * 100)}%` }} />
-                    </span>
-                    <span className="num">{count(wRows)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+        <NodeIoDetails node={node} engine={plan?.engine} />
+        <NodeParallelism node={node} />
         {node.warnings.length > 0 && (
           <section className="nd-card nd-warn">
             <h4>
@@ -426,25 +237,7 @@ export function NodeDetails({
 
       <PageServerIoDetails key={node.id} operator={operatorView(plan, node)} />
 
-      {Object.keys(node.props).length > 0 && (
-        <details className="nd-all">
-          <summary>
-            <ChevronRight size={13} className="chev" /> {t("ui.node_details.all_properties")} <span className="muted">{props.length}</span>
-          </summary>
-          <label className="search nd-search">
-            <Search size={12} />
-            <input value={filter} placeholder={t("ui.node_details.find_property")} onChange={(e) => setFilter(e.target.value)} />
-          </label>
-          <dl className="nd-props">
-            {props.map(([k, v]) => (
-              <div key={k} className="nd-prop">
-                <dt>{k}</dt>
-                <dd title={v.length > 80 ? v : undefined}>{propValue(v)}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
+      <NodeProperties node={node} />
     </div>
   );
 }
