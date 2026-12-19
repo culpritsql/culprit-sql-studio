@@ -1,8 +1,12 @@
 //! Native calls in Showplan scalar expressions.
 
 use culprit_model::{
-    dialect::lexical::skip_quoted_bytes,
+    dialect::lexical::{is_word_part, skip_quoted_bytes},
     plan::{ConversionCall, ConversionUse},
+    sql::{
+        block_comment_end,
+        lexer::{Token, lex_for_grammar},
+    },
 };
 
 /// Each CONVERT_IMPLICIT operand in encounter order.
@@ -18,26 +22,34 @@ struct PendingCall {
     depth: usize,
     slot: usize,
     target_start: usize,
-    operand_start: Option<usize>,
-    operand_end: Option<usize>,
+    arguments: Arguments,
+}
+
+/// Only separators at this call's own depth advance the argument list.
+enum Arguments {
+    Target,
+    Operand { start: usize },
+    Style { start: usize, end: usize },
+    Invalid,
 }
 
 impl PendingCall {
     fn separator(&mut self, at: usize) {
-        if self.operand_start.is_none() {
-            self.operand_start = Some(at + 1);
-        } else {
-            self.operand_end.get_or_insert(at);
-        }
+        self.arguments = match self.arguments {
+            Arguments::Target => Arguments::Operand { start: at + 1 },
+            Arguments::Operand { start } => Arguments::Style { start, end: at },
+            Arguments::Style { .. } | Arguments::Invalid => Arguments::Invalid,
+        };
     }
 
     fn finish<'a>(&self, text: &'a str, end: usize) -> Option<ConversionCall<'a>> {
-        let start = self.operand_start?;
+        let (start, operand_end) = match self.arguments {
+            Arguments::Operand { start } => (start, end),
+            Arguments::Style { start, end: comma } if !text[comma + 1..end].trim().is_empty() => (start, comma),
+            _ => return None,
+        };
         let target = text[self.target_start..start - 1].trim();
-        let operand = text[start..self.operand_end.unwrap_or(end)].trim();
-        if self.operand_end.is_some_and(|comma| text[comma + 1..end].trim().is_empty()) {
-            return None;
-        }
+        let operand = text[start..operand_end].trim();
         (!target.is_empty() && !operand.is_empty()).then_some(ConversionCall {
             target,
             operand,
@@ -46,10 +58,14 @@ impl PendingCall {
     }
 }
 
+fn opens_native_call(prefix: &str) -> bool {
+    let Some(before) = prefix.trim_ascii_end().strip_suffix("CONVERT_IMPLICIT") else { return false };
+    !before.as_bytes().last().is_some_and(|byte| is_word_part(*byte)) && !before.trim_ascii_end().ends_with('.')
+}
+
 /// Reserve the outer call's position before reading a nested operand. An
 /// incomplete call in a shortened saved predicate never becomes evidence.
 pub(crate) fn implicit_conversions(text: &str) -> Vec<ConversionCall<'_>> {
-    const NAME: &str = "CONVERT_IMPLICIT";
     let bytes = text.as_bytes();
     let mut pending = Vec::new();
     let mut calls = Vec::new();
@@ -62,15 +78,23 @@ pub(crate) fn implicit_conversions(text: &str) -> Vec<ConversionCall<'_>> {
                 at = skip_quoted_bytes(bytes, at, close, false);
                 continue;
             }
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                let Ok(end) = block_comment_end(bytes, at, crate::GRAMMAR.nested_block_comments) else { break };
+                at = end;
+                continue;
+            }
+            b'-' if bytes.get(at + 1) == Some(&b'-') => {
+                at += crate::GRAMMAR.line_comment_body_end(&text[at..]);
+                continue;
+            }
             b'(' => {
                 depth += 1;
-                if text[..at].ends_with(NAME) {
+                if opens_native_call(&text[..at]) {
                     pending.push(PendingCall {
                         depth,
                         slot: calls.len(),
                         target_start: at + 1,
-                        operand_start: None,
-                        operand_end: None,
+                        arguments: Arguments::Target,
                     });
                     calls.push(None);
                 }
@@ -115,10 +139,45 @@ fn conversion_use<'a>(expression: &'a str, target: &str, operand: &str) -> Conve
             .try_fold(expression, |rest, part| rest.strip_suffix(part))
             .and_then(|rest| trim(rest).strip_suffix('='))
     });
-    match other.map(trim).filter(|other| !other.is_empty()) {
+    match other.map(trim).filter(|other| single_counterpart(other)) {
         Some(counterpart) => ConversionUse::Equality { counterpart },
         None => ConversionUse::Embedded,
     }
+}
+
+/// Stripping the adjacent '=' alone would also accept the end of '>=' or the start of '=='.
+/// A second predicate or a list outside the scalar's own parentheses is not one counterpart.
+fn single_counterpart(text: &str) -> bool {
+    if text.is_empty()
+        || text.starts_with(['*', '/', '%', '&', '|', '^'])
+        || text.ends_with(['+', '-', '*', '/', '%', '&', '|', '^'])
+    {
+        return false;
+    }
+    let grammar = &crate::GRAMMAR;
+    let Ok(tokens) = lex_for_grammar(text, grammar, grammar.modes[0]) else { return false };
+    if tokens.is_empty() {
+        return text.starts_with('\'');
+    }
+    let mut depth = 0usize;
+    for token in tokens {
+        match token {
+            Token::Punct('(') => depth += 1,
+            Token::Punct(')') if depth > 0 => depth -= 1,
+            Token::Punct(')' | ']' | '=' | '<' | '>' | '!' | ',') if depth == 0 => return false,
+            Token::Semicolon(_) => return false,
+            Token::Word(word)
+                if depth == 0
+                    && ["AND", "OR", "NOT", "IS", "IN", "LIKE", "BETWEEN"]
+                        .iter()
+                        .any(|keyword| word.eq_ignore_ascii_case(keyword)) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    depth == 0
 }
 
 /// A CONVERT_IMPLICIT operand that is a column, not a parameter (`@1`), variable, literal or a value the optimizer made
@@ -176,6 +235,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_native_function_token_with_a_complete_argument_list_counts() {
+        for expression in [
+            "MY_CONVERT_IMPLICIT(int,[x],0)",
+            "ÉCONVERT_IMPLICIT(int,[x],0)",
+            "@CONVERT_IMPLICIT(int,[x],0)",
+            "[dbo].CONVERT_IMPLICIT(int,[x],0)",
+            "/* CONVERT_IMPLICIT(int,[x],0) */",
+            "-- CONVERT_IMPLICIT(int,[x],0)",
+            "CONVERT_IMPLICIT(int)",
+            "CONVERT_IMPLICIT(,[x],0)",
+            "CONVERT_IMPLICIT(int,,0)",
+            "CONVERT_IMPLICIT(int,[x],,0)",
+            "CONVERT_IMPLICIT(int,[x],0,)",
+            "CONVERT_IMPLICIT(int,[x],0,1)",
+        ] {
+            assert!(implicit_conversions(expression).is_empty(), "{expression}");
+        }
+        assert_eq!(
+            convert_calls("CONVERT_IMPLICIT (int,[x]) + CONVERT_IMPLICIT(varchar(20),[y],1)"),
+            [("int", "[x]"), ("varchar(20)", "[y]")]
+        );
+    }
+
+    #[test]
     fn canonical_equality_identifies_the_counterpart_in_either_direction() {
         let call = "CONVERT_IMPLICIT(nvarchar(40),[t].[c],0)";
         assert_eq!(implicit_conversions(call)[0].usage, ConversionUse::Standalone);
@@ -183,5 +266,34 @@ mod tests {
             assert_eq!(implicit_conversions(&expression)[0].usage, ConversionUse::Equality { counterpart: "[x]" });
         }
         assert_eq!(implicit_conversions(&format!("{call} > [x]"))[0].usage, ConversionUse::Embedded);
+    }
+
+    #[test]
+    fn a_single_equality_ignores_nested_and_quoted_delimiters_on_either_side() {
+        let call = "CONVERT_IMPLICIT(decimal(9,2),[t].[c]],=],0)";
+        for counterpart in [r#"[x>=y]."a""=b""#, "N'a''=,b'", "COALESCE([x],NULLIF([y],N'a=b'))"] {
+            for expression in [format!("{call} = {counterpart}"), format!("{counterpart} = {call}")] {
+                assert_eq!(
+                    implicit_conversions(&expression)[0].usage,
+                    ConversionUse::Equality { counterpart },
+                    "{expression}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compound_and_malformed_comparisons_are_not_equality_proof() {
+        let call = "CONVERT_IMPLICIT(int,[t].[c],0)";
+        for operator in [">=", "<=", "!=", "<>", "==", "+=", "*=", "=*"] {
+            for expression in [format!("{call} {operator} [x]"), format!("[x] {operator} {call}")] {
+                assert_eq!(implicit_conversions(&expression)[0].usage, ConversionUse::Embedded, "{expression}");
+            }
+        }
+        for other in ["[x]=[y]", "[x] AND [y]", "[x] or [y]", "[x],[y]", "([x]", "[x])", "[x];"] {
+            for expression in [format!("{call} = {other}"), format!("{other} = {call}")] {
+                assert_eq!(implicit_conversions(&expression)[0].usage, ConversionUse::Embedded, "{expression}");
+            }
+        }
     }
 }
