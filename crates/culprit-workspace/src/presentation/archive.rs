@@ -7,7 +7,11 @@ use crate::{
         capture::{ReadCaptures, ReadPlan},
     },
 };
-use culprit_model::disclosure::SqlDisclosure;
+use culprit_core::{
+    collected_analysis::CollectedEvidenceContext, evidence::EvidenceCapture,
+    retained_synthesis::report_parts::ReportPartsBuilder,
+};
+use culprit_model::{Roster, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, error_detail::DeliveryProblem, format, identity::NativeIdentity, t};
 use culprit_protocol::runtime_population::NativeRuntimePopulationCatalog;
 use culprit_warehouse::evidence::Analysis;
@@ -22,7 +26,7 @@ pub trait EvidencePresenter {
     ) -> Result<()>;
     fn emit_section(
         &mut self,
-        context: &culprit_core::collected_analysis::CollectedEvidenceContext,
+        context: &CollectedEvidenceContext,
         report: impl FnOnce() -> serde_json::Value,
         human: impl FnOnce() -> String,
     ) -> Result<()> {
@@ -30,418 +34,129 @@ pub trait EvidencePresenter {
     }
 }
 
+mod activity;
+mod capacity;
+mod catalog;
+mod change;
+mod operations;
+mod queries;
+
 pub fn present_captures(
     service: &EvidenceService,
     plan: &ReadPlan,
     captures: ReadCaptures,
     output: &mut impl EvidencePresenter,
 ) -> Result<bool> {
-    let analysis = plan.analysis;
-    let complete = captures.is_read_complete();
-    captures.prepare_analysis(plan, service.roster())?;
-    let ReadCaptures { capture, activity, baseline, blocking, definitions } = captures;
-    match analysis {
-        None => {
-            output.emit(&capture, || read_summary(capture.range_id(), capture.records().len(), capture.gaps().len()))?
-        }
-        Some(Analysis::SourceOverhead) => return Err(DeliveryProblem::InvalidContract.error()),
-        Some(Analysis::IncidentHistory) => {
-            let analysis = resources::incident_history_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::incident_history(&analysis.report))?;
-        }
-        Some(Analysis::Queries) => {
-            let catalog = capture.source().query_history().and_then(|history| history.population_catalog.as_ref());
-            let population = resolve_population(catalog, plan.population.as_ref())?;
-            let analysis = crate::collected_evidence::analyze_in(
-                &capture,
-                population.as_ref(),
-                service.pipeline(),
-                service.roster(),
-            )?;
-            output.emit(&analysis, || native::queries(&analysis))?;
-        }
-        Some(Analysis::MemoryFailures) => {
-            let analysis = resources::memory_failures_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::retained(&analysis.report))?;
-        }
-        Some(Analysis::Blocking) => {
-            let analysis = resources::blocking_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::blocking(&analysis.report))?;
-        }
-        Some(Analysis::NativeFailures) => {
-            let analysis = resources::native_failures_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::retained(&analysis.report))?;
-        }
-        Some(Analysis::RequestMemory) => {
-            let analysis = resources::request_memory_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::participants(&analysis.report))?;
-        }
-        Some(Analysis::SessionMemory) => {
-            let analysis = resources::session_memory_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::participants(&analysis.report))?;
-        }
-        Some(Analysis::PageWaits) => {
-            let analysis = resources::page_waits_in(&capture, activity.as_ref(), service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::page_waits_value(&analysis.report, policy),
-                || native::page_waits(&analysis.report),
-            )?;
-        }
-        Some(Analysis::PageWaitWriters) => {
-            let analysis = resources::page_wait_writers(&capture, service.roster())?;
-            output.emit(&analysis, || native::page_wait_writers(&analysis.report))?;
-        }
-        Some(Analysis::PageTaskHolders) => {
-            let analysis = resources::page_task_holders_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::page_task_holders(&analysis.report))?;
-        }
-        Some(Analysis::TaskSpace) => {
-            let analysis = resources::task_space_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::task_space_value(&analysis.report, policy),
-                || native::task_space(&analysis.report),
-            )?;
-        }
-        Some(Analysis::StatementWork) => {
-            let analysis = resources::statement_work_in(&capture, service.roster())?;
-            output.emit_projected(
-                || wire::statement_work::collected(&analysis),
-                || native::statement_work(&analysis.report),
-            )?;
-        }
-        Some(Analysis::CompletedSpills) => {
-            let analysis = resources::completed_spills_in(&capture, definitions.as_ref(), service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_projected(
-                || {
-                    let report = wire::completed_spills::value(&analysis.report, policy)?;
-                    let mut reply = wire::collected_section(&analysis.context, report);
-                    if let Some(context) = &analysis.definition_context {
-                        reply["definition_context"] = wire::collected_context(context);
-                    }
-                    Ok(reply)
-                },
-                || native::completed_spills(&analysis.report),
-            )?;
-        }
-        Some(Analysis::RuntimeFragments) => {
-            let report = resources::query_runtime_fragments_in(&capture, service.roster())?;
-            let fragment = crate::presentation::query_history::Fragment::Runtime(&report);
-            output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
-        }
-        Some(Analysis::QueryWaitFragments) => {
-            let report = resources::query_wait_fragments_in(&capture, service.roster())?;
-            let fragment = crate::presentation::query_history::Fragment::Waits(&report);
-            output.emit(&fragment.public_json()?, || native::query_history_fragment(fragment))?;
-        }
-        Some(Analysis::PageServerReads) => {
-            let analysis = resources::page_server_reads_in(&capture, definitions.as_ref(), service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_projected(
-                || wire::page_server_reads::collected(&analysis, policy),
-                || native::collected_page_server_reads(&analysis),
-            )?;
-        }
-        Some(Analysis::StatementGrants) => {
-            let analysis = resources::statement_grants_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::statement_grants(&analysis.report))?;
-        }
-        Some(Analysis::CacheEntryMemory) => {
-            let analysis = resources::cache_entry_memory_in(&capture, baseline.as_ref(), service.roster())?;
-            output.emit(&analysis, || native::cache_entry_memory(&analysis.report))?;
-        }
-        Some(Analysis::RuntimeDistributions) => {
-            let analysis = resources::runtime_distributions_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::runtime_distributions(&analysis.report))?;
-        }
-        Some(Analysis::CachedPlans) => {
-            let analysis = resources::cached_plans_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::cached_plans(&analysis.report))?;
-        }
-        Some(Analysis::Compilation) => {
-            let analysis =
-                resources::compilation_in(&capture, baseline.as_ref(), definitions.as_ref(), service.roster())?;
-            output.emit_projected(
-                || {
-                    let owner = service.roster().require(&analysis.context.source.target.engine())?;
-                    let report = wire::compilation_value(&analysis.report, SqlDisclosure::redacted(owner))?;
-                    let mut reply = wire::collected_section(&analysis.context, report);
-                    if let Some(context) = &analysis.baseline_context {
-                        reply["baseline_context"] = wire::collected_context(context);
-                    }
-                    if let Some(context) = &analysis.definition_context {
-                        reply["definition_context"] = wire::collected_context(context);
-                    }
-                    Ok(reply)
-                },
-                || native::collected_compilation(&analysis),
-            )?;
-        }
-        Some(Analysis::CompilerAdmission) => {
-            let analysis = resources::compiler_admission_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::compiler_admission_value(&analysis.report, policy),
-                || native::compiler_admission(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Maintenance) => {
-            let analysis = resources::maintenance(&capture, service.roster())?;
-            output.emit(&analysis, || native::maintenance(&analysis.report))?;
-        }
-        Some(Analysis::MaintenanceProgress) => {
-            let analysis = resources::maintenance_progress_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::maintenance_progress(&analysis.report))?;
-        }
-        Some(Analysis::MaintenanceBlocking) => {
-            let blocking = blocking.as_ref().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
-            let analysis = resources::maintenance_blocking_in(&capture, blocking, service.roster())?;
-            output.emit(&analysis, || native::maintenance_blocking(&analysis.report))?;
-        }
-        Some(Analysis::CurrentRequestWork) => {
-            let analysis = resources::current_request_work_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::current_request_work(&analysis.report))?;
-        }
-        Some(Analysis::Jobs) => {
-            let analysis = resources::jobs_in(&capture, service.roster())?;
-            output.emit_projected(
-                || {
-                    Ok(serde_json::json!({
-                        "context": analysis.context,
-                        "section": culprit_model::presentation::section::public_jobs(&analysis.section),
-                        "execution_assessment": analysis.report.executions.assessment,
-                        "read_bounds": {
-                            "from": analysis.report.context.observed_from,
-                            "until": analysis.report.context.observed_until,
-                        },
-                    }))
-                },
-                || native::archived_jobs(&analysis),
-            )?;
-        }
-        Some(Analysis::Replication) => {
-            let analysis = resources::replication_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::replication_value(&analysis.report, policy),
-                || native::replication(&analysis.report),
-            )?;
-        }
-        Some(Analysis::WaitCounters) => {
-            let analysis = resources::wait_counters_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::wait_counters::value(&analysis.report),
-                || native::wait_counters(&analysis.report),
-            )?;
-        }
-        Some(Analysis::SessionCensus) => {
-            let analysis = resources::session_census_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::session_census(&analysis.report))?;
-        }
-        Some(Analysis::Storage) => {
-            let analysis = resources::storage_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::storage(&analysis.report))?;
-        }
-        Some(Analysis::ManagedInstanceResources) => {
-            let analysis = resources::managed_instance_resources_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::managed_instance_resources::value(&analysis.report, policy),
-                || native::managed_instance_resources(&analysis.report),
-            )?;
-        }
-        Some(Analysis::InstanceResources) => {
-            let analysis = resources::instance_resources_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::instance_resources::value(&analysis.report, policy),
-                || native::instance_resources(&analysis.report),
-            )?;
-        }
-        Some(Analysis::IndexedViews) => {
-            let analysis = resources::indexed_views_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::indexed_views::value(&analysis.report, policy),
-                || native::indexed_views(&analysis.report),
-            )?;
-        }
-        Some(Analysis::IndexConfiguration) => {
-            let analysis = resources::index_configuration_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::index_configuration::value(&analysis.report, policy),
-                || native::index_configuration(&analysis.report),
-            )?;
-        }
-        Some(Analysis::TableTemporal) => {
-            let analysis = resources::table_temporal_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::table_temporal(&analysis.report))?;
-        }
-        Some(Analysis::TableFullText) => {
-            let analysis = resources::table_full_text_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::table_full_text(&analysis.report))?;
-        }
-        Some(Analysis::DatabaseProperties) => {
-            let analysis = resources::database_properties_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::database_properties(&analysis.report))?;
-        }
-        Some(Analysis::MemoryClerks) => {
-            let analysis = resources::memory_clerks_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::memory_clerks(&analysis.report))?;
-        }
-        Some(Analysis::GroupReplication) => {
-            let analysis = resources::group_replication_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view(), policy),
-                || native::member_replication(analysis.report.public_view()),
-            )?;
-        }
-        Some(Analysis::PoolSettings) => {
-            let analysis = resources::pool_settings_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::pool_settings::value(&analysis.report, policy),
-                || native::pool_settings(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Galera) => {
-            let analysis = resources::galera_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::member_replication::value(analysis.report.public_view(), policy),
-                || native::member_replication(analysis.report.public_view()),
-            )?;
-        }
-        Some(Analysis::TableMemory) => {
-            let analysis = resources::table_memory_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::table_memory::value(&analysis.report, policy),
-                || native::table_memory(&analysis.report),
-            )?;
-        }
-        Some(Analysis::ColumnstoreRowgroups) => {
-            let analysis = resources::columnstore_rowgroups_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::columnstore_rowgroups(&analysis.report))?;
-        }
-        Some(Analysis::FullTextPopulations) => {
-            let analysis = resources::full_text_populations_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::full_text_populations(&analysis.report))?;
-        }
-        Some(Analysis::BackupHistory) => {
-            let analysis = resources::backup_history_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::backup_history(&analysis.report))?;
-        }
-        Some(Analysis::ChangeFeed) => {
-            let analysis = resources::change_feed_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into(), policy),
-                || native::change_feed(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Cdc) => {
-            let analysis = resources::cdc_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::change_capture::value(analysis.report.as_ref().into(), policy),
-                || native::cdc(&analysis.report),
-            )?;
-        }
-        Some(Analysis::TempdbMetadataMemory) => {
-            let analysis = resources::tempdb_metadata_memory_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::tempdb_metadata_memory(&analysis.report))?;
-        }
-        Some(Analysis::PerformanceCounters) => {
-            let analysis = resources::performance_counters_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::performance_counters::value(&analysis.report),
-                || native::performance_counters(&analysis.report),
-            )?;
-        }
-        Some(Analysis::CounterRatios) => {
-            let analysis = resources::counter_ratios_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::counter_ratios::value(&analysis.report),
-                || native::counter_ratios(&analysis.report),
-            )?;
-        }
-        Some(Analysis::HyperscaleLogComponents) => {
-            let analysis = resources::hyperscale_log_components_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::hyperscale_log_components(&analysis.report))?;
-        }
-        Some(Analysis::ConfiguredLogRates) => {
-            let analysis = resources::configured_log_rates_in(&capture, service.roster())?;
-            output.emit_section(
-                &analysis.context,
-                || wire::configured_log_rates::value(&analysis.report),
-                || native::configured_log_rates(&analysis.report),
-            )?;
-        }
-        Some(Analysis::ConnectionOutcomes) => {
-            let analysis = resources::connection_outcomes_in(&capture, service.roster())?;
-            output.emit_projected(
-                || {
-                    let report = wire::connection_outcomes::value(&analysis.report, &analysis.context.range_id)?;
-                    Ok(wire::collected_section(&analysis.context, report))
-                },
-                || native::connection_outcomes(&analysis.report),
-            )?;
-        }
-        Some(Analysis::Tuning) => {
-            let analysis = resources::tuning_in(&capture, service.roster())?;
-            output.emit(&analysis, || native::tuning(&analysis.report))?;
-        }
-        Some(Analysis::Cleanup) => {
-            let analysis = resources::cleanup_in(&capture, service.roster())?;
-            let owner = service.roster().require(&analysis.context.source.target.engine())?;
-            let policy = SqlDisclosure::redacted(owner);
-            output.emit_section(
-                &analysis.context,
-                || wire::cleanup_value(&analysis.report, policy),
-                || native::cleanup(&analysis.report),
-            )?;
-        }
-    }
-    Ok(complete)
+    present_selected(plan, &captures, service.roster(), service.pipeline(), output)?;
+    Ok(captures.is_read_complete())
 }
+
+fn present_selected(
+    plan: &ReadPlan,
+    captures: &ReadCaptures,
+    roster: &Roster,
+    pipeline: &dyn ReportPartsBuilder,
+    output: &mut impl EvidencePresenter,
+) -> Result<()> {
+    captures.prepare_analysis(plan, roster)?;
+    let mut view = CaptureView { capture: &captures.capture, roster, output };
+    match plan.analysis {
+        None => view.original(),
+        Some(Analysis::SourceOverhead) => Err(DeliveryProblem::InvalidContract.error()),
+        Some(Analysis::Blocking) => view.blocking(),
+        Some(Analysis::RequestMemory) => view.request_memory(),
+        Some(Analysis::SessionMemory) => view.session_memory(),
+        Some(Analysis::PageWaits) => view.page_waits(captures.activity.as_ref()),
+        Some(Analysis::PageWaitWriters) => view.page_wait_writers(),
+        Some(Analysis::PageTaskHolders) => view.page_task_holders(),
+        Some(Analysis::TaskSpace) => view.task_space(),
+        Some(Analysis::CurrentRequestWork) => view.current_request_work(),
+        Some(Analysis::SessionCensus) => view.session_census(),
+        Some(Analysis::Maintenance) => view.maintenance(),
+        Some(Analysis::MaintenanceProgress) => view.maintenance_progress(),
+        Some(Analysis::MaintenanceBlocking) => view.maintenance_blocking(captures.blocking.as_ref()),
+        Some(Analysis::Queries) => view.queries(plan.population.as_ref(), pipeline),
+        Some(Analysis::StatementWork) => view.statement_work(),
+        Some(Analysis::CompletedSpills) => view.completed_spills(captures.definitions.as_ref()),
+        Some(Analysis::RuntimeFragments) => view.runtime_fragments(),
+        Some(Analysis::QueryWaitFragments) => view.query_wait_fragments(),
+        Some(Analysis::PageServerReads) => view.page_server_reads(captures.definitions.as_ref()),
+        Some(Analysis::StatementGrants) => view.statement_grants(),
+        Some(Analysis::CacheEntryMemory) => view.cache_entry_memory(captures.baseline.as_ref()),
+        Some(Analysis::RuntimeDistributions) => view.runtime_distributions(),
+        Some(Analysis::CachedPlans) => view.cached_plans(),
+        Some(Analysis::Compilation) => view.compilation(captures.baseline.as_ref(), captures.definitions.as_ref()),
+        Some(Analysis::CompilerAdmission) => view.compiler_admission(),
+        Some(Analysis::IncidentHistory) => view.incident_history(),
+        Some(Analysis::MemoryFailures) => view.memory_failures(),
+        Some(Analysis::NativeFailures) => view.native_failures(),
+        Some(Analysis::Jobs) => view.jobs(),
+        Some(Analysis::Replication) => view.replication(),
+        Some(Analysis::WaitCounters) => view.wait_counters(),
+        Some(Analysis::GroupReplication) => view.group_replication(),
+        Some(Analysis::Galera) => view.galera(),
+        Some(Analysis::BackupHistory) => view.backup_history(),
+        Some(Analysis::Tuning) => view.tuning(),
+        Some(Analysis::Cleanup) => view.cleanup(),
+        Some(Analysis::IndexedViews) => view.indexed_views(),
+        Some(Analysis::IndexConfiguration) => view.index_configuration(),
+        Some(Analysis::TableTemporal) => view.table_temporal(),
+        Some(Analysis::TableFullText) => view.table_full_text(),
+        Some(Analysis::DatabaseProperties) => view.database_properties(),
+        Some(Analysis::TableMemory) => view.table_memory(),
+        Some(Analysis::ColumnstoreRowgroups) => view.columnstore_rowgroups(),
+        Some(Analysis::FullTextPopulations) => view.full_text_populations(),
+        Some(Analysis::PoolSettings) => view.pool_settings(),
+        Some(Analysis::Storage) => view.storage(),
+        Some(Analysis::ManagedInstanceResources) => view.managed_instance_resources(),
+        Some(Analysis::InstanceResources) => view.instance_resources(),
+        Some(Analysis::MemoryClerks) => view.memory_clerks(),
+        Some(Analysis::TempdbMetadataMemory) => view.tempdb_metadata_memory(),
+        Some(Analysis::PerformanceCounters) => view.performance_counters(),
+        Some(Analysis::CounterRatios) => view.counter_ratios(),
+        Some(Analysis::HyperscaleLogComponents) => view.hyperscale_log_components(),
+        Some(Analysis::ConfiguredLogRates) => view.configured_log_rates(),
+        Some(Analysis::ConnectionOutcomes) => view.connection_outcomes(),
+        Some(Analysis::ChangeFeed) => view.change_feed(),
+        Some(Analysis::Cdc) => view.cdc(),
+    }
+}
+
+/// A selected original and the roster that admitted its read plan. Scoped interpreters
+/// qualify the original and its explicitly supplied companions before emitting anything.
+struct CaptureView<'a, P> {
+    capture: &'a EvidenceCapture,
+    roster: &'a Roster,
+    output: &'a mut P,
+}
+
+impl<P: EvidencePresenter> CaptureView<'_, P> {
+    fn original(&mut self) -> Result<()> {
+        let capture = self.capture;
+        self.output.emit(capture, || read_summary(capture.range_id(), capture.records().len(), capture.gaps().len()))
+    }
+
+    fn redacted_section(
+        &mut self,
+        context: &CollectedEvidenceContext,
+        report: impl FnOnce(SqlDisclosure) -> serde_json::Value,
+        human: impl FnOnce() -> String,
+    ) -> Result<()> {
+        let owner = self.roster.require(&context.source.target.engine())?;
+        self.output.emit_section(context, || report(SqlDisclosure::redacted(owner)), human)
+    }
+
+    fn redacted_projection(
+        &mut self,
+        context: &CollectedEvidenceContext,
+        project: impl FnOnce(SqlDisclosure) -> Result<serde_json::Value>,
+        human: impl FnOnce() -> String,
+    ) -> Result<()> {
+        let owner = self.roster.require(&context.source.target.engine())?;
+        self.output.emit_projected(|| project(SqlDisclosure::redacted(owner)), human)
+    }
+}
+
 pub fn present_source_overhead(
     metadata: &culprit_core::evidence::EvidenceCaptureMetadata,
     roster: &culprit_model::Roster,

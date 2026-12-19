@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 mod adapters;
 mod boundary;
 mod fleet;
+mod presentation;
 mod query_helpers;
 mod resources;
 mod roster;
