@@ -61,6 +61,7 @@
   "cli.connections.scanned": "{n, plural, one {{count} opportunity · scanned {when}} other {{count} opportunities · scanned {when}}}",
   "cli.connections.sqlite_history": "SQLite keeps no history of its statements: to read them from the log your framework writes, `culprit conn set {name} --query-log <file>`.",
   "cli.dashboard.coverage": "{coverage}; scanned {when}",
+  "cli.dashboard.file_options": "Use a saved connection with --scan, --window or --window-days. A report file has a fixed observation window.",
   "cli.dashboard.id": "id {id}",
   "cli.dashboard.needs_a_look": "Needs a look:",
   "cli.dashboard.scanned": "scanned {age}",

@@ -660,14 +660,9 @@ impl Out {
             )
         ));
         if let Some(w) = &s.workload {
-            // Under 20 hours of history a per-day figure would be an extrapolation: say what was measured, and over what.
-            let time = if w.measurement_hours().is_none_or(|hours| hours < 20.0) {
-                t!("cli.scan.time_over", time = format::duration(w.total_time_ms), window = w.window_phrase())
-            } else {
-                t!(
-                    "cli.scan.time_per_day",
-                    time = format::duration(w.per_day(w.total_time_ms).expect("a measured positive window"))
-                )
+            let time = match w.per_day_measured(w.total_time_ms) {
+                Some(rate) => t!("cli.scan.time_per_day", time = format::duration(rate)),
+                None => t!("cli.scan.time_over", time = format::duration(w.total_time_ms), window = w.window_phrase()),
             };
             let queries = t!(
                 "cli.scan.queries",
@@ -857,16 +852,16 @@ impl Out {
             self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
             return Ok(());
         }
-        // Under 20 hours of history, runs per day would be an extrapolation: show the runs counted, and over what.
-        let short_window = w.measurement_hours().is_none_or(|hours| hours < 20.0);
-        let span = format::duration(w.measurement_hours().unwrap_or_default() * 3_600_000.0);
+        let daily_hours = w.measurement_hours().filter(|hours| *hours >= culprit_model::workload::PER_DAY_MIN_HOURS);
         // On a source of running totals, what Culprit's scans measured of the statements they did, as every surface
         // states it; the source's totals for the rest.
         let scans = queries.iter().filter_map(|q| w.scans_of(q)).max_by(|a, b| a.hours.total_cmp(&b.hours));
-        let header = match &scans {
-            Some(s) => t!("cli.top.header_scans", source = w.source_name(), scans = s.phrase()),
-            None if short_window => t!("cli.top.header_short", source = w.source_name(), window = w.window_phrase()),
-            None => t!("cli.top.header", source = w.source_name(), span = span),
+        let header = match (&scans, daily_hours) {
+            (Some(s), _) => t!("cli.top.header_scans", source = w.source_name(), scans = s.phrase()),
+            (None, None) => t!("cli.top.header_short", source = w.source_name(), window = w.window_phrase()),
+            (None, Some(hours)) => {
+                t!("cli.top.header", source = w.source_name(), span = format::duration(hours * 3_600_000.0))
+            }
         };
         self.line(self.paint(DIM, &header));
         for q in queries {
@@ -879,7 +874,7 @@ impl Out {
             let runs = w
                 .cost_of(q)
                 .runs_per_day
-                .or_else(|| (short_window && !burst && w.scans_of(q).is_none()).then_some(q.executions));
+                .or_else(|| (daily_hours.is_none() && !burst && w.scans_of(q).is_none()).then_some(q.executions));
             let ran =
                 if runs.is_none() { self.paint(DIM, &format!("  ({})", w.how_often_of(q))) } else { String::new() };
             self.line(format_args!(

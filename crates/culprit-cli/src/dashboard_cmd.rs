@@ -38,14 +38,20 @@ pub struct DashboardArgs {
 
 pub fn run<'a>(ws: &'a Workspace, args: DashboardArgs, out: &'a Out) -> crate::CommandTask<'a> {
     Box::pin(async move {
-        let dashboard = match select_report_source(ws, &args.connection, None)? {
-            ReportSource::File(path) => from_file(ws, path)?,
-            ReportSource::Alias => {
-                from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?
+        let saved = Target::Saved(&args.connection);
+        let (dashboard, target) = match select_report_source(ws, &args.connection, None)? {
+            ReportSource::File(path) => {
+                if args.scan || args.window.is_some() || args.window_days.is_some() {
+                    return Err(culprit_model::Error::invalid(culprit_model::t!("cli.dashboard.file_options")));
+                }
+                (from_file(ws, path)?, Target::File(path))
             }
-            ReportSource::Saved(mut source) => from_connection(ws, &args, out, &mut source).await?,
+            ReportSource::Alias => {
+                (from_connection(ws, &args, out, &mut ws.require_local_saved_report(&args.connection)?).await?, saved)
+            }
+            ReportSource::Saved(mut source) => (from_connection(ws, &args, out, &mut source).await?, saved),
         };
-        print_dashboard(dashboard, out, ws.roster())?;
+        print_dashboard(dashboard, target, out, ws.roster())?;
         Ok(0)
     })
 }
@@ -106,12 +112,22 @@ thread_local! {
     static BEFORE_SCAN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
-fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_model::Roster) -> Result<()> {
-    let connection = dashboard.connection.clone();
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Saved(&'a str),
+    File(&'a std::path::Path),
+}
+
+fn print_dashboard(
+    mut dashboard: Dashboard,
+    target: Target<'_>,
+    out: &Out,
+    roster: &culprit_model::Roster,
+) -> Result<()> {
     let engine = roster.require(&dashboard.engine)?;
     let policy = SqlDisclosure::redacted(engine);
     for tile in &mut dashboard.tiles {
-        tile.next = next(tile, &connection, engine.spec());
+        tile.next = next(tile, target, engine.spec());
     }
     match out.format() {
         Format::Json | Format::Sarif => {
@@ -123,17 +139,30 @@ fn print_dashboard(mut dashboard: Dashboard, out: &Out, roster: &culprit_model::
     Ok(())
 }
 
-fn next(tile: &Tile, connection: &str, profile: &culprit_model::Profile) -> Option<String> {
-    let c = shell_word(connection);
+fn next(tile: &Tile, target: Target<'_>, profile: &culprit_model::Profile) -> Option<String> {
+    let c = match target {
+        Target::Saved(alias) => shell_word(alias),
+        Target::File(path) => {
+            let file = path.to_str()?;
+            // Qualify a bare filename so a later saved alias cannot change what the command reads.
+            if file.starts_with('-') || path.components().count() == 1 {
+                shell_word(&format!("./{file}"))
+            } else {
+                shell_word(file)
+            }
+        }
+    };
     Some(match tile.next_action(profile)? {
-        TileAction::Compare => format!("culprit changes {c}"),
         TileAction::Findings => format!("culprit findings {c}"),
         TileAction::TopQueries => format!("culprit top {c}"),
+        TileAction::IndexAdvice => format!("culprit indexes {c}"),
+        TileAction::Waits if matches!(target, Target::File(_)) => format!("culprit waits --file {c}"),
+        _ if matches!(target, Target::File(_)) => return None,
+        TileAction::Compare => format!("culprit changes {c}"),
         TileAction::Waits => format!("culprit waits {c}"),
         TileAction::Blocking => format!("culprit blocking {c}"),
         TileAction::Live => format!("culprit live {c}"),
         TileAction::Deadlocks => format!("culprit deadlocks {c}"),
-        TileAction::IndexAdvice => format!("culprit indexes {c}"),
         TileAction::Plan(id) => format!("culprit explain {c} --query-id {}", shell_word(id)),
         TileAction::Statistics => format!("culprit doctor {c}"),
         TileAction::ConfigureQueryLog => format!("culprit conn set {c} --query-log <file>"),
@@ -262,6 +291,68 @@ fn print_markdown(d: &Dashboard, out: &Out, policy: culprit_model::disclosure::S
 mod tests {
     use super::*;
 
+    fn file_args() -> DashboardArgs {
+        DashboardArgs {
+            connection: concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json").into(),
+            window_days: None,
+            window: None,
+            scan: false,
+            no_live: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn file_followups_stay_offline_even_if_the_embedded_alias_exists() {
+        use std::io::{Read, Seek};
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        for saved in [false, true] {
+            if saved {
+                ws.connections()
+                    .add(culprit_workspace::NewConnection {
+                        name: "mssql-demo".into(),
+                        input: "postgres://reader@unrelated.invalid/other".into(),
+                        ..Default::default()
+                    })
+                    .unwrap();
+            }
+            let mut file = tempfile::tempfile().unwrap();
+            let out = Out::plain(Format::Json, Some(file.try_clone().unwrap()));
+            run(&ws, file_args(), &out).await.unwrap();
+            out.flush().unwrap();
+            file.rewind().unwrap();
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            let dashboard: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let commands: Vec<_> =
+                dashboard["tiles"].as_array().unwrap().iter().filter_map(|tile| tile["next"].as_str()).collect();
+            let path = shell_word(&file_args().connection);
+            assert!(commands.contains(&format!("culprit findings {path}").as_str()));
+            for command in commands {
+                assert!(
+                    ["findings", "top", "indexes", "waits --file"]
+                        .iter()
+                        .any(|name| command == format!("culprit {name} {path}")),
+                    "{command}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_dashboard_refuses_scan_and_window_options() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        for args in [
+            DashboardArgs { scan: true, ..file_args() },
+            DashboardArgs { window: Some(90), ..file_args() },
+            DashboardArgs { window_days: Some(3), ..file_args() },
+        ] {
+            let error = run(&ws, args, &Out::new(Format::Json)).await.unwrap_err();
+            assert_eq!(error.message, culprit_model::t!("cli.dashboard.file_options"));
+        }
+    }
+
     #[tokio::test]
     async fn dashboard_scan_never_opens_an_alias_replaced_after_route_validation() {
         use culprit_model::AuthKind;
@@ -386,12 +477,20 @@ mod tests {
         let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
         let roster = culprit_portable_roster::builtin_roster();
         assert!(
-            next(&tile, "native", roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec())
-                .is_none()
+            next(
+                &tile,
+                Target::Saved("native"),
+                roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().spec()
+            )
+            .is_none()
         );
         assert_eq!(
-            next(&tile, "postgres", roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec())
-                .as_deref(),
+            next(
+                &tile,
+                Target::Saved("postgres"),
+                roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap().spec()
+            )
+            .as_deref(),
             Some("culprit deadlocks postgres")
         );
     }

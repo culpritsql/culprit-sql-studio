@@ -74,6 +74,27 @@ fn report() -> Report {
     serde_json::from_str(&text).expect("report")
 }
 
+#[test]
+fn scan_and_top_share_the_measured_day_boundary() {
+    use std::io::{Read, Seek};
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut report = report();
+    for (hours, daily) in [(None, false), (Some(19.0 + 59.0 / 60.0), false), (Some(20.0), true)] {
+        report.snapshot.workload.as_mut().unwrap().window_hours = hours;
+        let mut file = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
+        out.scan_text(&report, false, Path::new("fixture.json"));
+        let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
+        out.top_in(&admitted, QueryOrder::Time, 1).unwrap();
+        out.flush().unwrap();
+        file.rewind().unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!(text.lines().nth(1).unwrap().contains("database time per day"), daily);
+        assert_eq!(text.contains("share of DB time · runs/day"), daily);
+    }
+}
+
 fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
     use culprit_workspace::{NewConnection, Workspace, secrets::Memory};
     use std::sync::Arc;
