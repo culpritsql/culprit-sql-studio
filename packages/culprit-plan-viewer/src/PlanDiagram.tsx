@@ -1,5 +1,10 @@
-import { ChevronDown, ChevronUp, Flame, Map as MapIcon, Maximize2, Minus, Plus, Scan, Search, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Flame, Map as MapIcon, Maximize2, Minus, Plus, Scan, Search, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { CARD_H, CARD_W, PAD, diagramEdges, drawn, layout, px, py } from "./diagram-layout.js";
+import { DiagramEdges, DiagramMinimap } from "./DiagramGraphics.js";
+import { heat, operatorTree } from "./operator-tree.js";
+import { PlanSearch, useExpandedPaths, usePlanSearch } from "./PlanSearch.js";
+import { useDiagramViewport, type ZoomControlsProps } from "./use-diagram-viewport.js";
 import { ActualSummary } from "./ActualSummary.js";
 import { useViewer } from "./host.js";
 import {
@@ -9,7 +14,6 @@ import {
   estRows,
   estRowsForRuns,
   insightsByNode,
-  isWrapper,
   misestimate,
   operatorView,
   rowsOut,
@@ -22,23 +26,12 @@ import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { Plan, PlanInsight, PlanNode } from "./types.js";
 
-const CARD_W = 196;
-
 export function compactOp(op: string): string {
   return op
     .replace(/^(Clustered|Nonclustered|Columnstore|Clustered Columnstore) Index (?=\S)/i, "$1 ")
     .replace(/^(Unique|Subquery) index lookup$/i, "$1 lookup")
     .replace(/^Table-valued function$/i, "Table function");
 }
-
-const CARD_H = 74;
-const GAP_X = 28;
-const GAP_Y = 62;
-const PAD = 26;
-const CHEAP_SHARE = 0.005;
-const MIN_FIT = 0.45;
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 1.8;
 
 export type Mark = "changed" | "added" | "removed";
 export type DiagramLens = "time" | "cost" | "rows" | "reads";
@@ -51,95 +44,6 @@ const MARK_LABEL: Record<Mark, string> = {
 
 export const costBasis = basis;
 
-type Box = { node: PlanNode; x: number; y: number; via: string[] };
-type Fold = { id: string; parent: number; count: number; share: number | null; x: number; y: number };
-
-function subtreeSize(n: PlanNode): number {
-  return 1 + n.children.reduce((s, c) => s + subtreeSize(c), 0);
-}
-
-function heat(share: number): string {
-  if (share >= 0.3) return "var(--heat-4)";
-  if (share >= 0.15) return "var(--heat-3)";
-  if (share >= 0.05) return "var(--heat-2)";
-  if (share >= 0.01) return "var(--heat-1)";
-  return "transparent";
-}
-
-function pathTo(node: PlanNode, id: number): Set<number> {
-  const walk = (n: PlanNode): number[] | null => {
-    if (n.id === id) return [n.id];
-    for (const c of n.children) {
-      const p = walk(c);
-      if (p) return [n.id, ...p];
-    }
-    return null;
-  };
-  return new Set(walk(node) ?? []);
-}
-
-function drawn(n: PlanNode, total: number, keep: Set<number>): { node: PlanNode; via: string[] } {
-  const via: string[] = [];
-  let cur = n;
-  while (isWrapper(cur, total) && !keep.has(cur.id) && cur.children[0]) {
-    via.push(cur.op);
-    cur = cur.children[0];
-  }
-  return { node: cur, via };
-}
-
-function layout(root: PlanNode, total: number, expanded: Set<number>, keep: Set<number>, weighed: boolean, subtreeShare: (n: PlanNode) => number | null) {
-  const boxes: Box[] = [];
-  const folds: Fold[] = [];
-  const parentOf = new Map<number, number>();
-  let slot = 0;
-  const place = (n: PlanNode, via: string[], depth: number): number => {
-    const kids = n.children.map((c) => drawn(c, total, keep));
-    const visible = kids.filter((k) => !weighed || expanded.has(k.node.id) || keep.has(k.node.id) || k.node.subtree_cost / total >= CHEAP_SHARE);
-    const hidden = kids.filter((k) => !visible.includes(k));
-    const xs = visible.map((k) => {
-      parentOf.set(k.node.id, n.id);
-      return place(k.node, k.via, depth + 1);
-    });
-    if (hidden.length > 0) {
-      const fx = slot++;
-      const shares = hidden.map((k) => subtreeShare(k.node));
-      folds.push({
-        id: `fold-${n.id}`,
-        parent: n.id,
-        count: hidden.reduce((s, k) => s + subtreeSize(k.node) + k.via.length, 0),
-        share: shares.every((v) => v != null) ? shares.reduce((s: number, v) => s + (v ?? 0), 0) : null,
-        x: fx,
-        y: depth + 1,
-      });
-      xs.push(fx);
-    }
-    const x = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : slot++;
-    boxes.push({ node: n, x, y: depth, via });
-    return x;
-  };
-  const top = drawn(root, total, keep);
-  place(top.node, top.via, 0);
-  const maxX = Math.max(0, ...boxes.map((b) => b.x), ...folds.map((f) => f.x));
-  const maxY = Math.max(0, ...boxes.map((b) => b.y), ...folds.map((f) => f.y));
-  return {
-    boxes,
-    folds,
-    parentOf,
-    rootVia: top.via,
-    width: PAD * 2 + (maxX + 1) * CARD_W + maxX * GAP_X,
-    height: PAD * 2 + 24 + (maxY + 1) * CARD_H + maxY * GAP_Y,
-  };
-}
-
-const px = (x: number) => PAD + x * (CARD_W + GAP_X);
-const py = (y: number) => PAD + 24 + y * (CARD_H + GAP_Y);
-
-function nodeMatchesQuery(n: PlanNode, q: string): boolean {
-  const hay = `${n.op} ${n.object ?? ""} ${n.index ?? ""} ${n.detail ?? ""} ${n.predicate ?? ""} ${n.seek_predicate ?? ""}`.toLowerCase();
-  return hay.includes(q);
-}
-
 function nodeReadsValue(n: PlanNode): number | null {
   return n.runtime?.logical_reads ?? n.rows_read ?? null;
 }
@@ -147,7 +51,8 @@ function nodeReadsValue(n: PlanNode): number | null {
 export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: PlanQueryIdentity | null; focus?: number | null; onPick: (id: number) => void }) {
   const { duration, findingNoShareReason, percent, planShares, t } = useViewer();
   const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
-  const focused = allNodes(plan.root).find((n) => n.id === focus);
+  const operators = allNodes(plan.root);
+  const focused = operators.find((n) => n.id === focus);
   const note = shares.basis === "cost" && focused ? findingNoShareReason(plan, focused, query) ?? shares.note : shares.note;
   if (shares.basis !== "time" && !canPlanEstimates(plan.engine)) {
     return (
@@ -157,7 +62,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
     );
   }
   const own = (n: PlanNode) => shares.stated.get(n.id) ?? 0;
-  const top = allNodes(plan.root)
+  const top = operators
     .filter((n) => own(n) > 0)
     .sort((a, b) => own(b) - own(a))
     .slice(0, 4);
@@ -179,7 +84,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
             type="button"
             key={n.id}
             className={n.id === shares.hottest?.id ? "hottest" : ""}
-            style={{ flex: own(n), background: heat(own(n)) === "transparent" ? "var(--sunken)" : heat(own(n)) }}
+            style={{ flex: own(n), background: heat(own(n), "var(--sunken)") }}
             title={`${n.op} ${percent(own(n))}`}
             onClick={() => onPick(n.id)}
           />
@@ -259,7 +164,8 @@ export function PlanDiagram(props: {
   const shareOf = (n: PlanNode) => shares.stated.get(n.id) ?? null;
   const planCost = plan.total_cost || plan.root.subtree_cost;
   const estimates = canPlanEstimates(plan.engine) || shares.basis === "time";
-  const nodes = useMemo(() => allNodes(plan.root), [plan]);
+  const tree = useMemo(() => operatorTree(plan.root), [plan.root]);
+  const { nodes } = tree;
   const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, PlanInsight[]>()), [plan, showInsights]);
   const hottest = shares.hottest;
   const target = selectedId ?? focus ?? hottest?.id ?? plan.root.id;
@@ -287,77 +193,32 @@ export function PlanDiagram(props: {
     if (!props.lens && !availableLenses.includes(ownLens)) setOwnLens(fallbackLens);
   }, [availableLenses, ownLens, fallbackLens, props.lens]);
 
-  // Search & match navigation across the diagram
-  const [searchText, setSearchText] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [matchCursor, setMatchCursor] = useState(0);
-  const trimmedSearch = searchText.trim().toLowerCase();
-  const matchedIds = useMemo(() => {
-    if (!trimmedSearch) return [];
-    return nodes.filter((n) => nodeMatchesQuery(n, trimmedSearch)).map((n) => n.id);
-  }, [nodes, trimmedSearch]);
-  const matchedSet = useMemo(() => new Set(matchedIds), [matchedIds]);
+  const search = usePlanSearch(tree);
+  const { matchedIds, matchedSet, trimmedSearch } = search;
 
   const keep = useMemo(
     () => new Set<number>([...(marks?.keys() ?? []), ...flagged.keys(), ...uncostedSteps(plan).map((n) => n.id), ...matchedIds]),
     [marks, flagged, plan, matchedIds],
   );
-  const [expanded, setExpanded] = useState<Set<number>>(() => {
-    const open = pathTo(plan.root, target);
-    keep.forEach((id) => pathTo(plan.root, id).forEach((n) => open.add(n)));
-    return open;
-  });
-
-  useEffect(() => {
-    if (matchedIds.length === 0) return;
-    setMatchCursor(0);
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      matchedIds.forEach((id) => pathTo(plan.root, id).forEach((anc) => next.add(anc)));
-      return next;
-    });
-  }, [matchedIds, plan.root]);
-
+  const [expanded, setExpanded] = useExpandedPaths(tree, matchedIds, () => tree.pathsTo([target, ...keep]));
   const [selected, setSelected] = useState<number>(target);
-  const [ownZoom, setOwnZoom] = useState(initialZoom ?? 1);
-  const zoom = props.zoom ?? ownZoom;
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const setZoom = useCallback(
-    (next: number | ((z: number) => number)) => {
-      const value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, typeof next === "function" ? next(zoomRef.current) : next));
-      setOwnZoom(value);
-      onZoomChange?.(value);
-    },
-    [onZoomChange],
-  );
-  const [fitted, setFitted] = useState(initialZoom != null || props.zoom != null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const [isPanning, setIsPanning] = useState(false);
-  const panState = useRef<{ active: boolean; moved: boolean; startX: number; startY: number; scrollLeft: number; scrollTop: number }>({
-    active: false,
-    moved: false,
-    startX: 0,
-    startY: 0,
-    scrollLeft: 0,
-    scrollTop: 0,
-  });
-  const suppressClick = useRef(false);
-
-  const hot = useMemo(() => pathTo(plan.root, target), [plan.root, target]);
-  const { boxes, folds, parentOf, rootVia, width, height } = useMemo(
+  const hot = useMemo(() => tree.pathsTo([target]), [tree, target]);
+  const positions = useMemo(
     () => layout(plan.root, total, expanded, keep, estimates, (n) => shares.statedSubtree.get(n.id) ?? null),
     [plan.root, total, expanded, keep, estimates, shares],
   );
+  const { boxes, folds, parentOf, rootVia, width, height } = positions;
+  const { scroller, controls, onKeyDown, viewport, gestures, isPanning } = useDiagramViewport({
+    width, height, selected, initialZoom, zoom: props.zoom, onZoomChange,
+  });
+  const { zoom } = controls;
   const [minimapPref, setMinimapPref] = useState<boolean | null>(null);
   const autoMinimap = props.showMinimap ?? (!bare && boxes.length >= 6);
   const showMinimap = minimapPref ?? autoMinimap;
-  const [viewport, setViewport] = useState({ left: 0, top: 0, clientW: 0, clientH: 0 });
 
-  const byId = new Map(boxes.map((b) => [b.node.id, b]));
   const maxRows = Math.max(1, ...nodes.map((node) => rowsOut(plan, node) ?? 0));
   const maxReads = Math.max(1, ...nodes.map((node) => nodeReadsValue(node) ?? 0));
-  const stroke = (r: number) => 1.5 + 4.5 * (Math.log10(r + 1) / Math.log10(maxRows + 1));
   const selectedNode = nodes.find((n) => n.id === selected) ?? null;
 
   // Lens metric projection per card
@@ -378,160 +239,22 @@ export function PlanDiagram(props: {
       const rd = nodeReadsValue(n);
       return { ratio: rd != null ? rd / maxReads : null, text: rd != null ? rows(rd) : null };
     },
-    [lens, shares.stated, plan, total, maxRows, maxReads],
+    [lens, shares.stated, plan, total, maxRows, maxReads, percent, rows],
   );
 
-  const syncViewport = useCallback(() => {
-    const el = scroller.current;
-    if (!el) return;
-    setViewport({ left: el.scrollLeft, top: el.scrollTop, clientW: el.clientWidth, clientH: el.clientHeight });
-  }, []);
-
-  const fit = useCallback(() => {
-    const box = scroller.current?.getBoundingClientRect();
-    if (!box || box.width === 0) return;
-    setZoom(Math.max(MIN_FIT, Math.min(1, (box.width - 8) / width)));
-  }, [width, setZoom]);
-
-  useLayoutEffect(() => {
-    if (fitted) return;
-    fit();
-    setFitted(true);
-  }, [fit, fitted]);
-
+  const requested = selectedId == null ? undefined : nodes.find((n) => n.id === selectedId);
+  const visibleId = requested ? drawn(requested, total, keep).node.id : null;
   useEffect(() => {
-    syncViewport();
-    const el = scroller.current;
-    if (!el) return;
-    el.addEventListener("scroll", syncViewport, { passive: true });
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncViewport) : null;
-    ro?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", syncViewport);
-      ro?.disconnect();
-    };
-  }, [syncViewport, zoom, width, height]);
-
-  // Ctrl/Cmd + wheel / trackpad pinch zoom anchored at cursor
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const prevZoom = zoomRef.current;
-      const factor = Math.exp(-e.deltaY * 0.0025);
-      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, +(prevZoom * factor).toFixed(3)));
-      if (nextZoom === prevZoom) return;
-      const rect = el.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left;
-      const cursorY = e.clientY - rect.top;
-      const worldX = (el.scrollLeft + cursorX) / prevZoom;
-      const worldY = (el.scrollTop + cursorY) / prevZoom;
-      setZoom(nextZoom);
-      requestAnimationFrame(() => {
-        el.scrollLeft = Math.max(0, worldX * nextZoom - cursorX);
-        el.scrollTop = Math.max(0, worldY * nextZoom - cursorY);
-      });
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, [setZoom]);
-
-  // Compatible across React 18 and React 19 (replaces React 19.2-only useEffectEvent).
-  const followSelectionRef = useRef<(id: number) => void>(() => {});
-  followSelectionRef.current = (id: number) => {
-    if (!nodes.some((n) => n.id === id)) return;
-    const node = nodes.find((n) => n.id === id);
-    const visibleId = byId.has(id) || !node ? id : drawn(node, total, keep).node.id;
+    if (visibleId == null) return;
     setSelected(visibleId);
-    setExpanded((prev) => new Set([...prev, ...pathTo(plan.root, visibleId)]));
-  };
-  useEffect(() => {
-    if (selectedId != null) followSelectionRef.current(selectedId);
-  }, [selectedId]);
+    setExpanded((prev) => new Set([...prev, ...tree.pathsTo([visibleId])]));
+  }, [tree, visibleId, setExpanded]);
 
-  useEffect(() => {
-    const canvas = scroller.current;
-    const el = canvas?.querySelector<HTMLElement>(`[data-node="${selected}"]`);
-    if (!canvas || !el) return;
-    const c = canvas.getBoundingClientRect();
-    const e = el.getBoundingClientRect();
-    if (e.top < c.top || e.bottom > c.bottom) canvas.scrollTop += e.top - c.top - (c.height - e.height) / 2;
-    if (e.left < c.left || e.right > c.right) canvas.scrollLeft += e.left - c.left - (c.width - e.width) / 2;
-  }, [selected, zoom]);
-
-  const edges: { from: Box | Fold; to: Box; rows: number; hot: boolean; key: string; via: string[] }[] = [];
-  boxes.forEach((b) => {
-    const parent = parentOf.get(b.node.id);
-    const to = parent != null ? byId.get(parent) : undefined;
-    if (to) {
-      edges.push({
-        from: b,
-        to,
-        rows: rowsOut(plan, b.node) ?? 0,
-        hot: hot.has(b.node.id) && hot.has(to.node.id),
-        key: `${to.node.id}-${b.node.id}`,
-        via: b.via,
-      });
-    }
-  });
-  folds.forEach((f) => {
-    const parent = byId.get(f.parent);
-    if (parent) edges.push({ from: f, to: parent, rows: 0, hot: false, key: f.id, via: [] });
-  });
+  const edges = useMemo(() => diagramEdges(plan, positions, hot), [plan, positions, hot]);
 
   const select = (id: number) => {
     setSelected(id);
     onSelect?.(id);
-  };
-
-  const stepMatch = (delta: number) => {
-    if (matchedIds.length === 0) return;
-    const nextIdx = (matchCursor + delta + matchedIds.length) % matchedIds.length;
-    setMatchCursor(nextIdx);
-    const id = matchedIds[nextIdx];
-    if (id != null) select(id);
-  };
-
-  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !scroller.current) return;
-    panState.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      scrollLeft: scroller.current.scrollLeft,
-      scrollTop: scroller.current.scrollTop,
-    };
-  };
-
-  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const st = panState.current;
-    const el = scroller.current;
-    if (!st.active || !el) return;
-    const dx = e.clientX - st.startX;
-    const dy = e.clientY - st.startY;
-    if (!st.moved && Math.hypot(dx, dy) > 5) {
-      st.moved = true;
-      suppressClick.current = true;
-      setIsPanning(true);
-    }
-    if (st.moved) {
-      el.scrollLeft = st.scrollLeft - dx;
-      el.scrollTop = st.scrollTop - dy;
-    }
-  };
-
-  const endPan = () => {
-    if (!panState.current.active) return;
-    panState.current.active = false;
-    setIsPanning(false);
-    if (suppressClick.current) {
-      setTimeout(() => {
-        suppressClick.current = false;
-      }, 0);
-    }
   };
 
   const lensLabel = (l: DiagramLens): string => {
@@ -547,22 +270,6 @@ export function PlanDiagram(props: {
     }
   };
 
-  // Minimap geometry
-  const mmMaxW = 152;
-  const mmMaxH = 104;
-  const mmScale = Math.min(mmMaxW / Math.max(1, width), mmMaxH / Math.max(1, height));
-  const mmW = Math.max(64, Math.round(width * mmScale));
-  const mmH = Math.max(44, Math.round(height * mmScale));
-  const panFromMinimap = (e: ReactPointerEvent<SVGSVGElement>) => {
-    const el = scroller.current;
-    if (!el) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const worldX = (e.clientX - rect.left) / mmScale;
-    const worldY = (e.clientY - rect.top) / mmScale;
-    el.scrollLeft = Math.max(0, worldX * zoom - el.clientWidth / 2);
-    el.scrollTop = Math.max(0, worldY * zoom - el.clientHeight / 2);
-  };
-
   const lensControl = availableLenses.length > 1 && (
     <span className="seg plan-lens" role="group" aria-label={t("ui.plan_diagram.lens.label")}>
       {availableLenses.map((item) => (
@@ -573,57 +280,11 @@ export function PlanDiagram(props: {
     </span>
   );
   const searchControl = (
-    <div className="search plan-search">
-      <Search size={12} />
-      <input
-        value={searchText}
-        aria-label={t("ui.plan_diagram.search_placeholder")}
-        placeholder={t("ui.plan_diagram.search_placeholder")}
-        autoFocus={!showHeader && searchOpen}
-        onChange={(e) => setSearchText(e.target.value)}
-        onBlur={() => {
-          if (!searchText.trim()) setSearchOpen(false);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            stepMatch(e.shiftKey ? -1 : 1);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            if (searchText) setSearchText("");
-            else setSearchOpen(false);
-          }
-        }}
-      />
-      {trimmedSearch && (
-        <>
-          <span className="plan-search-count num">
-            {matchedIds.length > 0
-              ? t("ui.plan_diagram.search_matches", { current: String(matchCursor + 1), total: String(matchedIds.length) })
-              : t("ui.plan_diagram.search_none")}
-          </span>
-          {matchedIds.length > 1 && (
-            <>
-              <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_prev")} aria-label={t("ui.plan_diagram.search_prev")} onClick={() => stepMatch(-1)}>
-                <ChevronUp size={12} />
-              </button>
-              <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_next")} aria-label={t("ui.plan_diagram.search_next")} onClick={() => stepMatch(1)}>
-                <ChevronDown size={12} />
-              </button>
-            </>
-          )}
-          <button type="button" className="plan-search-btn" title={t("ui.plan_diagram.search_clear")} aria-label={t("ui.plan_diagram.search_clear")} onClick={() => setSearchText("")}>
-            <X size={12} />
-          </button>
-        </>
-      )}
-    </div>
+    <PlanSearch search={search} selected={selected} onSelect={select} onClose={showHeader ? undefined : () => setSearchOpen(false)} />
   );
   const zoomControls = (
     <ZoomControls
-      zoom={zoom}
-      setZoom={setZoom}
-      fit={fit}
+      {...controls}
       showMinimap={showMinimap}
       onToggleMinimap={() => setMinimapPref((prev) => !(prev ?? autoMinimap))}
     />
@@ -662,19 +323,7 @@ export function PlanDiagram(props: {
       {showCostStrip && <CostStrip plan={plan} query={query} focus={focus} onPick={select} />}
       <div
         className="diagram-wrap"
-        onKeyDown={(e) => {
-          if ((e.target as HTMLElement)?.tagName === "INPUT") return;
-          if (e.key === "+" || e.key === "=") {
-            e.preventDefault();
-            setZoom((z) => +(z + 0.15).toFixed(2));
-          } else if (e.key === "-") {
-            e.preventDefault();
-            setZoom((z) => +(z - 0.15).toFixed(2));
-          } else if (e.key === "0") {
-            e.preventDefault();
-            fit();
-          }
-        }}
+        onKeyDown={onKeyDown}
       >
         {!showHeader && showControls && (
           // Without a header, the lens, search and zoom float over the canvas's corner.
@@ -696,63 +345,11 @@ export function PlanDiagram(props: {
           style={scrollStyle}
           ref={scroller}
           title={isPanning ? undefined : t("ui.plan_diagram.pan_hint")}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={endPan}
-          onPointerCancel={endPan}
-          onPointerLeave={endPan}
-          onClickCapture={(e) => {
-            if (suppressClick.current) {
-              e.stopPropagation();
-              e.preventDefault();
-              suppressClick.current = false;
-            }
-          }}
+          {...gestures}
         >
           <div className={`diagram ${trimmedSearch ? "has-search" : ""}`} style={{ width: width * zoom, height: height * zoom }}>
             <div style={{ width, height, transform: `scale(${zoom})`, transformOrigin: "0 0", position: "relative" }}>
-              <svg width={width} height={height} className="diagram-edges" aria-hidden="true">
-                <defs>
-                  <marker id="pd-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-                    <path d="M0,0 L8,4 L0,8 z" className="pd-arrow" />
-                  </marker>
-                  <marker id="pd-arrow-hot" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-                    <path d="M0,0 L8,4 L0,8 z" className="pd-arrow hot" />
-                  </marker>
-                </defs>
-                {edges.map((e) => {
-                  const x1 = px(e.from.x) + CARD_W / 2;
-                  const y1 = py(e.from.y);
-                  const x2 = px(e.to.x) + CARD_W / 2;
-                  const y2 = py(e.to.y) + CARD_H + 3;
-                  const mid = (y1 + y2) / 2;
-                  const label = e.rows > 0 ? t("ui.plan_diagram.edge_rows", { n: rows(e.rows) === "1" ? 1 : e.rows, rows: rows(e.rows) }) : "";
-                  const via = e.via.length ? t("ui.plan_diagram.via", { operators: e.via.join(", ") }) : "";
-                  const text = [label, via].filter(Boolean).join(" · ");
-                  const w = text.length * 5.9 + 12;
-                  const lx = (x1 + x2) / 2 + (x1 <= x2 ? -w - 8 : 8);
-                  return (
-                    <g key={e.key}>
-                      <path
-                        d={`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`}
-                        fill="none"
-                        className={`pd-edge ${e.hot ? "hot" : ""}`}
-                        strokeWidth={e.rows ? stroke(e.rows) : 1.5}
-                        strokeDasharray={e.rows ? undefined : "4 4"}
-                        markerEnd={`url(#${e.hot ? "pd-arrow-hot" : "pd-arrow"})`}
-                      />
-                      {text && (
-                        <g transform={`translate(${lx} ${mid - 9})`} className="edge-pill">
-                          <rect width={w} height={18} rx={9} />
-                          <text x={w / 2} y={12.5} textAnchor="middle">
-                            {text}
-                          </text>
-                        </g>
-                      )}
-                    </g>
-                  );
-                })}
-              </svg>
+              <DiagramEdges positions={positions} edges={edges} maxRows={maxRows} />
               <div className="diagram-result" style={{ left: px(boxes.find((b) => !parentOf.has(b.node.id))?.x ?? 0), top: PAD - 4, width: CARD_W }}>
                 {t("ui.plan_diagram.result")}
                 {rootVia.length ? ` · ${t("ui.plan_diagram.via", { operators: rootVia.join(", ") })}` : ""}
@@ -803,51 +400,15 @@ export function PlanDiagram(props: {
           </div>
         </div>
         {showMinimap && (
-          <div className="diagram-minimap" aria-label={t("ui.plan_diagram.minimap_label")}>
-            <svg
-              width={mmW}
-              height={mmH}
-              viewBox={`0 0 ${mmW} ${mmH}`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-                panFromMinimap(e);
-              }}
-              onPointerMove={(e) => {
-                if (e.buttons === 1) panFromMinimap(e);
-              }}
-            >
-              {boxes.map((b) => {
-                const lv = lensValue(b.node).ratio ?? 0;
-                const fill = heat(lv) === "transparent" ? "var(--border-strong)" : heat(lv);
-                const isSel = b.node.id === selected;
-                const isMatch = matchedSet.has(b.node.id);
-                return (
-                  <rect
-                    key={b.node.id}
-                    x={px(b.x) * mmScale}
-                    y={py(b.y) * mmScale}
-                    width={Math.max(6, CARD_W * mmScale)}
-                    height={Math.max(4, CARD_H * mmScale)}
-                    rx={2}
-                    fill={fill}
-                    stroke={isSel ? "var(--focus)" : isMatch ? "var(--brand)" : "none"}
-                    strokeWidth={isSel || isMatch ? 1.5 : 0}
-                  />
-                );
-              })}
-              {viewport.clientW > 0 && (
-                <rect
-                  className="mm-viewport"
-                  x={Math.max(0, (viewport.left / zoom) * mmScale)}
-                  y={Math.max(0, (viewport.top / zoom) * mmScale)}
-                  width={Math.min(mmW, (viewport.clientW / zoom) * mmScale)}
-                  height={Math.min(mmH, (viewport.clientH / zoom) * mmScale)}
-                  rx={3}
-                />
-              )}
-            </svg>
-          </div>
+          <DiagramMinimap
+            positions={positions}
+            scroller={scroller}
+            viewport={viewport}
+            zoom={zoom}
+            selected={selected}
+            matched={matchedSet}
+            ratio={(node) => lensValue(node).ratio}
+          />
         )}
       </div>
       {selectedNode && props.showProps !== false && (
@@ -868,31 +429,29 @@ export function PlanDiagram(props: {
 
 function ZoomControls({
   zoom,
-  setZoom,
+  zoomBy,
   fit,
+  reset,
   showMinimap,
   onToggleMinimap,
-}: {
-  zoom: number;
-  setZoom: (f: (z: number) => number) => void;
-  fit: () => void;
+}: ZoomControlsProps & {
   showMinimap?: boolean;
   onToggleMinimap?: () => void;
 }) {
   const { t } = useViewer();
   return (
     <span className="zoom">
-      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.zoom_out")} onClick={() => setZoom((z) => +(z - 0.15).toFixed(2))}>
+      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.zoom_out")} onClick={() => zoomBy(-1)}>
         <Minus size={13} />
       </button>
       <span className="zoom-level">{Math.round(zoom * 100)}%</span>
-      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.zoom_in")} onClick={() => setZoom((z) => +(z + 0.15).toFixed(2))}>
+      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.zoom_in")} onClick={() => zoomBy(1)}>
         <Plus size={13} />
       </button>
       <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.fit")} onClick={fit}>
         <Scan size={13} />
       </button>
-      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.actual_size")} onClick={() => setZoom(() => 1)}>
+      <button type="button" className="btn icon ghost" title={t("ui.plan_diagram.actual_size")} onClick={reset}>
         <Maximize2 size={12} />
       </button>
       {onToggleMinimap && (
@@ -947,6 +506,7 @@ function PlanCard(props: {
     <button
       type="button"
       data-node={node.id}
+      aria-pressed={selected}
       data-tint={tint}
       className={`plan-card ${selected ? "sel" : ""} ${hot ? "hot" : ""} ${matched ? "match" : ""} ${mark ? `mark-${mark}` : ""} ${worst ? `flag-${worst.severity}` : ""}`}
       style={{

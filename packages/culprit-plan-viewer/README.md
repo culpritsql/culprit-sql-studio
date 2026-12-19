@@ -5,9 +5,24 @@ Interactive React execution plan diagrams, structural plan diffs, deadlock cycle
 - **Standalone repository & docs**: [github.com/culpritsql/culprit-plan-viewer](https://github.com/culpritsql/culprit-plan-viewer)
 - **WebAssembly parser companion**: [`@culpritsql/plans`](https://github.com/culpritsql/culprit-plans)
 
+## Scope viewers to their host
+
+Wrap each independent viewer in a `PlanViewerHostProvider`. The adapter supplies the language, number formats and translations. Its `subscribe` method must return an unsubscribe function. Each tree can change language and route clipboard actions independently.
+
+```tsx
+import { PlanViewer, PlanViewerHostProvider } from "@culpritsql/plan-viewer";
+import "@culpritsql/plan-viewer/styles.css";
+
+<PlanViewerHostProvider i18n={translations} clipboard={copyPlan}>
+  <PlanViewer plan={plan} />
+</PlanViewerHostProvider>
+```
+
+Omit a prop to inherit the parent setting. Pass `null` to use English or the browser clipboard for that tree. A clipboard handler can return `false` to report a failed copy. Outside a provider, the single-host functions `bindPlanViewerI18n` and `bindPlanViewerClipboard` still apply. Non-React formatting helpers use the single-host settings.
+
 ## Monorepo Commands
 
-From the repository root:
+Run these commands from the repository root.
 
 ```sh
 python3 dev/build-plan-viewer.py

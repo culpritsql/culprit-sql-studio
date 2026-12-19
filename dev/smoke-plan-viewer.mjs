@@ -529,6 +529,35 @@ try {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       };
 
+      const settle = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const press = async (target, key, shiftKey = false) => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+        await settle();
+      };
+      async function checkSearch(selector) {
+        const input = mount.querySelector(".plan-search input");
+        ensure(input, `Missing search for ${selector}`);
+        const zoom = () => mount.querySelector(".zoom-level")?.textContent;
+        const before = zoom();
+        await press(input, "+");
+        ensure(zoom() === before, "Typing in search changed zoom");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "seEK");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        const matches = () => [...mount.querySelectorAll(`${selector}.match`)];
+        // The third physical seek is a key lookup in the normalized plan.
+        ensure(matches().length === 2, `Expected two seeks in ${selector}, got ${matches().length}`);
+        const index = () => matches().findIndex((match) => match.classList.contains("sel"));
+        const start = index();
+        await press(input, "Enter");
+        const next = index();
+        ensure(next >= 0 && next !== start, `Enter failed to select the next ${selector}`);
+        await press(input, "Enter", true);
+        ensure(index() >= 0 && index() !== next && (start < 0 || index() === start), "Shift+Enter failed to reverse selection");
+        await press(input, "Escape");
+        ensure(matches().length === 0 && input.value === "", "Escape failed to clear matched operators");
+      }
+
       // 1. PlanViewer smoke + interactive tab switching
       const mssqlPlan = parser.parsePlan(mssqlXml, "mssql");
       await renderSync(
@@ -553,6 +582,7 @@ try {
       searchOpen.click();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       ensure(mount.querySelector(".plan-search input"), "Diagram search input missing after opening search");
+      await checkSearch(".plan-card");
       const minimapBtn = mount.querySelector(".zoom button:last-child");
       ensure(minimapBtn, "Minimap toggle button missing");
       minimapBtn.click();
@@ -562,6 +592,7 @@ try {
       await new Promise((r) => requestAnimationFrame(r));
       const treeRows = mount.querySelectorAll(".pnode").length;
       ensure(treeRows >= 1, "Tree view rendered zero .pnode rows");
+      await checkSearch(".pnode");
 
       tabs[2].click();
       await new Promise((r) => requestAnimationFrame(r));
@@ -595,6 +626,37 @@ try {
       ensure(!mount.querySelector(".pc-flag"), "PlanCanvas with showInsights=false rendered insight flags");
       ensure(mount.querySelector(".diagram-minimap"), "PlanCanvas minimap did not render");
 
+      const scroller = mount.querySelector(".diagram-scroll");
+      const zoom = () => parseInt(mount.querySelector(".zoom-level").textContent, 10);
+      const fitted = zoom();
+      await press(scroller, "+");
+      ensure(zoom() > fitted, "Canvas keyboard zoom-in failed");
+      await press(scroller, "-");
+      ensure(zoom() === fitted, "Canvas keyboard zoom-out failed");
+      await press(scroller, "-");
+      await press(scroller, "0");
+      ensure(zoom() === fitted, "Canvas keyboard fit failed");
+      const pointer = (type, x, pointerId = 1) => scroller.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, button: 0, pointerId, clientX: x }),
+      );
+      const card = mount.querySelector(".plan-card:not(.sel)");
+      ensure(card, "Expected an unselected card");
+      const click = () => card.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      pointer("pointerdown", 50);
+      pointer("pointermove", 20);
+      pointer("pointerup", 20, 2);
+      await settle();
+      ensure(scroller.classList.contains("is-panning"), "An unrelated pointer ended the drag");
+      pointer("pointercancel", 20);
+      await settle();
+      ensure(!scroller.classList.contains("is-panning"), "Cancel did not release drag");
+      ensure(!click(), "Synthetic click after a drag reached the operator");
+      pointer("pointerdown", 20);
+      pointer("pointerup", 20);
+      ensure(click(), "An independent click was suppressed");
+      await settle();
+      ensure(card.getAttribute("aria-pressed") === "true", "The clicked operator was not selected");
+
       // 2. PlanDiffViewer smoke
       const pgBefore = parser.parsePlan(pgBeforeJson, "postgres");
       const pgAfter = parser.parsePlan(pgAfterTxt, "postgres");
@@ -610,6 +672,12 @@ try {
       );
       ensure(mount.querySelector(".cmp-verdict"), "PlanDiffViewer verdict missing");
       ensure(mount.querySelectorAll(".compare-side").length === 2, "PlanDiffViewer must render 2 compare sides");
+      const arrows = [...mount.querySelectorAll(".diagram-edges marker")].map((marker) => marker.id);
+      ensure(arrows.length === 4 && new Set(arrows).size === 4, "Comparison canvases must own distinct arrow markers");
+      for (const edge of mount.querySelectorAll(".pd-edge")) {
+        const marker = document.getElementById(edge.getAttribute("marker-end").slice(5, -1));
+        ensure(marker && marker.ownerSVGElement === edge.ownerSVGElement, "Edge belongs to the wrong comparison canvas");
+      }
       const canvasBar = mount.querySelector(".cmp-canvas-bar");
       const compareSides = mount.querySelector(".compare-sides");
       ensure(canvasBar && compareSides, "PlanDiffViewer .cmp-canvas-bar or .compare-sides missing");
@@ -904,6 +972,7 @@ try {
         await page.screenshot({
           path: path.join(screenshotDir, `preview-${mode}-${theme}.png`),
           fullPage: true,
+          animations: "disabled",
         });
       }
     }
