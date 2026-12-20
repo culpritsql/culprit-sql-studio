@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant, catalog,
+    EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant,
     resources as portable_resources, waits as portable_waits, workload as portable_workload,
 };
 use culprit_mssql::suspect_pages::{SuspectPagesRead, validate_scan_read};
@@ -109,37 +109,10 @@ impl SnapshotNative {
         }
     }
 
-    pub fn record_tables(&mut self, rows: Vec<crate::TableStat>) -> Vec<catalog::TableStat> {
-        let (portable, native) = catalog_rows::split_tables(rows);
-        self.tables = native;
-        portable
-    }
-
-    pub fn record_indexes(&mut self, rows: Vec<crate::IndexStat>) -> Vec<catalog::IndexStat> {
-        let (portable, native) = catalog_rows::split_indexes(rows);
-        self.indexes = native;
-        portable
-    }
-
     pub fn record_resources(&mut self, rows: Vec<crate::ResourceSample>) -> Vec<portable_resources::ResourceSample> {
         let (portable, native) = catalog_rows::split_resources(rows);
         self.resource_measurements = native;
         portable
-    }
-
-    pub fn record_waits(&mut self, rows: Vec<crate::WaitStat>) -> Vec<portable_waits::WaitStat> {
-        let (portable, native) = crate::WaitStat::split(rows);
-        self.wait_categories = native;
-        portable
-    }
-
-    pub fn record_workload(
-        &mut self,
-        workload: Option<crate::Workload>,
-    ) -> Result<Option<portable_workload::Workload>> {
-        let (portable, native) = workload_rows::split(workload)?;
-        self.workload = native;
-        Ok(portable)
     }
 
     pub fn record_request(

@@ -9,8 +9,7 @@ use culprit_model::plan::{
 use culprit_model::{EngineId, EngineOwners, Result};
 
 use super::{
-    ConversionEvidence, PlanInput, StaleIndexStatistics, conversion_evidence_in, parallelism, spills_are_minor,
-    stale_index_statistics_in, table_gone, with_owner,
+    ConversionEvidence, PlanInput, conversion_evidence_in, parallelism, spills_are_minor, table_gone, with_owner,
 };
 use crate::PlanScope;
 
@@ -60,11 +59,6 @@ impl<'a> PlanAssessment<'a> {
 
     pub fn conversion(&self) -> Option<ConversionEvidence<'a>> {
         conversion_evidence_in(self.plan)
-    }
-
-    /// Compilation evidence. It does not show whether the index or its statistics still exist.
-    pub fn missing_index_statistics(&self) -> Option<StaleIndexStatistics> {
-        stale_index_statistics_in(self.plan)
     }
 
     pub fn into_insights(self) -> PlanInsights {

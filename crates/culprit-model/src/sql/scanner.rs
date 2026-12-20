@@ -169,10 +169,6 @@ impl<'grammar> ScanOptions<'grammar> {
         }
     }
 
-    pub fn stop_at_backtick(self) -> Self {
-        self.stop_at_backtick_run(1)
-    }
-
     pub fn stop_at_backtick_run(self, count: usize) -> Self {
         Self { stop_at_backtick_run: count, ..self }
     }

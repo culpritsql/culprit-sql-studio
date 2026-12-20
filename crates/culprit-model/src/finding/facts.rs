@@ -525,8 +525,6 @@ pub struct StatementEvidence {
     pub line: usize,
 }
 
-pub type StatementSpan = StatementEvidence;
-
 impl StatementEvidence {
     /// Resolve the 1-based line number in `sql` when its UTF-16 slice `[start..end]` still matches `self.sql`.
     pub fn locate_line(&self, sql: &str) -> Option<usize> {
@@ -1457,15 +1455,18 @@ mod tests {
     }
 
     #[test]
-    fn statement_span_locate_line_validates_utf16_slice_and_finding_rule_id_falls_back_to_check() {
+    fn statement_evidence_locates_only_the_original_utf16_slice() {
         let header = "-- 😀\nSELECT 1;\n";
         let stmt = "CREATE INDEX idx_orders ON orders (created_at);";
         let sql = format!("{header}{stmt}\n");
         let start = header.encode_utf16().count();
-        let span = StatementSpan { sql: stmt.into(), start, end: start + stmt.encode_utf16().count(), line: 3 };
-        assert_eq!(span.locate_line(&sql), Some(3));
-        assert_eq!(span.locate_line(&format!("-- shift\n{sql}")), None);
+        let evidence = StatementEvidence { sql: stmt.into(), start, end: start + stmt.encode_utf16().count(), line: 3 };
+        assert_eq!(evidence.locate_line(&sql), Some(3));
+        assert_eq!(evidence.locate_line(&format!("-- shift\n{sql}")), None);
+    }
 
+    #[test]
+    fn finding_rule_id_falls_back_to_check() {
         let check = crate::CheckId::parse("sql-lint").unwrap();
         let id = crate::FindingId::new(&check, "blocking-index:orders").unwrap();
         let mut finding = crate::finding::Finding {

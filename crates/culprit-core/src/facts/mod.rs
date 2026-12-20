@@ -827,12 +827,6 @@ impl Snapshot {
         })
     }
 
-    /// Native job diagnostics and retained error buffers are independent source-owned assessments of the opt-in.
-    /// An explicit unavailable/not-applicable source still counts as assessed; it never becomes successful evidence.
-    pub fn native_failure_diagnostics_assessed(&self) -> bool {
-        crate::SnapshotOptIn::NativeFailures.is_assessed(self)
-    }
-
     pub fn render_observation_messages(&mut self) {
         for obs in &mut self.observations {
             match &mut obs.body {

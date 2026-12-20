@@ -1,5 +1,5 @@
-use super::{BTreeMap, IndexNative, ResourceMeasurement, TableNative, catalog};
-use culprit_model::resources as portable_resources;
+use super::{BTreeMap, IndexNative, ResourceMeasurement, TableNative};
+use culprit_model::{catalog, resources as portable_resources};
 
 pub(super) fn split_tables(rows: Vec<crate::TableStat>) -> (Vec<catalog::TableStat>, BTreeMap<usize, TableNative>) {
     let mut native = BTreeMap::new();

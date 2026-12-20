@@ -147,10 +147,6 @@ pub fn visit_native_qualifiers(identity: &NativeIdentity, visit: &mut dyn FnMut(
     }
 }
 
-pub fn redact_measurement(measurement: &mut MeasurementContext) {
-    redact_measurement_with(measurement, &StampLookup::unstamped());
-}
-
 pub fn redact_measurement_with(measurement: &mut MeasurementContext, lookup: &StampLookup<'_>) {
     redact_identity_with(&mut measurement.database, lookup);
     if let Some(population) = &mut measurement.population {
@@ -514,11 +510,6 @@ fn visit_counter_labels(
             visit(SensitiveKind::CounterInstance, instance);
         }
     }
-}
-
-/// Sensitive domain classification for native replication sample identity qualifiers.
-pub fn replication_qualifier_kind(row_kind: Option<&str>, key: &str) -> SensitiveKind {
-    known_replication_qualifier(row_kind, key).unwrap_or(SensitiveKind::NativeQualifierValue)
 }
 
 fn known_replication_qualifier(row_kind: Option<&str>, key: &str) -> Option<SensitiveKind> {

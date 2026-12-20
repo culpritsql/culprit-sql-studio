@@ -235,8 +235,9 @@ pub struct IndexStat {
     pub is_unique: bool,
     pub is_primary_key: bool,
     pub is_clustered: bool,
+    /// The provider observed that the optimizer cannot use this index.
     pub is_disabled: bool,
-    /// Engine-specific availability. `is_disabled` remains the compatibility flag for optimizer unavailability.
+    /// Preparation interprets the observation using the database engine and server version.
     pub state: Option<IndexState>,
     /// Whether writes maintain it; unknown for an old invalid PostgreSQL index without indisready evidence.
     pub maintained: Option<bool>,

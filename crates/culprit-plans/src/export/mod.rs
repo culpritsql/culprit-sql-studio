@@ -41,10 +41,6 @@ pub fn file_stem(title: &str) -> String {
     if out.is_empty() { "culprit".into() } else { out }
 }
 
-pub fn prepared_in<'a>(view: PlanInput<'a>, options: &ExportOptions) -> Cow<'a, Plan> {
-    view.presentation(options.redact).into_wire()
-}
-
 pub fn sql_text_for_grammar(
     text: &str,
     grammar: &culprit_model::dialect::GrammarProfile,
@@ -238,10 +234,6 @@ pub fn rows_text(node: &PlanNode) -> String {
 pub fn rows_phrase(node: &PlanNode) -> String {
     let Some(last) = rows_out(node) else { return t!("engine.export.row_count_unavailable") };
     t!("engine.export.rows_phrase", n = last.round(), rows = rows_text(node))
-}
-
-pub fn top_costs_in(view: PlanInput<'_>, limit: usize) -> Vec<(&PlanNode, f64)> {
-    shares::PlanShares::new(view).top_costs(limit)
 }
 
 pub fn node_label_for_grammar(node: &PlanNode, grammar: &culprit_model::GrammarProfile) -> String {

@@ -57,10 +57,6 @@ pub fn last_span_message(hours: f64) -> Message {
 }
 
 /// "the 50 minutes the Rails log covers", worded whole per unit as [`last_span`] is.
-pub fn log_span(hours: f64, log: &str) -> String {
-    log_span_message(hours, log).render()
-}
-
 pub fn log_span_message(hours: f64, log: &str) -> Message {
     span_message(
         hours,

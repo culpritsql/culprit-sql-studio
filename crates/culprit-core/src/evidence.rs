@@ -17,7 +17,6 @@ use culprit_evidence::{analytical, delivery, original_projection};
 pub type RangeManifest = delivery::range::RangeManifest<NativeRange>;
 pub type CommittedRange = delivery::recovery::CommittedRange<NativeRange>;
 pub type RecoveryPage = delivery::recovery::RecoveryPage<NativeRange>;
-pub type NativeRecoveryRead = dyn delivery::recovery::RecoveryRead<NativeRange>;
 pub type ObjectRecoveryReader = delivery::object_store::TypedRecoveryReader<NativeRange>;
 pub type RecoveryRecords = delivery::recovery::TypedRecoveryRecords<ExportedRecord>;
 pub type Envelope<'a> = analytical::envelope::Envelope<'a, NativeRange>;

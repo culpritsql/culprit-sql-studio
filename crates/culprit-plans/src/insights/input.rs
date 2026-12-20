@@ -149,13 +149,9 @@ pub(crate) struct PlanPresentation<'a> {
     wire: Cow<'a, Plan>,
 }
 
-impl<'a> PlanPresentation<'a> {
+impl PlanPresentation<'_> {
     pub(crate) fn input(&self) -> PlanInput<'_> {
         PlanInput { plan: &self.wire, ..self.source }
-    }
-
-    pub(crate) fn into_wire(self) -> Cow<'a, Plan> {
-        self.wire
     }
 }
 

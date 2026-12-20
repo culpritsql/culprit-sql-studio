@@ -5,7 +5,7 @@ use super::{
     bounded_context_for_index,
 };
 use crate::collector_fleet::ActivityPolicy;
-use culprit_model::{ActivityKey, EngineId, NativeActivityIdentity, Profile, Result};
+use culprit_model::{ActivityKey, EngineId, NativeActivityIdentity, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ActivityEvidence<Row> {
@@ -24,15 +24,6 @@ where
     }
 
     /// All native owner relationships in one validated frame, without applying incident-age selection policy.
-    pub fn blocking_observations_for_profile(
-        rows: &[RequestPoint<N, L>],
-        profile: &Profile,
-    ) -> Result<Vec<BlockingObservation>> {
-        let index =
-            ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
-        Ok(index.blocking_observations())
-    }
-
     pub fn blocking_observations_for_engine(
         rows: &[RequestPoint<N, L>],
         engine: &EngineId,
@@ -48,14 +39,6 @@ where
     }
 
     pub fn validate(rows: &[RequestPoint<N, L>]) -> Result<()> {
-        ActivityIndex::validate(rows)
-    }
-
-    pub fn validate_references<'a>(rows: impl IntoIterator<Item = &'a RequestPoint<N, L>>) -> Result<()>
-    where
-        N: 'a,
-        L: 'a,
-    {
         ActivityIndex::validate(rows)
     }
 
@@ -75,19 +58,6 @@ where
 
     /// Recorded refusals from borrowed points only. Repeated workers and different observed generations do not
     /// form a complete Activity frame; absence here supplies no positive generation or population authority.
-    pub fn observed_session_generation_refusals_for_profile<'a>(
-        rows: impl IntoIterator<Item = &'a RequestPoint<N, L>>,
-        profile: &Profile,
-    ) -> Result<BTreeSet<NativeActivityIdentity>>
-    where
-        N: 'a,
-        L: 'a,
-    {
-        ActivityIndex::observed_generation_refusals(rows, |row| {
-            row.has_session_generation_authority_for_profile(profile)
-        })
-    }
-
     pub fn observed_session_generation_refusals_for_engine<'a>(
         rows: impl IntoIterator<Item = &'a RequestPoint<N, L>>,
         engine: &EngineId,
@@ -100,16 +70,6 @@ where
     }
 
     /// Follow previously observed blockers when current native lock details cannot establish their status.
-    pub fn context_for_profile(
-        rows: &[RequestPoint<N, L>],
-        roots: &BTreeSet<ActivityKey>,
-        profile: &Profile,
-    ) -> Result<BTreeSet<ActivityKey>> {
-        let index =
-            ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
-        Ok(all_observed(&roots.iter().cloned().collect::<Vec<_>>(), &index))
-    }
-
     pub fn context_for_engine(
         rows: &[RequestPoint<N, L>],
         roots: &BTreeSet<ActivityKey>,
@@ -136,12 +96,6 @@ where
         roots: &BTreeSet<ActivityKey>,
     ) -> BTreeSet<ActivityKey> {
         all_observed(&roots.iter().cloned().collect::<Vec<_>>(), frame.index())
-    }
-
-    pub fn select_for_profile(rows: &[RequestPoint<N, L>], policy: &ActivityPolicy, profile: &Profile) -> Result<Self> {
-        let index =
-            ActivityIndex::with_authority(rows, |row| row.has_session_generation_authority_for_profile(profile))?;
-        Self::select_index(&index, policy, false)
     }
 
     pub fn select_for_engine(rows: &[RequestPoint<N, L>], policy: &ActivityPolicy, engine: &EngineId) -> Result<Self> {

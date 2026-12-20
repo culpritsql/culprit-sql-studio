@@ -540,10 +540,6 @@ impl Deadlock {
     }
 
     /// "session 61", or "process p1" without a session; `opening` at the start of a sentence ("Session 61").
-    pub fn participant_label(&self, process: &str, opening: bool) -> String {
-        self.participant_message(process, opening).render()
-    }
-
     fn participant_message(&self, process: &str, opening: bool) -> Message {
         match (self.processes.iter().find(|p| p.id == process).and_then(|p| p.session.clone()), opening) {
             (Some(session), false) => Message::catalog(
