@@ -1,11 +1,16 @@
 //! Native replication states are interpreted once, without inventing application ownership or catch-up time.
 
+use crate::NativeReplication;
 use crate::telemetry::{
     CollectionDescription, ReplicationFact, ReplicationObservation, ReplicationReadContext, ReplicationSnapshot,
 };
-use culprit_check_kit::replication::{Details, NativeSample};
+use culprit_check_kit::replication::Details;
+#[cfg(test)]
+use culprit_check_kit::replication::NativeSample;
 use culprit_checks::views::replication as portable;
-use culprit_model::replication::{NativeReplicationSample, ReplicationCondition};
+use culprit_model::replication::NativeReplicationSample;
+#[cfg(test)]
+use culprit_model::replication::ReplicationCondition;
 use culprit_model::{EngineId, OwnerVisitor, Result};
 use culprit_protocol::reports::replication_report::ReplicationReport;
 
@@ -41,26 +46,27 @@ fn explain_rows<'a>(
     max_entries: usize,
 ) -> Result<ReplicationReport> {
     let read = context.admit(sources, observations, read_complete).ok_or_else(portable::invalid_read)?;
-    let target_owner = context.native().map(|native| native.target.engine());
-    let coverage_owner = target_owner.clone().or_else(|| single_claimed_source_owner(sources));
-    let coverage_limitations = coverage_owner
-        .as_ref()
-        .map(|engine| crate::engines::native_spec_for_id(engine).replication_coverage_limitations(sources))
-        .unwrap_or_default();
+    let owner = context.native().map(|native| native.target.engine()).or_else(|| single_claimed_source_owner(sources));
+    let shared = owner.as_ref().map(<dyn NativeReplication>::for_engine);
+    let coverage_limitations = shared.map(|replication| replication.coverage_limitations(sources)).unwrap_or_default();
+    // An original read with no shared owner still admits each observation on its own evidence.
+    let for_row = |row: &ReplicationObservation| {
+        shared.or_else(|| row_owner(row).as_ref().map(<dyn NativeReplication>::for_engine))
+    };
     portable::explain(
         read,
         context.into_observation(),
         max_entries,
         coverage_limitations,
-        |row| conditions_for(target_owner.as_ref(), row),
-        |row| describe_for(target_owner.as_ref(), row),
+        |row| for_row(row).map(|replication| replication.conditions(row)).unwrap_or_default(),
+        |row| describe_for(for_row(row), row),
     )
 }
 
 fn single_claimed_source_owner(sources: &[culprit_model::StateSourceCoverage]) -> Option<EngineId> {
     let mut single: Option<EngineId> = None;
     for source in sources {
-        let claimed = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&source.source).ok()??;
+        let claimed = <dyn NativeReplication>::view_owner(&source.source).ok()??;
         if let Some(existing) = &single {
             if *existing != claimed {
                 return None;
@@ -72,11 +78,8 @@ fn single_claimed_source_owner(sources: &[culprit_model::StateSourceCoverage]) -
     single
 }
 
-fn row_owner(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> Option<EngineId> {
-    if let Some(owner) = target_owner {
-        return Some(owner.clone());
-    }
-    if let Some(owner) = <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(&row.source).ok()? {
+fn row_owner(row: &ReplicationObservation) -> Option<EngineId> {
+    if let Some(owner) = <dyn NativeReplication>::view_owner(&row.source).ok()? {
         return Some(owner);
     }
     let claims = OwnerVisitor::collect(&row.fact).ok()?;
@@ -86,44 +89,24 @@ fn row_owner(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> O
     }
 }
 
-pub(crate) fn with_native_sample<'a, T>(
-    row: &'a ReplicationObservation,
-    project: impl FnOnce(&NativeSample<'a>) -> Option<T>,
-) -> Option<(T, &'a NativeReplicationSample)> {
-    let ReplicationFact::Native(sample) = &row.fact else { return None };
-    let value = project(&NativeSample { source: &row.source, measurements: &sample.measurements })?;
-    Some((value, sample.as_ref()))
-}
-
 #[cfg(test)]
 pub(super) fn with_sample<T>(
     row: &ReplicationObservation,
     sample: &NativeReplicationSample,
     project: impl FnOnce(&NativeSample<'_>) -> Option<T>,
 ) -> Option<T> {
-    if !matches!(&row.fact, ReplicationFact::Native(original) if original.as_ref() == sample) {
+    let (native, original) = row.native_sample()?;
+    if original != sample {
         return None;
     }
-    project(&NativeSample { source: &row.source, measurements: &sample.measurements })
-}
-
-fn conditions_for(target_owner: Option<&EngineId>, row: &ReplicationObservation) -> Vec<ReplicationCondition> {
-    let mut out = Vec::new();
-    if let Some(engine) = row_owner(target_owner, row) {
-        crate::engines::native_spec_for_id(&engine).replication_conditions(row, &mut out);
-    }
-    out
+    project(&native)
 }
 
 fn describe_for<'a>(
-    target_owner: Option<&EngineId>,
+    policy: Option<&dyn NativeReplication>,
     row: &'a ReplicationObservation,
 ) -> (Details, Option<&'a NativeReplicationSample>) {
-    let mut out = None;
-    if let Some(engine) = row_owner(target_owner, row) {
-        crate::engines::native_spec_for_id(&engine).describe_replication_sample(row, &mut out);
-    }
-    out.unwrap_or_else(|| {
+    policy.and_then(|replication| replication.describe(row)).unwrap_or_else(|| {
         let scope = match &row.fact {
             ReplicationFact::Native(sample) => sample.measurements.scope,
             ReplicationFact::Engine(_) => culprit_model::MeasurementScope::Database,
@@ -134,7 +117,7 @@ fn describe_for<'a>(
 
 #[cfg(test)]
 pub(super) fn render(row: &ReplicationObservation) -> culprit_model::replication::ReplicationEntry {
-    let (details, session) = describe_for(None, row);
+    let (details, session) = describe_for(row_owner(row).as_ref().map(<dyn NativeReplication>::for_engine), row);
     tests::native_entry(row, details, session)
 }
 

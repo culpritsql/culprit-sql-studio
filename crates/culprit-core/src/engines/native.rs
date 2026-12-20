@@ -1,6 +1,5 @@
 use super::OperationalDashboard;
 use culprit_model::Engine;
-use culprit_model::redact::ReplicaStatuses;
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
@@ -51,10 +50,6 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    fn replica_statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
-        ReplicaStatuses::default()
-    }
-
     /// Only the owner of the recorded code can rebuild its public name from the catalog.
     fn public_statement_error(&self, _profile: &culprit_model::Profile, _error: &str) -> Option<String> {
         None
@@ -68,11 +63,6 @@ pub trait NativeEngineSpec: Send + Sync {
     /// Only these fixed catalog reasons may be kept for this native source in a public snapshot.
     fn public_evidence_issues(&self, _source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
         &[]
-    }
-
-    /// Only the registered counter schema establishes which key and native name may be shown together.
-    fn declares_replication_counter(&self, _key: &str, _native_name: &str) -> bool {
-        false
     }
 
     fn transaction_states(&self) -> &'static [&'static str] {
@@ -137,10 +127,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
-        None
-    }
-
     fn cleanup_check_evidence(
         &self,
         _: crate::ResolvedSnapshot<'_>,
@@ -150,11 +136,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
         None
-    }
-
-    /// Optional native actions for the replication populations this owner can report.
-    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        Default::default()
     }
 
     /// Plain snapshots require an explicit native converter. An acquisition's
@@ -294,33 +275,14 @@ pub trait NativeEngineSpec: Send + Sync {
         &digest::PortableDigest
     }
 
+    /// An owner must explicitly claim its replication views and their native vocabulary.
+    fn replication(&self) -> &dyn NativeReplication {
+        &replication::PortableReplication
+    }
+
     /// Census fields are portable unless this owner supplies native session evidence.
     fn session_census(&self) -> &dyn NativeCensus {
         &census::PortableCensus
-    }
-
-    /// Owner-specific coverage limitations for a replication snapshot.
-    fn replication_coverage_limitations(&self, _sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// Owner-specific replication conditions for one observation; never falls back to another engine's rules.
-    fn replication_conditions(
-        &self,
-        _row: &crate::telemetry::ReplicationObservation,
-        _out: &mut Vec<culprit_model::replication::ReplicationCondition>,
-    ) {
-    }
-
-    /// Owner-specific replication sample interpretation; returns `None` when unrecognized by this engine.
-    fn describe_replication_sample<'a>(
-        &self,
-        _row: &'a crate::telemetry::ReplicationObservation,
-        _out: &mut Option<(
-            culprit_check_kit::replication::Details,
-            Option<&'a culprit_model::replication::NativeReplicationSample>,
-        )>,
-    ) {
     }
 
     /// Validate an authenticated retained cleanup capture against this engine's source & partition rules.
@@ -705,15 +667,7 @@ pub trait NativeEngineSpec: Send + Sync {
         Ok(())
     }
 
-    fn owns_database_replication(&self) -> bool {
-        false
-    }
-
     fn reports_sql_agent_step(&self) -> bool {
-        false
-    }
-
-    fn withholds_replication_topology_source(&self, _source: &str) -> bool {
         false
     }
 
@@ -802,22 +756,6 @@ pub trait NativeEngineSpec: Send + Sync {
         source.focused_request_memory_result().is_none() && source.focused_compilation_admission().is_none()
     }
 
-    fn claims_replication_view(&self, _source: &str) -> bool {
-        false
-    }
-
-    fn requires_engine_replication_fact(&self, _source: &str) -> bool {
-        false
-    }
-
-    fn replication_topology_coverage_valid(
-        &self,
-        _source: &culprit_model::coverage::StateSourceCoverage,
-        has_topology: bool,
-    ) -> bool {
-        !has_topology
-    }
-
     fn retained_plan_matches_request(
         &self,
         _provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
@@ -867,9 +805,11 @@ pub trait NativeEngineSpec: Send + Sync {
 mod census;
 mod digest;
 mod registry;
+mod replication;
 mod settings;
 pub use census::NativeCensus;
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
+pub use replication::{NativeReplication, ReplicationDetails};
 pub use settings::NativeSettings;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
@@ -889,35 +829,6 @@ impl dyn NativeEngineSpec {
         registry::builtin().entries().any(|owner| owner.spec.claims_scoped_sample_history_source(source))
     }
 
-    pub(crate) fn claimed_replication_view_owner(
-        source: &str,
-    ) -> culprit_model::OwnerWalkResult<Option<culprit_model::EngineId>> {
-        registry::builtin()
-            .claimant(|spec| spec.claims_replication_view(source))
-            .map(|owner| owner.map(|entry| entry.id().clone()))
-    }
-
-    pub(crate) fn any_engine_requires_replication_fact(source: &str) -> bool {
-        registry::builtin().entries().any(|owner| owner.spec.requires_engine_replication_fact(source))
-    }
-
-    pub(crate) fn replication_coverage_fits_topology(
-        owner: Option<&culprit_model::EngineId>,
-        source: &culprit_model::coverage::StateSourceCoverage,
-        has_topology: bool,
-    ) -> bool {
-        match owner {
-            Some(engine) => {
-                Self::with_engine(engine, |spec| spec.replication_topology_coverage_valid(source, has_topology))
-            }
-            None => {
-                !has_topology
-                    && registry::builtin()
-                        .entries()
-                        .all(|owner| owner.spec.replication_topology_coverage_valid(source, false))
-            }
-        }
-    }
     pub(crate) fn any_engine_claims_generic_section(id: &str) -> bool {
         registry::builtin().entries().any(|owner| owner.spec.claims_generic_section(id))
     }

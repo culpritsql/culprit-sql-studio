@@ -45,11 +45,6 @@ pub fn mysql_channel_observation(measurements: NativeCounterSet) -> Result<Repli
     Ok(ReplicationObservation { source, fact })
 }
 
-/// The same covered view qualifies an empty read, a retained row and its exported owner.
-pub(super) fn view_owner(source: &str) -> culprit_model::OwnerWalkResult<Option<EngineId>> {
-    <dyn crate::NativeEngineSpec>::claimed_replication_view_owner(source)
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(validate = Self::validate_owner)]
 pub struct ReplicationObservation {
@@ -57,18 +52,27 @@ pub struct ReplicationObservation {
     pub fact: ReplicationFact,
 }
 impl ReplicationObservation {
+    pub(crate) fn native_sample(
+        &self,
+    ) -> Option<(culprit_check_kit::replication::NativeSample<'_>, &NativeReplicationSample)> {
+        let ReplicationFact::Native(sample) = &self.fact else { return None };
+        let native =
+            culprit_check_kit::replication::NativeSample { source: &self.source, measurements: &sample.measurements };
+        Some((native, sample))
+    }
+
     fn validate_owner(
         &self,
         visitor: &mut culprit_model::OwnerVisitor<'_, EngineId>,
     ) -> culprit_model::OwnerWalkResult {
-        if let Some(owner) = view_owner(&self.source)? {
+        if let Some(owner) = <dyn crate::NativeReplication>::view_owner(&self.source)? {
             visitor.claim(&owner)?;
         }
         Ok(())
     }
 
     pub fn is_valid(&self) -> bool {
-        let Ok(owner) = view_owner(&self.source) else { return false };
+        let Ok(owner) = <dyn crate::NativeReplication>::view_owner(&self.source) else { return false };
         valid_key(&self.source)
             && self.fact.is_valid()
             && match self.fact.owner_sample() {
@@ -77,7 +81,7 @@ impl ReplicationObservation {
                         && owner
                             .is_none_or(|engine| culprit_protocol::require_capture_owner(&self.fact, &engine).is_ok())
                 }
-                None => !<dyn crate::NativeEngineSpec>::any_engine_requires_replication_fact(&self.source),
+                None => !<dyn crate::NativeReplication>::requires_native_fact(&self.source),
             }
     }
 

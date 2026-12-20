@@ -11,6 +11,10 @@ pub(super) struct Mssql;
 pub(crate) use culprit_mssql::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mssql {
+    fn replication(&self) -> &dyn super::NativeReplication {
+        self
+    }
+
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
     }
@@ -67,10 +71,6 @@ impl NativeEngineSpec for Mssql {
     fn declares_native_source(&self, source: &str) -> bool {
         source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
             || culprit_mssql::replication::samples::is_topology_source(source)
-    }
-
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mssql::redact::replica_statuses(role)
     }
 
     fn refresh_resource_signals(
@@ -242,35 +242,6 @@ impl NativeEngineSpec for Mssql {
 
     fn session_census(&self) -> &dyn super::NativeCensus {
         self
-    }
-
-    fn replication_coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
-        culprit_mssql::replication::coverage_limitations(sources)
-    }
-
-    fn replication_conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
-    ) {
-        if let crate::telemetry::ReplicationFact::Engine(_) = &row.fact
-            && let Some(sample) = row.fact.owner_sample()
-        {
-            *out = sample.conditions();
-        }
-    }
-
-    fn describe_replication_sample<'a>(
-        &self,
-        row: &'a crate::telemetry::ReplicationObservation,
-        out: &mut Option<(
-            culprit_check_kit::replication::Details,
-            Option<&'a culprit_model::replication::NativeReplicationSample>,
-        )>,
-    ) {
-        if let crate::telemetry::ReplicationFact::Engine(_) = &row.fact {
-            *out = row.fact.owner_sample().map(|sample| (sample.details(), None));
-        }
     }
 
     fn verify_retained_cleanup_capture(
@@ -649,10 +620,6 @@ impl NativeEngineSpec for Mssql {
         true
     }
 
-    fn withholds_replication_topology_source(&self, source: &str) -> bool {
-        culprit_mssql::replication::samples::is_topology_source(source)
-    }
-
     fn redact_workload_page_server_reads(&self, snapshot: &mut crate::SnapshotDraft) -> culprit_model::Result<()> {
         let mut malformed = false;
         if let Some(workload) = &mut snapshot.workload {
@@ -768,22 +735,6 @@ impl NativeEngineSpec for Mssql {
         references.mssql_focused_complete(source)
     }
 
-    fn claims_replication_view(&self, source: &str) -> bool {
-        culprit_mssql::replication::samples::view_owner(source).is_some()
-    }
-
-    fn requires_engine_replication_fact(&self, source: &str) -> bool {
-        culprit_mssql::replication::samples::view_owner(source).is_some()
-    }
-
-    fn replication_topology_coverage_valid(
-        &self,
-        source: &culprit_model::coverage::StateSourceCoverage,
-        has_topology: bool,
-    ) -> bool {
-        culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
-    }
-
     fn retained_plan_matches_request(
         &self,
         provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
@@ -818,6 +769,47 @@ impl NativeEngineSpec for Mssql {
         source: &str,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
         culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)
+    }
+}
+
+impl super::NativeReplication for Mssql {
+    fn claims_view(&self, source: &str) -> bool {
+        culprit_mssql::replication::samples::view_owner(source).is_some()
+    }
+
+    fn requires_engine_fact(&self, source: &str) -> bool {
+        self.claims_view(source)
+    }
+
+    fn topology_coverage_valid(
+        &self,
+        source: &culprit_model::coverage::StateSourceCoverage,
+        has_topology: bool,
+    ) -> bool {
+        culprit_mssql::replication::samples::topology_coverage_valid(source, has_topology)
+    }
+
+    fn coverage_limitations(&self, sources: &[culprit_model::StateSourceCoverage]) -> Vec<String> {
+        culprit_mssql::replication::coverage_limitations(sources)
+    }
+
+    fn conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+    ) -> Vec<culprit_model::replication::ReplicationCondition> {
+        row.fact.owner_sample().map(|sample| sample.conditions()).unwrap_or_default()
+    }
+
+    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
+        row.fact.owner_sample().map(|sample| (sample.details(), None))
+    }
+
+    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mssql::redact::replica_statuses(role)
+    }
+
+    fn withholds_topology_source(&self, source: &str) -> bool {
+        culprit_mssql::replication::samples::is_topology_source(source)
     }
 }
 

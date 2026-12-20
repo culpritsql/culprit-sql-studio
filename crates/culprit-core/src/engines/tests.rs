@@ -35,7 +35,7 @@ fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
     let foreign = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MYSQL);
     for id in [culprit_portable_roster::engine_ids::POSTGRES, culprit_portable_roster::engine_ids::YUGABYTE] {
         let owner = crate::test_support::engine(&roster, &id);
-        let inspect = super::native_spec_for_id(&id).replica_lag_advice().inspect_slot.unwrap();
+        let inspect = super::native_spec_for_id(&id).replication().lag_advice().inspect_slot.unwrap();
         let wire = serde_json::to_vec(&inspect("consumer's_slot")).unwrap();
         let decode = || serde_json::from_slice::<culprit_model::AdviceSql>(&wire);
         let advice = culprit_model::with_engine_advice_fragments(owner, decode).unwrap();

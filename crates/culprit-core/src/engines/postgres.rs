@@ -12,6 +12,10 @@ pub(crate) use culprit_postgres_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
+    fn replication(&self) -> &dyn super::NativeReplication {
+        self
+    }
+
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
     }
@@ -49,24 +53,12 @@ impl NativeEngineSpec for Postgres {
         culprit_postgres_knowledge::redact::TRANSACTION_STATES
     }
 
-    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
-    }
-
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_postgres_knowledge::redact::replica_statuses(role)
-    }
-
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
     fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
         culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
-    }
-
-    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
-        Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
     }
 
     fn cleanup_check_evidence(
@@ -80,13 +72,6 @@ impl NativeEngineSpec for Postgres {
         culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
             .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
         Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
-    }
-
-    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
-            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
-            ..Default::default()
-        }
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -136,34 +121,6 @@ impl NativeEngineSpec for Postgres {
 
     fn session_census(&self) -> &dyn super::NativeCensus {
         &super::postgres_family::SessionCensus
-    }
-
-    fn replication_conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
-    ) {
-        if let Some((conditions, _)) = crate::analysis::views::replication::with_native_sample(
-            row,
-            culprit_postgres_knowledge::family::replica_view::conditions,
-        ) {
-            *out = conditions;
-        }
-    }
-
-    fn describe_replication_sample<'a>(
-        &self,
-        row: &'a crate::telemetry::ReplicationObservation,
-        out: &mut Option<(
-            culprit_check_kit::replication::Details,
-            Option<&'a culprit_model::replication::NativeReplicationSample>,
-        )>,
-    ) {
-        *out = crate::analysis::views::replication::with_native_sample(
-            row,
-            culprit_postgres_knowledge::family::replica_view::explain,
-        )
-        .map(|(details, sample)| (details, Some(sample)));
     }
 
     fn verify_retained_cleanup_capture(
@@ -378,16 +335,48 @@ impl NativeEngineSpec for Postgres {
         )
     }
 
-    fn owns_database_replication(&self) -> bool {
-        true
-    }
-
     fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
         matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
+}
 
-    fn claims_replication_view(&self, source: &str) -> bool {
+impl super::NativeReplication for Postgres {
+    fn claims_view(&self, source: &str) -> bool {
         culprit_postgres_knowledge::replication::view_owner(source).is_some()
+    }
+
+    fn owns_database_source(&self) -> bool {
+        true
+    }
+
+    fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        Some(&culprit_postgres_knowledge::replication::CHANNEL_TREND)
+    }
+
+    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
+            ..Default::default()
+        }
+    }
+
+    fn conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+    ) -> Vec<culprit_model::replication::ReplicationCondition> {
+        super::postgres_family::replication_conditions(row)
+    }
+
+    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
+        super::postgres_family::describe_replication(row)
+    }
+
+    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_postgres_knowledge::redact::replica_statuses(role)
+    }
+
+    fn declares_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
     }
 }
 

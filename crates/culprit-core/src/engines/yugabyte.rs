@@ -9,6 +9,10 @@ pub(super) struct Yugabyte;
 pub(crate) use culprit_yugabyte_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Yugabyte {
+    fn replication(&self) -> &dyn super::NativeReplication {
+        self
+    }
+
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
         Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
             culprit_yugabyte_knowledge::family::partition_bound::BOUNDS,
@@ -38,13 +42,6 @@ impl NativeEngineSpec for Yugabyte {
             .filter(|index| judged(&index.schema, &index.table))
             .any(|index| index.docdb.is_none());
         culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
-    }
-
-    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
-            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
-            ..Default::default()
-        }
     }
 
     fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
@@ -160,36 +157,28 @@ impl NativeEngineSpec for Yugabyte {
         &super::postgres_family::SessionCensus
     }
 
-    fn replication_conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
-    ) {
-        if let Some((conditions, _)) = crate::analysis::views::replication::with_native_sample(
-            row,
-            culprit_yugabyte_knowledge::family::replica_view::conditions,
-        ) {
-            *out = conditions;
+    fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
+        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+    }
+}
+
+impl super::NativeReplication for Yugabyte {
+    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            inspect_slot: Some(portable::advice_fragments::family::slot_inspection_sql),
+            ..Default::default()
         }
     }
 
-    fn describe_replication_sample<'a>(
+    fn conditions(
         &self,
-        row: &'a crate::telemetry::ReplicationObservation,
-        out: &mut Option<(
-            culprit_check_kit::replication::Details,
-            Option<&'a culprit_model::replication::NativeReplicationSample>,
-        )>,
-    ) {
-        *out = crate::analysis::views::replication::with_native_sample(
-            row,
-            culprit_yugabyte_knowledge::family::replica_view::explain,
-        )
-        .map(|(details, sample)| (details, Some(sample)));
+        row: &crate::telemetry::ReplicationObservation,
+    ) -> Vec<culprit_model::replication::ReplicationCondition> {
+        super::postgres_family::replication_conditions(row)
     }
 
-    fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
-        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
+        super::postgres_family::describe_replication(row)
     }
 }
 

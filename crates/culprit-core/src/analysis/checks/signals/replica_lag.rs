@@ -7,7 +7,8 @@ use culprit_checks::replica_lag::ReplicaLagDiagnosis;
 check!(ReplicaLagCheck: culprit_checks::replica_lag::DECLARATION, kit = run);
 
 pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> ReplicaLagDiagnosis {
-    ReplicaLagDiagnosis::bind(source.engine(), crate::native_spec(source.engine()).replica_lag_advice())
+    let engine = source.engine();
+    ReplicaLagDiagnosis::bind(engine, <dyn crate::NativeReplication>::for_engine(&engine.id()).lag_advice())
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

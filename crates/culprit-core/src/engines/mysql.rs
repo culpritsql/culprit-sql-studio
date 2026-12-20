@@ -13,6 +13,10 @@ pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
+    fn replication(&self) -> &dyn super::NativeReplication {
+        self
+    }
+
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
         Some(self)
     }
@@ -27,10 +31,6 @@ impl NativeEngineSpec for Mysql {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
-    }
-
     fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
         culprit_mysql_knowledge::redact::public_evidence_issues(source)
     }
@@ -43,10 +43,6 @@ impl NativeEngineSpec for Mysql {
         source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
-    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mysql_knowledge::redact::replica_statuses(role)
-    }
-
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
         Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
     }
@@ -55,19 +51,8 @@ impl NativeEngineSpec for Mysql {
         culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY
     }
 
-    fn replication_channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
-        Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
-    }
-
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
         Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
-    }
-
-    fn replica_lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
-        culprit_checks::replica_lag::NativeAdvice {
-            stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
-            ..Default::default()
-        }
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -176,50 +161,12 @@ impl NativeEngineSpec for Mysql {
         })
     }
 
-    fn owns_database_replication(&self) -> bool {
-        true
-    }
-
     fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
         matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
 
-    fn claims_replication_view(&self, source: &str) -> bool {
-        culprit_mysql_knowledge::replication::view_owner(source).is_some()
-    }
-
     fn session_census(&self) -> &dyn super::NativeCensus {
         self
-    }
-
-    fn replication_conditions(
-        &self,
-        row: &crate::telemetry::ReplicationObservation,
-        out: &mut Vec<culprit_model::replication::ReplicationCondition>,
-    ) {
-        if let Some((conditions, _)) = crate::analysis::views::replication::with_native_sample(
-            row,
-            culprit_mysql_knowledge::replica_view::conditions,
-        ) {
-            *out = conditions;
-        }
-    }
-
-    fn describe_replication_sample<'a>(
-        &self,
-        row: &'a crate::telemetry::ReplicationObservation,
-        out: &mut Option<(
-            culprit_check_kit::replication::Details,
-            Option<&'a culprit_model::replication::NativeReplicationSample>,
-        )>,
-    ) {
-        *out = crate::analysis::views::replication::with_native_sample(row, |native| {
-            culprit_mysql_knowledge::replica_view::explain(native, || {
-                let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
-                Some((condition.explanation(), condition.investigation()))
-            })
-        })
-        .map(|(details, _)| (details, None));
     }
 
     fn missing_source_read_answer_limitation(
@@ -241,6 +188,52 @@ impl NativeEngineSpec for Mysql {
         if let crate::LocalCaptureAnalysisKind::Mysql(kind) = kind {
             *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
         }
+    }
+}
+
+impl super::NativeReplication for Mysql {
+    fn claims_view(&self, source: &str) -> bool {
+        culprit_mysql_knowledge::replication::view_owner(source).is_some()
+    }
+
+    fn owns_database_source(&self) -> bool {
+        true
+    }
+
+    fn channel(&self) -> Option<&'static culprit_check_kit::replication::ChannelTrend> {
+        Some(&culprit_mysql_knowledge::replication::CHANNEL_TREND)
+    }
+
+    fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {
+        culprit_checks::replica_lag::NativeAdvice {
+            stopped: Some(culprit_mysql_knowledge::checks::stopped_replica_advice),
+            ..Default::default()
+        }
+    }
+
+    fn conditions(
+        &self,
+        row: &crate::telemetry::ReplicationObservation,
+    ) -> Vec<culprit_model::replication::ReplicationCondition> {
+        let Some((native, _)) = row.native_sample() else { return Vec::new() };
+        culprit_mysql_knowledge::replica_view::conditions(&native).unwrap_or_default()
+    }
+
+    fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
+        let (native, _) = row.native_sample()?;
+        let details = culprit_mysql_knowledge::replica_view::explain(&native, || {
+            let condition = crate::telemetry::mysql_purged_gtids_from_observation(row)?;
+            Some((condition.explanation(), condition.investigation()))
+        })?;
+        Some((details, None))
+    }
+
+    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mysql_knowledge::redact::replica_statuses(role)
+    }
+
+    fn declares_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
     }
 }
 

@@ -120,7 +120,8 @@ fn presentation_is_bounded_after_all_native_states_are_examined_and_does_not_hid
     let key = fault.fact.key();
     rows.push(fault);
     let input = snapshot(rows);
-    let report = explain(&input, true).unwrap();
+    let (report, _, lookups) = culprit_model::lookup_observer::observe(|| explain(&input, true).unwrap());
+    assert_eq!(lookups, 1, "one admitted replication policy for every row and both projections");
     assert!(report.entries_limited);
     assert_eq!(report.native_rows, input.observations.len() as u32);
     assert_eq!(report.observed_rows, report.native_rows);
@@ -139,6 +140,23 @@ fn an_unknown_native_family_does_not_fall_through_to_another_engines_replication
     assert_eq!(report.state_rows, 0);
     assert!(report.entries[0].conditions.is_empty());
     assert!(report.entries[0].session.is_none());
+}
+
+#[test]
+fn an_unclaimed_source_cannot_borrow_the_only_recognized_view_in_a_collector_read() {
+    let mut input = snapshot(vec![slot("known", "lost")]);
+    let mut other = slot("withheld", "lost");
+    other.source = "future-replication-source".into();
+    input.sources.push(StateSourceCoverage::observed(other.source.clone(), 1, false));
+    input.observations.push(other);
+    let report = explain(&input, true).unwrap();
+    assert_eq!(report.observed_rows, 2);
+    assert_eq!(report.state_rows, 1);
+    let known = report.entries.iter().find(|row| row.reference.source == "pg_replication_slots").unwrap();
+    assert_eq!(known.conditions, [ReplicationCondition::SlotInvalid]);
+    let withheld = report.entries.iter().find(|row| row.reference.source == "future-replication-source").unwrap();
+    assert!(withheld.conditions.is_empty());
+    assert!(withheld.session.is_none());
 }
 
 #[test]

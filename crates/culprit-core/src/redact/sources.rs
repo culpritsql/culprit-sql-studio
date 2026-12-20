@@ -51,7 +51,7 @@ impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
     }
 
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        self.native.declares_replication_counter(key, native_name)
+        self.native.replication().declares_counter(key, native_name)
     }
 }
 
@@ -66,7 +66,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     pub(super) fn withholds_replication_topology_source(&self, source: &str) -> bool {
-        self.inner.policy().native.withholds_replication_topology_source(source)
+        self.inner.policy().native.replication().withholds_topology_source(source)
     }
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a

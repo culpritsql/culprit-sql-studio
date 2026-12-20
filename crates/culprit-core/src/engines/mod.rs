@@ -23,7 +23,8 @@ pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
 pub use native::{
-    DigestEventComparer, NativeCensus, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeSettings, native_spec,
+    DigestEventComparer, NativeCensus, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeReplication,
+    NativeSettings, ReplicationDetails, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 

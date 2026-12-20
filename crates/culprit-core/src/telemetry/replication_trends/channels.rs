@@ -10,7 +10,7 @@ pub(super) fn sample(
     source: &CollectionDescription,
     row: &ReplicationObservation,
 ) -> Option<ReplicationGaugeSample<ReplicationGauge>> {
-    let policy = crate::engines::native_spec_for_id(&source.target.engine()).replication_channel()?;
+    let policy = <dyn crate::NativeReplication>::for_engine(&source.target.engine()).channel()?;
     if source.source.as_str() != policy.source {
         return None;
     }
