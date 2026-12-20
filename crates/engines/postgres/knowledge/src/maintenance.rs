@@ -177,25 +177,6 @@ pub fn checkpoints_sql(version: u32) -> &'static str {
 
 pub const ARCHIVER_SQL: &str = "SELECT archived_count::text,failed_count::text,last_archived_time,last_failed_time,stats_reset FROM pg_catalog.pg_stat_archiver";
 
-pub fn autovacuum_sql(database_oid: u32, limit: u32) -> String {
-    let limit = crate::bounded_rows(limit);
-    format!("SELECT pid::text,datid::text AS database_oid,backend_start,query_start,wait_event_type,wait_event
-        FROM pg_catalog.pg_stat_activity WHERE backend_type='autovacuum worker' AND datid={database_oid} ORDER BY pid LIMIT {limit}")
-}
-
-/// Discovery and access to the extension-owned catalog precede construction of this query.
-pub fn cron_jobs_sql(extension_schema: &str, limit: u32) -> culprit_model::Result<String> {
-    let relation = crate::family::QuotedRelation::strict_schema(
-        culprit_postgres_portable::PROFILE.grammar(),
-        extension_schema,
-        "job",
-    )?;
-    let limit = crate::bounded_rows(limit);
-    Ok(format!(
-        "SELECT jobid::text,schedule,active FROM {relation} WHERE database=current_database() ORDER BY jobid LIMIT {limit}"
-    ))
-}
-
 /// Requires a complete column population per estimated heap.
 pub fn bloat_sql(limit: u32) -> String {
     format!("{BLOAT_SQL} LIMIT {}", crate::bounded_rows(limit))

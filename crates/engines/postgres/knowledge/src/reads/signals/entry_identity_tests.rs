@@ -70,10 +70,6 @@ fn query(row: &Row) -> QueryStat {
     query
 }
 
-fn total(from: Option<&str>, until: Option<&str>, unknown: &str) -> Row {
-    Row::from_fields(total_fields(from, until, unknown))
-}
-
 fn total_fields(from: Option<&str>, until: Option<&str>, unknown: &str) -> [(String, Option<String>); 4] {
     [
         ("reset_from".into(), from.map(str::to_owned)),
@@ -88,7 +84,7 @@ fn cost_enrichment_matches_the_full_user_reset_and_process_identity_instead_of_q
     let own = row("41", Some(SINCE), STARTED, "10");
     let other = row("42", Some(SINCE), STARTED, "90");
     let mut queries = [query(&own), query(&other)];
-    attach_cost_rows(&mut queries, &[other, own], None).unwrap();
+    attach_cost_rows(&mut queries, &[other, own]).unwrap();
     assert_eq!(queries[0].costs.as_ref().unwrap().log_bytes, Some(10.0));
     assert_eq!(queries[1].costs.as_ref().unwrap().log_bytes, Some(90.0));
     assert!(queries.iter().all(|query| query.costs.as_ref().unwrap().log_share.is_none()));
@@ -108,7 +104,7 @@ fn a_busy_entry_cannot_lend_new_wal_to_an_old_row_count_or_discard_other_entries
     ] {
         let changed = Row::from_fields(cost_fields("41", Some(SINCE), STARTED, "209715200", calls, rows));
         let mut queries = [query(&ranked), query(&quiet)];
-        attach_cost_rows(&mut queries, &[changed, quiet.clone()], None).unwrap();
+        attach_cost_rows(&mut queries, &[changed, quiet.clone()]).unwrap();
         assert_eq!(queries[0].rows, Some(1.0));
         assert!(queries[0].costs.is_none(), "calls {calls:?}, rows {rows:?}");
         assert_eq!(queries[1].costs.as_ref().unwrap().log_bytes, Some(0.0));
@@ -175,22 +171,27 @@ fn a_missing_ranked_row_count_stays_unknown_without_losing_a_measured_share() {
     let entry = Row::from_fields(fields);
     let mut ranked = [query(&entry)];
     ranked[0].rows = None;
-    attach_cost_rows(&mut ranked, &[entry], None).unwrap();
+    attach_cost_rows(&mut ranked, &[entry]).unwrap();
     assert_eq!(ranked[0].rows, None);
     assert_eq!(ranked[0].costs.as_ref().unwrap().log_share, Some(0.10));
 }
 
 #[test]
-fn an_incomplete_population_cannot_borrow_a_matching_reset_from_a_second_read() {
+fn incomplete_entries_never_inherit_database_wal_totals_from_other_rows() {
     let mut fields = cost_fields("41", Some(SINCE), STARTED, "10", Some("4"), Some("1"));
-    fields.extend(total_fields(Some(SINCE), Some(SINCE), "1"));
-    let entry = Row::from_fields(fields);
-    let mut queries = [query(&entry)];
-    let later = total(Some(SINCE), Some(SINCE), "0");
-    attach_cost_rows(&mut queries, &[entry], Some(&later)).unwrap();
-    let costs = queries[0].costs.as_ref().unwrap();
-    assert_eq!(costs.log_bytes, Some(10.0));
-    assert_eq!(costs.log_share, None);
+    fields.extend(total_fields(Some(SINCE), Some(SINCE), "0"));
+    let complete = Row::from_fields(fields);
+    for missing in ["wal", "reset_from", "reset_until", "unknown_reset"] {
+        let mut fields = cost_fields("42", Some(SINCE), STARTED, "20", Some("4"), Some("1"));
+        fields.extend(total_fields(Some(SINCE), Some(SINCE), "0").into_iter().filter(|(name, _)| name != missing));
+        let incomplete = Row::from_fields(fields);
+        let mut queries = [query(&complete), query(&incomplete)];
+        attach_cost_rows(&mut queries, &[complete.clone(), incomplete]).unwrap();
+        assert_eq!(queries[0].costs.as_ref().unwrap().log_share, Some(0.10));
+        let costs = queries[1].costs.as_ref().unwrap();
+        assert_eq!(costs.log_bytes, Some(20.0));
+        assert_eq!(costs.log_share, None, "missing {missing}");
+    }
 }
 
 #[test]
@@ -202,11 +203,11 @@ fn ended_recreated_and_foreign_process_cost_rows_cannot_repair_an_old_selected_e
         row("42", Some(SINCE), STARTED, "90"),
     ] {
         let mut queries = [query(&original)];
-        attach_cost_rows(&mut queries, &[changed], None).unwrap();
+        attach_cost_rows(&mut queries, &[changed]).unwrap();
         assert!(queries[0].costs.is_none());
     }
     let mut ended = [query(&original)];
-    attach_cost_rows::<Row>(&mut ended, &[], None).unwrap();
+    attach_cost_rows::<Row>(&mut ended, &[]).unwrap();
     assert!(ended[0].costs.is_none());
 }
 
@@ -214,30 +215,28 @@ fn ended_recreated_and_foreign_process_cost_rows_cannot_repair_an_old_selected_e
 fn duplicate_native_cost_entries_refuse_before_any_query_is_enriched() {
     let native = row("41", Some(SINCE), STARTED, "10");
     let mut queries = [query(&native)];
-    assert!(attach_cost_rows(&mut queries, &[native.clone(), native], None).is_err());
+    assert!(attach_cost_rows(&mut queries, &[native.clone(), native]).is_err());
     assert!(queries[0].costs.is_none());
 }
 
 #[test]
 fn database_wal_share_requires_every_entry_to_have_the_same_known_reset() {
-    for (basis, expected) in [
-        (Some(total(Some(SINCE), Some(SINCE), "0")), Some(0.10)),
-        (Some(total(Some(SINCE), Some("2026-01-01T11:00:00Z"), "0")), None),
-        (Some(total(Some(SINCE), Some(SINCE), "1")), None),
-        (Some(total(None, None, "0")), None),
-        (None, None),
+    for (since, from, until, unknown, expected) in [
+        (Some(SINCE), Some(SINCE), Some(SINCE), "0", Some(0.10)),
+        (Some(SINCE), Some(SINCE), Some("2026-01-01T11:00:00Z"), "0", None),
+        (Some(SINCE), Some(SINCE), Some(SINCE), "1", None),
+        (Some(SINCE), None, None, "0", None),
+        (None, Some(SINCE), Some(SINCE), "0", None),
     ] {
-        let native = row("41", Some(SINCE), STARTED, "10");
+        let mut fields = cost_fields("41", since, STARTED, "10", Some("4"), Some("1"));
+        fields.extend(total_fields(from, until, unknown));
+        let native = Row::from_fields(fields);
         let mut queries = [query(&native)];
-        attach_cost_rows(&mut queries, &[native], basis.as_ref()).unwrap();
+        attach_cost_rows(&mut queries, &[native]).unwrap();
         let costs = queries[0].costs.as_ref().unwrap();
         assert_eq!(costs.log_bytes, Some(10.0));
         assert_eq!(costs.log_share, expected);
     }
-    let unknown = row("41", None, STARTED, "10");
-    let mut queries = [query(&unknown)];
-    attach_cost_rows(&mut queries, &[unknown], Some(&total(Some(SINCE), Some(SINCE), "0"))).unwrap();
-    assert_eq!(queries[0].costs.as_ref().unwrap().log_share, None);
 }
 
 #[test]
@@ -246,6 +245,6 @@ fn missing_native_identity_does_not_fall_back_to_a_matching_display_id_or_sql_te
     let mut original = query(&native);
     original.native_identity = None;
     let mut queries = [original];
-    attach_cost_rows(&mut queries, &[native], None).unwrap();
+    attach_cost_rows(&mut queries, &[native]).unwrap();
     assert!(queries[0].costs.is_none());
 }

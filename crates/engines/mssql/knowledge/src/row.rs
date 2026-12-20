@@ -56,10 +56,6 @@ impl NativeRow {
         }
     }
 
-    pub fn f64_or_zero(&self, name: &str) -> f64 {
-        self.f64(name).unwrap_or(0.0)
-    }
-
     pub fn str(&self, name: &str) -> Option<String> {
         match self.get(name)? {
             Val::Text(v) => Some(v.clone()),

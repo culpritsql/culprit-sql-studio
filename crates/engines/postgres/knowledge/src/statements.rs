@@ -797,14 +797,6 @@ fn wal_total_projection() -> String {
     )
 }
 
-/// Standalone database total. Scan enrichment takes this projection from the selected costs read.
-pub fn total_wal_sql(relation: &QuotedRelation, version_num: u32, toplevel: bool) -> Option<String> {
-    (version_num >= 170_000).then(|| {
-        let scope = costs_scope(toplevel);
-        format!("SELECT {} FROM {relation} WHERE {scope}", wal_total_projection())
-    })
-}
-
 /// A busy entry can advance while plans are collected. Do not mix its new WAL, planning or JIT
 /// totals with the earlier execution and affected-row counts used by shared checks.
 fn matches_ranked_counters(query: &crate::scan::PostgresStatement, row: &impl NativeRow) -> bool {
@@ -812,31 +804,24 @@ fn matches_ranked_counters(query: &crate::scan::PostgresStatement, row: &impl Na
     count("calls") == Some(query.executions) && query.rows.is_none_or(|rows| count("rows") == Some(rows))
 }
 
-fn matching_database_wal(
-    identity: &NativeQueryIdentity,
-    entry: &impl NativeRow,
-    total: &impl NativeRow,
-) -> Option<f64> {
+/// The entry and its database denominator must come from the same materialized population.
+fn matching_database_wal(identity: &NativeQueryIdentity, row: &impl NativeRow) -> Option<f64> {
     let since = identity.qualifiers.get("stats_since")?;
-    let reset = |field| canonical_time(total.value(field).flatten()?).ok();
-    if total.value("unknown_reset").flatten()? != "0"
+    let reset = |field| canonical_time(row.value(field).flatten()?).ok();
+    if row.value("unknown_reset").flatten()? != "0"
         || reset("reset_from").as_ref() != Some(since)
         || reset("reset_until").as_ref() != Some(since)
     {
         return None;
     }
-    let total_bytes = opt_number(total, "wal")?;
-    let own = opt_number(entry, "wal_bytes")?;
+    let total_bytes = opt_number(row, "wal")?;
+    let own = opt_number(row, "wal_bytes")?;
     (total_bytes > 0.0 && (0.0..=total_bytes).contains(&own)).then_some(total_bytes)
 }
 
 /// Optional cost enrichment cannot repair a changed or missing native entry. Different user/reset/process rows
 /// remain independent even when their numeric queryid or representative SQL text happens to match.
-pub fn attach_cost_rows<R: NativeRow>(
-    queries: &mut [crate::scan::PostgresStatement],
-    rows: &[R],
-    total_wal: Option<&R>,
-) -> Result<()> {
+pub(crate) fn attach_cost_rows<R: NativeRow>(queries: &mut [crate::scan::PostgresStatement], rows: &[R]) -> Result<()> {
     let mut by_identity = std::collections::HashMap::new();
     for row in rows {
         let identity = scan_identity(row)?;
@@ -850,9 +835,7 @@ pub fn attach_cost_rows<R: NativeRow>(
         if !matches_ranked_counters(query, row) {
             continue;
         }
-        // Prefer the same-read denominator, even when it is explicitly unknown.
-        let total = if row.value("wal").is_some() { Some(row) } else { total_wal };
-        let denominator = total.and_then(|total| matching_database_wal(identity, row, total));
+        let denominator = matching_database_wal(identity, row);
         let costs = statement_costs(query.costs.take().unwrap_or_default(), |name| opt_number(row, name), denominator);
         query.costs = (!costs.is_empty()).then_some(costs);
     }
@@ -860,11 +843,7 @@ pub fn attach_cost_rows<R: NativeRow>(
 }
 
 // Preserve measured zeroes: no JIT or WAL is evidence too. Missing columns on older versions stay unknown.
-pub fn statement_costs(
-    mut costs: QueryCosts,
-    number: impl Fn(&str) -> Option<f64>,
-    total_wal: Option<f64>,
-) -> QueryCosts {
+fn statement_costs(mut costs: QueryCosts, number: impl Fn(&str) -> Option<f64>, total_wal: Option<f64>) -> QueryCosts {
     // Zero plans means track_planning is off, not free planning.
     costs.plans = number("plans").filter(|n| *n > 0.0);
     costs.plan_ms = costs.plans.and(number("plan_ms"));

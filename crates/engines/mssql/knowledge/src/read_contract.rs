@@ -1,5 +1,5 @@
 //! SQL Server source authority requires an observed database or shared resource.
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::Result;
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext};
 
 pub fn target(target: &CollectionTarget) -> Result<CollectionTarget> {
@@ -21,8 +21,4 @@ pub fn context(context: &NativeReadContext) -> Result<NativeReadContext> {
         return Err(CollectionStop::InvalidPage.error());
     }
     Ok(context.clone())
-}
-
-pub fn local_database(identity: &NativeIdentity) -> Result<crate::LocalDatabaseAuthority> {
-    crate::LocalDatabaseAuthority::from_identity(identity)
 }

@@ -103,7 +103,7 @@ async fn attach_costs(
     };
     let rows =
         client.query_array_rows(&sql, ArrayParameter::Signed(ids), culprit_model::limits::MAX_RESULT_ROWS).await?;
-    pg_statements::attach_cost_rows(queries, &rows, None)
+    pg_statements::attach_cost_rows(queries, &rows)
 }
 
 async fn storage(
