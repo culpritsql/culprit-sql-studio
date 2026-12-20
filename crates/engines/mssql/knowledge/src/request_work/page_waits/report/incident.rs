@@ -9,7 +9,7 @@ use super::super::{
 use super::{holders, kind_message, object_detail, writers};
 use crate::request_work::participant::RequestParticipant;
 use culprit_model::{
-    ResolvedEngine, Result, SourceOutcome,
+    Engine, Result, SourceOutcome,
     derived_diagnosis::DerivedCausalRoleKind,
     i18n::{Message, ReportText},
     locate_error,
@@ -46,7 +46,7 @@ pub fn writers<'a, N: RequestSession, L: ActivityLock>(
     context: &NativeReadContext,
     observation: &'a PageWaitWriterObservation<RequestPoint<N, L>>,
     source: &SourceOutcome,
-    owner: ResolvedEngine,
+    owner: Engine,
 ) -> Result<PageIncident<'a, N, L>>
 where
     PageWaitWriterFocus<RequestPoint<N, L>>: Serialize,

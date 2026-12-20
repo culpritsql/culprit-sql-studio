@@ -605,7 +605,7 @@ impl ProviderReads for TestProvider {
             culprit_protocol::SourceShutdown::Quiescent
         }
     }
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&self.1).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {

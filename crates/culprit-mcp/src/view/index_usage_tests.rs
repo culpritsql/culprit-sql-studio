@@ -7,7 +7,7 @@ fn report() -> Report {
         .unwrap()
 }
 
-fn owner() -> culprit_model::ResolvedEngine {
+fn owner() -> culprit_model::Engine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
 }
 

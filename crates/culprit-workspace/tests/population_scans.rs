@@ -27,7 +27,7 @@ use std::sync::{
 };
 
 struct NativeState {
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     snapshots: PopulationSnapshots,
     active: AtomicUsize,
     acquisitions: AtomicUsize,
@@ -48,7 +48,7 @@ impl Drop for NativeProvider {
 }
 #[async_trait]
 impl ProviderReads for NativeProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.0.owner
     }
     fn source_shutdown(&self) -> SourceShutdown {

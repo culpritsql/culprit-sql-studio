@@ -4,7 +4,7 @@ use super::{
     probe::{self, node_id},
 };
 use crate::{activity::LiveRow, interactive::YsqlSessions};
-use culprit_model::{Environment, ResolvedEngine, Result, t};
+use culprit_model::{Engine, Environment, Result, t};
 use culprit_protocol::{
     NativeReadContext, Session,
     activity::LockWait,
@@ -20,7 +20,7 @@ pub async fn read_live(
     observed: &mut impl NoticeRead,
     host: &str,
     port: u16,
-    owner: ResolvedEngine,
+    owner: Engine,
     environment: Environment,
 ) -> Result<YsqlSessions> {
     let p = probe::read_from(observed).await?;
@@ -102,7 +102,7 @@ struct SessionIndex {
 impl SessionIndex {
     fn from_activity(
         p: &probe::Probe,
-        owner: ResolvedEngine,
+        owner: Engine,
         rows: Vec<LiveRow>,
         limited: bool,
         partial: bool,
@@ -133,13 +133,7 @@ impl SessionIndex {
         (index, notes)
     }
 
-    fn include(
-        &mut self,
-        owner: ResolvedEngine,
-        row: LiveRow,
-        context: Option<&NativeReadContext>,
-        notes: &mut Vec<String>,
-    ) {
+    fn include(&mut self, owner: Engine, row: LiveRow, context: Option<&NativeReadContext>, notes: &mut Vec<String>) {
         let node = row.node;
         if node.is_none() {
             notes.push(t!("provider.yugabyte.sessions.unknown_node"));

@@ -107,7 +107,7 @@ pub enum Capability {
 
 impl Capability {
     /// Label a known capability using the admitted owner's native wording where required.
-    pub fn label_for_in(self, engine: crate::ResolvedEngine) -> String {
+    pub fn label_for_in(self, engine: crate::Engine) -> String {
         self.label_for_profile(Some(engine.spec()))
     }
 

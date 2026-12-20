@@ -43,7 +43,7 @@ pub trait SessionHost: Sync + Send {
     type Reader: QueryRead + culprit_protocol::SettledSession;
 
     fn target(&self) -> Target<'_>;
-    fn owner(&self) -> culprit_model::ResolvedEngine;
+    fn owner(&self) -> culprit_model::Engine;
     fn flavor(&self) -> super::Flavor;
     fn version(&self) -> Option<&str>;
     /// The shared transport fence stays unconfirmed if any session could not settle.

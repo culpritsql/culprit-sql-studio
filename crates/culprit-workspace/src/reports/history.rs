@@ -4,7 +4,7 @@ use culprit_core::{
     SnapshotDraft as Snapshot,
     analysis::history::{DatedScan, EventHistory, OverviewScan, Preparation, PreparedHistory, ScanHistory},
 };
-use culprit_model::{CollectorNote, ResolvedEngine, Roster, error::Result, format, i18n::Message, period::epoch};
+use culprit_model::{CollectorNote, Engine, Roster, error::Result, format, i18n::Message, period::epoch};
 use std::{
     cell::{Cell, OnceCell},
     path::{Path, PathBuf},
@@ -73,7 +73,7 @@ impl<'a> SavedHistory<'a> {
         &self,
         mode: Preparation<'_>,
         snapshot: &mut Snapshot,
-        engine: ResolvedEngine,
+        engine: Engine,
     ) -> Result<PreparedHistory> {
         let prepared = mode.apply(snapshot, engine, self)?;
         snapshot.notes.retain(|note| note.collector != HISTORY_NOTE);

@@ -583,7 +583,7 @@ impl Reports<'_> {
     fn digest_with_owner(
         &self,
         options: DigestOptions<'_>,
-    ) -> Result<(culprit_model::reports::digest::Digest, culprit_model::ResolvedEngine)> {
+    ) -> Result<(culprit_model::reports::digest::Digest, culprit_model::Engine)> {
         let DigestOptions { name, report, since, top, top_queries } = options;
         let analyze = |(input, engine)| analysis::digest_source(input, self.checks, self.roster, engine);
         // Offline replay is limited to explicit files. It detaches all incoming
@@ -842,7 +842,7 @@ fn rebase_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::Engine)> {
     let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
     Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
 }
@@ -851,7 +851,7 @@ fn rebase_digest_input(
     path: &std::path::Path,
     input: analysis::Input,
     roster: &Roster,
-) -> Result<(analysis::Input, culprit_model::ResolvedEngine)> {
+) -> Result<(analysis::Input, culprit_model::Engine)> {
     let engine = roster.require(&input.snapshot.server.engine)?;
     ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     Ok((rebase_admitted_input(path, input, roster, engine)?, engine))
@@ -861,7 +861,7 @@ fn rebase_admitted_input(
     path: &std::path::Path,
     mut input: analysis::Input,
     roster: &Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<analysis::Input> {
     if let Some(dir) = path.parent() {
         reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine)?;
@@ -883,7 +883,7 @@ pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<Reso
     ResolvedReport::resolve(report, roster).map_err(admission_error)
 }
 
-pub(crate) fn scope(engine: culprit_model::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
+pub(crate) fn scope(engine: culprit_model::Engine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
     (EngineAccess::admitted(engine), CheckEngines::Admitted(roster).plans())
 }
 

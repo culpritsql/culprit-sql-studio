@@ -338,7 +338,7 @@ pub fn around_then<E: TimelineEvent>(events: &[E]) -> Option<String> {
 pub fn correlate_in<Identity: crate::reports::jobs::NativeJobIdentity>(
     changes: &mut crate::changes::Changes<Identity>,
     events: Vec<ChangeEvent<Identity>>,
-    engine: crate::ResolvedEngine,
+    engine: crate::Engine,
 ) -> crate::error::Result<()> {
     crate::engine_access::EngineAccess::admitted(engine).require_owner(&changes.engine)?;
     correlate_for_grammar(changes, events, engine.grammar());

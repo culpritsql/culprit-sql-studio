@@ -254,7 +254,7 @@ fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport)
     Ok(())
 }
 
-fn owner() -> culprit_model::ResolvedEngine {
+fn owner() -> culprit_model::Engine {
     culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap()
 }
 

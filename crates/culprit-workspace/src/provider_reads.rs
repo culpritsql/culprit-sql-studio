@@ -115,7 +115,7 @@ fn project_probe_attempt_in(
 fn probe_owner(
     reply: &ObservedProbeAttempt,
     roster: &Roster,
-) -> culprit_model::error::Result<Option<culprit_model::ResolvedEngine>> {
+) -> culprit_model::error::Result<Option<culprit_model::Engine>> {
     let server = match &reply.outcome {
         ProbeOutcome::Connected { server }
         | ProbeOutcome::NativeWorkUnconfirmed { original: OriginalProbeResult::Connected { server }, .. }

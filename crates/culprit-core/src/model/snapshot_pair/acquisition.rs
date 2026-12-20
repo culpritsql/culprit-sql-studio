@@ -2,7 +2,7 @@ use culprit_clickhouse_knowledge::evidence::ClickHouseAcquisition;
 use culprit_sqlite_knowledge::scan::SqliteAcquisition;
 
 use crate::{ResolvedSnapshot, SnapshotDraft};
-use culprit_model::{ResolvedEngine, ResolvedServer, Roster, error::Result, error_detail::CollectionStop};
+use culprit_model::{Engine, ResolvedServer, Roster, error::Result, error_detail::CollectionStop};
 use culprit_portable_roster::engine_ids;
 
 use super::Snapshot;
@@ -53,7 +53,7 @@ impl SnapshotAcquisition {
     }
 
     /// Materialize the input for host enrichment after the driver has settled and the route was rechecked.
-    pub fn compose(self, owner: ResolvedEngine, roster: &Roster) -> Result<SnapshotDraft> {
+    pub fn compose(self, owner: Engine, roster: &Roster) -> Result<SnapshotDraft> {
         let base = match &self.0 {
             Acquisition::Checked(snapshot) => snapshot.base(),
             Acquisition::Postgres(input) => input.base(),

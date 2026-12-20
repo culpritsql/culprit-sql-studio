@@ -30,7 +30,7 @@ pub fn output_blocking(frame: &ActivityFrameEvidence<'_>) -> Result<OutputBlocki
 
 pub fn output_blocking_in(
     frame: &ActivityFrameEvidence<'_>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<OutputBlockingEvidence> {
     let id = engine.id();
     if id != frame.source().target.engine() {

@@ -7,7 +7,7 @@ use culprit_model::catalog::ForeignKey;
 use culprit_model::finding::{BriefRules, Finding, QueryRef};
 use culprit_model::plan::{NodeKind, PlanNode};
 use culprit_model::workload::{QueryStat, Workload};
-use culprit_model::{Environment, Metric, Profile, ResolvedEngine, Unit, format, t};
+use culprit_model::{Engine, Environment, Metric, Profile, Unit, format, t};
 use culprit_plans::insights::PlanInput;
 
 use crate::heavy_query::IdleKind;
@@ -32,7 +32,7 @@ pub struct BriefInput<'a, P, C, V, W> {
     pub foreign_keys: &'a [ForeignKey],
     pub table_target: &'a dyn Fn(&str, &str) -> culprit_check_kit::statement_handle::TableTarget,
     pub profile: &'a Profile,
-    pub owner: Option<ResolvedEngine>,
+    pub owner: Option<Engine>,
     pub owner_rules: &'a BriefRules,
     pub all_rules: &'a [&'a BriefRules],
     pub plan_for_query: &'a dyn Fn(&'a QueryStat<P, C, V, W>) -> Option<PlanInput<'a>>,

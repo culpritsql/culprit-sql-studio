@@ -53,7 +53,7 @@ impl NativeFailure {
 
 #[async_trait]
 impl ProviderReads for NativeFailure {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {

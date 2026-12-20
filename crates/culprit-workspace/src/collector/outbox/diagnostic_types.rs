@@ -39,7 +39,7 @@ pub struct DiagnosticInput {
     pub(crate) original_history: Option<BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     pub(crate) historical_episodes: Vec<DiagnosticEpisode>,
     pub(crate) counter_predecessors: Vec<CounterIncidentFrame>,
-    pub(crate) replication_predecessors: Vec<ReplicationPressureFrame>,
+    pub(crate) replication_predecessors: Vec<ReplicationHistoryFrame>,
 }
 
 impl DiagnosticInputRow {

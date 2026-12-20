@@ -15,7 +15,7 @@ use crate::{
     session, sources,
 };
 use culprit_model::{
-    Capability, Coverage, Environment, ResolvedEngine, Result, SnapshotBaseFields, UtcInstant,
+    Capability, Coverage, Engine, Environment, Result, SnapshotBaseFields, UtcInstant,
     snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::CollectionStop;
@@ -24,7 +24,7 @@ use std::time::Instant;
 pub struct ScanRequest<'a> {
     connection: &'a str,
     environment: Environment,
-    engine: ResolvedEngine,
+    engine: Engine,
     options: &'a SnapshotOptions,
     automatic: bool,
     started: Instant,
@@ -36,7 +36,7 @@ impl<'a> ScanRequest<'a> {
     pub fn start(
         connection: &'a str,
         environment: Environment,
-        engine: ResolvedEngine,
+        engine: Engine,
         options: &'a SnapshotOptions,
         automatic: bool,
     ) -> Result<Self> {

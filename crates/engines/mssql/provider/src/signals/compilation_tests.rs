@@ -280,7 +280,7 @@ fn assert_compilation_withheld(query: &QueryStat) {
 // Borrow the existing native fixture so this owner can inspect exact query and closure accounting afterward.
 #[async_trait::async_trait]
 impl SqlServerSession for &mut FakeRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(

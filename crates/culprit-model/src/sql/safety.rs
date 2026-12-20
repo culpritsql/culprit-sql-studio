@@ -126,7 +126,7 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 }
 
 /// Classify a read using the grammar and policy of the admitted engine.
-pub fn reads_only_for_grammar(text: &str, engine: crate::ResolvedEngine) -> bool {
+pub fn reads_only_for_grammar(text: &str, engine: crate::Engine) -> bool {
     reads_only_for_profile(text, engine.spec())
 }
 
@@ -137,7 +137,7 @@ fn reads_only_for_profile(text: &str, profile: &crate::Profile) -> bool {
 }
 
 /// Return the admitted read using the owner's grammar and read-safety facts.
-pub fn read_only_statement_for_grammar(text: &str, engine: crate::ResolvedEngine) -> Result<&str> {
+pub fn read_only_statement_for_grammar(text: &str, engine: crate::Engine) -> Result<&str> {
     read_only_statement_for_profile(text, engine.spec())
 }
 
@@ -221,7 +221,7 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
     })
 }
 
-pub fn check_for_grammar(text: &str, engine: crate::ResolvedEngine) -> StatementCheck {
+pub fn check_for_grammar(text: &str, engine: crate::Engine) -> StatementCheck {
     check_for_profile(text, engine.spec())
 }
 

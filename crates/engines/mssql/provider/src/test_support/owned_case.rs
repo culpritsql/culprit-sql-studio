@@ -65,7 +65,7 @@ impl<R: crate::read::NativeRead> SqlServerSession for AdmittedRead<'_, R> {
         self.reader.observe_session_work(observation);
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.reader.engine()
     }
     async fn query(

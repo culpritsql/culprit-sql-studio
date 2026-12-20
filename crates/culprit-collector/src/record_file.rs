@@ -55,14 +55,14 @@ impl<Row> RecordObserver<Row> for NoRecordObservation {
 }
 
 pub struct RecordVerification<Row, References> {
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     references: References,
     row: std::marker::PhantomData<fn() -> Row>,
     native: HashSet<NativeRecordIdentity>,
     semantic: HashSet<String>,
 }
 impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVerification<Row, References> {
-    pub fn new(owner: culprit_model::ResolvedEngine) -> Self {
+    pub fn new(owner: culprit_model::Engine) -> Self {
         Self {
             owner,
             references: References::default(),

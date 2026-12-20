@@ -272,7 +272,7 @@ pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Result<Resu
 }
 
 /// Whether a statement can return rows, so the results grid is worth reading (SELECT, OUTPUT clauses, procedures).
-pub(crate) fn returns_rows(sql: &str, engine: culprit_model::ResolvedEngine) -> bool {
+pub(crate) fn returns_rows(sql: &str, engine: culprit_model::Engine) -> bool {
     let verb = culprit_model::sql::check_for_grammar(sql, engine).verb;
     let output = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.eq_ignore_ascii_case("OUTPUT"));
     output

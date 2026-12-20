@@ -307,7 +307,7 @@ async fn azure_databases(
     transport: &impl AzureTransport,
     search: &mut Search<'_>,
     kind: &str,
-    owner: Option<ResolvedEngine>,
+    owner: Option<Engine>,
 ) -> Result<()> {
     let query = query_for_type(search.terms, kind);
     let mut page = Cursor::default();

@@ -76,11 +76,7 @@ impl RetainedReplay {
         self.baselines.iter().filter(|reference| reference.purpose == BaselinePurpose::IndexAge)
     }
 
-    fn admit(
-        &self,
-        roster: &culprit_model::Roster,
-        engine: culprit_model::ResolvedEngine,
-    ) -> culprit_model::error::Result<()> {
+    fn admit(&self, roster: &culprit_model::Roster, engine: culprit_model::Engine) -> culprit_model::error::Result<()> {
         if let Some(collected) = &self.collected {
             culprit_core::ResolvedSnapshot::open(collected, roster, engine)?;
         }
@@ -299,7 +295,7 @@ pub(crate) fn admitted(
     input: Input,
     extra: &[Arc<dyn Check>],
     roster: &culprit_model::Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> culprit_model::error::Result<Report> {
     input.validate_retained_binding()?;
     input.retained.admit(roster, engine)?;
@@ -311,7 +307,7 @@ pub(crate) fn admitted_selection<T>(
     input: Input,
     extra: &[Arc<dyn Check>],
     roster: &culprit_model::Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     select: impl FnOnce(crate::ReportSelection<'_>) -> culprit_model::error::Result<T>,
 ) -> culprit_model::error::Result<(Report, T)> {
     run_with(
@@ -343,7 +339,7 @@ pub(crate) fn digest_source(
     mut input: Input,
     extra: &[Arc<dyn Check>],
     roster: &culprit_model::Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> culprit_model::error::Result<Report> {
     input.validate_retained_baselines()?;
     culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;

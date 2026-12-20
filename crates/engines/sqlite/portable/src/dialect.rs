@@ -65,7 +65,7 @@ impl Dialect for Sqlite {
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceRelation, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceRelation, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::CREATE_KW);
         if index.unique {
@@ -74,19 +74,19 @@ impl Dialect for Sqlite {
         b.fragment(frag::INDEX_IF_NOT_EXISTS);
         let leaf_table = match index.target {
             AdviceRelation::Table(table) => {
-                b.schema_object(index.name, Engine);
+                b.schema_object(index.name, EngineQuote);
                 table
             }
             AdviceRelation::Qualified { schema, table } => {
                 if schema.is_empty() {
-                    b.schema_object(index.name, Engine);
+                    b.schema_object(index.name, EngineQuote);
                 } else {
                     b.qualified_relation(
                         &[schema, index.name],
                         &frag::ADVICE_SYNTAX,
                         &GRAMMAR,
                         crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                        Engine,
+                        EngineQuote,
                     );
                 }
                 table
@@ -102,25 +102,25 @@ impl Dialect for Sqlite {
                             &frag::ADVICE_SYNTAX,
                             &GRAMMAR,
                             crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                            Engine,
+                            EngineQuote,
                         );
                         table
                     }
                     Some((&table, _)) => {
-                        b.schema_object(index.name, Engine);
+                        b.schema_object(index.name, EngineQuote);
                         table
                     }
                     None => {
-                        b.schema_object(index.name, Engine);
+                        b.schema_object(index.name, EngineQuote);
                         ""
                     }
                 }
             }
         };
         b.fragment(frag::ON_NEWLINE)
-            .schema_object(leaf_table, Engine)
+            .schema_object(leaf_table, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
-            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN);
         if let Some(filter) = index.filter {
             b.fragment(frag::WHERE_NEWLINE).expression(filter);
@@ -131,7 +131,7 @@ impl Dialect for Sqlite {
 
     fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_IF_EXISTS)
             .qualified_relation(
@@ -139,7 +139,7 @@ impl Dialect for Sqlite {
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(frag::SEMICOLON);
         Some(b.build())
@@ -147,10 +147,16 @@ impl Dialect for Sqlite {
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ANALYZE)
-            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, crate::PLAN_POLICY.plan.plan_ident_keep_parts, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
+                EngineQuote,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

@@ -44,7 +44,7 @@ pub(crate) fn incident_in(
     originals: &[&NativeProjection<'_>],
     primary: &DiagnosticEvidenceRef,
     actor: &ActivityObservation,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Result<Option<IncidentExplanation<crate::DerivedIncidentQuery>>> {
     let rules = crate::native_spec(owner).wait_rules();
     if commit_pipeline::stage(actor, |native| rules.commit_stage(native)).is_none() {

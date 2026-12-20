@@ -1,8 +1,8 @@
-use culprit_model::{EngineId, ResolvedEngine, Roster};
+use culprit_model::{Engine, EngineId, Roster};
 
 pub(crate) mod captures;
 
-pub(crate) fn engine(roster: &Roster, id: &EngineId) -> ResolvedEngine {
+pub(crate) fn engine(roster: &Roster, id: &EngineId) -> Engine {
     roster.require(id).expect("fixture owner must be admitted by its roster")
 }
 

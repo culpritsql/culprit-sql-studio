@@ -215,7 +215,7 @@ struct ChangedConnection {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for ChangedConnection {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(

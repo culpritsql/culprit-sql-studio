@@ -1348,7 +1348,7 @@ fn review_resolves_spaced_application_intent_alias_and_refuses_blank_connection_
     }
 }
 
-fn fixture_engine(roster: &culprit_model::Roster, id: &EngineId) -> culprit_model::ResolvedEngine {
+fn fixture_engine(roster: &culprit_model::Roster, id: &EngineId) -> culprit_model::Engine {
     roster.require(id).unwrap()
 }
 
@@ -1369,7 +1369,7 @@ fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
         order: None,
         limit: 1,
     };
-    let from_route = |owner: culprit_model::ResolvedEngine| {
+    let from_route = |owner: culprit_model::Engine| {
         let checked = ResolvedConnection::open(&route, owner)?;
         table_preview_sql_for_grammar(checked.engine().grammar(), &options)
     };

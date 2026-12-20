@@ -11,7 +11,7 @@ use culprit_checks::history::{
 
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 use culprit_model::{
-    ResolvedEngine,
+    Engine,
     engine_access::EngineAccess,
     error::Result,
     identity::{BaselineReference, ScanReference},
@@ -67,12 +67,7 @@ pub struct PreparedHistory {
 impl Preparation<'_> {
     /// Refresh comparable counters in both modes. Index ages, table growth and observed activity are
     /// capture evidence, so only a new scan may establish them.
-    pub fn apply(
-        self,
-        snapshot: &mut Snapshot,
-        engine: ResolvedEngine,
-        history: &impl ScanHistory,
-    ) -> Result<PreparedHistory> {
+    pub fn apply(self, snapshot: &mut Snapshot, engine: Engine, history: &impl ScanHistory) -> Result<PreparedHistory> {
         culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
         let previous = match &self {
             Self::Scan { previous, .. } => {

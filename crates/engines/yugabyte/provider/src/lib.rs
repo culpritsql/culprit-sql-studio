@@ -20,7 +20,7 @@ mod wire;
 /// Opens the provider's wire configuration for a live integration fixture.
 #[cfg(feature = "native-test-support")]
 #[doc(hidden)]
-pub fn native_test_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+pub fn native_test_connector(spec: &ConnectionSpec, owner: Engine) -> Result<culprit_pgwire_host::Connector> {
     wire::connector(spec, owner)
 }
 #[cfg(test)]
@@ -30,7 +30,7 @@ mod wire_tests;
 use culprit_model::AuthKind;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
-    ComponentVersion, Environment, Error, ResolvedEngine, Result, ServerInfo,
+    ComponentVersion, Engine, Environment, Error, Result, ServerInfo,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
@@ -52,7 +52,7 @@ pub fn component_version() -> ComponentVersion {
 static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_yugabyte_portable::PROFILE);
 
 #[cfg(any(test, feature = "native-test-support"))]
-fn fixture_owner() -> ResolvedEngine {
+fn fixture_owner() -> Engine {
     DRIVER.owner()
 }
 
@@ -69,7 +69,7 @@ impl YugabyteProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: ResolvedEngine,
+        owner: Engine,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         if owner.id() != culprit_yugabyte_portable::ID {
@@ -137,7 +137,7 @@ impl YugabyteProvider {
 }
 
 impl YugabyteProvider {
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.connector.owner()
     }
 

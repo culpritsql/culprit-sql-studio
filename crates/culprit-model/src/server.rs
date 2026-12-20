@@ -142,7 +142,7 @@ impl ServerInfo {
     }
 
     /// Set the platform and its display label using this server's admitted profile.
-    pub fn set_platform_in(&mut self, platform: Option<Platform>, engine: crate::ResolvedEngine) -> crate::Result<()> {
+    pub fn set_platform_in(&mut self, platform: Option<Platform>, engine: crate::Engine) -> crate::Result<()> {
         crate::ResolvedServer::open(self, engine)?;
         self.set_platform_with_profile(platform, engine.spec());
         Ok(())

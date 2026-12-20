@@ -270,7 +270,7 @@ pub fn server_info(
     p: &Probe,
     capabilities: Vec<Capability>,
     missing: Vec<MissingCapability>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> ServerInfo {
     ServerInfo {
         engine: culprit_mssql_portable::ID,

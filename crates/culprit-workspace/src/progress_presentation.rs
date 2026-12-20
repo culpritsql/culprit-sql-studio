@@ -1,6 +1,6 @@
 //! Native progress is validated and worded after the provider's read owner finishes.
 use culprit_core::{QueryProgress, telemetry::ActivityFrameEvidence};
-use culprit_model::{ResolvedEngine, Roster, error::Result};
+use culprit_model::{Engine, Roster, error::Result};
 use culprit_protocol::Session;
 
 #[cfg(test)]
@@ -15,11 +15,7 @@ fn qualify_live(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'
     }
 }
 
-pub(super) fn qualify_live_in(
-    sessions: &mut [Session],
-    frame: Option<&ActivityFrameEvidence<'_>>,
-    engine: ResolvedEngine,
-) {
+pub(super) fn qualify_live_in(sessions: &mut [Session], frame: Option<&ActivityFrameEvidence<'_>>, engine: Engine) {
     culprit_protocol::activity::qualify_live_in(sessions, frame, engine);
 }
 
@@ -34,7 +30,7 @@ fn present(progress: QueryProgress) -> Result<QueryProgress> {
 pub(super) fn present_in(
     progress: QueryProgress,
     session: &str,
-    engine: ResolvedEngine,
+    engine: Engine,
     roster: &Roster,
 ) -> Result<QueryProgress> {
     culprit_core::actual::present_query_progress_with(progress, session, engine, roster, || {

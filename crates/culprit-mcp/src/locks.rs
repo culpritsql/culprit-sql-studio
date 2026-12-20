@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_core::{BlockNode, LiveState};
-use culprit_model::{ResolvedEngine, deadlock::DeadlockReport};
+use culprit_model::{Engine, deadlock::DeadlockReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
 use culprit_workspace::presentation::{
     disclosure::sanitize_relation_identifier,
@@ -85,7 +85,7 @@ fn graph_field(raw: &str, policy: SqlDisclosure, public: fn(&str) -> &'static st
 
 pub fn deadlocks(
     report: &DeadlockReport,
-    engine: ResolvedEngine,
+    engine: Engine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
     known_findings: Option<&BTreeMap<String, String>>,
@@ -175,11 +175,11 @@ pub fn deadlocks(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{ResolvedEngine, deadlock::DeadlockReport};
+    use culprit_model::{Engine, deadlock::DeadlockReport};
 
     use super::*;
 
-    fn test_engine() -> ResolvedEngine {
+    fn test_engine() -> Engine {
         culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap()
     }
 
@@ -218,7 +218,7 @@ mod tests {
         let other =
             culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let masker = IdentityMasker::unstamped();
-        let graph = |owner: Option<ResolvedEngine>, name: &str| {
+        let graph = |owner: Option<Engine>, name: &str| {
             let mut d = Deadlock::new("pasted", None, vec![], vec![]);
             if let Some(owner) = owner {
                 classify_in(owner.spec(), &mut d);

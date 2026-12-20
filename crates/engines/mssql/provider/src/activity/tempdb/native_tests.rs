@@ -36,7 +36,7 @@ struct RecordedRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for RecordedRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {

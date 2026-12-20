@@ -264,7 +264,7 @@ impl SourceReadFocus {
         &self,
         source: &CollectionDescription,
         row: &ExportedRecord,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> bool {
         owner.id() == source.target.engine()
             && self.matches_original_with(source, row, |request| request.is_output_memory_focus_in(owner))

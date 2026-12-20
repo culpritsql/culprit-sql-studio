@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 
 pub use crate::plan::AdmittedPlan as PlanView;
 use crate::{
-    Ability, CheckSupport, EngineId, Error, GrammarProfile, Profile, ResolvedEngine, Result, Roster,
+    Ability, CheckSupport, Engine, EngineId, Error, GrammarProfile, Profile, Result, Roster,
     finding::CheckInfo,
     plan::{NativePlanFacts, PlanWire},
 };
@@ -41,15 +41,15 @@ impl<'a> CheckEngines<'a> {
 /// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]
 pub struct EngineAccess {
-    engine: ResolvedEngine,
+    engine: Engine,
 }
 
 impl EngineAccess {
-    pub fn admitted(engine: ResolvedEngine) -> Self {
+    pub fn admitted(engine: Engine) -> Self {
         Self { engine }
     }
 
-    pub fn resolved(self) -> ResolvedEngine {
+    pub fn resolved(self) -> Engine {
         self.engine
     }
 
@@ -98,7 +98,7 @@ impl<'a> CheckPlans<'a> {
     }
 }
 
-fn require_owner(id: impl Borrow<EngineId>, engine: ResolvedEngine) -> Result<()> {
+fn require_owner(id: impl Borrow<EngineId>, engine: Engine) -> Result<()> {
     if id.borrow() != &engine.id() {
         return Err(crate::invalid_source());
     }

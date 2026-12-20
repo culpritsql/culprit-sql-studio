@@ -72,10 +72,7 @@ impl Drop for Attempt {
     }
 }
 
-pub(crate) fn validate_spec_in(
-    spec: &mut ConnectionSpec,
-    admitted: Option<culprit_model::ResolvedEngine>,
-) -> Result<()> {
+pub(crate) fn validate_spec_in(spec: &mut ConnectionSpec, admitted: Option<culprit_model::Engine>) -> Result<()> {
     if let Some(ssh) = spec.ssh.take() {
         let engine = spec.engine.as_ref().ok_or_else(|| Error::invalid(t!("engine.ssh.no_engine")))?;
         let admitted =
@@ -113,7 +110,7 @@ impl Default for Manager {
 }
 
 impl Manager {
-    pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_model::ResolvedEngine>) -> Result<()> {
+    pub fn attach_in(&self, spec: &mut ConnectionSpec, engine: Option<culprit_model::Engine>) -> Result<()> {
         validate_spec_in(spec, engine)?;
         let Some(ssh) = spec.ssh.clone() else { return Ok(()) };
         let admitted = engine

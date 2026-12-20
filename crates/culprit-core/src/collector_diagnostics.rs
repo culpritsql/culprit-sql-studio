@@ -26,7 +26,7 @@ pub struct DiagnosticAnalysisInput<'a> {
     pub original_history: Option<&'a BTreeMap<String, Option<DiagnosticEvidenceRef>>>,
     pub historical_episodes: &'a [DiagnosticEpisode],
     pub counter_predecessors: &'a [CounterIncidentFrame],
-    pub replication_predecessors: &'a [ReplicationPressureFrame],
+    pub replication_predecessors: &'a [ReplicationHistoryFrame],
 }
 
 impl DiagnosticAnalysisInput<'_> {

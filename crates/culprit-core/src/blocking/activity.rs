@@ -1,10 +1,10 @@
 //! Bind a verified native read and its admitted engine to the common blocking graph.
 use super::Blocking;
 use crate::telemetry::ActivityFrameEvidence;
-use culprit_model::{ResolvedEngine, engine_access::EngineAccess, error::Result};
+use culprit_model::{Engine, engine_access::EngineAccess, error::Result};
 use culprit_protocol::blocking::from_activity;
 
-pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: ResolvedEngine) -> Result<Option<Blocking>> {
+pub fn analyze_activity_in(frame: &ActivityFrameEvidence<'_>, engine: Engine) -> Result<Option<Blocking>> {
     EngineAccess::admitted(engine).require_owner(frame.source().target.engine())?;
     from_activity(frame.index(), frame.context(), engine.spec())
 }

@@ -299,7 +299,7 @@ pub fn qualify_cache(
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<MssqlCurrentRequestPlan> {
     qualify_cache_inputs(left, right, request_plan, statement, engine).map(|(plan, _)| plan)
 }
@@ -308,7 +308,7 @@ pub fn qualify_cache_inputs(
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<(MssqlCurrentRequestPlan, Option<Box<OriginalCacheInputs>>)> {
     let (left, right) = match (left, right) {
         (CacheReading::Observed(left), CacheReading::Observed(right)) => (left, right),

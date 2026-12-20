@@ -17,7 +17,7 @@ pub(super) struct StreamingRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for StreamingRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
@@ -80,7 +80,7 @@ pub(super) mod observed {
     }
     #[async_trait::async_trait]
     impl SqlServerSession for ObservedStream {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             self.io.engine()
         }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

@@ -91,7 +91,7 @@ mod tests {
     }
 }
 
-use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, plan::PlanKind, t};
+use culprit_model::{Engine, Error, ErrorCode, Result, plan::PlanKind, t};
 use culprit_pgwire_host::executor::VirtualIndexes;
 use culprit_postgres_portable::ID;
 use culprit_protocol::connection::ConnectionSpec;
@@ -125,7 +125,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     },
 };
 
-pub fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+pub fn connector(spec: &ConnectionSpec, owner: Engine) -> Result<culprit_pgwire_host::Connector> {
     culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 
@@ -133,12 +133,7 @@ fn entra_host_refusal() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.pgwire.connect.entra_host"))
 }
 
-pub(crate) fn decode_plan(
-    json: &str,
-    kind: PlanKind,
-    statement: &str,
-    owner: ResolvedEngine,
-) -> Result<crate::PostgresPlan> {
+pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: Engine) -> Result<crate::PostgresPlan> {
     if owner.id() != ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }

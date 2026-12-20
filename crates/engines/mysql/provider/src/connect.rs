@@ -3,7 +3,7 @@ use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
 use culprit_model::{
-    ConnectionSecurityMode, ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
+    ConnectionSecurityMode, ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
     i18n::Message,
     t,
@@ -148,7 +148,7 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
 pub use culprit_mysql_knowledge::reads::session::Scope;
 
 pub struct Connector {
-    pub(crate) owner: ResolvedEngine,
+    pub(crate) owner: Engine,
     base: OptsBuilder,
     transport: Option<Arc<dyn ConnectionTransport>>,
     flavor: OnceLock<Flavor>,
@@ -171,7 +171,7 @@ impl culprit_mysql_knowledge::reads::session::SessionHost for Connector {
     fn target(&self) -> culprit_mysql_knowledge::reads::session::Target<'_> {
         self.target()
     }
-    fn owner(&self) -> ResolvedEngine {
+    fn owner(&self) -> Engine {
         self.owner
     }
     fn flavor(&self) -> Flavor {
@@ -205,7 +205,7 @@ impl Connector {
         Self::new_in(spec, crate::DRIVER.owner())
     }
 
-    pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
+    pub(crate) fn new_in(spec: &ConnectionSpec, owner: Engine) -> Result<Connector> {
         if owner.id() != culprit_mysql_portable::ID {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }

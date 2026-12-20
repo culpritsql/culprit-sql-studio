@@ -384,7 +384,7 @@ impl<R: QualificationSession> SqlServerSession for QualificationRead<R> {
         }
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.observer.engine()
     }
 

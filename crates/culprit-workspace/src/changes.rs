@@ -4,7 +4,7 @@
 
 use culprit_core::Changes;
 pub use culprit_model::changes::{ChangeRequest, iso, resolve};
-use culprit_model::{ResolvedEngine, Roster, error::Result, t, workload::TimelineSource};
+use culprit_model::{Engine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_portable_roster::PlanView;
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
@@ -18,7 +18,7 @@ pub(crate) async fn describe_switches(
     changes: &mut Changes,
     provider: &dyn crate::ProviderReads,
     limit: usize,
-    engine: ResolvedEngine,
+    engine: Engine,
     roster: &std::sync::Arc<Roster>,
     authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
@@ -423,7 +423,7 @@ mod tests {
 
 pub(crate) fn compare_in(
     connection: &str,
-    engine: ResolvedEngine,
+    engine: Engine,
     data: culprit_model::changes::PeriodData,
     options: &culprit_model::changes::CompareOptions,
 ) -> Changes {

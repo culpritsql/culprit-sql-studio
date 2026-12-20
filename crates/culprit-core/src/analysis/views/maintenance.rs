@@ -1,14 +1,14 @@
 //! Match each original activity observation to its owner before projecting maintenance inputs.
 use crate::telemetry::{ActivityFrameEvidence, ActivityFrameRow, CollectionDescription};
 use culprit_checks::views::maintenance;
-use culprit_model::{ResolvedEngine, Result, engine_access::EngineAccess};
+use culprit_model::{Engine, Result, engine_access::EngineAccess};
 use culprit_protocol::maintenance::MaintenanceReport;
 
 pub fn explain_in(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
-    owner: ResolvedEngine,
+    owner: Engine,
 ) -> Result<MaintenanceReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     EngineAccess::admitted(owner).require_owner(source.target.engine())?;

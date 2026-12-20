@@ -64,7 +64,7 @@ fn window(w: &Workload) -> Value {
 
 fn scan_header(
     report: &Report,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -88,7 +88,7 @@ fn scan_header(
 
 pub fn findings(
     report: &Report,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     category: Option<Category>,
     min: Severity,
     limit: usize,
@@ -226,7 +226,7 @@ fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
 
 pub fn top_queries(
     report: &Report,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     by: QueryOrder,
     limit: usize,
     policy: SqlDisclosure,
@@ -606,14 +606,14 @@ pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>
 fn selected_tables<'a>(
     tables: &'a [culprit_core::TableStat],
     wanted: &str,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Vec<&'a culprit_core::TableStat> {
     culprit_model::catalog::select_tables_by(tables, wanted, owner.grammar(), |table| (&table.schema, &table.name))
 }
 
 pub fn tables(
     report: &Report,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Value {
@@ -639,7 +639,7 @@ pub fn tables(
 pub fn table_at_publication(
     report: &Report,
     wanted: &str,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
@@ -995,7 +995,7 @@ fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_mod
 }
 
 #[cfg(test)]
-fn test_policy(engine: culprit_model::ResolvedEngine, access: AgentAccess) -> SqlDisclosure {
+fn test_policy(engine: culprit_model::Engine, access: AgentAccess) -> SqlDisclosure {
     struct TestGrant(AgentAccess);
     impl culprit_model::disclosure::QueryAccess for TestGrant {
         fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {

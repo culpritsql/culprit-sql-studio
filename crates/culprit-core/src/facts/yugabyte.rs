@@ -105,7 +105,7 @@ pub fn bind_plan(
 }
 
 pub fn bind_sessions(
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     read: culprit_yugabyte_knowledge::interactive::YsqlSessions,
 ) -> crate::LiveState {
     let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();

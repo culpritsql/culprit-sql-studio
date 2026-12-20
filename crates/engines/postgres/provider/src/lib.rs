@@ -45,7 +45,7 @@ mod workload;
 
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::{
-    ComponentVersion, Environment, Error, ResolvedEngine, Result, ServerInfo, SessionAction,
+    ComponentVersion, Engine, Environment, Error, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
     limits::OBSERVE_TIMEOUT,
     t,
@@ -68,7 +68,7 @@ pub fn component_version() -> ComponentVersion {
 static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_postgres_portable::PROFILE);
 
 #[cfg(test)]
-fn fixture_owner() -> ResolvedEngine {
+fn fixture_owner() -> Engine {
     DRIVER.owner()
 }
 
@@ -91,7 +91,7 @@ impl PostgresProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: ResolvedEngine,
+        owner: Engine,
         observer: Option<std::sync::Arc<dyn culprit_pgwire_host::connect::WireObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
@@ -121,7 +121,7 @@ impl PostgresProvider {
         self.connector.source_shutdown()
     }
 
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.connector.owner()
     }
 

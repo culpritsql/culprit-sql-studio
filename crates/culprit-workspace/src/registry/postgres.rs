@@ -32,7 +32,7 @@ impl ProviderReads for PostgresBinding {
     fn collector_version(&self) -> culprit_model::ComponentVersion {
         component_version()
     }
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.0.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {

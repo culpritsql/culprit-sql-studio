@@ -40,7 +40,7 @@ pub mod settings {
 pub fn held_connector(driver: &crate::PostgresProvider) -> &culprit_pgwire_host::Connector {
     &driver.connector
 }
-pub fn owner() -> culprit_model::ResolvedEngine {
+pub fn owner() -> culprit_model::Engine {
     crate::DRIVER.owner()
 }
 pub fn roster() -> culprit_model::Roster {

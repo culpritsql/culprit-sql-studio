@@ -682,7 +682,7 @@ mod tests {
         input: crate::analysis::Input,
         extra: &[std::sync::Arc<dyn culprit_core::Check>],
         roster: &culprit_model::Roster,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> culprit_model::error::Result<culprit_core::Report> {
         let report = crate::analysis::digest_source(input, extra, roster, owner)?;
         crate::presentation::disclosure::report(&crate::resolve_report(&report, roster)?)

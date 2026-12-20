@@ -5,7 +5,7 @@ use crate::evidence::NativeRange;
 use crate::retained_synthesis::retained_access::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
-use culprit_model::{ComponentVersion, ResolvedEngine, error::Error, finding::SubjectKind, locate_error};
+use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::derived_diagnosis::{DerivedChangeEvaluation, DerivedDiagnosisDescription};
 

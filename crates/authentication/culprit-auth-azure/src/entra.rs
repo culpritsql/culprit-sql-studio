@@ -9,9 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use culprit_model::{
-    Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
-};
+use culprit_model::{Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t};
 use serde_json::Value;
 
 use crate::interactive_http::{self as http, OAuthStatus, Reply};
@@ -246,12 +244,7 @@ impl EntraAuth {
     /// while a sign-in for the same authority and resource is under way wait for it and use its token, or share its
     /// error, so the person only ever sees one code; and a sign-in that just failed or was cancelled isn't reopened
     /// for a minute.
-    async fn device_token(
-        &self,
-        engine: ResolvedEngine,
-        authority: &Authority,
-        secrets: &dyn SecretStore,
-    ) -> Result<Secret> {
+    async fn device_token(&self, engine: Engine, authority: &Authority, secrets: &dyn SecretStore) -> Result<Secret> {
         let key = (authority.clone(), crate::database_resource(engine)?);
         if let Some(token) = self.cached(&key) {
             return Ok(token);
@@ -512,7 +505,7 @@ pub fn token_user(token: &str) -> Option<String> {
 }
 
 /// A token from the Azure CLI's signed-in account (the CLI caches and refreshes it).
-pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: ResolvedEngine) -> Result<Secret> {
+pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: Engine) -> Result<Secret> {
     let output = runner
         .output(
             &[

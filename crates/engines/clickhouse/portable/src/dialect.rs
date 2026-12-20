@@ -35,7 +35,7 @@ impl Dialect for ClickHouse {
 
     fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ALTER_TABLE)
             .qualified_relation(
@@ -43,10 +43,10 @@ impl Dialect for ClickHouse {
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(frag::DROP_INDEX_MID)
-            .schema_object(index, Engine)
+            .schema_object(index, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

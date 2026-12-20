@@ -41,7 +41,7 @@ pub(crate) struct Io {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for Io {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

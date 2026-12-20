@@ -41,7 +41,7 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
     compare_for_owner(previous, current, owner.clone());
 }
 
-pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: culprit_model::ResolvedEngine) {
+pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: culprit_model::Engine) {
     compare_for_owner(previous, current, engine.id());
 }
 

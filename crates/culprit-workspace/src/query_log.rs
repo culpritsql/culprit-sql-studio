@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::Provider;
 use culprit_core::SnapshotDraft as Snapshot;
-use culprit_model::ResolvedEngine;
+use culprit_model::Engine;
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::{
     Capability, CollectorNote,
@@ -133,7 +133,7 @@ pub async fn attach(
     path: &Path,
     options: &SnapshotOptions,
     found: bool,
-    engine: ResolvedEngine,
+    engine: Engine,
     authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
     let server = culprit_model::ResolvedServer::open(&snapshot.server, engine)?;
@@ -344,23 +344,19 @@ impl LogLines {
     }
 }
 
-fn read_file(path: &Path, engine: ResolvedEngine) -> Result<(&'static str, Aggregator, Option<Message>)> {
+fn read_file(path: &Path, engine: Engine) -> Result<(&'static str, Aggregator, Option<Message>)> {
     read_file_with_limits(path, engine, LogLimits::default())
 }
 
 fn read_file_with_limits(
     path: &Path,
-    engine: ResolvedEngine,
+    engine: Engine,
     limits: LogLimits,
 ) -> Result<(&'static str, Aggregator, Option<Message>)> {
     read_lines(path, engine, LogLines::open(path, limits)?)
 }
 
-fn read_lines(
-    path: &Path,
-    engine: ResolvedEngine,
-    mut lines: LogLines,
-) -> Result<(&'static str, Aggregator, Option<Message>)> {
+fn read_lines(path: &Path, engine: Engine, mut lines: LogLines) -> Result<(&'static str, Aggregator, Option<Message>)> {
     let mut sample = Vec::new();
     let mut sample_bytes = 0;
     while sample.len() < SAMPLE_LINES && sample_bytes < SAMPLE_BYTES as usize {
@@ -399,7 +395,7 @@ mod tests {
 
     use super::*;
 
-    fn sqlite() -> ResolvedEngine {
+    fn sqlite() -> Engine {
         culprit_portable_roster::builtin_roster().resolve(&culprit_portable_roster::engine_ids::SQLITE).unwrap()
     }
 

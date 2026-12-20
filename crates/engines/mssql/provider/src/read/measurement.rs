@@ -417,7 +417,7 @@ impl SqlServerSession for MeasuredRead {
         self.owner.observe_session_work(observation);
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.owner.engine()
     }
 

@@ -286,7 +286,7 @@ pub struct Changes<Identity> {
 
 pub fn compare_queries<Identity>(
     connection: &str,
-    engine: crate::ResolvedEngine,
+    engine: crate::Engine,
     terminal_wording: Option<TerminalHistoryWording>,
     data: PeriodData,
     options: &CompareOptions,
@@ -789,7 +789,7 @@ pub fn range_times(start: &str, end: &str) -> (String, String) {
 
 pub fn compare_in<Identity>(
     connection: &str,
-    engine: crate::ResolvedEngine,
+    engine: crate::Engine,
     data: PeriodData,
     options: &CompareOptions,
 ) -> Changes<Identity> {

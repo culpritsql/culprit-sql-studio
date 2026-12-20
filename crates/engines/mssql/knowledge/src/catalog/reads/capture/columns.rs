@@ -9,7 +9,7 @@ use culprit_protocol::CollectionBudget;
 pub struct Columns;
 #[async_trait::async_trait]
 impl CatalogRecipe for Columns {
-    type Layout = (usize, culprit_model::ResolvedEngine);
+    type Layout = (usize, culprit_model::Engine);
     const READ: CatalogRead = CatalogRead::Columns;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))

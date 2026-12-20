@@ -273,7 +273,7 @@ fn say(text: &str, args: &[(&str, Arg)]) -> String {
 use culprit_model::Capability;
 
 /// Every word an engine says, one line each.
-fn words(owner: culprit_model::ResolvedEngine) -> Vec<String> {
+fn words(owner: culprit_model::Engine) -> Vec<String> {
     let engine = owner.id();
     let spec = owner.spec();
     let facts = owner.facts();

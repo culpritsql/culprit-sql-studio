@@ -364,7 +364,7 @@ fn qualify_candidates(
     after: &BTreeMap<usize, RequestPoint>,
     mut payloads: BTreeMap<usize, (Payload, Payload)>,
     observation: &mut NativeWriterObservation,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<()> {
     for (index, (original, current)) in focus.candidates.iter().zip(&mut observation.candidates).enumerate() {
         let first = before.get(&index).ok_or_else(invalid_data)?;

@@ -15,7 +15,7 @@ use culprit_checks::views::incident_history::{HistoryRevision, explain};
 use culprit_evidence::reader_contract::archive::{
     ArchiveDomain, ArchiveSource, ArchivedRow, RetainedPlan, WindowReport,
 };
-use culprit_model::{ResolvedEngine, Result, Roster, error_detail::DeliveryProblem, t};
+use culprit_model::{Engine, Result, Roster, error_detail::DeliveryProblem, t};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::WarehouseAnalysisLimitations;
 use culprit_protocol::{
@@ -107,7 +107,7 @@ impl ArchiveDomain for NativeRange {
         row.definition_payloads()
     }
 
-    fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<RetainedPlan<Plan>> {
+    fn retained_plan(text: &str, owner: Engine, roster: &Roster) -> Result<RetainedPlan<Plan>> {
         let scope = crate::analysis::plan_presentation::scope(roster);
         let Some(mut plan) = scope.read_retained(text, &owner.id(), |_, _| {})? else {
             return Ok(RetainedPlan::Unavailable(t!("artifact.reader.plan_unavailable")));

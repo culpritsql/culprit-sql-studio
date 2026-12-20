@@ -11,7 +11,7 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-use culprit_model::{Profile, ResolvedEngine, Roster};
+use culprit_model::{Engine, Profile, Roster};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -85,7 +85,7 @@ pub struct InventoryDiscovery(pub(crate) DiscoveryResult);
 
 /// Nonblank targets with their owners admitted before any target policy is read.
 pub struct InventoryTargets<'a> {
-    pub items: Vec<(&'a DiscoveredDatabase, ResolvedEngine)>,
+    pub items: Vec<(&'a DiscoveredDatabase, Engine)>,
     pub aws_owner: Option<String>,
 }
 
@@ -285,13 +285,13 @@ struct AmbiguousOwner;
 fn unique_owner(
     roster: &Roster,
     claims: impl Fn(&Profile) -> bool,
-) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+) -> std::result::Result<Option<Engine>, AmbiguousOwner> {
     let mut owners = roster.engines().filter(|owner| claims(owner.spec()));
     let first = owners.next();
     if owners.next().is_some() { Err(AmbiguousOwner) } else { Ok(first) }
 }
 
-fn azure_owner(roster: &Roster, resource_type: &str) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+fn azure_owner(roster: &Roster, resource_type: &str) -> std::result::Result<Option<Engine>, AmbiguousOwner> {
     unique_owner(roster, |profile| {
         profile.azure_discovery().is_some_and(|azure| azure.resource_type.eq_ignore_ascii_case(resource_type))
     })
@@ -400,7 +400,7 @@ pub(crate) async fn aws_rds_in(
     paging::aws_rds(client, regions, terms, scope).await
 }
 
-fn rds_owner(roster: &Roster, tag: &str) -> std::result::Result<Option<ResolvedEngine>, AmbiguousOwner> {
+fn rds_owner(roster: &Roster, tag: &str) -> std::result::Result<Option<Engine>, AmbiguousOwner> {
     unique_owner(roster, |profile| profile.connection.cloud_discovery.is_some_and(|service| service.matches_rds(tag)))
 }
 

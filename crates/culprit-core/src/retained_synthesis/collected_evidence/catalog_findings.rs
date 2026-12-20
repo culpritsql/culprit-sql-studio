@@ -28,7 +28,7 @@ pub fn analyze_catalog_originals_in(
     originals: &[&NativeProjection<'_>],
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Result<RetainedCatalogAnalysis> {
     if !supports_catalog_findings(primary) {
         return Err(locate_error!(invalid()));

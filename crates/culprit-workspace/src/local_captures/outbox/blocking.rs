@@ -5,7 +5,7 @@ use culprit_model::error::Result;
 
 pub(super) fn explain(
     capture: CompletedBlocking,
-    owner: Option<culprit_model::ResolvedEngine>,
+    owner: Option<culprit_model::Engine>,
     roster: &culprit_model::Roster,
 ) -> Result<LocalBlockingAnalysis> {
     let report = {

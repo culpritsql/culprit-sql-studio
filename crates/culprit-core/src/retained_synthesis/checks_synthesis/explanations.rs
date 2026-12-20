@@ -11,8 +11,8 @@ pub(crate) mod job_history;
 pub mod mssql;
 use super::IncidentReferences;
 use super::{
-    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal,
-    ResolvedEngine, Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
+    DerivedIncidentQuery, DiagnosticEpisode, DiagnosticOriginalCondition, DiagnosticReport, DiagnosticSignal, Engine,
+    Result, RetainedAccess, Roster, SnapshotDataset, TelemetryRecord, invalid,
 };
 use crate::retained_synthesis::collected_evidence::native_operations::{OperationalProjection, declared_meaning};
 use culprit_evidence::original_projection::admit_originals_in;
@@ -189,7 +189,7 @@ pub(crate) fn operational_point<'a>(
 pub fn current_work(
     original: &NativeProjection<'_>,
     position: usize,
-    owner: ResolvedEngine,
+    owner: Engine,
     roster: &Roster,
 ) -> Result<Explanation> {
     let point = SingleSource::original(original, owner, roster)?.input.focused_point(position)?;

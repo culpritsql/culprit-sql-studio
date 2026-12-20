@@ -11,7 +11,7 @@ use super::{
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
 use crate::settings::cohort::PostgresSettingsContext;
-use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, SharedResourceIdentity};
+use culprit_model::{Engine, Error, ErrorCode, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, NativeReadContext, SnapshotRecheck,
     SnapshotScope, SourcePartition,
@@ -19,7 +19,7 @@ use culprit_protocol::{
 };
 
 pub struct PageRequest {
-    pub owner: ResolvedEngine,
+    pub owner: Engine,
     pub subject: CollectionSubject,
     pub required_major: Option<u32>,
     pub budget: CollectionBudget,

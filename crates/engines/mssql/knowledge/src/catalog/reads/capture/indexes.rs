@@ -9,7 +9,7 @@ use culprit_protocol::CollectionBudget;
 pub struct Indexes;
 #[async_trait::async_trait]
 impl CatalogRecipe for Indexes {
-    type Layout = (indexes::Layout, culprit_model::ResolvedEngine);
+    type Layout = (indexes::Layout, culprit_model::Engine);
     const READ: CatalogRead = CatalogRead::Indexes;
     async fn layout<R: SqlServerSession>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Self::Layout> {
         Ok((

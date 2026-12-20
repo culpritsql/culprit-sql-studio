@@ -8,7 +8,7 @@ use crate::{Provider, ProviderReadContext, ProviderReads, TelemetryProvider};
 use culprit_core::{LiveState, SnapshotAcquisition};
 use culprit_model::ComponentVersion;
 use culprit_model::{
-    Ability, ResolvedEngine, ServerInfo,
+    Ability, Engine, ServerInfo,
     error::Result,
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
@@ -35,7 +35,7 @@ impl ProviderReads for SqliteBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-    fn engine(&self) -> ResolvedEngine {
+    fn engine(&self) -> Engine {
         self.0.engine()
     }
     fn source_shutdown(&self) -> SourceShutdown {

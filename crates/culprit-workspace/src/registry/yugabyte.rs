@@ -17,7 +17,7 @@ pub(super) struct YugabyteBinding(pub(super) YugabyteProvider);
 
 #[async_trait::async_trait]
 impl ProviderReads for YugabyteBinding {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.0.engine()
     }
     fn collector_version(&self) -> culprit_model::ComponentVersion {

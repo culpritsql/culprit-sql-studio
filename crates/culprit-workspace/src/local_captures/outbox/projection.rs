@@ -4,13 +4,13 @@ use crate::collector::outbox::{
     CompletedActivity, CompletedBlocking, CompletedDiagnostics, CompletedResourceSamples, InspectedCaptureManifest,
     QueryHistoryReadKind,
 };
-use culprit_model::{EngineId, ResolvedEngine, Roster};
+use culprit_model::{Engine, EngineId, Roster};
 
 pub(super) struct CaptureProjection {
     analysis: LocalCaptureAnalysisKind,
     budget: CompletedCaptureBudget,
     roster: Arc<Roster>,
-    owner: Option<ResolvedEngine>,
+    owner: Option<Engine>,
     #[cfg(test)]
     boundary: Option<ProjectionBoundary>,
 }
@@ -146,7 +146,7 @@ impl CaptureProjection {
         })
     }
 
-    fn source_owner(&self, source: &CollectionDescription) -> Result<ResolvedEngine> {
+    fn source_owner(&self, source: &CollectionDescription) -> Result<Engine> {
         let engine = source.target.engine();
         if let Some(owner) = self.owner {
             require_owner(&engine, &self.roster, Some(&owner.id()))?;
@@ -156,7 +156,7 @@ impl CaptureProjection {
         }
     }
 
-    fn admit_records(&self, source: &CollectionDescription, records: &[ExportedRecord]) -> Result<ResolvedEngine> {
+    fn admit_records(&self, source: &CollectionDescription, records: &[ExportedRecord]) -> Result<Engine> {
         let owner = self.source_owner(source)?;
         culprit_evidence::original_projection::admit_records_in(source, records.iter(), &self.roster)?;
         Ok(owner)

@@ -1,9 +1,7 @@
 use culprit_model::plan::{NodeKind, PlanKind, PlanNode, PortablePlan};
-use culprit_model::{
-    AdviceDisclosure, AdviceSql, EngineId, Profile, Properties, ResolvedEngine, Roster, present_advice,
-};
+use culprit_model::{AdviceDisclosure, AdviceSql, Engine, EngineId, Profile, Properties, Roster, present_advice};
 
-pub(super) fn fixture_engine(roster: &Roster, id: &EngineId) -> ResolvedEngine {
+pub(super) fn fixture_engine(roster: &Roster, id: &EngineId) -> Engine {
     roster.require(id).unwrap()
 }
 

@@ -5,7 +5,7 @@ use culprit_model::engine_access::PlanView;
 use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::plan::{PlanRunContext, PlanRunTimes};
 use culprit_model::workload::{PlanVariant, QueryStat};
-use culprit_model::{ResolvedEngine, Roster};
+use culprit_model::{Engine, Roster};
 
 /// A run projection from the exact row and attached plan in a checked snapshot.
 pub struct WorkloadPlan<'a, F: NativePlanFacts, C, V, W> {
@@ -18,7 +18,7 @@ impl<'a, F: NativePlanFacts, C, R, W> WorkloadPlan<'a, F, C, PlanVariant<R>, W> 
     pub fn open(
         view: PlanView<'a, F>,
         queries: &'a [QueryStat<PlanWire<F>, C, PlanVariant<R>, W>],
-        engine: ResolvedEngine,
+        engine: Engine,
         roster: &Roster,
         row: &'a QueryStat<PlanWire<F>, C, PlanVariant<R>, W>,
     ) -> Option<Self> {

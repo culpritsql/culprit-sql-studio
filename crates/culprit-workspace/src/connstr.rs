@@ -1,7 +1,7 @@
 //! Turns whatever a person pastes (URL, ADO, JDBC, libpq key/value, bare host) into a `ConnectionSpec`.
 
 use culprit_model::{
-    AuthKind, EngineId, ResolvedEngine, Roster,
+    AuthKind, Engine, EngineId, Roster,
     error::{Error, Result},
     t,
 };
@@ -258,7 +258,7 @@ fn is_url_credential_key(key: &str) -> bool {
 impl ConnectionDraft {
     /// Syntax and any explicit choice have precedence. Infer a missing owner only once the
     /// active roster is known, before classifying options for either a paste or an import.
-    fn resolve_engine(&mut self, roster: &Roster) -> Result<Option<ResolvedEngine>> {
+    fn resolve_engine(&mut self, roster: &Roster) -> Result<Option<Engine>> {
         if self.spec.engine.is_none() {
             self.spec.engine = guess_engine(&self.spec.host, self.spec.port, roster);
         }
@@ -432,7 +432,7 @@ pub fn parse_secret_in(
     input: &culprit_model::Secret,
     picked: Option<EngineId>,
     roster: &Roster,
-) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+) -> Result<(ConnectionSpec, Option<Engine>)> {
     parse_as_in(input.expose_secret(), picked, roster)
 }
 
@@ -481,7 +481,7 @@ pub(crate) fn parse_as_in(
     input: &str,
     picked: Option<EngineId>,
     roster: &Roster,
-) -> Result<(ConnectionSpec, Option<ResolvedEngine>)> {
+) -> Result<(ConnectionSpec, Option<Engine>)> {
     parse_as_with_ignored_in(input, picked, roster).map(|(spec, engine, _)| (spec, engine))
 }
 
@@ -489,7 +489,7 @@ pub(crate) fn parse_as_with_ignored_in(
     input: &str,
     picked: Option<EngineId>,
     roster: &Roster,
-) -> Result<(ConnectionSpec, Option<ResolvedEngine>, Vec<String>)> {
+) -> Result<(ConnectionSpec, Option<Engine>, Vec<String>)> {
     let mut draft = select_engine(input, picked, Some(roster))?;
     let engine = draft.resolve_engine(roster)?;
     let (spec, ignored) = draft.complete(engine.map(|owner| owner.spec()), roster)?;

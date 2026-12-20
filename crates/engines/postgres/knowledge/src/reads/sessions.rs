@@ -2,7 +2,7 @@
 //! Native PID signalling still has a check-to-signal race.
 use super::native::{self, local_context::Context};
 use crate::{backend_activity::LiveSessions, family::session::actions};
-use culprit_model::{Environment, Error, ResolvedEngine, Result, SessionAction, session_number, t};
+use culprit_model::{Engine, Environment, Error, Result, SessionAction, session_number, t};
 use culprit_protocol::{
     CollectionBudget, Session, SessionActionOutcome, SessionActionTarget,
     text_query::{ArrayParameter, QueryRead},
@@ -15,7 +15,7 @@ pub async fn live(
     reader: &mut impl QueryRead,
     host: &str,
     port: u16,
-    owner: ResolvedEngine,
+    owner: Engine,
     environment: Environment,
     budget: &CollectionBudget,
 ) -> Result<LiveSessions> {

@@ -8,7 +8,7 @@ use super::{
 };
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{
-    ResolvedEngine, Result, derived_diagnosis::CollectedQueryPopulation, engine_access::EngineAccess, locate_error,
+    Engine, Result, derived_diagnosis::CollectedQueryPopulation, engine_access::EngineAccess, locate_error,
 };
 use culprit_protocol::{
     CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow, TelemetryStream,
@@ -22,7 +22,7 @@ mod report;
 
 /// The host binds catalog evidence and parsing to the admitted native owner.
 pub struct WindowCatalog<C> {
-    pub engine: ResolvedEngine,
+    pub engine: Engine,
     pub inputs: Vec<DerivedInputReference>,
     pub context: C,
 }

@@ -58,7 +58,7 @@ pub fn original(
     row: &NativeRow,
     limits: &Limits,
     origin: Option<PlanInputOrigin<'_>>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<DefinitionRead<MssqlCachedDefinition>> {
     let context = cached_statements::context_in(row, engine.grammar())?;
     let module_parameters = crate::plan_cache::reads::relational_inputs::parameters(row, &context)?;

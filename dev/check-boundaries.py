@@ -3517,16 +3517,14 @@ def verify_lower_transport_manifests(root=ROOT):
 def verify_narrow_browser_plan_surface(root=ROOT):
     entries = (ROSTER_PATH / "src/plan_entries.rs", ROSTER_PATH / "src/plan_edit.rs", ROSTER_PATH / "src/plan_lift.rs",
                Path("crates/culprit-wasm/src/lib.rs"))
-    wide = (r"culprit_core|builtin_roster|builtin_subset|ResolvedEngine|Roster|Profile|PROFILE"
+    wide = (r"culprit_core|builtin_roster|builtin_subset|Engine|Roster|Profile|PROFILE"
             r"|ConnectionProfile|ReportingProfile|CapabilityProfile|CONNECTION|REPORTING|CAPABILITIES")
-    entry_reference = re.compile(rf"\b(?:{wide}|Engine)\b")
+    profile_reference = re.compile(rf"\b(?:{wide})\b")
     for path in entries:
         source = mask_tokens((root / path).read_text(), literals=True)
-        if forbidden := entry_reference.search(source):
+        if forbidden := profile_reference.search(source):
             raise RuntimeError(f"{path}: narrow browser plan surface references {forbidden[0]}")
 
-    # Engine is also a quoting style in a dialect.
-    profile_reference = re.compile(rf"\b(?:{wide})\b")
     crates = root / "crates"
     sources = set((crates / "culprit-plans/src").rglob("*.rs"))
     for portable in (crates / "engines").glob("*/portable/src"):
@@ -3535,7 +3533,10 @@ def verify_narrow_browser_plan_surface(root=ROOT):
             sources.update((portable / stem).rglob("*.rs"))
     for path in sorted(sources):
         source = without_native_browser_items(production_source(path.read_text()))
-        if forbidden := profile_reference.search(mask_tokens(source, literals=True)):
+        # Quoting an identifier uses an enum variant without admitting an engine profile.
+        code = mask_tokens(source, literals=True)
+        code = re.sub(r"\bAdviceIdentifierQuote\s*::\s*Engine\b", "", code)
+        if forbidden := profile_reference.search(code):
             raise RuntimeError(f"{path.relative_to(root)}: narrow browser plan surface references {forbidden[0]}")
 
 

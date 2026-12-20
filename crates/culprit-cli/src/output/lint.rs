@@ -3,7 +3,7 @@
 use super::{BLUE, BOLD, DIM, Format, Out, sarif};
 use culprit_core::{Finding, Report, ResolvedSnapshot};
 use culprit_model::{AdvicePresentation, FindingId};
-use culprit_model::{ResolvedEngine, error::Result, t};
+use culprit_model::{Engine, error::Result, t};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -101,7 +101,7 @@ fn relative_uri(file: &Path) -> Option<String> {
 }
 
 impl Out {
-    pub(crate) fn lint_sql(&self, report: &Report, annotations: &[Annotation], engine: ResolvedEngine) -> Result<()> {
+    pub(crate) fn lint_sql(&self, report: &Report, annotations: &[Annotation], engine: Engine) -> Result<()> {
         let target = AdvicePresentation::redacted_for(engine);
         let diagnostics = report.findings.iter().zip(annotations);
         if self.format == Format::Sarif {

@@ -1,5 +1,5 @@
 //! Select bounded, earlier observations. Each source owner checks its own counter populations.
-use super::{ResolvedEngine, ScanHistory, Snapshot};
+use super::{Engine, ScanHistory, Snapshot};
 use crate::operations;
 use culprit_checks::history::baselines::{
     CounterWindow, GROWTH_CANDIDATES, MAX_COUNTER_READS, UnchangedCounters, growth_cutoff, predates,
@@ -49,7 +49,7 @@ pub fn apply_operations(
     history: &impl ScanHistory,
     snapshot: &mut Snapshot,
     immediate: Option<&Snapshot>,
-    engine: ResolvedEngine,
+    engine: Engine,
 ) {
     if !operations::has_baseline_inputs(snapshot) {
         return;

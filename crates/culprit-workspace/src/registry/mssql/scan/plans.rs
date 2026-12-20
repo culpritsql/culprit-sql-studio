@@ -35,7 +35,7 @@ pub(super) fn roster() -> culprit_model::Roster {
     culprit_portable_roster::builtin_roster()
 }
 
-pub(super) fn mssql_owner() -> culprit_model::ResolvedEngine {
+pub(super) fn mssql_owner() -> culprit_model::Engine {
     roster().require(&engine_ids::MSSQL).unwrap()
 }
 

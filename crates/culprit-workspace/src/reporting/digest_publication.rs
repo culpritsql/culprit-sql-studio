@@ -9,7 +9,7 @@ use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::reports::digest::{Digest, DigestFinding};
 use culprit_model::{
-    ResolvedEngine,
+    Engine,
     error::{Error, Result},
     t,
 };
@@ -86,12 +86,7 @@ impl<'a> PublicIds<'a> {
     }
 }
 
-pub(super) fn project(
-    digest: &mut Digest,
-    report: &Report,
-    owner: ResolvedEngine,
-    previous: Option<&Report>,
-) -> Result<()> {
+pub(super) fn project(digest: &mut Digest, report: &Report, owner: Engine, previous: Option<&Report>) -> Result<()> {
     let ids = PublicIds::for_report(report);
     ids.rows(&mut digest.findings)?;
     ids.rows(&mut digest.top)?;

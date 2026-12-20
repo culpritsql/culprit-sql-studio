@@ -15,12 +15,10 @@ use culprit_protocol::{
 mod mssql;
 mod originals;
 mod replication_pressure;
-pub use replication_pressure::ReplicationHistoryFrame;
-pub(in crate::telemetry) use replication_pressure::{authenticates_member_interval, contains_member_interval};
-/// Public name used by embedders of the sustained-pressure detector.
-pub type ReplicationPressureFrame = ReplicationHistoryFrame;
 pub use mssql::observe_diagnostic_page_tasks;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
+pub use replication_pressure::ReplicationHistoryFrame;
+pub(in crate::telemetry) use replication_pressure::{authenticates_member_interval, contains_member_interval};
 
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 

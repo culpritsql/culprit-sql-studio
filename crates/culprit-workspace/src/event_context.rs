@@ -13,7 +13,7 @@ use culprit_checks::history::{periods, trends::Counters};
 use culprit_cloud::MetricsRequest;
 use culprit_core::analysis::history::counters;
 use culprit_model::{
-    OwnerVisitor, ResolvedEngine,
+    Engine, OwnerVisitor,
     engine_access::EngineAccess,
     error::{Error, ErrorCode, Result},
     t,
@@ -190,7 +190,7 @@ impl Timeline<'_> {
         out: &mut culprit_core::Changes,
         request: &changes::ChangeRequest,
         live: Vec<culprit_core::ChangeEvent>,
-        engine: ResolvedEngine,
+        engine: Engine,
     ) -> Result<()> {
         require_job_event_owners(&live, EngineAccess::admitted(engine))?;
         let (Some(start), Some(end)) =
@@ -210,7 +210,7 @@ impl Timeline<'_> {
     async fn event_candidates(
         &self,
         route: &SavedRoute,
-        engine: ResolvedEngine,
+        engine: Engine,
         metrics: MetricsRequest,
         cloud: Option<bool>,
         notes: &mut Vec<String>,

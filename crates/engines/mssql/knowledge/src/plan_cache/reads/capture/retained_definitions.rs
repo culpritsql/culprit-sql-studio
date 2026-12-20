@@ -49,7 +49,7 @@ pub struct Layout {
     native: retained_definitions::Layout,
     bindings: crate::plan_cache::reads::relational_inputs::Bindings,
     selection: Option<CachedStatementContext>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 }
 #[async_trait::async_trait]
 impl CacheRecipe for RetainedPlans {

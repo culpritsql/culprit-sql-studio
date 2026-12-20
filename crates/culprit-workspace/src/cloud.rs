@@ -8,7 +8,7 @@ use culprit_cloud::{CloudHttp, JsonReply};
 #[cfg(feature = "auth-azure")]
 use culprit_model::error::HttpFailure;
 use culprit_model::{
-    ResolvedEngine,
+    Engine,
     cloud::CloudSignals,
     error::{Error, Result},
     i18n::Message,
@@ -64,7 +64,7 @@ pub(crate) fn unavailable(error: &Error) -> Message {
     }
 }
 
-pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
+pub(crate) fn metadata(engine: Engine, name: &str, host: &str, database: Option<&str>) -> CloudConnection {
     let profile = engine.spec();
     CloudConnection {
         name: name.into(),

@@ -8,7 +8,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, PlanPolicy, ResolvedEngine,
+    CaptureIdentity, CaptureRevision, Engine, PlanPolicy,
     coverage::StateSourceCoverage,
     identity::DatabaseIdentity,
     plan::{DefinitionPayload, digest, facts::RelationalInputKind},
@@ -28,7 +28,7 @@ use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{NativeReadContext, SourcePartition};
 
-fn mssql_owner() -> ResolvedEngine {
+fn mssql_owner() -> Engine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
 }
 

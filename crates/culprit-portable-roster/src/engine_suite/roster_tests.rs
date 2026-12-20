@@ -1,5 +1,5 @@
 use crate as culprit_portable_roster;
-use culprit_model::{EngineRefusal, Profile, ResolvedEngine, Roster, RosterBuildError};
+use culprit_model::{Engine, EngineRefusal, Profile, Roster, RosterBuildError};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -14,7 +14,7 @@ macro_rules! assert_not_implemented {
             }
             impl<T: ?Sized> Probe<()> for T {}
             impl<T: ?Sized + $trait> Probe<u8> for T {}
-            let _ = <ResolvedEngine as Probe<_>>::check;
+            let _ = <Engine as Probe<_>>::check;
         };
     };
 }
@@ -105,7 +105,7 @@ fn handle_equality_and_hash_use_only_the_id() {
     assert!(!std::ptr::eq(handle.spec(), other_profile.spec()));
     assert_eq!(copied, other_profile);
     assert_eq!(HashSet::from([handle, other_profile]).len(), 1);
-    let hash = |engine: ResolvedEngine| {
+    let hash = |engine: Engine| {
         let mut state = DefaultHasher::new();
         engine.hash(&mut state);
         state.finish()

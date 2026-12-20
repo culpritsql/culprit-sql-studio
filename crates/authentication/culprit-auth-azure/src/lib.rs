@@ -1,6 +1,6 @@
 //! Explicit unattended Azure credentials. No CLI, device-code, refresh-token or keychain fallback.
 use culprit_model::{
-    Error, ErrorCode, ResolvedEngine, Result, Secret, authentication_endpoint::entra_host_allowed_for_suffixes, t,
+    Engine, Error, ErrorCode, Result, Secret, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -90,7 +90,7 @@ impl IdentityConfig {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Audience(String);
 impl Audience {
-    pub fn database(engine: ResolvedEngine) -> Result<Self> {
+    pub fn database(engine: Engine) -> Result<Self> {
         database_resource(engine).map(|value| Self(value.into()))
     }
     pub fn storage() -> Self {
@@ -106,7 +106,7 @@ impl Audience {
         &self.0
     }
 }
-fn database_resource(engine: ResolvedEngine) -> Result<&'static str> {
+fn database_resource(engine: Engine) -> Result<&'static str> {
     engine.spec().connection.authentication.and_then(|policy| policy.entra_resource).ok_or_else(configuration_error)
 }
 
@@ -245,11 +245,7 @@ impl AzureCredential {
         Ok(caches.entry(audience.clone()).or_default().clone())
     }
     /// Host validation applies before acquisition, including when a token already exists in memory.
-    pub async fn database_token(
-        &self,
-        owner: culprit_model::ResolvedEngine,
-        host: &str,
-    ) -> Result<culprit_model::Secret> {
+    pub async fn database_token(&self, owner: culprit_model::Engine, host: &str) -> Result<culprit_model::Secret> {
         if !entra_host_allowed_for_suffixes(host, owner.spec().entra_allowed_host_suffixes()) {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
@@ -342,7 +338,7 @@ pub fn is_guid(text: &str) -> bool {
 pub mod entra;
 pub mod interactive_http;
 
-fn database_credential(engine: ResolvedEngine, token: Secret) -> culprit_auth::DatabaseCredential {
+fn database_credential(engine: Engine, token: Secret) -> culprit_auth::DatabaseCredential {
     let username = engine
         .spec()
         .connection
@@ -354,7 +350,7 @@ fn database_credential(engine: ResolvedEngine, token: Secret) -> culprit_auth::D
 }
 
 #[cfg(test)]
-fn test_engine(tag: &'static str) -> ResolvedEngine {
+fn test_engine(tag: &'static str) -> Engine {
     let id = culprit_model::EngineId::from_static(tag);
     culprit_portable_roster::builtin_roster().require(&id).unwrap()
 }

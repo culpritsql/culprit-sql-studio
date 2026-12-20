@@ -1892,6 +1892,9 @@ class PlanManifestBoundaryTests(unittest.TestCase):
             with self.subTest(path=path):
                 helper = self.root / path
                 helper.parent.mkdir(parents=True, exist_ok=True)
+                helper.write_text('use culprit_model::{Engine as FullEngine, PlanPolicy};')
+                with self.assertRaisesRegex(RuntimeError, r"narrow browser plan surface references Engine"):
+                    BOUNDARIES.verify_narrow_browser_plan_surface(self.root)
                 helper.write_text('use crate::PROFILE as all_policy;')
                 with self.assertRaisesRegex(RuntimeError, r"narrow browser plan surface references PROFILE"):
                     BOUNDARIES.verify_narrow_browser_plan_surface(self.root)

@@ -6,7 +6,7 @@ use culprit_plans::PlanReadError;
 use std::sync::OnceLock;
 
 use culprit_core::{Report, ResolvedReport, ResolvedSnapshot, SnapshotDraft as Snapshot};
-use culprit_model::{EngineId, ResolvedEngine, Roster};
+use culprit_model::{Engine, EngineId, Roster};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
 
@@ -15,7 +15,7 @@ pub fn fixture_roster() -> &'static Roster {
     ROSTER.get_or_init(culprit_portable_roster::builtin_roster)
 }
 
-pub fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> ResolvedEngine {
+pub fn fixture_engine(id: impl std::borrow::Borrow<EngineId>) -> Engine {
     fixture_roster().require(id.borrow()).unwrap()
 }
 

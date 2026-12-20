@@ -1,7 +1,7 @@
 //! Closed positive source conditions feed the existing journal. They never authorize a new native question.
 use super::{
     Baseline, CollectionDescription, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEpisode,
-    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReplicationPressureFrame, Result,
+    DiagnosticObservationUpdate, DiagnosticRecoveryProof, DiagnosticSignal, ReplicationHistoryFrame, Result,
     TelemetryRecord, invalid,
 };
 use crate::telemetry::DiagnosticScope;
@@ -20,7 +20,7 @@ pub type DiagnosticOriginalRow<'a> = culprit_protocol::DiagnosticOriginalRow<'a,
 /// A complete immutable input roster qualifies request generations once before any point is selected.
 /// The caller still authenticates the original manifest; this owner never opens a source or grants an action.
 pub struct DiagnosticOriginalEvidence {
-    pressure: Option<ReplicationPressureFrame>,
+    pressure: Option<ReplicationHistoryFrame>,
     counter_history: Option<CounterIncidentFrame>,
     groups: OriginalGroups<DiagnosticSignal, OriginalObservationVerdict>,
     scope: Arc<DiagnosticScope>,
@@ -58,7 +58,7 @@ impl DiagnosticOriginalEvidence {
             |signal, record| OriginalObservationVerdict::from_record(signal, source, record),
         )?;
         Ok(Self {
-            pressure: ReplicationPressureFrame::from_verified(&originals)?,
+            pressure: ReplicationHistoryFrame::from_verified(&originals)?,
             counter_history: CounterIncidentFrame::from_verified(&originals, &scope)?,
             groups,
             scope,
@@ -67,7 +67,7 @@ impl DiagnosticOriginalEvidence {
     pub fn with_replication_history(
         mut self,
         previous: Option<&DiagnosticCheckpoint>,
-        predecessors: &[ReplicationPressureFrame],
+        predecessors: &[ReplicationHistoryFrame],
     ) -> Result<Self> {
         let Some(frame) = &self.pressure else { return Ok(self) };
         let mut owned = BTreeSet::new();
@@ -134,7 +134,7 @@ impl DiagnosticOriginalEvidence {
         self.counter_history
     }
 
-    pub fn replication_frame(&self) -> Option<&ReplicationPressureFrame> {
+    pub fn replication_frame(&self) -> Option<&ReplicationHistoryFrame> {
         self.pressure.as_ref()
     }
 

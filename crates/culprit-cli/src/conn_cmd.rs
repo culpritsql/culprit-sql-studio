@@ -5,7 +5,7 @@ use clap::{
     Args, Subcommand,
     builder::{PossibleValue, TypedValueParser},
 };
-use culprit_model::{AuthKind, Environment, ResolvedEngine, ResolvedServer, Roster, Secret, error::Error};
+use culprit_model::{AuthKind, Engine, Environment, ResolvedServer, Roster, Secret, error::Error};
 use culprit_workspace::{Cloud, ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
@@ -352,7 +352,7 @@ fn admitted_rows<'a, T>(
     rows: &'a [T],
     roster: &Roster,
     id: impl Fn(&T) -> &culprit_model::EngineId,
-) -> culprit_model::error::Result<Vec<(&'a T, ResolvedEngine)>> {
+) -> culprit_model::error::Result<Vec<(&'a T, Engine)>> {
     rows.iter().map(|row| Ok((row, roster.require(id(row))?))).collect()
 }
 

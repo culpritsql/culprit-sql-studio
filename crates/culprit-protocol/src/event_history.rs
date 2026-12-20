@@ -1,7 +1,7 @@
 //! A retained event and its separately qualified history window.
 
 use culprit_model::{
-    ErrorCode, MeasurementScope, Profile, ResolvedEngine, Result, parse_utc_instant,
+    Engine, ErrorCode, MeasurementScope, Profile, Result, parse_utc_instant,
     plan::deadlock::{Deadlock, DeadlockPattern, DeadlockProcess, DeadlockResource, redact_processes_and_resources_in},
     valid_digest,
 };
@@ -66,7 +66,7 @@ pub struct DeadlockEvent {
 }
 impl DeadlockEvent {
     /// Position and graph ordinal distinguish simultaneous events even after redaction aliases their labels.
-    pub fn graph(&self, source: &str, scope: MeasurementScope, owner: ResolvedEngine) -> Result<Deadlock> {
+    pub fn graph(&self, source: &str, scope: MeasurementScope, owner: Engine) -> Result<Deadlock> {
         if !self.is_valid() {
             return Err(culprit_model::error::Error::invalid(culprit_model::t!("collection.invalid_source")));
         }

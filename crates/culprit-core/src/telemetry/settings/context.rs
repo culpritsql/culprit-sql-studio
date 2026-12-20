@@ -45,7 +45,7 @@ impl NativeSettingsContext {
         })
     }
 
-    pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::ResolvedEngine) -> bool {
+    pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::Engine) -> bool {
         if engine.id() != server.engine || self.format.engine() != server.engine {
             return false;
         }

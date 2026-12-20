@@ -127,7 +127,7 @@ async fn recovery_rechecks_both_originals_before_making_a_sealed_result_ready() 
 
 #[tokio::test]
 async fn unavailable_parent_admission_keeps_the_sealed_capture_retryable() {
-    use culprit_model::{EngineId, ResolvedEngine, error_detail::OutboxProblem};
+    use culprit_model::{Engine, EngineId, error_detail::OutboxProblem};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -135,7 +135,7 @@ async fn unavailable_parent_admission_keeps_the_sealed_capture_retryable() {
 
     struct AdmitChildOnly(AtomicBool);
     impl culprit_protocol::CaptureFileAdmission<CollectionDescription, TelemetryRecord> for AdmitChildOnly {
-        fn require(&self, id: &EngineId) -> culprit_model::Result<ResolvedEngine> {
+        fn require(&self, id: &EngineId) -> culprit_model::Result<Engine> {
             if self.0.swap(true, Ordering::SeqCst) {
                 return Err(OutboxProblem::Storage.error());
             }

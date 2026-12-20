@@ -293,7 +293,7 @@ impl Pipeline {
         &self,
         snapshot: Snapshot,
         roster: &culprit_model::Roster,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
         self.run_with_contributions(snapshot, roster, engine, &Contributions::default())
     }
@@ -303,7 +303,7 @@ impl Pipeline {
         &self,
         snapshot: Snapshot,
         roster: &culprit_model::Roster,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         contributions: &Contributions,
     ) -> culprit_model::error::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
@@ -319,7 +319,7 @@ impl Pipeline {
         snapshot: Snapshot,
         extra: &[Arc<dyn Check>],
         roster: &culprit_model::Roster,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
     ) -> culprit_model::error::Result<Report> {
         let engine = crate::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
         let engines = culprit_model::CheckEngines::Admitted(roster);

@@ -88,7 +88,7 @@ impl OriginalHistoryPointer {
         manifest: &RangeManifest<D>,
         row: &ExportedRecord<Row>,
         ordinal: u32,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> Result<Option<Self>> {
         let Some(group_key) = row.record.original_group_key()? else { return Ok(None) };
         if ExportedRecord::new_in(&manifest.source, &manifest.capture, row.record.clone(), owner)? != *row {

@@ -1,7 +1,7 @@
 //! A retained graph is an observed event. Counts require both guaranteed native retention and a complete archive read.
 use super::invalid;
 use culprit_model::{
-    MeasurementScope, ResolvedEngine, Result, SourceId, SourceOutcome, SourceState,
+    Engine, MeasurementScope, Result, SourceId, SourceOutcome, SourceState,
     deadlock::{Deadlock, DeadlockReport},
     locate_error,
 };
@@ -14,7 +14,7 @@ pub struct History<'a> {
     scope: MeasurementScope,
     description: &'a EventHistoryDescription,
     duration: Duration,
-    owner: ResolvedEngine,
+    owner: Engine,
 }
 
 impl<'a> History<'a> {
@@ -22,7 +22,7 @@ impl<'a> History<'a> {
         source: &'a str,
         target: &CollectionTarget,
         description: &'a EventHistoryDescription,
-        owner: ResolvedEngine,
+        owner: Engine,
     ) -> Result<Self> {
         if owner.id() != target.engine() {
             return Err(locate_error!(invalid()));

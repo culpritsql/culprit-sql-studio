@@ -2,13 +2,13 @@
 use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
 use crate::{Report, SnapshotDraft as Snapshot, synthesis_report::RetainedReportParts};
 use culprit_check_kit::Contributions;
-use culprit_model::{EngineId, ResolvedEngine, Result, Roster, error_detail::DeliveryProblem};
+use culprit_model::{Engine, EngineId, Result, Roster, error_detail::DeliveryProblem};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RetainedAccess<'a> {
     roster: &'a Roster,
-    owner: ResolvedEngine,
+    owner: Engine,
 }
 
 impl<'a> RetainedAccess<'a> {
@@ -16,7 +16,7 @@ impl<'a> RetainedAccess<'a> {
         Ok(Self { roster, owner: roster.require(&id)? })
     }
 
-    pub(crate) fn bind(roster: &'a Roster, owner: ResolvedEngine, id: EngineId) -> Result<Self> {
+    pub(crate) fn bind(roster: &'a Roster, owner: Engine, id: EngineId) -> Result<Self> {
         if owner.id() != id {
             return Err(DeliveryProblem::Integrity.error());
         }
@@ -27,7 +27,7 @@ impl<'a> RetainedAccess<'a> {
         self.owner.id()
     }
 
-    pub(crate) fn owner(self) -> ResolvedEngine {
+    pub(crate) fn owner(self) -> Engine {
         self.owner
     }
 
@@ -35,7 +35,7 @@ impl<'a> RetainedAccess<'a> {
         self.roster
     }
 
-    pub(crate) fn plan_parser(roster: &'a Roster) -> impl Fn(ResolvedEngine, &str) -> Result<Option<Plan>> + 'a {
+    pub(crate) fn plan_parser(roster: &'a Roster) -> impl Fn(Engine, &str) -> Result<Option<Plan>> + 'a {
         let plans = crate::analysis::plan_presentation::scope(roster);
         move |owner, text| plans.read_retained(text, &owner.id(), |_, _| {})
     }

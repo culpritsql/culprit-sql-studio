@@ -5,7 +5,7 @@ use super::native::{
     schema, statements,
 };
 use crate::paged_capture::{PageHeader, PageRead as Recipe, PageRow};
-use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, t};
+use culprit_model::{Engine, Error, ErrorCode, Result, t};
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition,
     text_query::{ArrayParameter, NoticeRead, Row, check_declaration_limit},
@@ -73,14 +73,14 @@ struct Baseline {
 pub struct PageCapture {
     host: String,
     port: u16,
-    owner: ResolvedEngine,
+    owner: Engine,
     recipe: Recipe,
     budget: CollectionBudget,
     baseline: Option<Baseline>,
     rows_read: usize,
 }
 impl PageCapture {
-    pub fn new(host: String, port: u16, owner: ResolvedEngine, recipe: Recipe, budget: CollectionBudget) -> Self {
+    pub fn new(host: String, port: u16, owner: Engine, recipe: Recipe, budget: CollectionBudget) -> Self {
         Self { host, port, owner, recipe, budget, baseline: None, rows_read: 0 }
     }
 

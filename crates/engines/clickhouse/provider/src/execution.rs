@@ -6,7 +6,7 @@ use culprit_clickhouse_knowledge::reads::{
 use culprit_clickhouse_portable::plan::{self, ClickHousePlanFacts};
 use culprit_model::plan::ParsedPlan;
 use culprit_model::{
-    Error, ErrorCode, ResolvedEngine, Result,
+    Engine, Error, ErrorCode, Result,
     interactive::{ExplainMode, ResultSet},
     limits, message, sql,
 };
@@ -22,7 +22,7 @@ pub(super) async fn live(session: &impl Session) -> Result<LiveProcessesRead> {
     LiveProcesses::capture(session, &owner, LIVE_SQL_BYTES).await
 }
 
-fn read(sql: &str, engine: ResolvedEngine) -> Result<&str> {
+fn read(sql: &str, engine: Engine) -> Result<&str> {
     let statement = sql::single_statement_for_grammar(sql, engine.grammar())?;
     if !sql::reads_only_for_grammar(statement, engine) {
         return Err(Error::invalid(message!("provider.clickhouse.readonly")));

@@ -6,7 +6,7 @@ use crate::{Snapshot as CheckedSnapshot, SnapshotAcquisition, SnapshotDraft as S
 use culprit_model::NativeIdentity;
 use culprit_model::workload::{MAX_RUNTIME_POPULATIONS, RuntimePopulationCatalog};
 use culprit_model::{
-    ResolvedEngine, Roster, ServerInfo, WorkloadKind,
+    Engine, Roster, ServerInfo, WorkloadKind,
     error::Result,
     error_detail::CollectionStop,
     identity::DatabaseIdentity,
@@ -74,12 +74,7 @@ impl PopulationAcquisition {
     }
 
     /// Admit each source before the host attaches other evidence or publishes any result.
-    pub fn compose(
-        self,
-        owner: ResolvedEngine,
-        roster: &Roster,
-        options: &SnapshotOptions,
-    ) -> Result<PopulationSnapshots> {
+    pub fn compose(self, owner: Engine, roster: &Roster, options: &SnapshotOptions) -> Result<PopulationSnapshots> {
         let requested = self.requested.compose(owner, roster)?;
         let Some(selected) = self.selected else { return PopulationSnapshots::single(requested, options) };
         let populations = selected

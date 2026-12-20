@@ -41,7 +41,7 @@ pub struct CaptureFiles<D: CaptureFileDomain, References> {
     local_saved_binding: Option<crate::capture_binding::SavedBindingSeal>,
     outputs: Vec<OutputFile>,
     source_rechecked: bool,
-    owner: Option<culprit_model::ResolvedEngine>,
+    owner: Option<culprit_model::Engine>,
     admission: Arc<dyn CaptureFileAdmission<D::Description, D::Row>>,
     references: References,
 }
@@ -125,7 +125,7 @@ where
     }
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn test_admitted_owner(&self) -> Option<culprit_model::ResolvedEngine> {
+    pub fn test_admitted_owner(&self) -> Option<culprit_model::Engine> {
         self.owner
     }
 
@@ -146,7 +146,7 @@ where
         self.persist()
     }
 
-    fn check_description(&self, description: &D::Description) -> Result<culprit_model::ResolvedEngine> {
+    fn check_description(&self, description: &D::Description) -> Result<culprit_model::Engine> {
         D::describe(&self.manifest.request, description)?;
         let id = self.owner.map_or_else(|| D::Row::source_owner(description), |owner| owner.id());
         culprit_model::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {

@@ -12,7 +12,7 @@ use culprit_model::{
     plan::{ParsedPlan, PlanAdmission, PortablePlan},
 };
 use culprit_model::{
-    ResolvedEngine, ServerInfo,
+    Engine, ServerInfo,
     changes::{PeriodData, QueryPeriods},
     error::Result,
     identity::DatabaseIdentity,
@@ -42,7 +42,7 @@ impl ClickHouseBinding {
 struct ReadObservation(ProviderReadContext);
 
 impl StatementObserver for ReadObservation {
-    fn statement_started(&self, owner: ResolvedEngine) -> StatementSettlement {
+    fn statement_started(&self, owner: Engine) -> StatementSettlement {
         let reader = self.0.reader(owner.id());
         reader.setup_not_applicable();
         reader.checkpoint(1, None);
@@ -52,7 +52,7 @@ impl StatementObserver for ReadObservation {
 
 #[async_trait::async_trait]
 impl ProviderReads for ClickHouseBinding {
-    fn engine(&self) -> ResolvedEngine {
+    fn engine(&self) -> Engine {
         self.0.engine()
     }
     fn collector_version(&self) -> ComponentVersion {
@@ -185,7 +185,7 @@ impl Provider for ClickHouseBinding {
     }
 }
 
-struct PlanOwner(ResolvedEngine);
+struct PlanOwner(Engine);
 
 impl PlanAdmission for PlanOwner {
     fn admit(&self, id: &EngineId) -> ResolveResult<()> {
@@ -193,7 +193,7 @@ impl PlanAdmission for PlanOwner {
     }
 }
 
-fn bind_plan(owner: ResolvedEngine, portable: PortablePlan, native: Option<ClickHousePlanFacts>) -> Result<Plan> {
+fn bind_plan(owner: Engine, portable: PortablePlan, native: Option<ClickHousePlanFacts>) -> Result<Plan> {
     let admission = PlanOwner(owner);
     let scope: culprit_plans::PlanScope<'_, AnyNativePlan, ExtendedEventsBatch> =
         culprit_plans::PlanScope { registrations: PLAN_REGISTRATIONS, admission: Some(&admission) };

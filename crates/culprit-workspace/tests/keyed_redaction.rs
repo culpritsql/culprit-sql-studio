@@ -25,7 +25,7 @@ struct ReplayProvider(Snapshot);
 
 #[async_trait]
 impl ProviderReads for ReplayProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&self.0.server.engine).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

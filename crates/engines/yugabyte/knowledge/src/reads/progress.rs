@@ -41,7 +41,7 @@ impl<'a> Request<'a> {
         self,
         session: &mut impl NoticeRead,
         with_plan: bool,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> Result<(YsqlProgress, bool)> {
         let Self { id, node, pid, started } = self;
         let p = probe::read_from(session).await?;

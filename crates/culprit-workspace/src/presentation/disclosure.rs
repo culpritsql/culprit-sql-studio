@@ -660,7 +660,7 @@ pub fn sanitize_relation_identifier(
 pub fn sanitized_server_header(
     product: &str,
     version: &str,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     policy: SqlDisclosure,
 ) -> String {
     if policy.allows_original() {
@@ -673,15 +673,11 @@ pub fn sanitized_server_header(
 
 /// Sanitize a server-reported product banner to an engine-declared product label (plus optional pure numeric version),
 /// derived strictly from `engine.spec().products()`.
-pub fn sanitize_product_label(product: &str, engine: culprit_model::ResolvedEngine) -> String {
+pub fn sanitize_product_label(product: &str, engine: culprit_model::Engine) -> String {
     culprit_model::server::sanitize_product_label(product, engine.spec())
 }
 
-fn drift_summary_from_items(
-    drift: &Drift,
-    engine_a: culprit_model::ResolvedEngine,
-    engine_b: culprit_model::ResolvedEngine,
-) -> String {
+fn drift_summary_from_items(drift: &Drift, engine_a: culprit_model::Engine, engine_b: culprit_model::Engine) -> String {
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
     use culprit_model::{format, i18n, key, t};
     if drift.a.engine != drift.b.engine {

@@ -529,7 +529,7 @@ impl SqlServerSession for ReadSession {
         self.native_work.observe(observation);
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.pool.engine()
     }
 

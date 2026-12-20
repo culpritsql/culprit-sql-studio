@@ -12,7 +12,7 @@ pub struct CachedDefinitions;
 pub struct Layout {
     limits: cached_definitions::Limits,
     bindings: crate::plan_cache::reads::relational_inputs::Bindings,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 }
 
 #[async_trait::async_trait]

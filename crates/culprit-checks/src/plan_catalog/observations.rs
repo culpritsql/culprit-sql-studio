@@ -11,7 +11,7 @@ use culprit_model::catalog::{ColumnInfo, Setting, TableStat};
 use culprit_model::plan::{
     NativePlanFacts, NodeKind, PlanIndexColumns, PlanNode, PlanRelationName, PlanWire, SqlIdent,
 };
-use culprit_model::{EngineId, PlanPolicy, ResolvedEngine};
+use culprit_model::{Engine, EngineId, PlanPolicy};
 use culprit_plans::insights::{relation_label_for_grammar, relational_input_kind};
 use std::collections::HashMap;
 
@@ -42,7 +42,7 @@ pub struct CatalogContext<'a> {
 
 impl<'a> CatalogContext<'a> {
     pub fn new<S: 'a, Chunks: IntoIterator<Item = (&'a str, &'a str)>>(
-        owner: ResolvedEngine,
+        owner: Engine,
         policies: &'a AnalysisPolicies,
         database: &'a str,
         columns: &'a [ColumnInfo],

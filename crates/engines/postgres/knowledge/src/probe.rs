@@ -2,7 +2,7 @@
 use crate::family::{MIN_GENERIC_VERSION, QuotedRelation, elevated_sql, iso_seconds};
 use crate::row_helpers::{flag, number, opt_text, string};
 use culprit_model::i18n::Message;
-use culprit_model::{Capability, MissingCapability, Platform, Profile, ResolvedEngine, ServerInfo};
+use culprit_model::{Capability, Engine, MissingCapability, Platform, Profile, ServerInfo};
 use culprit_protocol::NativeRow;
 
 use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
@@ -41,7 +41,7 @@ pub const MIN_STATEMENTS_INFO_VERSION: u32 = 140_000;
 
 /// What the probe learned about the server, shared by every collector.
 pub struct Probe {
-    pub owner: ResolvedEngine,
+    pub owner: Engine,
     pub version_num: u32,
     pub version: String,
     pub timescale_version: Option<String>,
@@ -288,7 +288,7 @@ pub struct DecodedProbe {
     pub pgss_workers: bool,
 }
 
-pub fn decode_probe(row: &impl NativeRow, spec_host: &str, owner: ResolvedEngine) -> DecodedProbe {
+pub fn decode_probe(row: &impl NativeRow, spec_host: &str, owner: Engine) -> DecodedProbe {
     let version_num = number(row, "version_num").unwrap_or(0.0) as u32;
     let platform = detect_platform(&string(row, "cloud_settings"), flag(row, "aurora"), spec_host);
     let probe = Probe {
@@ -341,7 +341,7 @@ pub fn statements_info_sql(info_relation: &QuotedRelation, version_num: u32) -> 
 pub async fn probe(
     client: &mut impl culprit_protocol::text_query::QueryRead,
     spec_host: &str,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> culprit_model::Result<Probe> {
     let build = culprit_protocol::text_query::query_one(client, VERSION_SQL)
         .await?
@@ -490,8 +490,8 @@ mod tests {
         }
     }
 
-    fn fixture_owner() -> ResolvedEngine {
-        static OWNER: std::sync::OnceLock<ResolvedEngine> = std::sync::OnceLock::new();
+    fn fixture_owner() -> Engine {
+        static OWNER: std::sync::OnceLock<Engine> = std::sync::OnceLock::new();
         *OWNER.get_or_init(|| {
             culprit_model::Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
                 .expect("one native profile has one engine id")

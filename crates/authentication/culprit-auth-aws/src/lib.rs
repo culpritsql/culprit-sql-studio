@@ -152,7 +152,7 @@ impl AwsCli {
     /// A 15-minute RDS IAM authentication token for `user` on `host`, refused unless `host` is an RDS endpoint.
     pub async fn iam_token(
         &self,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         host: &str,
         port: u16,
         user: &str,

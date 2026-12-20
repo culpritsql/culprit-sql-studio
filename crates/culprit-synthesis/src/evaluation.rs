@@ -1,6 +1,6 @@
 //! One compact inventory retains assessment and lock coverage even when there are no findings.
 use culprit_model::{
-    CheckAssessment, CheckStatus, ResolvedEngine, Result,
+    CheckAssessment, CheckStatus, Engine, Result,
     derived_diagnosis::DerivedCheckEvaluation,
     error_detail::DeliveryProblem,
     finding::LockedCheck,
@@ -81,7 +81,7 @@ fn invalid() -> culprit_model::Error {
 fn check_states(
     assessments: &[CheckAssessment],
     locked: &[LockedCheck],
-    engine: ResolvedEngine,
+    engine: Engine,
 ) -> Result<Vec<DerivedCheckEvaluation>> {
     let mut states = Vec::new();
     let mut positions = BTreeMap::new();

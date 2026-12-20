@@ -145,7 +145,7 @@ enum SessionSetup {
     Application(SessionLimits),
 }
 impl ReadSession {
-    pub fn owner(&self) -> culprit_model::ResolvedEngine {
+    pub fn owner(&self) -> culprit_model::Engine {
         self.connector.owner()
     }
 

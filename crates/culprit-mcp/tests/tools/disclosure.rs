@@ -45,7 +45,7 @@ struct LiveReplay {
 
 #[async_trait]
 impl ProviderReads for LiveReplay {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -2014,7 +2014,7 @@ fn deadlock_advice_sql(body: &Value) -> &str {
 
 #[async_trait]
 impl ProviderReads for CanarySweepProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -3040,7 +3040,7 @@ async fn dashboard_on_stats_fails_closed_when_saved_report_is_corrupt() {
     }
     #[async_trait]
     impl ProviderReads for CorruptDuringLive {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
         fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -3119,7 +3119,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
     }
     #[async_trait]
     impl ProviderReads for CountingChangesProvider {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
         fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -3193,7 +3193,7 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
     }
     #[async_trait]
     impl ProviderReads for CountingProgressProvider {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             self.inner.engine()
         }
         fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

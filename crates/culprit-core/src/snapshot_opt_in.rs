@@ -61,7 +61,7 @@ impl SnapshotOptIn {
         self.is_assessed_for(snapshot, snapshot.server.engine.clone())
     }
 
-    pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::ResolvedEngine) -> bool {
+    pub fn is_assessed_in(self, snapshot: &Snapshot, engine: culprit_model::Engine) -> bool {
         self.is_assessed_for(snapshot, engine.id())
     }
 

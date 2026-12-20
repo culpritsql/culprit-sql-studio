@@ -451,7 +451,7 @@ pub fn bind_backend_lock(
 }
 
 pub fn bind_sessions(
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     read: culprit_postgres_knowledge::backend_activity::LiveSessions,
 ) -> crate::LiveState {
     let waits = read.wait_stats();

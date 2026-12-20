@@ -78,7 +78,7 @@ pub fn extract_source_locations(sql: &str, grammar: &culprit_model::GrammarProfi
 pub struct TriageEvaluationInput<'a> {
     pub alias: &'a str,
     pub database_name: &'a str,
-    pub engine: culprit_model::ResolvedEngine,
+    pub engine: culprit_model::Engine,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
@@ -174,7 +174,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
 fn render_pr_markdown(
     alias: &str,
     database_name: &str,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     window: &PublishedResourceWindow,
     findings: &[TriageFindingBrief],
     gate: &TriageLintGate,

@@ -7,9 +7,7 @@ use crate::delivery::range::{RangeDomain, RangeManifest};
 use crate::delivery::recovery::{PayloadObject, RecoveryRead, RecoveryReader};
 use async_trait::async_trait;
 use culprit_model::Result;
-use culprit_model::{
-    CaptureIdentity, CaptureRevision, EngineId, ResolvedEngine, error_detail::DeliveryProblem, plan::digest,
-};
+use culprit_model::{CaptureIdentity, CaptureRevision, Engine, EngineId, error_detail::DeliveryProblem, plan::digest};
 use culprit_protocol::{CollectionStop, ExportedRecord, ReferenceCoverage, RetainedRecord, batch_id};
 use std::{
     collections::BTreeMap,
@@ -84,7 +82,7 @@ impl OriginalRefusal {
 
 pub trait FixtureBinding: Send + Sync + 'static {
     type Domain: EvidenceDomain;
-    fn owner(id: &EngineId) -> ResolvedEngine;
+    fn owner(id: &EngineId) -> Engine;
     /// Recreate the historical wire form only in a fixture that a current admitted writer refused.
     fn historical_record(
         source: &Source<Self>,
@@ -139,7 +137,7 @@ impl<F: FixtureBinding> Recovery<F> {
         source: Source<F>,
         records: Vec<Row<F>>,
         sequence: u64,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> Result<Self> {
         let streams = F::Domain::streams(&source);
         if records.iter().any(|record| !streams.contains(&record.stream())) {

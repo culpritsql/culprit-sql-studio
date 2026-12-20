@@ -37,7 +37,7 @@ pub fn analyze_operational_original_in(
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Result<RetainedOperationalAnalysis> {
     let meaning = super::native_operations::NativeMeaning::default();
     analyze_operational_original_registered(
@@ -55,7 +55,7 @@ pub(crate) fn analyze_operational_original_registered(
     catalogs: &catalogs::CatalogContext,
     pipeline: &dyn crate::retained_synthesis::report_parts::ReportPartsBuilder,
     roster: &Roster,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     meaning: Option<&dyn super::native_operations::OperationalProjection>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();

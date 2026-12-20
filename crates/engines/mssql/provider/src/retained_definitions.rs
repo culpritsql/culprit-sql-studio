@@ -19,7 +19,7 @@ pub(crate) fn original(
     row: &Rec,
     layout: &Layout,
     origin: Option<PlanInputOrigin<'_>>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<DefinitionRead<MssqlRetainedPlanDefinition>> {
     let source_qualified = match &origin {
         Some(PlanInputOrigin::OriginalCapture { partition, .. }) => Some(partition.is_qualified()),

@@ -22,7 +22,7 @@ pub mod workload;
 use crate::scan_sources as sources;
 
 #[cfg(test)]
-fn fixture_owner() -> culprit_model::ResolvedEngine {
+fn fixture_owner() -> culprit_model::Engine {
     let owner = &culprit_postgres_portable::ID;
     culprit_model::Roster::new([&culprit_postgres_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
 }

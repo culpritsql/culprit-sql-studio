@@ -263,10 +263,10 @@ impl EngineAdmission {
     pub(super) fn statement<'a, T>(
         self,
         source: &AgentRead<'_>,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         text: &'a str,
         indexes: &[String],
-        classify: impl FnOnce(&str, culprit_model::ResolvedEngine) -> T,
+        classify: impl FnOnce(&str, culprit_model::Engine) -> T,
     ) -> ToolResult<(&'a str, T)> {
         let grammar = engine.grammar();
         let statement = validate_argument(culprit_model::sql::single_statement_for_grammar(text, grammar))?;

@@ -135,11 +135,11 @@ impl CaptureStore {
         ids.iter().map(|id| self.diagnostic_reference_rows(id)).collect()
     }
 
-    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationPressureFrame>> {
+    fn replication_predecessors(&mut self, parent: &DiagnosticCaptureRef) -> Result<Vec<ReplicationHistoryFrame>> {
         self.pinned_predecessors(parent, REPLICATION_PRESSURE_CAPTURE_COUNT - 1)?
             .into_iter()
             .map(|original| {
-                ReplicationPressureFrame::from_rows(&original.source, &original.parent, &original.original_rows())?
+                ReplicationHistoryFrame::from_rows(&original.source, &original.parent, &original.original_rows())?
                     .ok_or_else(|| locate_error!(integrity()))
             })
             .collect()

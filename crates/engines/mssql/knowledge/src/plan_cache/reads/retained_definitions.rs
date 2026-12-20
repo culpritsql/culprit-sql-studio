@@ -93,7 +93,7 @@ pub fn decode_original(
     row: &NativeRow,
     layout: &Layout,
     origin: Option<PlanInputOrigin<'_>>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> std::result::Result<DefinitionRead<MssqlRetainedPlanDefinition>, DecodeFailure> {
     let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes)
         .map_err(|error| DecodeStage::Native.failure(error))?;

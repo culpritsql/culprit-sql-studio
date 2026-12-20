@@ -106,7 +106,7 @@ impl DriverSelectionError {
         self.for_label(|| engine.to_string())
     }
 
-    pub(crate) fn for_admitted_engine(self, engine: culprit_model::ResolvedEngine) -> Error {
+    pub(crate) fn for_admitted_engine(self, engine: culprit_model::Engine) -> Error {
         self.for_label(|| engine.to_string())
     }
 
@@ -136,7 +136,7 @@ fn driver_owner(
     spec: &ConnectionSpec,
     context: &crate::ProviderReadContext,
     expected: EngineId,
-) -> Result<culprit_model::ResolvedEngine> {
+) -> Result<culprit_model::Engine> {
     if let Some(owner) = context.admitted_engine() {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&expected)?;
         culprit_protocol::ResolvedConnection::open(spec, owner)?;

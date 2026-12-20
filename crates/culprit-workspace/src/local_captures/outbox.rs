@@ -92,7 +92,7 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
 
 struct AdmittedCaptureRoute {
     roster: Arc<culprit_model::Roster>,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 }
 
 /// Last async ownership releases the directory lock before its share of the reader permit.
@@ -384,7 +384,7 @@ mod mssql;
 fn explain_snapshot(
     capture: CompletedSnapshot,
     kind: LocalCaptureAnalysisKind,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
@@ -426,7 +426,7 @@ fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCa
 fn snapshot_report(
     kind: LocalCaptureAnalysisKind,
     original: LocalOperationalCapture,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     let report = culprit_core::retained_synthesis::operational_reports::explain_in(

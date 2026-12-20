@@ -65,7 +65,7 @@ impl<R: NativeRead> SqlServerSession for GatedRead<R> {
         self.inner.observe_session_work(observation);
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {

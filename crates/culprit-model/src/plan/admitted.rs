@@ -2,7 +2,7 @@
 
 use super::{NativePlanFacts, NoNativePlanFacts, PlanWire};
 use crate::{
-    EngineId, EngineRefusal, Error, PlanPolicy, ResolveResult, ResolvedEngine, Result, Roster,
+    Engine, EngineId, EngineRefusal, Error, PlanPolicy, ResolveResult, Result, Roster,
     engine_owners::OwnerClaims,
     roster::{admit_claims, collect_claims},
     t,
@@ -12,7 +12,7 @@ use crate::{
 pub struct AdmittedPlan<'a, F: NativePlanFacts = NoNativePlanFacts> {
     wire: &'a PlanWire<F>,
     policy: PlanPolicy,
-    native_owners: [Option<ResolvedEngine>; 6],
+    native_owners: [Option<Engine>; 6],
 }
 
 impl<F: NativePlanFacts> Clone for AdmittedPlan<'_, F> {

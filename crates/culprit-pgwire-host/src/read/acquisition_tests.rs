@@ -27,7 +27,7 @@ struct Observations {
     shutdown: Arc<Mutex<Option<SourceShutdown>>>,
 }
 impl ReaderObserver<ClientReadMetrics> for Observations {
-    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<ClientReadMetrics> {
+    fn reader_started(&self, owner: culprit_model::Engine) -> ReaderObservation<ClientReadMetrics> {
         assert_eq!(owner.id(), engine_ids::POSTGRES);
         let counts = self.counts.clone();
         let shutdown = self.shutdown.clone();

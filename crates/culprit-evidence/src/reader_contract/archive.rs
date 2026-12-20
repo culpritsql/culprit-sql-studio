@@ -5,7 +5,7 @@ use crate::analytical::{
     publication::PublishedSource,
 };
 use culprit_model::{
-    EngineId, EngineOwners, ResolvedEngine, Result, Roster, SharedResourceKind, TelemetryInterval,
+    Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
     derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
 };
 use culprit_protocol::{
@@ -257,7 +257,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
     ) -> Result<IncidentHistoryReport>;
 
     fn definitions(row: &Self::Row) -> impl Iterator<Item = DefinitionReference<'_>>;
-    fn retained_plan(text: &str, owner: ResolvedEngine, roster: &Roster) -> Result<RetainedPlan<Self::Plan>>;
+    fn retained_plan(text: &str, owner: Engine, roster: &Roster) -> Result<RetainedPlan<Self::Plan>>;
 
     /// Qualification happens before admission. Only a later admitted action may interpret the observations.
     fn qualify(captures: &[&EvidenceCapture<Self>], check: &dyn Fn() -> Result<()>) -> Result<Self::Qualified>;

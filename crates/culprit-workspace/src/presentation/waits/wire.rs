@@ -283,7 +283,7 @@ impl RetainedWaits<'_> {
 }
 
 #[cfg(test)]
-pub(crate) fn granted_policy_for(engine: culprit_model::ResolvedEngine) -> SqlDisclosure {
+pub(crate) fn granted_policy_for(engine: culprit_model::Engine) -> SqlDisclosure {
     struct TestGrant;
     impl culprit_model::disclosure::QueryAccess for TestGrant {
         fn allows_original_sql(&self, _: &culprit_model::EngineId) -> bool {
@@ -782,11 +782,11 @@ fn compilation_entry(
 pub struct LiveSample<'a> {
     original: &'a WaitSample,
     shared: WaitSample,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 }
 
 impl<'a> LiveSample<'a> {
-    pub fn new(sample: &'a WaitSample, owner: culprit_model::ResolvedEngine) -> culprit_model::error::Result<Self> {
+    pub fn new(sample: &'a WaitSample, owner: culprit_model::Engine) -> culprit_model::error::Result<Self> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(sample.engine.clone())?;
         Ok(Self { original: sample, shared: Self::project(sample, owner), owner })
     }
@@ -801,7 +801,7 @@ impl<'a> LiveSample<'a> {
 
     /// Reuse one projected sample for both terminal formats and agent publication.
     /// The measured counts and durations are kept at their original precision.
-    fn project(original: &WaitSample, owner: culprit_model::ResolvedEngine) -> WaitSample {
+    fn project(original: &WaitSample, owner: culprit_model::Engine) -> WaitSample {
         let policy = SqlDisclosure::redacted(owner);
         let mut sample = original.clone();
         if !culprit_model::redact::is_valid_timestamp(&sample.taken_at) {

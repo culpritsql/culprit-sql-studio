@@ -161,7 +161,7 @@ impl<S: NativeRead, O: NativeRead> SqlServerSession for PhaseRead<'_, S, O> {
         self.source.observe_session_work(observation);
     }
 
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

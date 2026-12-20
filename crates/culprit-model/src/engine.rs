@@ -48,8 +48,6 @@ impl fmt::Display for EngineId {
 #[derive(Clone, Copy)]
 pub struct Engine(&'static Profile);
 
-pub type ResolvedEngine = Engine;
-
 impl Engine {
     pub(crate) const fn from_profile(profile: &'static Profile) -> Self {
         Self(profile)

@@ -1,4 +1,4 @@
-use super::{EngineFact, Explanation, ResolvedEngine, Result, RetainedAccess, Roster, invalid, operational_point};
+use super::{Engine, EngineFact, Explanation, Result, RetainedAccess, Roster, invalid, operational_point};
 use crate::evidence::NativeProjection;
 use crate::retained_synthesis::operational_reports::SingleSource;
 use crate::retained_synthesis::remap_integrity;
@@ -20,7 +20,7 @@ use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::explanation::In
 pub fn request_memory(
     original: &NativeProjection<'_>,
     position: usize,
-    owner: ResolvedEngine,
+    owner: Engine,
     roster: &Roster,
 ) -> Result<Explanation> {
     let description = original.source();
@@ -96,7 +96,7 @@ fn page_followup<'a>(
     Ok((context, result, input.outcome()?))
 }
 
-pub fn writers(original: &NativeProjection<'_>, position: usize, owner: ResolvedEngine) -> Result<Explanation> {
+pub fn writers(original: &NativeProjection<'_>, position: usize, owner: Engine) -> Result<Explanation> {
     let (context, PageFollowup::Writers { focus, observation: Some(point) }, outcome) =
         page_followup(original, position)?
     else {

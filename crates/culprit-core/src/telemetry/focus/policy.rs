@@ -9,7 +9,7 @@ pub trait RequestFocusPolicy {
     fn is_current_request_work_focus(&self) -> bool;
     fn is_readable_secondary_recovery_focus(&self) -> bool;
     fn is_output_memory_focus(&self) -> bool;
-    fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool;
+    fn is_output_memory_focus_in(&self, owner: culprit_model::Engine) -> bool;
 }
 
 impl RequestFocusPolicy for ActivityRequestFocus {
@@ -33,7 +33,7 @@ impl RequestFocusPolicy for ActivityRequestFocus {
         })
     }
 
-    fn is_output_memory_focus_in(&self, owner: culprit_model::ResolvedEngine) -> bool {
+    fn is_output_memory_focus_in(&self, owner: culprit_model::Engine) -> bool {
         self.output_memory_wait().is_some_and(|wait| {
             crate::native_spec(owner).wait_rules().mechanism(wait) == Some(WaitMechanism::ClientResultOutput)
         })

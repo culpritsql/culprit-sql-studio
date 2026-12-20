@@ -20,7 +20,7 @@ pub(super) fn attachment(kind: Analysis, dataset: Option<SnapshotDataset>) -> Re
         }));
     }
     let dataset = dataset.ok_or_else(unsupported)?;
-    let decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence> = match kind {
+    let decode: fn(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence> = match kind {
         Analysis::InstanceResources
             if dataset == SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) =>
         {

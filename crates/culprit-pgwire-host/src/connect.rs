@@ -9,7 +9,7 @@ use culprit_model::AuthKind;
 use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_model::i18n::Message;
 use culprit_model::{
-    ConnectionSecuritySpec, Error, ErrorCode, ResolvedEngine, Result,
+    ConnectionSecuritySpec, Engine, Error, ErrorCode, Result,
     authentication_endpoint::{aws_iam_host_allowed, entra_host_allowed_for_suffixes},
     message, t,
 };
@@ -54,7 +54,7 @@ pub const EXECUTION: SessionLimits =
 #[derive(Clone)]
 pub struct Connector {
     policy: &'static WirePolicy,
-    owner: ResolvedEngine,
+    owner: Engine,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
     certificate_hint: Option<Message>,
@@ -92,7 +92,7 @@ impl AdmittedSession {
 }
 
 impl Connector {
-    pub fn owner(&self) -> ResolvedEngine {
+    pub fn owner(&self) -> Engine {
         self.owner
     }
 
@@ -122,7 +122,7 @@ impl Connector {
     }
 
     /// Build a wire connector for the explicitly selected native provider.
-    pub fn new_with_owner(spec: &ConnectionSpec, owner: ResolvedEngine, policy: &'static WirePolicy) -> Result<Self> {
+    pub fn new_with_owner(spec: &ConnectionSpec, owner: Engine, policy: &'static WirePolicy) -> Result<Self> {
         let id = owner.id();
         if id != policy.owner || spec.engine.as_ref().is_some_and(|specified| specified != &id) {
             return Err(Error::invalid(t!("collection.invalid_source")));
@@ -131,7 +131,7 @@ impl Connector {
     }
 
     /// Build the shared wire connector from the native provider's own profile.
-    pub fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine, policy: &'static WirePolicy) -> Result<Self> {
+    pub fn new_in(spec: &ConnectionSpec, owner: Engine, policy: &'static WirePolicy) -> Result<Self> {
         if spec.engine.is_none() {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }
@@ -140,7 +140,7 @@ impl Connector {
 
     fn new_with_host_policy(
         spec: &ConnectionSpec,
-        owner: ResolvedEngine,
+        owner: Engine,
         policy: &'static WirePolicy,
         entra_suffixes: &[&str],
     ) -> Result<Self> {
@@ -552,7 +552,7 @@ mod trust_anchor_tests;
 mod tests {
     use crate::fixture as engine_ids;
 
-    fn admitted_connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
+    fn admitted_connector(spec: &ConnectionSpec, owner: Engine) -> Result<Connector> {
         Connector::new_in(spec, owner, crate::policy::fixture(owner.id()))
     }
     use super::*;

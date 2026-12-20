@@ -58,7 +58,7 @@ pub(crate) struct TracedRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for TracedRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

@@ -4,7 +4,7 @@ use super::mask::{
 };
 use culprit_core::Report;
 use culprit_model::reports::dashboard::{Dashboard, ItemKind, Tile, TileKey, TileMetric, TileStatus};
-use culprit_model::{ResolvedEngine, error::Result, t};
+use culprit_model::{Engine, error::Result, t};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use std::collections::BTreeMap;
 
@@ -103,7 +103,7 @@ impl DashboardIdentities {
 
 pub fn project(
     dashboard: &mut Dashboard,
-    engine: ResolvedEngine,
+    engine: Engine,
     policy: SqlDisclosure,
     route_masker: &IdentityMasker<'_>,
     identities: &DashboardIdentities,

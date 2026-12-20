@@ -209,7 +209,7 @@ impl MssqlProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         observer: Option<std::sync::Arc<dyn culprit_read::ReaderObserver<ReaderWork>>>,
     ) -> Result<Self> {
         if engine.id() != culprit_mssql_portable::ID || spec.engine.as_ref().is_some_and(|id| id != &engine.id()) {
@@ -698,7 +698,7 @@ impl MssqlProvider {
         self.pool.source_shutdown()
     }
 
-    pub fn engine(&self) -> culprit_model::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::Engine {
         self.pool.engine()
     }
 

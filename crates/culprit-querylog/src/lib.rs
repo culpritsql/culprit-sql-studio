@@ -415,10 +415,7 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn detect_for<'a>(
-        sample: impl IntoIterator<Item = &'a str>,
-        engine: culprit_model::ResolvedEngine,
-    ) -> Option<Self> {
+    pub fn detect_for<'a>(sample: impl IntoIterator<Item = &'a str>, engine: culprit_model::Engine) -> Option<Self> {
         let format = detect_format(sample, engine.spec().capabilities.query_log_status)?;
         Some(Self { format, aggregator: Aggregator::with_grammar(engine.grammar()), out: Vec::new() })
     }
@@ -470,7 +467,7 @@ mod budget_tests {
     use super::*;
     use culprit_portable_roster::engine_ids;
 
-    fn sqlite() -> culprit_model::ResolvedEngine {
+    fn sqlite() -> culprit_model::Engine {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap().require(&engine_ids::SQLITE).unwrap()
     }
 

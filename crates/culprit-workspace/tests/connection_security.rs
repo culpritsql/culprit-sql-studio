@@ -48,7 +48,7 @@ impl Drop for Probe {
 
 #[async_trait]
 impl ProviderReads for Probe {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

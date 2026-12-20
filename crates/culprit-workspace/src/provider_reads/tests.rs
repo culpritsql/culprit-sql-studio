@@ -88,7 +88,7 @@ fn failure() -> Error {
 }
 #[async_trait]
 impl ProviderReads for FixtureProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {

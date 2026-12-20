@@ -1619,7 +1619,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
 
     #[async_trait::async_trait]
     impl ProviderReads for WaitReader {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
         fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -1778,7 +1778,7 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
 
     #[async_trait::async_trait]
     impl ProviderReads for StoreDamage {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
         }
         fn source_shutdown(&self) -> SourceShutdown {

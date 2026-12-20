@@ -197,11 +197,7 @@ impl FrozenPoint {
     }
 
     /// The authenticated native row must still mean the recorded purpose under its admitted owner.
-    pub fn matches_native_purpose(
-        &self,
-        original: &SynthesisCapture,
-        owner: culprit_model::ResolvedEngine,
-    ) -> Result<bool> {
+    pub fn matches_native_purpose(&self, original: &SynthesisCapture, owner: culprit_model::Engine) -> Result<bool> {
         match &self.witness {
             PointWitness::CommitWait { row } => Ok(self.wait(original, row)?.is_some_and(|wait| {
                 wait.class == Some(ActivityWaitClass::LogRateGovernance)
@@ -266,10 +262,10 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
         || wait.native_type.as_deref().is_some_and(is_commit_wait))
     .then_some(Purpose::CommitPipeline)
 }
-fn commit_wait(owner: culprit_model::ResolvedEngine, native: &str) -> bool {
+fn commit_wait(owner: culprit_model::Engine, native: &str) -> bool {
     culprit_core::native_spec(owner).wait_rules().commit_stage(native).is_some()
 }
-fn anchor(capture: &SynthesisCapture, owner: culprit_model::ResolvedEngine) -> Result<AnchorSelection> {
+fn anchor(capture: &SynthesisCapture, owner: culprit_model::Engine) -> Result<AnchorSelection> {
     let is_commit_wait = |native: &str| commit_wait(owner, native);
     anchor_with(capture, |row| activity_purpose(row, is_commit_wait))
 }
@@ -350,7 +346,7 @@ pub(super) struct FrozenPointSelection {
 pub(super) fn select(
     conn: &JournalRead<'_>,
     capture: &SynthesisCapture,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Result<FrozenPointSelection> {
     let replication = capture.source().replication_trend_context();
     let chosen = if let Some(context) = &replication {

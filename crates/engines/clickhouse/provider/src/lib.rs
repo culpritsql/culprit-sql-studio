@@ -13,7 +13,7 @@ use culprit_clickhouse_knowledge::{
 };
 use culprit_clickhouse_portable::plan::ClickHousePlanFacts;
 use culprit_model::{
-    ComponentVersion, DatabaseIdentity, Environment, NativeIdentity, ResolvedEngine, Result, ServerInfo,
+    ComponentVersion, DatabaseIdentity, Engine, Environment, NativeIdentity, Result, ServerInfo,
     SharedResourceIdentity,
     interactive::{ExplainMode, ResultSet},
     limits,
@@ -48,11 +48,7 @@ impl ClickHouseProvider {
         Self::new_in(spec, DRIVER.owner(), None)
     }
 
-    pub fn new_in(
-        spec: &ConnectionSpec,
-        engine: ResolvedEngine,
-        observer: Option<Arc<dyn StatementObserver>>,
-    ) -> Result<Self> {
+    pub fn new_in(spec: &ConnectionSpec, engine: Engine, observer: Option<Arc<dyn StatementObserver>>) -> Result<Self> {
         let client = client::Client::new(spec, engine, observer)?;
         Ok(Self { host: spec.host.clone(), port: client.port(), client, environment: spec.environment })
     }
@@ -85,7 +81,7 @@ impl ClickHouseProvider {
         Identity::observed_node(&self.client.with_budget(budget, None)?).await
     }
 
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.client.engine()
     }
 

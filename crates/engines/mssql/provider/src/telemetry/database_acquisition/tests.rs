@@ -110,7 +110,7 @@ struct FencedRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for FencedRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

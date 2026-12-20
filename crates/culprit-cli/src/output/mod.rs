@@ -16,7 +16,7 @@ use clap::ValueEnum;
 use culprit_core::{Finding, QueryStat, Report};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
-    AuthKind, Environment, ResolvedEngine, ResolvedServer, ServerInfo, Severity,
+    AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
     error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
     finding::{CheckInfo, LockedCheck},
     format, t,
@@ -323,7 +323,7 @@ impl Out {
         }
     }
 
-    pub fn connections(&self, list: &[(&ConnectionInfo, ResolvedEngine)]) {
+    pub fn connections(&self, list: &[(&ConnectionInfo, Engine)]) {
         if self.format == Format::Json {
             let rows: Vec<_> = list.iter().map(|(connection, _)| connection).collect();
             return self.json(&json!(rows));
@@ -382,7 +382,7 @@ impl Out {
     pub fn connection_added(
         &self,
         info: &ConnectionInfo,
-        owner: ResolvedEngine,
+        owner: Engine,
         server: Option<ResolvedServer<'_>>,
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
         warnings: &[String],
@@ -413,7 +413,7 @@ impl Out {
 
     pub fn discovered(
         &self,
-        found: &[(&DiscoveredDatabase, ResolvedEngine)],
+        found: &[(&DiscoveredDatabase, Engine)],
         saved: &[ConnectionInfo],
         has_more: bool,
         warnings: &[String],
@@ -473,7 +473,7 @@ impl Out {
 
     pub fn imported(
         &self,
-        found: &[(&ImportCandidate, ResolvedEngine)],
+        found: &[(&ImportCandidate, Engine)],
         saved: &[ConnectionInfo],
         skipped: &[SkippedImport],
         dry_run: bool,
@@ -494,7 +494,7 @@ impl Out {
 
     pub(crate) fn format_imported_text(
         &self,
-        found: &[(&ImportCandidate, ResolvedEngine)],
+        found: &[(&ImportCandidate, Engine)],
         saved: &[ConnectionInfo],
         skipped: &[SkippedImport],
         dry_run: bool,
@@ -920,7 +920,7 @@ impl Out {
         Ok(())
     }
 
-    pub fn sources(&self, engines: &[(culprit_model::ResolvedEngine, &[culprit_model::coverage::Source])]) {
+    pub fn sources(&self, engines: &[(culprit_model::Engine, &[culprit_model::coverage::Source])]) {
         if self.format == Format::Json {
             let by_engine: serde_json::Map<String, Value> =
                 engines.iter().map(|(e, s)| (e.id().to_string(), json!(s))).collect();
@@ -1115,7 +1115,7 @@ fn markdown_report_with(report: &Report, findings: &[&Finding]) -> String {
 }
 
 /// Use the admitted owner's branding for the recorded server product when it distinguishes one.
-pub(super) fn engine_name(c: &ConnectionInfo, owner: ResolvedEngine) -> &'static str {
+pub(super) fn engine_name(c: &ConnectionInfo, owner: Engine) -> &'static str {
     let display = &owner.spec().connection.display;
     display
         .saved_product

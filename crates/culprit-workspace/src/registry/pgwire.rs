@@ -1,6 +1,6 @@
 //! Observe native PostgreSQL-wire session work for either installed engine.
 use crate::ProviderReadContext;
-use culprit_model::ResolvedEngine;
+use culprit_model::Engine;
 use culprit_pgwire_host::connect::WireObserver;
 use culprit_protocol::provider_observation::ProviderReadGap;
 use culprit_protocol::read_metrics::ClientReadMetrics;
@@ -12,7 +12,7 @@ pub(super) fn observe(context: &ProviderReadContext) -> Option<Arc<dyn WireObser
 }
 struct Observation(ProviderReadContext);
 impl ReaderObserver<ClientReadMetrics> for Observation {
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<ClientReadMetrics> {
+    fn reader_started(&self, owner: Engine) -> ReaderObservation<ClientReadMetrics> {
         let reader = self.0.reader(owner.id());
         reader.setup_included();
         let checkpoint = reader.observer();

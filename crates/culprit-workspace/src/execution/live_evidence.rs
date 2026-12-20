@@ -71,7 +71,7 @@ pub(super) fn require_census_route(
     read: &culprit_core::telemetry::ActivityCensusRead,
     database: Option<&DatabaseIdentity>,
     route: &super::SavedRoute,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> culprit_model::error::Result<()> {
     let invalid = || culprit_model::error::Error::from(culprit_model::EngineRefusal::InvalidSource);
     let census = read.source.target.database().ok_or_else(invalid)?;

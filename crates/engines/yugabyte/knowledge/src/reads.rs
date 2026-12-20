@@ -29,7 +29,7 @@ use crate::{
     scan_sources as sources,
 };
 use culprit_model::{
-    Capability, Coverage, Environment, ResolvedEngine, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
+    Capability, Coverage, Engine, Environment, Result, SnapshotBase, SnapshotBaseFields, UtcInstant,
     catalog::StatisticsInfo, resources::Pressure, snapshot_options::SnapshotOptions,
 };
 use culprit_protocol::text_query::NoticeRead;
@@ -38,7 +38,7 @@ use std::{future::Future, time::Instant};
 const MAX_PLANS: u32 = 1000;
 
 pub struct Target<'a> {
-    pub owner: ResolvedEngine,
+    pub owner: Engine,
     pub host: &'a str,
     pub port: u16,
     pub environment: Environment,
@@ -62,7 +62,7 @@ pub trait ScanDriver: Sync {
 }
 
 #[cfg(test)]
-pub(crate) fn fixture_owner() -> ResolvedEngine {
+pub(crate) fn fixture_owner() -> Engine {
     let owner = &culprit_yugabyte_portable::ID;
     culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[owner]).unwrap().require(owner).unwrap()
 }

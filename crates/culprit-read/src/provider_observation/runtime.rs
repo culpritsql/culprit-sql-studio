@@ -29,7 +29,7 @@ pub struct ProviderReadObservation<Native: NativeWork> {
 }
 pub struct ProviderReadContext<Native: NativeWork> {
     state: Option<Arc<Mutex<State<Native::Summary>>>>,
-    engine: Option<culprit_model::ResolvedEngine>,
+    engine: Option<culprit_model::Engine>,
 }
 impl<Native: NativeWork> Clone for ProviderReadContext<Native> {
     fn clone(&self) -> Self {
@@ -242,7 +242,7 @@ impl<Native: NativeWork> ProviderReadContext<Native> {
         Self::default()
     }
     /// Supply the grammar selected by the operation that opened this reader.
-    pub fn with_admitted_template_grammar(mut self, engine: culprit_model::ResolvedEngine) -> Self {
+    pub fn with_admitted_template_grammar(mut self, engine: culprit_model::Engine) -> Self {
         self.engine = Some(engine);
         self
     }
@@ -251,7 +251,7 @@ impl<Native: NativeWork> ProviderReadContext<Native> {
         self.engine.map(|owner| owner.grammar())
     }
 
-    pub fn admitted_engine(&self) -> Option<culprit_model::ResolvedEngine> {
+    pub fn admitted_engine(&self) -> Option<culprit_model::Engine> {
         self.engine
     }
 

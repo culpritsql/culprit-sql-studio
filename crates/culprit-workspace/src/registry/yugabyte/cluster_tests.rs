@@ -1,6 +1,6 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::database_tests::AcquireSnapshot;
-use culprit_model::{ResolvedEngine, error::Error, snapshot_options::SnapshotOptions};
+use culprit_model::{Engine, error::Error, snapshot_options::SnapshotOptions};
 use culprit_model::{
     coverage::{Coverage, SourceState},
     workload::CounterScope,
@@ -425,7 +425,7 @@ async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_
     assert!(restored.counter_set.as_ref().unwrap().epochs_known());
 }
 
-fn fixture_owner() -> ResolvedEngine {
+fn fixture_owner() -> Engine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::YUGABYTE).unwrap()
 }
 #[tokio::test]

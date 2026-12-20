@@ -93,26 +93,26 @@ impl Dialect for Mssql {
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::CREATE_KW);
         if index.unique {
             b.fragment(frag::UNIQUE_KW);
         }
         b.fragment(frag::NONCLUSTERED_INDEX)
-            .schema_object(index.name, Engine)
+            .schema_object(index.name, EngineQuote)
             .fragment(frag::ON_NEWLINE)
             .relation(
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(frag::SPACE_OPEN_PAREN)
-            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN)
-            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, EngineQuote);
         if let Some(filter) = index.filter {
             b.fragment(frag::WHERE_NEWLINE).expression(filter);
         }
@@ -126,17 +126,17 @@ impl Dialect for Mssql {
 
     fn drop_index_advice(&self, schema: &str, table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX)
-            .schema_object(index, Engine)
+            .schema_object(index, EngineQuote)
             .fragment(frag::ON_INLINE)
             .qualified_relation(
                 &[schema, table],
                 &frag::ADVICE_SYNTAX,
                 &GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(frag::SEMICOLON);
         Some(b.build())
@@ -144,10 +144,16 @@ impl Dialect for Mssql {
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::UPDATE_STATISTICS)
-            .relation(target, &frag::ADVICE_SYNTAX, &GRAMMAR, crate::PLAN_POLICY.plan.plan_ident_keep_parts, Engine)
+            .relation(
+                target,
+                &frag::ADVICE_SYNTAX,
+                &GRAMMAR,
+                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
+                EngineQuote,
+            )
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }

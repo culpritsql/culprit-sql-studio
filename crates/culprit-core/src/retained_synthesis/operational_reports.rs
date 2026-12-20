@@ -9,13 +9,13 @@ use culprit_evidence::original_projection::{
     admit_originals_in,
     state::{CapturedRows, SnapshotEnvelope, reports::SnapshotSources},
 };
-use culprit_model::{OwnerVisitor, ResolvedEngine, engine_access::EngineAccess, error::Error, locate_error};
+use culprit_model::{Engine, OwnerVisitor, engine_access::EngineAccess, error::Error, locate_error};
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
     read: &CapturedOperationalRead,
-    owner: ResolvedEngine,
+    owner: Engine,
     roster: &Roster,
     meaning: &NativeMeaning,
 ) -> Result<LocalSnapshotReport> {
@@ -108,7 +108,7 @@ impl<'a> SingleSource<'a> {
         Ok(Self { description: &read.description, input, access })
     }
 
-    pub(super) fn original(original: &'a NativeProjection<'a>, owner: ResolvedEngine, roster: &Roster) -> Result<Self> {
+    pub(super) fn original(original: &'a NativeProjection<'a>, owner: Engine, roster: &Roster) -> Result<Self> {
         let input = CapturedRows::from_single_original(original)
             .map_err(|cause| super::remap_integrity(&cause, |error| locate_error!(error)))?;
         let access = Self::admit_original(original, owner, roster)?;
@@ -117,7 +117,7 @@ impl<'a> SingleSource<'a> {
 
     pub(super) fn admit_original(
         original: &NativeProjection<'_>,
-        owner: ResolvedEngine,
+        owner: Engine,
         roster: &Roster,
     ) -> Result<EngineAccess> {
         let description = original.source();

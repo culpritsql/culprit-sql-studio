@@ -1,6 +1,6 @@
 //! Settled interactive reads from native YSQL sessions.
 use crate::{maintenance_progress::decode_index_work, plan_capture::YugabytePlan, probe::timestamp};
-use culprit_model::{ResolvedEngine, format, t};
+use culprit_model::{Engine, format, t};
 use culprit_protocol::{NativeRow, Session, activity::LockWait};
 use std::convert::Infallible;
 pub struct YsqlSessions {
@@ -68,7 +68,7 @@ pub enum ProgressCommand {
 }
 
 impl ProgressCommand {
-    pub fn for_statement(text: &str, owner: ResolvedEngine) -> Option<Self> {
+    pub fn for_statement(text: &str, owner: Engine) -> Option<Self> {
         let statement = culprit_model::sql::check_for_grammar(text, owner);
         match statement.verb.as_str() {
             "CREATE" if culprit_model::sql::creates_index_for_grammar(text, owner.grammar()) => Some(Self::Index),
@@ -231,7 +231,7 @@ pub fn progress_phase_sql(command: ProgressCommand, global: bool, database_oid: 
 mod tests {
     use super::*;
 
-    fn owner() -> ResolvedEngine {
+    fn owner() -> Engine {
         culprit_model::Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID])
             .unwrap()
             .require(&culprit_yugabyte_portable::ID)

@@ -114,7 +114,7 @@ pub fn analyze_admitted(
     snapshot: Snapshot,
     extra: &[Arc<dyn Check>],
     roster: &culprit_model::Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> culprit_model::error::Result<Report> {
     Pipeline::analyze_admitted(snapshot, extra, roster, engine)
 }

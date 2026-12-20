@@ -8,21 +8,19 @@ mod source_acquisition;
 
 use crate::{LocalCapturedAnalysis, collector::outbox::CompletedSnapshot};
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::CapturedOperationalRead};
-use culprit_model::{
-    EngineId, ResolvedEngine, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem,
-};
+use culprit_model::{Engine, EngineId, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem};
 
 /// The original capture a scan may attach. A report-only analysis cannot enter this route.
 #[derive(Clone, Copy, Debug)]
 pub struct ScanAttachment {
     analysis: crate::LocalCaptureAnalysisKind,
-    evidence: fn(LocalCapturedAnalysis, ResolvedEngine) -> Result<CapturedScanEvidence>,
+    evidence: fn(LocalCapturedAnalysis, Engine) -> Result<CapturedScanEvidence>,
 }
 
 impl ScanAttachment {
     const fn new(
         analysis: crate::LocalCaptureAnalysisKind,
-        evidence: fn(LocalCapturedAnalysis, ResolvedEngine) -> Result<CapturedScanEvidence>,
+        evidence: fn(LocalCapturedAnalysis, Engine) -> Result<CapturedScanEvidence>,
     ) -> Self {
         Self { analysis, evidence }
     }
@@ -58,7 +56,7 @@ impl CapturedScanEvidence {
     }
 
     fn authenticated<R: Send + Sync + 'static>(
-        owner: ResolvedEngine,
+        owner: Engine,
         original: Box<R>,
         append: fn(&mut Snapshot, Box<R>) -> Result<()>,
     ) -> Self {
@@ -78,7 +76,7 @@ pub(crate) struct RegisteredRead<R> {
 }
 
 impl<R: Send + Sync + 'static> RegisteredRead<R> {
-    pub(crate) fn admit(&self, owner: ResolvedEngine, read: Box<R>) -> Result<CapturedScanEvidence> {
+    pub(crate) fn admit(&self, owner: Engine, read: Box<R>) -> Result<CapturedScanEvidence> {
         let access = EngineAccess::admitted(owner);
         access.require_owner(&self.engine)?;
         (self.validate)(&read, access)?;
@@ -89,14 +87,14 @@ impl<R: Send + Sync + 'static> RegisteredRead<R> {
 type Operational = RegisteredRead<CapturedOperationalRead>;
 
 impl Operational {
-    fn local(&self, captured: LocalCapturedAnalysis, owner: ResolvedEngine) -> Result<CapturedScanEvidence> {
+    fn local(&self, captured: LocalCapturedAnalysis, owner: Engine) -> Result<CapturedScanEvidence> {
         let LocalCapturedAnalysis::Snapshot(snapshot) = captured else {
             return Err(DeliveryProblem::InvalidContract.error());
         };
         self.admit(owner, snapshot.into_read())
     }
 
-    pub(super) fn completed(&self, captured: CompletedSnapshot, owner: ResolvedEngine) -> Result<CapturedScanEvidence> {
+    pub(super) fn completed(&self, captured: CompletedSnapshot, owner: Engine) -> Result<CapturedScanEvidence> {
         self.admit(owner, Box::new(captured.into_operational_read()?))
     }
 }

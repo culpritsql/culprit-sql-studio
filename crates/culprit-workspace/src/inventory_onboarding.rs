@@ -12,7 +12,7 @@ use crate::{
 };
 use culprit_cloud::discovery::InventoryTargets;
 use culprit_model::{
-    AuthKind, ResolvedEngine, Roster,
+    AuthKind, Engine, Roster,
     error::{Error, Result},
     t,
 };
@@ -94,7 +94,7 @@ fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandida
     candidate_from_discovered_with_owner(d, crate::fixture_admission::fixture_roster().require(&d.engine)?)
 }
 
-fn candidate_from_discovered_with_owner(d: &DiscoveredDatabase, owner: ResolvedEngine) -> Result<OnboardingCandidate> {
+fn candidate_from_discovered_with_owner(d: &DiscoveredDatabase, owner: Engine) -> Result<OnboardingCandidate> {
     let resolved = crate::connection::resolve_cloud_target_in(d, owner.spec())?;
     Ok(OnboardingCandidate {
         alias: d.alias.clone(),
@@ -153,7 +153,7 @@ impl crate::Workspace {
     }
 }
 
-fn inventory_candidate(row: &DiscoveredDatabase, owner: ResolvedEngine) -> Result<OnboardingCandidate> {
+fn inventory_candidate(row: &DiscoveredDatabase, owner: Engine) -> Result<OnboardingCandidate> {
     candidate_from_discovered_with_owner(row, owner)
 }
 
@@ -161,7 +161,7 @@ fn plan_inventory_targets<'a>(
     options: &OnboardingOptions,
     roster: &Roster,
     targets: impl FnOnce() -> Result<InventoryTargets<'a>>,
-    mut resolve_candidate: impl FnMut(&DiscoveredDatabase, ResolvedEngine) -> Result<OnboardingCandidate>,
+    mut resolve_candidate: impl FnMut(&DiscoveredDatabase, Engine) -> Result<OnboardingCandidate>,
 ) -> Result<PlannedInventory> {
     validate_onboarding_options(options)?;
     let InventoryTargets { items, aws_owner } = targets()?;

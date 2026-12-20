@@ -11,7 +11,7 @@ use crate::{
 use culprit_core::{ChangeEvent, LiveState, LockWait, QueryProgress, SnapshotAcquisition, WaitSample, WaitStat};
 use culprit_model::{ComponentVersion, NativeIdentity};
 use culprit_model::{
-    ResolvedEngine, ServerInfo, SessionAction,
+    Engine, ServerInfo, SessionAction,
     changes::{Period, PeriodData},
     deadlock::DeadlockReport,
     engine_access::EngineAccess,
@@ -58,7 +58,7 @@ impl MysqlBinding {
 struct ReadObservation(ProviderReadContext);
 
 impl ReaderObserver for ReadObservation {
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation {
+    fn reader_started(&self, owner: Engine) -> ReaderObservation {
         let reader = self.0.reader(owner.id());
         reader.setup_included();
         let checkpoint = reader.observer();
@@ -78,7 +78,7 @@ impl ProviderReads for MysqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-    fn engine(&self) -> ResolvedEngine {
+    fn engine(&self) -> Engine {
         self.0.engine()
     }
     fn source_shutdown(&self) -> SourceShutdown {
@@ -222,7 +222,7 @@ fn bind_native_source(
     }
 }
 
-fn bind_plan(owner: ResolvedEngine, plan: MysqlPlan) -> Result<Plan> {
+fn bind_plan(owner: Engine, plan: MysqlPlan) -> Result<Plan> {
     if plan.engine_id() != &owner.id() {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }
@@ -234,7 +234,7 @@ fn bind_lock(wait: LiveLockWait) -> LockWait {
     LockWait { session, mode, resource, object, index, native: None }
 }
 
-fn bind_live(owner: ResolvedEngine, reply: LiveReply) -> LiveState {
+fn bind_live(owner: Engine, reply: LiveReply) -> LiveState {
     let locks = reply.lock_waits.into_iter().map(bind_lock).collect::<Vec<_>>();
     let blocking = culprit_core::blocking::analyze_in(owner.spec(), &reply.sessions, &locks, &[]);
     let waits = reply

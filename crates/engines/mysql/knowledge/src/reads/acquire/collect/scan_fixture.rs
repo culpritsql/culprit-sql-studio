@@ -90,7 +90,7 @@ impl SessionHost for Fixture {
     fn target(&self) -> crate::reads::session::Target<'_> {
         crate::reads::session::Target { host: "db.example.invalid", port: 1, database: Some("shop") }
     }
-    fn owner(&self) -> culprit_model::ResolvedEngine {
+    fn owner(&self) -> culprit_model::Engine {
         culprit_model::Roster::new([&culprit_mysql_portable::PROFILE], &[&crate::ID])
             .unwrap()
             .require(&crate::ID)

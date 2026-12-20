@@ -26,7 +26,7 @@ struct PlanSource {
 
 #[async_trait]
 impl ProviderReads for PlanSource {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

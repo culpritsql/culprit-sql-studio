@@ -1072,7 +1072,7 @@ async fn import_reviewed_save_normal_provider_and_draft_validators_enforce_targe
     assert_eq!(err.code, ErrorCode::InvalidInput, "save_reviewed_rows must enforce self.roster");
     assert!(sqlite_ws.store.list().unwrap().is_empty());
 
-    // 2. normal_provider_on must use caller's admitted ResolvedEngine rather than dropping it via None.
+    // 2. normal_provider_on must use caller's admitted Engine rather than dropping it via None.
     let route_home = tempfile::tempdir().unwrap();
     let pg_owner = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap();
     let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));

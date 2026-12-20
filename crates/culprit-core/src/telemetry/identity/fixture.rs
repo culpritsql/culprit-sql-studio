@@ -8,7 +8,7 @@ pub struct NativeCases;
 impl culprit_evidence::analytical::test_support::retained::FixtureBinding for NativeCases {
     type Domain = NativeRange;
 
-    fn owner(id: &culprit_model::EngineId) -> culprit_model::ResolvedEngine {
+    fn owner(id: &culprit_model::EngineId) -> culprit_model::Engine {
         culprit_portable_roster::builtin_subset(std::slice::from_ref(id)).unwrap().require(id).unwrap()
     }
 

@@ -94,7 +94,7 @@ impl ConnectionOutcomeSnapshot {
     pub fn rate_in(
         &self,
         kind: ConnectionOutcomeMetricKind,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
     ) -> Option<ConnectionOutcomeRate> {
         if self.target.engine() != engine.id() {
             return None;

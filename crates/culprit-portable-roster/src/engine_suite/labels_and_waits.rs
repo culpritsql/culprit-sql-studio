@@ -8,7 +8,7 @@ use culprit_model::waits::WaitClass;
 
 #[test]
 fn capabilities_are_said_in_each_engines_words() {
-    let label_for: fn(Capability, culprit_model::ResolvedEngine) -> String = Capability::label_for_in;
+    let label_for: fn(Capability, culprit_model::Engine) -> String = Capability::label_for_in;
     let all = [
         (Capability::IntervalHistory, "Query Store"),
         (Capability::PlanCache, "Plan cache statistics"),

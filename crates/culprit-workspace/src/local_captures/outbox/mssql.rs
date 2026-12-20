@@ -9,7 +9,7 @@ use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {

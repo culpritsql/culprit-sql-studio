@@ -43,7 +43,7 @@ pub trait SnapshotEnvelope {
     /// The caller's admitted policy must be the one selected by the operation's roster.
     fn admitted_access(
         &self,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
         roster: &culprit_model::Roster,
     ) -> Result<culprit_model::engine_access::EngineAccess> {
         let access = culprit_model::engine_access::EngineAccess::admitted(owner);

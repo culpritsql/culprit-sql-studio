@@ -41,8 +41,7 @@ use std::time::Instant;
 
 use crate::rows::Value;
 use culprit_model::{
-    ComponentVersion, EngineId, Environment, Error, ErrorCode, ResolvedEngine, Result, ServerInfo, SessionAction,
-    format,
+    ComponentVersion, Engine, EngineId, Environment, Error, ErrorCode, Result, ServerInfo, SessionAction, format,
     interactive::{ExplainMode, ResultSet},
     plan::PlanKind,
     snapshot_options::SnapshotOptions,
@@ -80,7 +79,7 @@ pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclar
 static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mysql_portable::PROFILE);
 
 #[cfg(test)]
-fn fixture_owner() -> ResolvedEngine {
+fn fixture_owner() -> Engine {
     DRIVER.owner()
 }
 
@@ -98,7 +97,7 @@ impl MysqlProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        owner: ResolvedEngine,
+        owner: Engine,
         observer: Option<Arc<dyn culprit_read::ReaderObserver>>,
     ) -> Result<Self> {
         if let Some(engine) = &spec.engine
@@ -257,7 +256,7 @@ impl MysqlProvider {
 }
 
 impl MysqlProvider {
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.connector.owner
     }
 

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use crate::read::connection_work::{native_phase, route_phase};
 use culprit_model::{
-    AuthKind, Error, ErrorCode, ResolvedEngine, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
+    AuthKind, Engine, Error, ErrorCode, Result, authentication_endpoint::entra_host_allowed_for_suffixes, t,
 };
 use culprit_protocol::connection::{
     ConnectionEndpoint, ConnectionSpec, ConnectionTransport, requires_verified_tls, resolve_ca_option,
@@ -73,7 +73,7 @@ pub(crate) enum SessionKind {
     User,
 }
 
-pub(crate) fn standalone_owner() -> ResolvedEngine {
+pub(crate) fn standalone_owner() -> Engine {
     crate::DRIVER.owner()
 }
 
@@ -92,7 +92,7 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
     build_config_in(spec, standalone_owner()).map(|(config, _, _)| config)
 }
 
-pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<(Config, u16, RedirectPolicy)> {
+pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: Engine) -> Result<(Config, u16, RedirectPolicy)> {
     spec.check_transport()?;
     if spec.host.trim().is_empty() {
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
@@ -118,7 +118,7 @@ pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> 
     Ok((config, port, RedirectPolicy { read_only_intent, explicit_hostname_in_cert }))
 }
 
-fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMethod> {
+fn auth_method(spec: &ConnectionSpec, engine: Engine) -> Result<AuthMethod> {
     // Tiberius owns the exposed credential in the authentication configuration retained by the pool.
     match spec.auth.as_str() {
         "password" => {
@@ -150,14 +150,14 @@ fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMeth
 }
 
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
-fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<EncryptionLevel> {
+fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: Engine) -> Result<EncryptionLevel> {
     configure_tls_with_hostname(config, spec, engine).map(|(level, _)| level)
 }
 
 fn configure_tls_with_hostname(
     config: &mut Config,
     spec: &ConnectionSpec,
-    engine: ResolvedEngine,
+    engine: Engine,
 ) -> Result<(EncryptionLevel, bool)> {
     culprit_protocol::connection::validate_declared_options(engine.spec(), spec)?;
     let security = engine.spec().connection_security().expect("SQL Server has network security settings");
@@ -565,7 +565,7 @@ pub(crate) struct Pool {
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
-    engine: ResolvedEngine,
+    engine: Engine,
 }
 
 impl Pool {
@@ -592,7 +592,7 @@ impl Pool {
         config: Config,
         redirect: RedirectPolicy,
         transport: Option<Arc<dyn ConnectionTransport>>,
-        engine: ResolvedEngine,
+        engine: Engine,
         observation: Option<Arc<dyn culprit_read::ReaderObserver<crate::ReaderWork>>>,
     ) -> Self {
         Pool {
@@ -610,7 +610,7 @@ impl Pool {
         }
     }
 
-    pub(crate) fn engine(&self) -> ResolvedEngine {
+    pub(crate) fn engine(&self) -> Engine {
         self.engine
     }
 

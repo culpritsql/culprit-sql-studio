@@ -44,9 +44,9 @@ impl CompletedCaptureAnalysis {
 enum Attachment {
     Snapshot {
         dataset: SnapshotDataset,
-        decode: fn(CompletedSnapshot, culprit_model::ResolvedEngine) -> Result<CapturedScanEvidence>,
+        decode: fn(CompletedSnapshot, culprit_model::Engine) -> Result<CapturedScanEvidence>,
     },
-    ResourceSamples(fn(CompletedResourceSamples, culprit_model::ResolvedEngine) -> Result<CompletedOriginal>),
+    ResourceSamples(fn(CompletedResourceSamples, culprit_model::Engine) -> Result<CompletedOriginal>),
 }
 fn unsupported() -> culprit_model::error::Error {
     culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()
@@ -68,7 +68,7 @@ impl CompletedCaptureScanInput<'_> {
         route: CaptureRoute<'_>,
         budget: CompletedCaptureBudget,
         deadline: Instant,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> Result<CompletedOriginal> {
         let original = match self.analysis.plan()? {
             Attachment::ResourceSamples(decode) => {

@@ -94,7 +94,7 @@ impl TelemetryProvider for FixtureProvider {
 }
 #[async_trait]
 impl ProviderReads for FixtureProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster()
             .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
             .unwrap()

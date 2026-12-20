@@ -1,5 +1,5 @@
 //! Supply portable index-age and replica rules with admitted observations.
-use super::{EventHistory, ResolvedEngine, ScanHistory, Snapshot, index_event};
+use super::{Engine, EventHistory, ScanHistory, Snapshot, index_event};
 use crate::ChangeEvent;
 use culprit_checks::history::{HISTORY_SECONDS, ages, replica};
 use culprit_model::period::epoch;
@@ -16,7 +16,7 @@ pub fn date_new_indexes(
     history: &impl ScanHistory,
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
-    engine: ResolvedEngine,
+    engine: Engine,
 ) -> Result<Vec<BaselineReference>> {
     let server = ResolvedServer::open(&snapshot.server, engine)?;
     let Some(now) = epoch(&snapshot.taken_at) else { return Ok(Vec::new()) };
@@ -62,7 +62,7 @@ pub fn date_new_indexes(
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also
 /// lack counters for writes that they replay.
-pub fn set_aside_replica_usage(snapshot: &mut Snapshot, engine: ResolvedEngine) {
+pub fn set_aside_replica_usage(snapshot: &mut Snapshot, engine: Engine) {
     let Some(role) = snapshot.setting(culprit_model::catalog::REPLICA_SETTING).map(|s| s.value.clone()) else { return };
     replica::clear_usage_counters(
         &mut snapshot.server,

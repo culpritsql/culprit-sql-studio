@@ -501,7 +501,7 @@ impl<R: SqlServerSession> Reader<R> {
 
 #[async_trait::async_trait]
 impl<R: SqlServerSession> SqlServerSession for Reader<R> {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         self.io.engine()
     }
 

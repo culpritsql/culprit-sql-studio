@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use culprit_model::{
-    ResolvedEngine, ResolvedServer, ServerInfo, Severity,
+    Engine, ResolvedServer, ServerInfo, Severity,
     error::{Error, Result},
     finding::LockedCheck,
     interactive::ExplainMode,
@@ -36,7 +36,7 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
 
 fn doctor_checks(
     server: &ServerInfo,
-    engine: ResolvedEngine,
+    engine: Engine,
     locked_checks: impl FnOnce(&ServerInfo) -> Vec<LockedCheck>,
 ) -> Result<(ResolvedServer<'_>, Vec<LockedCheck>)> {
     let server = ResolvedServer::open(server, engine)?;

@@ -128,7 +128,7 @@ async fn cancellation_during_baseline_never_admits_the_first_original_source_dis
     }
     #[async_trait::async_trait]
     impl SqlServerSession for CancellingObserver {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             crate::conn::standalone_owner()
         }
         async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {

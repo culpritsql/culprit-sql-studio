@@ -134,7 +134,7 @@ struct RoutedRead {
 
 #[async_trait::async_trait]
 impl SqlServerSession for RoutedRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }
 
@@ -438,7 +438,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl SqlServerSession for DelayedStream {
-        fn engine(&self) -> culprit_model::ResolvedEngine {
+        fn engine(&self) -> culprit_model::Engine {
             crate::conn::standalone_owner()
         }
         async fn query(&mut self, _: &str, _: Vec<Parameter>, _: usize) -> ReadResult<Vec<Rec>> {

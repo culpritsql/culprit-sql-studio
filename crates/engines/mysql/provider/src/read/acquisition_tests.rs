@@ -13,7 +13,7 @@ struct CapturedReader {
 struct Observer(Arc<Mutex<CapturedReader>>);
 
 impl ReaderObserver for Observer {
-    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation {
+    fn reader_started(&self, owner: culprit_model::Engine) -> ReaderObservation {
         assert_eq!(owner.id(), culprit_mysql_portable::ID);
         self.0.lock().unwrap().started += 1;
         let checkpoint = self.0.clone();

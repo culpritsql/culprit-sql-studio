@@ -12,7 +12,7 @@ pub type RequestPageReport = culprit_mssql_portable::reports::page_reads::PageSe
 pub fn present_query_progress_in(
     progress: QueryProgress,
     session: &str,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     roster: &culprit_model::Roster,
 ) -> culprit_model::error::Result<QueryProgress> {
     present_query_progress_with(progress, session, engine, roster, || {})
@@ -22,7 +22,7 @@ pub fn present_query_progress_in(
 pub fn present_query_progress_with(
     mut progress: QueryProgress,
     session: &str,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     roster: &culprit_model::Roster,
     on_plan_presented: impl FnOnce(),
 ) -> culprit_model::error::Result<QueryProgress> {

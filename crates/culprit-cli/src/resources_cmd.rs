@@ -77,14 +77,11 @@ pub(crate) async fn run(args: ResourcesArgs, out: &Out, roster: std::sync::Arc<c
     out.bytes(&bytes)?;
     Ok(if report.discovery_complete { 0 } else { 2 })
 }
-fn admit_resources(
-    report: &PublishedResources,
-    roster: &culprit_model::Roster,
-) -> Result<Vec<culprit_model::ResolvedEngine>> {
+fn admit_resources(report: &PublishedResources, roster: &culprit_model::Roster) -> Result<Vec<culprit_model::Engine>> {
     report.resources.iter().map(|resource| roster.require(&resource.engine)).collect()
 }
 
-fn human(report: &PublishedResources, owners: &[culprit_model::ResolvedEngine]) -> String {
+fn human(report: &PublishedResources, owners: &[culprit_model::Engine]) -> String {
     let mut lines = vec![
         t!("resources.cli.scope", as_of = preview(&report.as_of)),
         t!(

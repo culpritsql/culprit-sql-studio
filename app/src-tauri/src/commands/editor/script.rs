@@ -1,8 +1,8 @@
 //! Desktop admission is stricter than the offline editor's display hint.
-use culprit_model::ResolvedEngine;
+use culprit_model::Engine;
 use culprit_model::sql::{PreparedEditorSql, prepare_editor_sql};
 
-pub(super) fn prepare(sql: &str, engine: ResolvedEngine) -> PreparedEditorSql {
+pub(super) fn prepare(sql: &str, engine: Engine) -> PreparedEditorSql {
     prepare_editor_sql(sql, engine.grammar(), |statement| {
         engine.abilities().writes || culprit_model::sql::reads_only_for_grammar(statement, engine)
     })

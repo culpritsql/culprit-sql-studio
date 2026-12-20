@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use culprit_protocol::read_metrics::ClientReadMetrics;
 
-use culprit_model::ResolvedEngine;
+use culprit_model::Engine;
 use culprit_protocol::SourceShutdown;
 
 pub type StatementSettlement = Box<dyn FnOnce(SourceShutdown) + Send>;
@@ -12,7 +12,7 @@ pub type StatementSettlement = Box<dyn FnOnce(SourceShutdown) + Send>;
 pub trait StatementObserver: Send + Sync {
     /// Called after the last pre-dispatch cancellation and approval check. Dropping the settlement
     /// callback leaves this statement unfinished.
-    fn statement_started(&self, owner: ResolvedEngine) -> StatementSettlement;
+    fn statement_started(&self, owner: Engine) -> StatementSettlement;
 }
 
 /// Liveness of a previously admitted read. The caller still owns grant and request validation.
@@ -29,7 +29,7 @@ pub struct ReaderObservation<Metrics = ClientReadMetrics> {
 
 pub trait ReaderObserver<Metrics = ClientReadMetrics>: Send + Sync {
     /// The work includes establishing and configuring this reader's own session.
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<Metrics>;
+    fn reader_started(&self, owner: Engine) -> ReaderObservation<Metrics>;
 
     /// Some interactive enrichment still runs outside an observed reader.
     fn untracked_enrichment(&self);

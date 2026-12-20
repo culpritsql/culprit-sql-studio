@@ -373,7 +373,7 @@ pub(crate) fn rebase_on_scans_in(
     dir: &Path,
     snapshot: &mut culprit_core::SnapshotDraft,
     roster: &Roster,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) -> Result<()> {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));

@@ -45,7 +45,7 @@ pub(crate) struct Scan<'a> {
     dir: PathBuf,
     checks: &'a [Arc<dyn Check>],
     roster: &'a Arc<culprit_model::Roster>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     started: Instant,
     taken_at: chrono::DateTime<chrono::Utc>,
 }
@@ -74,7 +74,7 @@ impl<'a> Scan<'a> {
         dir: PathBuf,
         checks: &'a [Arc<dyn Check>],
         roster: &'a Arc<culprit_model::Roster>,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
     ) -> Self {
         Self { blocking, dir, checks, roster, engine, started: Instant::now(), taken_at: chrono::Utc::now() }
     }
@@ -304,7 +304,7 @@ fn auxiliary_read<T>(source: &str, result: Result<T>, notes: &mut Vec<CollectorN
 fn record_unreported_optional_sources_in(
     snapshot: &mut Snapshot,
     options: &SnapshotOptions,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) {
     use culprit_model::coverage::{SourceOutcome, SourceState};
     for opt_in in SnapshotOptIn::requested(options) {
@@ -372,7 +372,7 @@ pub(crate) struct CollectedScan {
     dir: PathBuf,
     checks: Vec<Arc<dyn Check>>,
     roster: Arc<culprit_model::Roster>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     snapshot: Snapshot,
     recorded: Vec<culprit_core::ChangeEvent>,
     previous: Option<reports::ReportSummary>,

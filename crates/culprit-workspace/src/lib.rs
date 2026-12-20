@@ -485,8 +485,7 @@ impl Workspace {
     pub fn resolve_driver(
         &self,
         id: &culprit_model::EngineId,
-    ) -> std::result::Result<(culprit_model::ResolvedEngine, ProviderRegistration), registry::DriverAdmissionError>
-    {
+    ) -> std::result::Result<(culprit_model::Engine, ProviderRegistration), registry::DriverAdmissionError> {
         let engine = self.roster.resolve(id).map_err(registry::DriverAdmissionError::Refused)?;
         let registration = self.connections().selected_driver_registration(&engine.id())?;
         Ok((engine, registration))
@@ -530,7 +529,7 @@ impl Workspace {
         &self,
         name: &str,
         sql: &str,
-    ) -> Result<Option<(culprit_model::ResolvedEngine, Vec<culprit_core::Finding>)>> {
+    ) -> Result<Option<(culprit_model::Engine, Vec<culprit_core::Finding>)>> {
         let connections = self.connections();
         let Some(route) = connections.optional_saved_route(name)? else {
             let reports = self.reports();

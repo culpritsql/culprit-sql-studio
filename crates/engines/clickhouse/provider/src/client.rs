@@ -1,7 +1,7 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_clickhouse_knowledge::reads::{Parameters, Session, invalid_response};
 use culprit_model::{
-    Error, ErrorCode, ResolvedEngine, Result, Secret,
+    Engine, Error, ErrorCode, Result, Secret,
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
 };
@@ -68,7 +68,7 @@ struct Endpoint {
     outstanding: AtomicBool,
     server_version: OnceLock<String>,
     observer: Option<Arc<dyn StatementObserver>>,
-    engine: ResolvedEngine,
+    engine: Engine,
     port: u16,
 }
 
@@ -82,7 +82,7 @@ pub(crate) enum QueryOutput {
 impl Client {
     pub(crate) fn new(
         spec: &ConnectionSpec,
-        engine: ResolvedEngine,
+        engine: Engine,
         observer: Option<Arc<dyn StatementObserver>>,
     ) -> Result<Self> {
         if spec.auth.uses_token_provider() {
@@ -147,7 +147,7 @@ impl Client {
         })
     }
 
-    pub(crate) fn engine(&self) -> ResolvedEngine {
+    pub(crate) fn engine(&self) -> Engine {
         self.endpoint.engine
     }
 

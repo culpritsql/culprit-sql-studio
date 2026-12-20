@@ -60,7 +60,7 @@ impl Default for State {
 struct NativeAction(Arc<State>);
 #[async_trait]
 impl ProviderReads for NativeAction {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {

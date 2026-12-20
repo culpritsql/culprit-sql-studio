@@ -46,13 +46,13 @@ pub struct Execution<'a> {
 /// The displayed tiles and their source findings come from one replay. A live read may
 /// overlap another scan, so publication must never reopen the latest report for its links.
 pub struct PreparedDashboard {
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     dashboard: Dashboard,
     identities: crate::presentation::dashboard::DashboardIdentities,
 }
 
 impl PreparedDashboard {
-    pub fn engine(&self) -> culprit_model::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::Engine {
         self.engine
     }
 
@@ -76,7 +76,7 @@ impl PreparedDashboard {
 /// One admitted live read. Use the same engine for session counts and disclosure even if
 /// the saved connection is changed after acquisition.
 pub struct PreparedLive {
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     live: LiveState,
 }
 
@@ -87,7 +87,7 @@ impl std::fmt::Debug for PreparedLive {
 }
 
 impl PreparedLive {
-    pub fn engine(&self) -> culprit_model::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::Engine {
         self.engine
     }
 
@@ -1235,12 +1235,7 @@ fn reads_as(types: &[crate::ServerStatement]) -> String {
 /// Explain Analyze executes the statement. On production it only does that for a statement Culprit's classifier proves
 /// reads (SQL Server has no read-only transactions, so the classifier is the whole guard there); a write is never
 /// executed just to measure it.
-fn guard_execution_in(
-    info: &ConnectionInfo,
-    sql: &str,
-    executes: bool,
-    engine: culprit_model::ResolvedEngine,
-) -> Result<()> {
+fn guard_execution_in(info: &ConnectionInfo, sql: &str, executes: bool, engine: culprit_model::Engine) -> Result<()> {
     if !executes || !info.environment.is_production() || culprit_model::sql::reads_only_for_grammar(sql, engine) {
         return Ok(());
     }

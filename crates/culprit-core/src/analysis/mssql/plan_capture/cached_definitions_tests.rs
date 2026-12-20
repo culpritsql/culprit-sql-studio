@@ -11,15 +11,15 @@ use crate::{
         StateSnapshotDescription, TelemetryRecord, plan_in,
     },
 };
-use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{
-    ResolvedEngine,
+    Engine,
     coverage::StateSourceCoverage,
     identity::DatabaseIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, PlanKind, digest, facts::RelationalInputKind},
     time::SourceContinuity,
     workload::StatementOrigin,
 };
+use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql::plan_cache::definitions::scope::retained_plan_proofs_match;
 use culprit_mssql::plan_cache::{
     definitions::{MssqlCachedDefinition, MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition},
@@ -31,7 +31,7 @@ use culprit_plans::insights::PlanInsight;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids};
 use culprit_protocol::{NativeReadContext, SourcePartition, SourceReadHeader};
 
-fn mssql_owner() -> ResolvedEngine {
+fn mssql_owner() -> Engine {
     culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
 }
 

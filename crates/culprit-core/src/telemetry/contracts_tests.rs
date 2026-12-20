@@ -563,7 +563,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let pg_roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
     let pg = pg_roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
     let source_name = "sample-constraints";
-    let source = |owner: culprit_model::ResolvedEngine, dataset| CollectionDescription {
+    let source = |owner: culprit_model::Engine, dataset| CollectionDescription {
         target: culprit_model::identity::DatabaseIdentity::server(owner.id(), "sample", "fixture.invalid", 1234, None)
             .into(),
         partition: SourcePartition::Target,

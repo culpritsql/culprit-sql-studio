@@ -152,26 +152,26 @@ impl Dialect for Postgres {
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::CREATE_KW);
         if index.unique {
             b.fragment(fam::UNIQUE_KW);
         }
         b.fragment(frag::INDEX_CONCURRENTLY)
-            .schema_object(index.name, Engine)
+            .schema_object(index.name, EngineQuote)
             .fragment(fam::ON_NEWLINE)
             .relation(
                 index.target,
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(fam::SPACE_OPEN_PAREN)
-            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
+            .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::CLOSE_PAREN)
-            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+            .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, EngineQuote);
         if let Some(filter) = index.filter {
             b.fragment(fam::WHERE_NEWLINE).expression(filter);
         }
@@ -181,7 +181,7 @@ impl Dialect for Postgres {
 
     fn drop_index_advice(&self, schema: &str, _table: &str, index: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_CONCURRENTLY)
             .qualified_relation(
@@ -189,7 +189,7 @@ impl Dialect for Postgres {
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(fam::SEMICOLON);
         Some(b.build())
@@ -197,7 +197,7 @@ impl Dialect for Postgres {
 
     fn refresh_statistics_advice(&self, target: culprit_model::AdviceRelation<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
-        use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
+        use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::ANALYZE)
             .relation(
@@ -205,7 +205,7 @@ impl Dialect for Postgres {
                 &frag::ADVICE_SYNTAX,
                 &crate::profile::GRAMMAR,
                 crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
+                EngineQuote,
             )
             .fragment(fam::SEMICOLON);
         Some(b.build())

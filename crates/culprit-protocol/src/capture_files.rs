@@ -1,5 +1,5 @@
 //! Portable file framing and the native policies supplied by the capture host.
-use culprit_model::{EngineId, EngineOwners, ResolvedEngine, Result, Roster, error::ErrorDiagnostic};
+use culprit_model::{Engine, EngineId, EngineOwners, Result, Roster, error::ErrorDiagnostic};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{CollectedFile, CollectionManifest, CollectionStop, RetainedRecord, SourceDomain, TelemetryStream};
@@ -39,7 +39,7 @@ pub struct CaptureArtifact<Manifest> {
 }
 
 pub trait CaptureFileAdmission<Description, Row>: Send + Sync {
-    fn require(&self, id: &EngineId) -> Result<ResolvedEngine>;
+    fn require(&self, id: &EngineId) -> Result<Engine>;
 
     fn check_description(&self, _: &Description) -> Result<()> {
         Ok(())
@@ -51,7 +51,7 @@ pub trait CaptureFileAdmission<Description, Row>: Send + Sync {
 }
 
 impl<Description, Row> CaptureFileAdmission<Description, Row> for Roster {
-    fn require(&self, id: &EngineId) -> Result<ResolvedEngine> {
+    fn require(&self, id: &EngineId) -> Result<Engine> {
         Roster::require(self, id)
     }
 }

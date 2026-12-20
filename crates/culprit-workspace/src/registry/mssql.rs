@@ -34,7 +34,7 @@ use culprit_core::{
 };
 use culprit_model::{ComponentVersion, DatabaseIdentity, NativeIdentity};
 use culprit_model::{
-    ResolvedEngine, ServerInfo, SessionAction,
+    Engine, ServerInfo, SessionAction,
     changes::{Period, PeriodData},
     deadlock::DeadlockReport,
     engine_access::EngineAccess,
@@ -326,7 +326,7 @@ fn activity_approval(
 struct ReadObservation(ProviderReadContext);
 
 impl ReaderObserver<ReaderWork> for ReadObservation {
-    fn reader_started(&self, owner: ResolvedEngine) -> ReaderObservation<ReaderWork> {
+    fn reader_started(&self, owner: Engine) -> ReaderObservation<ReaderWork> {
         let reader = self.0.reader(owner.id());
         let observer = reader.observer();
         ReaderObservation {
@@ -351,7 +351,7 @@ impl ProviderReads for MssqlBinding {
     fn collector_version(&self) -> ComponentVersion {
         component_version()
     }
-    fn engine(&self) -> ResolvedEngine {
+    fn engine(&self) -> Engine {
         self.0.engine()
     }
     fn source_shutdown(&self) -> SourceShutdown {

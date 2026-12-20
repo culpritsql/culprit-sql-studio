@@ -146,7 +146,7 @@ pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
 pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
 pub use dialect::*;
-pub use engine::{Engine, EngineId, ResolvedEngine};
+pub use engine::{Engine, EngineId};
 #[cfg(not(culprit_browser_catalog))]
 pub use engine_access::{CheckEngines, CheckPlans, EngineAccess};
 pub use engine_facts::EngineFacts;

@@ -10,7 +10,7 @@ use culprit_model::{
     AuthKind, EngineId, Environment,
     error::{Error, Result},
 };
-use culprit_model::{ResolvedEngine, Roster, authentication_endpoint::entra_host_allowed_for_suffixes};
+use culprit_model::{Engine, Roster, authentication_endpoint::entra_host_allowed_for_suffixes};
 use culprit_protocol::ResolvedConnection;
 use culprit_protocol::connection::ConnectionSpec;
 use serde::{Deserialize, Serialize};
@@ -458,7 +458,7 @@ fn parse_datagrip_auth(raw: &str) -> ExternalAuth {
 }
 
 fn resolve_import_auth(
-    admitted: ResolvedEngine,
+    admitted: Engine,
     host: &str,
     external: Option<ExternalAuth>,
     url_selector: connstr::ImportAuthSelector,
@@ -1241,7 +1241,7 @@ fn is_local(host: &str) -> bool {
 struct SourceCandidate {
     row: ImportCandidate,
     tls: SourceTls,
-    engine: ResolvedEngine,
+    engine: Engine,
 }
 
 /// The reviewed route and its display projection from the same preparation.
@@ -1486,7 +1486,7 @@ pub(crate) fn prepare_in(c: &ImportCandidate, roster: &Roster) -> Result<(store:
 fn prepare_with_tls(
     c: &ImportCandidate,
     tls: &SourceTls,
-    admitted: ResolvedEngine,
+    admitted: Engine,
 ) -> Result<(store::StoredConnection, ConnectionReview)> {
     let (mut stored, admitted) = to_stored_in(c, admitted)?;
     let mut spec = stored.spec();
@@ -1496,7 +1496,7 @@ fn prepare_with_tls(
     Ok((stored, review))
 }
 
-fn import_entra_host_allowed(admitted: ResolvedEngine, host: &str) -> bool {
+fn import_entra_host_allowed(admitted: Engine, host: &str) -> bool {
     entra_host_allowed_for_suffixes(host, admitted.spec().entra_allowed_host_suffixes())
 }
 
@@ -1505,7 +1505,7 @@ fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> {
     to_stored_in(c, crate::fixture_admission::fixture_roster().require(&c.engine)?).map(|(stored, _)| stored)
 }
 
-fn to_stored_in(c: &ImportCandidate, admitted: ResolvedEngine) -> Result<(store::StoredConnection, ResolvedEngine)> {
+fn to_stored_in(c: &ImportCandidate, admitted: Engine) -> Result<(store::StoredConnection, Engine)> {
     store::validate_name(&c.alias)?;
     let host = c.host.trim();
     if host.is_empty() || host.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {

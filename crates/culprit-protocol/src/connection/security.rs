@@ -1,7 +1,7 @@
 //! Non-secret connection security, resolved from the engine's supported options.
 
 use culprit_model::{
-    ResolvedEngine,
+    Engine,
     cloud::aws::RDS_CA,
     connection_security::{ConnectionReview, ConnectionSecurityMode, ConnectionSecuritySpec, ReviewedTlsMode},
     error::{Error, Result},
@@ -35,11 +35,11 @@ pub struct ConnectionSecurityInfo {
 
 pub struct ResolvedConnection<'a> {
     wire: &'a ConnectionSpec,
-    engine: ResolvedEngine,
+    engine: Engine,
 }
 
 impl<'a> ResolvedConnection<'a> {
-    pub fn open(wire: &'a ConnectionSpec, engine: ResolvedEngine) -> Result<Self> {
+    pub fn open(wire: &'a ConnectionSpec, engine: Engine) -> Result<Self> {
         if wire.engine != Some(engine.id()) {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
@@ -50,7 +50,7 @@ impl<'a> ResolvedConnection<'a> {
         self.wire
     }
 
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.engine
     }
 
@@ -303,7 +303,7 @@ fn connection_security_for(
 }
 
 impl ConnectionSecurity {
-    pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: ResolvedEngine) -> Result<()> {
+    pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: Engine) -> Result<()> {
         let connection = ResolvedConnection::open(spec, engine)?;
         let profile = connection.engine().spec();
         validate_declared_options(profile, spec)?;

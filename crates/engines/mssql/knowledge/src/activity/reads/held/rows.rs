@@ -5,7 +5,7 @@ use crate::row::{NativeRow, Val};
 use crate::row::{boolean, integer, invalid_data, optional_counter, optional_text, text};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, ActivityScopeBasis, NativeActivityIdentity, ResolvedEngine, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, Engine, NativeActivityIdentity, Result};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
@@ -27,7 +27,7 @@ pub fn record(row: &NativeRow) -> Result<Option<ActivityRecord>> {
     record_using(row, &culprit_mssql_portable::GRAMMAR)
 }
 
-pub fn record_in(row: &NativeRow, engine: ResolvedEngine) -> Result<Option<ActivityRecord>> {
+pub fn record_in(row: &NativeRow, engine: Engine) -> Result<Option<ActivityRecord>> {
     record_using(row, engine.grammar())
 }
 fn record_using(

@@ -2,7 +2,7 @@
 use crate::{BlockingReport, telemetry::*};
 use culprit_checks::views::focused_blocking::{FocusedClosure, metadata_queue, output_retention};
 use culprit_model::{
-    EngineId, ResolvedEngine, Result, Roster, engine_access::EngineAccess, error_detail::CollectionStop, locate_error,
+    Engine, EngineId, Result, Roster, engine_access::EngineAccess, error_detail::CollectionStop, locate_error,
 };
 use culprit_protocol::BlockingObservation;
 
@@ -10,7 +10,7 @@ pub fn explain_in(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
-    owner: ResolvedEngine,
+    owner: Engine,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     explain_with(
@@ -115,7 +115,7 @@ fn validate_activity_owners(engine: EngineId, frame: &ActivityFrameEvidence<'_>)
 fn explain_with<'a>(
     frame: &ActivityFrameEvidence<'a>,
     rows: &[ActivityFrameRow<'a>],
-    resolve_owner: impl FnOnce(EngineId) -> Result<ResolvedEngine>,
+    resolve_owner: impl FnOnce(EngineId) -> Result<Engine>,
     relationships_from: impl FnOnce(&ActivityFrameEvidence<'_>) -> Vec<BlockingObservation>,
 ) -> Result<BlockingReport> {
     let source = frame.source();

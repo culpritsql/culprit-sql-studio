@@ -37,7 +37,7 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: Self,
-        owner: culprit_model::ResolvedEngine,
+        owner: culprit_model::Engine,
     ) -> Result<ExportedRecord> {
         SourceObservation::check_export_partition(source, record.stream())?;
         if source.target.engine() != owner.id() {

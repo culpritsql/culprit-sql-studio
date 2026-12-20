@@ -48,7 +48,7 @@ static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&c
 pub struct SqliteProvider {
     environment: culprit_model::Environment,
     reader: read::FileReader,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 }
 
 impl SqliteProvider {
@@ -58,7 +58,7 @@ impl SqliteProvider {
 
     pub fn new_in(
         spec: &ConnectionSpec,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         observer: Option<Arc<dyn FileReadObserver>>,
     ) -> Result<Self> {
         if engine.id() != ID || spec.engine.as_ref().is_some_and(|id| id != &ID) {
@@ -155,7 +155,7 @@ impl SqliteProvider {
         CaptureReader::new(self.reader.clone(), dataset, budget)
     }
 
-    pub fn engine(&self) -> culprit_model::ResolvedEngine {
+    pub fn engine(&self) -> culprit_model::Engine {
         self.engine
     }
 

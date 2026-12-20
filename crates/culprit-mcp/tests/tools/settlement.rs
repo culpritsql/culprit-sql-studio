@@ -195,7 +195,7 @@ impl ReadSteps {
 
 #[async_trait]
 impl ProviderReads for PausedRead {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

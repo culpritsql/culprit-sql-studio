@@ -197,8 +197,8 @@ pub use diagnostic_focus::{
 pub(crate) use diagnostic_focus::{FocusedAnalysis, FocusedAnalysisInput};
 pub use diagnostic_observation::{
     DiagnosticActivityRow, DiagnosticObservationUpdate, DiagnosticOriginalEvidence, DiagnosticOriginalRow,
-    ReplicationHistoryFrame, ReplicationPressureFrame, RequestWaitObservation, observe_diagnostic_activity,
-    observe_diagnostic_original, observe_diagnostic_page_tasks,
+    ReplicationHistoryFrame, RequestWaitObservation, observe_diagnostic_activity, observe_diagnostic_original,
+    observe_diagnostic_page_tasks,
 };
 pub use diagnostics::{
     DIAGNOSTIC_CONTROLLER_VERSION, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart,

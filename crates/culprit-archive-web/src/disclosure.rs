@@ -121,7 +121,7 @@ pub(crate) fn incident_report(
     }
     for incident in &mut report.incidents {
         let claimed = collect_claimed_engines(&*incident)?;
-        let targets: Vec<culprit_model::ResolvedEngine> = if !claimed.is_empty() {
+        let targets: Vec<culprit_model::Engine> = if !claimed.is_empty() {
             claimed.iter().map(|id| roster.require(id)).collect::<Result<_>>()?
         } else if !fallback_engines.is_empty() {
             fallback_engines.iter().map(|id| roster.require(id)).collect::<Result<_>>()?

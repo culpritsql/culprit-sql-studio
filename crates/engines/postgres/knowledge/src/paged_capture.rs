@@ -5,8 +5,7 @@ use crate::{
     retention::{RetentionCoverage, RetentionObservation},
 };
 use culprit_model::{
-    MeasurementScope, NativeQueryIdentity, ResolvedEngine, catalog::NativeCatalogCounters,
-    native_counters::NativeCounterSet,
+    Engine, MeasurementScope, NativeQueryIdentity, catalog::NativeCatalogCounters, native_counters::NativeCounterSet,
 };
 use culprit_protocol::{
     CatalogDefinitionKind, CollectionStop, CollectionTarget, DatasetFields, NativeReadContext,
@@ -101,7 +100,7 @@ pub struct PageHeader {
     pub(crate) postmaster_started_at: String,
     pub(crate) observed_from: String,
     pub(crate) sources: Vec<String>,
-    pub(crate) owner: ResolvedEngine,
+    pub(crate) owner: Engine,
     pub(crate) max_sql_bytes: usize,
 }
 

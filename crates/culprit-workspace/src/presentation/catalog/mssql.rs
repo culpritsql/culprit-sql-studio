@@ -2,7 +2,7 @@
 use crate::presentation::text::compact_label;
 use culprit_core::{IndexStat, SnapshotDraft, TableStat};
 use culprit_model::error_detail::DeliveryProblem;
-use culprit_model::{ResolvedEngine, coverage::SourceState, error::Result, t};
+use culprit_model::{Engine, coverage::SourceState, error::Result, t};
 use culprit_mssql_portable::reports::catalog::TableFullTextEntry;
 use culprit_portable_roster::engine_ids;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ struct CatalogSource {
 }
 
 impl<'a> NativeCatalog<'a> {
-    pub fn from_snapshot(snapshot: &'a SnapshotDraft, owner: ResolvedEngine) -> Option<Self> {
+    pub fn from_snapshot(snapshot: &'a SnapshotDraft, owner: Engine) -> Option<Self> {
         let id = owner.id();
         (id == engine_ids::MSSQL && snapshot.server.engine == id).then_some(Self { snapshot })
     }

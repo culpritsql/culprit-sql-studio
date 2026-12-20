@@ -3,7 +3,7 @@
 use culprit_core::{Finding, ResolvedReport};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
 use culprit_model::reports::drift::Drift;
-use culprit_model::{EngineId, ResolvedEngine, Roster, error::Result};
+use culprit_model::{Engine, EngineId, Roster, error::Result};
 use culprit_workspace::{AgentAccess, agent::AgentConnectionMetadata, presentation::mask::IdentityMasker};
 
 struct CurrentGrant<'a>(&'a AgentConnectionMetadata);
@@ -14,7 +14,7 @@ impl QueryAccess for CurrentGrant<'_> {
     }
 }
 
-pub(super) fn for_current_grant(engine: ResolvedEngine, current: &AgentConnectionMetadata) -> SqlDisclosure {
+pub(super) fn for_current_grant(engine: Engine, current: &AgentConnectionMetadata) -> SqlDisclosure {
     SqlDisclosure::at_publication(engine, &CurrentGrant(current))
 }
 

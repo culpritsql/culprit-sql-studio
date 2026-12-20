@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::{EngineAccess, HistoryDomain, QueryHistory, SelectedWindow, WindowCatalog, WindowPart};
 use crate::original_projection::analysis::output_bytes;
-use culprit_model::{ResolvedEngine, Result, derived_diagnosis::DerivedContextIssue, locate_error};
+use culprit_model::{Engine, Result, derived_diagnosis::DerivedContextIssue, locate_error};
 use culprit_protocol::{
     CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow,
     collected_analysis::CollectedQueryAnalysisResult,
@@ -25,7 +25,7 @@ impl<'a, D: HistoryDomain> SelectedWindow<'a, D> {
         self,
         check: &dyn Fn() -> Result<()>,
         bind: impl Fn(HistoryOriginal<'a, D>) -> Result<WindowCatalog<Context>>,
-        parse: impl Fn(ResolvedEngine, &str) -> Result<Option<HistoryPlan<D>>>,
+        parse: impl Fn(Engine, &str) -> Result<Option<HistoryPlan<D>>>,
         analyze: impl Fn(
             &QueryHistory<'a, D>,
             &Context,
@@ -85,7 +85,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         requested: &PublishedResourceWindow,
         gaps: &mut Vec<CollectedWindowGap>,
         check: &dyn Fn() -> Result<()>,
-        parse: &impl Fn(ResolvedEngine, &str) -> Result<Option<HistoryPlan<D>>>,
+        parse: &impl Fn(Engine, &str) -> Result<Option<HistoryPlan<D>>>,
         analyze: &impl Fn(
             &QueryHistory<'a, D>,
             &Context,

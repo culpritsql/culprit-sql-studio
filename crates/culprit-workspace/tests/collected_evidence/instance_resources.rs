@@ -643,7 +643,7 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
 fn replay_cpu_originals(
     snapshot: &culprit_core::SnapshotDraft,
     roster: &culprit_model::Roster,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Box<culprit_mssql::resources::instance::report::InstanceResourceReport> {
     let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     Box::new(report.sections.instance_resources().unwrap().clone())

@@ -47,7 +47,7 @@ pub(super) fn observe(
     inputs: &Inputs<'_>,
     activity: &ActivityFrameEvidence<'_>,
     report: &mut CommitPipelineReport,
-    id: culprit_model::ResolvedEngine,
+    id: culprit_model::Engine,
 ) -> Result<()> {
     let owner = crate::native_spec(id);
     let mut samples = None;

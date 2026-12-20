@@ -5,7 +5,7 @@ use culprit_model::{identity::NativeIdentity, snapshot_options::SnapshotOptions}
 use culprit_portable_roster::engine_ids;
 use std::path::{Path, PathBuf};
 
-fn fixture_scope(snapshot: &Snapshot) -> (culprit_model::ResolvedEngine, &'static Roster) {
+fn fixture_scope(snapshot: &Snapshot) -> (culprit_model::Engine, &'static Roster) {
     let roster = crate::fixture_admission::fixture_roster();
     (roster.require(&snapshot.server.engine).unwrap(), roster)
 }

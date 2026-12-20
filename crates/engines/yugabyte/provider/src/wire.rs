@@ -1,6 +1,6 @@
 //! Wire policy for the selected provider.
 
-use culprit_model::{Error, ResolvedEngine, Result, plan::PlanKind, t};
+use culprit_model::{Engine, Error, Result, plan::PlanKind, t};
 use culprit_pgwire_host::{PlanPolicy, WirePolicy, executor::VirtualIndexes};
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_yugabyte_portable::ID;
@@ -34,7 +34,7 @@ pub(crate) static POLICY: WirePolicy = WirePolicy {
     },
 };
 
-pub(crate) fn connector(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<culprit_pgwire_host::Connector> {
+pub(crate) fn connector(spec: &ConnectionSpec, owner: Engine) -> Result<culprit_pgwire_host::Connector> {
     culprit_pgwire_host::Connector::new_in(spec, owner, &POLICY)
 }
 
@@ -42,12 +42,7 @@ fn entra_host_refusal() -> Error {
     Error::new(culprit_model::ErrorCode::PermissionDenied, t!("provider.yugabyte.error.auth"))
 }
 
-pub(crate) fn decode_plan(
-    json: &str,
-    kind: PlanKind,
-    statement: &str,
-    owner: ResolvedEngine,
-) -> Result<crate::YugabytePlan> {
+pub(crate) fn decode_plan(json: &str, kind: PlanKind, statement: &str, owner: Engine) -> Result<crate::YugabytePlan> {
     if owner.id() != ID {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }

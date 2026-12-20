@@ -51,7 +51,7 @@ impl<'a, N: RequestSession, L: ActivityLock> ObservedWriter<'a, RequestPoint<N, 
     fn admit(
         original: &'a PageWaitWriterRequest,
         current: &'a PageWaitWriterCandidate<RequestPoint<N, L>>,
-        engine: culprit_model::ResolvedEngine,
+        engine: culprit_model::Engine,
         disqualified: &BTreeSet<NativeActivityIdentity>,
     ) -> Self {
         let request = current.request.as_ref().filter(|request| {
@@ -91,7 +91,7 @@ pub fn explain_writers<N: RequestSession, L: ActivityLock>(
     context: &NativeReadContext,
     observation: Option<&PageWaitWriterObservation<RequestPoint<N, L>>>,
     source: Option<&SourceOutcome>,
-    owner: culprit_model::ResolvedEngine,
+    owner: culprit_model::Engine,
 ) -> Result<PageWaitWriterReport>
 where
     PageWaitWriterFocus<RequestPoint<N, L>>: serde::Serialize,
@@ -137,7 +137,7 @@ where
 
 fn render<N: RequestSession, L: ActivityLock>(
     case: ObservedWriter<'_, RequestPoint<N, L>>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
     hotspot: Option<EndOfLeafInsert>,
 ) -> PageWaitWriterExplanation {
     let hotspot = hotspot.filter(|_| case.has_insert_target());

@@ -8,8 +8,7 @@ use crate::{
     },
 };
 use culprit_model::{
-    DatabaseIdentity, NativePlanIdentity, ResolvedEngine, native_counters::NativeCounterSample,
-    plan::PayloadUnavailable,
+    DatabaseIdentity, Engine, NativePlanIdentity, native_counters::NativeCounterSample, plan::PayloadUnavailable,
 };
 use culprit_protocol::{CatalogDefinitionKind, DatasetFields, SourcePartition, StatementCounterSample};
 
@@ -74,7 +73,7 @@ pub struct PageHeader {
     pub(crate) database_oid: u32,
     pub(crate) version: String,
     pub(crate) observed_from: String,
-    pub(crate) owner: ResolvedEngine,
+    pub(crate) owner: Engine,
     pub(crate) max_sql_bytes: usize,
 }
 pub(crate) enum PlanBody {

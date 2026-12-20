@@ -210,7 +210,7 @@ pub(super) struct Replay;
 
 #[async_trait]
 impl ProviderReads for Replay {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -282,7 +282,7 @@ struct Explains;
 
 #[async_trait]
 impl ProviderReads for Explains {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -352,7 +352,7 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 #[cfg(feature = "postgres")]
 #[async_trait]
 impl ProviderReads for NativeText {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -444,7 +444,7 @@ struct SharedResourceReplay {
 
 #[async_trait]
 impl ProviderReads for SharedResourceReplay {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -1010,7 +1010,7 @@ struct RecordedRequestProvider {
 }
 #[async_trait]
 impl ProviderReads for RecordedRequestProvider {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
@@ -1175,7 +1175,7 @@ struct DbPostureReplay;
 
 #[async_trait]
 impl ProviderReads for DbPostureReplay {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

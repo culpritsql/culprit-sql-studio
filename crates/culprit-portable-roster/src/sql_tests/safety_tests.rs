@@ -4,11 +4,11 @@ use culprit_model::{error::Result, sql::StatementCheck};
 
 #[test]
 fn scoped_read_admission_signatures_require_the_engine_handle() {
-    use culprit_model::ResolvedEngine;
+    use culprit_model::Engine;
 
-    let _: fn(&str, ResolvedEngine) -> bool = reads_only_for_grammar;
-    let _: for<'sql> fn(&'sql str, ResolvedEngine) -> Result<&'sql str> = read_only_statement_for_grammar;
-    let _: fn(&str, ResolvedEngine) -> StatementCheck = check_for_grammar;
+    let _: fn(&str, Engine) -> bool = reads_only_for_grammar;
+    let _: for<'sql> fn(&'sql str, Engine) -> Result<&'sql str> = read_only_statement_for_grammar;
+    let _: fn(&str, Engine) -> StatementCheck = check_for_grammar;
 }
 
 #[test]

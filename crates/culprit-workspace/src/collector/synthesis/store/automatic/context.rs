@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::JournalRead;
 use culprit_model::locate_error;
 use culprit_model::time::canonical_time;
-use culprit_model::{ResolvedEngine, Roster};
+use culprit_model::{Engine, Roster};
 use culprit_protocol::DiagnosticAncestryTarget;
 use culprit_protocol::{
     CapturedRange, DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState,
@@ -358,7 +358,7 @@ impl Files {
         Ok(input)
     }
 
-    fn admit_original(&self, capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<ResolvedEngine> {
+    fn admit_original(&self, capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<Engine> {
         let id = capture.source().target.engine();
         let owner = match roster {
             Some(roster) => roster.require(&id),

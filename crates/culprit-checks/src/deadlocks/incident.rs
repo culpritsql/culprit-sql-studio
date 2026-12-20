@@ -1,6 +1,6 @@
 //! A classified graph identifies the waiting victim and possible peers, never an exclusive culprit.
 use culprit_model::{
-    AdvicePresentation, ResolvedEngine, Result,
+    AdvicePresentation, Engine, Result,
     error_detail::DeliveryProblem,
     i18n::Message,
     locate_error, message,
@@ -14,7 +14,7 @@ use culprit_protocol::{
 
 pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
     graph: Deadlock,
-    owner: ResolvedEngine,
+    owner: Engine,
     receipt: DiagnosticEvidenceRef,
 ) -> Result<IncidentExplanation<DerivedIncidentQuery<Session, Cached>>> {
     let action = advice(&graph, owner)?;
@@ -44,7 +44,7 @@ pub fn retained<Session: serde::Serialize, Cached: serde::Serialize>(
     Ok(incident)
 }
 
-fn advice(graph: &Deadlock, owner: ResolvedEngine) -> Result<Option<Message>> {
+fn advice(graph: &Deadlock, owner: Engine) -> Result<Option<Message>> {
     let mut actions = Vec::new();
     let target = AdvicePresentation::redacted_for(owner);
     for (fix, sql) in graph.present_fixes(target)? {

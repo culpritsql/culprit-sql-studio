@@ -53,7 +53,7 @@ struct PausedScan {
 
 #[async_trait::async_trait]
 impl ProviderReads for PausedScan {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(culprit_portable_roster::engine_ids::SQLITE)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

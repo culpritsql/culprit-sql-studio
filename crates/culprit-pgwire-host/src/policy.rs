@@ -1,13 +1,13 @@
 //! The selected provider supplies the SQL features and codec for a wire session.
 
 use culprit_model::{
-    EngineId, Error, ResolvedEngine, Result,
+    Engine, EngineId, Error, Result,
     plan::{PlanKind, PlanWire},
 };
 
 pub use culprit_protocol::GenericExplain as GenericPlan;
 
-pub type DecodePlan<F> = fn(&str, PlanKind, &str, ResolvedEngine) -> Result<PlanWire<F>>;
+pub type DecodePlan<F> = fn(&str, PlanKind, &str, Engine) -> Result<PlanWire<F>>;
 
 /// One declared read, dispatched on the already admitted, bounded session.
 pub type PlannerRead<T> = for<'a> fn(&'a mut dyn crate::QueryRead) -> futures_util::future::BoxFuture<'a, Result<T>>;

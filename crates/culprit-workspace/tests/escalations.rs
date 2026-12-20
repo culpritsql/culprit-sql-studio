@@ -62,7 +62,7 @@ struct Replay(Arc<AtomicU32>);
 
 #[async_trait]
 impl ProviderReads for Replay {
-    fn engine(&self) -> culprit_model::ResolvedEngine {
+    fn engine(&self) -> culprit_model::Engine {
         culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {

@@ -306,7 +306,7 @@ pub struct ActivityFrame<Row> {
 pub fn qualify_live_in<N: RequestSession, L: ActivityLock, Source>(
     sessions: &mut [crate::Session],
     frame: Option<&ActivityFrameEvidence<'_, RequestPoint<N, L>, Source>>,
-    engine: culprit_model::ResolvedEngine,
+    engine: culprit_model::Engine,
 ) {
     let profile = engine.spec();
     let displayed = sessions.iter().fold(std::collections::BTreeMap::new(), |mut counts, row| {

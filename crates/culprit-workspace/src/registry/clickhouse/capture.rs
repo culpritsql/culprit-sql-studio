@@ -16,7 +16,7 @@ use culprit_core::{
     read_adapter::FrozenObservation,
     telemetry::*,
 };
-use culprit_model::{Error, ErrorCode, ResolvedEngine, Result, Roster, message};
+use culprit_model::{Engine, Error, ErrorCode, Result, Roster, message};
 use culprit_read::{FrozenSource, ObservationReader, ReadApproval};
 
 #[async_trait::async_trait]
@@ -94,7 +94,7 @@ fn selection(request: &CollectionRequest) -> CaptureSelection {
 
 struct Reader {
     native: CaptureReader,
-    owner: ResolvedEngine,
+    owner: Engine,
 }
 
 #[async_trait::async_trait]
@@ -130,7 +130,7 @@ impl ObservationReader<BuiltinCaptureFiles> for Reader {
 fn operational(
     captured: OperationalCapture,
     focus: Option<&ClickHouseInvestigation>,
-    owner: ResolvedEngine,
+    owner: Engine,
 ) -> Result<FrozenObservation> {
     let records = captured.records.into_iter().map(bind_sample).collect::<Vec<_>>();
     let snapshot = StateSnapshotDescription {

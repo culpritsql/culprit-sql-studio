@@ -11,7 +11,7 @@ struct Observed {
 }
 struct Observer(Arc<Mutex<Observed>>);
 impl ReaderObserver<crate::ReaderWork> for Observer {
-    fn reader_started(&self, owner: culprit_model::ResolvedEngine) -> ReaderObservation<crate::ReaderWork> {
+    fn reader_started(&self, owner: culprit_model::Engine) -> ReaderObservation<crate::ReaderWork> {
         assert_eq!(owner.id(), culprit_mssql_portable::ID);
         let work = self.0.clone();
         let settlement = self.0.clone();

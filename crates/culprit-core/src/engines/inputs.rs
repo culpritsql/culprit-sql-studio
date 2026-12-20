@@ -5,7 +5,7 @@ use std::borrow::Borrow;
 use crate::{Report, SnapshotDraft as Snapshot};
 use culprit_model::ResolvedServer;
 use culprit_model::{
-    EngineId, ResolveResult, ResolvedEngine, Roster,
+    Engine, EngineId, ResolveResult, Roster,
     error::{Error, Result},
     t,
 };
@@ -13,7 +13,7 @@ use culprit_model::{
 #[derive(Clone, Copy)]
 pub struct ResolvedSnapshot<'a> {
     wire: &'a Snapshot,
-    engine: ResolvedEngine,
+    engine: Engine,
     roster: &'a Roster,
     policies: &'a culprit_check_kit::engine_policy::AnalysisPolicies,
 }
@@ -26,7 +26,7 @@ impl<'a> ResolvedSnapshot<'a> {
         Ok(Self { wire, engine, roster, policies: crate::engines::builtin_analysis_policies() })
     }
 
-    pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
+    pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: Engine) -> Result<Self> {
         let claims = collect_claims(wire)?;
         Self::open_collected(wire, roster, engine, claims)
     }
@@ -37,11 +37,7 @@ impl<'a> ResolvedSnapshot<'a> {
     }
 
     /// Replay historically refused attached and retained plan roots before other nested owners.
-    pub fn open_prioritizing_plan_owners(
-        wire: &'a Snapshot,
-        roster: &'a Roster,
-        engine: ResolvedEngine,
-    ) -> Result<Self> {
+    pub fn open_prioritizing_plan_owners(wire: &'a Snapshot, roster: &'a Roster, engine: Engine) -> Result<Self> {
         let mut claims = collect_claims(wire)?;
         claims.prioritize(
             wire.queries()
@@ -60,7 +56,7 @@ impl<'a> ResolvedSnapshot<'a> {
     fn open_collected(
         wire: &'a Snapshot,
         roster: &'a Roster,
-        engine: ResolvedEngine,
+        engine: Engine,
         claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
     ) -> Result<Self> {
         require_owner(&wire.server.engine, engine)?;
@@ -90,7 +86,7 @@ impl<'a> ResolvedSnapshot<'a> {
         self.roster
     }
 
-    pub fn engine(&self) -> ResolvedEngine {
+    pub fn engine(&self) -> Engine {
         self.engine
     }
 
@@ -159,7 +155,7 @@ fn admit_children(
     admit_claims(claims, |id| if *id == root { Ok(()) } else { roster.resolve(id).map(|_| ()) }).map_err(Into::into)
 }
 
-fn require_owner(id: impl Borrow<EngineId>, engine: ResolvedEngine) -> Result<()> {
+fn require_owner(id: impl Borrow<EngineId>, engine: Engine) -> Result<()> {
     if id.borrow() != &engine.id() {
         return Err(invalid_source());
     }
