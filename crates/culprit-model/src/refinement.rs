@@ -65,7 +65,7 @@ pub enum PresentationAspect {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{PresentationAspect, RefinementDecision, RefinementOutcome};
 
     #[test]
     fn a_decision_requires_a_finding_even_when_only_presentation_changed() {

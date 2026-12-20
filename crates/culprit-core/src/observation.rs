@@ -596,7 +596,8 @@ impl crate::SnapshotDraft {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Observation;
+    use culprit_model::MeasurementScope;
 
     #[test]
     fn saved_observations_require_explicit_scope_for_database_and_server_evidence() {
