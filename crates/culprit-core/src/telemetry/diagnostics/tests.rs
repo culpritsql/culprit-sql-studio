@@ -95,6 +95,47 @@ fn revision() -> DiagnosticRevision {
     revision
 }
 #[test]
+fn an_exact_worker_member_cannot_claim_another_engines_operational_source_on_capture_or_replay() {
+    use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind, diagnostic_original_source_kind};
+    use culprit_clickhouse_knowledge::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
+    use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+    use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+
+    let mut source = CollectionDescription {
+        target: activity_scope().target,
+        partition: culprit_protocol::SourcePartition::InstanceLocal {
+            member: Some(SharedResourceIdentity {
+                engine: culprit_portable_roster::engine_ids::MSSQL,
+                kind: SharedResourceKind::Instance,
+                namespace: NativeIdentity::new("instance"),
+                native: NativeIdentity::new("worker-host"),
+            }),
+            epoch: Some("process-start".into()),
+        },
+        source: "operational-state".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2026-11-10T12:00:00Z".into(),
+            observed_until: "2026-11-10T12:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(culprit_mssql::source_read::WORKER_QUEUE_SOURCE.into(), 1)],
+        }),
+    };
+    let condition = DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue);
+    assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::WorkerQueues));
+    let mut scope = source.diagnostic_scope().unwrap();
+    assert!(condition.fits_original_scope(&scope));
+    for foreign in [CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_NODE_SOURCE] {
+        source.source = foreign.into();
+        scope.source = foreign.into();
+        assert_eq!(diagnostic_original_source_kind(&source), None);
+        assert!(source.diagnostic_scope().is_err());
+        assert!(!condition.fits_original_scope(&scope));
+    }
+}
+
+#[test]
 fn one_observation_cannot_move_the_episode_clock_on_a_detached_revision() {
     let mut row = revision();
     assert!(row.is_valid());

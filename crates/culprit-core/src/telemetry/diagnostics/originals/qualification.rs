@@ -4,10 +4,9 @@ use super::{
     DiagnosticSourceKind, ProviderIncidentSource, SnapshotDataset, SourcePartition,
 };
 use crate::facts::FailureHistory;
-use crate::telemetry::NativeDataset;
 use crate::telemetry::SourceObservation;
+use crate::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 use culprit_model::{MeasurementScope, SharedResourceKind};
-use culprit_mssql::dataset::IncidentFamily;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_protocol::DiagnosticInputIneligibility;
 
@@ -21,9 +20,7 @@ pub fn diagnostic_original_input_qualification(source: Option<&CollectionDescrip
     }
 }
 
-type QualifiedInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
-
-pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
+pub(super) fn qualify(source: &CollectionDescription) -> QualifiedDiagnosticInput {
     let target = &source.target;
     let partition = &source.partition;
     let name = &source.source;
@@ -31,10 +28,13 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
         return Err(DiagnosticInputIneligibility::InvalidSource);
     }
     let engine = target.engine();
+    if !<dyn NativeDiagnosticInputs>::permits_source(&engine, name) {
+        return Err(DiagnosticInputIneligibility::UnsupportedSource);
+    }
     let input = match &source.observation {
         SourceObservation::QueryHistory(history) => {
-            <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
-                spec.qualifies_query_history_owner(name, target, partition, history.acquisition_owner.as_deref())
+            <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+                owner.query_history_owner(name, target, partition, history.acquisition_owner.as_deref())
             })?;
             if !history.is_valid() {
                 return Err(DiagnosticInputIneligibility::InvalidSource);
@@ -63,43 +63,25 @@ pub(super) fn qualify(source: &CollectionDescription) -> QualifiedInput {
     source.partition_is_consistent().then_some(input).ok_or(DiagnosticInputIneligibility::InvalidSource)
 }
 
-fn qualify_snapshot(source: &CollectionDescription) -> QualifiedInput {
+fn qualify_snapshot(source: &CollectionDescription) -> QualifiedDiagnosticInput {
     let snapshot = source.observation.snapshot().ok_or(DiagnosticInputIneligibility::UnsupportedSource)?;
     let target = &source.target;
     let partition = &source.partition;
-    let engine = target.engine();
-    let validate = || {
-        (snapshot.is_valid() && partition.is_valid_for(target))
-            .then_some(())
-            .ok_or(DiagnosticInputIneligibility::InvalidSource)
-    };
-    if snapshot.dataset == SnapshotDataset::Operational
-        && matches!(source.observation, SourceObservation::Snapshot { header: None, scope: None, .. })
-        && let Some(verdict) = <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
-            spec.qualifies_operational_diagnostic_source(target, partition, &source.source)
-        })
+    let input = if snapshot.dataset == SnapshotDataset::NativeFailures
+        && FailureHistory::for_engine(&target.engine()).is_some()
     {
-        validate()?;
-        verdict?;
-        return Ok((DiagnosticSourceKind::ClickHouseOperational, target.measurement_scope()));
+        failure_scope(target, partition, &source.source)
+    } else {
+        <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.snapshot(source))
+            .ok_or(DiagnosticInputIneligibility::UnsupportedSource)?
+    };
+    if !snapshot.is_valid() || !partition.is_valid_for(target) {
+        return Err(DiagnosticInputIneligibility::InvalidSource);
     }
-    match snapshot.dataset {
-        SnapshotDataset::NativeFailures if FailureHistory::for_engine(&engine).is_some() => {
-            validate()?;
-            failure_scope(target, partition, &source.source)
-        }
-        dataset => {
-            let family = dataset
-                .try_map_native(NativeDataset::mssql)
-                .and_then(|dataset| IncidentFamily::for_dataset(dataset, &engine))
-                .ok_or(DiagnosticInputIneligibility::UnsupportedSource)?;
-            validate()?;
-            resource_scope(family, target, partition)
-        }
-    }
+    input
 }
 
-fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
+fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> QualifiedDiagnosticInput {
     let measurement = match target {
         CollectionTarget::Shared(_) => {
             partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
@@ -112,32 +94,17 @@ fn deadlock_scope(target: &CollectionTarget, partition: &SourcePartition) -> Qua
     Ok((DiagnosticSourceKind::Deadlocks, measurement))
 }
 
-fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> QualifiedInput {
+fn failure_scope(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> QualifiedDiagnosticInput {
     let measurement = if matches!(target, CollectionTarget::Shared(_)) {
         partition.diagnostic_member(target, |kind| kind == SharedResourceKind::Instance)?;
         MeasurementScope::Server
     } else {
-        <dyn crate::NativeEngineSpec>::with_engine(&target.engine(), |spec| {
-            spec.qualifies_database_failure_events(target, partition, source)
+        <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+            owner.database_failure_events(target, partition, source)
         })?;
         MeasurementScope::Database
     };
     Ok((DiagnosticSourceKind::NativeFailures, measurement))
-}
-
-impl From<IncidentFamily> for DiagnosticSourceKind {
-    fn from(family: IncidentFamily) -> Self {
-        match family {
-            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
-            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
-            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
-            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
-        }
-    }
-}
-
-fn resource_scope(family: IncidentFamily, target: &CollectionTarget, partition: &SourcePartition) -> QualifiedInput {
-    Ok((family.into(), family.qualify(target, partition)?))
 }
 
 impl DiagnosticOriginalCondition {
@@ -150,6 +117,7 @@ impl DiagnosticOriginalCondition {
         let engine = target.engine();
         if scope.native_epoch.as_deref() != partition.native_epoch()
             || self.admission_owner().is_some_and(|owner| owner != engine)
+            || !<dyn NativeDiagnosticInputs>::permits_source(&engine, &scope.source)
         {
             return false;
         }
@@ -163,8 +131,8 @@ impl DiagnosticOriginalCondition {
                     && condition.fits_scope(target, partition, &scope.source, scope.measurement_scope);
             }
             Self::Mssql(MssqlOriginalCondition::QueryHistory { .. }) => {
-                <dyn crate::NativeEngineSpec>::with_engine(&engine, |spec| {
-                    spec.qualifies_query_history_namespace(&scope.source, target, partition)
+                <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
+                    owner.query_history_namespace(&scope.source, target, partition)
                 })
                 .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database))
             }
@@ -174,7 +142,7 @@ impl DiagnosticOriginalCondition {
             Self::Mssql(condition) => condition
                 .resource_family()
                 .ok_or(DiagnosticInputIneligibility::UnsupportedSource)
-                .and_then(|family| resource_scope(family, target, partition)),
+                .and_then(|family| crate::engines::mssql::resource_scope(family, target, partition)),
             Self::DeadlockEvent if FailureHistory::for_engine(&engine).is_some() => deadlock_scope(target, partition),
             Self::DeadlockEvent => return false,
         };

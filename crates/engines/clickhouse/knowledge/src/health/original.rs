@@ -168,12 +168,13 @@ fn words(point: &ClickHouseObservation, incident: ClickHouseIncident) -> Inciden
     }
 }
 
-fn diagnostic_measurement(
+/// Admission and replay both require the database's native node, or the exact shared member and epoch.
+pub fn diagnostic_measurement(
     target: &CollectionTarget,
     partition: &SourcePartition,
     source: &str,
 ) -> Option<MeasurementScope> {
-    if target.engine() != culprit_clickhouse_portable::ID {
+    if target.engine() != culprit_clickhouse_portable::ID || !target.is_valid() || !partition.is_valid_for(target) {
         return None;
     }
     match (OperationalSource::from_name(source)?, target, partition) {
@@ -183,21 +184,12 @@ fn diagnostic_measurement(
             SourcePartition::InstanceLocal { member: Some(member), epoch: Some(_) },
         ) if member == node && node.kind == SharedResourceKind::Node => Some(MeasurementScope::Node),
         (OperationalSource::Database, CollectionTarget::Database(database), SourcePartition::Target)
-            if database.incarnation.is_some() =>
+            if database.incarnation.is_some()
+                && matches!(&database.location, DatabaseLocation::Server { instance: Some(node), .. } if valid_evidence_key(node)) =>
         {
             Some(MeasurementScope::Database)
         }
         _ => None,
-    }
-}
-
-pub fn qualifies_diagnostic_target(target: &CollectionTarget, partition: &SourcePartition, source: &str) -> bool {
-    match diagnostic_measurement(target, partition, source) {
-        Some(MeasurementScope::Node) => true,
-        Some(MeasurementScope::Database) => target.database().is_some_and(
-            |db| matches!(&db.location, DatabaseLocation::Server {instance:Some(node),..} if valid_evidence_key(node)),
-        ),
-        _ => false,
     }
 }
 
@@ -349,7 +341,10 @@ pub fn owns_operational_meaning(key: &culprit_protocol::MeaningKey) -> culprit_m
 
 #[cfg(test)]
 mod meaning_key_tests {
-    use super::{owns_operational_meaning, qualifies_diagnostic_target};
+    use super::{
+        ClickHouseIncident, ClickHouseOriginalCondition, MeasurementScope, diagnostic_measurement,
+        owns_operational_meaning,
+    };
     use crate::evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE};
     use culprit_model::{DatabaseIdentity, EngineId, ErrorDetail, SourceId, error_detail::DeliveryProblem};
     use culprit_protocol::{CollectionTarget, MeaningKey, SourcePartition, TelemetryStream};
@@ -385,8 +380,26 @@ mod meaning_key_tests {
                 Some("node".into()),
             )
         });
-        assert!(qualifies_diagnostic_target(&target, &SourcePartition::Target, CLICKHOUSE_OPERATIONAL_SOURCE));
-        assert!(!qualifies_diagnostic_target(&target, &SourcePartition::Target, CLICKHOUSE_NODE_SOURCE));
-        assert!(!qualifies_diagnostic_target(&target, &SourcePartition::Target, "unrelated-source"));
+        let measure = |source| diagnostic_measurement(&target, &SourcePartition::Target, source);
+        assert_eq!(measure(CLICKHOUSE_OPERATIONAL_SOURCE), Some(MeasurementScope::Database));
+        assert_eq!(measure(CLICKHOUSE_NODE_SOURCE), None);
+        assert_eq!(measure("unrelated-source"), None);
+    }
+
+    #[test]
+    fn replay_cannot_recover_a_database_scope_that_lacks_the_original_node() {
+        let condition =
+            ClickHouseOriginalCondition { incident: ClickHouseIncident::PartsLimit, subject: Some("a".repeat(64)) };
+        for (node, expected) in [(Some("node-a".into()), true), (None, false)] {
+            let target = CollectionTarget::Database(DatabaseIdentity {
+                incarnation: Some("lifetime".into()),
+                ..DatabaseIdentity::server(culprit_clickhouse_portable::ID, "demo", "demo.invalid", 8123, node)
+            });
+            let source = CLICKHOUSE_OPERATIONAL_SOURCE;
+            let partition = SourcePartition::Target;
+            assert_eq!(diagnostic_measurement(&target, &partition, source).is_some(), expected);
+            assert_eq!(condition.fits_scope(&target, &partition, source, MeasurementScope::Database), expected);
+            assert!(!condition.fits_scope(&target, &partition, source, MeasurementScope::Node));
+        }
     }
 }

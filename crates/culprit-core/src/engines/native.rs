@@ -764,50 +764,19 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
-    fn qualifies_query_history_owner(
-        &self,
-        _name: &str,
-        _target: &culprit_protocol::CollectionTarget,
-        _partition: &culprit_protocol::SourcePartition,
-        _owner: Option<&culprit_protocol::NativeReadContext>,
-    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource)
-    }
-
-    fn qualifies_query_history_namespace(
-        &self,
-        _name: &str,
-        _target: &culprit_protocol::CollectionTarget,
-        _partition: &culprit_protocol::SourcePartition,
-    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource)
-    }
-
-    fn qualifies_operational_diagnostic_source(
-        &self,
-        _target: &culprit_protocol::CollectionTarget,
-        _partition: &culprit_protocol::SourcePartition,
-        _source: &str,
-    ) -> Option<std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility>> {
-        None
-    }
-
-    fn qualifies_database_failure_events(
-        &self,
-        _target: &culprit_protocol::CollectionTarget,
-        _partition: &culprit_protocol::SourcePartition,
-        _source: &str,
-    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        Err(culprit_protocol::DiagnosticInputIneligibility::SharedOwnershipUnavailable)
+    fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs {
+        &diagnostic_inputs::Unsupported
     }
 }
 
 mod census;
+mod diagnostic_inputs;
 mod digest;
 mod registry;
 mod replication;
 mod settings;
 pub use census::NativeCensus;
+pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use replication::{NativeReplication, ReplicationDetails};
 pub use settings::NativeSettings;

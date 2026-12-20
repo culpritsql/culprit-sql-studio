@@ -2,7 +2,9 @@
 
 use super::{DigestEventComparer, NativeDigest, NativeDigestIndexes, NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
+use crate::telemetry::DiagnosticSourceKind;
 use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
+use culprit_mssql::dataset::IncidentFamily;
 
 pub(crate) mod suspect_pages;
 
@@ -743,7 +745,38 @@ impl NativeEngineSpec for Mssql {
         provenance.matches_request(request)
     }
 
-    fn qualifies_query_history_owner(
+    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
+        self
+    }
+}
+
+impl From<IncidentFamily> for DiagnosticSourceKind {
+    fn from(family: IncidentFamily) -> Self {
+        match family {
+            IncidentFamily::WorkerQueues => DiagnosticSourceKind::WorkerQueues,
+            IncidentFamily::Cleanup => DiagnosticSourceKind::Cleanup,
+            IncidentFamily::MemoryFailures => DiagnosticSourceKind::MemoryFailures,
+            IncidentFamily::TaskSpace => DiagnosticSourceKind::TaskSpace,
+        }
+    }
+}
+
+pub(crate) fn resource_scope(
+    family: IncidentFamily,
+    target: &culprit_protocol::CollectionTarget,
+    partition: &culprit_protocol::SourcePartition,
+) -> super::QualifiedDiagnosticInput {
+    Ok((family.into(), family.qualify(target, partition)?))
+}
+
+impl super::NativeDiagnosticInputs for Mssql {
+    fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<super::QualifiedDiagnosticInput> {
+        let dataset = source.observation.snapshot()?.dataset.try_map_native(crate::telemetry::NativeDataset::mssql)?;
+        let family = IncidentFamily::for_dataset(dataset, &source.target.engine())?;
+        Some(resource_scope(family, &source.target, &source.partition))
+    }
+
+    fn query_history_owner(
         &self,
         name: &str,
         target: &culprit_protocol::CollectionTarget,
@@ -753,7 +786,7 @@ impl NativeEngineSpec for Mssql {
         culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
     }
 
-    fn qualifies_query_history_namespace(
+    fn query_history_namespace(
         &self,
         name: &str,
         target: &culprit_protocol::CollectionTarget,
@@ -762,7 +795,7 @@ impl NativeEngineSpec for Mssql {
         culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition)
     }
 
-    fn qualifies_database_failure_events(
+    fn database_failure_events(
         &self,
         target: &culprit_protocol::CollectionTarget,
         partition: &culprit_protocol::SourcePartition,

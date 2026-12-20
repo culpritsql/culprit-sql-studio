@@ -106,6 +106,51 @@ fn a_replica_queue_needs_native_delay_or_a_positive_fault_to_raise_an_incident()
 }
 
 #[test]
+fn original_input_requires_a_claimed_source_and_the_owning_database_node() {
+    use crate::telemetry::{
+        DiagnosticInputQualification, DiagnosticSourceKind, diagnostic_original_input_qualification,
+    };
+    use culprit_protocol::DiagnosticInputIneligibility;
+    let database = |engine, node| {
+        let mut identity = culprit_model::DatabaseIdentity::server(engine, "events", "db.example", 8123, node);
+        identity.incarnation = Some("dc394046-b438-420d-bf2d-dece80b81270".into());
+        CollectionTarget::Database(identity)
+    };
+    let engine = culprit_portable_roster::engine_ids::CLICKHOUSE;
+    let mut source = CollectionDescription {
+        target: database(engine.clone(), Some("node-a".into())),
+        partition: SourcePartition::Target,
+        source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2026-11-10T12:00:00Z".into(),
+            observed_until: "2026-11-10T12:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected("system.part_log".into(), 1)],
+        }),
+    };
+    fn qualify(source: &CollectionDescription) -> DiagnosticInputQualification {
+        diagnostic_original_input_qualification(Some(source))
+    }
+    assert_eq!(
+        qualify(&source),
+        DiagnosticInputQualification::Qualified { source: DiagnosticSourceKind::ClickHouseOperational }
+    );
+    assert_eq!(source.diagnostic_scope().unwrap().measurement_scope, culprit_model::MeasurementScope::Database);
+    source.target = database(engine, None);
+    assert_eq!(
+        qualify(&source),
+        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable }
+    );
+    source.target = database(culprit_portable_roster::engine_ids::MSSQL, Some("node-a".into()));
+    assert_eq!(
+        qualify(&source),
+        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::UnsupportedSource }
+    );
+}
+
+#[test]
 fn a_focused_receipt_accepts_only_its_request_and_its_named_table_and_time() {
     let failure = failed_insert();
     let mut target = culprit_model::identity::DatabaseIdentity::server(

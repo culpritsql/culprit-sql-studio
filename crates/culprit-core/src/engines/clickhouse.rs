@@ -72,16 +72,29 @@ impl NativeEngineSpec for ClickHouse {
         guidance::table_ddl_source()
     }
 
-    fn qualifies_operational_diagnostic_source(
-        &self,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        source: &str,
-    ) -> Option<std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility>> {
-        health::original::owns_operational_source(&target.engine(), source).then(|| {
-            health::original::qualifies_diagnostic_target(target, partition, source)
-                .then_some(())
-                .ok_or(culprit_protocol::DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable)
-        })
+    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
+        self
+    }
+}
+
+impl super::NativeDiagnosticInputs for ClickHouse {
+    fn reserves_source(&self, source: &str) -> bool {
+        culprit_clickhouse_knowledge::evidence::OperationalSource::from_name(source).is_some()
+    }
+
+    fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<super::QualifiedDiagnosticInput> {
+        use crate::telemetry::{DiagnosticSourceKind, SnapshotDataset, SourceObservation};
+        let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &source.observation else {
+            return None;
+        };
+        if snapshot.dataset != SnapshotDataset::Operational || !self.reserves_source(&source.source) {
+            return None;
+        }
+        let measurement = health::original::diagnostic_measurement(&source.target, &source.partition, &source.source);
+        Some(
+            measurement
+                .map(|scope| (DiagnosticSourceKind::ClickHouseOperational, scope))
+                .ok_or(culprit_protocol::DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable),
+        )
     }
 }
