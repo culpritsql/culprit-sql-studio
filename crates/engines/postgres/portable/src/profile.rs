@@ -453,12 +453,9 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql: family::force_plan_sql,
     is_large_value_column_type: family::is_large_value_column_type,
     #[cfg(feature = "native-profile")]
-    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
-        table_ddl_generated_column_clauses,
-        index_clustering_keywords: ["", ""],
-    }),
+    generated_column_clauses: Some(generated_column_clauses),
     #[cfg(not(feature = "native-profile"))]
-    table_ddl: None,
+    generated_column_clauses: None,
     fk_type_affinity: family::fk_type_affinity,
 };
 
@@ -671,7 +668,6 @@ pub static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
-    wire_sql_syntax: "postgres",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
@@ -843,7 +839,7 @@ fn missing_unfinished_runs_reason(_: bool, _: Option<&str>, _: &str) -> String {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(nullable: bool, default: Option<&str>) -> Option<culprit_model::AdviceSql> {
+fn generated_column_clauses(nullable: bool, default: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments::{self as frag, family as fam};
     let nullability = if nullable { fam::NULL_KW } else { fam::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();

@@ -188,7 +188,7 @@ impl TableBody<'_> {
         if column.generated {
             let clauses = self
                 .spec
-                .table_ddl_generated_column_clauses(column.nullable, column.default.as_deref())
+                .generated_column_clauses(column.nullable, column.default.as_deref())
                 .ok_or_else(|| missing_generated.to_message())?;
             self.sql.push_advice(clauses);
         } else {

@@ -1033,10 +1033,17 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
 }
 
 #[test]
-fn yugabyte_facts_keep_the_postgres_wire_syntax() {
-    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::YUGABYTE]).unwrap();
-    let yugabyte = roster.require(&culprit_portable_roster::engine_ids::YUGABYTE).unwrap().facts();
-    assert_eq!(yugabyte.sql_syntax, culprit_model::SqlSyntax::from_static("postgres"));
+fn yugabyte_and_postgres_share_quoting_rules_under_their_own_grammars() {
+    use culprit_portable_roster::engine_ids::{POSTGRES, YUGABYTE};
+
+    let roster = culprit_portable_roster::builtin_subset(&[POSTGRES, YUGABYTE]).unwrap();
+    for id in [POSTGRES, YUGABYTE] {
+        let engine = roster.require(&id).unwrap();
+        let grammar = engine.grammar();
+        assert_eq!(grammar.quote_strict(r#"sales"view"#).unwrap(), r#""sales""view""#);
+        assert_eq!(grammar.dollar_quote_tag(b"$body$SELECT 1$body$"), Some(b"$body$".as_slice()));
+        assert!(grammar.dollar_quote_tag(b"$1").is_none());
+    }
 }
 
 fn product_debug_tag(tag: &str) -> String {

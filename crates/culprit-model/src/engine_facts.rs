@@ -1,7 +1,6 @@
 use crate::{
     Ability, CleanupEvidence, Connect, ConstraintValidation, EngineAbilities, EvidencePresentation, PartitionTail,
-    ProductFacts, Profile, Refusal, SessionAction, SessionIdFormat, SqlSyntax, StatementMetrics, WaitSampling,
-    wire_name,
+    ProductFacts, Profile, Refusal, SessionAction, SessionIdFormat, StatementMetrics, WaitSampling, wire_name,
 };
 use crate::{
     Error, ErrorCode,
@@ -29,7 +28,6 @@ pub struct EngineFacts {
     pub limitations: Vec<String>,
     /// The reason for every ability it lacks, by ability.
     pub refusals: BTreeMap<String, Refusal>,
-    pub sql_syntax: SqlSyntax,
     pub statement_metrics: StatementMetrics,
     pub constraint_validation: ConstraintValidation,
     pub cleanup_evidence: CleanupEvidence,
@@ -39,7 +37,6 @@ pub struct EngineFacts {
     pub native_plan_extension: Option<String>,
     pub native_plan_save_label: String,
     pub native_plan_save_hint: String,
-    pub at_prefixed_compiled_parameters: bool,
     pub primary_key_size_note: Option<String>,
     pub distributed_query_workers: bool,
 }
@@ -58,7 +55,6 @@ pub(crate) fn build_engine_facts(spec: &Profile) -> EngineFacts {
         cleanup_evidence: spec.cleanup_evidence(),
         integrity_history_note: spec.integrity_history_note().map(str::to_owned),
         wait_sampling: spec.wait_sampling(),
-        sql_syntax: SqlSyntax::from_static(spec.wire_sql_syntax),
         label: spec.label().into(),
         abilities,
         session_actions: spec.session_actions(),
@@ -74,7 +70,6 @@ pub(crate) fn build_engine_facts(spec: &Profile) -> EngineFacts {
         native_plan_extension: spec.native_plan_extension().map(str::to_owned),
         native_plan_save_label: spec.native_plan_save_label().to_owned(),
         native_plan_save_hint: spec.native_plan_save_hint().to_owned(),
-        at_prefixed_compiled_parameters: spec.at_prefixed_compiled_parameters(),
         primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
         distributed_query_workers: spec.distributed_query_workers(),
     }

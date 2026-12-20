@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json",
+ROSTER = frozenset({"Engine.ts", "DatabaseProduct.ts", "engines.json",
                     "Plan.ts", "AnyNativePlan.ts", "PlanRule.ts", "PlanFormat.ts"})
 PLAN_MODEL = frozenset(name + ".ts" for name in """
     Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
@@ -595,7 +595,7 @@ def is_recursive_shadow(name, data, canonical, owner):
         return False
     # The lower model references these roster schemas by name, and ts-rs writes self aliases
     # when following the references. The roster alone composes the actual public declarations.
-    if owner == "roster" and stem in {"DatabaseProduct", "Engine", "Plan", "PlanRule", "SqlSyntax"}:
+    if owner == "roster" and stem in {"DatabaseProduct", "Engine", "Plan", "PlanRule"}:
         return exported["params"] is None and exported["body"] == f"{stem};".encode()
     if owner == "model" and stem in {"ObservationWindow", "SourceId"}:
         # The protocol-era aliases describe the same fields under their original comments.

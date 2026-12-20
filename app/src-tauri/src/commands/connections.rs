@@ -329,7 +329,6 @@ mod tests {
                 connection: base.connection,
                 plan: base.plan,
                 grammar: base.grammar,
-                wire_sql_syntax: base.wire_sql_syntax,
                 catalog: base.catalog,
                 capabilities: base.capabilities,
                 reporting: base.reporting,

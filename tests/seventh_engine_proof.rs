@@ -51,7 +51,6 @@ fn rosters() -> (Roster, Roster) {
         connection: shared.connection,
         plan: shared.plan,
         grammar: shared.grammar,
-        wire_sql_syntax: "fixture-seventh",
         catalog: shared.catalog,
         capabilities: shared.capabilities,
         reporting: shared.reporting,

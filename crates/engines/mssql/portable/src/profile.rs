@@ -510,12 +510,9 @@ static CATALOG: CatalogProfile = CatalogProfile {
     force_plan_sql,
     is_large_value_column_type,
     #[cfg(feature = "native-profile")]
-    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
-        table_ddl_generated_column_clauses,
-        index_clustering_keywords: ["NONCLUSTERED ", "CLUSTERED "],
-    }),
+    generated_column_clauses: Some(generated_column_clauses),
     #[cfg(not(feature = "native-profile"))]
-    table_ddl: None,
+    generated_column_clauses: None,
     fk_type_affinity: no_fk_type_affinity,
 };
 
@@ -705,7 +702,6 @@ pub static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
-    wire_sql_syntax: "mssql",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
@@ -890,7 +886,7 @@ fn is_large_value_column_type(data_type: &str) -> bool {
 }
 
 #[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(nullable: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
+fn generated_column_clauses(nullable: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
     use crate::advice_fragments as frag;
     let nullability = if nullable { frag::NULL_KW } else { frag::NOT_NULL };
     let mut b = culprit_model::AdviceSql::builder();

@@ -52,7 +52,6 @@ culprit-shared = { path = "../../../culprit-shared" }
 plan_rules = ["demo"]
 [union_docs]
 Engine = ""
-SqlSyntax = ""
 DatabaseProduct = ""
 
 [[engines]]

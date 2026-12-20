@@ -902,7 +902,6 @@ async fn refusal_paths_never_materialize_certs_invoke_ssh_factory_or_clean_passw
             connection: base.connection,
             plan: base.plan,
             grammar: base.grammar,
-            wire_sql_syntax: base.wire_sql_syntax,
             catalog: base.catalog,
             capabilities: base.capabilities,
             reporting: base.reporting,

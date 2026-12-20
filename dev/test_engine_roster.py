@@ -1,7 +1,6 @@
-"""Source-only checks for the portable roster and its compatibility unions."""
+"""Source-only checks for the portable roster and its public unions."""
 
 from copy import deepcopy
-import hashlib
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -15,13 +14,6 @@ SPEC = importlib.util.spec_from_file_location("engine_roster", SCRIPT)
 roster = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = roster
 SPEC.loader.exec_module(roster)
-
-# SHA-256 of the tracked artifacts at 4b1d0660b.
-G74_UNIONS = {
-    "Engine.ts": "7d42df5cb7823c4e31de9ab87312406656c244c0618bb8b54ad0fe1626087276",
-    "SqlSyntax.ts": "01ee060eb32ebaed676188c1aa201f4938791332df7df3a345f366339107e7c7",
-    "DatabaseProduct.ts": "4ec38056c2002bfec79c643dc81a487ad6beb29e00f405295bd42c5fcabaa461",
-}
 
 
 class EngineRosterTests(unittest.TestCase):
@@ -41,6 +33,13 @@ class EngineRosterTests(unittest.TestCase):
         self.data["engines"].append(self.data["engines"][0].copy())
         with self.assertRaisesRegex(ValueError, "duplicate engine tag"):
             roster.parse_manifest(self.data)
+
+    def test_documented_sql_syntax_is_independent_of_the_public_unions(self):
+        engines = {owner["tag"]: owner for owner in self.data["engines"]}
+        self.assertEqual(engines["yugabyte"]["sql_syntax"], "postgres")
+        engines["yugabyte"]["sql_syntax"] = "another-family"
+        changed = roster.parse_manifest(self.data)
+        self.assertEqual(roster.typescript_preview(self.manifest), roster.typescript_preview(changed))
 
     def test_duplicate_presentation_or_comparison_ranks_are_rejected(self):
         for field in ("presentation_rank", "comparison_rank"):
@@ -107,13 +106,12 @@ class EngineRosterTests(unittest.TestCase):
             self.assertEqual(command("--write").returncode, 0)
             self.assertEqual(app_binding.read_bytes(), b"untouched")
 
-    def test_preview_is_byte_identical_to_g74_unions(self):
+    def test_preview_matches_the_published_engine_and_product_unions(self):
         preview = roster.typescript_preview(self.manifest)
-        self.assertTrue(G74_UNIONS.keys() <= preview.keys())
-        for name, digest in G74_UNIONS.items():
+        self.assertEqual(set(roster.UNION_NAMES), {"Engine", "DatabaseProduct"})
+        for name in ("Engine.ts", "DatabaseProduct.ts"):
             with self.subTest(name=name):
                 tracked = (roster.ROOT / "app/src/gen" / name).read_bytes()
-                self.assertEqual(hashlib.sha256(tracked).hexdigest(), digest)
                 self.assertEqual(preview[name], tracked)
 
     def test_plans_have_the_flat_versioned_schema_and_ordered_native_arms(self):

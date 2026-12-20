@@ -33,8 +33,6 @@ pub struct Profile {
     pub connection: &'static ConnectionProfile,
     pub plan: &'static PlanProfile,
     pub grammar: &'static GrammarProfile,
-    /// Legacy browser wire tag. The grammar itself is declared independently.
-    pub wire_sql_syntax: &'static str,
     pub catalog: &'static CatalogProfile,
     pub capabilities: &'static CapabilityProfile,
     pub reporting: &'static ReportingProfile,
@@ -530,10 +528,7 @@ impl PlanCoverageWording {
     }
 }
 
-pub struct TableDdlProfile {
-    pub table_ddl_generated_column_clauses: fn(bool, Option<&str>) -> Option<crate::AdviceSql>,
-    pub index_clustering_keywords: [&'static str; 2],
-}
+pub type GeneratedColumnClauses = fn(bool, Option<&str>) -> Option<crate::AdviceSql>;
 
 pub struct CatalogProfile {
     /// A complete admitted Tables dataset also establishes statistics coverage.
@@ -552,7 +547,7 @@ pub struct CatalogProfile {
     pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
     pub force_plan_sql: fn(&str, &str) -> Option<crate::AdviceSql>,
     pub is_large_value_column_type: fn(&str) -> bool,
-    pub table_ddl: Option<&'static TableDdlProfile>,
+    pub generated_column_clauses: Option<GeneratedColumnClauses>,
     pub fk_type_affinity: fn(&str) -> Option<&'static str>,
 }
 
@@ -1243,10 +1238,6 @@ impl Profile {
         self.plan.native_plan_save_hint
     }
 
-    pub fn at_prefixed_compiled_parameters(&self) -> bool {
-        self.plan.at_prefixed_compiled_parameters
-    }
-
     pub fn primary_key_size_note(&self) -> Option<&'static str> {
         self.plan.primary_key_size_note
     }
@@ -1379,17 +1370,8 @@ impl Profile {
     }
 
     #[cfg(feature = "native-profile")]
-    pub fn table_ddl_generated_column_clauses(
-        &self,
-        nullable: bool,
-        default: Option<&str>,
-    ) -> Option<crate::AdviceSql> {
-        (self.catalog.table_ddl?.table_ddl_generated_column_clauses)(nullable, default)
-    }
-
-    #[cfg(feature = "native-profile")]
-    pub fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> Option<&'static str> {
-        Some(self.catalog.table_ddl?.index_clustering_keywords[usize::from(is_clustered)])
+    pub fn generated_column_clauses(&self, nullable: bool, default: Option<&str>) -> Option<crate::AdviceSql> {
+        self.catalog.generated_column_clauses?(nullable, default)
     }
 
     pub fn fk_type_affinity(&self, lower_trimmed: &str) -> Option<&'static str> {

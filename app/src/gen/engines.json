@@ -56,7 +56,6 @@
       "core.engines.mssql.limitation.host"
     ],
     "refusals": {},
-    "sql_syntax": "mssql",
     "statement_metrics": {
       "planning": "compiling",
       "planning_label": "core.engines.planning.compiling",
@@ -139,7 +138,6 @@
     "native_plan_extension": "sqlplan",
     "native_plan_save_label": "ui.plans.share.save_sqlplan",
     "native_plan_save_hint": "ui.plans.share.save_sqlplan_hint",
-    "at_prefixed_compiled_parameters": true,
     "primary_key_size_note": null,
     "distributed_query_workers": false
   },
@@ -217,7 +215,6 @@
         "hint": "core.engines.refusal.operator_progress_hint"
       }
     },
-    "sql_syntax": "postgres",
     "statement_metrics": {
       "planning": "planning",
       "planning_label": "core.engines.planning.planning",
@@ -325,7 +322,6 @@
     "native_plan_extension": null,
     "native_plan_save_label": "ui.plans.share.save_native",
     "native_plan_save_hint": "ui.plans.share.save_native_hint",
-    "at_prefixed_compiled_parameters": false,
     "primary_key_size_note": null,
     "distributed_query_workers": false
   },
@@ -401,7 +397,6 @@
         "hint": "core.engines.yugabyte.refusal.operator_progress_hint"
       }
     },
-    "sql_syntax": "postgres",
     "statement_metrics": {
       "planning": "planning",
       "planning_label": "core.engines.planning.planning",
@@ -509,7 +504,6 @@
     "native_plan_extension": null,
     "native_plan_save_label": "ui.plans.share.save_native",
     "native_plan_save_hint": "ui.plans.share.save_native_hint",
-    "at_prefixed_compiled_parameters": false,
     "primary_key_size_note": "ui.indexes.yugabyte_pk_size",
     "distributed_query_workers": false
   },
@@ -587,7 +581,6 @@
         "hint": "core.engines.refusal.operator_progress_hint"
       }
     },
-    "sql_syntax": "mysql",
     "statement_metrics": {
       "planning": "planning",
       "planning_label": "core.engines.planning.planning",
@@ -703,7 +696,6 @@
     "native_plan_extension": null,
     "native_plan_save_label": "ui.plans.share.save_native",
     "native_plan_save_hint": "ui.plans.share.save_native_hint",
-    "at_prefixed_compiled_parameters": false,
     "primary_key_size_note": null,
     "distributed_query_workers": false
   },
@@ -804,7 +796,6 @@
         "hint": "core.engines.sqlite.refusal.writes_hint"
       }
     },
-    "sql_syntax": "sqlite",
     "statement_metrics": {
       "planning": "planning",
       "planning_label": "core.engines.planning.planning",
@@ -831,7 +822,6 @@
     "native_plan_extension": null,
     "native_plan_save_label": "ui.plans.share.save_native",
     "native_plan_save_hint": "ui.plans.share.save_native_hint",
-    "at_prefixed_compiled_parameters": false,
     "primary_key_size_note": null,
     "distributed_query_workers": false
   },
@@ -917,7 +907,6 @@
         "hint": null
       }
     },
-    "sql_syntax": "clickhouse",
     "statement_metrics": {
       "planning": "planning",
       "planning_label": "core.engines.planning.planning",
@@ -989,7 +978,6 @@
     "native_plan_extension": null,
     "native_plan_save_label": "ui.plans.share.save_native",
     "native_plan_save_hint": "ui.plans.share.save_native_hint",
-    "at_prefixed_compiled_parameters": false,
     "primary_key_size_note": null,
     "distributed_query_workers": true
   }

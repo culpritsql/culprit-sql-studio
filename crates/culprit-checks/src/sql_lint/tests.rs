@@ -82,7 +82,6 @@ static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
-    wire_sql_syntax: "fixture",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
@@ -195,7 +194,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     metadata_only_type_widening: |_, _, _, _| false,
     force_plan_sql: |_, _| None,
     is_large_value_column_type: |_| false,
-    table_ddl: None,
+    generated_column_clauses: None,
     fk_type_affinity: |_| None,
 };
 

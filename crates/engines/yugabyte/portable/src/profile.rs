@@ -369,13 +369,7 @@ pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
     metadata_only_type_widening: family::metadata_only_type_widening,
     force_plan_sql: family::force_plan_sql,
     is_large_value_column_type: family::is_large_value_column_type,
-    #[cfg(feature = "native-profile")]
-    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
-        table_ddl_generated_column_clauses,
-        index_clustering_keywords: ["", ""],
-    }),
-    #[cfg(not(feature = "native-profile"))]
-    table_ddl: None,
+    generated_column_clauses: None,
     fk_type_affinity: family::fk_type_affinity,
 };
 
@@ -589,7 +583,6 @@ pub static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
-    wire_sql_syntax: "postgres",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,
@@ -692,11 +685,6 @@ fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelati
 #[cfg(feature = "native-profile")]
 fn wait_report_scope_and_source(_: WaitPolicyPeriod<'_>, _: bool) -> (culprit_model::WaitScope, String) {
     (culprit_model::WaitScope::Statements, t!("view.waits.source.yugabyte"))
-}
-
-#[cfg(feature = "native-profile")]
-fn table_ddl_generated_column_clauses(_: bool, _: Option<&str>) -> Option<culprit_model::AdviceSql> {
-    None
 }
 
 fn mutating_function(name: &str) -> bool {

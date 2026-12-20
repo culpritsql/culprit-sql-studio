@@ -3877,7 +3877,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "generic payload": ("Wrapper<Choice>", "struct Wrapper<T> { value: T } enum Choice { MssqlReview }", 1),
             "record variant": ("Policy", "enum Policy { Detailed { choice: Choice } } enum Choice { MssqlReview }", 1),
             "payload": ("Policy", "enum Policy { Detailed(Choice) } enum Choice { MssqlReview }", 1),
-            "namesake": ("SqlSyntax", "enum SqlSyntax { Common } mod unrelated { pub enum SqlSyntax { MssqlReview } }", 0),
+            "namesake": ("Mode", "enum Mode { Common } mod unrelated { pub enum Mode { MssqlReview } }", 0),
         }.items():
             with self.subTest(case=label):
                 self.write(core + "engines/mod.rs", "mod native { " + extra + "pub trait NativeEngineSpec { fn policy(&self) -> " + result + "; } }")
@@ -4807,7 +4807,7 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
             static REPORTING: ReportingProfile = ReportingProfile {};
             static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {};
             pub static PROFILE: Profile = Profile {
-                id: &ID, wire_sql_syntax: "mysql", products: PRODUCTS, connection: &CONNECTION, plan: &PLAN,
+                id: &ID, products: PRODUCTS, connection: &CONNECTION, plan: &PLAN,
                 grammar: &GRAMMAR, catalog: &CATALOG, capabilities: &CAPABILITIES, reporting: &REPORTING,
             };
             pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
@@ -4826,11 +4826,12 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
         modules, names = BOUNDARIES.profile_model_names(self.root, rust)
         BOUNDARIES.verify_owner_profile(self.root, rust, self.owner, modules, names)
 
-    def test_owner_tag_syntax_and_product_order_match_manifest(self):
+    def test_owner_identity_grammar_and_product_order_are_checked(self):
         self.profile_boundary()
         original = self.profile.read_text()
         for old, new, detail in (
-            ('wire_sql_syntax: "mysql"', 'wire_sql_syntax: "sqlite"', r"PROFILE.wire_sql_syntax"),
+            ('grammar: &GRAMMAR, catalog:', 'grammar: &OTHER, catalog:', r"PROFILE.grammar"),
+            ('grammar: &GRAMMAR, products:', 'grammar: &OTHER, products:', r"PLAN_POLICY.grammar"),
             ('MYSQL, ProductDescriptor { id: "mariadb" }', 'ProductDescriptor { id: "mariadb" }, MYSQL', "ordered PRODUCTS"),
             ('products: PRODUCTS,\n            };', 'products: PROFILE.products,\n            };', "PLAN_POLICY.products"),
             ("static PLAN: PlanProfile = PlanProfile {};", "static PLAN: PlanProfile = PlanProfile { ..other };",

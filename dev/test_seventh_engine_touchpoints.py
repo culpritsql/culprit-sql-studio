@@ -19,7 +19,7 @@ ROSTER = Path("crates/culprit-portable-roster")
 MANIFEST = ROSTER / "engines.toml"
 OWNER = Path("crates/engines/fixture-seventh/portable")
 GENERATED_RUST_AND_CARGO = {ROSTER / path for path in ("Cargo.toml", "src/entries.rs", "src/plan_entries.rs")}
-GENERATED_TS = {"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "AnyNativePlan.ts", "PlanFormat.ts"}
+GENERATED_TS = {"Engine.ts", "DatabaseProduct.ts", "AnyNativePlan.ts", "PlanFormat.ts"}
 
 
 def changed_files(before, after):
@@ -115,7 +115,6 @@ class SeventhEngineTouchpoints(unittest.TestCase):
             self.assertEqual(changed_files(before_ts, after_ts), GENERATED_TS)
             for name, tag in [
                 ("Engine.ts", b'"fixture-seventh"'),
-                ("SqlSyntax.ts", b'"fixture-seventh"'),
                 ("DatabaseProduct.ts", b'"fixture-db"'),
                 ("AnyNativePlan.ts", b'"engine": "fixture-seventh", "facts": FixtureSeventhPlanFacts'),
                 ("PlanFormat.ts", b'"fixture-plan"'),

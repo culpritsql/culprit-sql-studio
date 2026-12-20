@@ -1,5 +1,6 @@
 # Presentation rank controls public lists and engines.json.
-# Comparison rank controls historical sorting and the compatibility unions.
+# Comparison rank controls sorting and the generated public unions.
+# sql_syntax identifies a grammar family in the dependency guide. Each profile supplies its own grammar.
 
 # Keep this order aligned with the published rule registry.
 plan_rules = [
@@ -45,7 +46,6 @@ plan_rules = [
 
 [union_docs]
 Engine = ""
-SqlSyntax = "The SQL grammar a server speaks, independently of its storage engine and measurements."
 DatabaseProduct = "The database product a provider identified. Product branding does not select an execution provider."
 
 [[engines]]

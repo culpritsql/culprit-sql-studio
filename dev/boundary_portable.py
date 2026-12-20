@@ -13,12 +13,12 @@ from boundary_rust import (
 PROFILE_SURFACE_TYPES = {
     "Ability", "AdviceFragment", "AdviceFragmentSet", "AdviceRelation", "AdviceSql", "AdviceSyntax", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CounterStartOverride", "CoverageInput", "DateCastIndexUse",
-    "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
+    "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
     "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdviceInput", "OnlineIndexDdlKind",
     "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "PlanSpillAdvice",
     "StatisticsAdviceFn", "StatisticsAdviceInput", "ValidateSessionGeneration", "AllowsRedirectTarget", "BlockingLockKind",
-    "QueryLogDecoder",
+    "QueryLogDecoder", "GeneratedColumnClauses",
     "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionActivity", "SessionIdFormat", "SettingChange", "SettingValue",
     "SignalRule", "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
@@ -31,7 +31,7 @@ PROFILE_RECORDS = {
         "Profile", "ConnectionProfile", "PlanProfile", "XmlPlanRedaction", "CatalogProfile", "CapabilityProfile", "ReportingProfile",
         "MonitoringProfile",
         "ConnectValues", "FileConnection", "EvidenceValues", "TlsValues", "TlsModeValues", "StatementMetricValues", "RefusalKeys",
-        "ConnectionAuthentication", "ConnectionDisplay", "TableDdlProfile", "NativeReadingPresentation",
+        "ConnectionAuthentication", "ConnectionDisplay", "NativeReadingPresentation",
         "CloudDiscovery", "AzureDiscovery", "FlexibleServerDiscovery",
         "ConstraintGuidance", "ConstraintContext",
     )
@@ -422,9 +422,6 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
 
     profile_module = next(module for module in modules if module.name == ("profile",))
     require_owner_id(profile_module, "PROFILE", profile["id"])
-    syntax = owner_wire_tag(profile.get("wire_sql_syntax", ""))
-    if syntax != owner.sql_syntax:
-        raise RuntimeError(f"{owner.path}: PROFILE.wire_sql_syntax {syntax!r} does not match {owner.sql_syntax!r}")
     product_tags = tuple(owner_wire_tag(row.get("id", "")) for row in products)
     if product_tags != owner.products:
         raise RuntimeError(f"{owner.path}: ordered PRODUCTS tags {product_tags} do not match {owner.products}")

@@ -14,8 +14,6 @@ const profile = {
   label: "Seventh",
   default_port: null,
   page_size_kb: null,
-  // The legacy shape requires one of the existing syntax tags until grammar facts go on the wire.
-  sql_syntax: "sqlite",
   products: [{ id: seventh, label: "Seventh product", prefix: null, wait_history_override: null, plan_format: "ui.plan_objects.none" }],
   connect: { choice: "Seventh", file: true, ssh: false, example: "/tmp/example.seventh", accepts: "ui.new_connection_form.accepts" },
   connection_security: null,
@@ -46,7 +44,6 @@ const profile = {
   native_plan_extension: null,
   native_plan_save_label: "ui.plan_objects.none",
   native_plan_save_hint: "ui.plan_objects.none",
-  at_prefixed_compiled_parameters: false,
   primary_key_size_note: null,
   distributed_query_workers: false,
 } satisfies EngineFacts;

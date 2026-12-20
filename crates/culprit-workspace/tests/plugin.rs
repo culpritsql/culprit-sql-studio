@@ -1306,7 +1306,6 @@ async fn missing_driver_refuses_before_reading_secrets_minting_tokens_or_opening
             connection: base.connection,
             plan: base.plan,
             grammar: base.grammar,
-            wire_sql_syntax: base.wire_sql_syntax,
             catalog: base.catalog,
             capabilities: base.capabilities,
             reporting: base.reporting,

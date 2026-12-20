@@ -433,13 +433,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     metadata_only_type_widening: |_, _, _, _| false,
     force_plan_sql: |_, _| None,
     is_large_value_column_type: |_| false,
-    #[cfg(feature = "native-profile")]
-    table_ddl: Some(&culprit_model::profile::TableDdlProfile {
-        table_ddl_generated_column_clauses: |_, _| None,
-        index_clustering_keywords: ["", ""],
-    }),
-    #[cfg(not(feature = "native-profile"))]
-    table_ddl: None,
+    generated_column_clauses: None,
     fk_type_affinity: |_| None,
 };
 
@@ -615,7 +609,6 @@ pub static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
-    wire_sql_syntax: "clickhouse",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,

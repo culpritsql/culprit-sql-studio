@@ -42,7 +42,6 @@ mod tests {
         assert_eq!(Yugabyte.quote("system_user").unwrap(), "system_user");
         assert_eq!(ALIASES, &["yugabytedb", "ysql"]);
         assert_eq!(PROFILE.product("YugabyteDB 2026.1").unwrap().id, "yugabyte");
-        assert_eq!(PROFILE.wire_sql_syntax, "postgres");
     }
 
     #[test]
