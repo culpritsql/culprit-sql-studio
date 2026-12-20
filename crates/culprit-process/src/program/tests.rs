@@ -146,21 +146,30 @@ fn xdg_bin_home_and_windows_system_installers_are_found() {
 #[tokio::test]
 async fn resolved_launchers_run_from_paths_with_spaces_and_preserve_arguments() {
     let temp = Temp::new();
+    let directory = temp.0.join("tools & spaces");
+    std::fs::create_dir(&directory).unwrap();
     #[cfg(unix)]
-    let (platform, name, script, expected) =
-        (Platform::Linux, "az", "#!/usr/bin/env sh\nprintf '%s\\n' \"$@\"\n", "alpha beta\nnext\n");
+    let (path, expected) = {
+        // A concurrent fork can retain a writable descriptor to a freshly created script until exec.
+        // Link an existing program so the launch can never race a writer in this test process.
+        let path = directory.join("az");
+        std::os::unix::fs::symlink("/usr/bin/printf", &path).unwrap();
+        (path, "alpha beta\nnext\n")
+    };
     #[cfg(windows)]
-    let (platform, name, script, expected) = (
-        Platform::Windows,
-        "az.cmd",
-        "@echo off\r\nif not \"%~1\"==\"alpha beta\" exit /b 7\r\nif not \"%~2\"==\"next\" exit /b 8\r\necho fixture ok\r\n",
-        "fixture ok\r\n",
-    );
-    let path = temp.cli("tools & spaces", name);
-    std::fs::write(&path, script).unwrap();
-    let mut paths = vec![path.parent().unwrap().to_owned()];
-    paths.extend(locations(Cli::Azure, platform, None, |_| None));
-    let mut command = build(Cli::Azure, platform, None, &paths).unwrap();
+    let (path, expected) = {
+        let path = directory.join("az.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\nif not \"%~1\"==\"alpha beta\" exit /b 7\r\nif not \"%~2\"==\"next\" exit /b 8\r\necho fixture ok\r\n",
+        )
+        .unwrap();
+        (path, "fixture ok\r\n")
+    };
+    let mut command = build(Cli::Azure, Platform::current(), None, &[directory]).unwrap();
+    assert_eq!(command.get_program(), path);
+    #[cfg(unix)]
+    command.arg("%s\\n");
     command.args(["alpha beta", "next"]);
     let output = crate::run_output(command).await.unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
