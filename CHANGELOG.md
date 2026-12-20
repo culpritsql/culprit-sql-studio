@@ -7,6 +7,13 @@ Each release's notes are its section below: the release workflow publishes them 
 ### Changed
 
 - **CLI report JSON and exit codes.** Successful `scan`, `findings` and `analyze` commands now return `schema_version` 1 with `snapshot` and `findings` at the top level. `report_path` appears only for `scan` without `--full`. Update scripts that read a nested report or rely on an unversioned shape. When a named finding is still present, `verify` now exits with `3` instead of `2`, matching a triggered `--fail-on` threshold. Invalid command usage continues to exit with `2`.
+- **CLI and MCP arguments.** Use `lint-sql`, `--fail-on high` and `--format md` in scripts. Each MCP tool accepts only its published selector. Use `id` for `finding`, `finding_id` for `export_finding` and `finding_ids` for `verify`. Omit `finding_ids` to verify all findings.
+- **Plan Viewer integrations.** Supply translations and clipboard behavior through `PlanViewerHostProvider`. Each viewer tree can use a separate language and copy handler.
+
+### Before upgrading
+
+- **Notifications.** Drain pending deliveries and stop all writers that share `notify-dedup.json`. Upgrade them together. The first accepted delivery run replaces an incompatible journal with a warning. Queued retries and alert history can be lost, so an alert may repeat.
+- **Saved work.** Keep source snapshots for reanalysis. Full reports now require analysis provenance and an assessment for each query in the workload. Save any drafts you need from older editor sessions. The editor restores only tabs scoped to the current connection target.
 
 ## 0.6.5
 
