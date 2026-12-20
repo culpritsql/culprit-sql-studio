@@ -6,6 +6,7 @@ use culprit_model::dialect::{
     grammar::{NewIndex, Online},
     statement_identifier_prefix_for_grammar,
 };
+use engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
 #[test]
 fn entra_tokens_only_go_to_azure_database_hosts() {
@@ -83,94 +84,50 @@ fn scoped_platform_label_matches_saved_for_each_engine() {
 }
 
 #[test]
-fn statement_identifier_prefix_matches_legacy_entry() {
-    let answers = [
-        "None",
-        r#"Some("“sample”")"#,
-        r#"Some("Store")"#,
-        r#"Some("[order]]items]")"#,
-        r#"Some("select")"#,
-        r#"Some("orders")"#,
-        r#"Some("\"a\\\"")"#,
-    ];
-    let mut expected = [
-        0, 0, 0, 1, 0, 2, 3, 4, 5, 5, 5, 1, 6, 2, 0, 4, 5, 5, 5, 1, 6, 2, 0, 4, 5, 0, 5, 1, 0, 2, 0, 4, 0, 0, 0, 1, 6,
-        2, 3, 4, 0, 0, 5, 0, 0, 2, 0, 4,
-    ]
-    .into_iter()
-    .map(|index| answers[index]);
+fn statement_prefixes_respect_the_registered_grammar() {
     for owner in builtin_roster().engines() {
         let engine = owner.id();
-        for sql in [
-            "orders#batch,",
-            "orders@batch,",
-            "orders# note",
-            "“sample”",
-            r#""a\"b""#,
-            "Store.Orders",
-            "[order]]items]",
-            "select",
-        ] {
-            assert_eq!(
-                format!("{:?}", statement_identifier_prefix_for_grammar(owner.grammar(), sql)),
-                expected.next().unwrap(),
-                "{engine:?}: {sql:?}"
-            );
-        }
+        let check = |sql: &str, expected: Option<&str>| {
+            assert_eq!(statement_identifier_prefix_for_grammar(owner.grammar(), sql), expected, "{engine:?}: {sql:?}");
+        };
+        check("orders#batch,", [POSTGRES, YUGABYTE, MYSQL].contains(&engine).then_some("orders"));
+        check("orders@batch,", [POSTGRES, YUGABYTE].contains(&engine).then_some("orders"));
+        check("orders# note", [POSTGRES, YUGABYTE, MYSQL, CLICKHOUSE].contains(&engine).then_some("orders"));
+        check("“sample”", (engine != CLICKHOUSE).then_some("“sample”"));
+        check(r#""a\"b""#, [POSTGRES, YUGABYTE, SQLITE].contains(&engine).then_some(r#""a\""#));
+        check("Store.Orders", Some("Store"));
+        check("[order]]items]", [MSSQL, SQLITE].contains(&engine).then_some("[order]]items]"));
+        check("select", Some("select"));
     }
-    assert!(expected.next().is_none());
 }
 
 #[test]
-fn catalog_identifier_parts_matches_legacy_entry() {
-    let answers = [
-        r#"Some([("Store", true), ("Orders", true)])"#,
-        r#"Some([("Ärenden", true)])"#,
-        "None",
-        r#"Some([("shop", true), ("a.b]c", true)])"#,
-        r#"Some([("select", true)])"#,
-        r#"Some([("shop", true), ("“sample”", true)])"#,
-        r#"Some([("store", false), ("orders", false)])"#,
-        r#"Some([("Ärenden", false)])"#,
-        r#"Some([("shop", false), ("a.b\"c", false)])"#,
-        r#"Some([("shop", false), ("“sample”", false)])"#,
-        r#"Some([("shop", true), ("a.b`c", true)])"#,
-        r#"Some([("shop", true), ("a.b\"c", true)])"#,
-        r#"Some([("Store", false), ("Orders", false)])"#,
-        r#"Some([("shop", false), ("a.b`c", false)])"#,
-        r#"Some([("select", false)])"#,
-    ];
-    let mut expected = [
-        0, 1, 2, 2, 3, 4, 2, 2, 5, 2, 6, 7, 8, 2, 2, 2, 2, 2, 9, 2, 6, 7, 8, 2, 2, 2, 2, 2, 9, 2, 0, 1, 2, 10, 2, 4, 2,
-        2, 5, 2, 0, 1, 11, 10, 3, 4, 2, 2, 5, 2, 12, 7, 8, 13, 2, 14, 2, 2, 2, 2,
-    ]
-    .into_iter()
-    .map(|index| answers[index]);
-    let spelling = |parts: Option<Vec<CatalogIdentifier>>| {
-        parts.map(|parts| parts.into_iter().map(|p| p.into_parts()).collect::<Vec<_>>())
-    };
+fn catalog_identifiers_preserve_spelling_and_case_uncertainty_for_each_grammar() {
     for owner in builtin_roster().engines() {
         let engine = owner.id();
-        for sql in [
-            "Store.Orders",
-            "Ärenden",
+        let case_can_be_ambiguous = [MSSQL, MYSQL, SQLITE].contains(&engine);
+        let check = |sql: &str, names: Option<&[&str]>| {
+            let actual = catalog_identifier_parts_for_grammar(owner.grammar(), sql)
+                .map(|parts| parts.into_iter().map(CatalogIdentifier::into_parts).collect::<Vec<_>>());
+            let expected = names
+                .map(|names| names.iter().map(|name| (name.to_string(), case_can_be_ambiguous)).collect::<Vec<_>>());
+            assert_eq!(actual, expected, "{engine:?}: {sql:?}");
+        };
+        let bare = if [POSTGRES, YUGABYTE].contains(&engine) { ["store", "orders"] } else { ["Store", "Orders"] };
+        check("Store.Orders", Some(&bare));
+        check("Ärenden", Some(&["Ärenden"]));
+        check(
             r#"shop."a.b""c""#,
-            "shop.`a.b``c`",
-            "shop.[a.b]]c]",
-            "select",
-            r#"public."orders"#,
-            r#"public."orders"tail"#,
-            "shop.“sample”",
-            "shop.orders.",
-        ] {
-            assert_eq!(
-                format!("{:?}", spelling(catalog_identifier_parts_for_grammar(owner.grammar(), sql))),
-                expected.next().unwrap(),
-                "{engine:?}: {sql:?}"
-            );
-        }
+            [POSTGRES, YUGABYTE, SQLITE, CLICKHOUSE].contains(&engine).then_some(&["shop", "a.b\"c"]),
+        );
+        check("shop.`a.b``c`", [MYSQL, SQLITE, CLICKHOUSE].contains(&engine).then_some(&["shop", "a.b`c"]));
+        check("shop.[a.b]]c]", [MSSQL, SQLITE].contains(&engine).then_some(&["shop", "a.b]c"]));
+        check("select", (![POSTGRES, YUGABYTE].contains(&engine)).then_some(&["select"]));
+        check(r#"public."orders"#, None);
+        check(r#"public."orders"tail"#, None);
+        check("shop.“sample”", (engine != CLICKHOUSE).then_some(&["shop", "“sample”"]));
+        check("shop.orders.", None);
     }
-    assert!(expected.next().is_none());
 }
 
 #[test]
