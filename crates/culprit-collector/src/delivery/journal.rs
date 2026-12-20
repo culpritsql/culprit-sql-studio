@@ -190,7 +190,7 @@ impl Journal {
     pub fn register<D: RangeDomain>(&mut self, range: &PreparedRange<D>) -> Result<()> {
         self.insert_range(range.manifest(), &range.directory, &State::default(), HydrationPriority::Current)
     }
-    fn bind_store(&self, store_id: &str) -> Result<()> {
+    fn check_store(&self, store_id: &str) -> Result<()> {
         if !valid_digest(store_id) {
             return Err(locate_error!(integrity()));
         }
@@ -201,6 +201,10 @@ impl Journal {
         if existing.as_deref().is_some_and(|existing| existing != store_id) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
+        Ok(())
+    }
+    fn bind_store(&self, store_id: &str) -> Result<()> {
+        self.check_store(store_id)?;
         self.connection
             .execute("UPDATE identity SET store_id=?1 WHERE store_id IS NULL", [store_id])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -504,19 +508,21 @@ impl DeliveryJournal {
     pub fn health_reader(&self) -> DeliveryHealthReader {
         DeliveryHealthReader { state: self.state.clone() }
     }
+    fn from_journal(journal: Journal) -> Self {
+        Self { state: BlockingState::new(journal, || locate_error!(DeliveryProblem::Storage.error())) }
+    }
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
-        Ok(Self {
-            state: BlockingState::new(Journal::create(root, contract)?, || {
-                locate_error!(DeliveryProblem::Storage.error())
-            }),
-        })
+        Journal::create(root, contract).map(Self::from_journal)
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
-        Ok(Self {
-            state: BlockingState::new(Journal::open(root, contract)?, || {
-                locate_error!(DeliveryProblem::Storage.error())
-            }),
-        })
+        Journal::open(root, contract).map(Self::from_journal)
+    }
+    /// Check the saved namespace while holding the journal lock. Leave an unbound journal
+    /// unbound until the host has checked all surviving state for this collection.
+    pub fn open_for_store(root: &Path, contract: Contract, store_id: &str) -> Result<Self> {
+        let journal = Journal::open(root, contract)?;
+        journal.check_store(store_id)?;
+        Ok(Self::from_journal(journal))
     }
     pub(crate) async fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         self.state.run(|| move |journal| journal.quarantine_page(after)).await
