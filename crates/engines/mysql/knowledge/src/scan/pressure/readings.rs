@@ -1,0 +1,244 @@
+//! Interpret each MySQL or MariaDB pressure signal using only the readings it needs.
+use std::collections::HashMap;
+
+use culprit_model::{
+    SignalScope, message,
+    resources::{OpenTransaction, Pressure, Signal, SignalThresholds, SignalUnit, signal_id},
+};
+
+const SECONDS_PER_HOUR: f64 = 3_600.0;
+const MIN_HOURS_FOR_LOCK_RATE: f64 = 1.0;
+
+#[derive(Default)]
+pub(crate) struct PressureReadings {
+    /// SHOW GLOBAL STATUS, when it could be read.
+    pub status: Option<HashMap<String, f64>>,
+    /// The process list excludes Culprit sessions independently of global status.
+    pub running_statements: Option<f64>,
+    pub connections: Option<ConnectionLimit>,
+    /// Server-wide undo logs awaiting purge, independent of the oldest open transaction.
+    pub history_length: Option<f64>,
+    pub oldest_transaction: Option<OpenTransaction>,
+}
+
+pub(crate) struct ConnectionLimit {
+    pub max: f64,
+    pub culprit_sessions: f64,
+    /// Elapsed time since the peak, on servers that record its timestamp.
+    pub peak_age_seconds: Option<f64>,
+}
+
+impl PressureReadings {
+    pub(crate) fn into_pressure(self) -> Pressure {
+        let uptime_seconds = self.positive("Uptime");
+        let uptime_hours = uptime_seconds.map(|seconds| seconds / SECONDS_PER_HOUR);
+        let signals = [
+            self.buffer_pool_hit(),
+            self.disk_reads(uptime_seconds),
+            self.free_page_waits(),
+            self.temp_tables_on_disk(),
+            self.statements_per_second(uptime_seconds),
+            self.statements_running(),
+            self.row_lock_waits(uptime_hours),
+            self.row_lock_time(),
+            self.average_row_lock_time(),
+            self.connections_in_use(),
+            self.peak_connections(),
+            self.peak_age(),
+            self.undo_history(),
+            self.oldest_transaction_age(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        Pressure { signals, uptime_hours, oldest_transaction: self.oldest_transaction, ..Pressure::default() }
+    }
+
+    fn counter(&self, name: &str) -> Option<f64> {
+        self.status.as_ref()?.get(name).copied()
+    }
+
+    fn positive(&self, name: &str) -> Option<f64> {
+        self.counter(name).filter(|n| *n > 0.0)
+    }
+
+    fn buffer_pool_hit(&self) -> Option<Signal> {
+        let reads = self.counter("Innodb_buffer_pool_reads")?;
+        let requests = self.positive("Innodb_buffer_pool_read_requests")?;
+        let hit = Signal::new(
+            signal_id::BUFFER_POOL_HIT,
+            message!("provider.mysql.signal.buffer_pool_hit"),
+            (1.0 - reads / requests) * 100.0,
+            SignalUnit::Percent,
+            SignalScope::SinceStartup,
+        );
+        Some(hit.graded(
+            message!("provider.mysql.signal.buffer_pool_hit.healthy"),
+            SignalThresholds::AtMost { watch: 99.0, bad: 95.0 },
+        ))
+    }
+
+    fn disk_reads(&self, uptime_seconds: Option<f64>) -> Option<Signal> {
+        Some(Signal::new(
+            signal_id::BUFFER_POOL_READS,
+            message!("provider.mysql.signal.buffer_pool_reads"),
+            self.counter("Innodb_buffer_pool_reads")? / uptime_seconds?,
+            SignalUnit::PerSecond,
+            SignalScope::SinceStartup,
+        ))
+    }
+
+    fn free_page_waits(&self) -> Option<Signal> {
+        Some(Signal::new(
+            signal_id::BUFFER_POOL_WAIT_FREE,
+            message!("provider.mysql.signal.buffer_pool_wait_free"),
+            self.positive("Innodb_buffer_pool_wait_free")?,
+            SignalUnit::Count,
+            SignalScope::SinceStartup,
+        ))
+    }
+
+    fn temp_tables_on_disk(&self) -> Option<Signal> {
+        let on_disk = self.counter("Created_tmp_disk_tables")?;
+        let total = self.positive("Created_tmp_tables")?;
+        let ratio = Signal::new(
+            signal_id::TMP_DISK_TABLES,
+            message!("provider.mysql.signal.tmp_disk_tables"),
+            on_disk / total * 100.0,
+            SignalUnit::Percent,
+            SignalScope::SinceStartup,
+        );
+        Some(ratio.graded(
+            message!("provider.mysql.signal.tmp_disk_tables.healthy"),
+            SignalThresholds::AtLeast { watch: 10.0, bad: 25.0 },
+        ))
+    }
+
+    fn statements_per_second(&self, uptime_seconds: Option<f64>) -> Option<Signal> {
+        Some(Signal::new(
+            signal_id::QUESTIONS,
+            message!("provider.mysql.signal.statements"),
+            self.counter("Questions")? / uptime_seconds?,
+            SignalUnit::PerSecond,
+            SignalScope::SinceStartup,
+        ))
+    }
+
+    fn statements_running(&self) -> Option<Signal> {
+        // The global counter includes the connection reading it.
+        let running =
+            self.running_statements.or_else(|| self.counter("Threads_running").map(|n| (n - 1.0).max(0.0)))?;
+        Some(Signal::new(
+            signal_id::THREADS_RUNNING,
+            message!("provider.mysql.signal.statements_running"),
+            running,
+            SignalUnit::Count,
+            SignalScope::Now,
+        ))
+    }
+
+    fn row_lock_waits(&self, uptime_hours: Option<f64>) -> Option<Signal> {
+        let waits = self.counter("Innodb_row_lock_waits")?;
+        let (label, value, unit) = match uptime_hours {
+            Some(hours) if hours >= MIN_HOURS_FOR_LOCK_RATE => {
+                (message!("provider.mysql.signal.row_lock_waits"), waits / hours, SignalUnit::PerHour)
+            }
+            _ => (message!("provider.mysql.signal.row_lock_waits_since_start"), waits, SignalUnit::Count),
+        };
+        Some(Signal::new(signal_id::ROW_LOCK_WAITS, label, value, unit, SignalScope::SinceStartup))
+    }
+
+    fn row_lock_time(&self) -> Option<Signal> {
+        Some(Signal::new(
+            signal_id::ROW_LOCK_TIME,
+            message!("provider.mysql.signal.row_lock_time"),
+            self.counter("Innodb_row_lock_time")?,
+            SignalUnit::Milliseconds,
+            SignalScope::SinceStartup,
+        ))
+    }
+
+    fn average_row_lock_time(&self) -> Option<Signal> {
+        let average = Signal::new(
+            signal_id::ROW_LOCK_AVG,
+            message!("provider.mysql.signal.row_lock_avg"),
+            self.counter("Innodb_row_lock_time_avg")?,
+            SignalUnit::Milliseconds,
+            SignalScope::SinceStartup,
+        );
+        Some(average.graded(
+            message!("provider.mysql.signal.row_lock_avg.healthy"),
+            SignalThresholds::AtLeast { watch: 50.0, bad: 500.0 },
+        ))
+    }
+
+    fn connections_in_use(&self) -> Option<Signal> {
+        let limit = self.connections.as_ref()?;
+        let used = (self.counter("Threads_connected")? - limit.culprit_sessions).max(0.0);
+        let current = Signal::new(
+            signal_id::CONNECTIONS,
+            message!("provider.mysql.signal.connections"),
+            used / limit.max * 100.0,
+            SignalUnit::Percent,
+            SignalScope::Now,
+        );
+        Some(current.graded(
+            message!("provider.mysql.signal.connections.healthy"),
+            SignalThresholds::AtLeast { watch: 80.0, bad: 90.0 },
+        ))
+    }
+
+    fn peak_connections(&self) -> Option<Signal> {
+        let limit = self.connections.as_ref()?;
+        let peak = Signal::new(
+            signal_id::MAX_USED_CONNECTIONS,
+            message!("provider.mysql.signal.max_used_connections"),
+            self.counter("Max_used_connections")? / limit.max * 100.0,
+            SignalUnit::Percent,
+            SignalScope::SinceStartup,
+        );
+        Some(peak.graded(
+            message!("provider.mysql.signal.max_used_connections.healthy"),
+            SignalThresholds::AtLeast { watch: 90.0, bad: 100.0 },
+        ))
+    }
+
+    fn peak_age(&self) -> Option<Signal> {
+        self.counter("Max_used_connections")?;
+        Some(Signal::new(
+            signal_id::MAX_USED_CONNECTIONS_AGO,
+            message!("provider.mysql.signal.max_used_connections_ago"),
+            self.connections.as_ref()?.peak_age_seconds?,
+            SignalUnit::Seconds,
+            SignalScope::Now,
+        ))
+    }
+
+    fn undo_history(&self) -> Option<Signal> {
+        let history = Signal::new(
+            signal_id::HISTORY_LENGTH,
+            message!("provider.mysql.signal.history_length"),
+            self.history_length?,
+            SignalUnit::Count,
+            SignalScope::Now,
+        );
+        Some(history.graded(
+            message!("provider.mysql.signal.history_length.healthy"),
+            SignalThresholds::AtLeast { watch: 100_000.0, bad: 1_000_000.0 },
+        ))
+    }
+
+    fn oldest_transaction_age(&self) -> Option<Signal> {
+        let age = Signal::new(
+            signal_id::OLDEST_TRANSACTION,
+            message!("provider.mysql.signal.oldest_transaction"),
+            self.oldest_transaction.as_ref()?.seconds,
+            SignalUnit::Seconds,
+            SignalScope::Now,
+        );
+        Some(age.graded(
+            message!("provider.mysql.signal.oldest_transaction.healthy"),
+            SignalThresholds::AtLeast { watch: 600.0, bad: 1_800.0 },
+        ))
+    }
+}

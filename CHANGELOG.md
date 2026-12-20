@@ -9,6 +9,11 @@ Each release's notes are its section below: the release workflow publishes them 
 - **CLI report JSON and exit codes.** Successful `scan`, `findings` and `analyze` commands now return `schema_version` 1 with `snapshot` and `findings` at the top level. `report_path` appears only for `scan` without `--full`. Update scripts that read a nested report or rely on an unversioned shape. When a named finding is still present, `verify` now exits with `3` instead of `2`, matching a triggered `--fail-on` threshold. Invalid command usage continues to exit with `2`.
 - **CLI and MCP arguments.** Use `lint-sql`, `--fail-on high` and `--format md` in scripts. Each MCP tool accepts only its published selector. Use `id` for `finding`, `finding_id` for `export_finding` and `finding_ids` for `verify`. Omit `finding_ids` to verify all findings.
 - **Plan Viewer integrations.** Supply translations and clipboard behavior through `PlanViewerHostProvider`. Each viewer tree can use a separate language and copy handler.
+- **Rust pressure signals.** Pass a `Message` and either `SignalThresholds::AtLeast { watch, bad }` or `SignalThresholds::AtMost { watch, bad }` to `Signal::graded`. Both limits are inclusive.
+
+### Fixes
+
+- **MySQL and MariaDB pressure.** A scan keeps the running statement count when global status is unavailable and shows disk reads per second even when it cannot calculate the buffer pool hit ratio. Row lock waits remain a count until the server reports at least one hour of uptime.
 
 ### Before upgrading
 

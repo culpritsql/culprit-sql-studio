@@ -8,7 +8,7 @@ use culprit_model::{
     Counter, Severity, Unit,
     catalog::{Setting, StatisticsInfo},
     finding::{Actionability, CatalogObjectRef, CheckInfo},
-    resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit},
+    resources::{CleanupHolder, OpenTransaction, Signal, SignalThresholds, SignalUnit},
     waits::SignalScope,
     workload::StatementTemporaryWork,
 };
@@ -938,7 +938,8 @@ fn server_compiles_do_not_prove_this_database_causes_cpu_pressure() {
     let mut s = with_pressure(
         snapshot("mssql-demo.json"),
         vec![
-            signal("compiles-per-batch", 45.0).graded("under 10% is healthy".into(), 10.0, 25.0, true),
+            signal("compiles-per-batch", 45.0)
+                .graded("under 10% is healthy".into(), SignalThresholds::AtLeast { watch: 10.0, bad: 25.0 }),
             Signal::new("batch-requests", "b", 200.0, SignalUnit::PerSecond, SignalScope::SinceStartup),
         ],
     );

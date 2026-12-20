@@ -1,10 +1,13 @@
 //! Operator meaning of native scan counters. The driver lends measurements with their original availability.
+
+pub(crate) mod readings;
+
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{activity::wait_category, reads::ScanRow};
 use culprit_model::{
     SignalScope, format,
-    resources::{CleanupHolder, OpenTransaction, Pressure, Signal, SignalUnit, TransactionActivity, signal_id},
+    resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
 };
@@ -207,7 +210,7 @@ impl Sampled {
         let mut signals = Vec::new();
         if let Some(q) = rate("Questions") {
             signals.push(Signal::new(
-                "questions",
+                signal_id::QUESTIONS,
                 culprit_model::message!("provider.mysql.signal.statements"),
                 q,
                 SignalUnit::PerSecond,
@@ -216,7 +219,7 @@ impl Sampled {
         }
         if let Some(w) = delta("Innodb_row_lock_waits") {
             signals.push(Signal::new(
-                "row-lock-waits",
+                signal_id::ROW_LOCK_WAITS,
                 culprit_model::message!("provider.mysql.signal.row_lock_waits_sampled"),
                 w,
                 SignalUnit::Count,
@@ -238,235 +241,6 @@ impl Sampled {
             notes,
         }
     }
-}
-
-/// Independently recorded inputs to scan pressure: global status, and what the signals beyond it need.
-#[derive(Default)]
-pub struct PressureReadings {
-    /// SHOW GLOBAL STATUS, when it could be read.
-    pub status: Option<HashMap<String, f64>>,
-    /// Other sessions' statements running now.
-    pub running: Option<f64>,
-    pub connections: Option<ConnectionLimit>,
-    /// Undo logs purge hasn't removed yet (the history list length).
-    pub history: Option<f64>,
-    pub oldest: Option<OpenTransaction>,
-}
-
-/// max_connections, with what the connection signals set against it.
-pub struct ConnectionLimit {
-    pub max: f64,
-    /// Culprit's own sessions: this scan opens several.
-    pub own: f64,
-    /// Seconds since connections peaked, where the server keeps when.
-    pub peak_ago: Option<f64>,
-}
-
-/// Interpret current pressure without filling in absent native measurements.
-pub fn project_pressure(r: PressureReadings) -> Pressure {
-    let mut p = Pressure::default();
-    if let Some(s) = &r.status {
-        let get = |k: &str| s.get(k).copied();
-        let uptime_s = get("Uptime").filter(|u| *u > 0.0);
-        p.uptime_hours = uptime_s.map(|u| u / 3600.0);
-        if let (Some(reads), Some(requests)) =
-            (get("Innodb_buffer_pool_reads"), get("Innodb_buffer_pool_read_requests").filter(|r| *r > 0.0))
-        {
-            p.signals.push(
-                Signal::new(
-                    signal_id::BUFFER_POOL_HIT,
-                    culprit_model::message!("provider.mysql.signal.buffer_pool_hit"),
-                    (1.0 - reads / requests) * 100.0,
-                    SignalUnit::Percent,
-                    SignalScope::SinceStartup,
-                )
-                .graded(
-                    culprit_model::message!("provider.mysql.signal.buffer_pool_hit.healthy"),
-                    99.0,
-                    95.0,
-                    false,
-                ),
-            );
-            // How much reading from disk that miss rate is: a 98% hit rate can be 1 read a second or 10,000.
-            if let Some(u) = uptime_s {
-                p.signals.push(Signal::new(
-                    signal_id::BUFFER_POOL_READS,
-                    culprit_model::message!("provider.mysql.signal.buffer_pool_reads"),
-                    reads / u,
-                    SignalUnit::PerSecond,
-                    SignalScope::SinceStartup,
-                ));
-            }
-        }
-        if let Some(waits) = get("Innodb_buffer_pool_wait_free").filter(|w| *w > 0.0) {
-            p.signals.push(Signal::new(
-                "buffer-pool-wait-free",
-                culprit_model::message!("provider.mysql.signal.buffer_pool_wait_free"),
-                waits,
-                SignalUnit::Count,
-                SignalScope::SinceStartup,
-            ));
-        }
-        if let (Some(disk), Some(all)) =
-            (get("Created_tmp_disk_tables"), get("Created_tmp_tables").filter(|t| *t > 0.0))
-        {
-            p.signals.push(
-                Signal::new(
-                    signal_id::TMP_DISK_TABLES,
-                    culprit_model::message!("provider.mysql.signal.tmp_disk_tables"),
-                    disk / all * 100.0,
-                    SignalUnit::Percent,
-                    SignalScope::SinceStartup,
-                )
-                .graded(
-                    culprit_model::message!("provider.mysql.signal.tmp_disk_tables.healthy"),
-                    10.0,
-                    25.0,
-                    true,
-                ),
-            );
-        }
-        if let (Some(q), Some(u)) = (get("Questions"), uptime_s) {
-            p.signals.push(Signal::new(
-                "questions",
-                culprit_model::message!("provider.mysql.signal.statements"),
-                q / u,
-                SignalUnit::PerSecond,
-                SignalScope::SinceStartup,
-            ));
-        }
-        // The process list without Culprit's sessions; the counter (minus this session) if it can't be read.
-        if let Some(running) = r.running.or_else(|| get("Threads_running").map(|r| (r - 1.0).max(0.0))) {
-            p.signals.push(Signal::new(
-                "threads-running",
-                culprit_model::message!("provider.mysql.signal.statements_running"),
-                running,
-                SignalUnit::Count,
-                SignalScope::Now,
-            ));
-        }
-        if let (Some(waits), Some(u)) = (get("Innodb_row_lock_waits"), uptime_s) {
-            // Under an hour of uptime, a rate per hour would be an extrapolation: report the plain count.
-            let hours = u / 3600.0;
-            let (label, value, unit) = if hours >= 1.0 {
-                (culprit_model::message!("provider.mysql.signal.row_lock_waits"), waits / hours, SignalUnit::PerHour)
-            } else {
-                (culprit_model::message!("provider.mysql.signal.row_lock_waits_since_start"), waits, SignalUnit::Count)
-            };
-            p.signals.push(Signal::new(signal_id::ROW_LOCK_WAITS, &label, value, unit, SignalScope::SinceStartup));
-        }
-        // The whole server's time waiting for row locks since it started (every database's).
-        if let Some(total) = get("Innodb_row_lock_time") {
-            p.signals.push(Signal::new(
-                signal_id::ROW_LOCK_TIME,
-                culprit_model::message!("provider.mysql.signal.row_lock_time"),
-                total,
-                SignalUnit::Milliseconds,
-                SignalScope::SinceStartup,
-            ));
-        }
-        if let Some(avg) = get("Innodb_row_lock_time_avg") {
-            p.signals.push(
-                Signal::new(
-                    signal_id::ROW_LOCK_AVG,
-                    culprit_model::message!("provider.mysql.signal.row_lock_avg"),
-                    avg,
-                    SignalUnit::Milliseconds,
-                    SignalScope::SinceStartup,
-                )
-                .graded(
-                    culprit_model::message!("provider.mysql.signal.row_lock_avg.healthy"),
-                    50.0,
-                    500.0,
-                    true,
-                ),
-            );
-        }
-        if let Some(ConnectionLimit { max, own, peak_ago }) = r.connections {
-            // The application's connections: Culprit's own (this scan opens several) don't count.
-            if let Some(used) = get("Threads_connected").map(|u| (u - own).max(0.0)) {
-                p.signals.push(
-                    Signal::new(
-                        signal_id::CONNECTIONS,
-                        culprit_model::message!("provider.mysql.signal.connections"),
-                        used / max * 100.0,
-                        SignalUnit::Percent,
-                        SignalScope::Now,
-                    )
-                    .graded(
-                        culprit_model::message!("provider.mysql.signal.connections.healthy"),
-                        80.0,
-                        90.0,
-                        true,
-                    ),
-                );
-            }
-            if let Some(peak) = get("Max_used_connections") {
-                p.signals.push(
-                    Signal::new(
-                        signal_id::MAX_USED_CONNECTIONS,
-                        culprit_model::message!("provider.mysql.signal.max_used_connections"),
-                        peak / max * 100.0,
-                        SignalUnit::Percent,
-                        SignalScope::SinceStartup,
-                    )
-                    .graded(
-                        culprit_model::message!("provider.mysql.signal.max_used_connections.healthy"),
-                        90.0,
-                        100.0,
-                        true,
-                    ),
-                );
-                if let Some(ago) = peak_ago {
-                    p.signals.push(Signal::new(
-                        signal_id::MAX_USED_CONNECTIONS_AGO,
-                        culprit_model::message!("provider.mysql.signal.max_used_connections_ago"),
-                        ago,
-                        SignalUnit::Seconds,
-                        SignalScope::Now,
-                    ));
-                }
-            }
-        }
-    }
-    // Its own signal, not the oldest transaction's: the history list is the whole server's, and it counts the undo
-    // logs of committed transactions purge hasn't removed yet (each one any number of rows), not row versions.
-    if let Some(h) = r.history {
-        p.signals.push(
-            Signal::new(
-                signal_id::HISTORY_LENGTH,
-                culprit_model::message!("provider.mysql.signal.history_length"),
-                h,
-                SignalUnit::Count,
-                SignalScope::Now,
-            )
-            .graded(
-                culprit_model::message!("provider.mysql.signal.history_length.healthy"),
-                100_000.0,
-                1_000_000.0,
-                true,
-            ),
-        );
-    }
-    if let Some(oldest) = r.oldest {
-        p.signals.push(
-            Signal::new(
-                signal_id::OLDEST_TRANSACTION,
-                culprit_model::message!("provider.mysql.signal.oldest_transaction"),
-                oldest.seconds,
-                SignalUnit::Seconds,
-                SignalScope::Now,
-            )
-            .graded(
-                culprit_model::message!("provider.mysql.signal.oldest_transaction.healthy"),
-                600.0,
-                1800.0,
-                true,
-            ),
-        );
-        p.oldest_transaction = Some(oldest);
-    }
-    p
 }
 
 /// The oldest transaction that holds InnoDB's purge back, with the connecting program's name when performance_schema
@@ -526,6 +300,7 @@ impl From<WaitReading> for culprit_model::waits::NamedWait {
 
 #[cfg(test)]
 mod tests {
+    use super::readings::{ConnectionLimit, PressureReadings};
     use super::*;
 
     fn map(pairs: &[(&str, f64)]) -> HashMap<String, f64> {
@@ -535,6 +310,72 @@ mod tests {
     /// Each signal's key, label and healthy range, as a person reads them.
     fn words(signals: &[Signal]) -> Vec<(String, String, Option<String>)> {
         signals.iter().map(|s| (s.key.clone(), s.label.clone(), s.healthy.clone())).collect()
+    }
+
+    #[test]
+    fn a_process_list_count_survives_an_unavailable_global_status() {
+        for observed in [0.0, 3.0] {
+            let pressure =
+                PressureReadings { running_statements: Some(observed), ..Default::default() }.into_pressure();
+            let [running] = pressure.signals.as_slice() else { panic!("expected only the process list measurement") };
+            assert_eq!(running.key, signal_id::THREADS_RUNNING);
+            assert_eq!(running.value, observed);
+            assert_eq!(running.scope, SignalScope::Now);
+            assert_eq!(running.unit, SignalUnit::Count);
+            assert_eq!(pressure.uptime_hours, None);
+        }
+    }
+
+    #[test]
+    fn only_a_missing_process_list_uses_the_thread_counter() {
+        for (running_statements, threads, expected) in [(Some(0.0), 8.0, 0.0), (None, 8.0, 7.0), (None, 0.0, 0.0)] {
+            let pressure = PressureReadings {
+                running_statements,
+                status: Some(map(&[("Threads_running", threads)])),
+                ..Default::default()
+            }
+            .into_pressure();
+            let [running] = pressure.signals.as_slice() else { panic!("expected exactly one running count") };
+            assert_eq!(running.key, signal_id::THREADS_RUNNING);
+            assert_eq!(running.value, expected);
+        }
+        assert!(PressureReadings::default().into_pressure().signals.is_empty());
+    }
+
+    #[test]
+    fn disk_read_rate_does_not_require_a_buffer_pool_hit_ratio() {
+        for requests in [None, Some(0.0)] {
+            let mut counters = map(&[("Uptime", 60.0), ("Innodb_buffer_pool_reads", 120.0)]);
+            if let Some(requests) = requests {
+                counters.insert("Innodb_buffer_pool_read_requests".into(), requests);
+            }
+            let pressure = PressureReadings { status: Some(counters), ..Default::default() }.into_pressure();
+            let [rate] = pressure.signals.as_slice() else { panic!("expected only measured disk reads per second") };
+            assert_eq!(rate.key, signal_id::BUFFER_POOL_READS);
+            assert_eq!(rate.unit, SignalUnit::PerSecond);
+            assert_eq!(rate.value, 2.0);
+        }
+    }
+
+    #[test]
+    fn lock_waits_remain_counts_until_a_full_hour_is_observed() {
+        for (uptime, unit, value) in [
+            (None, SignalUnit::Count, 12.0),
+            (Some(0.0), SignalUnit::Count, 12.0),
+            (Some(3_599.0), SignalUnit::Count, 12.0),
+            (Some(3_600.0), SignalUnit::PerHour, 12.0),
+            (Some(7_200.0), SignalUnit::PerHour, 6.0),
+        ] {
+            let mut counters = map(&[("Innodb_row_lock_waits", 12.0)]);
+            if let Some(seconds) = uptime {
+                counters.insert("Uptime".into(), seconds);
+            }
+            let pressure = PressureReadings { status: Some(counters), ..Default::default() }.into_pressure();
+            let [waits] = pressure.signals.as_slice() else { panic!("expected one lock measurement") };
+            assert_eq!(waits.key, signal_id::ROW_LOCK_WAITS);
+            assert_eq!(waits.unit, unit);
+            assert_eq!(waits.value, value);
+        }
     }
 
     // What the scan's pressure signals say, word for word: their messages come from locales/en.json.
@@ -554,13 +395,18 @@ mod tests {
             ("Threads_connected", 12.0),
             ("Max_used_connections", 40.0),
         ]);
-        let p = project_pressure(PressureReadings {
+        let p = PressureReadings {
             status: Some(status),
-            running: Some(2.0),
-            connections: Some(ConnectionLimit { max: 151.0, own: 2.0, peak_ago: Some(600.0) }),
-            history: Some(1_200.0),
-            oldest: Some(OpenTransaction { session: "42".into(), seconds: 90.0, ..OpenTransaction::default() }),
-        });
+            running_statements: Some(2.0),
+            connections: Some(ConnectionLimit { max: 151.0, culprit_sessions: 2.0, peak_age_seconds: Some(600.0) }),
+            history_length: Some(1_200.0),
+            oldest_transaction: Some(OpenTransaction {
+                session: "42".into(),
+                seconds: 90.0,
+                ..OpenTransaction::default()
+            }),
+        }
+        .into_pressure();
         let healthy = |s: &str| Some(s.to_string());
         assert_eq!(
             words(&p.signals),
@@ -605,16 +451,17 @@ mod tests {
         );
         assert_eq!(p.oldest_transaction.map(|t| t.session), Some("42".into()));
         // Under an hour of uptime, row-lock waits are a count since start.
-        let early = project_pressure(PressureReadings {
+        let early = PressureReadings {
             status: Some(map(&[("Uptime", 600.0), ("Innodb_row_lock_waits", 4.0)])),
             ..PressureReadings::default()
-        });
+        }
+        .into_pressure();
         assert_eq!(words(&early.signals), [("row-lock-waits".into(), "Row-lock waits since start".into(), None)]);
     }
 
     #[test]
     fn saved_history_threshold_follows_the_reader_language() {
-        let pressure = project_pressure(PressureReadings { history: Some(0.0), ..Default::default() });
+        let pressure = PressureReadings { history_length: Some(0.0), ..Default::default() }.into_pressure();
         let saved = serde_json::to_value(&pressure.signals[0]).unwrap();
         let mut signal: Signal = serde_json::from_value(saved).unwrap();
         culprit_model::i18n::scope("de", || {

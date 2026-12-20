@@ -4,35 +4,38 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use crate::reads::session::Value;
-use culprit_model::{Coverage, Result, resources::Pressure, waits::WaitSample};
-
-use crate::reads::session::TAG;
-use crate::reads::session::{query, query_one, query_with};
-use crate::reads::sources;
-
-use crate::scan::pressure::{
-    ConnectionLimit, MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL,
-    OWN_SESSIONS_TAGGED_SQL, PERFORMANCE_SCHEMA_SQL, PressureReadings, RUNNING_STATEMENTS_SQL, SESSIONS_SAMPLE_SQL,
-    STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL, TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading,
-    decode_oldest_transaction, decode_wait_totals, fold, observation, oldest_sql, project_pressure,
+use culprit_model::{
+    Coverage, Result,
+    resources::{OpenTransaction, Pressure},
+    waits::WaitSample,
 };
 
-async fn wait_totals(conn: &mut impl crate::reads::session::QueryRead) -> Result<HashMap<String, (f64, f64)>> {
+use crate::reads::session::{QueryRead, TAG, Value, query, query_one, query_with};
+use crate::reads::sources;
+
+use crate::scan::pressure::readings::{ConnectionLimit, PressureReadings};
+use crate::scan::pressure::{
+    MAX_CONNECTIONS_SQL, MAX_USED_CONNECTIONS_TIME_SQL, NOW_SQL, OWN_SESSIONS_NAMED_SQL, OWN_SESSIONS_TAGGED_SQL,
+    PERFORMANCE_SCHEMA_SQL, RUNNING_STATEMENTS_SQL, SESSIONS_SAMPLE_SQL, STATUS_NAMES, Sampled, TIMESTAMPDIFF_AGO_SQL,
+    TRX_HISTORY_LEN_SQL, WAIT_TOTALS_SQL, WaitReading, decode_oldest_transaction, decode_wait_totals, fold,
+    observation, oldest_sql,
+};
+
+async fn wait_totals(conn: &mut impl QueryRead) -> Result<HashMap<String, (f64, f64)>> {
     Ok(decode_wait_totals(&query(conn, WAIT_TOTALS_SQL).await?))
 }
 
 /// Server-wide wait totals since startup, folded into categories, each with its biggest event.
-pub async fn waits(conn: &mut impl crate::reads::session::QueryRead) -> Result<Vec<WaitReading>> {
+pub async fn waits(conn: &mut impl QueryRead) -> Result<Vec<WaitReading>> {
     Ok(fold(wait_totals(conn).await?.into_iter().map(|(e, (ms, n))| (e, ms, n))))
 }
 
-async fn status(conn: &mut impl crate::reads::session::QueryRead) -> Result<HashMap<String, f64>> {
+async fn status(conn: &mut impl QueryRead) -> Result<HashMap<String, f64>> {
     crate::reads::variables::status(conn, STATUS_NAMES).await
 }
 
 /// Seconds since connections peaked at Max_used_connections (MySQL 5.7.5+; MariaDB doesn't keep the time).
-async fn peak_connections_ago(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
+async fn peak_connections_ago(conn: &mut impl QueryRead) -> Option<f64> {
     let rows = query(conn, MAX_USED_CONNECTIONS_TIME_SQL).await.ok()?;
     let at = rows.first().and_then(|r| r.text("Value").or_else(|| r.text("value")))?;
     let rows = query_with(conn, TIMESTAMPDIFF_AGO_SQL, vec![Value::from(at)]).await.ok()?;
@@ -41,7 +44,7 @@ async fn peak_connections_ago(conn: &mut impl crate::reads::session::QueryRead) 
 
 /// Culprit's own connections: those named `program_name = culprit` where performance_schema shows connection
 /// attributes, otherwise this session and any running a tagged statement.
-async fn own_sessions(conn: &mut impl crate::reads::session::QueryRead) -> f64 {
+async fn own_sessions(conn: &mut impl QueryRead) -> f64 {
     if let Ok(rows) = query(conn, OWN_SESSIONS_NAMED_SQL).await
         && let Some(n) = rows.first().and_then(|r| r.number("n")).filter(|n| *n >= 1.0)
     {
@@ -55,44 +58,52 @@ async fn own_sessions(conn: &mut impl crate::reads::session::QueryRead) -> f64 {
 }
 
 /// Statements running right now, counted the way Live counts them: other sessions' work, never Culprit's own.
-async fn running_statements(conn: &mut impl crate::reads::session::QueryRead) -> Option<f64> {
+async fn running_statements(conn: &mut impl QueryRead) -> Option<f64> {
     let rows = query_with(conn, RUNNING_STATEMENTS_SQL, vec![Value::from(format!("%{TAG}%"))]).await.ok()?;
     rows.first().and_then(|r| r.number("n"))
 }
 
 /// The pressure counters, each source read through `Coverage::read` (`crate::reads::sources`).
-pub async fn collect(conn: &mut impl crate::reads::session::QueryRead) -> (Pressure, Coverage) {
+pub async fn collect(conn: &mut impl QueryRead) -> (Pressure, Coverage) {
     let mut coverage = Coverage::default();
-    let mut r = PressureReadings { running: running_statements(conn).await, ..PressureReadings::default() };
-    r.status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
-    if let Some(s) = &r.status
-        && let Ok(Some(row)) = query_one(conn, MAX_CONNECTIONS_SQL).await
-        && let Some(max) = row.number("max").filter(|m| *m > 0.0)
-    {
-        let own = own_sessions(conn).await;
-        let peak_ago = if s.contains_key("Max_used_connections") { peak_connections_ago(conn).await } else { None };
-        r.connections = Some(ConnectionLimit { max, own, peak_ago });
-    }
-    r.history = query_one(conn, TRX_HISTORY_LEN_SQL).await.ok().flatten().and_then(|r| r.number("n"));
-    // The program name comes from performance_schema's connection attributes, which a server without it lacks.
-    let oldest = match query_one(conn, &oldest_sql(true)).await {
-        Ok(found) => Ok(found),
-        Err(_) => query_one(conn, &oldest_sql(false)).await,
+    let running_statements = running_statements(conn).await;
+    let status = coverage.read(&sources::GLOBAL_STATUS, status(conn).await);
+    let connections = match &status {
+        Some(counters) => connection_limit(conn, counters).await,
+        None => None,
     };
-    if let Some(Some(row)) = coverage.read(&sources::OPEN_TRANSACTIONS, oldest) {
-        r.oldest = Some(decode_oldest_transaction(&row));
-    }
-    (project_pressure(r), coverage)
+    let history_length = query_one(conn, TRX_HISTORY_LEN_SQL).await.ok().flatten().and_then(|row| row.number("n"));
+    let oldest_transaction = coverage.read(&sources::OPEN_TRANSACTIONS, oldest_transaction(conn).await).flatten();
+    let readings = PressureReadings { status, running_statements, connections, history_length, oldest_transaction };
+    (readings.into_pressure(), coverage)
 }
 
-pub async fn observed_at(conn: &mut impl crate::reads::session::QueryRead) -> Result<String> {
+async fn connection_limit(conn: &mut impl QueryRead, counters: &HashMap<String, f64>) -> Option<ConnectionLimit> {
+    let row = query_one(conn, MAX_CONNECTIONS_SQL).await.ok()??;
+    let max = row.number("max").filter(|max| *max > 0.0)?;
+    let culprit_sessions = own_sessions(conn).await;
+    let peak_age_seconds =
+        if counters.contains_key("Max_used_connections") { peak_connections_ago(conn).await } else { None };
+    Some(ConnectionLimit { max, culprit_sessions, peak_age_seconds })
+}
+
+async fn oldest_transaction(conn: &mut impl QueryRead) -> Result<Option<OpenTransaction>> {
+    // Program names require performance_schema connection attributes.
+    let row = match query_one(conn, &oldest_sql(true)).await {
+        Ok(found) => found,
+        Err(_) => query_one(conn, &oldest_sql(false)).await?,
+    };
+    Ok(row.as_ref().map(decode_oldest_transaction))
+}
+
+pub async fn observed_at(conn: &mut impl QueryRead) -> Result<String> {
     Ok(query_one(conn, NOW_SQL).await?.and_then(|row| row.text("now")).unwrap_or_default())
 }
 
 /// Readings of performance_schema's wait totals `seconds` apart, with the process list sampled once a second in
 /// between.
 pub async fn sample<F: std::future::Future<Output = ()>>(
-    conn: &mut impl crate::reads::session::QueryRead,
+    conn: &mut impl QueryRead,
     seconds: u32,
     sleep: impl Fn(Duration) -> F,
 ) -> Result<WaitSample<WaitReading>> {
@@ -125,4 +136,39 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
         status_after,
     }
     .summary())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect, sources};
+    use crate::reads::{
+        session::{Rec, Value},
+        testing::{Read, complete},
+    };
+    use culprit_model::{
+        Error,
+        coverage::{SourceState, source_outcome},
+        resources::signal_id,
+    };
+
+    #[test]
+    fn a_failed_status_read_keeps_the_process_list_and_its_own_coverage_gap() {
+        let process_list = Rec::from_values(vec![("n", Value::UInt(0))]);
+        let mut reader = Read::with(vec![
+            Ok(vec![process_list]),
+            Err(Error::invalid("global status unavailable")),
+            Ok(vec![]),
+            Ok(vec![]),
+        ]);
+        let (pressure, coverage) = complete(collect(&mut reader));
+        assert!(reader.replies.is_empty());
+        let [signal] = pressure.signals.as_slice() else { panic!("expected the observed process list count") };
+        assert_eq!(signal.key, signal_id::THREADS_RUNNING);
+        assert_eq!(signal.value, 0.0);
+        let (_, _, _, outcomes) = coverage.into_parts();
+        let status = source_outcome(&outcomes, sources::GLOBAL_STATUS.name).unwrap();
+        assert_eq!(status.state, SourceState::Unavailable);
+        let oldest = source_outcome(&outcomes, sources::OPEN_TRANSACTIONS.name).unwrap();
+        assert_eq!(oldest.state, SourceState::Collected);
+    }
 }

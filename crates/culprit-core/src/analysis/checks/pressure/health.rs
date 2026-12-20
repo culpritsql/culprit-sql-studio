@@ -42,7 +42,7 @@ mod tests {
     use super::grade_on_evidence;
     use crate::{Pressure, ResourceSample, SnapshotDraft as Snapshot};
     use culprit_check_kit::settings::parse_epoch_seconds;
-    use culprit_model::resources::{Signal, SignalStatus, SignalUnit};
+    use culprit_model::resources::{Signal, SignalStatus, SignalThresholds, SignalUnit};
     use culprit_model::{Severity, SignalScope, format, t};
 
     fn grade_findings(snapshot: &mut Snapshot, findings: &[crate::Finding]) {
@@ -131,7 +131,8 @@ mod tests {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let signal = |key, scope| Signal {
             measurement_scope: Some(culprit_model::MeasurementScope::Database),
-            ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold".into(), 1.0, 2.0, true)
+            ..Signal::new(key, key, 5.0, SignalUnit::Count, scope)
+                .graded("test threshold".into(), SignalThresholds::AtLeast { watch: 1.0, bad: 2.0 })
         };
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
@@ -321,9 +322,9 @@ mod tests {
         let mut s = azure(|_| 2.47);
         s.pressure.as_mut().unwrap().signals = vec![
             Signal::new("signal-wait", "Waiting for CPU", 20.04, SignalUnit::Percent, SignalScope::SinceStartup)
-                .graded("under 20%".into(), 20.0, 35.0, true),
+                .graded("under 20%".into(), SignalThresholds::AtLeast { watch: 20.0, bad: 35.0 }),
             Signal::new("compiles-per-batch", "Plans compiled", 90.0, SignalUnit::Percent, SignalScope::SinceStartup)
-                .graded("under 10%".into(), 10.0, 25.0, true),
+                .graded("under 10%".into(), SignalThresholds::AtLeast { watch: 10.0, bad: 25.0 }),
         ];
         let r = {
             let snapshot = s;
@@ -556,12 +557,8 @@ mod tests {
                     signals: keys
                         .iter()
                         .map(|key| {
-                            Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup).graded(
-                                "bad".into(),
-                                1.0,
-                                2.0,
-                                true,
-                            )
+                            Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup)
+                                .graded("bad".into(), SignalThresholds::AtLeast { watch: 1.0, bad: 2.0 })
                         })
                         .collect(),
                     ..Default::default()

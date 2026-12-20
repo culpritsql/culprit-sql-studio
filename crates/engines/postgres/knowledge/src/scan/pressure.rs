@@ -12,7 +12,7 @@ use crate::{
 use culprit_model::{
     Counter, Coverage, Result, Source, SourceState,
     native_counters::{CounterNature, NativeCounterSet, counter_number},
-    resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalUnit, signal_id},
+    resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalThresholds, SignalUnit, signal_id},
     t,
     waits::{SignalScope, WaitClass, WaitSample, WaitStat, compare_wait_duration},
 };
@@ -185,9 +185,7 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
                 )
                 .graded(
                     culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy"),
-                    10.0,
-                    30.0,
-                    true,
+                    SignalThresholds::AtLeast { watch: 10.0, bad: 30.0 },
                 ),
             );
         }
@@ -218,9 +216,7 @@ pub fn push_connections_signal(row: &impl NativeRow, p: &mut ScanPressure) {
             )
             .graded(
                 culprit_model::message!("provider.postgres.signal.connections_healthy"),
-                80.0,
-                90.0,
-                true,
+                SignalThresholds::AtLeast { watch: 80.0, bad: 90.0 },
             ),
         );
     }
@@ -251,9 +247,7 @@ pub fn project_cleanup(p: &mut ScanPressure, retention: RetentionSnapshot) {
                 )
                 .graded(
                     culprit_model::message!("provider.postgres.signal.oldest_transaction_healthy"),
-                    600.0,
-                    1800.0,
-                    true,
+                    SignalThresholds::AtLeast { watch: 600.0, bad: 1800.0 },
                 ),
             );
         }

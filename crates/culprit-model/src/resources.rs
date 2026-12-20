@@ -320,6 +320,29 @@ pub enum SignalStatus {
     Bad,
 }
 
+/// Inclusive limits in the measurement's native unit. A bad reading also crosses the watch limit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SignalThresholds {
+    AtLeast { watch: f64, bad: f64 },
+    AtMost { watch: f64, bad: f64 },
+}
+
+impl SignalThresholds {
+    fn status(self, value: f64) -> SignalStatus {
+        let (watch, bad) = match self {
+            Self::AtLeast { watch, bad } => (value >= watch, value >= bad),
+            Self::AtMost { watch, bad } => (value <= watch, value <= bad),
+        };
+        if bad {
+            SignalStatus::Bad
+        } else if watch {
+            SignalStatus::Watch
+        } else {
+            SignalStatus::Good
+        }
+    }
+}
+
 /// Canonical pressure signal keys shared between engine collectors and check contracts.
 pub mod signal_id {
     macro_rules! signal_keys {
@@ -457,18 +480,11 @@ impl Signal {
         self.healthy = self.healthy_message.as_ref().map(crate::i18n::Message::render);
     }
 
-    /// State the healthy range and grade the value: `watch`/`bad` are the thresholds, `higher_is_worse` their direction.
-    pub fn graded(mut self, healthy: crate::i18n::Message, watch: f64, bad: f64, higher_is_worse: bool) -> Signal {
+    /// Record the healthy range for replay and grade the measured value at capture time.
+    pub fn graded(mut self, healthy: crate::i18n::Message, thresholds: SignalThresholds) -> Signal {
         self.healthy_message = Some(healthy);
         self.render_messages();
-        let worse = |limit: f64| if higher_is_worse { self.value >= limit } else { self.value <= limit };
-        self.status = if worse(bad) {
-            SignalStatus::Bad
-        } else if worse(watch) {
-            SignalStatus::Watch
-        } else {
-            SignalStatus::Good
-        };
+        self.status = thresholds.status(self.value);
         self
     }
 }
@@ -1509,6 +1525,25 @@ pub const CLEANUP_ATTENTION_AGE_SECONDS: u64 = 30 * 60;
 #[cfg(test)]
 mod signal_tests {
     use super::*;
+
+    #[test]
+    fn signal_limits_include_both_boundaries_in_each_direction() {
+        let increasing = SignalThresholds::AtLeast { watch: 10.0, bad: 25.0 };
+        let decreasing = SignalThresholds::AtMost { watch: 99.0, bad: 95.0 };
+        for (limits, values) in
+            [(increasing, [9.5, 10.0, 24.0, 25.0, 31.0]), (decreasing, [99.5, 99.0, 97.0, 95.0, 90.0])]
+        {
+            let statuses = values.map(|value| {
+                Signal::new("ratio", "Ratio", value, SignalUnit::Percent, SignalScope::SinceStartup)
+                    .graded("Measured range".into(), limits)
+                    .status
+            });
+            assert_eq!(
+                statuses,
+                [SignalStatus::Good, SignalStatus::Watch, SignalStatus::Watch, SignalStatus::Bad, SignalStatus::Bad]
+            );
+        }
+    }
 
     #[test]
     fn saved_replicas_require_the_observed_condition() {

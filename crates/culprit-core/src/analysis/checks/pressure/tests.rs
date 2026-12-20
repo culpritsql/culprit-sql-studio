@@ -8,7 +8,7 @@ use crate::{ResourceSample, WaitStat};
 use culprit_model::MeasurementScope;
 use culprit_model::finding::Actionability;
 use culprit_model::resources::{CleanupHolder, TransactionActivity};
-use culprit_model::resources::{OpenTransaction, Signal, SignalUnit};
+use culprit_model::resources::{OpenTransaction, Signal, SignalThresholds, SignalUnit};
 use culprit_model::{Severity, SignalScope};
 use culprit_mssql::resources::scan_pressure::signals::{pending_grants_signal, threadpool_now_signal};
 
@@ -38,7 +38,7 @@ fn sig(key: &str, value: f64) -> Signal {
 
 /// A signal the collector graded (it does for a server's own counters under load).
 fn graded(key: &str, value: f64) -> Signal {
-    sig(key, value).graded("under 10% is healthy".into(), 10.0, 25.0, true)
+    sig(key, value).graded("under 10% is healthy".into(), SignalThresholds::AtLeast { watch: 10.0, bad: 25.0 })
 }
 
 fn fixture(name: &str) -> Snapshot {
