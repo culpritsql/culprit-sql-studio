@@ -1,9 +1,11 @@
+use super::restore::{MAX_RESTORE_PAGES, RESTORE_PAGE_ROWS, restore_diagnostic_state};
 use super::*;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::delivery::evidence::PreparedRange;
 use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::recovery::*;
+use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending as drain_diagnostics};
 use crate::collector::outbox::DiagnosticUpdate;
 use culprit_admission::SourceGate;
 use culprit_core::evidence::CommittedRange;
@@ -16,6 +18,7 @@ use culprit_evidence::delivery::mutations::{CommitReceipt, Fence, StagedBatch};
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
+use culprit_evidence::delivery::recovery::RecoveryRead as _;
 use culprit_evidence::delivery::recovery::RecoveryReader;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error::Result, error_detail::DeliveryProblem, plan::digest,

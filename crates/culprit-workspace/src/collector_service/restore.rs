@@ -1,0 +1,223 @@
+//! Reconcile local journals with their remote namespace before granting the writer a diagnostic epoch.
+
+use super::{CollectorConfig, ServiceRun, recovery, synthesis};
+use crate::collector::{
+    capture::CaptureAdmission,
+    delivery::{
+        journal::DeliveryJournal,
+        object_store::ObjectRecoveryStore,
+        recovery::RecoveryStore,
+        restore::{restore_diagnostic_inputs_page, restore_diagnostics_page},
+        worker::DeliveryJournals,
+    },
+    diagnostics::{DiagnosticPolicies, drain_pending},
+    outbox::Outbox,
+    service::{DeliveryJournalRole, ServiceReporter, recover_outbox, report_saved_quarantines},
+    synthesis::AutomaticSynthesis,
+};
+use culprit_core::{evidence::NativeRange, telemetry::BuiltinCaptureFiles};
+use culprit_evidence::delivery::{contract::Contract, mutations::Fence, recovery::RecoveryRead as _};
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_protocol::{MAX_CURSOR_BYTES, collector_fleet::MAX_FLEET_TARGETS};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
+use tokio_util::sync::CancellationToken;
+
+pub(super) struct RecoveredOutbox {
+    pub outbox: Outbox,
+    pub fence: Fence,
+    high_sequence: u64,
+    source_debts: u32,
+}
+
+impl RecoveredOutbox {
+    pub fn has_source_debt(&self) -> bool {
+        self.source_debts > 0
+    }
+
+    pub async fn enable_capture(&mut self) -> Result<()> {
+        self.outbox.begin_remote_epoch(&self.fence, self.high_sequence).await
+    }
+}
+
+pub(super) struct Journals {
+    pub archive: DeliveryJournal,
+    pub analytical: DeliveryJournal,
+}
+
+impl Journals {
+    fn open(state: &Path, contract: &Contract, store_id: &str) -> Result<Self> {
+        let delivery_path = state.join("delivery");
+        let archive_path = state.join("archive");
+        let resume = |path: &Path| existing(path, || DeliveryJournal::open_for_store(path, contract.clone(), store_id));
+        let analytical = resume(&delivery_path)?;
+        let archive = resume(&archive_path)?;
+        Ok(Self {
+            analytical: analytical.map_or_else(|| DeliveryJournal::create(&delivery_path, contract.clone()), Ok)?,
+            archive: archive.map_or_else(|| DeliveryJournal::create(&archive_path, contract.clone()), Ok)?,
+        })
+    }
+
+    async fn report_quarantines(&self, reporter: &dyn ServiceReporter) -> Result<()> {
+        report_saved_quarantines(&self.archive, DeliveryJournalRole::Archive, reporter).await?;
+        report_saved_quarantines(&self.analytical, DeliveryJournalRole::Delivery, reporter).await
+    }
+
+    async fn bind(&self, store_id: &str) -> Result<()> {
+        self.archive.bind_store(store_id).await?;
+        self.analytical.bind_store(store_id).await
+    }
+
+    pub fn writers(&mut self) -> DeliveryJournals<'_> {
+        DeliveryJournals { archive: &mut self.archive, analytical: &mut self.analytical }
+    }
+}
+
+/// Cancellation settles any write already in progress. Only a fully restored epoch can reach activation.
+pub(super) async fn recover(
+    run: &ServiceRun<'_>,
+    admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
+    store: &ObjectRecoveryStore,
+    contract: &Contract,
+    automatic: &AutomaticSynthesis,
+) -> Result<Option<(RecoveredOutbox, Journals)>> {
+    let config = run.config;
+    let observed = &run.observed;
+    let cancellation = run.cancellation;
+    let (mut outbox, journals) = open_state(config, admission, contract, store.id()).await?;
+    let recovered = recover_outbox(&mut outbox, observed.delegate).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    synthesis::install(&mut outbox, automatic, cancellation).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    observed.health.synthesis_registered()?;
+
+    journals.report_quarantines(observed.delegate).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    journals.bind(store.id()).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    let fence = store.acquire().await?;
+    let high_sequence = restore_diagnostic_state(&mut outbox, store, cancellation).await?;
+    if cancellation.is_cancelled() {
+        return Ok(None);
+    }
+    outbox.begin_diagnostic_epoch(&fence, high_sequence).await?;
+    let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
+    drain_pending(&mut outbox, &policies, cancellation, Some(store)).await?;
+    let writer = RecoveredOutbox { outbox, fence, high_sequence, source_debts: recovered.source_debts };
+    Ok((!cancellation.is_cancelled()).then_some((writer, journals)))
+}
+
+/// Never initialize a missing component until every survivor agrees on the namespace.
+/// Two remote histories can share the same delivery contract.
+async fn open_state(
+    config: &CollectorConfig,
+    admission: Arc<dyn CaptureAdmission<BuiltinCaptureFiles>>,
+    contract: &Contract,
+    store_id: &str,
+) -> Result<(Outbox, Journals)> {
+    private_state(&config.state)?;
+    let path = config.state.join("outbox");
+    let outbox = existing(&path, || Outbox::open(admission.clone(), &path))?;
+    if let Some(saved) = &outbox {
+        saved.validate_recovery_contract(store_id, &config.limits).await?;
+    }
+    let journals = Journals::open(&config.state, contract, store_id)?;
+    let outbox = match outbox {
+        Some(saved) => saved,
+        None => Outbox::create_remote(admission, &path, config.limits.clone(), store_id)?,
+    };
+    Ok((outbox, journals))
+}
+
+fn existing<T>(path: &Path, open: impl FnOnce() -> Result<T>) -> Result<Option<T>> {
+    path.try_exists().map_err(|_| storage())?.then(open).transpose()
+}
+
+pub(super) const RESTORE_PAGE_ROWS: u32 = 128;
+pub(super) const MAX_RESTORE_PAGES: usize = MAX_FLEET_TARGETS;
+
+#[derive(Clone, Copy)]
+enum RestorePhase {
+    WorkingSet,
+    PendingNativeInputs,
+}
+
+pub(super) async fn restore_diagnostic_state(
+    outbox: &mut Outbox,
+    recovery: &dyn RecoveryStore<NativeRange>,
+    cancellation: &CancellationToken,
+) -> Result<u64> {
+    let mut high = 0;
+    for phase in [RestorePhase::WorkingSet, RestorePhase::PendingNativeInputs] {
+        high = high.max(restore_phase(outbox, recovery, cancellation, phase).await?);
+        if cancellation.is_cancelled() {
+            break;
+        }
+    }
+    Ok(high)
+}
+
+async fn restore_phase(
+    outbox: &mut Outbox,
+    recovery: &dyn RecoveryStore<NativeRange>,
+    cancellation: &CancellationToken,
+    phase: RestorePhase,
+) -> Result<u64> {
+    let mut high = 0;
+    let mut cursor = None;
+    let mut visited = BTreeSet::new();
+    for _ in 0..MAX_RESTORE_PAGES {
+        if cancellation.is_cancelled() {
+            return Ok(high);
+        }
+        let (next, sequence) = match phase {
+            RestorePhase::WorkingSet => {
+                let page = restore_diagnostics_page(
+                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
+                    recovery,
+                    cursor.as_deref(),
+                    RESTORE_PAGE_ROWS,
+                )
+                .await?;
+                (page.next_cursor, page.high_sequence)
+            }
+            RestorePhase::PendingNativeInputs => {
+                let page = restore_diagnostic_inputs_page(
+                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
+                    recovery,
+                    cursor.as_deref(),
+                    RESTORE_PAGE_ROWS,
+                )
+                .await?;
+                (page.next_cursor, page.high_sequence)
+            }
+        };
+        high = high.max(sequence);
+        let Some(next) = next else {
+            return Ok(high);
+        };
+        if next.len() > MAX_CURSOR_BYTES || !visited.insert(next.clone()) {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        cursor = Some(next);
+    }
+    Err(DeliveryProblem::Integrity.error())
+}
+fn private_state(path: &Path) -> Result<()> {
+    if path.try_exists().map_err(|_| storage())?
+        && !std::fs::symlink_metadata(path).map_err(|_| storage())?.file_type().is_dir()
+    {
+        return Err(DeliveryProblem::Integrity.error());
+    }
+    crate::private_fs::create_dir(path).map_err(|_| storage())
+}
+fn storage() -> culprit_model::error::Error {
+    DeliveryProblem::Storage.error()
+}

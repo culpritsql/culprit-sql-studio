@@ -12,6 +12,7 @@ use culprit_protocol::{
     CollectionBudget, OutboxLimits,
     collector_fleet::{ActivityPolicy, MonitoringPolicy},
 };
+use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, MonitoringEnrollmentSummary};
 use culprit_store_adx::write::{AdxDeliveryConfig, AdxDeliveryTransport};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -666,3 +667,4 @@ fn offline_validation_accepts_readonly_workspace_without_writing_sidecars_or_sta
 }
 
 mod profile_resolution;
+mod startup;

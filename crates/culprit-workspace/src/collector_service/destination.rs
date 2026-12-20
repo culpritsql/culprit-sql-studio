@@ -3,10 +3,13 @@ use super::config::TargetConfig;
 use crate::collector::analytical::sink::AnalyticalSink;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::recovery::RecoveryStore;
+use crate::collector::delivery::worker::{DeliveryJournals, DeliveryWorker};
+use crate::collector::outbox::OutboxDelivery;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::NativePublicationDomain;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use culprit_model::error::Result;
 use culprit_store_registry::WRITERS;
@@ -18,23 +21,43 @@ pub(super) fn delivery_policy(destination: &dyn StoreWriteDestination) -> Delive
     DeliveryPolicy { visibility_timeout_ms: destination.visibility_timeout_ms(), ..DeliveryPolicy::default() }
 }
 
+pub(super) struct Publication {
+    sink: AnalyticalSink<NativeRange>,
+    recovery: Arc<dyn RecoveryStore<NativeRange>>,
+    contract: Contract,
+    policy: DeliveryPolicy,
+}
+
+impl Publication {
+    pub fn worker<'a>(
+        &'a self,
+        outbox: OutboxDelivery,
+        journals: DeliveryJournals<'a>,
+        fence: Fence,
+    ) -> Result<DeliveryWorker<'a, NativeRange>> {
+        DeliveryWorker::new(outbox, journals, &*self.recovery, &self.sink, fence, self.contract.clone(), self.policy)
+    }
+}
+
 pub(super) fn open(
     destination: Box<dyn StoreWriteDestination>,
     contract: Contract,
     recovery: Arc<dyn RecoveryStore<NativeRange>>,
     scratch: &Path,
     publication: Arc<NativePublicationDomain>,
-) -> Result<AnalyticalSink<NativeRange>> {
+) -> Result<Publication> {
+    let policy = delivery_policy(destination.as_ref());
     let opened = destination.open()?;
-    AnalyticalSink::new(
-        contract,
-        recovery,
+    let sink = AnalyticalSink::new(
+        contract.clone(),
+        recovery.clone(),
         Arc::new(opened.indexes),
         opened.store,
         scratch,
         publication,
         culprit_core::evidence::publication_input,
-    )
+    )?;
+    Ok(Publication { sink, recovery, contract, policy })
 }
 
 pub(super) fn configure(

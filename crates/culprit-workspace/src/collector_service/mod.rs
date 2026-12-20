@@ -1,51 +1,39 @@
-//! Runtime composition owns credentials and adapters; capture, recovery and delivery retain their own lifecycles.
+//! Runtime composition owns credentials and adapters. Recovery precedes source admission and publication.
 
-use culprit_core::evidence::NativeRange;
-use culprit_evidence::delivery::recovery::RecoveryRead as _;
-use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
-use culprit_protocol::{
-    DeliveryEntry, FleetCollectionEvent, FleetSummary, MAX_CURSOR_BYTES, MonitoringEnrollmentSummary,
-    collector_fleet::MAX_FLEET_TARGETS,
-};
 pub mod config;
 mod destination;
 pub use destination::{deployment_assets, installed_store_kinds};
 mod file_feeds;
 mod monitoring;
+mod observed;
 mod recovery;
+mod restore;
 mod runtime;
+mod sources;
 mod synthesis;
 pub use runtime::CollectorRuntime;
 #[cfg(test)]
 mod startup_tests;
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
 mod tests;
-use crate::collector::delivery::journal::DeliveryHealthReader;
-use crate::collector::delivery::journal::DeliveryJournal;
-use crate::collector::delivery::object_store::ObjectRecoveryStore;
-use crate::collector::delivery::recovery::RecoveryStore;
-use crate::collector::delivery::restore::restore_diagnostic_inputs_page;
-use crate::collector::delivery::restore::restore_diagnostics_page;
-use crate::collector::delivery::worker::DeliveryJournals;
-use crate::collector::delivery::worker::DeliveryWorker;
-use crate::collector::diagnostics::DiagnosticPolicies;
-use crate::collector::diagnostics::drain_pending as drain_diagnostics;
-use crate::collector::fleet::FleetRunner;
-use crate::collector::fleet::{FleetBackend, FleetJournal};
-use crate::collector::health::CollectorHealth;
-use crate::collector::health::HealthServer;
-use crate::collector::lifecycle::with_background;
-use crate::collector::outbox::Outbox;
-use crate::collector::service::CollectorService;
-use crate::collector::service::ServiceReporter;
-use crate::collector::service::run_delivery;
+
+use crate::collector::{
+    delivery::{object_store::ObjectRecoveryStore, worker::DeliveryWorker},
+    health::{CollectorHealth, HealthServer},
+    lifecycle::with_background,
+    outbox::Outbox,
+    service::{CollectorService, ServiceReporter, run_delivery},
+};
 use crate::{SourceProfileAdmission, Workspace};
 use config::*;
-use culprit_core::telemetry::*;
+use culprit_core::{evidence::NativeRange, telemetry::*};
 use culprit_evidence::analytical::write_store::StoreWriteDestination;
-use culprit_evidence::delivery::contract::Contract;
-use culprit_model::error::Result;
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectTransport};
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_protocol::FleetSummary;
+use observed::{HealthSources, ObservedReporter};
+use sources::Sources;
+use std::{path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 /// Delivery-only recovery never opens a native connection or enables native capture allocation.
@@ -55,24 +43,22 @@ pub enum SourceMode {
     DeliveryOnly,
 }
 
-struct Adapters {
+type ConfiguredAdapters = Adapters<Arc<dyn ObjectTransport>>;
+type OpenAdapters = Adapters<Arc<ObjectRecoveryStore>>;
+
+struct Adapters<R> {
     workspace: Workspace,
     credentials: Arc<dyn culprit_auth::CredentialResolver>,
-    recovery: Arc<ObjectRecoveryStore>,
+    recovery: R,
     destination: Box<dyn StoreWriteDestination>,
     contract: Contract,
 }
+
 enum RecoveryStart {
     Initialize,
     Open,
 }
-struct ConfiguredAdapters {
-    workspace: Workspace,
-    credentials: Arc<dyn culprit_auth::CredentialResolver>,
-    recovery: Arc<dyn culprit_evidence::delivery::object_store::transport::ObjectTransport>,
-    destination: Box<dyn StoreWriteDestination>,
-    contract: Contract,
-}
+
 impl ConfiguredAdapters {
     fn new(config: &CollectorConfig, mode: SourceMode, runtime: &CollectorRuntime) -> Result<Self> {
         let credentials: Arc<dyn culprit_auth::CredentialResolver> = match &runtime.credentials {
@@ -93,7 +79,7 @@ impl ConfiguredAdapters {
         config.validate()?;
         let mut workspace = runtime.workspace(&config.workspace);
         if mode == SourceMode::Collect {
-            workspace = bind_sources(workspace, config, credentials.as_ref())?;
+            workspace = sources::bind(workspace, config, credentials.as_ref())?;
         }
         let recovery = runtime.recovery.configure(&config.recovery, credentials.as_ref())?;
         let transport = recovery.transport;
@@ -109,7 +95,7 @@ impl ConfiguredAdapters {
         )?;
         Ok(Self { workspace, credentials, recovery: transport, destination, contract })
     }
-    async fn open(self, start: RecoveryStart) -> Result<Adapters> {
+    async fn open(self, start: RecoveryStart) -> Result<OpenAdapters> {
         let Self { workspace, credentials, recovery: transport, destination, contract } = self;
         let recovery = Arc::new(match start {
             RecoveryStart::Initialize => ObjectRecoveryStore::create(transport, contract.clone()).await?,
@@ -118,39 +104,13 @@ impl ConfiguredAdapters {
         Ok(Adapters { workspace, credentials, recovery, destination, contract })
     }
 }
-impl Adapters {
-    fn activate_sources(mut self, config: &CollectorConfig) -> Result<Self> {
-        self.workspace = bind_sources(self.workspace, config, self.credentials.as_ref())?;
-        Ok(self)
-    }
-}
 
-fn bind_sources(
-    mut workspace: Workspace,
-    config: &CollectorConfig,
-    credentials: &dyn culprit_auth::CredentialResolver,
-) -> Result<Workspace> {
-    let routes: BTreeSet<_> = config
-        .inventory
-        .targets
-        .iter()
-        .filter(|target| target.shard == config.shard)
-        .map(|target| target.connection.as_str())
-        .collect();
-    for connection in routes {
-        if file_feeds::file_only_route(config, connection) {
-            workspace.validate_target_route(connection)?;
-            continue;
-        }
-        let stored = workspace.validate_target_route(connection)?;
-        if stored.auth.uses_token_provider()
-            && let Some(profile) = config.source_credentials.get(connection)
-        {
-            workspace = workspace.with_connection_tokens(connection, credentials.database(profile)?)?;
-        }
-        workspace.validate_target(connection)?;
-    }
-    Ok(workspace)
+struct ServiceRun<'a> {
+    config: &'a CollectorConfig,
+    cancellation: &'a CancellationToken,
+    observed: ObservedReporter<'a>,
+    mode: SourceMode,
+    max_work: Option<u32>,
 }
 
 async fn run_with_runtime(
@@ -173,279 +133,71 @@ async fn run_with_runtime(
     }
     let probes = HealthServer::bind(config.health_listen, health.clone()).await?;
     let observed = ObservedReporter { health: &health, delegate: reporter };
-    with_background(
-        cancellation,
-        run_configured(runtime, config, delivery, mode, cancellation, max_work, observed),
-        probes.run(cancellation),
-    )
-    .await
+    let run = ServiceRun { config, cancellation, observed, mode, max_work };
+    with_background(cancellation, run_configured(runtime, delivery, &run), probes.run(cancellation)).await
 }
+
 async fn run_configured(
     runtime: &CollectorRuntime,
-    config: &CollectorConfig,
     delivery: ConfiguredAdapters,
-    mode: SourceMode,
-    cancellation: &CancellationToken,
-    max_work: Option<u32>,
-    observed: ObservedReporter<'_>,
+    run: &ServiceRun<'_>,
 ) -> Result<FleetSummary> {
-    let health = observed.health;
-    let reporter = observed.delegate;
-    let mut adapters = delivery.open(RecoveryStart::Open).await?;
-    if cancellation.is_cancelled() {
+    let Adapters { workspace, credentials, recovery, destination, contract } =
+        delivery.open(RecoveryStart::Open).await?;
+    if run.cancellation.is_cancelled() {
         return Ok(FleetSummary::default());
     }
-    private_state(&config.state)?;
-    let outbox_path = config.state.join("outbox");
-    let mut outbox = if outbox_path.try_exists().map_err(|_| storage())? {
-        Outbox::open(adapters.workspace.capture_admission(), &outbox_path)?
-    } else {
-        Outbox::create_remote(
-            adapters.workspace.capture_admission(),
-            &outbox_path,
-            config.limits.clone(),
-            adapters.recovery.id(),
-        )?
+    let automatic = synthesis::configured(runtime, &workspace)?;
+    let Some((mut recovered, mut journals)) =
+        restore::recover(run, workspace.capture_admission(), &recovery, &contract, &automatic).await?
+    else {
+        return Ok(FleetSummary::default());
     };
-    let recovered = crate::collector::service::recover_outbox(&mut outbox, reporter).await?;
-    if outbox.status(1, None).await?.limits != config.limits {
-        return Err(DeliveryProblem::InvalidContract.error());
-    }
-    let automatic = synthesis::configured(runtime, &adapters.workspace)?;
-    synthesis::install(&mut outbox, &automatic, cancellation).await?;
-    if cancellation.is_cancelled() {
+    let roster = workspace.shared_roster();
+    let Some(sources) = sources::activate(run, workspace, credentials.as_ref(), &recovery, &mut recovered).await?
+    else {
         return Ok(FleetSummary::default());
-    }
-    health.synthesis_registered()?;
-    // Outbox recovery still owns its native epoch. Each selected route checks its own independent journal.
-    let source_paused = mode == SourceMode::Collect && recovered.source_debts > 0;
-    let mut journal = open_journal(&config.state.join("delivery"), &adapters.contract)?;
-    let mut archive = open_journal(&config.state.join("archive"), &adapters.contract)?;
-    use crate::collector::service::{DeliveryJournalRole, report_saved_quarantines};
-    report_saved_quarantines(&archive, DeliveryJournalRole::Archive, reporter).await?;
-    report_saved_quarantines(&journal, DeliveryJournalRole::Delivery, reporter).await?;
-    archive.bind_store(adapters.recovery.id()).await?;
-    journal.bind_store(adapters.recovery.id()).await?;
-    let fence = adapters.recovery.acquire().await?;
-    let high = restore_diagnostic_state(&mut outbox, &*adapters.recovery, cancellation).await?;
-    if cancellation.is_cancelled() {
-        return Ok(FleetSummary::default());
-    }
-    outbox.begin_diagnostic_epoch(&fence, high).await?;
-    let policies = DiagnosticPolicies::from_inventory(&config.inventory, &config.shard)?;
-    drain_diagnostics(&mut outbox, &policies, cancellation, Some(&*adapters.recovery)).await?;
-    if cancellation.is_cancelled() {
-        return Ok(FleetSummary::default());
-    }
-    if source_paused && max_work.is_some() {
-        return Err(CollectionStop::CancellationUnconfirmed.error());
-    }
-    let enrollment = if mode == SourceMode::Collect && !source_paused {
-        adapters = adapters.activate_sources(config)?;
-        adapters.workspace.restore_qualifications(&outbox.delivery(), Default::default(), cancellation).await?;
-        let enrollment = monitoring::Enrollment::resolve(&adapters.workspace, config)?;
-        enrollment.file_feeds.restore(&mut outbox, &adapters.recovery, cancellation).await?;
-        health.enrollment(
-            enrollment.inventory.as_ref().map(|inventory| inventory as &dyn culprit_protocol::FleetHealthInventory),
-            &config.shard,
-            &enrollment.summary,
-        )?;
-        reporter.enrollment(&enrollment.summary)?;
-        outbox.begin_remote_epoch(&fence, high).await?;
-        Some(enrollment)
-    } else {
-        None
     };
-    if cancellation.is_cancelled() {
-        return Ok(FleetSummary::default());
-    }
-    let health_sources = HealthSources {
-        outbox: outbox.delivery(),
-        archive: archive.health_reader(),
-        analytical: journal.health_reader(),
-    };
-    let delivery_policy = destination::delivery_policy(adapters.destination.as_ref());
-    let sink = destination::open(
-        adapters.destination,
-        adapters.contract.clone(),
-        adapters.recovery.clone(),
-        &config.state.join("scratch"),
-        super::native_capture::publication_domain(adapters.workspace.shared_roster()),
+
+    let publication = destination::open(
+        destination,
+        contract,
+        recovery.clone(),
+        &run.config.state.join("scratch"),
+        super::native_capture::publication_domain(roster),
     )?;
-    let mut delivery = DeliveryWorker::new(
-        outbox.delivery(),
-        DeliveryJournals { archive: &mut archive, analytical: &mut journal },
-        &*adapters.recovery,
-        &sink,
-        fence,
-        adapters.contract,
-        delivery_policy,
-    )?;
-    if source_paused {
-        health.source_paused()?;
-        reporter.source_paused(&CollectionStop::CancellationUnconfirmed.error())?;
+    let outbox = &mut recovered.outbox;
+    let readers = HealthSources::new(outbox.delivery(), &journals);
+    let delivery = publication.worker(outbox.delivery(), journals.writers(), recovered.fence)?;
+    if let Some(reason) = sources.pause_reason() {
+        run.observed.health.source_paused()?;
+        run.observed.delegate.source_paused(&reason)?;
     }
+    let health = run.observed.health;
     health.initialized()?;
-    let synthesis_delivery = outbox.delivery();
-    let work = async {
-        if mode == SourceMode::DeliveryOnly || source_paused {
-            run_delivery(&mut delivery, cancellation, &observed).await?;
-            if source_paused {
-                return Err(CollectionStop::CancellationUnconfirmed.error());
-            }
-            return Ok(FleetSummary::default());
-        }
-        let enrollment = enrollment.as_ref().ok_or_else(|| CollectionStop::SourceNotReady.error())?;
-        let Some(inventory) = &enrollment.inventory else {
-            if max_work.is_some() {
-                return Err(CollectionStop::SourceNotReady.error());
-            }
-            run_delivery(&mut delivery, cancellation, &observed).await?;
-            return Ok(FleetSummary::default());
-        };
-        let backend = enrollment.backend(&adapters.workspace);
-        let fleet = FleetJournal::open(&config.state.join("fleet"), inventory, &config.shard).await?;
-        let source = FleetRunner::new(&backend, inventory, &config.shard, &fleet, &mut outbox)?
-            .with_recovery(&*adapters.recovery)?;
-        CollectorService::new(source, delivery).run(cancellation, max_work, &observed).await
-    };
     let background = with_background(
-        cancellation,
-        refresh_health(health_sources, health, cancellation),
-        synthesis::run(synthesis_delivery, &automatic, cancellation, health, &observed),
+        run.cancellation,
+        readers.refresh(health, run.cancellation),
+        synthesis::run(outbox.delivery(), &automatic, run.cancellation, health, &run.observed),
     );
-    with_background(cancellation, work, background).await
+    let work = run_workers(run, &sources, outbox, &recovery, delivery);
+    with_background(run.cancellation, work, background).await
 }
 
-fn open_journal(path: &Path, contract: &Contract) -> Result<DeliveryJournal> {
-    if path.try_exists().map_err(|_| storage())? {
-        DeliveryJournal::open(path, contract.clone())
-    } else {
-        DeliveryJournal::create(path, contract.clone())
-    }
-}
-
-struct ObservedReporter<'a> {
-    health: &'a CollectorHealth,
-    delegate: &'a dyn ServiceReporter,
-}
-impl ServiceReporter for ObservedReporter<'_> {
-    fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
-        self.delegate.enrollment(summary)
-    }
-    fn synthesis(&self, turn: &crate::collector::synthesis::SynthesisTurn) -> Result<()> {
-        self.delegate.synthesis(turn)
-    }
-    fn source_paused(&self, error: &culprit_model::error::Error) -> Result<()> {
-        self.health.source_refused(error)?;
-        self.delegate.source_paused(error)
-    }
-    fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
-        self.health.collection(event)?;
-        self.delegate.collection(event)
-    }
-    fn delivery(&self, previous: Option<&DeliveryEntry>, result: Result<DeliveryEntry>) -> Result<()> {
-        self.health.delivery(&result)?;
-        self.delegate.delivery(previous, result)
-    }
-}
-struct HealthSources {
-    outbox: crate::collector::outbox::OutboxDelivery,
-    archive: DeliveryHealthReader,
-    analytical: DeliveryHealthReader,
-}
-async fn refresh_health(
-    sources: HealthSources,
-    health: &CollectorHealth,
-    cancellation: &CancellationToken,
-) -> Result<()> {
-    while !cancellation.is_cancelled() {
-        health.outbox(&sources.outbox.status(1, None).await?)?;
-        health.archive_backlog(sources.archive.backlog().await?)?;
-        health.backlog(sources.analytical.backlog().await?)?;
-        tokio::select! {biased;_=cancellation.cancelled()=>{},_=tokio::time::sleep(std::time::Duration::from_secs(5))=>{}}
-    }
-    Ok(())
-}
-
-const RESTORE_PAGE_ROWS: u32 = 128;
-const MAX_RESTORE_PAGES: usize = MAX_FLEET_TARGETS;
-
-#[derive(Clone, Copy)]
-enum RestorePhase {
-    WorkingSet,
-    PendingNativeInputs,
-}
-
-async fn restore_diagnostic_state(
+async fn run_workers(
+    run: &ServiceRun<'_>,
+    sources: &Sources,
     outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CancellationToken,
-) -> Result<u64> {
-    let mut high = 0;
-    for phase in [RestorePhase::WorkingSet, RestorePhase::PendingNativeInputs] {
-        high = high.max(restore_phase(outbox, recovery, cancellation, phase).await?);
-        if cancellation.is_cancelled() {
-            break;
-        }
+    recovery: &ObjectRecoveryStore,
+    mut delivery: DeliveryWorker<'_, NativeRange>,
+) -> Result<FleetSummary> {
+    if let Some(fleet) = sources.fleet(run).await? {
+        let source = fleet.runner(outbox, recovery)?;
+        return CollectorService::new(source, delivery).run(run.cancellation, run.max_work, &run.observed).await;
     }
-    Ok(high)
-}
-
-async fn restore_phase(
-    outbox: &mut Outbox,
-    recovery: &dyn RecoveryStore<NativeRange>,
-    cancellation: &CancellationToken,
-    phase: RestorePhase,
-) -> Result<u64> {
-    let mut high = 0;
-    let mut cursor = None;
-    let mut visited = BTreeSet::new();
-    for _ in 0..MAX_RESTORE_PAGES {
-        if cancellation.is_cancelled() {
-            return Ok(high);
-        }
-        let (next, sequence) = match phase {
-            RestorePhase::WorkingSet => {
-                let page = restore_diagnostics_page(
-                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
-                    recovery,
-                    cursor.as_deref(),
-                    RESTORE_PAGE_ROWS,
-                )
-                .await?;
-                (page.next_cursor, page.high_sequence)
-            }
-            RestorePhase::PendingNativeInputs => {
-                let page = restore_diagnostic_inputs_page(
-                    &mut recovery::WorkspaceDiagnosticRestore(outbox),
-                    recovery,
-                    cursor.as_deref(),
-                    RESTORE_PAGE_ROWS,
-                )
-                .await?;
-                (page.next_cursor, page.high_sequence)
-            }
-        };
-        high = high.max(sequence);
-        let Some(next) = next else {
-            return Ok(high);
-        };
-        if next.len() > MAX_CURSOR_BYTES || !visited.insert(next.clone()) {
-            return Err(DeliveryProblem::Integrity.error());
-        }
-        cursor = Some(next);
+    run_delivery(&mut delivery, run.cancellation, &run.observed).await?;
+    if let Some(reason) = sources.pause_reason() {
+        return Err(reason);
     }
-    Err(DeliveryProblem::Integrity.error())
-}
-fn private_state(path: &Path) -> Result<()> {
-    if path.try_exists().map_err(|_| storage())?
-        && !std::fs::symlink_metadata(path).map_err(|_| storage())?.file_type().is_dir()
-    {
-        return Err(DeliveryProblem::Integrity.error());
-    }
-    crate::private_fs::create_dir(path).map_err(|_| storage())
-}
-fn storage() -> culprit_model::error::Error {
-    DeliveryProblem::Storage.error()
+    Ok(FleetSummary::default())
 }

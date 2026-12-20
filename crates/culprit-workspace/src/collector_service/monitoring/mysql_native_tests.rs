@@ -2,7 +2,10 @@
 
 use super::native_support::{archive, history, synthesis};
 use super::*;
-use crate::collector::{fleet::FleetJournal, outbox::DiagnosticInput};
+use crate::collector::{
+    fleet::{FleetJournal, FleetRunner},
+    outbox::DiagnosticInput,
+};
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
 use culprit_model::{

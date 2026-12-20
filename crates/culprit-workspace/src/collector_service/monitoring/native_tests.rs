@@ -1,7 +1,10 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
 
 use super::*;
-use crate::collector::{fleet::FleetJournal, outbox::DiagnosticInput};
+use crate::collector::{
+    fleet::{FleetJournal, FleetRunner},
+    outbox::DiagnosticInput,
+};
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
 use culprit_model::{

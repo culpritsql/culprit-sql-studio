@@ -1,7 +1,7 @@
 use super::*;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
-use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::{FleetJournal, FleetRunner};
 use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,

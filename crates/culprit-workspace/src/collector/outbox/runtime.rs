@@ -174,6 +174,20 @@ impl Outbox {
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.delivery().status(limit, cursor).await
     }
+    /// Check the saved contract before recovery is allowed to change unfinished captures.
+    #[cfg(feature = "analytical-delivery")]
+    pub(crate) async fn validate_recovery_contract(&self, store_id: &str, limits: &OutboxLimits) -> Result<()> {
+        use culprit_model::error_detail::DeliveryProblem;
+        if self.recovery_store_id() != Some(store_id) {
+            return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
+        }
+        let saved = self.files.run(|| |files| Ok(files.journal.limits().clone())).await?;
+        if &saved != limits {
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
+        }
+        Ok(())
+    }
+
     pub async fn recover(&mut self) -> Result<OutboxRecovery> {
         self.files.run(|| |files| files.recover()).await
     }
