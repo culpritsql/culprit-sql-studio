@@ -489,7 +489,7 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
 }
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure", feature = "auth-azure"))]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(all(
     test,

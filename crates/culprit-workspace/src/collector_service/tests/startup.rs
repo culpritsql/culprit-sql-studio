@@ -6,6 +6,8 @@ use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 
+mod collection;
+
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
         .with_recovery_provider(Arc::new(ExternalRecovery::new(MemoryBlobs::default())))

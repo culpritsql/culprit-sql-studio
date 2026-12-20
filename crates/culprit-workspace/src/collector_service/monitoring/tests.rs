@@ -160,6 +160,10 @@ impl CaptureSource<BuiltinCaptureFiles> for ProfileRead {
         if self.native.uncertain_close.load(Ordering::SeqCst) { SourceShutdown::Unconfirmed } else { original }
     }
 }
+pub(in crate::collector_service) fn activity_registration(fixture: &QualificationFixture) -> ProviderRegistration {
+    registration(fixture, native_state(fixture), false)
+}
+
 fn registration(
     fixture: &QualificationFixture,
     native: Arc<NativeState>,
