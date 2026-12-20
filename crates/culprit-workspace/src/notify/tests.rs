@@ -4,7 +4,7 @@ use culprit_model::{
     error::{ErrorCode, Result},
     t,
 };
-use culprit_notify::{AvailabilityAlertInput, RecordedTransport};
+use culprit_notify::{AvailabilityAlertInput, DeduplicationState, RecordedTransport};
 use serde_json::json;
 
 mod capacity;
@@ -31,6 +31,12 @@ async fn cancellation_retires_an_http_waiter_before_a_slot_is_available() {
 
 fn fixture_evaluator() -> AlertEvaluator {
     AlertEvaluator::new_in(Default::default(), Arc::new(culprit_portable_roster::builtin_roster())).unwrap()
+}
+
+fn saved(dir: &Path) -> DeduplicationState {
+    let loaded = DurableFileDeduplicationStore::read_snapshot(dir, &fixture_evaluator()).unwrap();
+    assert!(!loaded.requires_replacement);
+    loaded.state
 }
 
 struct WebhookCredentials;
@@ -107,26 +113,30 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     assert_eq!(failure.code, ErrorCode::QueryFailed);
     let path = dir.path().join("notify-dedup.json");
     let pending = std::fs::read(&path).unwrap();
-    assert_eq!(DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator()).pending_deliveries.len(), 1);
+    assert_eq!(saved(dir.path()).pending_deliveries.len(), 1);
     let healthy_sink = RecordedTransport::default();
     let invalid = availability_batch("new\tresource", "observed");
-    let error = evaluate(&invalid, &healthy_sink).await.unwrap_err();
-    assert!(healthy_sink.calls().is_empty());
-    assert_eq!(error.code, ErrorCode::InvalidInput);
-    assert_eq!(std::fs::read(&path).unwrap(), pending);
+    let mut undated = availability_batch("shop", "observed");
+    undated.availability[0].observed_at.clear();
+    for rejected in [&invalid, &undated] {
+        let error = evaluate(rejected, &healthy_sink).await.unwrap_err();
+        assert!(healthy_sink.calls().is_empty());
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(std::fs::read(&path).unwrap(), pending);
+    }
 
     let valid = availability_batch("new-resource", "observed");
     // The full journal size depends on existing history as well as this batch.
     let mut oversized = valid.clone();
     oversized.availability[0].connection_alias = "x".repeat(8 * 1024 * 1024);
     let error = evaluate(&oversized, &healthy_sink).await.unwrap_err();
-    let mut candidate = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
+    let mut candidate = saved(dir.path());
     AlertEvaluator::new_in(cfg.policy.clone(), Arc::new(culprit_portable_roster::builtin_roster()))
         .unwrap()
         .evaluate(&oversized, &mut candidate)
         .unwrap();
     let size =
-        serde_json::to_vec_pretty(&json!({"format": "culprit.notify.v4", "state": candidate})).unwrap().len() + 1;
+        serde_json::to_vec_pretty(&json!({"format": "culprit.notify.v5", "state": candidate})).unwrap().len() + 1;
     assert_eq!(error.message, t!("notify.store.byte_limit", size = size.to_string(), limit = "8388608"));
     assert!(healthy_sink.calls().is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), pending);
@@ -135,7 +145,7 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     assert_eq!(retry.events_emitted, 0);
     assert_eq!(retry.deliveries.len(), 1);
     assert_eq!(retry.deliveries[0].status_code, 200);
-    let saved = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
+    let saved = saved(dir.path());
     assert!(saved.pending_deliveries.is_empty());
     assert!(!saved.availability["new-resource"].degraded);
     assert!(evaluate(&valid, &healthy_sink).await.unwrap().deliveries.is_empty());

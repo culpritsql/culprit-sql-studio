@@ -1,28 +1,29 @@
-//! Prefer dated observations to legacy undated text and degradation to recovery at an ambiguous instant.
+//! A degradation wins over recovery at an ambiguous instant.
 use super::{AlertEvaluator, availability_dedup_key, availability_event, parse_utc, timestamp};
 use crate::{
     AvailabilityAlertInput, SanitizedAlertEvent,
     store::{DeduplicationState, TrackedAvailability},
 };
 use chrono::{DateTime, Utc};
+use culprit_model::Result;
 
 struct Observation<'a> {
     item: &'a AvailabilityAlertInput,
-    instant: Option<DateTime<Utc>>,
+    instant: DateTime<Utc>,
     degraded: bool,
 }
 
 impl<'a> Observation<'a> {
-    fn read(item: &'a AvailabilityAlertInput) -> Self {
-        let instant = parse_utc(&item.observed_at).ok();
+    fn read(item: &'a AvailabilityAlertInput) -> Result<Self> {
+        let instant = parse_utc(&item.observed_at)?;
         let degraded = item.state != "observed" || !item.input_read_complete || !item.context_issues.is_empty();
-        Self { item, instant, degraded }
+        Ok(Self { item, instant, degraded })
     }
 
-    fn advances(&self, tracked: &TrackedAvailability) -> bool {
-        let previous = parse_utc(&tracked.updated_at).ok();
+    fn advances(&self, tracked: &TrackedAvailability) -> Result<bool> {
+        let previous = parse_utc(&tracked.updated_at)?;
         // Lower severity can only clear a degradation at a strictly later instant.
-        (self.instant, self.degraded, &self.item.state) > (previous, tracked.degraded, &tracked.last_state)
+        Ok((self.instant, self.degraded, &self.item.state) > (previous, tracked.degraded, &tracked.last_state))
     }
 
     fn tracked(&self, delivered: bool) -> TrackedAvailability {
@@ -30,7 +31,7 @@ impl<'a> Observation<'a> {
             delivered,
             degraded: self.degraded,
             last_state: self.item.state.clone(),
-            updated_at: self.instant.map(timestamp).unwrap_or_else(|| self.item.observed_at.clone()),
+            updated_at: timestamp(self.instant),
             resource_alias: self.item.connection_alias.clone(),
             database_name: self.item.database_name.clone(),
             environment: self.item.environment.clone(),
@@ -44,8 +45,8 @@ impl AlertEvaluator {
         availability: &[AvailabilityAlertInput],
         state: &mut DeduplicationState,
         emitted: &mut Vec<SanitizedAlertEvent>,
-    ) {
-        let mut observations: Vec<_> = availability.iter().map(Observation::read).collect();
+    ) -> Result<()> {
+        let mut observations = availability.iter().map(Observation::read).collect::<Result<Vec<_>>>()?;
         // Evaluate the winning state first on a tie so a contradictory copy cannot emit a transient recovery.
         observations.sort_by(|left, right| {
             left.instant
@@ -60,7 +61,9 @@ impl AlertEvaluator {
         for observation in observations {
             let item = observation.item;
             let previous = state.availability.get(&item.resource_id);
-            if previous.is_some_and(|tracked| !observation.advances(tracked)) {
+            if let Some(tracked) = previous
+                && !observation.advances(tracked)?
+            {
                 continue;
             }
             let changed = previous.is_some_and(|tracked| tracked.degraded) != observation.degraded;
@@ -76,5 +79,6 @@ impl AlertEvaluator {
             }
             state.availability.insert(item.resource_id.clone(), tracked);
         }
+        Ok(())
     }
 }

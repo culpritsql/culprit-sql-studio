@@ -53,6 +53,10 @@ fn fixture_evaluator() -> AlertEvaluator {
     AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap()
 }
 
+fn postgres_only() -> Arc<culprit_model::Roster> {
+    Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap())
+}
+
 #[tokio::test]
 async fn transports_requiring_a_complete_body_preserve_the_read_failure() {
     let transport = RecordedTransport::with_observed_replies([
@@ -130,7 +134,7 @@ impl NotificationSink for CustomSink {
 
 fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: &str) -> IncidentAlertInput {
     IncidentAlertInput {
-        engine: Some(culprit_model::EngineId::from_static("mssql")),
+        engine: culprit_model::EngineId::from_static("mssql"),
         target_id: "db:mssql:orders".into(),
         original_scope_id: "scope-1".into(),
         original_source: "mssql.activity".into(),
@@ -152,10 +156,29 @@ fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: 
 }
 
 #[test]
+fn alert_batches_require_an_engine_on_each_database_observation() {
+    let at = "2026-11-25T12:00:00Z";
+    let batch = AlertBatchInput {
+        evaluated_at: at.into(),
+        incidents: vec![sample_incident("1", "active", at, at)],
+        findings: vec![sample_finding("index", at)],
+        regressions: vec![sample_regression(at)],
+        availability: vec![sample_availability(at)],
+        ..Default::default()
+    };
+    let saved = serde_json::to_value(batch).unwrap();
+    serde_json::from_value::<AlertBatchInput>(saved.clone()).unwrap();
+    for kind in ["incidents", "findings", "regressions"] {
+        let mut missing = saved.clone();
+        missing[kind][0].as_object_mut().unwrap().remove("engine");
+        assert!(serde_json::from_value::<AlertBatchInput>(missing).is_err(), "{kind}");
+    }
+}
+
+#[test]
 fn incident_sql_is_withheld_without_an_admitted_owner() {
     let at = "2026-11-25T12:00:00Z";
-    let roster =
-        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap());
+    let roster = postgres_only();
     let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), Arc::clone(&roster)).unwrap();
     let mut state = DeduplicationState::default();
     let availability = evaluator
@@ -172,8 +195,7 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
     let kept = state.clone();
     let refuse = |batch: AlertBatchInput| {
         let mut next = kept.clone();
-        let error =
-            evaluator.evaluate(&batch, &mut next).expect_err("a missing or unadmitted alert engine refuses the batch");
+        let error = evaluator.evaluate(&batch, &mut next).expect_err("an unadmitted alert engine refuses the batch");
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(next, kept);
     };
@@ -183,21 +205,12 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         availability: vec![sample_availability(at)],
         ..Default::default()
     });
-    let mut missing_incident = sample_incident("1", "active", at, at);
-    missing_incident.engine = None;
-    refuse(AlertBatchInput { evaluated_at: at.into(), incidents: vec![missing_incident], ..Default::default() });
     refuse(AlertBatchInput {
         evaluated_at: at.into(),
         findings: vec![sample_finding("index", at)],
         ..Default::default()
     });
-    let mut missing_finding = sample_finding("index", at);
-    missing_finding.engine = None;
-    refuse(AlertBatchInput { evaluated_at: at.into(), findings: vec![missing_finding], ..Default::default() });
     refuse(AlertBatchInput { evaluated_at: at.into(), regressions: vec![sample_regression(at)], ..Default::default() });
-    let mut missing_regression = sample_regression(at);
-    missing_regression.engine = None;
-    refuse(AlertBatchInput { evaluated_at: at.into(), regressions: vec![missing_regression], ..Default::default() });
 
     let incident = sample_incident("1", "active", at, at);
     let withheld = RedactedAlertEvent {
@@ -205,7 +218,7 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         category: AlertCategory::Incident,
         transition: AlertTransition::Triggered,
         severity: AlertSeverity::Critical,
-        engine: incident.engine.clone(),
+        engine: Some(incident.engine.clone()),
         resource_alias: incident.connection_alias.clone(),
         database_name: incident.database_name.clone(),
         environment: incident.environment.clone(),
@@ -298,7 +311,7 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
 
 fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
     FindingAlertInput {
-        engine: Some(culprit_model::EngineId::from_static("mssql")),
+        engine: culprit_model::EngineId::from_static("mssql"),
         resource_id: "res-1".into(),
         finding_id: "missing-index:dbo.Orders(CustomerId)".into(),
         check_id: "missing-index".into(),
@@ -320,7 +333,7 @@ fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
 
 fn sample_regression(until: &str) -> RegressionAlertInput {
     RegressionAlertInput {
-        engine: Some(culprit_model::EngineId::from_static("mssql")),
+        engine: culprit_model::EngineId::from_static("mssql"),
         resource_id: "res-1".into(),
         regression_id: "query-regression:q99".into(),
         observed_until: until.into(),
@@ -552,6 +565,34 @@ fn the_preview_adds_another_escape_to_quotes_and_backslashes_on_a_second_pass() 
 }
 
 #[test]
+fn a_pending_delivery_waits_for_its_unavailable_engine_without_replacing_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notify-dedup.json");
+    let stamp = "2026-11-25T12:00:00Z";
+    let state = stage_routed_batch(AlertBatchInput {
+        evaluated_at: stamp.into(),
+        incidents: vec![sample_incident("1", "active", stamp, stamp)],
+        ..Default::default()
+    });
+    assert_eq!(state.pending_deliveries.len(), 1);
+    let full = fixture_evaluator();
+    DurableFileDeduplicationStore::open(dir.path(), &full).unwrap().save(&state).unwrap();
+    let original = std::fs::read(&path).unwrap();
+
+    let limited = AlertEvaluator::new_in(Default::default(), postgres_only()).unwrap();
+    let store = DurableFileDeduplicationStore::open(dir.path(), &limited).unwrap();
+    for result in [store.load(), DurableFileDeduplicationStore::read_snapshot(dir.path(), &limited)] {
+        let Err(error) = result else { panic!("an unavailable owner must block replay") };
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.hint, Some(t!("notify.store.preserved")));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let restored = DurableFileDeduplicationStore::read_snapshot(dir.path(), &full).unwrap();
+    assert!(!restored.requires_replacement);
+    assert_eq!(restored.state, state);
+}
+
+#[test]
 fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     use serde_json::{Value, json};
 
@@ -560,7 +601,11 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     let path = dir.path().join("notify-dedup.json");
     let empty = DeduplicationState::default();
     store.save(&empty).unwrap();
-    let empty_v4 = std::fs::read(&path).unwrap();
+    let empty_journal = std::fs::read(&path).unwrap();
+    let saved: Value = serde_json::from_slice(&empty_journal).unwrap();
+    assert_eq!(saved["format"], "culprit.notify.v5");
+    assert_eq!(saved["state"]["assessed_until"], json!({}));
+    assert!(!store.load().unwrap().requires_replacement);
     let stamp = "2026-11-25T12:00:00Z";
     let mut state = store.load().unwrap().state;
     let mut finding = sample_finding("Slow orders", stamp);
@@ -592,16 +637,26 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
     assert_eq!(reloaded.state, state);
     assert!(reloaded.state.findings["res-1"].contains_key("slow-query:shop|orders"));
     let current: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(current["format"], "culprit.notify.v4");
+    assert_eq!(current["format"], "culprit.notify.v5");
     assert!(current["state"]["pending_deliveries"][0].get("opening_ended").is_none());
     let mut invalid_writer_state = state.clone();
-    invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "bad\nstamp".into();
+    invalid_writer_state.episodes.values_mut().next().unwrap().updated_at = "yesterday".into();
     assert!(store.save(&invalid_writer_state).is_err());
     let mut invalid_writer_state = state.clone();
-    invalid_writer_state.availability.get_mut("res-2").unwrap().updated_at = "bad\nstamp".into();
+    invalid_writer_state.availability.get_mut("res-2").unwrap().updated_at.clear();
+    assert!(store.save(&invalid_writer_state).is_err());
+    let mut invalid_writer_state = state.clone();
+    invalid_writer_state.findings.get_mut("res-1").unwrap().values_mut().next().unwrap().consecutive_windows = 0;
     assert!(store.save(&invalid_writer_state).is_err());
     let mut invalid_writer_state = state.clone();
     invalid_writer_state.availability.insert("bad\tresource".into(), state.availability["res-2"].clone());
+    assert!(store.save(&invalid_writer_state).is_err());
+    let mut invalid_writer_state = state.clone();
+    let pending = &mut invalid_writer_state.pending_deliveries[0];
+    let mut event: RedactedAlertEvent = serde_json::from_value(serde_json::to_value(&pending.event).unwrap()).unwrap();
+    event.observed_at = "private text".into();
+    pending.event = event.sanitized_in(&culprit_portable_roster::builtin_roster());
+    assert!(pending.event.observed_at.is_empty());
     assert!(store.save(&invalid_writer_state).is_err());
     assert_eq!(store.load().unwrap().state, state);
     // The unversioned writer stored its history and pending deliveries directly in the root object.
@@ -652,16 +707,23 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         ("/state/pending_deliveries/1/queued_at", json!("yesterday")),
         ("/state/pending_deliveries/1/queued_at", json!("2026-11-25T12:00:00−01:00")),
         ("/state/pending_deliveries/1/queued_at", json!(format!("2026-11-25T12:00:00.{}Z", "0".repeat(45)))),
-        ("/format", json!("culprit.notify.v5")),
-        ("/format", json!("culprit.notify.v3")),
+        ("/format", json!("culprit.notify.v4")),
+        ("/format", json!("culprit.notify.v6")),
         ("/state/episodes/0/0/target_id", json!("bad\nresource")),
         ("/state/episodes/0/0/episode_id", json!("bad\tscope")),
         ("/state/episodes/0/1/first_observed_at", json!("yesterday")),
         ("/state/episodes/0/1/updated_at", json!("bad\tstamp")),
+        ("/state/episodes/0/1/updated_at", json!("")),
+        ("/state/findings/res-1/slow-query:shop|orders/engine", Value::Null),
+        ("/state/findings/res-1/slow-query:shop|orders/engine", json!("")),
+        ("/state/findings/res-1/slow-query:shop|orders/last_window_until", json!("")),
+        ("/state/findings/res-1/slow-query:shop|orders/consecutive_windows", json!(0)),
         ("/state/availability/res-2/updated_at", json!("bad\tstamp")),
+        ("/state/availability/res-2/updated_at", json!("yesterday")),
         ("/state/pending_deliveries/0/event/headline", json!("line\nbreak")),
         ("/state/pending_deliveries/0/event/summary", json!("x".repeat(1025))),
         ("/state/pending_deliveries/0/event/engine", Value::Null),
+        ("/state/pending_deliveries/0/event/observed_at", json!("")),
         ("/state/pending_deliveries/0/event/deep_link", json!("http://example.org")),
         ("/state/pending_deliveries/0/event/proximity_marks", json!(vec!["mark"; 9])),
     ] {
@@ -705,9 +767,11 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         .collect::<serde_json::Map<_, _>>()
         .into();
     invalid.push(serde_json::to_vec(&too_many).unwrap());
-    let mut incomplete = current.clone();
-    incomplete["state"].as_object_mut().unwrap().remove("regressions");
-    invalid.push(serde_json::to_vec(&incomplete).unwrap());
+    for required in ["assessed_until", "regressions"] {
+        let mut incomplete = current.clone();
+        incomplete["state"].as_object_mut().unwrap().remove(required);
+        invalid.push(serde_json::to_vec(&incomplete).unwrap());
+    }
     for bytes in invalid {
         std::fs::write(&path, &bytes).unwrap();
         let loaded = store.load().unwrap();
@@ -715,7 +779,7 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         assert_eq!(loaded.state, empty);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         store.commit_update(&loaded.state, true, |_| Ok(true)).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), empty_v4);
+        assert_eq!(std::fs::read(&path).unwrap(), empty_journal);
     }
 }
 
@@ -867,7 +931,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let stamp = "2026-11-25T12:00:00Z";
-    let mut incident = sample_incident("1", "active", stamp, "");
+    let mut incident = sample_incident("1", "active", stamp, "2026-11-25T13:00:00+01:00");
     incident.title = r#"shop's "orders" in \archive"#.into();
     incident.title.push_str("\norders");
     let batch = AlertBatchInput { evaluated_at: stamp.into(), incidents: vec![incident], ..Default::default() };
@@ -899,7 +963,7 @@ async fn retry_after_restart_delivers_the_exact_evaluated_text() {
     let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let mut recovered = store.load().unwrap().state;
     let tracked = recovered.episodes.values().next().unwrap();
-    assert_eq!(tracked.updated_at, "");
+    assert_eq!(tracked.updated_at, stamp);
     assert!(tracked.headline.ends_with("\norders"));
     assert_eq!(recovered, state);
     let retried = notifier.dispatch_pending(&mut recovered, &routes, &creds, &transport, &cancellation).await;
@@ -1173,7 +1237,7 @@ fn alert_prose_fields_redact_sql_and_literals_using_engine_grammar() {
 
 #[test]
 fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
-    let pg_only = culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap();
+    let pg_only = postgres_only();
     for engine in [None, Some(culprit_model::EngineId::from_static("mssql"))] {
         let sanitized = RedactedAlertEvent {
             dedup_key: "culprit:incident:unadmitted".into(),
@@ -1210,9 +1274,10 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &fixture_evaluator()).unwrap();
     let forged = serde_json::json!({
-        "format": "culprit.notify.v4",
+        "format": "culprit.notify.v5",
         "state": {
             "episodes": [],
+            "assessed_until": {},
             "findings": {},
             "regressions": {},
             "availability": {},

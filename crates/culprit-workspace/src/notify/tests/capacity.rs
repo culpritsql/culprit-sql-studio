@@ -3,7 +3,7 @@ use culprit_model::{
     error::{Error, Result},
     t,
 };
-use culprit_notify::{DeduplicationState, FindingAlertInput, RegressionAlertInput, store::TrackedFinding};
+use culprit_notify::{FindingAlertInput, RegressionAlertInput, store::TrackedFinding};
 use std::collections::BTreeSet;
 
 const STAMP: &str = "2026-11-25T12:00:00Z";
@@ -23,7 +23,7 @@ fn config(directory: &Path) -> NotifierConfig {
 fn regression_batch(count: usize) -> AlertBatchInput {
     let regressions = (0..count)
         .map(|id| RegressionAlertInput {
-            engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+            engine: culprit_portable_roster::engine_ids::POSTGRES,
             resource_id: "shop".into(),
             regression_id: id.to_string(),
             observed_until: STAMP.into(),
@@ -58,10 +58,6 @@ async fn run(
     .await
 }
 
-fn saved(dir: &Path) -> DeduplicationState {
-    DurableFileDeduplicationStore::preview(dir, &fixture_evaluator())
-}
-
 fn save(dir: &Path, state: &DeduplicationState) {
     DurableFileDeduplicationStore::open(dir, &fixture_evaluator()).unwrap().save(state).unwrap();
 }
@@ -90,7 +86,7 @@ fn open_findings(count: usize) -> DeduplicationState {
         consecutive_windows: 1,
         last_window_until: EARLIER.into(),
         alerted: true,
-        engine: Some(culprit_portable_roster::engine_ids::POSTGRES),
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,
@@ -203,7 +199,7 @@ async fn unrouted_degradations_are_evictable_while_a_routed_degradation_stays_re
     assert_eq!(transport.calls().len(), 1);
     let result = run(&cfg, &input, false, &transport).await.unwrap();
     assert_eq!(result.deliveries.len(), 1);
-    let saved = DurableFileDeduplicationStore::preview(dir.path(), &fixture_evaluator());
+    let saved = saved(dir.path());
     assert_eq!(saved.availability.len(), 16384);
     assert!(saved.availability["protected"].degraded);
     cfg.routes[0].categories.insert(culprit_notify::AlertCategory::EvidenceAvailability);
@@ -327,7 +323,7 @@ async fn an_unrouted_recovery_still_ends_its_pending_trigger_lifecycle() {
 async fn refused_upgrade_preserves_original_until_first_accepted_run() {
     let dir = tempfile::tempdir().unwrap();
     let journal = dir.path().join("notify-dedup.json");
-    let old = br#"{"format":"culprit.notify.v3","state":{"episodes":{},"findings":{},"regressions":{},"availability":{},"pending_deliveries":[]}}"#;
+    let old = br#"{"format":"culprit.notify.v4","state":{"episodes":[],"findings":{},"regressions":{},"availability":{},"pending_deliveries":[]}}"#;
     std::fs::write(&journal, old).unwrap();
     let cfg = config(dir.path());
     let transport = RecordedTransport::default();
@@ -409,8 +405,8 @@ async fn crash_after_upgrade_exposes_the_discard_before_the_first_send() {
     run(&cfg, &old, false, &RecordedTransport::ok_json(503, &json!({}))).await.unwrap_err();
     let path = dir.path().join("notify-dedup.json");
     let mut previous: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    previous["format"] = json!("culprit.notify.v3");
-    previous["state"]["episodes"] = json!({});
+    previous["format"] = json!("culprit.notify.v4");
+    previous["state"].as_object_mut().unwrap().remove("assessed_until");
     std::fs::write(&path, serde_json::to_vec(&previous).unwrap()).unwrap();
 
     let child = crash_at_first_send(
@@ -474,7 +470,7 @@ async fn duplicate_finding_ids_are_discarded_once_on_the_first_accepted_real_run
     let clean = serde_json::to_string(&live).unwrap();
     let duplicated = clean.replace(&format!("\"keep\":{open}"), &format!("\"keep\":{open},\"keep\":{closed}"));
     assert_ne!(duplicated, clean);
-    let bytes = format!(r#"{{"format":"culprit.notify.v4","state":{duplicated}}}"#);
+    let bytes = format!(r#"{{"format":"culprit.notify.v5","state":{duplicated}}}"#);
     let journal = dir.path().join("notify-dedup.json");
     std::fs::write(&journal, &bytes).unwrap();
     let batch = AlertBatchInput {

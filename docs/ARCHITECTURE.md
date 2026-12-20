@@ -1584,9 +1584,11 @@ clients on a reusable physical backend. The provider's observation deadline boun
 `needs_attention` decision. Consumers use that decision for attention counts, sorting and filtering.
 `recent_changes` counts observed changes. `recent_regressions` counts the subset supported by evidence of worsening.
 
-The [notification evaluator](../crates/notify/culprit-notify/src/evaluator.rs) orders observation windows by
-UTC instant. Different offsets or timestamp precision cannot extend a streak. Within a batch, an active
-finding wins a tie with an inactive copy, and a degraded reading wins a tie with a healthy reading.
+The [notification evaluator](../crates/notify/culprit-notify/src/evaluator.rs) requires an installed engine
+for every incident, finding and regression. Availability alerts can describe a source outage before its engine is
+known. Observation times must be valid RFC 3339 timestamps. The evaluator orders windows by UTC instant.
+Different offsets or timestamp precision cannot extend a streak. Within a batch, an active finding wins
+a tie with an inactive copy, and a degraded reading wins a tie with a healthy reading.
 A healthy reading must be strictly newer to clear a degradation. A repeated regression keeps its earliest
 observation in the batch, including when a later copy falls inside the notification horizon.
 
@@ -1596,10 +1598,13 @@ the clock without replacing those details. A resolution never carries the openin
 
 A complete assessment records the latest time it covered for each resource. This lets a restart reject
 older findings even after a resolution removed the last active finding. The
-[notification journal](../crates/notify/culprit-notify/src/store.rs) reads `culprit.notify.v4` and
-`culprit.notify.v5`. The writer uses v5 when it needs to persist those assessment times and v4 otherwise.
-Keep older binaries away from a state directory containing a v5 `notify-dedup.json`. Older readers can
-replace an unrecognized journal, losing pending deliveries or repeating alerts. A dry run leaves it unchanged.
+[notification journal](../crates/notify/culprit-notify/src/store.rs) uses `culprit.notify.v5` for every
+write, including an empty history. It requires the assessment map even when empty. An incompatible
+`notify-dedup.json` follows the discard policy for invalid state. The first accepted delivery run
+replaces that state with a warning. A dry run or a rejected update leaves the file unchanged.
+A missing engine needed to replay a delivery or resolve a finding stops the update and preserves the journal.
+Drain pending notifications before switching versions. An incompatible journal cannot restore
+pending deliveries or prevent repeat alerts.
 
 ## Desktop request lifecycles
 

@@ -1,6 +1,4 @@
-use super::{
-    DeduplicationState, MAX_TRACKED_KEYS, ResourceHistory, TrackedEpisode, TrackedFinding, journal::State, record_count,
-};
+use super::{DeduplicationState, MAX_TRACKED_KEYS, ResourceHistory, journal::State, record_count};
 use crate::{
     AlertCategory, AlertTransition, SanitizedAlertEvent,
     evaluator::{availability_dedup_key, finding_dedup_key, parse_utc, regression_dedup_key},
@@ -29,21 +27,6 @@ impl<Event> State<Event> {
             return Err(history_limit());
         }
         Ok(())
-    }
-}
-
-impl TrackedEpisode {
-    pub(crate) fn retention_time(&self) -> Result<DateTime<Utc>> {
-        parse_utc(&self.updated_at).or_else(|_| parse_utc(&self.first_observed_at))
-    }
-}
-
-impl TrackedFinding {
-    pub(crate) fn retention_time(&self) -> Result<Option<DateTime<Utc>>> {
-        if self.last_window_until.is_empty() && self.consecutive_windows == 0 {
-            return Ok(None);
-        }
-        parse_utc(&self.last_window_until).map(Some)
     }
 }
 
@@ -120,32 +103,30 @@ impl DeduplicationState {
             episodes,
             self.episodes.iter().map(|(id, record)| {
                 let protected = record.delivered || pending(&|| id.dedup_key());
-                (protected, record.retention_time().map(Some))
+                (protected, parse_utc(&record.updated_at))
             }),
         )?;
         let findings = Evictions::plan(
             findings,
             scoped_records(&self.findings).map(|(resource, id, record)| {
                 let protected = record.delivered || pending(&|| finding_dedup_key(resource, id));
-                (protected, record.retention_time())
+                (protected, parse_utc(&record.last_window_until))
             }),
         )?;
         let regressions = Evictions::plan(
             regressions,
-            scoped_records(&self.regressions).map(|(resource, id, stamp)| {
-                (pending(&|| regression_dedup_key(resource, id)), parse_utc(stamp).map(Some))
-            }),
+            scoped_records(&self.regressions)
+                .map(|(resource, id, stamp)| (pending(&|| regression_dedup_key(resource, id)), parse_utc(stamp))),
         )?;
         let availability = Evictions::plan(
             availability,
             self.availability.iter().map(|(resource, record)| {
                 let protected = record.delivered || pending(&|| availability_dedup_key(resource));
-                (protected, Ok(parse_utc(&record.updated_at).ok()))
+                (protected, parse_utc(&record.updated_at))
             }),
         )?;
 
-        let assessments =
-            Evictions::plan(assessments, self.assessed_until.values().map(|time| (false, Ok(Some(*time)))))?;
+        let assessments = Evictions::plan(assessments, self.assessed_until.values().map(|time| (false, Ok(*time))))?;
 
         episodes.apply(&mut self.episodes);
         findings.apply_scoped(&mut self.findings);
@@ -163,14 +144,14 @@ fn scoped_records<T>(history: &ResourceHistory<T>) -> impl Iterator<Item = (&str
 }
 
 /// Both passes visit the ordered maps in full identity order. The position breaks ties between equal instants
-/// without copying potentially long resource IDs for every record. An unseen window precedes a recorded instant.
+/// without copying potentially long resource IDs for every record.
 struct Evictions {
     positions: BTreeSet<usize>,
     next: usize,
 }
 
 impl Evictions {
-    fn plan(count: usize, records: impl Iterator<Item = (bool, Result<Option<DateTime<Utc>>>)>) -> Result<Self> {
+    fn plan(count: usize, records: impl Iterator<Item = (bool, Result<DateTime<Utc>>)>) -> Result<Self> {
         let excess = count.saturating_sub(MAX_TRACKED_KEYS);
         let mut positions = BTreeSet::new();
         if excess > 0 {

@@ -72,7 +72,7 @@ impl TrackedFinding {
             category: AlertCategory::HighFinding,
             transition,
             severity,
-            engine: self.engine.as_ref(),
+            engine: Some(&self.engine),
             has_database: self.database_name.is_some(),
             environment: self.environment.as_deref(),
             observed_at,
@@ -176,10 +176,11 @@ impl AlertEvaluator {
     ) -> Result<()> {
         let Some(records) = state.findings.get_mut(resource) else { return Ok(()) };
         let Some(tracked) = records.get(id) else { return Ok(()) };
-        if tracked.retention_time()?.is_some_and(|last| last >= until) {
+        if parse_utc(&tracked.last_window_until)? >= until {
             return Ok(());
         }
         if tracked.alerted {
+            self.disclosure.require_saved_engine(&tracked.engine)?;
             let at = timestamp(until);
             emitted.push(self.publish(tracked.event((resource, id), FindingChange::Resolved { at: &at })));
         }
@@ -200,7 +201,7 @@ impl AlertEvaluator {
         let records = state.findings.entry(finding.resource_id.clone()).or_default();
         let mut count = 1;
         if let Some(tracked) = records.get_mut(&finding.finding_id) {
-            if tracked.retention_time()?.is_some_and(|last| last >= window.until) {
+            if parse_utc(&tracked.last_window_until)? >= window.until {
                 return Ok(());
             }
             count = tracked.consecutive_windows.saturating_add(1);

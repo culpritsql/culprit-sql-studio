@@ -38,7 +38,7 @@ fn rejects_on_write_and_read(bad: &DeduplicationState) {
     let previous = std::fs::read(&path).unwrap();
     let write_refused = store.save(bad).is_err();
     let preserved = std::fs::read(&path).unwrap() == previous;
-    let raw = serde_json::to_vec(&serde_json::json!({"format":"culprit.notify.v4","state":bad})).unwrap();
+    let raw = serde_json::to_vec(&serde_json::json!({"format":"culprit.notify.v5","state":bad})).unwrap();
     std::fs::write(&path, raw).unwrap();
     let unreadable = store.load().unwrap().requires_replacement;
     assert!(

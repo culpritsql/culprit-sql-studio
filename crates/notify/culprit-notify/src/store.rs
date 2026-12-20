@@ -46,8 +46,7 @@ pub struct TrackedFinding {
     pub consecutive_windows: u32,
     pub last_window_until: String,
     pub alerted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<culprit_model::EngineId>,
+    pub engine: culprit_model::EngineId,
     pub resource_alias: String,
     pub database_name: Option<String>,
     pub environment: Option<String>,
@@ -94,9 +93,10 @@ fn valid_resource_history<T>(history: &ResourceHistory<T>, valid_record: impl Fn
 mod journal {
     use super::{
         AlertDisclosure, DeduplicationState, EpisodeAlertStatus, IncidentIdentity, PendingRouteDelivery,
-        ResourceHistory, TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, journal, unique,
-        valid_history_key, valid_resource_history,
+        ResourceHistory, TrackedAvailability, TrackedEpisode, TrackedFinding, episodes, unique, valid_history_key,
+        valid_resource_history,
     };
+    use crate::evaluator::parse_utc;
     use culprit_model::{Error, Result, t};
     use serde::{Deserialize, Serialize};
     use std::collections::BTreeMap;
@@ -122,7 +122,7 @@ mod journal {
         #[serde(deserialize_with = "unique::nested")]
         pub findings: ResourceHistory<TrackedFinding>,
         /// A complete assessment still owns its time after its last finding has resolved.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "unique::flat")]
+        #[serde(deserialize_with = "unique::flat")]
         pub assessed_until: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
         #[serde(deserialize_with = "unique::nested")]
         pub regressions: ResourceHistory<String>,
@@ -136,20 +136,24 @@ mod journal {
             let valid = self.pending_deliveries.iter().all(|delivery| {
                 crate::valid_route_name(&delivery.route)
                     && crate::valid_queue_timestamp(&delivery.queued_at)
+                    && crate::valid_queue_timestamp(&delivery.event.observed_at)
+                    && (delivery.event.engine.is_some()
+                        || delivery.event.category == crate::AlertCategory::EvidenceAvailability)
                     && (!delivery.opening_ended || delivery.event.opens_tracked_lifecycle())
             }) && self.episodes.iter().all(|(key, episode)| {
                 key.valid()
-                    && crate::evaluator::parse_utc(&episode.first_observed_at).is_ok()
-                    && !episode.updated_at.contains(char::is_control)
+                    && parse_utc(&episode.first_observed_at).is_ok()
+                    && parse_utc(&episode.updated_at).is_ok()
                     && (!episode.delivered || episode.status == EpisodeAlertStatus::Triggered)
             }) && valid_resource_history(&self.findings, |finding| {
-                finding.retention_time().is_ok() && (!finding.delivered || finding.alerted)
+                valid_history_key(finding.engine.as_str())
+                    && finding.consecutive_windows > 0
+                    && parse_utc(&finding.last_window_until).is_ok()
+                    && (!finding.delivered || finding.alerted)
             }) && self.assessed_until.keys().all(|key| valid_history_key(key))
-                && valid_resource_history(&self.regressions, |stamp| crate::evaluator::parse_utc(stamp).is_ok())
+                && valid_resource_history(&self.regressions, |stamp| parse_utc(stamp).is_ok())
                 && self.availability.iter().all(|(key, item)| {
-                    valid_history_key(key)
-                        && !item.updated_at.contains(char::is_control)
-                        && (!item.delivered || item.degraded)
+                    valid_history_key(key) && parse_utc(&item.updated_at).is_ok() && (!item.delivered || item.degraded)
                 });
             (valid && self.valid_pending_openings())
                 .then_some(())
@@ -161,44 +165,33 @@ mod journal {
     #[derive(Serialize, Deserialize)]
     #[serde(tag = "format", content = "state", deny_unknown_fields)]
     pub(super) enum Journal<State> {
-        #[serde(rename = "culprit.notify.v4")]
-        V4(State),
         #[serde(rename = "culprit.notify.v5")]
         V5(State),
     }
 
-    impl DeduplicationState {
-        /// Keep writing v4 while it can express the entire history. Older readers deny
-        /// unknown fields, so a saved assessment time must have its own format.
-        pub(super) fn journal(&self) -> Journal<&Self> {
-            if self.assessed_until.is_empty() { Journal::V4(self) } else { Journal::V5(self) }
-        }
-    }
-
-    pub(super) fn decode(bytes: &[u8], disclosure: &AlertDisclosure) -> Option<DeduplicationState> {
-        let journal: Journal<journal::State<crate::RedactedAlertEvent>> = serde_json::from_slice(bytes).ok()?;
-        let state = match journal {
-            Journal::V4(state) if state.assessed_until.is_empty() => state,
-            Journal::V5(state) if !state.assessed_until.is_empty() => state,
-            _ => return None,
+    pub(super) fn decode(bytes: &[u8], disclosure: &AlertDisclosure) -> Result<Option<DeduplicationState>> {
+        let Ok(Journal::V5(state)) = serde_json::from_slice::<Journal<State<crate::RedactedAlertEvent>>>(bytes) else {
+            return Ok(None);
         };
-        // Admit every pending event before returning any delivery to the notifier.
-        let pending_deliveries = state
-            .pending_deliveries
-            .into_iter()
-            .map(|delivery| {
-                Some(PendingRouteDelivery {
-                    opening_ended: delivery.opening_ended,
-                    route: delivery.route,
-                    queued_at: delivery.queued_at,
-                    event: delivery.event.restore_from_journal(
-                        &JournalDecoder(()),
-                        &disclosure.roster,
-                        disclosure.archive_origin.as_deref(),
-                    )?,
-                })
-            })
-            .collect::<Option<_>>()?;
+        let mut pending_deliveries = Vec::with_capacity(state.pending_deliveries.len());
+        for delivery in state.pending_deliveries {
+            if let Some(engine) = &delivery.event.engine {
+                disclosure.require_saved_engine(engine)?;
+            }
+            let Some(event) = delivery.event.restore_from_journal(
+                &JournalDecoder(()),
+                &disclosure.roster,
+                disclosure.archive_origin.as_deref(),
+            ) else {
+                return Ok(None);
+            };
+            pending_deliveries.push(PendingRouteDelivery {
+                opening_ended: delivery.opening_ended,
+                route: delivery.route,
+                queued_at: delivery.queued_at,
+                event,
+            });
+        }
         let state = DeduplicationState {
             episodes: state.episodes,
             findings: state.findings,
@@ -207,8 +200,7 @@ mod journal {
             availability: state.availability,
             pending_deliveries,
         };
-        state.validate_metadata().ok()?;
-        Some(state)
+        Ok(state.validate_metadata().is_ok().then_some(state))
     }
 }
 
@@ -289,10 +281,6 @@ impl DurableFileDeduplicationStore {
     }
 
     /// Dry runs read an atomic snapshot without creating the directory, lock, or journal.
-    pub fn preview(directory: &Path, evaluator: &AlertEvaluator) -> DeduplicationState {
-        Self::read_snapshot(directory, evaluator).map(|loaded| loaded.state).unwrap_or_default()
-    }
-
     pub fn read_snapshot(directory: &Path, evaluator: &AlertEvaluator) -> Result<LoadedJournal> {
         read_journal(&directory.join(STATE_FILE), &evaluator.disclosure)
     }
@@ -356,7 +344,7 @@ fn read_journal(path: &Path, disclosure: &AlertDisclosure) -> Result<LoadedJourn
     file.take((MAX_STATE_FILE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|_| Error::internal(t!("notify.store.failed")))?;
-    let state = (bytes.len() <= MAX_STATE_FILE_BYTES).then(|| journal::decode(&bytes, disclosure)).flatten();
+    let state = if bytes.len() <= MAX_STATE_FILE_BYTES { journal::decode(&bytes, disclosure)? } else { None };
     Ok(LoadedJournal { requires_replacement: state.is_none(), state: state.unwrap_or_default() })
 }
 
@@ -389,7 +377,7 @@ impl DeduplicationState {
     fn journal_bytes(&self) -> Result<Vec<u8>> {
         self.validate_metadata()?;
         let mut buffer = JournalBuffer::default();
-        serde_json::to_writer_pretty(&mut buffer, &self.journal())
+        serde_json::to_writer_pretty(&mut buffer, &journal::Journal::V5(self))
             .map_err(|_| Error::internal(t!("notify.store.failed")))?;
         buffer.write_all(b"\n").map_err(|_| Error::internal(t!("notify.store.failed")))?;
         if buffer.size > MAX_STATE_FILE_BYTES {

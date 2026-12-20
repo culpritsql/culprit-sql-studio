@@ -19,7 +19,7 @@ fn tracking(alerted: bool, stamp: &str) -> TrackedFinding {
         consecutive_windows: 1,
         last_window_until: stamp.into(),
         alerted,
-        engine: None,
+        engine: culprit_portable_roster::engine_ids::POSTGRES,
         resource_alias: "shop".into(),
         database_name: None,
         environment: None,
@@ -234,28 +234,6 @@ fn journal_byte_limit_includes_the_final_newline_on_read_and_write() {
 }
 
 #[test]
-fn optional_source_times_round_trip_including_empty_and_printable_legacy_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
-    let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
-    for stamp in ["", "yesterday", STAMP] {
-        let mut state = DeduplicationState::default();
-        let batch = AlertBatchInput {
-            evaluated_at: STAMP.into(),
-            incidents: vec![sample_incident("1", "active", STAMP, stamp)],
-            availability: vec![sample_availability(stamp)],
-            ..Default::default()
-        };
-        let events = evaluator.evaluate(&batch, &mut state).unwrap();
-        assert_eq!(events.len(), 2);
-        store.save(&state).unwrap();
-        assert_eq!(store.load().unwrap().state, state);
-        assert_eq!(state.availability.values().next().unwrap().updated_at, stamp);
-        assert_eq!(state.episodes.values().next().unwrap().updated_at, stamp);
-    }
-}
-
-#[test]
 fn duplicate_object_keys_discard_the_whole_journal() {
     let dir = tempfile::tempdir().unwrap();
     let store = DurableFileDeduplicationStore::open(dir.path(), &super::fixture_evaluator()).unwrap();
@@ -263,7 +241,7 @@ fn duplicate_object_keys_discard_the_whole_journal() {
     let mut state = DeduplicationState::default();
     state.findings.insert("shop".into(), [("slow".into(), tracking(true, STAMP))].into());
     state.regressions.insert("shop".into(), [("query".into(), STAMP.into())].into());
-    let shape = serde_json::json!({"format":"culprit.notify.v4","state":state});
+    let shape = serde_json::json!({"format":"culprit.notify.v5","state":state});
     let clean = serde_json::to_string(&shape).unwrap();
     for (key, value) in [
         ("slow", &shape["state"]["findings"]["shop"]["slow"]),
@@ -274,27 +252,29 @@ fn duplicate_object_keys_discard_the_whole_journal() {
         let damaged = clean.replace(&member, &format!("{member},{member}"));
         assert_ne!(damaged, clean);
         std::fs::write(&path, damaged.as_bytes()).unwrap();
-        assert!(DurableFileDeduplicationStore::preview(dir.path(), &super::fixture_evaluator()).findings.is_empty());
+        let snapshot = DurableFileDeduplicationStore::read_snapshot(dir.path(), &super::fixture_evaluator()).unwrap();
+        assert!(snapshot.requires_replacement);
+        assert_eq!(snapshot.state, DeduplicationState::default());
         assert_eq!(std::fs::read(&path).unwrap(), damaged.as_bytes());
         assert!(store.load().unwrap().requires_replacement);
     }
 }
 
 #[test]
-fn undated_availability_precedes_known_instants_with_identity_breaking_ties() {
+fn availability_eviction_breaks_equal_instants_by_resource_identity() {
     let evaluator = AlertEvaluator::new(AlertEvaluationPolicy::default()).unwrap();
     let mut state = DeduplicationState::default();
-    let mut sample = sample_availability(STAMP);
+    let mut sample = sample_availability(LATER);
     sample.state = "observed".into();
     sample.input_read_complete = true;
     sample.context_issues.clear();
-    let batch = AlertBatchInput { evaluated_at: STAMP.into(), availability: vec![sample], ..Default::default() };
+    let batch = AlertBatchInput { evaluated_at: LATER.into(), availability: vec![sample], ..Default::default() };
     evaluator.evaluate(&batch, &mut state).unwrap();
     let dated = state.availability.pop_first().unwrap().1;
     for i in 0..MAX_TRACKED_KEYS - 1 {
         state.availability.insert(i.to_string(), dated.clone());
     }
-    for (resource, stamp) in [("a", ""), ("b", "yesterday"), ("c", "")] {
+    for (resource, stamp) in [("a", "2026-11-25T13:00:00+01:00"), ("b", STAMP), ("c", STAMP)] {
         state
             .availability
             .insert(resource.into(), store::TrackedAvailability { updated_at: stamp.into(), ..dated.clone() });

@@ -10,23 +10,20 @@ use culprit_model::Result;
 struct Observation<'a> {
     incident: &'a IncidentAlertInput,
     first: DateTime<Utc>,
-    until: Option<DateTime<Utc>>,
+    until: DateTime<Utc>,
     resolved: bool,
 }
 
 impl<'a> Observation<'a> {
-    fn read(incident: &'a IncidentAlertInput) -> Option<Result<Self>> {
+    fn read(incident: &'a IncidentAlertInput) -> Result<Option<Self>> {
         let resolved = match incident.lifecycle.as_str() {
             "active" => false,
             "resolved" => true,
-            _ => return None,
+            _ => return Ok(None),
         };
-        let until = parse_utc(&incident.observed_until).ok();
-        Some(parse_utc(&incident.first_recorded_observation).map(|first| Self { incident, first, until, resolved }))
-    }
-
-    fn instant(&self) -> DateTime<Utc> {
-        self.until.unwrap_or(self.first)
+        let first = parse_utc(&incident.first_recorded_observation)?;
+        let until = parse_utc(&incident.observed_until)?;
+        Ok(Some(Self { incident, first, until, resolved }))
     }
 
     fn advance(&self, horizon: DateTime<Utc>, state: &mut DeduplicationState) -> Result<Option<AlertTransition>> {
@@ -34,8 +31,8 @@ impl<'a> Observation<'a> {
         let key = self.incident.canonical_storage_key();
         let previous = state.episodes.get(&key);
         if let Some(record) = previous {
-            let last = record.retention_time()?;
-            if self.instant() < last || (self.instant() == last && record.status == Resolved) {
+            let last = parse_utc(&record.updated_at)?;
+            if self.until < last || (self.until == last && record.status == Resolved) {
                 return Ok(None);
             }
         }
@@ -53,7 +50,7 @@ impl<'a> Observation<'a> {
             delivered: status == Triggered && previous.is_some_and(|record| record.delivered),
             status,
             first_observed_at: timestamp(self.first),
-            updated_at: self.until.map(timestamp).unwrap_or_else(|| self.incident.observed_until.clone()),
+            updated_at: timestamp(self.until),
             resource_alias: self.incident.connection_alias.clone(),
             database_name: self.incident.database_name.clone(),
             environment: self.incident.environment.clone(),
@@ -69,13 +66,13 @@ impl AlertEvaluator {
         &self,
         incidents: &[IncidentAlertInput],
         horizon_cutoff: DateTime<Utc>,
-        evaluated_at: DateTime<Utc>,
         state: &mut DeduplicationState,
         emitted: &mut Vec<SanitizedAlertEvent>,
     ) -> Result<()> {
-        let mut observations = incidents.iter().filter_map(Observation::read).collect::<Result<Vec<_>>>()?;
+        let mut observations =
+            incidents.iter().filter_map(|row| Observation::read(row).transpose()).collect::<Result<Vec<_>>>()?;
         // An explicit lifecycle resolution closes an opening even at the same recorded precision.
-        observations.sort_by_key(|row| (row.instant(), row.resolved));
+        observations.sort_by_key(|row| (row.until, row.resolved));
         for row in observations {
             let Some(transition) = row.advance(horizon_cutoff, state)? else { continue };
             let incident = row.incident;
@@ -84,11 +81,11 @@ impl AlertEvaluator {
                 category: AlertCategory::Incident,
                 transition,
                 severity: if row.resolved { AlertSeverity::Info } else { AlertSeverity::Critical },
-                engine: incident.engine.as_ref(),
+                engine: Some(&incident.engine),
                 has_database: incident.database_name.is_some(),
                 environment: incident.environment.as_deref(),
                 culprit_query: incident.culprit_query.as_deref(),
-                observed_at: &timestamp(row.until.unwrap_or(evaluated_at)),
+                observed_at: &timestamp(row.until),
             }));
         }
         Ok(())

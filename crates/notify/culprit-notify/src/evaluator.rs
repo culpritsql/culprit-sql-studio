@@ -4,7 +4,7 @@ use crate::{
     store::{DeduplicationState, IncidentIdentity, valid_history_key},
 };
 use chrono::{DateTime, Duration, Utc};
-use culprit_model::{EngineRefusal, Result, Roster, t};
+use culprit_model::{EngineId, Result, Roster, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, btree_map::Entry},
@@ -72,8 +72,7 @@ impl AlertEvaluationPolicy {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IncidentAlertInput {
-    #[serde(default)]
-    pub engine: Option<culprit_model::EngineId>,
+    pub engine: EngineId,
     pub target_id: String,
     pub original_scope_id: String,
     pub original_source: String,
@@ -112,8 +111,7 @@ impl IncidentAlertInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FindingAlertInput {
-    #[serde(default)]
-    pub engine: Option<culprit_model::EngineId>,
+    pub engine: EngineId,
     pub resource_id: String,
     pub finding_id: String,
     pub check_id: String,
@@ -135,8 +133,7 @@ pub struct FindingAlertInput {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegressionAlertInput {
-    #[serde(default)]
-    pub engine: Option<culprit_model::EngineId>,
+    pub engine: EngineId,
     pub resource_id: String,
     pub regression_id: String,
     pub observed_until: String,
@@ -196,6 +193,14 @@ pub struct AlertEvaluator {
 pub(crate) struct AlertDisclosure {
     pub roster: Arc<Roster>,
     pub archive_origin: Option<String>,
+}
+
+impl AlertDisclosure {
+    /// An unavailable engine does not invalidate saved history. The caller can restore the owner and retry.
+    pub(crate) fn require_saved_engine(&self, engine: &EngineId) -> Result<()> {
+        self.roster.require(engine).map_err(|error| error.with_hint(t!("notify.store.preserved")))?;
+        Ok(())
+    }
 }
 
 /// An immutable borrow keeps the input's validated history keys intact until evaluation.
@@ -273,21 +278,16 @@ impl AlertEvaluator {
         Ok((events, state))
     }
 
-    /// A missing or unadmitted owner refuses the whole batch before any deduplication write.
+    /// Admit every owner before changing any deduplication history.
     fn admit_alert_owners(&self, batch: &AlertBatchInput) -> Result<()> {
         let owners = batch
             .incidents
             .iter()
-            .map(|item| item.engine.as_ref())
-            .chain(batch.findings.iter().map(|item| item.engine.as_ref()))
-            .chain(batch.regressions.iter().map(|item| item.engine.as_ref()));
+            .map(|item| &item.engine)
+            .chain(batch.findings.iter().map(|item| &item.engine))
+            .chain(batch.regressions.iter().map(|item| &item.engine));
         for owner in owners {
-            match owner {
-                Some(owner) => {
-                    self.disclosure.roster.require(owner)?;
-                }
-                None => return Err(EngineRefusal::unknown("").into()),
-            }
+            self.disclosure.roster.require(owner)?;
         }
         Ok(())
     }
@@ -305,10 +305,10 @@ impl AlertEvaluator {
             .ok_or_else(|| culprit_model::Error::invalid(t!("notify.config.invalid_policy")))?;
         let mut emitted = Vec::new();
 
-        self.evaluate_incidents(&batch.incidents, horizon_cutoff, now, state, &mut emitted)?;
+        self.evaluate_incidents(&batch.incidents, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_findings(batch, now, horizon_cutoff, state, &mut emitted)?;
         self.evaluate_regressions(&batch.regressions, horizon_cutoff, state, &mut emitted)?;
-        self.evaluate_availability(&batch.availability, state, &mut emitted);
+        self.evaluate_availability(&batch.availability, state, &mut emitted)?;
 
         Ok(emitted)
     }
@@ -350,7 +350,7 @@ impl AlertEvaluator {
                 category: AlertCategory::Regression,
                 transition: AlertTransition::Triggered,
                 severity: AlertSeverity::High,
-                engine: regression.engine.as_ref(),
+                engine: Some(&regression.engine),
                 has_database: regression.database_name.is_some(),
                 environment: regression.environment.as_deref(),
                 culprit_query: regression.query_sql.as_deref(),

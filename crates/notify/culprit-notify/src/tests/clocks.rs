@@ -188,6 +188,10 @@ fn finding_recovery_preserves_the_observation_that_opened_the_alert_across_resta
         assessed_finding_resources: ["res-1".into()].into(),
         ..Default::default()
     };
+    let limited = AlertEvaluator::new_in(Default::default(), super::postgres_only()).unwrap();
+    let refused = limited.evaluate(&cleared, &mut restored).unwrap_err();
+    assert_eq!(refused.code, culprit_model::ErrorCode::InvalidInput);
+    assert_eq!(restored, state);
     let closed = evaluator.evaluate(&cleared, &mut restored).unwrap();
     assert_eq!(closed.len(), 1);
     let recovery = &closed[0];
@@ -226,7 +230,7 @@ fn replay_across_restart_cannot_page_or_recover_from_older_or_equivalent_observa
     assert_eq!(tracked.consecutive_windows, 1);
     assert_eq!(state.availability["res-2"].updated_at, NOON);
 
-    // V4 journals written by earlier releases can spell the same moment with a different offset.
+    // Replay compares instants even when a timestamp has a different offset.
     tracked.last_window_until = OFFSET.into();
     state.availability.get_mut("res-2").unwrap().updated_at = OFFSET.into();
     DurableFileDeduplicationStore::open(dir.path(), &evaluator).unwrap().save(&state).unwrap();
@@ -321,8 +325,25 @@ fn availability_is_ordered_and_degradation_wins_same_time_conflicts() {
     let mut state = DeduplicationState::default();
     assert!(evaluator.evaluate(&availability(vec![healthy(NOON)]), &mut state).unwrap().is_empty());
     assert_eq!(evaluator.evaluate(&availability(vec![sample_availability(OFFSET)]), &mut state).unwrap(), events);
-    assert!(evaluator.evaluate(&availability(vec![healthy("")]), &mut state).unwrap().is_empty());
+    assert!(evaluator.evaluate(&availability(vec![healthy(BEFORE)]), &mut state).unwrap().is_empty());
     assert_eq!(state, expected);
+}
+
+#[test]
+fn malformed_source_clocks_refuse_the_whole_batch_without_advancing_history() {
+    let evaluator = fixture_evaluator();
+    let mut state = DeduplicationState::default();
+    evaluator.evaluate(&availability(vec![sample_availability(BEFORE)]), &mut state).unwrap();
+    let prior = state.clone();
+    for invalid in ["", "yesterday", "bad\tstamp"] {
+        for (until, observed) in [(invalid, NOON), (NOON, invalid)] {
+            let mut batch = availability(vec![healthy(observed)]);
+            batch.incidents.push(sample_incident("1", "active", BEFORE, until));
+            let error = evaluator.evaluate(&batch, &mut state).unwrap_err();
+            assert_eq!(error.message, culprit_model::t!("notify.config.invalid_timestamp"));
+            assert_eq!(state, prior);
+        }
+    }
 }
 
 #[test]
