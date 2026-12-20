@@ -42,6 +42,20 @@ export function QueryExplainPanel() {
 }
 ```
 
+### Translations and clipboard
+
+The viewer defaults to English and the browser clipboard. Wrap a viewer tree in `PlanViewerHostProvider` to give it a translation adapter or a copy handler. Independent trees can use different settings on the same page.
+
+```tsx
+import { PlanViewer, PlanViewerHostProvider } from "@culpritsql/plan-viewer";
+
+<PlanViewerHostProvider i18n={translations} clipboard={copyPlan}>
+  <PlanViewer plan={plan} />
+</PlanViewerHostProvider>
+```
+
+The `PlanViewerI18nAdapter` supplies `t`, `locale`, `language` and `subscribe`. Return an unsubscribe function from `subscribe`. A `PlanViewerClipboardHandler` receives the text and an optional confirmation message. Return `false` when copying fails. Nested providers inherit omitted settings. Pass `null` to restore the default for one setting.
+
 ---
 
 ## `PlanViewer`
@@ -195,8 +209,9 @@ Every building block is exported individually with full TypeScript definitions:
 | `PlanInsights` | Standalone bottleneck cards with Markdown export |
 | `ActualSummary` / `CostStrip` | Standalone runtime and cost distribution strips |
 | `Sql` | Lightweight zero-dependency SQL tokenizer and formatter |
-| `bindPlanViewerI18n` | Plug in a custom host localization catalog (ships English out of the box) |
-| `bindPlanViewerClipboard` | Plug in a custom clipboard + toast notification handler |
+| `PlanViewerHostProvider` | Supply translations and clipboard behavior for a [viewer tree](#translations-and-clipboard) |
+| `usePlanViewer` | Format values, translate labels and copy text with the current viewer settings |
+| `usePlanViewerHost` | Read the translation adapter and clipboard handler for this tree |
 
 ---
 

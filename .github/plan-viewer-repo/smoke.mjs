@@ -93,9 +93,10 @@ for (const requiredExport of [
   "PlanTree",
   "PlanView",
   "PlanViewer",
+  "PlanViewerHostProvider",
   "Sql",
-  "bindPlanViewerClipboard",
-  "bindPlanViewerI18n",
+  "usePlanViewer",
+  "usePlanViewerHost",
 ]) {
   assert.equal(typeof viewer[requiredExport], "function", `missing runtime export: ${requiredExport}`);
 }
@@ -289,7 +290,16 @@ const sampleDeadlock = {
   ],
 };
 
-const planHtml = renderToStaticMarkup(React.createElement(viewer.PlanViewer, { plan: samplePlan, title: "Checkout" }));
+const denyCopy = () => false;
+function HostedPlan() {
+  assert.equal(viewer.usePlanViewerHost().clipboard, denyCopy, "host clipboard must reach the viewer tree");
+  const title = viewer.usePlanViewer().planKindLabel(samplePlan);
+  return React.createElement(viewer.PlanViewer, { plan: samplePlan, title });
+}
+
+const planHtml = renderToStaticMarkup(
+  React.createElement(viewer.PlanViewerHostProvider, { clipboard: denyCopy }, React.createElement(HostedPlan)),
+);
 assert(planHtml.includes("culprit-pv"), "PlanViewer SSR output missing culprit-pv root");
 assert(planHtml.includes("Full scan filters 98% of orders"), "PlanViewer SSR output missing insight title");
 assert(!planHtml.includes("<script>evil()"), "PlanViewer SSR output failed to escape SQL script tag");
