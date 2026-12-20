@@ -409,6 +409,10 @@ async fn coverage_gaps_survive_checkpoint_reopen_and_repeated_receipts_do_not_du
     assert!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps.is_empty());
     let mut later = gap.clone();
     later.id = "0".repeat(64);
+    let too_many = std::iter::repeat(later.clone());
+    assert!(reopened.save_progress(&key, &Checkpoint::default(), too_many).await.is_err());
+    assert_eq!(reopened.load(&key).await.unwrap().last_until, checkpoint.last_until);
+    assert!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps.is_empty());
     reopened.save_progress(&key, &checkpoint, Some(later.clone())).await.unwrap();
     assert_eq!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps, [later]);
     assert_eq!(reopened.load(&key).await.unwrap().last_until, checkpoint.last_until);

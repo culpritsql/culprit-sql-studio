@@ -1,0 +1,214 @@
+use super::*;
+use crate::collector::{
+    fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, test_support::*},
+    outbox::Outbox,
+};
+use culprit_collector::journal_open::SCHEDULE_JOURNAL_FILENAME;
+use culprit_model::plan::digest;
+use culprit_protocol::{
+    FleetGapReason,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
+
+#[tokio::test]
+async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_complete_the_window() {
+    let root = tempfile::tempdir().unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let [_, job] = subject_jobs(&database_and_pool_inventory());
+    let (request, _) = windows::request(&job.schedule, &job.subject, &Checkpoint::default(), now()).unwrap();
+    let backend = Backend::new();
+    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:59:50Z".into()));
+    let mut manifest = admitted(&backend)
+        .capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new())
+        .await
+        .unwrap()
+        .manifest;
+    let pending = || Checkpoint { pending: Some(request.clone()), ..Default::default() };
+    let progress = pending().after_capture(&job, &manifest, now()).unwrap();
+    assert_eq!(manifest.status, CollectionStatus::Complete);
+    assert_eq!(progress.next.pending.as_ref(), Some(&request));
+    assert_eq!(progress.next.target.as_ref(), manifest.description.as_ref().map(|source| &source.target));
+    assert!(progress.next.last_until.is_none());
+    assert!(progress.durable_gaps.is_empty());
+    assert!(matches!(progress.on_complete(), Outcome::Failed));
+
+    manifest.description.as_mut().unwrap().target = pool("another-pool");
+    let Err(Refusal::Capture(error)) = pending().after_capture(&job, &manifest, now()) else {
+        panic!("a foreign pool must fail response admission");
+    };
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
+    // A changed pinned identity fences the assignment even when the response also has the wrong request.
+    manifest.request.budget.total_timeout_ms += 1;
+    assert!(matches!(progress.next.after_capture(&job, &manifest, now()), Err(Refusal::Checkpoint(_))));
+    let Err(Refusal::Capture(error)) = pending().after_capture(&job, &manifest, now()) else {
+        panic!("a changed request cannot be retried as an accepted capture");
+    };
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("fleet.capture.manifest_matches_request"));
+}
+
+/// Retire the caller as the native owner returns its settled answer. A cancellation
+/// cannot manufacture success or undo a successfully observed gap.
+struct RetiringSource<'a> {
+    source: &'a Backend,
+    journal: &'a FleetJournal,
+    key: &'a str,
+}
+
+#[async_trait::async_trait]
+impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
+    fn validate_target(&self, connection: &str) -> Result<()> {
+        self.source.validate_target(connection)
+    }
+
+    async fn discover(
+        &self,
+        _: &str,
+        _: &IntervalDiscoveryRequest,
+        _: FleetSourceAdmission,
+    ) -> Result<IntervalDiscoveryPage> {
+        unreachable!("resource windows do not discover query intervals")
+    }
+
+    async fn capture(
+        &self,
+        connection: &str,
+        request: CollectionRequest,
+        outbox: &mut Outbox,
+        cancellation: &CancellationToken,
+        admission: FleetSourceAdmission,
+    ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
+        let pending = self.journal.load(self.key).await.unwrap();
+        assert_eq!(pending.pending.as_ref(), Some(&request), "write ahead of native work");
+        let settled = self.source.capture(connection, request, outbox, cancellation, admission).await;
+        cancellation.cancel();
+        settled
+    }
+}
+
+#[tokio::test]
+async fn cancellation_preserves_the_pending_request_and_a_settled_retention_gap_survives_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let inventory = inventory(ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 });
+    let job = job(&inventory);
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let source = Backend::new();
+    *source.failure.lock().unwrap() = Some(CollectionStop::Cancelled);
+    *source.status.lock().unwrap() = CollectionStatus::Incomplete(CollectionStop::RetentionGap);
+    *source.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:59:00Z".into(), "2026-11-10T12:00:00Z".into()));
+    let retry_at = now() + chrono::TimeDelta::minutes(5);
+    let mut run = async |journal: &FleetJournal, at| {
+        let retiring = RetiringSource { source: &source, journal, key: &job.key };
+        let cancellation = CancellationToken::new();
+        let result =
+            execute(&admitted(&retiring), journal, &mut CaptureStorage::local(&mut outbox), &job, &cancellation, at)
+                .await
+                .unwrap();
+        assert!(cancellation.is_cancelled());
+        result.event
+    };
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let cancelled = run(&journal, now()).await;
+    assert_eq!(cancelled.status, CollectionStatus::Incomplete(CollectionStop::Cancelled));
+    drop(journal);
+    let reopened = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let pending = reopened.load(&job.key).await.unwrap();
+    assert!(pending.last_until.is_none() && pending.target.is_none());
+    assert!(reopened.gaps(None, 10).await.unwrap().gaps.is_empty());
+    let request = pending.pending.unwrap();
+    let event = run(&reopened, retry_at).await;
+    drop(reopened);
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    {
+        let requests = source.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|sent| sent == &request));
+    }
+    let CollectionSelection::ResourceHistory { from, until } = request.selection else { unreachable!() };
+    let saved = journal.load(&job.key).await.unwrap();
+    assert_eq!(saved.last_until.as_ref(), Some(&until));
+    assert!(saved.pending.is_none() && saved.pending_gap.is_none());
+    let exact = TelemetryRange::TimeWindow { from, until };
+    assert_eq!(event.gap.as_ref(), Some(&exact));
+    let gaps = journal.gaps(None, 10).await.unwrap().gaps;
+    let [gap] = gaps.as_slice() else { panic!("one gap must accompany the new checkpoint") };
+    assert_eq!(gap.range, exact.canonical().unwrap());
+    assert_eq!(gap.reason, FleetGapReason::NativeRetention);
+    assert_eq!(gap.id, digest(&serde_json::to_vec(&(&job.key, &gap.range, gap.reason)).unwrap()));
+    assert_eq!(gap.capture, event.capture);
+    assert_eq!(gap.recorded_at, retry_at.to_rfc3339());
+}
+
+#[tokio::test]
+async fn failed_pending_write_prevents_dispatch_and_the_second_gap_rolls_back_with_the_first() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let inventory = inventory(ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 });
+    let job = job(&inventory);
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    let original = Checkpoint { last_until: Some("2026-10-01T00:00:00Z".into()), ..Default::default() };
+    let (request, gap) = windows::request(&job.schedule, &job.subject, &original, now()).unwrap();
+    let gap = gap.expect("the first requested window starts after the backfill limit");
+    let mut run = async |journal: &FleetJournal, at| {
+        execute(
+            &admitted(&backend),
+            journal,
+            &mut CaptureStorage::local(&mut outbox),
+            &job,
+            &CancellationToken::new(),
+            at,
+        )
+        .await
+    };
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    journal.save(&job.key, &original).await.unwrap();
+    let faults = rusqlite::Connection::open(state.join(SCHEDULE_JOURNAL_FILENAME)).unwrap();
+    faults
+        .execute_batch("CREATE TRIGGER reject_pending BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'pending'); END;")
+        .unwrap();
+    assert!(run(&journal, now()).await.is_err());
+    assert!(backend.requests.lock().unwrap().is_empty());
+    assert!(journal.load(&job.key).await.unwrap().pending.is_none());
+
+    *backend.status.lock().unwrap() = CollectionStatus::Incomplete(CollectionStop::RetentionGap);
+    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:59:00Z".into(), "2026-11-10T12:00:00Z".into()));
+    faults
+        .execute_batch(
+            "DROP TRIGGER reject_pending;
+             CREATE TRIGGER reject_gap BEFORE INSERT ON gaps WHEN (SELECT count(*) FROM gaps) = 1
+             BEGIN SELECT RAISE(ABORT,'second gap'); END;",
+        )
+        .unwrap();
+    assert!(run(&journal, now()).await.is_err());
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    faults.execute_batch("DROP TRIGGER reject_gap;").unwrap();
+    drop(faults);
+    drop(journal);
+    let reopened = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let pending = reopened.load(&job.key).await.unwrap();
+    assert_eq!(pending.last_until, original.last_until);
+    assert!(pending.target.is_none());
+    assert_eq!(pending.pending.as_ref(), Some(&request));
+    assert_eq!(pending.pending_gap.as_ref(), Some(&gap));
+    assert!(reopened.gaps(None, 10).await.unwrap().gaps.is_empty());
+
+    let retried = run(&reopened, now() + chrono::TimeDelta::hours(1)).await.unwrap();
+    assert_eq!(backend.requests.lock().unwrap().last(), Some(&request));
+    let CollectionSelection::ResourceHistory { from, until } = request.selection else { unreachable!() };
+    drop(reopened);
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let saved = journal.load(&job.key).await.unwrap();
+    assert!(saved.pending.is_none() && saved.pending_gap.is_none());
+    assert_eq!(saved.last_until.as_ref(), Some(&until));
+    let expired = TelemetryRange::TimeWindow { from, until };
+    assert_eq!(retried.event.gap.as_ref(), Some(&expired));
+    let gaps = journal.gaps(None, 10).await.unwrap().gaps;
+    let [backfill, native] = gaps.as_slice() else { panic!("retry must persist both gaps once") };
+    assert_eq!(backfill.reason, FleetGapReason::BackfillLimit);
+    assert_eq!(backfill.range, gap.canonical().unwrap());
+    assert_eq!(native.reason, FleetGapReason::NativeRetention);
+    assert_eq!(native.range, expired.canonical().unwrap());
+    assert_ne!(backfill.id, native.id);
+    assert!(gaps.iter().all(|saved| saved.capture == retried.event.capture));
+}

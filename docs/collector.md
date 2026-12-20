@@ -1356,6 +1356,11 @@ A native sample can arrive after its timestamp. `source-not-ready` keeps the exa
 the source has closed it; it neither advances the checkpoint nor records a retention gap. Only a proven missing
 lower history bound permits a native-retention gap. Waiting does not count as a completed capture.
 
+A schedule can skip older history at its backfill limit and then find that the database has expired the
+requested window. The collection event reports the expired window. The journal saves both gaps with their
+separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries the
+original window after restart.
+
 | Native route | Discovery | Capture | Meaning and limits |
 |---|---|---|---|
 | Azure SQL elastic pool, through a writable member database | `--kind pool` | `--resource pool.json --collection resource-history` | Pool demand/storage with explicitly broader instance context; no fabricated replica identity or fixed sampling period |

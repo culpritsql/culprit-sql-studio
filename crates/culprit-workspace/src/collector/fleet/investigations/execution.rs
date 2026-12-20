@@ -179,7 +179,7 @@ impl Investigations {
         } else {
             None
         };
-        let mut completed = work::completed_for(job.into(), capture, None, false)?;
+        let mut completed = work::completed_for(job.into(), capture, None, Outcome::Complete)?;
         completed.outcome = match result {
             Some(result) => {
                 if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {

@@ -9,18 +9,17 @@ use super::{
 use crate::collector::capture::CaptureResult;
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::*;
+use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::locate_error;
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
-use culprit_model::{
-    error_detail::{CollectionStop, OutboxProblem},
-    plan::digest,
-};
 use culprit_protocol::{
-    CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetGap, FleetGapReason, FleetWork, SourceWorkState,
-    TelemetryRange,
+    CollectionStatus, CollectionTarget, FleetCollectionEvent, FleetWork, SourceWorkState, TelemetryRange,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
+
+mod progress;
+use progress::Refusal;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -84,96 +83,23 @@ pub(super) async fn execute(
         )
         .await;
     }
-    let (request, mut gap) = windows::request(&job.schedule, &job.subject, &checkpoint, now)?;
+    let (request, gap) = windows::request(&job.schedule, &job.subject, &checkpoint, now)?;
+    // A restart before progress commits must dispatch exactly this request, including the original gap.
     checkpoint.pending = Some(request.clone());
     checkpoint.pending_gap = gap.clone();
     journal.save(&job.key, &checkpoint).await?;
-    let capture = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
+    let capture = match backend.capture(&job.connection, request, storage.outbox, cancellation).await {
         Ok(capture) => capture,
         Err(error) => return capture_failure(job, error, gap, backend.source_work()),
     };
-    let manifest = &capture.manifest;
-    if let Some(source) = &manifest.description {
-        checkpoint.pin_target(&source.target)?;
-    }
-    if manifest.request != request {
-        return failure(
-            job,
-            FleetWork::Capture,
-            culprit_model::locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.manifest_matches_request"),
-            gap,
-        );
-    }
-    if let Some(source) = &manifest.description
-        && let Err(mismatch) = source.matches_request(&request)
-    {
-        return failure(job, FleetWork::Capture, mismatch, gap);
-    }
-    if manifest.status == CollectionStatus::Complete && manifest.description.is_none() {
-        return failure(
-            job,
-            FleetWork::Capture,
-            locate_error!(CollectionStop::InvalidPage.error(), "fleet.capture.completed_description_present"),
-            gap,
-        );
-    }
-    let retention_gap = manifest.status == CollectionStatus::Incomplete(CollectionStop::RetentionGap);
-    if retention_gap
-        && request.collection() == TelemetryCollection::ResourceHistory
-        && manifest.description.as_ref().is_none_or(|description| {
-            description
-                .observation
-                .sample_history()
-                .is_none_or(|history| history.coverage_stop() != Some(CollectionStop::RetentionGap))
-        })
-    {
-        return failure(job, FleetWork::Capture, locate_error!(CollectionStop::InvalidPage.error()), gap);
-    }
-    let completed_window = manifest.status == CollectionStatus::Complete
-        && match &request.selection {
-            CollectionSelection::ResourceHistory { .. } | CollectionSelection::DeadlockHistory { .. } => {
-                manifest.description.as_ref().is_some_and(|source| source.observation.can_advance_history_window())
-            }
-            _ => true,
-        };
-    if completed_window || retention_gap {
-        if let CollectionSelection::ResourceHistory { from, until }
-        | CollectionSelection::DeadlockHistory { from, until } = &request.selection
-        {
-            checkpoint.last_until = Some(until.clone());
-            if retention_gap {
-                gap = Some(TelemetryRange::TimeWindow { from: from.clone(), until: until.clone() });
-            }
-        }
-        checkpoint.pending = None;
-        checkpoint.pending_gap = None;
-    }
-    let recorded_gap = gap
-        .as_ref()
-        .map(|range| {
-            let reason = if retention_gap { FleetGapReason::NativeRetention } else { FleetGapReason::BackfillLimit };
-            let range = range.canonical()?;
-            let id =
-                digest(&serde_json::to_vec(&(&job.key, &range, reason)).map_err(|_| locate_error!(state_failed()))?);
-            Ok::<_, Error>(FleetGap {
-                id,
-                target: job.target.clone(),
-                connection: job.connection.clone(),
-                schedule: job.schedule.id.clone(),
-                range,
-                reason,
-                recorded_at: now.to_rfc3339(),
-                capture: Some(manifest.capture.clone()),
-            })
-        })
-        .transpose()?;
-    journal.save_progress(&job.key, &checkpoint, recorded_gap).await?;
-    let complete_artifact = manifest.status == CollectionStatus::Complete;
-    let mut result = completed(job, capture, gap, false)?;
-    if complete_artifact && !completed_window {
-        result.outcome = Outcome::Failed;
-    }
-    Ok(result)
+    let progress = match checkpoint.after_capture(job, &capture.manifest, now) {
+        Ok(progress) => progress,
+        Err(Refusal::Capture(error)) => return failure(job, FleetWork::Capture, error, gap),
+        Err(Refusal::Checkpoint(error)) => return Err(error),
+    };
+    let on_complete = progress.on_complete();
+    journal.save_progress(&job.key, &progress.next, progress.durable_gaps).await?;
+    completed_for(job.into(), capture, progress.event_gap, on_complete)
 }
 
 impl Checkpoint {
@@ -188,32 +114,18 @@ impl Checkpoint {
     }
 }
 
-pub(super) fn completed(
-    job: &Job,
-    capture: CaptureResult,
-    gap: Option<TelemetryRange>,
-    more: bool,
-) -> Result<WorkResult> {
-    completed_for(job.into(), capture, gap, more)
-}
 pub(super) fn completed_for(
     identity: WorkIdentity<'_>,
     capture: CaptureResult,
     gap: Option<TelemetryRange>,
-    more: bool,
+    on_complete: Outcome,
 ) -> Result<WorkResult> {
     let CaptureResult { manifest, diagnostic } = capture;
     if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
         return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
     let outcome = match manifest.status {
-        CollectionStatus::Complete => {
-            if more {
-                Outcome::More
-            } else {
-                Outcome::Complete
-            }
-        }
+        CollectionStatus::Complete => on_complete,
         CollectionStatus::Incomplete(stopped) => retry_outcome(stopped),
     };
     let native_coverage = manifest
@@ -320,6 +232,8 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 
 #[cfg(test)]
 mod tests {
+    mod checkpoints;
+
     use culprit_model::{
         error_detail::CollectionStop,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},

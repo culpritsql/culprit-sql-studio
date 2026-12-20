@@ -129,7 +129,7 @@ pub(super) async fn step(
     }
     let more = if manifest.status == CollectionStatus::Complete { advance(checkpoint)? } else { true };
     journal.save(&job.key, checkpoint).await?;
-    work::completed(job, capture, None, more)
+    work::completed_for(job.into(), capture, None, if more { Outcome::More } else { Outcome::Complete })
 }
 impl Scan {
     fn validate(&self, job: &Job, database: Option<&culprit_model::DatabaseIdentity>, policy: &Policy) -> Result<()> {

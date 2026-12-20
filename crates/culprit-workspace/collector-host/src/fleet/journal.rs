@@ -15,6 +15,8 @@ mod scheduler;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
+// One scheduling limit and one native retention boundary can affect the same window.
+const MAX_GAPS_PER_CHECKPOINT: usize = 2;
 const JOURNAL_VERSION: i64 = 24;
 
 /// The native composition owns intent admission. Host persists the original payload, its
@@ -70,15 +72,22 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     pub async fn save(&self, key: &str, checkpoint: &D::Checkpoint) -> Result<()> {
         self.save_progress(key, checkpoint, None).await
     }
-    pub async fn save_progress(&self, key: &str, checkpoint: &D::Checkpoint, gap: Option<FleetGap>) -> Result<()> {
+    /// Commit the checkpoint and every gap it acknowledges together, including on replay.
+    pub async fn save_progress(
+        &self,
+        key: &str,
+        checkpoint: &D::Checkpoint,
+        gaps: impl IntoIterator<Item = FleetGap>,
+    ) -> Result<()> {
         let bytes = serde_json::to_string(checkpoint).map_err(|_| locate_error!(state_failed()))?;
-        if bytes.len() > MAX_CHECKPOINT_BYTES {
+        let gaps: Vec<_> = gaps.into_iter().take(MAX_GAPS_PER_CHECKPOINT + 1).collect();
+        if bytes.len() > MAX_CHECKPOINT_BYTES || gaps.len() > MAX_GAPS_PER_CHECKPOINT {
             return Err(locate_error!(state_failed()));
         }
         self.files
             .run(|| {
                 let key = key.to_owned();
-                move |files| files.save(&key, &bytes, gap)
+                move |files| files.save(&key, &bytes, &gaps)
             })
             .await
     }
@@ -195,7 +204,7 @@ impl<D: ScheduleDomain> Files<D> {
             None => Ok(D::Checkpoint::default()),
         }
     }
-    fn save(&self, key: &str, json: &str, gap: Option<FleetGap>) -> Result<()> {
+    fn save(&self, key: &str, json: &str, gaps: &[FleetGap]) -> Result<()> {
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -206,8 +215,8 @@ impl<D: ScheduleDomain> Files<D> {
                 params![key, json],
             )
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        if let Some(gap) = gap {
-            let json = serde_json::to_string(&gap).map_err(|_| locate_error!(state_failed()))?;
+        for gap in gaps {
+            let json = serde_json::to_string(gap).map_err(|_| locate_error!(state_failed()))?;
             transaction
                 .execute(
                     "INSERT INTO gaps(id,event_json) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING",
