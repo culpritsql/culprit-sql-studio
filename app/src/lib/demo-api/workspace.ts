@@ -17,6 +17,12 @@ function routeChanged() {
   return { code: "query_failed", message: t("ui.scan_recovery.route_changed"), hint: null, detail: { "collection-stopped": "source-changed" } };
 }
 
+/** A demo fixture must describe the scan it replays. */
+export function demoScanRequest(snapshot: Report["snapshot"]) {
+  if (!snapshot.scan_request) throw new Error(`Demo fixture ${snapshot.connection} is missing scan_request`);
+  return snapshot.scan_request;
+}
+
 function reportSummary({ snapshot, summary }: Report): ConnectionInfo["last_report"] {
   return {
     format: snapshot.format,
@@ -27,7 +33,7 @@ function reportSummary({ snapshot, summary }: Report): ConnectionInfo["last_repo
     takeaway: summary.takeaway ?? null,
     headline_message: summary.headline_message,
     takeaway_message: summary.takeaway_message,
-    window_minutes: snapshot.scan_request?.window_minutes ?? null,
+    window_minutes: demoScanRequest(snapshot).window_minutes,
     product: snapshot.server.product,
     no_workload: snapshot.workload ? null : (summary.no_workload ?? t("ui.demo_api.no_query_history")),
   };
@@ -71,6 +77,12 @@ export function demoWorkspace(reports: readonly Report[], { firstRun, waitForSca
   const byAlias = (name: string) => connections.find((row) => row.name === name);
   const reportName = (name: string) => aliases.get(name) ?? name;
   const byConnection = (name: string) => byAlias(name)?.last_report ? samples.get(reportName(name)) ?? null : null;
+
+  /** A displayed scan can only use the samples recorded for that exact report. */
+  function displayedReport(name: string, reportId: string): Report | null {
+    const report = byConnection(name);
+    return reportId && report?.snapshot.id === reportId ? report : null;
+  }
 
   function knownConnection(name: string, ability?: Ability) {
     const connection = byAlias(name);
@@ -140,6 +152,7 @@ export function demoWorkspace(reports: readonly Report[], { firstRun, waitForSca
       });
     },
     byConnection,
+    displayedReport,
     reportName,
     knownConnection,
     savedConnection,

@@ -27,12 +27,14 @@ test("rename keeps the same report, query plan, editor catalog and approval targ
   expect(target.preference_scope).toBe(original.preference_scope);
   await expect(reports.latestReport(original, null, null)).rejects.toMatchObject({ code: "not_found" });
   const latest = await reports.latestReport(target, 45, null);
-  expect(latest?.snapshot.scan_request?.window_minutes).toBe(45);
+  const request = report.snapshot.scan_request;
+  if (!request) throw new Error("The rename test needs a captured scan request.");
+  expect(latest?.snapshot.scan_request).toEqual({ ...request, window_minutes: 45 });
   expect((await reports.reportAt(target, report.snapshot.id)).snapshot.scan_request).toEqual(report.snapshot.scan_request);
   expect(await reports.latestReport(target, 45, { id: "another-population", qualifiers: {} })).toBeNull();
   const query = report.snapshot.workload?.queries.find((entry) => entry.plan);
   if (!query?.plan) throw new Error("The demo needs a cached query plan for the rename test.");
-  expect(await plans.queryPlan(target.name, query.id, null)).toEqual(query.plan);
+  expect(await plans.queryPlan(target.name, query.id, null, report.snapshot.id)).toEqual(query.plan);
   expect((await editor.catalog(target.name)).tables).toHaveLength(report.snapshot.tables.length);
   expect((await editor.catalog(original.name)).tables).toHaveLength(0);
   await approvals.setAgentAccess(target, "off");
@@ -40,6 +42,32 @@ test("rename keeps the same report, query plan, editor catalog and approval targ
   const separate = demoWorkspace([fromRust<Report>(pg)]);
   expect(separate.connections()[0]).toMatchObject({ name: original.name, agent_access: "stats" });
   expect(demoWorkspace([report], { firstRun: true }).connections()).toEqual([]);
+});
+
+test("the demo identifies a fixture missing its scan request before offering a connection", () => {
+  const report = fromRust<Report>(pg);
+  report.snapshot.scan_request = null;
+  expect(() => demoWorkspace([report])).toThrow(`Demo fixture ${report.snapshot.connection} is missing scan_request`);
+});
+
+test("a missing or stale report cannot select the current dashboard, advice, waits or cached plan", async () => {
+  const report = fromRust<Report>(pg);
+  const workspace = demoWorkspace([report]);
+  const reports = demoReports(workspace);
+  const activity = demoActivity(workspace, "postgres");
+  const plans = demoPlans(workspace, "postgres");
+  const { connection, id, workload } = report.snapshot;
+  const query = workload?.queries.find((entry) => entry.plan);
+  if (!query?.plan) throw new Error("Expected a cached query plan");
+  expect(workspace.displayedReport(connection, id)).toBe(report);
+  expect(await plans.queryPlan(connection, query.id, null, id)).toEqual(query.plan);
+  for (const other of ["", "earlier-scan"]) {
+    expect(workspace.displayedReport(connection, other)).toBeNull();
+    await expect(reports.dashboard(connection, other)).rejects.toMatchObject({ code: "not_found" });
+    await expect(reports.indexAdvice(connection, other)).rejects.toMatchObject({ code: "not_found" });
+    await expect(activity.waits(connection, other)).rejects.toMatchObject({ code: "unsupported" });
+    await expect(plans.queryPlan(connection, query.id, null, other)).rejects.toMatchObject({ code: "unsupported" });
+  }
 });
 
 test("SSH changes retire pending scans even when the previous route returns before publication", async () => {
@@ -74,7 +102,7 @@ test("fixture fallbacks cannot grant commands the connection owner refuses", asy
   const plans = demoPlans(workspace, "mssql");
   await expect(activity.live(connection.name)).rejects.toEqual(refusal(connection.engine, "sessions"));
   await expect(activity.deadlocks(connection.name, 1)).rejects.toEqual(refusal(connection.engine, "deadlocks"));
-  await expect(plans.lastActualPlan(connection.name, "1", null)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
+  await expect(plans.lastActualPlan(connection.name, "1", null, connection.last_report!.id)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
   await expect(demoConnections(workspace).validatePasswordTarget(connection)).rejects.toMatchObject({ code: "invalid_input" });
 });
 

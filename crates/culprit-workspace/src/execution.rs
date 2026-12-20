@@ -223,12 +223,9 @@ impl Execution<'_> {
     ) -> Result<PreparedDashboard> {
         self.connections.require_current_route(route)?;
         let selection = route.clone();
-        let mut selected = self
-            .reports
-            .background(move |reports| {
-                saved_dashboard(&reports, &selection, crate::ReportTarget::displayed(None, window_minutes))
-            })
-            .await?;
+        let target = crate::ReportTarget::Latest(crate::ReportOptions::window(window_minutes));
+        let mut selected =
+            self.reports.background(move |reports| saved_dashboard(&reports, &selection, target)).await?;
         // An engine without sessions (SQLite) has none to read; its tile says so already.
         self.connections.require_current_route(route)?;
         if live && selected.engine.spec().abilities().sessions {

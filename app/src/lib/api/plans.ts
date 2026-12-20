@@ -10,9 +10,9 @@ import type { PlanSource } from "../plans";
 
 export interface PlansApi {
   explain(name: string, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
-  queryPlan(name: string, queryId: string, planId: string | null, reportId?: string, askedFor?: boolean): Promise<Plan>;
+  queryPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
-  lastActualPlan(name: string, queryId: string, planId: string | null, reportId?: string, askedFor?: boolean): Promise<Plan>;
+  lastActualPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** How far along a session's running statement is; `withPlan` asks for the plan too. */
   queryProgress(name: string, session: string, withPlan: boolean): Promise<QueryProgress>;
   parsePlan(text: string): Promise<Plan>;

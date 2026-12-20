@@ -26,8 +26,8 @@ export interface ReportsApi {
   drift(a: string, b: string): Promise<Drift>;
   /** The index advisor for the displayed report: indexes to add, to clean up, and tables to look at. */
   indexAdvice(name: string, reportId: string): Promise<IndexAdvice>;
-  /** The dashboard for the latest report with this window (no live read; the app polls sessions itself). */
-  dashboard(name: string, windowMinutes: number | null, reportId?: string): Promise<[Dashboard, string | null]>;
+  /** The dashboard for the displayed report. The app polls live sessions separately. */
+  dashboard(name: string, reportId: string): Promise<[Dashboard, string | null]>;
   /** Re-scan and compare with the displayed exact report, finding by finding. */
   verifyFindings(target: SavedConnectionTarget, reportId: string, ids: string[], askedFor?: boolean): Promise<Verification>;
   exportFinding(name: string, reportId: string, findingId: string, format: ExportFormat, options: ExportOptions): Promise<ExportFile>;
@@ -51,7 +51,7 @@ export function desktopReports(invoke: Invoke): ReportsApi {
     brief: (name, reportId, findingId) => invoke("brief", { name, reportId, findingId }),
     drift: (a, b) => invoke("drift", { a, b }),
     indexAdvice: (name, reportId) => invoke("index_advice", { name, reportId }),
-    dashboard: (name, windowMinutes, reportId) => invoke("dashboard", { name, windowMinutes, reportId }),
+    dashboard: (name, reportId) => invoke("dashboard", { name, reportId }),
     verifyFindings: (connection, reportId, ids, askedFor) => invoke("verify_findings", { target: savedConnectionTarget(connection), reportId, ids, askedFor }),
     exportFinding: (name, reportId, findingId, format, options) => invoke("export_finding", { name, reportId, findingId, format, options }),
   };

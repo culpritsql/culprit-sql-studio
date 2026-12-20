@@ -31,7 +31,7 @@ export class QueryPlanReads {
 
 export const queryPlanReads = new QueryPlanReads();
 
-export type PlanReadTarget = readonly [connection: string, reportId: string | undefined, queryId: string, planId: string | null, source: "plan" | "actual"];
+export type PlanReadTarget = readonly [connection: string, reportId: string, queryId: string, planId: string | null, source: "plan" | "actual"];
 
 // A plan component can remount on report publication. Only an action can leave a one-use request here.
 let requestedRead: string | null = null;

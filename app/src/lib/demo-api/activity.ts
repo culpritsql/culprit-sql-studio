@@ -12,7 +12,7 @@ import type { DemoWorkspace } from "./workspace";
 const DEADLOCKS = "deadlocks" satisfies Ability;
 
 export function demoActivity(
-  { knownConnection, reportName }: Pick<DemoWorkspace, "knownConnection" | "reportName">,
+  { knownConnection, reportName, displayedReport }: Pick<DemoWorkspace, "knownConnection" | "reportName" | "displayedReport">,
   fallbackEngine: Engine,
 ): ActivityApi {
   const endedSessions = new Map<string, Set<string>>();
@@ -36,7 +36,10 @@ export function demoActivity(
     };
   }
   return {
-    waits: async (name) => (await waitsSample())?.reports[reportName(name)] ?? null,
+    waits: async (name, reportId) => {
+      if (!displayedReport(name, reportId)) return unsupported();
+      return (await waitsSample())?.reports[reportName(name)] ?? null;
+    },
     // The demo replays a sample captured from the demo database, at a tenth of the real time.
     waitSample: async (name, seconds) => {
       knownConnection(name, "wait_sample");

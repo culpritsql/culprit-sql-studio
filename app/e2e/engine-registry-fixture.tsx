@@ -8,6 +8,7 @@ import { remember } from "../src/lib/prefs";
 import { loadConnections, openConnection } from "../src/lib/store";
 import { installSeventhProfile, seventh, unknownEngine } from "../src/test/seventh-engine";
 import { engineBadgeLogo } from "../src/lib/product-ui";
+import { fixtureProvenance, installHealthDashboard } from "./report-store";
 
 export function showBadges() {
   installSeventhProfile();
@@ -46,11 +47,11 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
   const connections = await client.connections();
   const original = connections.find((c) => c.name === "pg-demo")!;
   const sample = (await client.latestReport(original, 10080, null))!;
-  const [dashboard, binding] = await client.dashboard(original.name, 10080, sample.snapshot.id);
   const snapshot = sample.snapshot;
   const table = { ...snapshot.tables[0]!, schema: "observed", name: "orders", storage: null, last_analyze: null };
   const report: Report = {
     findings: [], locked: [], assessments: [], sections: [],
+    provenance: fixtureProvenance("engine-registry-fixture"),
     summary: { ...sample.summary, opportunities: 0, table_ddls: [] },
     snapshot: {
       ...snapshot, connection: name, server: {
@@ -68,11 +69,7 @@ export async function openFixtureWorkspace(unsupportedReport = false) {
   client.connections = async () => [...connections, { ...original, name, engine: seventh, auth: "none", last_report: null }];
   client.latestReport = async () => report;
   client.scan = async () => report;
-  client.waits = async () => null;
-  client.dashboard = async () => [{
-    ...dashboard, connection: name, headline: "No recorded health signals", attention: [],
-    tiles: dashboard.tiles.map((tile) => tile.key === "health" ? { ...tile, status: "good", items: [] } : tile),
-  }, binding];
+  await installHealthDashboard(sample.snapshot, report.snapshot);
   await loadConnections();
   await openConnection(name, { rescan: false });
 }

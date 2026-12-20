@@ -10,7 +10,7 @@ async function inject(page: Page, mode: "usage" | "unknown", id: string) {
     const state = getState(); if (state.report.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(state.report.report);
     const fixture = tempdbMetadataHealthReport(tempdbMetadataReport(mode));
-    setScanId(report, id);
+    await setScanId(report, id);
     copyDetail(report, fixture, "tempdb_metadata_memory");
     report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });

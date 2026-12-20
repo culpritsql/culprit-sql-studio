@@ -80,13 +80,13 @@ function WaitsContents({ report, initialTab, initialCategory, onClose, Health, w
   useEffect(() => {
     let live = true;
     api()
-      .then((client) => client.waits(connection, windowMinutes, reportId))
+      .then((client) => client.waits(connection, reportId))
       .then((r) => live && setLoaded({ status: "ready", report: r }))
       .catch((e) => live && setLoaded({ status: "error", error: errorMessage(e) }));
     return () => {
       live = false;
     };
-  }, [connection, language, reportId, windowMinutes]);
+  }, [connection, language, reportId]);
 
   if (loaded.status === "ready" && loaded.report) engineFacts(loaded.report.engine);
 

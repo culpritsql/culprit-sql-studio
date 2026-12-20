@@ -52,7 +52,7 @@ type State =
  * The actual run of a query: SQL Server's kept last actual plan when it has one, otherwise a calm explanation of why not
  * and the safe ways to get one (turn the setting on, measure once, or open it in the editor with real values).
  */
-export function LastActualRun(props: { connection: string; engine: Engine; query: QueryStat; planId: string | null; reportId?: string; look: PlanLook; actions?: ReactNode }) {
+export function LastActualRun(props: { connection: string; engine: Engine; query: QueryStat; planId: string | null; reportId: string; look: PlanLook; actions?: ReactNode }) {
   const { connection, engine, query, planId, reportId, look, actions } = props;
   const product = useStore((s) => currentReport(s)?.snapshot.server.product);
   const [state, setRun] = useState<State>({ status: "loading" });

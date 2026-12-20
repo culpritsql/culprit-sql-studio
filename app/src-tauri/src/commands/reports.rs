@@ -24,7 +24,7 @@ fn present_report(roster: &Roster, report: Report) -> Result<PresentedJson> {
     presentation::for_report(roster, &display, &display)
 }
 /// The workload window the app asked for, in minutes, rejecting zero or above 90 days.
-pub(crate) fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {
+fn requested_window(window_minutes: Option<u32>) -> Result<Option<u32>> {
     culprit_workspace::window::validate_optional_minutes(window_minutes)
 }
 
@@ -103,7 +103,7 @@ pub(super) async fn scan_report(
         ..defaults.with_window_minutes(window).map_err(DesktopError::for_call(asked_for))?
     };
     let (attempt, route) = ws
-        .observed_scan_for_target(&target.name, Some(&target.preference_scope), &options, retry)
+        .observed_scan_for_target(&target.name, &target.preference_scope, &options, retry)
         .await
         .map_err(DesktopError::for_call(asked_for))?;
     let attempt = match attempt {
@@ -217,20 +217,17 @@ pub(crate) async fn index_advice(
     })
     .await
 }
-/// The dashboard from the connection's latest report for the window; the app reads sessions itself, every few seconds.
+/// Read the displayed report. Live sessions are refreshed separately through the returned binding.
 #[tauri::command]
 pub(crate) async fn dashboard(
     ws: Ws<'_>,
     lang: AppLang<'_>,
     name: String,
-    window_minutes: Option<u32>,
-    report_id: Option<String>,
+    report_id: String,
 ) -> Result<(PresentedJson, Option<String>)> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let (dashboard, binding) = ws.execution().select_dashboard(
-            &name,
-            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
-        )?;
+        let (dashboard, binding) =
+            ws.execution().select_dashboard(&name, culprit_workspace::ReportTarget::Exact(&report_id))?;
         Ok((presentation::granted(ws.roster(), &dashboard)?, binding))
     })
     .await
@@ -238,22 +235,103 @@ pub(crate) async fn dashboard(
 #[cfg(test)]
 mod report_projection_tests {
     use super::*;
+    use crate::commands::{activity, connections, localization::AppLanguage, plans, reports};
+    use culprit_workspace::{NewConnection, Workspace};
+    use std::path::Path;
     use std::sync::Arc;
     use tauri::Manager;
+
+    fn saved_dashboard(home: &Path) -> (Workspace, String) {
+        let ws = Workspace::create_in(
+            home,
+            Arc::new(culprit_portable_roster::builtin_roster()),
+            Arc::new(culprit_workspace::secrets::Memory::default()),
+        )
+        .unwrap();
+        ws.connections()
+            .add(NewConnection {
+                name: "shop".into(),
+                input: "mssql://reader@replay.invalid/culprit_demo".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
+        let mut report = culprit_workspace::reports::load(fixture).unwrap();
+        report.snapshot.connection = "shop".into();
+        culprit_workspace::reports::save_for_connection(&ws, "shop", &report).unwrap();
+        (ws, report.snapshot.id)
+    }
+
+    #[test]
+    fn desktop_requires_the_displayed_report_and_explicit_ssh_choice() {
+        use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder, mock_context, noop_assets};
+
+        let home = std::env::temp_dir().join(format!("culprit-required-arguments-{}", std::process::id()));
+        let app = mock_builder()
+            .manage(AppLanguage::default())
+            .manage(Arc::new(Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster()))))
+            .invoke_handler(tauri::generate_handler![
+                reports::dashboard,
+                activity::waits,
+                plans::query_plan,
+                plans::last_actual_plan,
+                connections::parse_connection,
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let origin = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+        for (command, key) in [
+            ("dashboard", "reportId"),
+            ("waits", "reportId"),
+            ("query_plan", "reportId"),
+            ("last_actual_plan", "reportId"),
+            ("parse_connection", "ssh"),
+        ] {
+            let args = serde_json::json!({"name":"shop","windowMinutes":60,"queryId":"q","input":"db.invalid"});
+            let error = get_ipc_response(
+                &window,
+                tauri::webview::InvokeRequest {
+                    cmd: command.into(),
+                    callback: tauri::ipc::CallbackFn(0),
+                    error: tauri::ipc::CallbackFn(1),
+                    url: origin.parse().unwrap(),
+                    body: tauri::ipc::InvokeBody::Json(args),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.to_owned(),
+                },
+            )
+            .unwrap_err();
+            assert!(error.as_str().is_some_and(|message| message.contains(key)), "{command} returned {error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dashboard_and_waits_never_replace_a_missing_selection_with_the_latest_report() {
+        let home = std::env::temp_dir().join(format!("culprit-dashboard-selection-{}", std::process::id()));
+        let (ws, selected) = saved_dashboard(&home);
+        let app = tauri::test::mock_app();
+        assert!(app.manage(AppLanguage::default()));
+        assert!(app.manage(Arc::new(ws)));
+        let (board, binding) = dashboard(app.state(), app.state(), "shop".into(), selected.clone()).await.unwrap();
+        assert_eq!(board.0["report_id"], selected);
+        assert!(binding.is_some());
+        assert!(activity::waits(app.state(), app.state(), "shop".into(), selected).await.unwrap().is_some());
+        let missing = "20251120T000000Z".to_owned();
+        assert!(dashboard(app.state(), app.state(), "shop".into(), missing.clone()).await.is_err());
+        assert!(activity::waits(app.state(), app.state(), "shop".into(), missing).await.is_err());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[tokio::test]
     async fn dashboard_refuses_an_excluded_report_before_rendering() {
         let home = std::env::temp_dir().join(format!("culprit-dashboard-admission-{}", std::process::id()));
+        let (_, selected) = saved_dashboard(&home);
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
-        let ws = Arc::new(culprit_workspace::Workspace::open_in(&home, roster));
-        let fixture =
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
-        let report = culprit_workspace::reports::load(fixture).unwrap();
-        culprit_workspace::reports::save(&ws.reports().directory("shop").unwrap(), &report).unwrap();
         let app = tauri::test::mock_app();
-        assert!(app.manage(crate::commands::localization::AppLanguage::default()));
-        assert!(app.manage(ws));
-        let error = dashboard(app.state(), app.state(), "shop".into(), None, None).await.unwrap_err();
+        assert!(app.manage(AppLanguage::default()));
+        assert!(app.manage(Arc::new(Workspace::open_in(&home, roster))));
+        let error = dashboard(app.state(), app.state(), "shop".into(), selected).await.unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
         assert_eq!(error.message, "Can't tell which database engine this is");

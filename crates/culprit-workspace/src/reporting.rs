@@ -199,15 +199,6 @@ pub enum ReportTarget<'a> {
     Exact(&'a str),
 }
 
-impl<'a> ReportTarget<'a> {
-    pub fn displayed(report_id: Option<&'a str>, window_minutes: Option<u32>) -> Self {
-        match report_id {
-            Some(id) => Self::Exact(id),
-            None => Self::Latest(ReportOptions::window(window_minutes)),
-        }
-    }
-}
-
 impl Default for ReportTarget<'_> {
     fn default() -> Self {
         Self::Latest(ReportOptions::default())

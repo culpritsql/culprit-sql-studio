@@ -247,7 +247,7 @@ mod tests {
             .unwrap();
         let fixture: culprit_core::Report =
             serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
-        for (id, minutes) in [("20261001T010000", 1), ("20261001T020000", MAX_WINDOW_MINUTES)] {
+        for (id, minutes) in [("20261001T010000Z", 1), ("20261001T020000Z", MAX_WINDOW_MINUTES)] {
             let mut report = fixture.clone();
             report.snapshot.id = id.into();
             report.snapshot.connection = "shop".into();
@@ -261,7 +261,7 @@ mod tests {
         );
         assert_eq!(
             ws.reports().latest("shop", crate::ReportOptions::window(Some(1))).unwrap().unwrap().snapshot.id,
-            "20261001T010000"
+            "20261001T010000Z"
         );
         assert_eq!(
             ws.reports()
@@ -270,7 +270,7 @@ mod tests {
                 .unwrap()
                 .snapshot
                 .id,
-            "20261001T020000"
+            "20261001T020000Z"
         );
         assert_eq!(
             ws.reports().latest("shop", crate::ReportOptions::window(Some(u32::MAX))).unwrap_err().code,

@@ -12,19 +12,23 @@ async function showSnapshot(page: Page, snapshot: Snapshot, view: "dashboard" | 
   await openConnection(page, "mssql-demo");
   await waitForReport(page);
   await page.evaluate(async ({ path, snapshot, view }) => {
-    const store = await import(path) as typeof import("../src/lib/store");
+    const store = await import(path) as typeof import("./report-store");
     const { active, connections, report } = store.getState();
     if (!active || report.status !== "ready") throw new Error("expected saved report");
-    // Install the captured evidence under the demo alias used for dashboard sidecars.
-    const displayed = { ...snapshot, connection: active };
+    const displayed = {
+      snapshot: { ...snapshot, connection: active }, sections: [], findings: [], locked: [], assessments: [],
+      provenance: store.fixtureProvenance("clickhouse-health-fixture"),
+      summary: { ...report.report.summary, opportunities: 0, table_ddls: [] },
+    };
+    await store.installHealthDashboard(report.report.snapshot, displayed.snapshot);
     const saved = connections.map((row) => row.name !== active ? row : {
       ...row, engine: snapshot.server.engine, preference_scope: "clickhouse-fixture", database: snapshot.server.database,
     });
     store.setState({
-      view, active, connections: saved, report: { ...report, report: { ...report.report, snapshot: displayed } },
+      view, active, connections: saved, report: { ...report, report: displayed },
       query: snapshot.workload?.queries[0]?.id ?? null,
     });
-  }, { path: "/src/lib/store.ts", snapshot, view });
+  }, { path: "/e2e/report-store.ts", snapshot, view });
 }
 
 test("a ClickHouse failure opens its native evidence and copies a selection for that exact execution", async ({ page, context }) => {

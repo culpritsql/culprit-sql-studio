@@ -2,7 +2,6 @@
 use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
-use super::reports::requested_window;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::LiveState;
 use culprit_model::error::Result;
@@ -53,20 +52,16 @@ fn dashboard_live_reply(
     culprit_workspace::validate_dashboard_live(roster, &reply)?;
     granted(roster, &reply)
 }
-/// Where the latest scan's database time went, by wait category with the queries behind each.
+/// Where the displayed scan's database time went, by wait category with the queries behind each.
 #[tauri::command]
 pub(crate) async fn waits(
     ws: Ws<'_>,
     lang: AppLang<'_>,
     name: String,
-    window_minutes: Option<u32>,
-    report_id: Option<String>,
+    report_id: String,
 ) -> Result<Option<culprit_model::waits::WaitsReport>> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.reports().waits(
-            &name,
-            culprit_workspace::ReportTarget::displayed(report_id.as_deref(), requested_window(window_minutes)?),
-        )
+        ws.reports().waits(&name, culprit_workspace::ReportTarget::Exact(&report_id))
     })
     .await
 }

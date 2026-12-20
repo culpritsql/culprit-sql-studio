@@ -49,13 +49,13 @@ pub(crate) async fn query_plan(
     name: String,
     query_id: String,
     plan_id: Option<String>,
-    report_id: Option<String>,
+    report_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
     let request = culprit_workspace::QueryPlanRequest {
         query_id: &query_id,
         plan_id: plan_id.as_deref(),
-        report_id: report_id.as_deref(),
+        report_id: Some(&report_id),
     };
     lang.current()
         .run_async(async {
@@ -72,13 +72,13 @@ pub(crate) async fn last_actual_plan(
     name: String,
     query_id: String,
     plan_id: Option<String>,
-    report_id: Option<String>,
+    report_id: String,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
     let request = culprit_workspace::QueryPlanRequest {
         query_id: &query_id,
         plan_id: plan_id.as_deref(),
-        report_id: report_id.as_deref(),
+        report_id: Some(&report_id),
     };
     lang.current()
         .run_async(async {

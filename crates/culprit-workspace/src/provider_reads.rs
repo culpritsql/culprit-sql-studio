@@ -226,23 +226,12 @@ impl crate::Workspace {
         Ok(ProjectedRead::finish(observation, result))
     }
 
-    /// Return the exact saved route that supplied admission, including pre-admission failures.
-    pub async fn observed_scan<'a>(
-        &self,
-        name: &str,
-        request: impl Into<ScanRequest<'a>>,
-        retry: Option<&culprit_protocol::ScanRecoveryRoute>,
-    ) -> culprit_model::error::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)>
-    {
-        self.observed_scan_for_target(name, None, request, retry).await
-    }
-
     /// An interactive client supplies the endpoint it displayed. A separate alias lookup here
     /// could switch the scan to a different database after the client selected a saved report.
     pub async fn observed_scan_for_target<'a>(
         &self,
         name: &str,
-        preference_scope: Option<&str>,
+        preference_scope: &str,
         request: impl Into<ScanRequest<'a>>,
         retry: Option<&culprit_protocol::ScanRecoveryRoute>,
     ) -> culprit_model::error::Result<(culprit_core::ObservedScanAttempt, Option<culprit_protocol::ScanRecoveryRoute>)>
@@ -253,17 +242,9 @@ impl crate::Workspace {
 
         let observation = self.begin_provider_read(ProviderReadKind::Scan)?;
         let operation = observation.operation()?;
-        let changed = || culprit_model::error_detail::CollectionStop::SourceChanged.error();
-        let selected = match preference_scope {
-            Some(scope) => self.saved_report_route(name, scope),
-            None => self.connections().saved_route(name),
-        }
-        .map_err(|error| {
-            if retry.is_some() && error.code == culprit_model::error::ErrorCode::NotFound { changed() } else { error }
-        })
-        .and_then(|route| {
+        let selected = self.saved_report_route(name, preference_scope).and_then(|route| {
             if retry.is_some_and(|expected| *expected != scan_recovery_route(&route)) {
-                return Err(changed());
+                return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
             }
             Ok(route)
         });

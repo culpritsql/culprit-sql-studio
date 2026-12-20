@@ -34,7 +34,7 @@ test("original instance history folds, pages and resets on immutable saved repor
     const { getState, setState, setScanId, sectionBody } = await import(storePath) as typeof import("./report-store"); const current = getState().report;
     if (current.status !== "ready") throw new Error("owned demo report required");
     const report = structuredClone(current.report);
-    setScanId(report, `${report.snapshot.id}-other-original`);
+    await setScanId(report, `${report.snapshot.id}-other-original`);
     const history = sectionBody(report, "native", "managed_instance_resources")!;
     history.source_state = "unavailable"; history.intervals = []; history.observed_at = null; history.native_source = null; history.native_rows = null; history.recorded_rows = null; history.observed_rows = 0; history.read_complete = false; history.from = null; history.until = null;
     setState({ report: { ...current, report } });

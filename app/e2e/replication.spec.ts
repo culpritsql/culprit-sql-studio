@@ -11,7 +11,7 @@ async function inject(page: Page, view: ReplicationReport) {
     const state = getState();
     if (state.report.status !== "ready") throw new Error("A ready report is required");
     const report = structuredClone(state.report.report);
-    setScanId(report, `${report.snapshot.id}:replication-replacement`);
+    await setScanId(report, `${report.snapshot.id}:replication-replacement`);
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
     report.snapshot.sources = [];

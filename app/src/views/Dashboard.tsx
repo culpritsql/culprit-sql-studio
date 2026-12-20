@@ -47,7 +47,7 @@ import {
 
 /**
  * One database at a glance: fourteen tiles, each a plain sentence, a small honest picture and a door to the view that
- * explains it. Composed from the latest scan by the same code as `culprit dashboard`; sessions are read live.
+ * explains it. Composed from the displayed scan by the same code as `culprit dashboard`. Sessions are read live.
  */
 export default function Dashboard({ report, connection }: { report: Report; connection: ConnectionInfo }) {
   const windowMinutes = useStore((s) => s.windowMinutes);
@@ -56,7 +56,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
   const [waits, setWaits] = useState<{ tab: WaitsTab; category?: string } | null>(null);
   const scope = JSON.stringify([connection.name, connection.engine, windowMinutes, report.snapshot.id, language]);
   const loaded = useResource(scope, async (_, signal) =>
-    (await api(signal)).dashboard(connection.name, windowMinutes, report.snapshot.id));
+    (await api(signal)).dashboard(connection.name, report.snapshot.id));
   const selected = loaded.status === "ready" ? loaded.value : null;
   const live = useLiveNow(connection.name, can(connection.engine, "sessions"), selected, scope);
   const gridRef = useRef<HTMLDivElement>(null);

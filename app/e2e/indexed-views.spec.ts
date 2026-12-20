@@ -35,7 +35,7 @@ test("Health folds indexed views separately from table indexes and resets a with
     const current = getState().report;
     if (current.status !== "ready") throw new Error("A settled report is required");
     const report = structuredClone(current.report);
-    setScanId(report, `${report.snapshot.id}-withdrawn`);
+    await setScanId(report, `${report.snapshot.id}-withdrawn`);
     const views = sectionBody(report, "native", "indexed_views")!;
     setNative(report, { kind: "indexed_views", body: views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary })) });
     setState({ report: { ...current, report } });

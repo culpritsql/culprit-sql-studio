@@ -10,7 +10,7 @@ async function inject(page: Page, unavailable = false) {
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The owned demo report must be ready");
     const report = structuredClone(current.report);
-    setScanId(report, `full-text-presentation-${unavailable ? "withdrawn" : "recorded"}`);
+    await setScanId(report, `full-text-presentation-${unavailable ? "withdrawn" : "recorded"}`);
     const original = fullTextPopulationReport();
     setNative(report, { kind: "full_text_populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
       read_complete: false, entries: [], summary: words["view.full_text_populations.sharing_withheld"],

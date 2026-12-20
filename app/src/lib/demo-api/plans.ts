@@ -11,7 +11,7 @@ import { actualSample, liveSample, shareSample } from "./fixtures";
 import { exportStem, samplePage } from "./sharing";
 import type { DemoWorkspace } from "./workspace";
 
-type PlanAccess = Pick<DemoWorkspace, "knownConnection" | "reportName" | "byConnection">;
+type PlanAccess = Pick<DemoWorkspace, "knownConnection" | "reportName" | "displayedReport">;
 
 function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEngine: Engine): PlansApi["queryProgress"] {
   return async (name, session, withPlan) => {
@@ -43,22 +43,23 @@ function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEng
 }
 
 export function demoPlans(workspace: PlanAccess, fallbackEngine: Engine): PlansApi {
-  const { knownConnection, reportName, byConnection } = workspace;
-  const findQuery = (name: string, queryId: string) => queryLookup(byConnection(name)?.snapshot.workload?.queries)(queryId);
+  const { knownConnection, reportName, displayedReport } = workspace;
+  const findQuery = (name: string, reportId: string, queryId: string) =>
+    queryLookup(displayedReport(name, reportId)?.snapshot.workload?.queries)(queryId);
   return {
     queryProgress: replayProgress(workspace, fallbackEngine),
     explain: unsupported,
-    lastActualPlan: async (name, queryId) => {
+    lastActualPlan: async (name, queryId, _planId, reportId) => {
       knownConnection(name, "last_actual_plan");
-      const query = findQuery(name, queryId);
+      const query = findQuery(name, reportId, queryId);
       const plan = query && (await actualSample())?.last_actual[reportName(name)]?.[query.id];
       return (
         plan ??
         Promise.reject({ code: "not_found", message: t("ui.demo_api.plan_not_cached"), hint: t("ui.demo_api.plan_not_cached_hint") })
       );
     },
-    queryPlan: async (name, queryId, planId) => {
-      const query = findQuery(name, queryId);
+    queryPlan: async (name, queryId, planId, reportId) => {
+      const query = findQuery(name, reportId, queryId);
       const history = query?.plan_history;
       if (planId && history?.captured_plan_id === planId && history.captured_plan) return history.captured_plan;
       if (planId && history?.kind === "cache") return unsupported();

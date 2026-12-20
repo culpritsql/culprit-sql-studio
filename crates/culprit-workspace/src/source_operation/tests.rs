@@ -1408,7 +1408,7 @@ async fn displayed_endpoint_binds_cached_reports_and_first_scan_before_provider_
         assert_eq!(report.snapshot.id, id);
     }
     let (attempt, retry) = ws
-        .observed_scan_for_target("pilot", Some(&original.preference_scope), &SnapshotOptions::default(), None)
+        .observed_scan_for_target("pilot", &original.preference_scope, &SnapshotOptions::default(), None)
         .await
         .unwrap();
     let culprit_core::ObservedScanAttempt::Failed { error, .. } = attempt else {
@@ -1457,16 +1457,10 @@ fn an_ssh_retarget_hides_only_the_interactive_cache_and_card_until_the_first_sca
     assert!(crate::agent::AgentRead::report_scope_denied(&refusal));
     assert!(ws.reports().latest("pilot", crate::ReportOptions::default()).is_err());
 
-    // Earlier latest pointers had no provenance. Only the private report carried the route.
+    // The pointer is a hint. Forging it cannot authorize replay from a different owner.
     let directory = ws.reports().directory("pilot").unwrap();
     let latest = directory.join("latest.json");
     let mut previous: serde_json::Value = serde_json::from_slice(&std::fs::read(&latest).unwrap()).unwrap();
-    previous.as_object_mut().unwrap().remove("_culprit_owner").unwrap();
-    std::fs::write(&latest, serde_json::to_vec(&previous).unwrap()).unwrap();
-    assert!(connections.get("pilot").unwrap().last_report.is_none());
-    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
-
-    // The pointer is a hint. Forging it cannot authorize replay from a different owner.
     let current = connections.saved_route("pilot").unwrap();
     previous["_culprit_owner"] = crate::reports::report_route(&current.stored).unwrap().into();
     std::fs::write(&latest, serde_json::to_vec(&previous).unwrap()).unwrap();
@@ -1513,18 +1507,40 @@ fn rotating_only_the_ssh_identity_preserves_preferences_but_detaches_the_previou
 }
 
 #[test]
-fn a_legacy_unowned_scan_stays_visible_and_replayable_without_a_route_stamp() {
+fn an_unstamped_latest_pointer_never_borrows_ownership_from_the_report() {
     let home = tempfile::tempdir().unwrap();
     let ws = configured(home.path(), &Arc::new(State::default()));
     let saved: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-    crate::reports::save(&ws.reports().directory("pilot").unwrap(), &saved).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &saved).unwrap();
     let current = ws.connections().get("pilot").unwrap();
+    let read = |target| ws.report_for_target("pilot", &current.preference_scope, target);
     assert_eq!(current.last_report.unwrap().id, saved.snapshot.id);
-    for target in [crate::ReportTarget::default(), crate::ReportTarget::Exact(&saved.snapshot.id)] {
-        let report = ws.report_for_target("pilot", &current.preference_scope, target).unwrap().unwrap();
-        assert_eq!(report.snapshot.id, saved.snapshot.id);
-    }
+    assert_eq!(read(crate::ReportTarget::default()).unwrap().unwrap().snapshot.id, saved.snapshot.id);
+
+    let directory = ws.reports().directory("pilot").unwrap();
+    let latest = directory.join("latest.json");
+    let mut pointer: serde_json::Value = serde_json::from_slice(&std::fs::read(&latest).unwrap()).unwrap();
+    pointer.as_object_mut().unwrap().remove("_culprit_owner").unwrap();
+    std::fs::write(&latest, serde_json::to_vec(&pointer).unwrap()).unwrap();
+    assert!(ws.connections().get("pilot").unwrap().last_report.is_none());
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+    let exact = crate::ReportTarget::Exact(&saved.snapshot.id);
+    assert_eq!(read(exact).unwrap().unwrap().snapshot.id, saved.snapshot.id);
+
+    // A standalone write stays available to explicit readers, without advertising a saved route.
+    crate::reports::save(&directory, &saved).unwrap();
+    assert!(ws.connections().get("pilot").unwrap().last_report.is_none());
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+    assert!(read(exact).unwrap().unwrap().snapshot.redaction_stamps.is_none());
+    let detached = ws.reports().latest("pilot", Default::default()).unwrap().unwrap();
+    assert_eq!(detached.snapshot.id, saved.snapshot.id);
+    assert!(detached.snapshot.redaction_stamps.is_none());
+
+    // A missing hint is a cache miss even if the underlying document is unreadable.
+    std::fs::write(crate::reports::report_path(&directory, &saved.snapshot.id).unwrap(), b"{").unwrap();
+    assert!(read(crate::ReportTarget::default()).unwrap().is_none());
+    assert!(read(exact).is_err());
 }
 
 #[test]
@@ -2267,7 +2283,9 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     drop(owning_second);
 
-    let (attempt, target) = ws.observed_scan("orders", &SnapshotOptions::default(), None).await.unwrap();
+    let displayed_scope = second.stored.preference_scope();
+    let options = SnapshotOptions::default();
+    let (attempt, target) = ws.observed_scan_for_target("orders", &displayed_scope, &options, None).await.unwrap();
     let error = match attempt {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a fenced route cannot start a scan"),
@@ -2304,8 +2322,12 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     let pending = ws.collection_admission_summary().await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].status.observation_id.as_deref(), Some(first_id.as_str()));
-    for name in ["orders", "moved"] {
-        let (attempt, retry) = ws.observed_scan(name, &SnapshotOptions::default(), Some(&target)).await.unwrap();
+    for (name, scope) in [
+        ("orders", ws.connections().get("orders").unwrap().preference_scope),
+        ("moved", ws.connections().get("moved").unwrap().preference_scope),
+        ("missing", displayed_scope),
+    ] {
+        let (attempt, retry) = ws.observed_scan_for_target(name, &scope, &options, Some(&target)).await.unwrap();
         let ObservedScanAttempt::Failed { error, .. } = attempt else {
             panic!("a stale recovery action must refuse before provider setup");
         };
@@ -2361,7 +2383,8 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     drop(ws);
     let ws = workspace(home.path(), &state);
     let options = SnapshotOptions::default();
-    let (fenced, target) = ws.observed_scan("pilot", &options, None).await.unwrap();
+    let scope = ws.connections().get("pilot").unwrap().preference_scope;
+    let (fenced, target) = ws.observed_scan_for_target("pilot", &scope, &options, None).await.unwrap();
     let error = match fenced {
         ObservedScanAttempt::Failed { error, .. } | ObservedScanAttempt::NativeWorkUnconfirmed { error, .. } => error,
         _ => panic!("a retargeted route with outstanding work must stay fenced"),
@@ -2392,14 +2415,15 @@ async fn retargeted_scan_keeps_the_original_start_and_requires_a_fresh_action() 
     assert!(!verified.record.status.source_quiescence_required);
     assert!(!verified.can_retry);
 
-    let (stale, _) = ws.observed_scan("pilot", &options, Some(&first_binding)).await.unwrap();
+    let (stale, retry) = ws.observed_scan_for_target("pilot", &scope, &options, Some(&first_binding)).await.unwrap();
     let ObservedScanAttempt::Failed { error, .. } = stale else {
         panic!("an outdated retry must fail before provider setup");
     };
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_eq!(retry.as_ref(), Some(&first_binding));
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
 
-    let (fresh, captured) = ws.observed_scan("pilot", &options, None).await.unwrap();
+    let (fresh, captured) = ws.observed_scan_for_target("pilot", &scope, &options, None).await.unwrap();
     assert!(matches!(fresh, ObservedScanAttempt::Complete { .. }), "{fresh:?}");
     assert_eq!(captured.as_ref(), Some(&latest));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);

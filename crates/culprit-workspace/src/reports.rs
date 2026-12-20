@@ -241,10 +241,12 @@ fn scan_time(taken_at: &str, id: Option<&str>) -> Option<chrono::DateTime<chrono
 }
 
 fn locator_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    let timestamp = id.split_inclusive('Z').next()?;
-    let time = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ")
-        .ok()
-        .or_else(|| chrono::NaiveDateTime::parse_from_str(id.get(..15)?, "%Y%m%dT%H%M%S").ok())?;
+    let timestamp = match id.split_once("-population-") {
+        Some((timestamp, key)) if culprit_model::valid_digest(key) => timestamp,
+        Some(_) => return None,
+        None => id,
+    };
+    let time = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ").ok()?;
     Some(time.and_utc())
 }
 
@@ -1545,11 +1547,11 @@ mod tests {
                 });
             r
         };
-        let old = make("20261018T100000", "2026-10-18T10:00:00Z");
+        let old = make("20261018T100000Z", "2026-10-18T10:00:00Z");
         save(&dir, &old).unwrap();
-        let future = make("20261018T130000", "2026-10-18T13:00:00Z");
+        let future = make("20261018T130000Z", "2026-10-18T13:00:00Z");
         save(&dir, &future).unwrap();
-        let mut wrong = make("20261018T110000", "2026-10-18T11:00:00Z");
+        let mut wrong = make("20261018T110000Z", "2026-10-18T11:00:00Z");
         wrong.snapshot.server.database = "another_database".into();
         save(&dir, &wrong).unwrap();
         let contents = || -> Vec<_> {
@@ -1564,7 +1566,7 @@ mod tests {
                 .collect()
         };
         let original = contents();
-        let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
+        let mut current = make("20261018T120000Z", "2026-10-18T12:00:00Z").snapshot;
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
@@ -1581,7 +1583,7 @@ mod tests {
         );
         assert_eq!(contents(), original);
         // A matching probe uptime cannot let the nearest point's unknown counter generation borrow an older one.
-        let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");
+        let mut unknown = make("20261018T113000Z", "2026-10-18T11:30:00Z");
         unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
@@ -1593,22 +1595,37 @@ mod tests {
     fn an_hours_scan_keeps_its_own_latest_pointer() {
         let dir = std::env::temp_dir().join(format!("culprit-reports-window-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        save(&dir, &fixture_report("20261013T080000", MINUTES_PER_DAY)).expect("save the day scan");
-        save(&dir, &fixture_report("20261013T090000", 360)).expect("save the 6h scan");
+        save(&dir, &fixture_report("20261013T080000Z", MINUTES_PER_DAY)).expect("save the day scan");
+        save(&dir, &fixture_report("20261013T090000Z", 360)).expect("save the 6h scan");
 
         assert!(dir.join("latest-6h.json").exists());
         // The 6-hour scan doesn't take the 24-hour window's place.
         let id = |window: Option<u32>| latest(&dir, window).expect("read").expect("a report").snapshot.id;
-        assert_eq!(id(Some(MINUTES_PER_DAY)), "20261013T080000");
-        assert_eq!(id(Some(360)), "20261013T090000");
-        assert_eq!(id(None), "20261013T090000");
+        assert_eq!(id(Some(MINUTES_PER_DAY)), "20261013T080000Z");
+        assert_eq!(id(Some(360)), "20261013T090000Z");
+        assert_eq!(id(None), "20261013T090000Z");
         // An earlier scan that finishes later cannot replace the newer global or per-window pointer.
-        save(&dir, &fixture_report("20261013T083000", 360)).unwrap();
-        assert_eq!(id(None), "20261013T090000");
-        assert_eq!(id(Some(360)), "20261013T090000");
+        save(&dir, &fixture_report("20261013T083000Z", 360)).unwrap();
+        assert_eq!(id(None), "20261013T090000Z");
+        assert_eq!(id(Some(360)), "20261013T090000Z");
         let summary = latest_summary(&dir, Some(360)).expect("6h summary");
         assert_eq!(summary.window_minutes, Some(360));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opaque_report_ids_do_not_supply_timestamps_or_fractional_precision() {
+        let at = "2026-10-21T10:00:00Z";
+        for id in [
+            "20261021T100000",
+            "20261021T100000-archive",
+            "20261021T100000.900Z-archive",
+            "20261021T100000.900Z-population-custom",
+        ] {
+            assert!(valid_report_id(id));
+            assert!(locator_time(id).is_none());
+            assert_eq!(scan_time(at, Some(id)), scan_time(at, None));
+        }
     }
 
     #[test]
@@ -1643,7 +1660,7 @@ mod tests {
     fn historical_snapshot_loads_skip_findings_and_retained_diffs() {
         let dir = std::env::temp_dir().join(format!("culprit-snapshot-stream-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut report = fixture_report("20261018T100000", 60);
+        let mut report = fixture_report("20261018T100000Z", 60);
         let event = culprit_core::ChangeEvent::new(
             culprit_model::events::EventKind::Setting,
             culprit_model::events::EventSource::Database,

@@ -159,7 +159,7 @@ test("Desktop startup loads the selected report and removes a mark through its o
   const target = { name, preference_scope: connection.preference_scope };
   expect(first("latest_report")).toMatchObject({ target, windowMinutes: 10080 });
   expect(first("scan")).toMatchObject({ target, windowMinutes: 10080 });
-  expect(first("dashboard")).toEqual({ name, reportId: snapshot.id, windowMinutes: 10080 });
+  expect(first("dashboard")).toEqual({ name, reportId: snapshot.id });
   expect(first("dashboard_live")).toEqual({ name, reportId: snapshot.id, binding: "saved binding" });
   expect(first("unmark")).toEqual({ name, id: "Deploy:Blue" });
   await verifyDesktop();
