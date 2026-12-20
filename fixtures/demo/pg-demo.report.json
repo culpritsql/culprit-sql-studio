@@ -3283,6 +3283,11 @@
         },
         {
           "healthy": "under 80% of max_connections is healthy",
+          "healthy_message": {
+            "arguments": {},
+            "key": "provider.postgres.signal.connections_healthy",
+            "kind": "catalog"
+          },
           "key": "connections",
           "label": "Connections in use (whole server)",
           "label_message": {

@@ -2812,6 +2812,11 @@
         },
         {
           "healthy": "under 80% of max_connections is healthy",
+          "healthy_message": {
+            "arguments": {},
+            "key": "provider.mysql.signal.connections.healthy",
+            "kind": "catalog"
+          },
           "key": "connections",
           "label": "Connections in use (whole server)",
           "label_message": {

@@ -2,6 +2,23 @@
   "assessments": [],
   "findings": [],
   "locked": [],
+  "provenance": {
+    "analyzer": {
+      "component": "report-section-fixture",
+      "revision": null,
+      "version": null
+    },
+    "baselines": [],
+    "collection": null,
+    "extensions": [],
+    "origin": "prepared-report",
+    "pipeline": {
+      "checks": [],
+      "prepare": [],
+      "refine": []
+    },
+    "previous_analyzer": null
+  },
   "sections": [
     {
       "header": {

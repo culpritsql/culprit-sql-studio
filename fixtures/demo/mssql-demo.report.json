@@ -4823,7 +4823,7 @@
           "label_message": {
             "arguments": {
               "whole": {
-                "kind": "text",
+                "kind": "keyword",
                 "value": "server"
               }
             },
@@ -4843,7 +4843,7 @@
           "label_message": {
             "arguments": {
               "whole": {
-                "kind": "text",
+                "kind": "keyword",
                 "value": "server"
               }
             },
@@ -4902,7 +4902,7 @@
           "label_message": {
             "arguments": {
               "whole": {
-                "kind": "text",
+                "kind": "keyword",
                 "value": "instance"
               }
             },
