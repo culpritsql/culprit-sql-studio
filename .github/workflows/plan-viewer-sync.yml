@@ -44,6 +44,7 @@ on:
       - "dev/browser/**"
       - "dev/browser_cli.py"
       - ".github/scripts/check_browser_surface.py"
+      - ".github/scripts/configure_ubuntu_mirror.py"
       - ".github/scripts/stage_wasm_repo.py"
       - ".github/scripts/stage_plan_viewer_repo.py"
       - "dev/build-wasm.py"

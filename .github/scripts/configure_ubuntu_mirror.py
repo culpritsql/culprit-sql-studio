@@ -1,32 +1,38 @@
 #!/usr/bin/env python3
-"""Use an independent Ubuntu mirror on ephemeral CI runners, retaining APT's signing policy."""
+"""Keep a runner's local Ubuntu archive and add independent HTTPS mirrors for failover."""
 
 from pathlib import Path
 import re
 
-# Canonical's DNS outage on 2026-11-11 blocked all three default runner mirrors.
-# Keep independent HTTPS mirrors ahead of Canonical's archive so mirror+file lists
-# fail over across distinct operators instead of collapsing onto a single host.
-UBUNTU_MIRRORS = (
-    "https://mirrors.edge.kernel.org/ubuntu",
-    "https://mirrors.ocf.berkeley.edu/ubuntu",
-    "http://azure.archive.ubuntu.com/ubuntu",
+# A slow mirror can keep transferring data without ever hitting APT's connection timeout.
+# Retain the local archive only where the runner already advertises it, including its scheme.
+RUNNER_ARCHIVES = ("https://azure.archive.ubuntu.com/ubuntu", "http://azure.archive.ubuntu.com/ubuntu")
+# Independent operators remain available during an ubuntu.com DNS outage.
+INDEPENDENT_ARCHIVE = "https://mirrors.ocf.berkeley.edu/ubuntu"
+FALLBACK_MIRRORS = (
+    INDEPENDENT_ARCHIVE,
     "https://archive.ubuntu.com/ubuntu",
+    "https://mirrors.edge.kernel.org/ubuntu",
 )
-UBUNTU_MIRROR = UBUNTU_MIRRORS[0]
 APT_NETWORK_CONF = (
+    'Acquire::Languages "none";\n'
     'Acquire::ForceIPv4 "true";\n'
     'Acquire::Retries "3";\n'
     'Acquire::http::Timeout "10";\n'
     'Acquire::https::Timeout "10";\n'
 )
-MIRROR_LIST = "".join(
-    f"{mirror}\tpriority:{priority}\n"
-    for priority, mirror in enumerate(UBUNTU_MIRRORS, start=1)
-)
 DEFAULT_ARCHIVE = re.compile(
     r"https?://(?:azure\.archive|archive|security)\.ubuntu\.com/ubuntu/?(?=\s|$)"
 )
+
+
+def runner_mirror_list(original: str) -> str:
+    urls = {line.split()[0].rstrip("/") for line in original.splitlines() if line.strip()}
+    if not any(DEFAULT_ARCHIVE.fullmatch(url) or url in FALLBACK_MIRRORS for url in urls):
+        return original
+    local = next((url for url in RUNNER_ARCHIVES if url in urls), None)
+    mirrors = (local, *FALLBACK_MIRRORS) if local else FALLBACK_MIRRORS
+    return "".join(f"{url}\tpriority:{priority}\n" for priority, url in enumerate(mirrors, start=1))
 
 
 def configure_mirror(apt_directory: Path) -> int:
@@ -38,28 +44,23 @@ def configure_mirror(apt_directory: Path) -> int:
     sources = [apt_directory / "sources.list"]
     sources.extend(apt_directory.glob("sources.list.d/*.list"))
     sources.extend(apt_directory.glob("sources.list.d/*.sources"))
+    # GitHub runners use mirror+file sources. Keep their references and update the underlying lists.
+    sources.extend(apt_directory.glob("*mirrors*.txt"))
     changed = 0
     for source in sources:
         if not source.is_file():
             continue
         original = source.read_text()
-        updated = DEFAULT_ARCHIVE.sub(UBUNTU_MIRROR, original)
+        if source.suffix == ".txt":
+            updated = runner_mirror_list(original)
+        else:
+            updated = DEFAULT_ARCHIVE.sub(INDEPENDENT_ARCHIVE, original)
         if updated != original:
             source.write_text(updated)
-            changed += 1
-    # GitHub runner images also use mirror+file URIs backed by *mirrors*.txt lists.
-    for mirror_file in apt_directory.glob("*mirrors*.txt"):
-        if not mirror_file.is_file():
-            continue
-        original = mirror_file.read_text()
-        if original == MIRROR_LIST:
-            continue
-        if DEFAULT_ARCHIVE.search(original) or any(mirror in original for mirror in UBUNTU_MIRRORS):
-            mirror_file.write_text(MIRROR_LIST)
             changed += 1
     return changed
 
 
 if __name__ == "__main__":
     changed = configure_mirror(Path("/etc/apt"))
-    print(f"Ubuntu mirror: {UBUNTU_MIRROR}; {changed} source files updated; APT signature policy unchanged")
+    print(f"Updated {changed} Ubuntu archive files and retained the APT signature policy")
