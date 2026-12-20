@@ -150,10 +150,11 @@ async fn resolved_launchers_run_from_paths_with_spaces_and_preserve_arguments() 
     std::fs::create_dir(&directory).unwrap();
     #[cfg(unix)]
     let (path, expected) = {
-        // A concurrent fork can retain a writable descriptor to a freshly created script until exec.
-        // Link an existing program so the launch can never race a writer in this test process.
+        // A concurrent fork can retain a writable handle to a newly written script until exec.
+        // Link the checked-in fixture. System utilities can reject an alias such as `az`.
         let path = directory.join("az");
-        std::os::unix::fs::symlink("/usr/bin/printf", &path).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/argv.sh");
+        std::os::unix::fs::symlink(fixture, &path).unwrap();
         (path, "alpha beta\nnext\n")
     };
     #[cfg(windows)]
@@ -168,8 +169,6 @@ async fn resolved_launchers_run_from_paths_with_spaces_and_preserve_arguments() 
     };
     let mut command = build(Cli::Azure, Platform::current(), None, &[directory]).unwrap();
     assert_eq!(command.get_program(), path);
-    #[cfg(unix)]
-    command.arg("%s\\n");
     command.args(["alpha beta", "next"]);
     let output = crate::run_output(command).await.unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
