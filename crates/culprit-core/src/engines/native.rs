@@ -12,15 +12,6 @@ pub(crate) type RedactedResourceCounters = (
     culprit_model::Result<Vec<culprit_model::native_counters::NativeCounterSet>>,
 );
 
-pub(crate) type DigestEventComparer<'a> = Box<
-    dyn Fn(
-            &culprit_model::finding::Finding<crate::FindingFacts>,
-            &culprit_model::finding::Finding<crate::FindingFacts>,
-            &culprit_model::identity::ScanReference,
-        ) -> Option<f64>
-        + 'a,
->;
-
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// The catalog layout determines which observations can prove a partition expiry.
@@ -298,30 +289,9 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// Recorded operational event count attached to a finding for digest comparison, if supported by this engine.
-    fn digest_event_count(&self, _facts: &crate::FindingFacts, _metrics: &[culprit_model::Metric]) -> Option<f64> {
-        None
-    }
-
-    /// Positive counter increase comparer between two findings across digest baselines, if supported by this engine.
-    #[allow(private_interfaces)]
-    fn digest_event_comparer<'a>(
-        &self,
-        _snapshot: &'a crate::SnapshotDraft,
-        out: &mut Option<DigestEventComparer<'a>>,
-    ) {
-        *out = Some(Box::new(|_, _, _| None));
-    }
-
-    /// Native index create/drop recommendations retained on the snapshot for the digest view.
-    fn digest_native_indexes(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-        _indexes: &[culprit_model::catalog::IndexStat],
-        _findings: &[crate::Finding],
-        _creates: &mut Vec<culprit_model::reports::digest::DigestIndexCreate>,
-        _drops: &mut Vec<culprit_model::reports::digest::DigestIndexDrop>,
-    ) {
+    /// Engines with native event or index evidence supply their digest policy here.
+    fn digest(&self) -> &dyn NativeDigest {
+        &digest::PortableDigest
     }
 
     /// Census fields are portable unless this owner supplies native session evidence.
@@ -895,9 +865,11 @@ pub trait NativeEngineSpec: Send + Sync {
 }
 
 mod census;
+mod digest;
 mod registry;
 mod settings;
 pub use census::NativeCensus;
+pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use settings::NativeSettings;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {

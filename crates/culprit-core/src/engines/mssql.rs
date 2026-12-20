@@ -1,7 +1,8 @@
 //! SQL Server and Azure SQL.
 
-use super::{NativeEngineSpec, OperationalDashboard, key};
+use super::{DigestEventComparer, NativeDigest, NativeDigestIndexes, NativeEngineSpec, OperationalDashboard, key};
 use crate::retained_synthesis::collected_evidence::catalogs;
+use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
 
 pub(crate) mod suspect_pages;
 
@@ -235,45 +236,8 @@ impl NativeEngineSpec for Mssql {
         *out = crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at);
     }
 
-    fn digest_event_count(&self, facts: &crate::FindingFacts, metrics: &[culprit_model::Metric]) -> Option<f64> {
-        use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
-        EscalationEvent::recorded(facts, metrics).map(|event| event.count())
-    }
-
-    #[allow(private_interfaces)]
-    fn digest_event_comparer<'a>(
-        &self,
-        snapshot: &'a crate::SnapshotDraft,
-        out: &mut Option<super::native::DigestEventComparer<'a>>,
-    ) {
-        use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
-        let counters = std::cell::OnceCell::new();
-        *out = Some(Box::new(move |finding, prior, previous| {
-            let current = EscalationEvent::recorded(&finding.facts, &finding.metrics)?;
-            let earlier = EscalationEvent::recorded(&prior.facts, &prior.metrics)?;
-            current.increase_since(
-                &earlier,
-                previous,
-                snapshot.escalations_before.as_ref()?,
-                counters.get_or_init(|| snapshot.index_counters()),
-            )
-        }));
-    }
-
-    fn digest_native_indexes(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        indexes: &[culprit_model::catalog::IndexStat],
-        findings: &[crate::Finding],
-        creates: &mut Vec<culprit_model::reports::digest::DigestIndexCreate>,
-        drops: &mut Vec<culprit_model::reports::digest::DigestIndexDrop>,
-    ) {
-        if let Some(tuning) = &snapshot.tuning {
-            let (native_creates, native_drops) =
-                tuning.digest_indexes(indexes, findings.iter().map(|finding| &finding.base));
-            *creates = native_creates;
-            *drops = native_drops;
-        }
+    fn digest(&self) -> &dyn NativeDigest {
+        self
     }
 
     fn session_census(&self) -> &dyn super::NativeCensus {
@@ -854,6 +818,37 @@ impl NativeEngineSpec for Mssql {
         source: &str,
     ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
         culprit_mssql::native_failures::extended_events::qualify_database_events(target, partition, source)
+    }
+}
+
+impl NativeDigest for Mssql {
+    fn event_count(&self, facts: &crate::FindingFacts, metrics: &[culprit_model::Metric]) -> Option<f64> {
+        EscalationEvent::recorded(facts, metrics).map(|event| event.count())
+    }
+
+    fn event_comparer<'a>(&self, snapshot: &'a crate::SnapshotDraft) -> DigestEventComparer<'a> {
+        let counters = std::cell::OnceCell::new();
+        Box::new(move |finding, prior, previous| {
+            let current = EscalationEvent::recorded(&finding.facts, &finding.metrics)?;
+            let earlier = EscalationEvent::recorded(&prior.facts, &prior.metrics)?;
+            current.increase_since(
+                &earlier,
+                previous,
+                snapshot.escalations_before.as_ref()?,
+                counters.get_or_init(|| snapshot.index_counters()),
+            )
+        })
+    }
+
+    fn indexes(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        indexes: &[culprit_model::catalog::IndexStat],
+        findings: &[crate::Finding],
+    ) -> Option<NativeDigestIndexes> {
+        let tuning = snapshot.tuning.as_ref()?;
+        let (creates, drops) = tuning.digest_indexes(indexes, findings.iter().map(|finding| &finding.base));
+        Some(NativeDigestIndexes { creates, drops })
     }
 }
 
