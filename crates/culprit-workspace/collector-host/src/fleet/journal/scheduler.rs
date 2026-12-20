@@ -379,11 +379,7 @@ fn read_states<T: DeserializeOwned>(
     Ok(states)
 }
 pub(super) fn encode(value: &impl Serialize) -> Result<String> {
-    let json = serde_json::to_string(value).map_err(|_| locate_error!(state_failed()))?;
-    if json.len() > MAX_ADMISSION_ROW_BYTES {
-        return Err(locate_error!(state_failed()));
-    }
-    Ok(json)
+    encode_state(value, MAX_ADMISSION_ROW_BYTES)
 }
 pub(super) fn decode<T: DeserializeOwned>(json: &str) -> Result<T> {
     if json.len() > MAX_ADMISSION_ROW_BYTES {

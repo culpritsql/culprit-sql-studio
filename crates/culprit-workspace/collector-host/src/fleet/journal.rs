@@ -79,15 +79,15 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
         checkpoint: &D::Checkpoint,
         gaps: impl IntoIterator<Item = FleetGap>,
     ) -> Result<()> {
-        let bytes = serde_json::to_string(checkpoint).map_err(|_| locate_error!(state_failed()))?;
+        let json = encode_state(checkpoint, MAX_CHECKPOINT_BYTES)?;
         let gaps: Vec<_> = gaps.into_iter().take(MAX_GAPS_PER_CHECKPOINT + 1).collect();
-        if bytes.len() > MAX_CHECKPOINT_BYTES || gaps.len() > MAX_GAPS_PER_CHECKPOINT {
+        if gaps.len() > MAX_GAPS_PER_CHECKPOINT {
             return Err(locate_error!(state_failed()));
         }
         self.files
             .run(|| {
                 let key = key.to_owned();
-                move |files| files.save(&key, &bytes, &gaps)
+                move |files| files.save(&key, &json, &gaps)
             })
             .await
     }
@@ -102,6 +102,15 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
         }
         self.files.run(|| move |files| files.gaps(after, limit)).await
     }
+}
+
+// A committed row must fit the matching reader's size limit, including on restart.
+fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
+    let json = serde_json::to_string(value).map_err(|_| locate_error!(state_failed()))?;
+    if json.len() > max_bytes {
+        return Err(locate_error!(state_failed()));
+    }
+    Ok(json)
 }
 
 fn assignment_key(inventory: &impl Serialize, shard: &str) -> Result<String> {
@@ -216,7 +225,7 @@ impl<D: ScheduleDomain> Files<D> {
             )
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         for gap in gaps {
-            let json = serde_json::to_string(gap).map_err(|_| locate_error!(state_failed()))?;
+            let json = encode_state(gap, MAX_CHECKPOINT_BYTES)?;
             transaction
                 .execute(
                     "INSERT INTO gaps(id,event_json) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING",
@@ -259,6 +268,7 @@ impl<D: ScheduleDomain> Files<D> {
 pub mod test_support {
     use super::*;
     pub const JOURNAL_VERSION: i64 = super::JOURNAL_VERSION;
+    pub const MAX_CHECKPOINT_BYTES: usize = super::MAX_CHECKPOINT_BYTES;
     pub const MAX_INTENT_BYTES: usize = investigations::MAX_INTENT_BYTES;
     pub const MAX_INTENTS_BYTES: usize = investigations::MAX_INTENTS_BYTES;
     pub const MAX_RECEIPTS: usize = investigations::MAX_RECEIPTS;

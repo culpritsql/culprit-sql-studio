@@ -382,14 +382,8 @@ async fn a_database_recreated_during_a_history_scan_cannot_inherit_the_old_curso
     assert_eq!(serde_json::to_value(journal.load(&job.key).await.unwrap()).unwrap(), before);
 }
 
-#[tokio::test]
-async fn coverage_gaps_survive_checkpoint_reopen_and_repeated_receipts_do_not_duplicate_them() {
-    let root = tempfile::tempdir().unwrap();
-    let state = root.path().join("state");
-    let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
-    let key = job(&inventory).key;
-    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
-    let gap = FleetGap {
+fn backfill_gap() -> FleetGap {
+    FleetGap {
         target: "fixture".into(),
         id: digest(b"gap"),
         connection: "fixture".into(),
@@ -398,7 +392,39 @@ async fn coverage_gaps_survive_checkpoint_reopen_and_repeated_receipts_do_not_du
         reason: FleetGapReason::BackfillLimit,
         recorded_at: "2026-11-10T00:00:00Z".into(),
         capture: None,
-    };
+    }
+}
+
+#[tokio::test]
+async fn oversized_gap_batches_cannot_advance_the_checkpoint_or_poison_later_reads() {
+    use culprit_collector_host::fleet::journal::test_support::MAX_CHECKPOINT_BYTES;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let inventory = inventory(ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 });
+    let key = job(&inventory).key;
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let next = Checkpoint { last_until: Some("2026-11-02T00:00:00Z".into()), ..Default::default() };
+    let oversized = FleetGap { id: digest(b"oversized"), target: "x".repeat(MAX_CHECKPOINT_BYTES), ..backfill_gap() };
+    assert!(journal.save_progress(&key, &next, std::iter::repeat(backfill_gap())).await.is_err());
+    assert!(journal.save_progress(&key, &next, [backfill_gap(), oversized]).await.is_err());
+    drop(journal);
+
+    let reopened = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    assert!(reopened.load(&key).await.unwrap().last_until.is_none());
+    assert!(reopened.gaps(None, 10).await.unwrap().gaps.is_empty());
+    reopened.save_progress(&key, &next, Some(backfill_gap())).await.unwrap();
+    assert_eq!(reopened.gaps(None, 10).await.unwrap().gaps, [backfill_gap()]);
+}
+
+#[tokio::test]
+async fn coverage_gaps_survive_checkpoint_reopen_and_repeated_receipts_do_not_duplicate_them() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    let key = job(&inventory).key;
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let gap = backfill_gap();
     let checkpoint = Checkpoint { last_until: Some("2026-11-02T00:00:00Z".into()), ..Default::default() };
     journal.save_progress(&key, &checkpoint, Some(gap.clone())).await.unwrap();
     journal.save_progress(&key, &checkpoint, Some(gap.clone())).await.unwrap();
@@ -409,10 +435,6 @@ async fn coverage_gaps_survive_checkpoint_reopen_and_repeated_receipts_do_not_du
     assert!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps.is_empty());
     let mut later = gap.clone();
     later.id = "0".repeat(64);
-    let too_many = std::iter::repeat(later.clone());
-    assert!(reopened.save_progress(&key, &Checkpoint::default(), too_many).await.is_err());
-    assert_eq!(reopened.load(&key).await.unwrap().last_until, checkpoint.last_until);
-    assert!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps.is_empty());
     reopened.save_progress(&key, &checkpoint, Some(later.clone())).await.unwrap();
     assert_eq!(reopened.gaps(Some(&page.cursor), 10).await.unwrap().gaps, [later]);
     assert_eq!(reopened.load(&key).await.unwrap().last_until, checkpoint.last_until);
