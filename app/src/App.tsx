@@ -3,7 +3,7 @@ import { deferredView } from "./components/deferredView";
 import { EngineBoundary, EngineRefusal } from "./components/EngineBoundary";
 import { t, useLanguage } from "./lib/i18n";
 import { ScanFailure, scanFailureSummary, scanNeedsVerification } from "./components/ScanFailure";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import ApprovalDialog from "./components/ApprovalDialog";
 import { CommandPalette } from "./components/CommandPalette";
@@ -34,21 +34,14 @@ import { errorMessage, isArchiveWeb } from "./lib/api";
 import type { ScanErrorDisplay } from "./lib/report-requests";
 import { queryHistoryEmptyState } from "./lib/query-history";
 
-const Live = deferredView(() => import("./views/Live"));
-const Overview = deferredView(() => import("./views/Overview"));
-const Queries = deferredView(() => import("./views/Queries"));
-const Schema = deferredView(() => import("./views/Schema"));
-const Editor = deferredView(() => import("./views/Editor"));
-// Where a connection opens; its skeleton (and stylesheet) are in the main bundle so the grid never jumps.
-const loadDashboard = () => import("./views/Dashboard");
-const Dashboard = deferredView(loadDashboard);
-const Archives = deferredView(() => import("./views/Archives"));
-const Plans = deferredView(() => import("./views/Plans"));
-
-// Preload alongside the saved report. The deferred view owns retry and failure presentation.
-function preloadDashboard() {
-  void loadDashboard().catch(() => {});
-}
+const Dashboard = deferredView(() => import("./views/Dashboard"), ViewLoading);
+const Live = deferredView(() => import("./views/Live"), ViewLoading);
+const Overview = deferredView(() => import("./views/Overview"), ViewLoading);
+const Queries = deferredView(() => import("./views/Queries"), ViewLoading);
+const Schema = deferredView(() => import("./views/Schema"), ViewLoading);
+const Editor = deferredView(() => import("./views/Editor"), ViewLoading);
+const Archives = deferredView(() => import("./views/Archives"), ViewLoading);
+const Plans = deferredView(() => import("./views/Plans"), ViewLoading);
 
 function viewTitle(view: View): string {
   switch (view) {
@@ -90,7 +83,7 @@ export function App() {
   useEffect(() => isArchiveWeb() ? undefined : startUpdateChecks(), []);
   useEffect(() => {
     const startup = new AbortController();
-    void startWorkspace(startup.signal, preloadDashboard).catch((error) => {
+    void startWorkspace(startup.signal, Dashboard.preload).catch((error) => {
       if (!startup.signal.aborted) notifyError(errorMessage(error));
     });
     return () => startup.abort();
@@ -117,9 +110,7 @@ export function App() {
                 <button type="button" className="btn" onClick={() => showConnections()}>{viewTitle("connections")}</button>
               </EngineRefusal>
             ) : (
-              <Suspense fallback={<ViewLoading view={view} />}>
-                <CurrentView view={view} active={active} scanFailure={scanFailure} />
-              </Suspense>
+              <CurrentView view={view} active={active} scanFailure={scanFailure} />
             )}
           </EngineBoundary>
         </div>
@@ -134,7 +125,8 @@ export function App() {
   );
 }
 
-function ViewLoading({ view }: { view: View }) {
+function ViewLoading() {
+  const view = useStore((s) => s.view);
   if (view === "dashboard") return <DashboardSkeleton />;
   return (
     <div className="empty" role="status" aria-busy="true" aria-label={viewTitle(view)}>

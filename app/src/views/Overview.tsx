@@ -4,7 +4,7 @@ import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { WaitsPanel, WhatChanged } from "./deferred-panels";
-import { type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Category } from "../gen/Category";
 import type { ChangeRequest } from "../gen/ChangeRequest";
 import type { Finding } from "../gen/Finding";
@@ -179,15 +179,11 @@ export default function Overview({ report }: { report: Report }) {
         </div>
       </div>
       {waits && (
-        <Suspense fallback={null}>
-          <WaitsPanel report={report} initialTab={waits.tab} initialCategory={waits.category} onClose={() => setWaits(null)} />
-        </Suspense>
+        <WaitsPanel report={report} initialTab={waits.tab} initialCategory={waits.category} onClose={() => setWaits(null)} />
       )}
       {changes ? (
-        <Suspense fallback={<div className="wc" />}>
-          <WhatChanged report={report} request={changes} onClose={() => closeChanges()}
-            jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={sectionBody(report, "shared", "job_history")} />} />
-        </Suspense>
+        <WhatChanged report={report} request={changes} onClose={() => closeChanges()}
+          jobComparison={<JobComparisonContext evidence={extractNativeJobs(report.snapshot)} report={sectionBody(report, "shared", "job_history")} />} />
       ) : current ? (
         <EngineBoundary key={JSON.stringify([report.snapshot.connection, report.snapshot.id, current.id, language])}><FindingDetail report={report} finding={current} /></EngineBoundary>
       ) : (

@@ -1,7 +1,7 @@
 import { Prose } from "@culpritsql/plan-viewer";
 import { GitCompareArrows, Radio } from "lucide-react";
 import { WaitsPanel } from "./deferred-panels";
-import { Suspense, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { chartEvents } from "../components/ChangeTimeline";
 import { DashboardSkeleton, DEADLOCKS_TILE } from "../components/DashboardSkeleton";
 import { MarkButton } from "../components/MarkButton";
@@ -168,9 +168,7 @@ export default function Dashboard({ report, connection }: { report: Report; conn
       </HeadlineTile.Provider>
 
       {waits && (
-        <Suspense fallback={null}>
-          <WaitsPanel report={report} initialTab={waits.tab} initialCategory={waits.category} onClose={() => setWaits(null)} />
-        </Suspense>
+        <WaitsPanel report={report} initialTab={waits.tab} initialCategory={waits.category} onClose={() => setWaits(null)} />
       )}
     </div>
   );

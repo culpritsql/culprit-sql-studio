@@ -1,7 +1,7 @@
 import { databaseDeadlockGraphCount } from "../lib/deadlock-scope";
 import { Lock, Pause, Play } from "lucide-react";
 import { Deadlocks, QueryProgressPanel } from "./deferred-panels";
-import { Suspense, useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { BlockingChains } from "../components/BlockingChains";
 import { SessionCensus } from "../components/SessionCensus";
@@ -145,9 +145,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
         )}
       </div>
       {activeTab === DEADLOCK_GRAPHS_TAB ? (
-        <Suspense fallback={<div className="empty"><div className="spinner" /></div>}>
-          <Deadlocks connection={connection} engine={engine} takeOpenRequest={takeDeadlockRequest} />
-        </Suspense>
+        <Deadlocks connection={connection} engine={engine} takeOpenRequest={takeDeadlockRequest} />
       ) : (
         <>
       {error ? (
@@ -221,9 +219,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
         )}
       </div>
       {detail.selected && (
-        <Suspense fallback={null}>
-          <QueryProgressPanel key={sessionPresentationKey(detail.selected)} connection={connection} session={detail.selected.id} onClose={detail.close} />
-        </Suspense>
+        <QueryProgressPanel key={sessionPresentationKey(detail.selected)} connection={connection} session={detail.selected.id} onClose={detail.close} />
       )}
         </>
       )}

@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { DriftPanel } from "../components/DriftPanel";
 import type { Report } from "../gen/Report";
 import { t } from "../lib/i18n";
@@ -26,9 +26,7 @@ export default function Schema({ report }: { report: Report }) {
   return (
     <TablePane pane={pane} tables={tables} onCompare={() => setComparing(true)}>
       {advising ? (
-        <Suspense fallback={<div className="ia" aria-busy="true" />}>
-          <IndexAdvisor report={report} onOpenTable={openTable} />
-        </Suspense>
+        <IndexAdvisor report={report} onOpenTable={openTable} />
       ) : current ? (
         <SchemaTable key={current.key} report={report} table={current.table} onOpenTable={openTable} />
       ) : (
