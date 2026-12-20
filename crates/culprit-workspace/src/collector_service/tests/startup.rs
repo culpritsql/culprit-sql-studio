@@ -4,6 +4,7 @@ use crate::collector::delivery::object_store::memory_fixture::MemoryBlobs;
 use crate::collector::{delivery::journal::DeliveryJournal, synthesis::SynthesisTurn};
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_protocol::CollectionSubject;
+use std::time::Duration;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
@@ -172,6 +173,31 @@ struct DeliveryObserver {
     turns: AtomicUsize,
 }
 
+impl DeliveryObserver {
+    async fn run_until_settled(
+        &self,
+        runtime: &CollectorRuntime,
+        config: &CollectorConfig,
+        mode: SourceMode,
+        limit: Option<u32>,
+    ) -> Result<FleetSummary> {
+        // Recovery opens and syncs real journals. Its elapsed time is not the shutdown time.
+        const STARTUP_WATCHDOG: Duration = Duration::from_secs(120);
+        const SHUTDOWN_WATCHDOG: Duration = Duration::from_secs(10);
+
+        let service = runtime.run(config, mode, &self.cancellation, limit, self);
+        tokio::pin!(service);
+        tokio::select! {
+            result = &mut service => return result,
+            _ = self.cancellation.cancelled() => {},
+            _ = tokio::time::sleep(STARTUP_WATCHDOG) => {
+                panic!("{mode:?} with limit {limit:?} never stopped or reached offline analysis");
+            }
+        }
+        tokio::time::timeout(SHUTDOWN_WATCHDOG, service).await.expect("delivery must settle after cancellation")
+    }
+}
+
 impl ServiceReporter for DeliveryObserver {
     fn enrollment(&self, _: &MonitoringEnrollmentSummary) -> Result<()> {
         panic!("source enrollment during delivery")
@@ -246,12 +272,7 @@ async fn recovered_source_debt_blocks_bounded_capture_and_keeps_delivery_and_ana
     for (mode, limit) in [(SourceMode::Collect, Some(1)), (SourceMode::Collect, None), (SourceMode::DeliveryOnly, None)]
     {
         let observer = DeliveryObserver::default();
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            runtime.run(&config, mode, &observer.cancellation, limit, &observer),
-        )
-        .await
-        .expect("delivery must settle after the first offline analysis turn");
+        let result = observer.run_until_settled(&runtime, &config, mode, limit).await;
         if mode == SourceMode::Collect {
             assert_eq!(result.unwrap_err().detail, CollectionStop::CancellationUnconfirmed.error().detail);
         } else {
