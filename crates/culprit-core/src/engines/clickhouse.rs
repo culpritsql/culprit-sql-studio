@@ -82,6 +82,21 @@ impl super::NativeDiagnosticInputs for ClickHouse {
         culprit_clickhouse_knowledge::evidence::OperationalSource::from_name(source).is_some()
     }
 
+    fn replay(
+        &self,
+        condition: &crate::telemetry::DiagnosticOriginalCondition,
+        scope: &crate::telemetry::DiagnosticScope,
+    ) -> super::QualifiedDiagnosticInput {
+        use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind};
+        let DiagnosticOriginalCondition::ClickHouse(native) = condition else {
+            return Err(culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource);
+        };
+        native
+            .fits_scope(&scope.target, &scope.partition, &scope.source, scope.measurement_scope)
+            .then_some((DiagnosticSourceKind::ClickHouseOperational, scope.measurement_scope))
+            .ok_or(culprit_protocol::DiagnosticInputIneligibility::InvalidSource)
+    }
+
     fn snapshot(&self, source: &crate::telemetry::CollectionDescription) -> Option<super::QualifiedDiagnosticInput> {
         use crate::telemetry::{DiagnosticSourceKind, SnapshotDataset, SourceObservation};
         let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &source.observation else {

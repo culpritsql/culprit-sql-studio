@@ -126,23 +126,12 @@ impl DiagnosticOriginalCondition {
                 let input = incident.source();
                 return *source == DiagnosticSourceKind::Provider(input) && input.fits_scope(scope);
             }
-            Self::ClickHouse(condition) => {
-                return *source == DiagnosticSourceKind::ClickHouseOperational
-                    && condition.fits_scope(target, partition, &scope.source, scope.measurement_scope);
-            }
-            Self::Mssql(MssqlOriginalCondition::QueryHistory { .. }) => {
-                <dyn NativeDiagnosticInputs>::for_target(target, |owner| {
-                    owner.query_history_namespace(&scope.source, target, partition)
-                })
-                .map(|()| (DiagnosticSourceKind::QueryHistory, MeasurementScope::Database))
-            }
             Self::MysqlError | Self::PostgresFailure | Self::Mssql(MssqlOriginalCondition::ExtendedEvent) => {
                 failure_scope(target, partition, &scope.source)
             }
-            Self::Mssql(condition) => condition
-                .resource_family()
-                .ok_or(DiagnosticInputIneligibility::UnsupportedSource)
-                .and_then(|family| crate::engines::mssql::resource_scope(family, target, partition)),
+            Self::ClickHouse(_) | Self::Mssql(_) => {
+                <dyn NativeDiagnosticInputs>::for_target(target, |owner| owner.replay(self, scope))
+            }
             Self::DeadlockEvent if FailureHistory::for_engine(&engine).is_some() => deadlock_scope(target, partition),
             Self::DeadlockEvent => return false,
         };

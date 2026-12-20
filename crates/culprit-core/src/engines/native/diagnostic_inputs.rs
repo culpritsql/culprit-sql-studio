@@ -1,5 +1,5 @@
 //! Original evidence and retained diagnostic scopes use the same engine registration.
-use crate::telemetry::{CollectionDescription, DiagnosticSourceKind};
+use crate::telemetry::{CollectionDescription, DiagnosticOriginalCondition, DiagnosticScope, DiagnosticSourceKind};
 use culprit_model::MeasurementScope;
 use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, NativeReadContext, SourcePartition};
 
@@ -30,12 +30,8 @@ pub trait NativeDiagnosticInputs: Send + Sync {
         Err(DiagnosticInputIneligibility::UnsupportedSource)
     }
 
-    fn query_history_namespace(
-        &self,
-        _name: &str,
-        _target: &CollectionTarget,
-        _partition: &SourcePartition,
-    ) -> Result<(), DiagnosticInputIneligibility> {
+    /// Requalify a retained native condition before comparing it with the saved source and measurement.
+    fn replay(&self, _condition: &DiagnosticOriginalCondition, _scope: &DiagnosticScope) -> QualifiedDiagnosticInput {
         Err(DiagnosticInputIneligibility::UnsupportedSource)
     }
 

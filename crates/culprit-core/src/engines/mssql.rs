@@ -761,7 +761,7 @@ impl From<IncidentFamily> for DiagnosticSourceKind {
     }
 }
 
-pub(crate) fn resource_scope(
+fn resource_scope(
     family: IncidentFamily,
     target: &culprit_protocol::CollectionTarget,
     partition: &culprit_protocol::SourcePartition,
@@ -786,13 +786,25 @@ impl super::NativeDiagnosticInputs for Mssql {
         culprit_mssql::query_store::identity::qualify_query_history_owner(name, target, partition, owner)
     }
 
-    fn query_history_namespace(
+    fn replay(
         &self,
-        name: &str,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> std::result::Result<(), culprit_protocol::DiagnosticInputIneligibility> {
-        culprit_mssql::query_store::identity::qualify_query_history_namespace(name, target, partition)
+        condition: &crate::telemetry::DiagnosticOriginalCondition,
+        scope: &crate::telemetry::DiagnosticScope,
+    ) -> super::QualifiedDiagnosticInput {
+        use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
+        use culprit_protocol::DiagnosticInputIneligibility::UnsupportedSource;
+
+        let crate::telemetry::DiagnosticOriginalCondition::Mssql(native) = condition else {
+            return Err(UnsupportedSource);
+        };
+        let target = &scope.target;
+        let partition = &scope.partition;
+        if matches!(native, MssqlOriginalCondition::QueryHistory { .. }) {
+            culprit_mssql::query_store::identity::qualify_query_history_namespace(&scope.source, target, partition)?;
+            return Ok((DiagnosticSourceKind::QueryHistory, culprit_model::MeasurementScope::Database));
+        }
+        let family = native.resource_family().ok_or(UnsupportedSource)?;
+        resource_scope(family, target, partition)
     }
 
     fn database_failure_events(

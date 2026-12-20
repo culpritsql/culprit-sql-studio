@@ -3,18 +3,26 @@ use super::{
     DiagnosticEpisode, DiagnosticPopulation, DiagnosticScope, DiagnosticSignal, NativeRecordIdentity, SnapshotDataset,
     TelemetryStream, reference,
 };
-use crate::telemetry::{DiagnosticOriginalCondition, DiagnosticSourceKind, ProviderIncident, TelemetryCollection};
+use crate::telemetry::{
+    CollectionDescription, DiagnosticInputQualification, DiagnosticOriginalCondition, DiagnosticSourceKind,
+    ProviderIncident, SourceObservation, StateSnapshotDescription, TelemetryCollection,
+    diagnostic_original_input_qualification, diagnostic_original_source_kind,
+};
+use culprit_clickhouse_knowledge::{
+    evidence::{CLICKHOUSE_NODE_SOURCE, CLICKHOUSE_OPERATIONAL_SOURCE, ClickHouseIncident},
+    health::original::ClickHouseOriginalCondition,
+};
 use culprit_model::{
     EngineId, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind, identity::DatabaseIdentity,
 };
 use culprit_mssql::diagnostic_incident::MssqlDiagnosticIncident;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mysql_knowledge::{diagnostic_incident::MysqlDiagnosticIncident, incidents::MysqlChannelFailure};
-use culprit_portable_roster::engine_ids::{MSSQL, MYSQL};
+use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL};
 use culprit_postgres_knowledge::{
     diagnostic_incident::PostgresDiagnosticIncident, replication::slot::PostgresSlotLoss,
 };
-use culprit_protocol::{SourcePartition, TelemetryRange, batch_id};
+use culprit_protocol::{DiagnosticInputIneligibility, SourcePartition, TelemetryRange, batch_id};
 
 fn database_queue(
     owner: EngineId,
@@ -58,6 +66,82 @@ fn local(owner: EngineId, kind: SharedResourceKind) -> SourcePartition {
             native: NativeIdentity::new("member"),
         }),
         epoch: Some("startup".into()),
+    }
+}
+
+fn operational_input(
+    database: DatabaseIdentity,
+    partition: SourcePartition,
+    source: &str,
+    measured: &str,
+) -> CollectionDescription {
+    CollectionDescription {
+        target: database.into(),
+        partition,
+        source: source.into(),
+        continuity: culprit_model::SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset: SnapshotDataset::Operational,
+            observed_from: "2026-11-10T12:00:00Z".into(),
+            observed_until: "2026-11-10T12:00:01Z".into(),
+            records: 1,
+            sources: vec![culprit_model::StateSourceCoverage::collected(measured.into(), 1)],
+        }),
+    }
+}
+
+#[test]
+fn a_database_original_needs_its_clickhouse_node_on_capture_and_replay() {
+    let database = |node| DatabaseIdentity {
+        incarnation: Some("dc394046-b438-420d-bf2d-dece80b81270".into()),
+        ..DatabaseIdentity::server(CLICKHOUSE, "events", "db.example", 8123, node)
+    };
+    let mut source = operational_input(
+        database(Some("node-a".into())),
+        SourcePartition::Target,
+        CLICKHOUSE_OPERATIONAL_SOURCE,
+        "system.part_log",
+    );
+    let condition = DiagnosticOriginalCondition::ClickHouse(ClickHouseOriginalCondition {
+        incident: ClickHouseIncident::PartsLimit,
+        subject: Some("a".repeat(64)),
+    });
+    assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::ClickHouseOperational));
+    let mut scope = source.diagnostic_scope().unwrap();
+    assert_eq!(scope.measurement_scope, MeasurementScope::Database);
+    assert!(condition.fits_original_scope(&scope));
+
+    source.target = database(None).into();
+    scope.target = source.target.clone();
+    assert_eq!(
+        diagnostic_original_input_qualification(Some(&source)),
+        DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::DatabaseReadOwnerUnavailable }
+    );
+    assert!(!condition.fits_original_scope(&scope));
+}
+
+#[test]
+fn an_exact_worker_member_cannot_claim_another_engines_operational_source_on_capture_or_replay() {
+    let mut source = operational_input(
+        DatabaseIdentity::server(MSSQL, "db", "fixture.invalid", 1433, None),
+        local(MSSQL, SharedResourceKind::Instance),
+        "operational-state",
+        culprit_mssql::source_read::WORKER_QUEUE_SOURCE,
+    );
+    let condition = DiagnosticOriginalCondition::Mssql(MssqlOriginalCondition::WorkerQueue);
+    assert_eq!(diagnostic_original_source_kind(&source), Some(DiagnosticSourceKind::WorkerQueues));
+    let mut scope = source.diagnostic_scope().unwrap();
+    assert_eq!(scope.measurement_scope, MeasurementScope::Server);
+    assert!(condition.fits_original_scope(&scope));
+    for foreign in [CLICKHOUSE_OPERATIONAL_SOURCE, CLICKHOUSE_NODE_SOURCE] {
+        source.source = foreign.into();
+        scope.source = foreign.into();
+        assert_eq!(
+            diagnostic_original_input_qualification(Some(&source)),
+            DiagnosticInputQualification::Ineligible { reason: DiagnosticInputIneligibility::UnsupportedSource }
+        );
+        assert!(source.diagnostic_scope().is_err());
+        assert!(!condition.fits_original_scope(&scope));
     }
 }
 
