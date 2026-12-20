@@ -40,7 +40,7 @@ fn every_demo_finding_explains_how_to_verify_its_advice() {
 }
 
 /// Every discarded detector result has an explicit route to a cause still shown to the user. A disappearing cause
-/// must itself name its replacement, and no cycle or invocation-only trace counts as an explanation.
+/// must itself name its replacement, and a cycle cannot explain the removal.
 #[test]
 fn removed_findings_have_a_trace_to_a_retained_cause() {
     use culprit_model::{check_evidence::CheckStatus, refinement::RefinementOutcome};
@@ -68,18 +68,14 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
         let retained: BTreeSet<_> = report.findings.iter().map(|f| f.id.as_str()).collect();
         let mut edges = BTreeMap::new();
         for decision in &report.refinement {
-            assert!(
-                !matches!(decision.outcome, RefinementOutcome::RuleApplied),
-                "{name}: builtin {} supplied no decision",
-                decision.rule
-            );
+            assert!(!decision.finding.is_empty(), "{name} has a decision with no finding for {}", decision.rule);
             let targets = match &decision.outcome {
                 RefinementOutcome::Absorbed { into } => Some(vec![into.clone()]),
                 RefinementOutcome::Covered { by } => Some(by.clone()),
                 _ => None,
             };
             if let Some(targets) = targets {
-                edges.insert(decision.finding.clone().expect("a removed finding"), targets);
+                edges.insert(decision.finding.clone(), targets);
             }
         }
         let admitted = crate::fixture_admission::admit_snapshot(&report.snapshot);

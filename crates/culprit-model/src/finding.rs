@@ -337,7 +337,7 @@ pub struct Summary {
     /// ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
     /// their totals over the window.
     pub over_scans: Vec<StatementCost>,
-    /// Presentation figures and measured signals in workload order. Older reports lack this assessment.
+    /// One assessment per query in workload order. Absent only when there is no workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workload_assessment: Option<crate::workload::assessment::WorkloadAssessment>,

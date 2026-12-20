@@ -324,7 +324,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(report.snapshot.queries().len(), 1);
     assert_eq!(query.text, "SELECT * FROM orders");
     assert!(query.plan.as_ref().and_then(|plan| plan.view.as_ref()).is_some());
-    assert!(report.provenance.as_ref().unwrap().collection.is_some());
+    assert!(report.provenance.collection.is_some());
     let file = workspace.reports().directory("opt-ins").unwrap().join(format!("{}.json", report.snapshot.id));
     let bytes = std::fs::read(&file).unwrap();
     let stored = culprit_workspace::reports::load(&file).unwrap();

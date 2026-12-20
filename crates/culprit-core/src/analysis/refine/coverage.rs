@@ -131,7 +131,7 @@ mod tests {
         let trace = Rule(Policy::Heavy).refine_fixture_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
         assert!(matches!(&trace[0].outcome,RefinementOutcome::Covered {by} if by==&vec![findings[0].id.to_string()]));
-        assert_eq!(trace[0].finding, Some(format!("heavy-query:{id}")));
+        assert_eq!(trace[0].finding, format!("heavy-query:{id}"));
     }
 
     #[test]

@@ -37,5 +37,5 @@ pub struct CollectedQueryAnalysisResult<Workload, Finding> {
     pub assessments: Vec<CheckAssessment>,
     pub locked: Vec<LockedCheck>,
     pub limitations: Vec<CollectedAnalysisLimitation>,
-    pub provenance: Option<AnalysisProvenance>,
+    pub provenance: AnalysisProvenance,
 }

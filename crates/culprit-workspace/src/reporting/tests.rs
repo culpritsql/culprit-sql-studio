@@ -585,7 +585,7 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
     let service = report_reader(&paths, &store, &roster, None);
     let mut report: Report =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
-    report.provenance.as_mut().unwrap().baselines.push(culprit_model::identity::BaselineReference {
+    report.provenance.baselines.push(culprit_model::identity::BaselineReference {
         purpose: culprit_model::identity::BaselinePurpose::IndexAge,
         scan: culprit_model::identity::ScanReference {
             id: Some("previous".into()),
@@ -874,7 +874,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     };
 
     for completed_at in [Some("not-a-clock".into()), Some("2000-01-01T00:00:00Z".into())] {
-        report.provenance.as_mut().unwrap().collection = Some(collection(completed_at));
+        report.provenance.collection = Some(collection(completed_at));
         reports::save(&directory, &report).unwrap();
         for roster in [&roster, &narrow] {
             let error = crate::reading::open_in(&path, roster).unwrap_err();
@@ -882,7 +882,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
         }
     }
 
-    report.provenance.as_mut().unwrap().collection = Some(collection(None));
+    report.provenance.collection = Some(collection(None));
     reports::save(&directory, &report).unwrap();
     let saved = crate::reading::open_in(&path, crate::fixture_admission::fixture_roster()).unwrap();
     let reopened = crate::reading::open_in(&path, &roster).unwrap();
@@ -899,7 +899,7 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
             culprit_model::parse_utc_instant(&event.at).unwrap(),
         );
         assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
-        assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
+        assert!(reopened.provenance.collection.unwrap().completed_at.is_none());
     }
 }
 
@@ -959,16 +959,16 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
         .unwrap()
         .clone();
     let mut report = crate::fixture_admission::analyze_fixture(snapshot);
-    report.provenance.as_mut().unwrap().baselines.push(baseline.clone());
+    report.provenance.baselines.push(baseline.clone());
     reports::save(home.path(), &report).unwrap();
     let path = home.path().join(format!("{}.json", report.snapshot.id));
     let original = crate::reading::open_in(&path, &roster).unwrap();
-    assert!(original.provenance.unwrap().baselines.contains(&baseline));
+    assert!(original.provenance.baselines.contains(&baseline));
     std::fs::remove_file(previous_file).unwrap();
     let pruned = crate::reading::open_in(&path, &roster).unwrap();
-    assert!(pruned.provenance.unwrap().baselines.contains(&baseline));
+    assert!(pruned.provenance.baselines.contains(&baseline));
 
-    report.provenance.as_mut().unwrap().baselines.last_mut().unwrap().scan.database = None;
+    report.provenance.baselines.last_mut().unwrap().scan.database = None;
     reports::save(home.path(), &report).unwrap();
     let error = crate::reading::open_in(&path, &roster).unwrap_err();
     assert_eq!(
@@ -991,7 +991,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let directory = home.path();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
-    let provenance = report.provenance.as_mut().unwrap();
+    let provenance = &mut report.provenance;
     provenance.collection = Some(culprit_model::analysis_provenance::CollectionProvenance {
         collector: culprit_model::ComponentVersion::package("fixture-collector", "1", None),
         started_at: collected.taken_at.clone(),
@@ -1024,7 +1024,7 @@ fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
     let evidence = replayed.evidence.unwrap();
     assert!(evidence.collected.is_some());
     assert_eq!(evidence.recorded_changes, [change]);
-    let provenance = replayed.provenance.unwrap();
+    let provenance = replayed.provenance;
     assert!(provenance.collection.is_some());
     assert!(provenance.baselines.contains(&baseline));
     assert!(!provenance.baselines.contains(&superseded));

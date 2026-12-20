@@ -491,7 +491,7 @@ mod fixtures {
 
         let mut report: Report = serde_json::from_str(fixture!("sqlite-demo.report")).unwrap();
         assert_eq!(roster.admit_value(&report), Ok(()));
-        report.provenance.as_mut().unwrap().baselines.push(mysql_baseline);
+        report.provenance.baselines.push(mysql_baseline);
         assert_eq!(roster.admit_value(&report), expected, "report provenance baseline");
     }
 }

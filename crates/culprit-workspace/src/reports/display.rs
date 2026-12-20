@@ -19,8 +19,7 @@ struct DisplayFields<'a> {
     assessments: &'a [culprit_model::check_evidence::CheckAssessment],
     #[serde(skip_serializing_if = "<[culprit_model::refinement::RefinementDecision]>::is_empty")]
     refinement: &'a [culprit_model::refinement::RefinementDecision],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    provenance: &'a Option<culprit_model::analysis_provenance::AnalysisProvenance>,
+    provenance: &'a culprit_model::analysis_provenance::AnalysisProvenance,
 }
 
 /// Replay inputs and retained originals stay in the report store.

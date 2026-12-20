@@ -349,7 +349,7 @@ impl Decision {
         };
         RefinementDecision {
             rule: policy.id().into(),
-            finding: Some(finding.id.to_string()),
+            finding: finding.id.to_string(),
             outcome,
             queries: self.queries.clone(),
             tables: self.tables.clone(),

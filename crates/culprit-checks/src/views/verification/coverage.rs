@@ -90,7 +90,7 @@ impl Coverage<'_> {
         self.refinement
             .iter()
             .any(|decision| {
-                decision.finding.as_deref() == Some(finding)
+                decision.finding == finding
                     && matches!(
                         decision.outcome,
                         RefinementOutcome::Absorbed { .. } | RefinementOutcome::Covered { .. }

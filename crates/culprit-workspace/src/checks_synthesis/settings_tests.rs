@@ -556,10 +556,7 @@ async fn mssql_and_managed_instance_settings_reach_config_check_with_row_lineage
         let mut live_finding = query_store(&live);
         assert!(live_finding.fix.as_mut().unwrap().sql.take().is_some());
         assert_eq!(retained_finding, live_finding);
-        assert_eq!(
-            report.provenance.as_ref().unwrap().origin,
-            culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput
-        );
+        assert_eq!(report.provenance.origin, culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput);
         let compatibility_summary = |report: &culprit_core::Report| {
             report
                 .findings

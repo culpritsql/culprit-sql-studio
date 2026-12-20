@@ -171,7 +171,7 @@ fn excluded_check_and_refine_output_stop_before_the_next_consumer() {
         .run_admitted(report.snapshot.clone(), &roster, owner)
         .unwrap();
     assert!(observed.load(Ordering::Relaxed));
-    let provenance = admitted.provenance.as_ref().unwrap();
+    let provenance = &admitted.provenance;
     let mut labels: Vec<_> = culprit_checks::refine::BUILTIN_POLICIES.iter().map(|policy| policy.label()).collect();
     labels.push("observe callback output");
     assert_eq!(provenance.pipeline.refine, labels);
@@ -203,7 +203,7 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let pipeline = Pipeline::builtin();
     let mut admitted = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
     let revision = option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA"));
-    let analyzer = &mut admitted.provenance.as_mut().expect("replay reports its provenance").analyzer;
+    let analyzer = &mut admitted.provenance.analyzer;
     assert_eq!(analyzer.component, "culprit-checks");
     assert_eq!(analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));

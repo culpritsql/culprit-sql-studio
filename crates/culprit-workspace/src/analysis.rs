@@ -5,7 +5,7 @@ use std::sync::Arc;
 use culprit_core::{ChangeEvent, Check, Report, SnapshotDraft as Snapshot};
 use culprit_model::{
     ComponentVersion, EngineRefusal, OwnerVisitor, OwnerWalkError,
-    analysis_provenance::{AnalysisOrigin, CollectionProvenance},
+    analysis_provenance::{AnalysisOrigin, AnalysisProvenance, CollectionProvenance},
     identity::{BaselinePurpose, BaselineReference},
     parse_utc_instant,
     time::ObservationBounds,
@@ -88,13 +88,12 @@ impl RetainedReplay {
     }
 
     fn attach(self, report: &mut Report) {
-        if let Some(provenance) = &mut report.provenance {
-            provenance.collection = self.collection;
-            // Index-age evidence comes from historical events. The pipeline rebuilds other baselines from the input.
-            for reference in self.baselines.into_iter().filter(|r| r.purpose == BaselinePurpose::IndexAge) {
-                if !provenance.baselines.contains(&reference) {
-                    provenance.baselines.push(reference);
-                }
+        let provenance = &mut report.provenance;
+        provenance.collection = self.collection;
+        // Index-age evidence comes from historical events. The pipeline rebuilds other baselines from the input.
+        for reference in self.baselines.into_iter().filter(|r| r.purpose == BaselinePurpose::IndexAge) {
+            if !provenance.baselines.contains(&reference) {
+                provenance.baselines.push(reference);
             }
         }
         if let Some(evidence) = &mut report.evidence {
@@ -277,16 +276,11 @@ impl Input {
         input
     }
 
-    pub(crate) fn with_provenance(
-        mut self,
-        provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
-    ) -> Self {
-        if let Some(p) = provenance {
-            self.retained.collection = p.collection;
-            self.last_analyzer = Some(p.analyzer);
-            self.previous_analyzer = p.previous_analyzer;
-            self.retained.baselines = p.baselines;
-        }
+    pub(crate) fn with_provenance(mut self, provenance: AnalysisProvenance) -> Self {
+        self.retained.collection = provenance.collection;
+        self.last_analyzer = Some(provenance.analyzer);
+        self.previous_analyzer = provenance.previous_analyzer;
+        self.retained.baselines = provenance.baselines;
         self
     }
 }
@@ -327,10 +321,7 @@ pub(crate) fn validate_export_input(report: &Report, roster: &culprit_model::Ros
     let source = report.analysis_input();
     let owner = roster.require(&source.server.engine)?;
     culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(source, roster, owner)?;
-    if let Some(provenance) = &report.provenance {
-        RetainedReplay { baselines: provenance.baselines.clone(), ..Default::default() }.validate_baselines(source)?;
-    }
-    Ok(())
+    RetainedReplay { baselines: report.provenance.baselines.clone(), ..Default::default() }.validate_baselines(source)
 }
 
 /// A digest is decided exactly once, on the admitted original observations.
@@ -377,15 +368,14 @@ fn run_with<T>(
     if let Some(ingress) = input.finding_ingress {
         crate::redaction_ingress::stamp_report_ids(&mut report, &ingress);
     }
-    if let Some(p) = &mut report.provenance {
-        p.origin = input.origin;
-        // Replaying twice with the same build does not erase the last different analyzer or grow a version chain.
-        p.previous_analyzer = if input.last_analyzer.as_ref() == Some(&p.analyzer) {
-            input.previous_analyzer
-        } else {
-            input.last_analyzer
-        };
-    }
+    let provenance = &mut report.provenance;
+    provenance.origin = input.origin;
+    // Replaying twice with the same build does not erase the last different analyzer or grow a version chain.
+    provenance.previous_analyzer = if input.last_analyzer.as_ref() == Some(&provenance.analyzer) {
+        input.previous_analyzer
+    } else {
+        input.last_analyzer
+    };
     let selected = before_attach(&report, &input.retained)?;
     input.retained.attach(&mut report);
     Ok((report, selected))
@@ -413,7 +403,7 @@ mod tests {
         input.retained.collected = Some(Box::new(snapshot.clone()));
         input.retained.baselines.push(baseline.clone());
         let report = admitted(input, &[], &roster, engine).unwrap();
-        assert!(report.provenance.unwrap().baselines.contains(&baseline));
+        assert!(report.provenance.baselines.contains(&baseline));
 
         let other_database =
             culprit_model::identity::DatabaseIdentity::file(engine_ids::SQLITE, "other.db", "/data/other.db".into());

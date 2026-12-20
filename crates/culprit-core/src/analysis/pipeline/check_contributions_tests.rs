@@ -85,7 +85,7 @@ fn live_pipeline_runs_the_ordered_config_slot_once() {
         let assessments: Vec<_> = report.assessments.iter().filter(|row| row.check == "config").collect();
         assert_eq!(assessments.len(), 1);
         assert_eq!(assessments[0].status, culprit_model::check_evidence::CheckStatus::Findings);
-        let check_order = report.provenance.unwrap().pipeline.checks;
+        let check_order = report.provenance.pipeline.checks;
         assert_eq!(check_order.iter().filter(|id| id.as_str() == "config").count(), 1);
         let input = &report.evidence.unwrap().input;
         assert_eq!(input.settings, snapshot.settings);

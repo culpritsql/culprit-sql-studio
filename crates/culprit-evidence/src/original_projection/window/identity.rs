@@ -53,7 +53,7 @@ impl SectionIdentity {
     /// Keep whole intervals at both edges. Only an uncovered edge is a gap.
     pub fn analysis_id(
         &self,
-        provenance: Option<&AnalysisProvenance>,
+        provenance: &AnalysisProvenance,
         comparison_rules: &str,
         requested: &PublishedResourceWindow,
         gaps: &mut Vec<CollectedWindowGap>,

@@ -60,13 +60,16 @@ test("statement positions survive display sorting and replaced assessments inval
   expect(figures(sample, other)).toMatchObject({ runs: other.executions, perDay: false, shareBand: null });
 });
 
-test("older reports show measured totals without extrapolating from a long window", () => {
-  const legacy = partial<Report>({
+test("a long window alone cannot supply an unmeasured daily rate", () => {
+  const sample = partial<Report>({
     snapshot: { workload: { queries: [q], window_hours: 240, total_time_ms: 8000 } },
-    summary: { runs_said: [], over_scans: [] },
+    summary: { runs_said: [], over_scans: [], workload_assessment: {
+      per_day: null,
+      statements: [{ share: 0.5, share_band: "high", runs_per_day: null }],
+    } },
   });
-  expect(honest(legacy).perDay).toBe(false);
-  expect(figures(legacy, q)).toMatchObject({ runs: q.executions, perDay: false, shareBand: null });
+  expect(honest(sample).perDay).toBe(false);
+  expect(figures(sample, q)).toMatchObject({ runs: q.executions, perDay: false, shareBand: "high" });
 });
 
 test("ambiguous IDs cannot attach history but keep their position-bound measurements", () => {

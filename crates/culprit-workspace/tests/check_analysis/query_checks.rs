@@ -4175,7 +4175,7 @@ fn a_single_recovered_plan_verifies_against_the_retained_baseline() {
         let mut absorbed = after.clone();
         absorbed.refinement.push(culprit_model::refinement::RefinementDecision {
             rule: "another cause explains this observation".into(),
-            finding: Some(finding.id.to_string()),
+            finding: finding.id.to_string(),
             outcome: culprit_model::refinement::RefinementOutcome::Absorbed { into: "another-finding".into() },
             queries: vec![],
             tables: vec![],

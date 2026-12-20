@@ -105,7 +105,7 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
         report.locked.iter().any(|l| l.check.id == "acme.qs-only" && l.missing == vec![Capability::IntervalHistory])
     );
 
-    let ids = &report.provenance.as_ref().unwrap().pipeline.checks;
+    let ids = &report.provenance.pipeline.checks;
     assert!(ids.contains(&"acme.big-table".to_string()) && ids.contains(&"missing-index".to_string()));
 }
 
@@ -140,62 +140,65 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
         culprit_core::analysis::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
     assert!(report.findings.iter().all(|f| f.title != "Impostor"));
-    assert_eq!(
-        report.provenance.as_ref().unwrap().pipeline.checks.iter().filter(|id| id.as_str() == "unused-index").count(),
-        1
-    );
+    assert_eq!(report.provenance.pipeline.checks.iter().filter(|id| id.as_str() == "unused-index").count(), 1);
 }
 
 #[test]
-fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary() {
+fn a_refinement_extension_records_exactly_the_findings_it_changes() {
     use culprit_core::analysis::pipeline::{Pipeline, Refine};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    struct TeamRule(Arc<AtomicUsize>);
+    use culprit_model::refinement::{PresentationAspect, RefinementDecision, RefinementOutcome};
+
+    struct TeamRule;
     impl Refine for TeamRule {
         fn name(&self) -> &str {
-            "acme.team-policy"
+            "acme.database-names"
         }
+
         fn refine_traced_in(
             &self,
-            _: &Snapshot,
+            snapshot: &Snapshot,
             findings: &mut Vec<Finding>,
             _: culprit_model::engine_access::EngineAccess,
             _: culprit_model::CheckEngines<'_>,
-        ) -> Vec<culprit_model::refinement::RefinementDecision> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            for finding in findings {
-                finding.caveats.push("Team policy was applied.".into());
-            }
-            vec![culprit_model::refinement::RefinementDecision {
-                rule: self.name().into(),
-                finding: None,
-                outcome: culprit_model::refinement::RefinementOutcome::RuleApplied,
-                queries: vec![],
-                tables: vec![],
-            }]
+        ) -> Vec<RefinementDecision> {
+            findings
+                .iter_mut()
+                .filter(|finding| finding.check == "acme.big-table")
+                .map(|finding| {
+                    finding.title = format!("{} in {}", finding.title, snapshot.server.database);
+                    RefinementDecision {
+                        rule: self.name().into(),
+                        finding: finding.id.to_string(),
+                        outcome: RefinementOutcome::Presentation { aspect: PresentationAspect::DatabaseNaming },
+                        queries: vec![],
+                        tables: vec![finding.subject.name.clone()],
+                    }
+                })
+                .collect()
         }
     }
-    let calls = Arc::new(AtomicUsize::new(0));
-    let report = {
-        let snapshot = demo_snapshot();
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        Pipeline::builtin()
-            .with_refine(Arc::new(TeamRule(calls.clone())))
-            .run_admitted(snapshot, &roster, owner)
-            .unwrap()
-    };
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(report.findings.iter().all(|f| f.caveats.last().map(String::as_str) == Some("Team policy was applied.")));
-    let entry = report.refinement.iter().find(|d| d.rule == "acme.team-policy").unwrap();
-    assert!(matches!(entry.outcome, culprit_model::refinement::RefinementOutcome::RuleApplied));
-    assert!(entry.finding.is_none(), "an uninstrumented extension must not acquire an invented policy explanation");
 
-    let mut saved = serde_json::to_value(&report).unwrap();
-    saved.as_object_mut().unwrap().remove("refinement");
-    let earlier: culprit_core::Report = serde_json::from_value(saved).unwrap();
-    assert!(earlier.refinement.is_empty(), "older reports load without a decision trace");
-    assert_eq!(earlier.findings.len(), report.findings.len());
+    let snapshot = demo_snapshot();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let report = Pipeline::builtin()
+        .with_check_in(Arc::new(BigTables), culprit_model::CheckEngines::Admitted(&roster))
+        .with_refine(Arc::new(TeamRule))
+        .run_admitted(snapshot, &roster, owner)
+        .unwrap();
+
+    let renamed = report.findings.iter().filter(|f| f.check == "acme.big-table").collect::<Vec<_>>();
+    assert!(renamed.len() >= 2);
+    let decisions = report.refinement.iter().filter(|d| d.rule == TeamRule.name()).collect::<Vec<_>>();
+    assert_eq!(decisions.len(), renamed.len());
+    for finding in renamed {
+        assert!(finding.title.ends_with(&format!(" in {}", report.snapshot.server.database)));
+        let decision = decisions.iter().find(|d| d.finding == finding.id.as_str()).unwrap();
+        assert_eq!(decision.tables.as_slice(), std::slice::from_ref(&finding.subject.name));
+        assert_eq!(decision.outcome, RefinementOutcome::Presentation { aspect: PresentationAspect::DatabaseNaming });
+    }
+    let saved: culprit_core::Report = serde_json::from_value(serde_json::to_value(&report).unwrap()).unwrap();
+    assert_eq!(saved.refinement, report.refinement);
 }
 
 #[test]
@@ -289,7 +292,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         after_heavy_ids, heavy_ids,
         "a plugin check carrying db_time_share must not suppress heavy-query unless facts.explains_elapsed_time is set"
     );
-    let provenance = with_plugin.provenance.as_ref().expect("provenance");
+    let provenance = &with_plugin.provenance;
     let ext = provenance.extensions.iter().find(|e| e.id == "acme.query-tag-audit").expect("plugin extension");
     assert_eq!(ext.version.as_deref(), Some("2.4.1"), "plugin Check::version() must be retained");
 }

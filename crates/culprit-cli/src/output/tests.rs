@@ -1031,7 +1031,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         }],
     })));
     // Report-level provenance baseline database & raw evidence snapshot.
-    r.provenance = Some(AnalysisProvenance {
+    r.provenance = AnalysisProvenance {
         analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
         pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
         extensions: vec![],
@@ -1054,7 +1054,7 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
             measurement: None,
             redaction_stamps: None,
         }],
-    });
+    };
     assert_rejected_detail_title(&r, "table_memory", "Table memory canary_tablemem_schema.canary_tablemem_table");
     let mut evidence_snapshot = r.snapshot.clone();
     let first =
@@ -1176,7 +1176,7 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
         ((SensitiveKind::FilePath, "/canary/stamp-cleartext-file.mdf".into()), token),
     ]));
 
-    r.provenance = Some(AnalysisProvenance {
+    r.provenance = AnalysisProvenance {
         analyzer: ComponentVersion { component: "culprit".into(), version: Some("0.6.5".into()), revision: None },
         pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
         extensions: vec![],
@@ -1221,13 +1221,13 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
                 redaction_stamps: None,
             },
         ],
-    });
+    };
 
     let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_report(&r, &roster).unwrap();
     let published = disclosure::report(&admitted).unwrap();
 
-    let published_baselines = &published.provenance.as_ref().expect("provenance kept").baselines;
+    let published_baselines = &published.provenance.baselines;
     assert_eq!(published_baselines.len(), 2);
     for baseline in published_baselines {
         assert!(baseline.redaction_stamps.is_none(), "baseline redaction_stamps must be stripped");
@@ -1336,14 +1336,14 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     r.refinement = vec![
         RefinementDecision {
             rule: "cover-missing-index".into(),
-            finding: Some("missing-index:canary_schema.canary_orders(canary_col)".into()),
+            finding: "missing-index:canary_schema.canary_orders(canary_col)".into(),
             outcome: RefinementOutcome::Absorbed { into: "duplicate-index:canary_schema.canary_orders.ix_old".into() },
             queries: vec!["138".into()],
             tables: vec!["canary_schema.canary_orders".into()],
         },
         RefinementDecision {
             rule: "columns-covered".into(),
-            finding: Some(query_finding_id.clone()),
+            finding: query_finding_id.clone(),
             outcome: RefinementOutcome::ColumnsCovered {
                 by: vec!["missing-index:canary_schema.canary_orders(canary_col)".into()],
                 columns: vec!["canary_covered_col".into()],

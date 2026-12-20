@@ -1214,8 +1214,11 @@ Workspace scans additionally retain the provider's original picture in `evidence
 baselines, dates counters or sets aside replica usage. Database-recorded change events remain separate. Replaying a
 report starts from retained input and reruns today's preparation and checks. The original
 collection is preserved, and a reread never rewrites the saved file. Replays do not nest reports or grow a version chain.
-A report without retained evidence uses its prepared picture with the explicit `PreparedReport` origin: it cannot
-recover data an older preparation discarded, and it never claims to hold the original collection.
+A published report without retained evidence uses its prepared picture with the explicit `PreparedReport` origin.
+Replaying it preserves the identity of the previous analyzer. Raw snapshots enter through `Snapshot` instead.
+A full report requires provenance and one assessment per query in the prepared workload. An empty workload
+has an empty list of assessments. An unavailable workload has no assessment. Reanalysis reads the retained
+input independently of the rendered summary.
 
 `Report.provenance` records the analyzer and collector component versions, optional build revisions, actual pipeline
 registration order, and extension versions supplied by their `version()` methods. Unknown extension or external-provider

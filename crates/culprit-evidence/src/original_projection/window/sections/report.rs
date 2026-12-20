@@ -113,8 +113,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         if analysis.population != identity.population {
             return Err(locate_error!(invalid()));
         }
-        let analysis_id =
-            identity.analysis_id(analysis.provenance.as_ref(), &comparison.rules_version, requested, gaps)?;
+        let analysis_id = identity.analysis_id(&analysis.provenance, &comparison.rules_version, requested, gaps)?;
         Ok(CollectedWindowSection {
             analysis_id,
             scope_id: identity.scope_id,

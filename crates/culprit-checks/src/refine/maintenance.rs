@@ -207,7 +207,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
             let from = findings[d.from].finding();
             RefinementDecision {
                 rule: policy.id().into(),
-                finding: Some(from.id.to_string()),
+                finding: from.id.to_string(),
                 outcome: RefinementOutcome::Absorbed { into: findings[d.into].finding().id.to_string() },
                 queries: from.queries.iter().map(|r| r.id.clone()).collect(),
                 tables: if from.subject.kind == SubjectKind::Table {

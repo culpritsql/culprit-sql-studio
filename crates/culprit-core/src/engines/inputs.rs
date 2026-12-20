@@ -233,7 +233,7 @@ mod tests {
         *retained.evidence.as_mut().unwrap().input = mysql.clone();
         let mut collected = report.clone();
         collected.evidence.as_mut().unwrap().collected = Some(Box::new(mysql.clone()));
-        report.provenance.as_mut().unwrap().baselines.push(BaselineReference {
+        report.provenance.baselines.push(BaselineReference {
             purpose: BaselinePurpose::WorkloadTrend,
             scan: ScanReference::from(&mysql),
             measurement: None,

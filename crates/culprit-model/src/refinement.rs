@@ -6,7 +6,8 @@ use ts_rs::TS;
 #[engine_owners(api = crate)]
 pub struct RefinementDecision {
     pub rule: String,
-    pub finding: Option<String>,
+    /// The detector finding this rule changed, including a finding absorbed into another.
+    pub finding: String,
     pub outcome: RefinementOutcome,
     pub queries: Vec<String>,
     pub tables: Vec<String>,
@@ -17,45 +18,17 @@ pub struct RefinementDecision {
 #[derive(crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub enum RefinementOutcome {
-    Historical {
-        basis: HistoryBasis,
-        last_seen: Option<String>,
-        quiet_seconds: Option<f64>,
-    },
-    Quiet {
-        last_seen: String,
-        seconds: f64,
-    },
-    LastExecution {
-        last_seen: Option<String>,
-    },
-    InsufficientEvidence {
-        missing_queries: Vec<String>,
-    },
-    FixWithheld {
-        basis: FixWithholdingBasis,
-    },
+    Historical { basis: HistoryBasis, last_seen: Option<String>, quiet_seconds: Option<f64> },
+    Quiet { last_seen: String, seconds: f64 },
+    LastExecution { last_seen: Option<String> },
+    InsufficientEvidence { missing_queries: Vec<String> },
+    FixWithheld { basis: FixWithholdingBasis },
     HistoricalVerification,
-    Absorbed {
-        into: String,
-    },
-    EvidenceTransferred {
-        into: String,
-        queries: Vec<String>,
-    },
-    ColumnsCovered {
-        by: Vec<String>,
-        columns: Vec<String>,
-    },
-    Covered {
-        by: Vec<String>,
-    },
-    Presentation {
-        aspect: PresentationAspect,
-    },
-    /// Compatibility with an extension that implements the original mutating Refine interface. Its policy details
-    /// were not supplied; this entry records invocation, not an inferred explanation of its changes.
-    RuleApplied,
+    Absorbed { into: String },
+    EvidenceTransferred { into: String, queries: Vec<String> },
+    ColumnsCovered { by: Vec<String>, columns: Vec<String> },
+    Covered { by: Vec<String> },
+    Presentation { aspect: PresentationAspect },
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,4 +61,26 @@ pub enum PresentationAspect {
     ObservedActivity,
     DatabaseNaming,
     RepeatedCaveats,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decision_requires_a_finding_even_when_only_presentation_changed() {
+        let mut decision = serde_json::to_value(RefinementDecision {
+            rule: "database-names".into(),
+            finding: "big-table:public.orders".into(),
+            outcome: RefinementOutcome::Presentation { aspect: PresentationAspect::DatabaseNaming },
+            queries: vec![],
+            tables: vec!["public.orders".into()],
+        })
+        .unwrap();
+        assert!(serde_json::from_value::<RefinementDecision>(decision.clone()).is_ok());
+        decision["finding"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<RefinementDecision>(decision.clone()).is_err());
+        decision.as_object_mut().unwrap().remove("finding");
+        assert!(serde_json::from_value::<RefinementDecision>(decision).is_err());
+    }
 }

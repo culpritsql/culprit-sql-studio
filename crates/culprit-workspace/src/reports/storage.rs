@@ -571,7 +571,8 @@ pub(super) fn replay_input(
     purpose: ReplayPurpose,
 ) -> Result<(crate::analysis::Input, Option<DeferredCollection>), SavedInputError> {
     let mut deferred = None;
-    let provenance = read_value(value.get_mut("provenance").map(Value::take).unwrap_or(Value::Null))?;
+    let provenance = value.get_mut("provenance").ok_or_else(|| message!("engine.reports.bad_encoding"))?;
+    let provenance = read_value(provenance.take())?;
     let mut rejected_binding = false;
     let mut input = if let Some(stored) = value.as_object_mut().and_then(|o| o.remove(KEY)) {
         let stored: Stored = read_value(stored)?;
@@ -746,13 +747,16 @@ mod tests {
     fn selection_checks_unused_collection_fields_before_roster_admission() {
         let full = culprit_portable_roster::builtin_roster();
         let restricted = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
-        let input: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        let mut report: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let input = report["snapshot"].take();
+        let provenance = report["provenance"].take();
         for (path, malformed) in
             [("/tables", serde_json::json!({})), ("/workload/queries/0/plan/root/op", serde_json::json!(false))]
         {
             let mut collected = input.clone();
             *collected.pointer_mut(path).unwrap() = malformed;
-            let mut compact = serde_json::json!({ "snapshot": &input });
+            let mut compact = serde_json::json!({ "snapshot": &input, "provenance": &provenance });
             compact[KEY] = serde_json::to_value(Stored {
                 version: STORAGE_VERSION,
                 input: difference(&input, &input),
@@ -762,6 +766,7 @@ mod tests {
             .unwrap();
             let inline = serde_json::json!({
                 "snapshot": &input,
+                "provenance": &provenance,
                 "evidence": { "input": &input, "collected": collected, "recorded_changes": [] },
             });
             for value in [compact, inline] {

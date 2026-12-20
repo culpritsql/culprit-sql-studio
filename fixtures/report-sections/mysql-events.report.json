@@ -140,5 +140,22 @@
         }
       ]
     }
-  ]
+  ],
+  "provenance": {
+    "analyzer": {
+      "component": "report-section-fixture",
+      "version": null,
+      "revision": null
+    },
+    "pipeline": {
+      "prepare": [],
+      "checks": [],
+      "refine": []
+    },
+    "extensions": [],
+    "origin": "prepared-report",
+    "collection": null,
+    "previous_analyzer": null,
+    "baselines": []
+  }
 }

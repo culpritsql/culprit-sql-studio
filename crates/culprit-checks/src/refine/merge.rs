@@ -14,7 +14,7 @@ pub fn trace<F: RefinableFinding>(rule: &str, findings: &[F], from: usize, into:
     let target = findings[into].finding();
     RefinementDecision {
         rule: rule.into(),
-        finding: Some(source.id.to_string()),
+        finding: source.id.to_string(),
         outcome: RefinementOutcome::Absorbed { into: target.id.to_string() },
         queries: source.queries.iter().map(|r| r.id.clone()).collect(),
         tables: if source.subject.kind == SubjectKind::Table { vec![source.subject.name.clone()] } else { Vec::new() },

@@ -142,14 +142,24 @@ fn section_input(sequence: &str, from: &str, until: &str) -> culprit_protocol::C
 #[test]
 fn section_identity_binds_exact_receipts_and_records_both_uncovered_native_edges() {
     use super::{comparison::RULES_VERSION, identity::SectionIdentity};
+    use culprit_model::analysis_provenance::{AnalysisOrigin, AnalysisProvenance, PipelineProvenance};
     use culprit_model::derived_diagnosis::CollectedQueryPopulation::Unpartitioned;
+    let mut provenance = AnalysisProvenance {
+        analyzer: culprit_model::ComponentVersion::unknown("window-section-fixture"),
+        pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
+        extensions: vec![],
+        origin: AnalysisOrigin::ArchivedTelemetry,
+        collection: None,
+        previous_analyzer: None,
+        baselines: vec![],
+    };
     let left = "2026-03-01T04:00:00.000000001Z";
     let right = "2026-03-01T04:59:59.999999999Z";
     let mut inputs =
         [section_input("1", left, "2026-03-01T04:30:00Z"), section_input("2", "2026-03-01T05:30:00+01:00", right)];
     let identity = SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).unwrap();
     let mut gaps = Vec::new();
-    let id = identity.analysis_id(None, RULES_VERSION, &window(), &mut gaps).unwrap();
+    let id = identity.analysis_id(&provenance, RULES_VERSION, &window(), &mut gaps).unwrap();
     assert_eq!(gaps.len(), 2);
     for (gap, (from, until)) in gaps.iter().zip([(START, left), (right, END)]) {
         let CollectedWindowGap::SectionDoesNotCoverWindow { analysis_id, scope_id, population, window } = gap else {
@@ -163,7 +173,9 @@ fn section_identity_binds_exact_receipts_and_records_both_uncovered_native_edges
     inputs[1].original.manifest_sha256 = "c".repeat(64);
     let revised = SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).unwrap();
     assert_ne!(identity.analysis_key, revised.analysis_key);
-    assert_ne!(id, revised.analysis_id(None, RULES_VERSION, &window(), &mut Vec::new()).unwrap());
+    assert_ne!(id, revised.analysis_id(&provenance, RULES_VERSION, &window(), &mut Vec::new()).unwrap());
+    provenance.analyzer.version = Some("1.0".into());
+    assert_ne!(id, identity.analysis_id(&provenance, RULES_VERSION, &window(), &mut Vec::new()).unwrap());
     inputs[1].original.source_scope_id = "d".repeat(64);
     assert!(SectionIdentity::from_inputs(Unpartitioned, &inputs, &[]).is_err());
     inputs[1].original.source_scope_id = inputs[0].original.source_scope_id.clone();

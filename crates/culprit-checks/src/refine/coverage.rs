@@ -217,7 +217,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
             let entry = findings[d.at].finding();
             RefinementDecision {
                 rule: policy.id().into(),
-                finding: Some(entry.id.to_string()),
+                finding: entry.id.to_string(),
                 outcome: RefinementOutcome::Covered {
                     by: d.by.iter().map(|&at| findings[at].finding().id.to_string()).collect(),
                 },

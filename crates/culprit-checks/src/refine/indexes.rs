@@ -246,7 +246,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W, Tb: RefineTable>(
             let entry = findings[d.at].finding();
             RefinementDecision {
                 rule: policy.id().into(),
-                finding: Some(entry.id.to_string()),
+                finding: entry.id.to_string(),
                 outcome,
                 queries: entry.queries.iter().map(|r| r.id.clone()).collect(),
                 tables: vec![entry.subject.name.clone()],

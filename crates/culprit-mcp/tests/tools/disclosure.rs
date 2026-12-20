@@ -455,6 +455,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
     let f = fixture("no-workload-disclosure");
     let mut saved = report();
     saved.snapshot.workload = None;
+    saved.summary.workload_assessment = None;
     saved.snapshot.server.capabilities.retain(|capability| !capability.is_workload_source());
     saved.snapshot.server.missing.retain(|missing| !missing.capability.is_workload_source());
     saved

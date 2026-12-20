@@ -450,7 +450,7 @@ impl Pipeline {
             summary,
             assessments,
             refinement,
-            provenance: Some(provenance),
+            provenance,
             evidence: Some(evidence),
         };
         if !supplied.sections.is_empty() {

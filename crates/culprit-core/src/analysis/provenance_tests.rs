@@ -40,13 +40,7 @@ impl Refine for NoChange {
         _: culprit_model::engine_access::EngineAccess,
         _: culprit_model::CheckEngines<'_>,
     ) -> Vec<culprit_model::refinement::RefinementDecision> {
-        vec![culprit_model::refinement::RefinementDecision {
-            rule: self.name().into(),
-            finding: None,
-            outcome: culprit_model::refinement::RefinementOutcome::RuleApplied,
-            queries: vec![],
-            tables: vec![],
-        }]
+        Vec::new()
     }
 }
 
@@ -88,7 +82,7 @@ fn original_input_survives_preparation_and_serialization() {
     assert_eq!(serde_json::to_value(report.analysis_input()).unwrap(), expected);
     let evidence = report.evidence.as_ref().unwrap();
     assert!(evidence.collected.is_none(), "a supplied snapshot does not identify pristine provider collection");
-    let provenance = report.provenance.as_ref().unwrap();
+    let provenance = &report.provenance;
     assert_eq!(provenance.origin, AnalysisOrigin::Snapshot);
     assert_eq!(provenance.analyzer.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
     assert!(provenance.collection.is_none());
@@ -112,7 +106,7 @@ fn only_registered_extensions_keep_their_own_versions_and_order() {
         .with_refine(Arc::new(NoChange))
         .run_admitted(snapshot, &roster, owner)
         .unwrap();
-    let p = report.provenance.as_ref().unwrap();
+    let p = &report.provenance;
     assert_eq!(p.extensions.len(), 3);
     assert_eq!(p.extensions[0].stage, AnalysisStage::Check);
     assert_eq!(p.extensions[0].version.as_deref(), Some("1.2"));
@@ -123,21 +117,41 @@ fn only_registered_extensions_keep_their_own_versions_and_order() {
     assert_eq!(p.pipeline.checks.last().map(String::as_str), Some("example-provenance"));
     assert_eq!(p.pipeline.prepare.last().map(String::as_str), Some("test catalog removed"));
     assert_eq!(p.pipeline.refine.last().map(String::as_str), Some("test no change"));
+    assert!(report.refinement.iter().all(|decision| decision.rule != NoChange.name()));
 }
 
 #[test]
-fn old_reports_do_not_invent_original_evidence_or_versions() {
-    let mut old: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
-    old.as_object_mut().unwrap().remove("provenance");
-    old.as_object_mut().unwrap().remove("evidence");
-    let report: Report = serde_json::from_value(old).unwrap();
-    assert!(report.provenance.is_none());
-    assert!(report.evidence.is_none());
-    assert_eq!(serde_json::to_value(report.analysis_input()).unwrap(), serde_json::to_value(&report.snapshot).unwrap());
-    let json = serde_json::to_value(report).unwrap();
-    assert!(json.get("evidence").is_none());
-    assert!(json.get("provenance").is_none());
+fn a_prepared_report_requires_provenance_and_preserves_unknown_build_details() {
+    let mut report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    report.evidence = None;
+    let analyzer = culprit_model::ComponentVersion::unknown("prepared-report-fixture");
+    report.provenance.analyzer = analyzer.clone();
+    let mut wire = serde_json::to_value(report).unwrap();
+    assert!(wire.get("evidence").is_none());
+    let saved: Report = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(saved.provenance.analyzer, analyzer);
+    assert!(std::ptr::eq(saved.analysis_input(), &saved.snapshot));
+
+    wire["provenance"] = serde_json::Value::Null;
+    assert!(serde_json::from_value::<Report>(wire.clone()).is_err());
+    wire.as_object_mut().unwrap().remove("provenance");
+    assert!(serde_json::from_value::<Report>(wire).is_err());
+}
+
+#[test]
+fn a_report_requires_one_assessment_per_workload_query() {
+    let report: Report = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let mut wire = serde_json::to_value(report).unwrap();
+    let statements = &mut wire["summary"]["workload_assessment"]["statements"];
+    statements.as_array_mut().unwrap().pop().unwrap();
+    assert!(serde_json::from_value::<Report>(wire.clone()).is_err());
+
+    wire["summary"].as_object_mut().unwrap().remove("workload_assessment");
+    assert!(serde_json::from_value::<Report>(wire.clone()).is_err());
+
+    wire["snapshot"]["workload"] = serde_json::Value::Null;
+    let without_history: Report = serde_json::from_value(wire).unwrap();
+    assert!(without_history.summary.workload_assessment.is_none());
 }
 
 #[test]
@@ -239,7 +253,7 @@ fn one_description_per_run_drives_both_assessment_and_provenance() {
         let report = pipeline.run_admitted(input.clone(), &roster, owner).unwrap();
         assert_eq!(observed.descriptions.load(Relaxed), pass + 1);
         assert_eq!(observed.runs.load(Relaxed), pass);
-        let provenance = report.provenance.unwrap();
+        let provenance = report.provenance;
         assert_eq!(provenance.pipeline.checks, ["observed-description"]);
         assert_eq!(report.assessments.len(), 1);
         assert_eq!(report.assessments[0].title, format!("observation-{pass}"));

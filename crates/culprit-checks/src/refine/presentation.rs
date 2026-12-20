@@ -256,7 +256,7 @@ pub fn apply<F: RefinableFinding, P: RefinePlan, C, V, W: ExaminedWait, Tb: Refi
             let entry = findings[d.at].finding();
             RefinementDecision {
                 rule: policy.id().into(),
-                finding: Some(entry.id.to_string()),
+                finding: entry.id.to_string(),
                 outcome: RefinementOutcome::Presentation { aspect: d.change.aspect() },
                 queries: entry.queries.iter().map(|r| r.id.clone()).collect(),
                 tables: Vec::new(),

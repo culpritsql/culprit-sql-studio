@@ -36,7 +36,7 @@ runs_said: Array<RunsSaid>,
  */
 over_scans: Array<StatementCost>, 
 /**
- * Presentation figures and measured signals in workload order. Older reports lack this assessment.
+ * One assessment per query in workload order. Absent only when there is no workload.
  */
 workload_assessment?: WorkloadAssessment, 
 /**

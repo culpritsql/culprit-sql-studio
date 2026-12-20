@@ -13,9 +13,13 @@ mssql?: MssqlIndexExt,
 /**
  * Lock and latch waits on this index (SQL Server).
  */
-contention: IndexContention | null, docdb?: DocdbIndex, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, is_clustered: boolean, is_disabled: boolean, 
+contention: IndexContention | null, docdb?: DocdbIndex, schema: string, table: string, name: string, kind: string, columns: Array<string>, include: Array<string>, filter: string | null, is_unique: boolean, is_primary_key: boolean, is_clustered: boolean, 
 /**
- * Engine-specific availability. `is_disabled` remains the compatibility flag for optimizer unavailability.
+ * The provider observed that the optimizer cannot use this index.
+ */
+is_disabled: boolean, 
+/**
+ * Preparation interprets the observation using the database engine and server version.
  */
 state: IndexState | null, 
 /**

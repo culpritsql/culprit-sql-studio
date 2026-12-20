@@ -196,7 +196,7 @@ async fn authenticated_archived_scan_measurements_reach_the_existing_pure_checks
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.recovery_manifest_sha256, fixture.range.manifest_digest());
     assert_eq!(
-        analysis.analyses[0].provenance.as_ref().unwrap().origin,
+        analysis.analyses[0].provenance.origin,
         culprit_model::analysis_provenance::AnalysisOrigin::ArchivedTelemetry
     );
     let original = scan.workload.as_ref().unwrap();

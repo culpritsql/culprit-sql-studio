@@ -664,7 +664,7 @@ fn a_finding_reclassified_under_another_cause_is_not_a_verified_improvement() {
         assert_eq!(compare_reports(&before, &after, ids).findings[0].status, VerifyStatus::Fixed);
         after.refinement.push(RefinementDecision {
             rule: "a more specific cause explains this observation".into(),
-            finding: Some(finding.id.to_string()),
+            finding: finding.id.to_string(),
             outcome,
             queries: Vec::new(),
             tables: Vec::new(),

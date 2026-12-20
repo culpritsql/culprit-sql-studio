@@ -263,9 +263,7 @@ fn finish_retained_report(
     origin: AnalysisOrigin,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> crate::Report {
-    if let Some(provenance) = &mut report.provenance {
-        provenance.origin = origin;
-    }
+    report.provenance.origin = origin;
     apply_executable_fix_policy(
         report.findings.iter_mut().map(|finding| &mut finding.base),
         report.snapshot.workload.as_mut(),

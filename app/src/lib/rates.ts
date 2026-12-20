@@ -106,7 +106,7 @@ function figureIndex(summary: Summary, queries: Workload["queries"]) {
 const positions = new WeakMap<QueryStat[], WeakMap<QueryStat, number>>();
 
 /** Statement positions refer to the original workload order, independent of filtering and sorting.
- * Legacy reports and mismatched workloads carry no assessment for this query. */
+ * Never attach a position from a different workload. */
 export function assessmentFor(report: Report, query: QueryStat): StatementAssessment | undefined {
   const statements = report.summary.workload_assessment?.statements;
   const queries = report.snapshot.workload?.queries;

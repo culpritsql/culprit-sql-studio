@@ -26,13 +26,14 @@ test("Overview renders the report's takeaway as text and switches units only wit
   const report = fromRust<Report>(demo);
   const workload = report.snapshot.workload!;
   report.summary.takeaway = "<details>Retained observation</details>";
-  delete report.summary.workload_assessment;
+  const assessment = report.summary.workload_assessment!;
+  assessment.per_day = null;
   workload.window_hours = 48;
   const total = renderToStaticMarkup(<Overview report={report} />);
   expect(total).toContain("&lt;details&gt;Retained observation&lt;/details&gt;");
   expect(total).toContain(duration(workload.total_time_ms));
   expect(total).not.toContain(t("ui.overview.db_time_per_day"));
-  report.summary.workload_assessment = { per_day: { time_ms: 12345, runs: 15 }, statements: [] };
+  assessment.per_day = { time_ms: 12345, runs: 15 };
   const daily = renderToStaticMarkup(<Overview report={report} />);
   expect(daily).toContain(t("ui.overview.db_time_per_day"));
   expect(daily).toContain(duration(12345));

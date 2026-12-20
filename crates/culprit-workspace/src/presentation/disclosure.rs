@@ -544,9 +544,7 @@ fn project_refinement(
 ) {
     for decision in decisions {
         let RefinementDecision { rule: _, finding, outcome, queries: _, tables } = decision;
-        if let Some(id) = finding {
-            *id = mask_finding_id_str(id, policy, masker, Some(finding_ids));
-        }
+        *finding = mask_finding_id_str(finding, policy, masker, Some(finding_ids));
         for table in tables {
             *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         }
@@ -557,8 +555,7 @@ fn project_refinement(
             | RefinementOutcome::InsufficientEvidence { missing_queries: _ }
             | RefinementOutcome::FixWithheld { basis: _ }
             | RefinementOutcome::HistoricalVerification
-            | RefinementOutcome::Presentation { aspect: _ }
-            | RefinementOutcome::RuleApplied => {}
+            | RefinementOutcome::Presentation { aspect: _ } => {}
             RefinementOutcome::Absorbed { into } => {
                 *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
             }
@@ -631,9 +628,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
     project_refinement(refinement, &finding_ids, policy, &masker);
 
-    if let Some(provenance) = provenance {
-        project_provenance(provenance, policy);
-    }
+    project_provenance(provenance, policy);
 
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
     *evidence = None;

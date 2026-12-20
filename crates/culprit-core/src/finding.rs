@@ -55,9 +55,7 @@ mod telemetry_finding {
         pub assessments: Vec<culprit_model::check_evidence::CheckAssessment>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub refinement: Vec<culprit_model::refinement::RefinementDecision>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
+        pub provenance: culprit_model::analysis_provenance::AnalysisProvenance,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(skip)]
         pub evidence: Option<crate::ReportEvidence>,
@@ -73,8 +71,7 @@ mod telemetry_finding {
         assessments: Vec<culprit_model::check_evidence::CheckAssessment>,
         #[serde(default)]
         refinement: Vec<culprit_model::refinement::RefinementDecision>,
-        #[serde(default)]
-        provenance: Option<culprit_model::analysis_provenance::AnalysisProvenance>,
+        provenance: culprit_model::analysis_provenance::AnalysisProvenance,
         #[serde(default)]
         evidence: Option<crate::ReportEvidence>,
     }
@@ -88,6 +85,11 @@ mod telemetry_finding {
             let wire = culprit_model::with_optional_engine_advice_fragments(engine_tag.as_deref(), fragments, || {
                 serde_json::from_value::<ReportWire>(value).map_err(serde::de::Error::custom)
             })?;
+            let queries = wire.snapshot.workload.as_ref().map(|workload| workload.queries.len());
+            let assessed = wire.summary.workload_assessment.as_ref().map(|assessment| assessment.statements.len());
+            if assessed != queries {
+                return Err(serde::de::Error::custom("expected one assessment per workload query"));
+            }
             Ok(Self {
                 sections: wire.sections,
                 snapshot: wire.snapshot,

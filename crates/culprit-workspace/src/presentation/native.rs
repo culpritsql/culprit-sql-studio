@@ -1024,6 +1024,8 @@ mod tests {
 
     #[test]
     fn query_sections_keep_exact_native_context_and_distinguish_unknown_from_unpartitioned_history() {
+        use culprit_model::analysis_provenance::{AnalysisOrigin, AnalysisProvenance, PipelineProvenance};
+
         let mut result = CollectedQueryAnalysisResult {
             runtime_totals: None,
             population: CollectedQueryPopulation::Population {
@@ -1039,7 +1041,15 @@ mod tests {
                 record_id: None,
                 reason: culprit_model::derived_diagnosis::CollectedAnalysisLimit::RuntimeDenominatorUnavailable,
             }],
-            provenance: None,
+            provenance: AnalysisProvenance {
+                analyzer: culprit_model::ComponentVersion::unknown("query-section-fixture"),
+                pipeline: PipelineProvenance { prepare: vec![], checks: vec![], refine: vec![] },
+                extensions: vec![],
+                origin: AnalysisOrigin::ArchivedTelemetry,
+                collection: None,
+                previous_analyzer: None,
+                baselines: vec![],
+            },
         };
         let text = query_result(&result);
         assert!(text.starts_with(&t!("evidence.cli.query_population", id = "17")));
