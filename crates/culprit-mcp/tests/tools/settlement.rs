@@ -701,7 +701,7 @@ async fn round_four_oversized_saved_reports_record_success() {
     let mut wrong = Vec::new();
     for (name, args) in [
         ("scan", json!({"connection":"replay-demo"})),
-        ("verify", json!({"connection":"replay-demo","ids":["private-output".repeat(8192)]})),
+        ("verify", json!({"connection":"replay-demo","finding_ids":["private-output".repeat(8192)]})),
     ] {
         let before = reports::list(&dir).unwrap().len();
         let (_, body) = call(&server, name, args).await;

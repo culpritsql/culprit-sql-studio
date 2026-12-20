@@ -507,16 +507,15 @@ async fn verify_and_export(f: Fixture) {
 }
 
 #[tokio::test]
-async fn finding_ids_take_either_spelling() {
-    let f = fixture("aliases");
+async fn finding_rejects_an_export_selector() {
+    let f = fixture("finding-selector");
     let s = server(&f, Options::default());
     let (_, list) = call(&s, "findings", json!({ "connection": "replay-demo" })).await;
     let id = list["findings"][0]["id"].as_str().unwrap().to_string();
     let (err, a) = call(&s, "finding", json!({ "connection": "replay-demo", "id": id })).await;
     assert!(!err, "{a}");
     let (err, b) = call(&s, "finding", json!({ "connection": "replay-demo", "finding_id": id })).await;
-    assert!(!err, "{b}");
-    assert_eq!(a, b);
+    assert!(err, "{b}");
 }
 
 #[tokio::test]
@@ -537,7 +536,7 @@ async fn malformed_values_are_not_returned_or_audited() {
         ("events", json!({"since":PRIVATE}), None),
         ("cloud_metrics", json!({"until":PRIVATE}), None),
         ("what_changed", json!({"since":PRIVATE}), None),
-        ("verify", json!({"ids":PRIVATE}), None),
+        ("verify", json!({"finding_ids":PRIVATE}), None),
         ("run_query", json!({"sql":format!("SELECT '{PRIVATE}'; SELECT 2")}), Some("replay-demo")),
         ("explain", json!({"sql":"SELECT 1","with_indexes":[format!("SELECT '{PRIVATE}'")]}), Some("replay-demo")),
         ("explain", json!({"sql":format!("SELECT '{PRIVATE}'"),"with_indexes":[17]}), None),

@@ -160,23 +160,19 @@ pub struct MarkArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(transform = field_alias("finding_ids", "ids"))]
 pub struct VerifyArgs {
     /// A connection name from list_connections.
     pub connection: String,
-    /// Finding ids to check (from `findings`). Omit to check every finding of the latest scan. `ids` works too.
-    #[serde(alias = "ids")]
+    /// Finding ids to check (from `findings`). Omit to check every finding of the latest scan.
     pub finding_ids: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(transform = field_alias("finding_id", "id"))]
 pub struct ExportFindingArgs {
     /// A connection name from list_connections.
     pub connection: String,
-    /// The finding id (from `findings`). `id` works too, as in `finding`.
-    #[serde(alias = "id")]
+    /// The finding id (from `findings`).
     pub finding_id: String,
     /// Replace literal values in query text and predicates with `?` (default true). Keep it on for anything posted.
     pub redact: Option<bool>,
@@ -266,13 +262,11 @@ pub struct FindingsArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[schemars(transform = field_alias("id", "finding_id"))]
 #[schemars(transform = exclusive_windows)]
 pub struct FindingArgs {
     /// A connection name from list_connections.
     pub connection: String,
-    /// The finding id from `findings`, e.g. `missing-index:dbo.orders(customer_id)`. `finding_id` works too.
-    #[serde(alias = "finding_id")]
+    /// The finding id from `findings`, e.g. `missing-index:dbo.orders(customer_id)`.
     pub id: String,
     /// Optional workload window ("6h", "2d") to select a saved scan for that window.
     pub window: Option<String>,
@@ -442,22 +436,6 @@ fn plan_selectors(schema: &mut schemars::Schema) {
 fn cursor_cutoff(schema: &mut schemars::Schema) {
     schema.insert("if".into(), non_null("after"));
     schema.insert("then".into(), non_null("as_of"));
-}
-/// Schemars lists only the canonical serde field. Describe the alternate spelling and serde's duplicate-field rule.
-fn field_alias(field: &'static str, alias: &'static str) -> impl FnMut(&mut schemars::Schema) {
-    move |schema| {
-        let properties = schema.get_mut("properties").and_then(Value::as_object_mut).expect("struct schema");
-        properties.insert(alias.into(), properties[field].clone());
-        let required = schema.get_mut("required").and_then(Value::as_array_mut);
-        if let Some(fields) = required
-            && fields.iter().any(|key| key == field)
-        {
-            fields.retain(|key| key != field);
-            schema.insert("oneOf".into(), json!([{"required": [field]}, {"required": [alias]}]));
-        } else {
-            schema.insert("not".into(), json!({"required": [field, alias]}));
-        }
-    }
 }
 
 fn tool(id: ToolId, title: &'static str, description: String) -> Tool {

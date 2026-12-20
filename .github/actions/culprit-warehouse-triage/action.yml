@@ -44,7 +44,7 @@ runs:
       run: |
         set -euo pipefail
         BRIEF_FILE="${RUNNER_TEMP:-/tmp}/culprit-triage-brief.md"
-        ARGS=(agent triage-warehouse --warehouse-evidence "$INPUT_WAREHOUSE" --window "$INPUT_WINDOW" --fail-on "$INPUT_FAIL_ON" --format markdown)
+        ARGS=(agent triage-warehouse --warehouse-evidence "$INPUT_WAREHOUSE" --window "$INPUT_WINDOW" --fail-on "$INPUT_FAIL_ON" --format md)
         if [ -n "$INPUT_RESOURCE" ]; then
           ARGS+=(--resource "$INPUT_RESOURCE")
         fi

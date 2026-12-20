@@ -248,7 +248,7 @@ fn serialization_failures_are_integrity_errors_without_serializer_text() {
 }
 
 #[test]
-fn closed_schemas_and_decoders_agree_about_required_optional_and_duplicate_aliases() {
+fn each_finding_selector_has_one_published_spelling() {
     for (name, field, alternate, required) in [
         ("finding", "id", "finding_id", true),
         ("export_finding", "finding_id", "id", true),
@@ -257,18 +257,14 @@ fn closed_schemas_and_decoders_agree_about_required_optional_and_duplicate_alias
         let schema = native_definitions().into_iter().find(|t| t.name == name).unwrap().input_schema;
         let properties = &schema["properties"];
         assert!(properties[field].is_object());
-        assert_eq!(properties[field], properties[alternate]);
-        assert_eq!(schema["required"], json!(["connection"]));
-        if required {
-            assert_eq!(schema["oneOf"], json!([{"required":[field]}, {"required":[alternate]}]));
-        } else {
-            assert_eq!(schema["not"], json!({"required":[field,alternate]}));
-        }
+        assert!(properties.get(alternate).is_none());
+        assert_eq!(schema["required"].as_array().unwrap().iter().any(|key| key == field), required);
+        assert_eq!(schema["additionalProperties"], false);
     }
-    let both = json!({"connection":"shop","id":"issue","finding_id":"issue"});
-    assert!(args::<FindingArgs>(both.clone()).is_err());
-    assert!(args::<ExportFindingArgs>(both).is_err());
-    assert!(args::<VerifyArgs>(json!({"connection":"shop","finding_ids":[],"ids":[]})).is_err());
+    assert!(args::<VerifyArgs>(json!({"connection":"shop"})).unwrap().finding_ids.is_none());
+    assert!(args::<VerifyArgs>(json!({"connection":"shop","ids":["issue"]})).is_err());
+    assert!(args::<ExportFindingArgs>(json!({"connection":"shop","id":"issue"})).is_err());
+    assert!(args::<FindingArgs>(json!({"connection":"shop","finding_id":"issue"})).is_err());
 }
 
 fn add_shop(server: &CulpritMcp) {
@@ -1997,11 +1993,8 @@ fn with_advertised_field(tool: &Tool, host: &Host, key: &str) -> JsonObject {
     let time = "2020-01-02T00:00:00Z";
     let digest = "a".repeat(64);
     let value = match key {
-        "finding_id" | "id" => {
-            args.remove(if key == "id" { "finding_id" } else { "id" });
-            json!("finding")
-        }
-        "finding_ids" | "ids" => json!(["finding"]),
+        "finding_id" | "id" => json!("finding"),
+        "finding_ids" => json!(["finding"]),
         "sql" => {
             args.remove("query_id");
             json!("SELECT 1")

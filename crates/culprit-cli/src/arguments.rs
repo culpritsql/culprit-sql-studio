@@ -13,7 +13,7 @@ use std::error::Error;
 
 use crate::Cli;
 
-/// Help, accepted aliases and the typed value all come from the same registered choice.
+/// Help and parsing share a single set of names.
 pub(crate) fn choices<T, N>(entries: impl IntoIterator<Item = (N, T)>) -> impl TypedValueParser<Value = T>
 where
     T: Clone + Send + Sync + 'static,
@@ -40,11 +40,7 @@ pub(crate) fn environments() -> impl TypedValueParser<Value = Environment> {
 }
 
 pub(crate) fn severities() -> impl TypedValueParser<Value = Severity> {
-    choices([
-        (PossibleValue::new("low"), Severity::Low),
-        (PossibleValue::new("medium"), Severity::Medium),
-        (PossibleValue::new("high").alias("critical"), Severity::High),
-    ])
+    choices([("low", Severity::Low), ("medium", Severity::Medium), ("high", Severity::High)])
 }
 
 pub(crate) fn clouds() -> impl TypedValueParser<Value = culprit_workspace::Cloud> {
@@ -185,10 +181,34 @@ mod tests {
     }
 
     #[test]
-    fn severity_alias_selects_high_without_adding_another_level() {
-        let cli = Cli::try_parse_from(["culprit", "scan", "shop", "--fail-on", "critical"]).unwrap();
+    fn parser_accepts_only_the_published_commands_formats_and_severities() {
+        let cli = Cli::try_parse_from(["culprit", "scan", "shop", "--fail-on", "high", "--format", "md"]).unwrap();
         let crate::Command::Scan(scan) = cli.command else { panic!() };
         assert_eq!(scan.fail_on, Some(Severity::High));
+        assert!(Cli::try_parse_from(["culprit", "scan", "shop", "--fail-on", "critical"]).is_err());
+        assert!(Cli::try_parse_from(["culprit", "scan", "shop", "--format", "markdown"]).is_err());
+        let err = Cli::try_parse_from(["culprit", "check-sql"]).err().unwrap();
+        assert_eq!(err.kind(), ErrorKind::InvalidSubcommand);
+    }
+
+    #[test]
+    fn warehouse_triage_accepts_the_action_markdown_request() {
+        let cli = Cli::try_parse_from([
+            "culprit",
+            "agent",
+            "triage-warehouse",
+            "--warehouse-evidence",
+            "read-only.json",
+            "--window",
+            "24h",
+            "--fail-on",
+            "high",
+            "--format",
+            "md",
+        ])
+        .unwrap();
+        assert_eq!(cli.format, Some(crate::Format::Md));
+        assert!(crate::writes_markdown(&cli.command));
     }
 
     #[test]

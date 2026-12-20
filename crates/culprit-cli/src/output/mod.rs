@@ -98,7 +98,6 @@ pub(crate) fn plan_kind(kind: culprit_model::plan::PlanKind) -> String {
 pub enum Format {
     Text,
     Json,
-    #[value(alias = "markdown")]
     Md,
     Sarif,
 }

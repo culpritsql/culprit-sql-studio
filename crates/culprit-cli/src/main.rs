@@ -230,7 +230,6 @@ enum Command {
         connection: Option<String>,
     },
     /// Lint migration or DDL SQL offline against a connection's latest saved snapshot (or a saved report/snapshot file).
-    #[command(visible_alias = "check-sql")]
     LintSql(lint_cmd::LintSqlArgs),
     /// Serve Culprit to coding agents over MCP (stdio). Findings, statistics, schema and estimated plans; statements
     /// only on connections with `--agent query` and after approval in the desktop app. Every call is audited.
@@ -455,6 +454,7 @@ fn writes_markdown(command: &Command) -> bool {
             | Command::Export(_)
             | Command::Plan(plan_cmd::PlanCommand::Export { .. })
             | Command::LintSql(_)
+            | Command::Agent(agents::AgentCommand::TriageWarehouse(_))
     )
 }
 
