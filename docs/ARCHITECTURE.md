@@ -71,6 +71,19 @@ settings and [NativeCensus](../crates/culprit-core/src/engines/native/census.rs)
 fields and client grouping. The portable census adds no native fields. PostgreSQL and YugabyteDB
 share the projection of their PostgreSQL session context.
 
+The same registration supplies [NativeDigest](../crates/culprit-core/src/engines/native/digest.rs)
+and [NativeReplication](../crates/culprit-core/src/engines/native/replication.rs). Digest comparisons
+use the owning engine's counter and index evidence. An unsupported counter stays unknown, including
+when a previous scan recorded a total. A replication read uses its target owner, or a single owner
+that claims every source. Without a common owner, the view resolves each admitted row independently.
+An unrecognized row cannot supply native session details or conditions.
+
+[NativeDiagnosticInputs](../crates/culprit-core/src/engines/native/diagnostic_inputs.rs) returns the
+diagnostic source kind and measurement scope together. Both admission and replay reject an original
+source name reserved by another engine. ClickHouse requires the node that served a database read or
+an exact shared node and process epoch. SQL Server worker queues keep their server scope even when
+the connection targets one database.
+
 Core assembles concrete reports and native presentation. Each provider uses its own knowledge.
 Workspace and the front doors compose
 the services with the installed providers, readers and writers. Read-only adapters expose typed
@@ -818,15 +831,20 @@ diagnostic analysis and the current working-set state have independent recovery 
 metadata is compacted only after publication and local eviction. Failed, incomplete and quarantined captures retain their local quota and cannot be deleted by
 this path. Exact remote native-range receipts prevent eviction from causing historical SQL recollection.
 
-A remote outbox binds its namespace to its recovery store. Startup acquires recovery ownership and restores the full
-verified diagnostic working set plus the exact sealed native inputs still owed analysis, before source credential
-binding. It restores the sequence high-water mark and binds a diagnostic-only allocation epoch, allowing offline
-analysis and delivery while native allocation remains fenced. Native activation separately promotes the same epoch
-without restarting its sequence. This storage fence never proves that earlier database work stopped: native debt
-still blocks new source work, and total volume loss requires an independent source-quiescence check before collection
-resumes. Delivery-only startup performs restoration and offline analysis without source credentials or sessions.
-Recovered labels authorize no native route. An exact focused-result parent may be hydrated through recovery after
-local loss; corrupt local evidence is rejected rather than replaced by a healthy empty baseline.
+Workspace [recovery](../crates/culprit-workspace/src/collector_service/restore.rs) checks the recovery
+namespace of every surviving outbox, archive journal and delivery journal before creating missing state.
+It checks saved outbox limits before replaying unfinished captures. Recovery acquires the writer fence,
+restores the verified diagnostic working set and sealed native inputs still owed analysis, and starts a
+diagnostic-only allocation epoch at the recovered sequence high-water mark.
+
+[Source activation](../crates/culprit-workspace/src/collector_service/sources.rs) binds database credentials
+only after recovery permits native work. Only a live enrollment with work can promote that same epoch to
+native allocation. The storage fence cannot establish that earlier database work stopped. Unsettled native
+work blocks bounded runs and pauses collection in a long-running service. [Delivery](../crates/culprit-workspace/src/collector_service/destination.rs)
+and offline analysis can continue without database credentials while paused or in delivery-only mode.
+Total volume loss requires an independent source-quiescence check before collection resumes. Recovered labels
+authorize no native route. Recovery can hydrate an exact focused-result parent after local loss. Corrupt local
+evidence fails admission.
 
 Paged snapshot sources declare their dataset, source names and native observation start before streaming. Their
 `finish` operation supplies final counts, observation end and source coverage after native identity checks. It cannot
