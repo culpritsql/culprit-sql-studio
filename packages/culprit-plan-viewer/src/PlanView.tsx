@@ -16,10 +16,10 @@ import {
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanInsight, PlanNode } from "./types.js";
+import type { ViewerInsight, ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 type Props = {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   compact?: boolean;
@@ -66,13 +66,13 @@ export function PlanView({
   const header = headerProp ?? (showHeader ? "full" : "none");
   const tree = useMemo(() => operatorTree(plan.root), [plan.root]);
   const { nodes } = tree;
-  const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, PlanInsight[]>()), [plan, showInsights]);
+  const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, ViewerInsight[]>()), [plan, showInsights]);
   const warningLabel = (w: string) => Object.hasOwn(WARNING_LABEL, w) ? t(WARNING_LABEL[w]!) : w;
   const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
-  const reason = (n: PlanNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
+  const reason = (n: ViewerNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
   const focused = nodes.find((n) => n.id === focus);
   const note = shares.basis === "cost" && focused ? reason(focused) ?? shares.note : shares.note;
-  const shareOf = (n: PlanNode) => shares.stated.get(n.id) ?? null;
+  const shareOf = (n: ViewerNode) => shares.stated.get(n.id) ?? null;
   const hottest = shares.hottest;
   const target = focus ?? hottest?.id ?? plan.root.id;
   const hotPath = useMemo(() => tree.pathsTo([target]), [tree, target]);
@@ -111,8 +111,8 @@ export function PlanView({
     onSelect?.(id);
   };
 
-  const rows: { node: PlanNode; depth: number }[] = [];
-  const visit = (node: PlanNode, depth: number) => {
+  const rows: { node: ViewerNode; depth: number }[] = [];
+  const visit = (node: ViewerNode, depth: number) => {
     rows.push({ node, depth });
     if (expanded.has(node.id)) node.children.forEach((c) => visit(c, depth + 1));
   };
@@ -273,6 +273,6 @@ export function PlanView({
 export const PlanTree = PlanView;
 
 /** Pass the owning plan to include the operator’s native facts and portable view. */
-export function NodeProps({ plan, node, share, insights }: { plan?: Plan; node: PlanNode; share: number | null; insights?: PlanInsight[] }) {
+export function NodeProps({ plan, node, share, insights }: { plan?: ViewerPlan; node: ViewerNode; share: number | null; insights?: ViewerInsight[] }) {
   return <NodeDetails plan={plan} node={node} share={share} insights={insights} />;
 }

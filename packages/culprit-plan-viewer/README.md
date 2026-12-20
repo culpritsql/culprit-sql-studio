@@ -18,7 +18,7 @@ import "@culpritsql/plan-viewer/styles.css";
 </PlanViewerHostProvider>
 ```
 
-Omit a prop to inherit the parent setting. Pass `null` to use English or the browser clipboard for that tree. A clipboard handler can return `false` to report a failed copy. Outside a provider, the single-host functions `bindPlanViewerI18n` and `bindPlanViewerClipboard` still apply. Non-React formatting helpers use the single-host settings.
+Omit a prop to inherit the parent setting. Pass `null` to use English or the browser clipboard for that tree. A clipboard handler can return `false` to report a failed copy. Components outside a provider use English and the browser clipboard. Inside a component, `usePlanViewer()` returns the active translations and formatting helpers, including `comparisonCost` and `planKindLabel`. Standalone formatting functions always use English.
 
 ## Monorepo Commands
 

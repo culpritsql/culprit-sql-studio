@@ -2,12 +2,12 @@ import { ChevronRight, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import * as projectedFields from "./engines/properties.js";
 import { useViewer } from "./host.js";
-import type { PlanNode } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 
 const PROJECTED_FIELDS = new Set<string>(Object.values(projectedFields).flat());
 const TOOLTIP_THRESHOLD = 80;
 
-function matchingProperties(properties: PlanNode["props"], filter: string) {
+function matchingProperties(properties: ViewerNode["props"], filter: string) {
   const query = filter.trim().toLowerCase();
   return Object.entries(properties)
     .filter(([name, value]) => value != null && value !== "" && !PROJECTED_FIELDS.has(name))
@@ -16,7 +16,7 @@ function matchingProperties(properties: PlanNode["props"], filter: string) {
 }
 
 /** The search follows the selection even through an operator with no raw properties. */
-export function NodeProperties({ node }: { node: Pick<PlanNode, "props"> }) {
+export function NodeProperties({ node }: { node: Pick<ViewerNode, "props"> }) {
   const { propValue, t } = useViewer();
   const [filter, setFilter] = useState("");
   const properties = useMemo(() => matchingProperties(node.props, filter), [node, filter]);

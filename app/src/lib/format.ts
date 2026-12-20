@@ -3,7 +3,7 @@ import { key, language, locale, t } from "./i18n";
 import type { Args } from "./message-format";
 
 // Every number here reads as culprit_core::format writes it in findings and briefs, so a value reads the same on
-// every surface. `bun run test` compares them on the cases Rust writes to gen/format-cases.json (format.test.ts).
+// every surface. `bun run test` compares them on the cases Rust writes to gen/format-cases.json (format.test.tsx).
 // Digits take the app's language's separators, and units and time words are its messages; English reads as Rust's.
 
 /** `x.toFixed(digits)` rounded as Rust's `format!("{:.N}")` rounds: an exact tie goes to the even digit (2.5 → "2",

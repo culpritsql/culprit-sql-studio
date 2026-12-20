@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { DEFAULT_ENGINES } from "./defaults.js";
 import { useViewer, type Viewer } from "./host.js";
-import type { Engine, PlanNode } from "./types.js";
+import type { Engine } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 
-type MeasuredNode = Pick<PlanNode, "facts" | "runtime">;
+type MeasuredNode = Pick<ViewerNode, "facts" | "runtime">;
 const MAX_VISIBLE_WORKERS = 8;
 const MIN_WORKER_BAR_PERCENT = 3;
 

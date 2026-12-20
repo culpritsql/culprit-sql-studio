@@ -1,17 +1,10 @@
+import type { ViewerInsight, ViewerNode, ViewerPlan } from "./viewer-plan.js";
 import { DEFAULT_ENGINES } from "./defaults.js";
 import type { Translate } from "./messages.js";
 import type {
-  AnyNativePlan,
   Engine,
   Guess,
-  Plan,
-  PlanIndexHint,
-  PlanInsight,
-  PlanNode,
   PlanOperatorView,
-  PlanRule,
-  PlanViewModel,
-  PortablePlan,
   QueryStat,
   Severity,
 } from "./types.js";
@@ -32,19 +25,19 @@ export function serverName(engine: Engine, product?: string | null): string {
 }
 
 /** Use the parser's product identity. Display properties may be truncated or supplied by the user. */
-export function planEngineName({ engine, facts: { flavor } }: Pick<Plan, "engine"> & { facts: Pick<Plan["facts"], "flavor"> }): string {
+export function planEngineName({ engine, facts: { flavor } }: Pick<ViewerPlan, "engine"> & { facts: Pick<ViewerPlan["facts"], "flavor"> }): string {
   return serverName(engine, flavor);
 }
 
-export function allNodes(n: PlanNode, out: PlanNode[] = []): PlanNode[] {
+export function allNodes(n: ViewerNode, out: ViewerNode[] = []): ViewerNode[] {
   out.push(n);
   n.children.forEach((c) => allNodes(c, out));
   return out;
 }
 
-const nodesCache = new WeakMap<Plan, { source: PlanViewModel; nodes: Map<number, PlanOperatorView> }>();
+const nodesCache = new WeakMap<ViewerPlan, { source: NonNullable<ViewerPlan["view"]>; nodes: Map<number, PlanOperatorView> }>();
 
-export function operatorView(plan: Plan | null | undefined, node: PlanNode): PlanOperatorView | null {
+export function operatorView(plan: ViewerPlan | null | undefined, node: ViewerNode): PlanOperatorView | null {
   if (!plan?.view) return null;
   let cached = nodesCache.get(plan);
   if (!cached || cached.source !== plan.view) {
@@ -54,13 +47,13 @@ export function operatorView(plan: Plan | null | undefined, node: PlanNode): Pla
   return cached.nodes.get(node.id) ?? null;
 }
 
-export const costBasis = (plan: Plan): number => plan.view?.cost_basis ?? 1;
-export const uncostedSteps = (plan: Plan): PlanNode[] => allNodes(plan.root).filter((n) => operatorView(plan, n)?.uncosted);
-export const stepShare = (plan: Plan, node: PlanNode): number | null => operatorView(plan, node)?.cost_share ?? null;
-export const guesses = (plan: Plan): Map<number, Guess> =>
+export const costBasis = (plan: ViewerPlan): number => plan.view?.cost_basis ?? 1;
+export const uncostedSteps = (plan: ViewerPlan): ViewerNode[] => allNodes(plan.root).filter((n) => operatorView(plan, n)?.uncosted);
+export const stepShare = (plan: ViewerPlan, node: ViewerNode): number | null => operatorView(plan, node)?.cost_share ?? null;
+export const guesses = (plan: ViewerPlan): Map<number, Guess> =>
   new Map((plan.view?.nodes ?? []).flatMap((n) => (n.guess ? [[n.id, n.guess] as const] : [])));
 
-export function statedInsightShare(plan: Plan, insight: PlanInsight): number | null {
+export function statedInsightShare(plan: ViewerPlan, insight: ViewerInsight): number | null {
   return (
     plan.view?.insights.find(
       (i) => i.rule === insight.rule && i.nodes.length === insight.nodes.length && i.nodes.every((id, at) => id === insight.nodes[at]),
@@ -68,73 +61,31 @@ export function statedInsightShare(plan: Plan, insight: PlanInsight): number | n
   );
 }
 
-export type PlanRuleInput = PlanRule | (string & {});
-export type PlanAutomaticIndexInput = Omit<
-  NonNullable<PlanNode["facts"]["automatic_index"]>,
-  "on_catalog_table"
-> & {
-  on_catalog_table?: boolean;
-};
-export type PlanIndexHintInput = Omit<PlanIndexHint, "target"> & {
-  target?: PlanIndexHint["target"];
-};
-export type PlanNodeInput = Omit<PlanNode, "facts" | "children"> & {
-  facts: Omit<PlanNode["facts"], "automatic_index"> & {
-    automatic_index?: PlanAutomaticIndexInput | null;
-  };
-  children: Array<PlanNodeInput>;
-};
-export type PlanInsightInput = Omit<PlanInsight, "rule" | "index_hint"> & {
-  rule: PlanRuleInput;
-  index_hint?: PlanIndexHintInput | null;
-};
-export type PlanInsightsInput = Omit<NonNullable<PortablePlan["insights"]>, "items"> & {
-  items: Array<PlanInsightInput>;
-};
-export type PlanViewInput = Omit<PlanViewModel, "insights"> & {
-  insights: Array<
-    Omit<PlanViewModel["insights"][number], "rule" | "index_hint"> & {
-      rule: PlanRuleInput;
-      index_hint?: PlanIndexHintInput | null;
-    }
-  >;
-};
-
-/** Portable plan input accepted by viewer components across current and embedded rule sets. */
-export type PlanInput = Omit<PortablePlan, "root" | "index_hints" | "insights" | "view"> & {
-  plan_version?: 1;
-  native?: AnyNativePlan;
-  root: PlanNodeInput;
-  index_hints: Array<PlanIndexHintInput>;
-  insights?: PlanInsightsInput;
-  view?: PlanViewInput;
-};
-
 /** A saved plan can reuse its computed shares only for the matching query and plan. */
 export type PlanQueryIdentity = Pick<QueryStat, "id" | "plan_id">;
 
-const matchesQuery = (plan: Plan, query?: PlanQueryIdentity | null): boolean =>
+const matchesQuery = (plan: ViewerPlan, query?: PlanQueryIdentity | null): boolean =>
   !query ||
   !plan.view?.query ||
   (plan.view.query.query_id === query.id &&
     (plan.view.query.plan_id == null || query.plan_id == null || plan.view.query.plan_id === query.plan_id));
 
-export const estRows = (plan: Plan | null | undefined, node: PlanNode): number | null => {
+export const estRows = (plan: ViewerPlan | null | undefined, node: ViewerNode): number | null => {
   const view = operatorView(plan, node);
   return view ? view.estimated_rows : node.facts.estimated_rows_unavailable ? null : node.est_rows * Math.max(1, node.est_executions);
 };
 
-export const rowsOut = (plan: Plan | null | undefined, node: PlanNode): number | null => {
+export const rowsOut = (plan: ViewerPlan | null | undefined, node: ViewerNode): number | null => {
   const view = operatorView(plan, node);
   return view ? view.rows_out : node.act_rows ?? estRows(plan, node);
 };
 
-export const estRowsForRuns = (plan: Plan | null | undefined, node: PlanNode): number | null => {
+export const estRowsForRuns = (plan: ViewerPlan | null | undefined, node: ViewerNode): number | null => {
   const view = operatorView(plan, node);
   return view ? view.estimated_rows_for_runs : node.act_executions == null ? estRows(plan, node) : null;
 };
 
-export const operatorRuns = (plan: Plan | null | undefined, node: PlanNode): number | null => {
+export const operatorRuns = (plan: ViewerPlan | null | undefined, node: ViewerNode): number | null => {
   const view = operatorView(plan, node);
   return view
     ? view.runs
@@ -145,16 +96,16 @@ export const operatorRuns = (plan: Plan | null | undefined, node: PlanNode): num
         : null;
 };
 
-export const misestimate = (plan: Plan | null | undefined, node: PlanNode): number | null => operatorView(plan, node)?.misestimate ?? null;
+export const misestimate = (plan: ViewerPlan | null | undefined, node: ViewerNode): number | null => operatorView(plan, node)?.misestimate ?? null;
 
 const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
 
-export function bySeverity(a: PlanInsight, b: PlanInsight): number {
+export function bySeverity(a: ViewerInsight, b: ViewerInsight): number {
   return SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] || b.impact - a.impact;
 }
 
-export function insightsByNode(plan: Plan): Map<number, PlanInsight[]> {
-  const map = new Map<number, PlanInsight[]>();
+export function insightsByNode(plan: ViewerPlan): Map<number, ViewerInsight[]> {
+  const map = new Map<number, ViewerInsight[]>();
   (plan.insights?.items ?? []).forEach((i) =>
     i.nodes.forEach((id) => {
       const list = map.get(id) ?? [];
@@ -166,7 +117,7 @@ export function insightsByNode(plan: Plan): Map<number, PlanInsight[]> {
   return map;
 }
 
-export function isWrapper(n: PlanNode, total: number): boolean {
+export function isWrapper(n: ViewerNode, total: number): boolean {
   if (n.children.length !== 1 || n.warnings.length > 0) return false;
   const free = n.self_cost / total < 0.001;
   const op = n.op.toLowerCase();
@@ -190,28 +141,28 @@ export type Shares = {
   stated: Map<number, number | null>;
   statedSubtree: Map<number, number | null>;
   note: string | null;
-  hottest: PlanNode | null;
+  hottest: ViewerNode | null;
   ms: Map<number, number>;
   total: number;
 };
 
 export function planPresentation(t: Translate) {
-  function noShareReason(plan: Plan, node: PlanNode, query?: PlanQueryIdentity | null): string | null {
+  function noShareReason(plan: ViewerPlan, node: ViewerNode, query?: PlanQueryIdentity | null): string | null {
     if (!plan.view) return t("ui.plan_format.missing_view");
     return matchesQuery(plan, query) ? operatorView(plan, node)?.no_share_reason ?? null : t("ui.plan_format.other_measurements");
   }
 
-  function findingNoShareReason(plan: Plan, node: PlanNode, query?: PlanQueryIdentity | null): string | null {
+  function findingNoShareReason(plan: ViewerPlan, node: ViewerNode, query?: PlanQueryIdentity | null): string | null {
     if (!plan.view) return t("ui.plan_format.missing_view");
     return matchesQuery(plan, query) ? operatorView(plan, node)?.finding_no_share_reason ?? null : t("ui.plan_format.other_measurements");
   }
 
-  function sharesNote(plan: Plan, query?: PlanQueryIdentity | null): string | null {
+  function sharesNote(plan: ViewerPlan, query?: PlanQueryIdentity | null): string | null {
     if (!plan.view) return t("ui.plan_format.missing_view");
     return matchesQuery(plan, query) ? plan.view.cost_note : t("ui.plan_format.other_measurements");
   }
 
-  function planKindLabel(plan: Pick<Plan, "kind">): string {
+  function planKindLabel(plan: Pick<ViewerPlan, "kind">): string {
     switch (plan.kind) {
       case "actual": return t("ui.common.plan_kind.actual");
       case "compiled": return t("ui.common.plan_kind.compiled");
@@ -226,7 +177,7 @@ export function planPresentation(t: Translate) {
       : t("ui.common.plan_filter", { predicate: shortPredicate(predicate) });
   }
 
-  function planShares(plan: Plan, query?: PlanQueryIdentity | null): Shares {
+  function planShares(plan: ViewerPlan, query?: PlanQueryIdentity | null): Shares {
     const view = plan.view;
     const timed = plan.kind === "actual" && view?.kind === "actual" && view.timed_total_ms != null;
     const entries = view?.nodes ?? [];
@@ -264,14 +215,14 @@ export type ActualFacts = {
   spilled: boolean;
   spillPages: number;
   timed: boolean;
-  slowest: { node: PlanNode; ms: number; share: number } | null;
-  worstEstimate: { node: PlanNode; factor: number } | null;
-  skew: { node: PlanNode; busiest: number; threads: number } | null;
+  slowest: { node: ViewerNode; ms: number; share: number } | null;
+  worstEstimate: { node: ViewerNode; factor: number } | null;
+  skew: { node: ViewerNode; busiest: number; threads: number } | null;
   lastRunAt: string | null;
   workers: number | null;
 };
 
-export function actualFacts(plan: Plan): ActualFacts | null {
+export function actualFacts(plan: ViewerPlan): ActualFacts | null {
   const actual = plan.kind === "actual" && plan.view?.kind === "actual" ? plan.view.actual : null;
   if (!actual) return null;
   const nodes = allNodes(plan.root);

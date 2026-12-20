@@ -2,7 +2,7 @@ import { Info, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useViewer } from "./host.js";
 import { allNodes, canPlanEstimates } from "./plan.js";
-import type { Plan } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 /**
  * An ⓘ that opens a short note in place: how a figure was obtained, what it can't say. Keyboard and pointer open it
@@ -52,7 +52,7 @@ export function PlanHead({
   note,
   actions,
 }: {
-  plan?: Plan | null;
+  plan?: ViewerPlan | null;
   kindLabel?: string;
   note?: string | null;
   actions?: ReactNode;

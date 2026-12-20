@@ -1,5 +1,5 @@
 import { isWrapper, rowsOut } from "./plan.js";
-import type { Plan, PlanNode } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 export const CARD_W = 196;
 const RESULT_HEIGHT = 24;
@@ -9,15 +9,15 @@ const GAP_Y = 62;
 export const PAD = 26;
 const CHEAP_SHARE = 0.005;
 
-type DrawnNode = { node: PlanNode; via: string[] };
+type DrawnNode = { node: ViewerNode; via: string[] };
 type Box = DrawnNode & { x: number; y: number };
 type Fold = { id: string; parent: number; count: number; share: number | null; x: number; y: number };
 
-function subtreeSize(n: PlanNode): number {
+function subtreeSize(n: ViewerNode): number {
   return 1 + n.children.reduce((s, c) => s + subtreeSize(c), 0);
 }
 
-export function drawn(n: PlanNode, total: number, keep: ReadonlySet<number>): DrawnNode {
+export function drawn(n: ViewerNode, total: number, keep: ReadonlySet<number>): DrawnNode {
   const via: string[] = [];
   let cur = n;
   while (isWrapper(cur, total) && !keep.has(cur.id) && cur.children[0]) {
@@ -27,12 +27,12 @@ export function drawn(n: PlanNode, total: number, keep: ReadonlySet<number>): Dr
   return { node: cur, via };
 }
 
-export function layout(root: PlanNode, total: number, expanded: ReadonlySet<number>, keep: ReadonlySet<number>, weighed: boolean, subtreeShare: (n: PlanNode) => number | null) {
+export function layout(root: ViewerNode, total: number, expanded: ReadonlySet<number>, keep: ReadonlySet<number>, weighed: boolean, subtreeShare: (n: ViewerNode) => number | null) {
   const boxes: Box[] = [];
   const folds: Fold[] = [];
   const parentOf = new Map<number, number>();
   let slot = 0;
-  const place = (n: PlanNode, via: string[], depth: number): number => {
+  const place = (n: ViewerNode, via: string[], depth: number): number => {
     const visible: DrawnNode[] = [];
     const hidden: DrawnNode[] = [];
     for (const child of n.children) {
@@ -80,7 +80,7 @@ export function layout(root: PlanNode, total: number, expanded: ReadonlySet<numb
 export const px = (x: number) => PAD + x * (CARD_W + GAP_X);
 export const py = (y: number) => PAD + RESULT_HEIGHT + y * (CARD_H + GAP_Y);
 
-export function diagramEdges(plan: Plan, positions: ReturnType<typeof layout>, hot: ReadonlySet<number>) {
+export function diagramEdges(plan: ViewerPlan, positions: ReturnType<typeof layout>, hot: ReadonlySet<number>) {
   const { boxes, byId, folds, parentOf } = positions;
   const edges: { from: Box | Fold; to: Box; rows: number | null; hot: boolean; key: string; via: string[] }[] = [];
   boxes.forEach((b) => {

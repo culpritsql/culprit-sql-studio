@@ -2,11 +2,11 @@ import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useViewer } from "./host.js";
 import type { operatorTree } from "./operator-tree.js";
-import type { PlanNode } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 
 type Tree = ReturnType<typeof operatorTree>;
 
-function nodeMatchesQuery(n: PlanNode, q: string): boolean {
+function nodeMatchesQuery(n: ViewerNode, q: string): boolean {
   const hay = `${n.op} ${n.object ?? ""} ${n.index ?? ""} ${n.detail ?? ""} ${n.predicate ?? ""} ${n.seek_predicate ?? ""}`.toLowerCase();
   return hay.includes(q);
 }

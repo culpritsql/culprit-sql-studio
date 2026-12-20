@@ -241,7 +241,7 @@ async function buildVendorShims() {
   const files = {
     "react.js": `import R from "react"; export default R; export const { Children, Component, Fragment, Profiler, PureComponent, StrictMode, Suspense, act, cache, cloneElement, createContext, createElement, createRef, forwardRef, isValidElement, lazy, memo, startTransition, use, useActionState, useCallback, useContext, useDebugValue, useDeferredValue, useEffect, useId, useImperativeHandle, useInsertionEffect, useLayoutEffect, useMemo, useOptimistic, useReducer, useRef, useState, useSyncExternalStore, useTransition, version } = R;\n`,
     "jsx-runtime.js": `import J from "react/jsx-runtime"; export default J; export const { Fragment, jsx, jsxs } = J;\n`,
-    "react-dom-client.js": `import D from "react-dom/client"; export const { createRoot, hydrateRoot } = D;\n`,
+    "react-dom-client.js": `import D from "react-dom/client"; export const { createRoot, hydrateRoot } = D; export { flushSync } from "react-dom";\n`,
     "lucide-react.js": `export * from "lucide-react";\n`,
   };
   const entryPaths = [];
@@ -332,7 +332,7 @@ async function checkViewerHosts(xml) {
   const parser = await import("/wasm/index.js");
   await parser.init();
   const { createElement, Fragment } = await import("react");
-  const { createRoot } = await import("react-dom/client");
+  const { createRoot, flushSync } = await import("react-dom/client");
   const plan = structuredClone(parser.parsePlan(xml, "mssql"));
   Object.assign(plan.view.actual, { elapsed_ms: 1.5, last_run_at: null });
 
@@ -383,8 +383,12 @@ async function checkViewerHosts(xml) {
       createElement(viewer.PlanRaw, { plan: { ...plan, raw } }),
     );
     return {
-      render(config) {
-        root.render(config ? createElement(viewer.PlanViewerHostProvider, config, children) : children);
+      render(...ancestors) {
+        const tree = ancestors.reduceRight(
+          (child, config) => createElement(viewer.PlanViewerHostProvider, config, child),
+          children,
+        );
+        flushSync(() => root.render(tree));
       },
       async verify(language, time, handler) {
         const label = language ? `${language}/ui.actual_summary.measured_run` : "Measured run";
@@ -412,7 +416,6 @@ async function checkViewerHosts(xml) {
     };
   }
 
-  const fallback = host("global", "it");
   const left = host("left", "fr");
   const right = host("right", "en");
   const first = panel("first plan");
@@ -424,13 +427,13 @@ async function checkViewerHosts(xml) {
       configurable: true,
       value: { writeText: async (text) => copies.push({ name: "browser", text }) },
     });
-    viewer.bindPlanViewerI18n(fallback.config.i18n);
-    viewer.bindPlanViewerClipboard(fallback.config.clipboard);
+    first.render();
+    await first.verify(null, "1.5 ms", "browser");
     first.render(left.config);
     second.render(right.config);
     await first.verify("fr", "1,5 ms", "left");
     await second.verify("en", "1.5 ms", "right");
-    await until(() => left.listeners.size && right.listeners.size, "both hosts must subscribe");
+    await until(() => left.listeners.size === 1 && right.listeners.size === 1, "each host must subscribe once");
 
     left.change("en-GB");
     await first.verify("en-GB", "1.5 ms", "left");
@@ -441,16 +444,22 @@ async function checkViewerHosts(xml) {
     right.change("de");
     await second.verify("de", "1,5 ms", "right");
 
-    second.render();
-    await second.verify("it", "1,5 ms", "global");
-    second.render({ i18n: null, clipboard: null });
+    second.render(right.config, { clipboard: left.config.clipboard });
+    await second.verify("de", "1,5 ms", "left");
+    right.change("es");
+    await second.verify("es", "1,5 ms", "left");
+    if (left.listeners.size || right.listeners.size !== 1) {
+      throw new Error("Overriding only the clipboard must reuse the parent language subscription");
+    }
+
+    second.render(right.config, { i18n: null, clipboard: null });
     await second.verify(null, "1.5 ms", "browser");
-    await until(() => !right.listeners.size && !fallback.listeners.size, "explicit null must detach both adapters");
+    second.render();
+    await second.verify(null, "1.5 ms", "browser");
+    await until(() => !right.listeners.size, "removing the provider must release its subscriptions");
   } finally {
     first.unmount();
     second.unmount();
-    viewer.bindPlanViewerI18n(null);
-    viewer.bindPlanViewerClipboard(null);
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
     else delete navigator.clipboard;
   }
@@ -518,14 +527,12 @@ try {
       await parser.init();
       const viewer = await import("/pkg/index.js");
       const React = (await import("react")).default;
-      const { flushSync } = await import("/vendor/react-dom-client.js").catch(() => ({}));
-      const { createRoot } = await import("react-dom/client");
+      const { createRoot, flushSync } = await import("react-dom/client");
 
       const mount = document.getElementById("mount");
       const root = createRoot(mount);
       const renderSync = async (el) => {
-        if (flushSync) flushSync(() => root.render(el));
-        else root.render(el);
+        flushSync(() => root.render(el));
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       };
 

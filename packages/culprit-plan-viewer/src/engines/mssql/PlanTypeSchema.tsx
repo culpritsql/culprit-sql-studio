@@ -2,7 +2,7 @@ import { ChevronDown, TableProperties } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { useViewer } from "../../host.js";
 import type { Translate } from "../../messages.js";
-import type { Plan } from "../../types.js";
+import type { ViewerPlan } from "../../viewer-plan.js";
 import type { MssqlCurrentTableType } from "./types.js";
 
 const MAX_TYPES = 8;
@@ -14,7 +14,7 @@ const MAX_LIMITATIONS = 4;
 const MAX_NATIVE_TEXT = 256;
 
 /** The backend owns association and wording; these are separately timed current catalog fields. */
-export function PlanTypeSchema({ plan }: { plan: Plan }) {
+export function PlanTypeSchema({ plan }: { plan: ViewerPlan }) {
   const { t } = useViewer();
   const id = useId();
   const schema = plan.native?.engine === "mssql" ? plan.native.facts.current_type_schema : undefined;

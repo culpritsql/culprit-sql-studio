@@ -21,10 +21,10 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import type { PlanNode } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 
 /** The operator families people recognize at a glance: a seek, a scan, a lookup, a hash or loop join, a sort. */
-export function opIcon(node: Pick<PlanNode, "op" | "kind">): LucideIcon {
+export function opIcon(node: Pick<ViewerNode, "op" | "kind">): LucideIcon {
   const op = node.op.toLowerCase();
   if (op.includes("lookup") && node.kind === "lookup") return CornerDownLeft;
   if (op.includes("nested loop")) return Repeat2;
@@ -62,7 +62,7 @@ export function opIcon(node: Pick<PlanNode, "op" | "kind">): LucideIcon {
   }
 }
 
-export function OpIcon({ node, size = 14, color }: { node: Pick<PlanNode, "op" | "kind">; size?: number; color?: string }) {
+export function OpIcon({ node, size = 14, color }: { node: Pick<ViewerNode, "op" | "kind">; size?: number; color?: string }) {
   const Icon = opIcon(node);
   return <Icon size={size} strokeWidth={1.75} color={color} aria-hidden="true" />;
 }

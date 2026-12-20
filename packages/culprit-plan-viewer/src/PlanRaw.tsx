@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useViewer } from "./host.js";
 import { planEngineName } from "./plan.js";
 import { Sql } from "./Sql.js";
-import type { Plan } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 function rawFormatLabel(raw: string): string {
   const trimmed = raw.trimStart();
@@ -12,7 +12,7 @@ function rawFormatLabel(raw: string): string {
   return "TEXT";
 }
 
-export function PlanRaw({ plan }: { plan: Plan }) {
+export function PlanRaw({ plan }: { plan: ViewerPlan }) {
   const { copyAndTell, exact, t } = useViewer();
   const raw = plan.raw;
   const formatted = useMemo(() => {

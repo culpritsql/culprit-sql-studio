@@ -13,21 +13,12 @@ export {
   stepShare,
   type ActualFacts,
   type Shares,
-  type PlanAutomaticIndexInput,
-  type PlanIndexHintInput,
-  type PlanInput,
-  type PlanInsightInput,
-  type PlanInsightsInput,
-  type PlanNodeInput,
   type PlanQueryIdentity,
-  type PlanRuleInput,
-  type PlanViewInput,
 } from "./plan.js";
+export type { ViewerInsight, ViewerNode, ViewerPlan } from "./viewer-plan.js";
 export { tokenizeSql, type SqlToken } from "./sql-text.js";
 export type { MessageArgs } from "./messages.js";
 export {
-  bindPlanViewerClipboard,
-  bindPlanViewerI18n,
   comparisonCost,
   findingNoShareReason,
   noShareReason,
@@ -37,6 +28,7 @@ export {
   sharesNote,
   PlanViewerHostProvider,
   usePlanViewerHost,
+  useViewer as usePlanViewer,
   type PlanViewerClipboardHandler,
   type PlanViewerHostConfig,
   type PlanViewerI18nAdapter,

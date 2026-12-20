@@ -4,7 +4,8 @@ import { useViewer } from "./host.js";
 import { planEngineName, type PlanQueryIdentity } from "./plan.js";
 import { PlanDiagram, type Mark } from "./PlanDiagram.js";
 import { PlanView } from "./PlanView.js";
-import type { Plan, PlanDiff } from "./types.js";
+import type { PlanDiff } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 export type PlanDiffLook = "diagram" | "tree";
 
@@ -90,7 +91,7 @@ function CanvasControls({ look, setLook, sync, setSync }: ViewControls) {
 
 type Side = {
   name: string;
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   annotations: ReturnType<typeof annotations>;
   selected: number | null;

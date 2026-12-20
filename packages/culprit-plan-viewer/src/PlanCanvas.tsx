@@ -2,10 +2,10 @@ import type { ReactNode } from "react";
 import { PlanDiagram, type DiagramLens, type Mark } from "./PlanDiagram.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
 import type { PlanQueryIdentity } from "./plan.js";
-import type { Plan, PlanNode } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 export type PlanCanvasProps = {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   /** Controlled active metric lens ("time" | "cost" | "rows" | "reads"). */
   lens?: DiagramLens;
@@ -33,7 +33,7 @@ export type PlanCanvasProps = {
   /** Shared region color tints (0..5). */
   tints?: Map<number, number>;
   /** Custom node overlay renderer. */
-  overlay?: (node: PlanNode, box: { x: number; y: number; w: number; h: number }) => ReactNode;
+  overlay?: (node: ViewerNode, box: { x: number; y: number; w: number; h: number }) => ReactNode;
   theme?: PlanViewerTheme;
   className?: string;
 };

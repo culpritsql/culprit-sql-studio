@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useViewer, type Viewer } from "./host.js";
 import type { Translate } from "./messages.js";
 import { canPlanEstimates, estRows, stepShare } from "./plan.js";
-import type { Plan, PlanNode } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 function norm(value: string): string {
   return value.replace(/\[[^\]]+\]\.(?=\[[^\]]+\]\.\[[^\]]+\]\.\[[^\]]+\])/g, "").replace(/\s+/g, " ").trim();
@@ -26,7 +26,7 @@ type PropKey =
   | "subtree_cost"
   | "warnings";
 
-function rowsFor({ comparisonCost, count, duration, percent }: Pick<Viewer, "comparisonCost" | "count" | "duration" | "percent">, node: PlanNode | null, plan: Plan): Partial<Record<PropKey, string | null>> {
+function rowsFor({ comparisonCost, count, duration, percent }: Pick<Viewer, "comparisonCost" | "count" | "duration" | "percent">, node: ViewerNode | null, plan: ViewerPlan): Partial<Record<PropKey, string | null>> {
   if (!node) return {};
   const est = estRows(plan, node);
   const weighed = canPlanEstimates(plan.engine) || plan.kind === "actual";
@@ -108,10 +108,10 @@ export function PropsCompare({
   planB,
   names,
 }: {
-  a: PlanNode | null;
-  b: PlanNode | null;
-  planA: Plan;
-  planB: Plan;
+  a: ViewerNode | null;
+  b: ViewerNode | null;
+  planA: ViewerPlan;
+  planB: ViewerPlan;
   names: [string, string];
 }) {
   const viewer = useViewer();
@@ -130,7 +130,7 @@ export function PropsCompare({
   }
   const ra = rowsFor(viewer, a, planA);
   const rb = rowsFor(viewer, b, planB);
-  const label = (n: PlanNode | null) => (n ? `${n.op}${n.object ? ` · ${n.object.split(".").pop()}` : ""}` : "—");
+  const label = (n: ViewerNode | null) => (n ? `${n.op}${n.object ? ` · ${n.object.split(".").pop()}` : ""}` : "—");
   const groups = GROUPS.map((g) => ({
     title: groupTitle(t, g.group),
     rows: g.props

@@ -6,7 +6,7 @@ import { CachedGrantStatement } from "./engine-panels";
 import { FindingShareMenu, VerifyButton, VerifyResult, useVerify } from "../components/FindingShare";
 import {
   estRows,
-  findingNoShareReason,
+  usePlanViewer,
   Prose,
   rowsOut,
   shortPredicate,
@@ -386,6 +386,7 @@ function find(node: PlanNode, id: number): PlanNode | null {
  *  step. A plan without costs or row estimates (SQLite's) names only the step the finding points at, with what it
  *  searches by, and claims no share or estimate. */
 function HotNode({ plan, query, focus, weighed, aboutThePlan }: { plan: Plan; query: QueryStat; focus: number | null; weighed: boolean; aboutThePlan: boolean }) {
+  const { findingNoShareReason } = usePlanViewer();
   const named = focus != null ? find(plan.root, focus) : null;
   if (!weighed) {
     if (!named) return null;

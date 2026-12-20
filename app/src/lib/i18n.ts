@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { bindPlanViewerI18n } from "@culpritsql/plan-viewer";
 import english from "../../../locales/en.json" with { type: "json" };
 import { type Args, formatMessage } from "./message-format";
 import { type Catalog, type CatalogSource, type Language, LanguageCatalogs, type LanguageMeta } from "./language-catalogs";
@@ -107,5 +106,3 @@ function chosen(available: ReadonlySet<string>): string {
   }
   return "en";
 }
-
-bindPlanViewerI18n({ t, locale, language, subscribe });

@@ -2,13 +2,14 @@ import { Database, KeyRound } from "lucide-react";
 import { useMemo } from "react";
 import { useViewer } from "./host.js";
 import { allNodes, canPlanEstimates, insightsByNode, rowsOut, type PlanQueryIdentity } from "./plan.js";
-import type { Plan, PlanNode, Severity } from "./types.js";
+import type { Severity } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 type TableRollup = {
   object: string;
   shortName: string;
   schema: string | null;
-  operators: PlanNode[];
+  operators: ViewerNode[];
   share: number;
   hasShare: boolean;
   scans: number;
@@ -31,7 +32,7 @@ export function PlanObjects({
   selectedId,
   onSelect,
 }: {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   selectedId: number | null;
   onSelect: (id: number) => void;
@@ -42,7 +43,7 @@ export function PlanObjects({
   const weighed = canPlanEstimates(plan.engine) || plan.kind === "actual";
 
   const rollups = useMemo(() => {
-    const byObject = new Map<string, PlanNode[]>();
+    const byObject = new Map<string, ViewerNode[]>();
     for (const node of allNodes(plan.root)) {
       if (!node.object) continue;
       const list = byObject.get(node.object) ?? [];

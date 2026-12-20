@@ -2,7 +2,7 @@ import { useId, type PointerEvent } from "react";
 import { CARD_H, CARD_W, px, py, type diagramEdges, type layout } from "./diagram-layout.js";
 import { useViewer } from "./host.js";
 import { heat } from "./operator-tree.js";
-import type { PlanNode } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 import type { useDiagramViewport } from "./use-diagram-viewport.js";
 
 type Positions = ReturnType<typeof layout>;
@@ -74,7 +74,7 @@ export function DiagramMinimap({ positions, scroller, viewport, zoom, selected, 
   zoom: number;
   selected: number;
   matched: ReadonlySet<number>;
-  ratio: (node: PlanNode) => number | null;
+  ratio: (node: ViewerNode) => number | null;
 }) {
   const { t } = useViewer();
   const { boxes, width, height } = positions;

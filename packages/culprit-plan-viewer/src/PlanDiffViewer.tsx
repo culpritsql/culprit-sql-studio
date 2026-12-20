@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useViewer } from "./host.js";
-import { allNodes, type PlanInput, type PlanQueryIdentity } from "./plan.js";
+import { allNodes, type PlanQueryIdentity } from "./plan.js";
 import { PlanDiffDetails, type DiffShortcuts, type DiffTab } from "./PlanDiffDetails.js";
 import { comparisonSides, PlanDiffSides, type PlanDiffLook } from "./PlanDiffSides.js";
 import { PlanDiffVerdict } from "./PlanDiffVerdict.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanDiff } from "./types.js";
+import type { PlanDiff } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 export { PropsCompare } from "./PlanDiffProperties.js";
 export type { PlanDiffLook } from "./PlanDiffSides.js";
@@ -17,8 +18,8 @@ export type PlanDiffNavigation = {
 };
 
 export type PlanDiffViewerProps = {
-  a: PlanInput;
-  b: PlanInput;
+  a: ViewerPlan;
+  b: ViewerPlan;
   /** A host may show both plans while comparison is in progress or unavailable. */
   diff: PlanDiff | null;
   comparisonStatus?: ReactNode;
@@ -41,7 +42,7 @@ export type PlanDiffViewerProps = {
 type Pair = { a: number | null; b: number | null };
 type Selection = Pair & { active: number | null };
 
-function useSelection(a: Plan, b: Plan, diff: PlanDiff | null) {
+function useSelection(a: ViewerPlan, b: ViewerPlan, diff: PlanDiff | null) {
   const view = useMemo(() => comparisonSides(diff), [diff]);
   const owner = useMemo(() => Symbol(), [a, b, diff]);
   const [picked, setPicked] = useState<{ owner: symbol; selection: Selection }>();
@@ -87,13 +88,11 @@ function PlanNames({ names }: { names: [string, string] }) {
 
 /** Side-by-side comparison with an optional host toolbar and independent reading controls. */
 export function PlanDiffViewer({
-  a, b, diff, comparisonStatus, nameA, nameB, queryA, queryB,
+  a: planA, b: planB, diff, comparisonStatus, nameA, nameB, queryA, queryB,
   defaultLook = "diagram", defaultSync = true, onLookChange, onSyncChange,
   toolbarStart, toolbarActions, shortcuts, theme, className,
 }: PlanDiffViewerProps) {
   const { t } = useViewer();
-  const planA = a as Plan;
-  const planB = b as Plan;
   const [look, setLook] = useState(defaultLook);
   const [sync, setSync] = useState(defaultSync);
   const { active, pickA, pickB, view, pickChange, select, showProperties, navigation } = useSelection(planA, planB, diff);

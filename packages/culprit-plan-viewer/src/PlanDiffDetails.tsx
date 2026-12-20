@@ -15,7 +15,8 @@ import { useViewer } from "./host.js";
 import type { Translate } from "./messages.js";
 import { tabListKeys } from "./interactions.js";
 import { PropsCompare } from "./PlanDiffProperties.js";
-import type { ChangeKind, Plan, PlanDiff, PlanNode, Scenario, ScenarioKind } from "./types.js";
+import type { ChangeKind, PlanDiff, Scenario, ScenarioKind } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 export type DiffTab = "changes" | "why" | "props";
 export type DiffShortcuts = Record<DiffTab | "step", string>;
@@ -183,10 +184,10 @@ type DetailsProps = {
   active: number | null;
   pickChange: (index: number) => void;
   pickScenario: (scenario: Scenario) => void;
-  a: Plan;
-  b: Plan;
-  nodeA: PlanNode | null;
-  nodeB: PlanNode | null;
+  a: ViewerPlan;
+  b: ViewerPlan;
+  nodeA: ViewerNode | null;
+  nodeB: ViewerNode | null;
   names: [string, string];
   shortcuts?: DiffShortcuts;
 };

@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { key } from "./messages.js";
 import { PlanStorage, PlanTypeSchema } from "./engines/panels.js";
 import { useViewer } from "./host.js";
-import { allNodes, canPlanEstimates, genericPlanContextKey, insightsByNode, type PlanInput, type PlanQueryIdentity } from "./plan.js";
+import { allNodes, canPlanEstimates, genericPlanContextKey, insightsByNode, type PlanQueryIdentity } from "./plan.js";
 import { remember, rememberedChoice, tabListKeys } from "./interactions.js";
 import { NodeDetails } from "./NodeDetails.js";
 import { PlanDiagram } from "./PlanDiagram.js";
@@ -13,7 +13,7 @@ import { PlanObjects } from "./PlanObjects.js";
 import { PlanOperations } from "./PlanOperations.js";
 import { PlanRaw } from "./PlanRaw.js";
 import { PlanView } from "./PlanView.js";
-import type { Plan } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 export type PlanLook = "diagram" | "tree" | "operations" | "objects" | "raw";
 
@@ -78,7 +78,7 @@ export function LookToggle({
  * selects its operator in whichever view is showing, and back.
  */
 export function PlanSurface({
-  plan: inputPlan,
+  plan,
   query,
   focus,
   look,
@@ -87,7 +87,7 @@ export function PlanSurface({
   actions,
   kindLabel,
 }: {
-  plan: PlanInput;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   look: PlanLook;
@@ -99,7 +99,6 @@ export function PlanSurface({
   kindLabel?: string;
 }) {
   const { t } = useViewer();
-  const plan = inputPlan as Plan;
   const [selected, setSelected] = useState<number | null>(null);
   // The plan's caveats belong to its kind: an ⓘ beside the label rather than a paragraph above the plan.
   const note = plan.insights?.note
@@ -139,7 +138,7 @@ function OperationsPanel({
   selected,
   onSelect,
 }: {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   selected: number | null;
@@ -178,7 +177,7 @@ function ObjectsPanel({
   selected,
   onSelect,
 }: {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   selected: number | null;

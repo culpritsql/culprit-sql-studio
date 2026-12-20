@@ -7,7 +7,7 @@ import { NodeProperties } from "./NodeProperties.js";
 import { NodeIoDetails, NodeParallelism } from "./NodeRuntimeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanInsight, PlanNode } from "./types.js";
+import type { ViewerInsight, ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 function warningLabel(t: Translate, warning: string): string {
   switch (warning) {
@@ -30,7 +30,7 @@ function warningLabel(t: Translate, warning: string): string {
   }
 }
 
-function ratio({ exact, t }: Pick<Viewer, "exact" | "t">, plan: Plan | undefined, n: PlanNode) {
+function ratio({ exact, t }: Pick<Viewer, "exact" | "t">, plan: ViewerPlan | undefined, n: ViewerNode) {
   const factor = misestimate(plan, n);
   if (factor == null || Math.abs(factor) < 2) return null;
   return (
@@ -55,12 +55,12 @@ export function NodeDetails({
   theme,
   className,
 }: {
-  plan?: Plan;
-  node: PlanNode;
+  plan?: ViewerPlan;
+  node: ViewerNode;
   share: number | null;
   subtreeShare?: number | null;
   noShare?: string | null;
-  insights?: PlanInsight[];
+  insights?: ViewerInsight[];
   estimates?: boolean;
   actual?: boolean;
   theme?: PlanViewerTheme;

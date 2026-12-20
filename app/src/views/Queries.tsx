@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, GitCompareArrows, Search, SquareArrowOutUpRight } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { LookToggle, PlanHead, planKindLabel, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { LookToggle, PlanHead, usePlanViewer, type PlanLook, rememberedLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { LastActualRun, PlanSourceToggle, type PlanSource } from "../components/ActualRun";
@@ -583,6 +583,7 @@ function PlanVariants({ query, planId, onChoose }: { query: QueryStat; planId: s
 
 /** Every plan the engine kept for the query, its numbers, and the selected one drawn as a diagram or a tree. */
 function QueryPlans(props: { report: Report; query: QueryStat; focus: number | null; planId: string | null; setPlanId: (id: string | null) => void }) {
+  const { planKindLabel } = usePlanViewer();
   const { report, query, focus, planId, setPlanId } = props;
   const variants = query.plans;
   const cachedHistory = query.plan_history?.kind === "cache";

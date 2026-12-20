@@ -13,12 +13,12 @@ import {
   type PlanQueryIdentity,
 } from "./plan.js";
 import { OpIcon } from "./OpIcon.js";
-import type { Plan, PlanNode } from "./types.js";
+import type { ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 type SortKey = "cost" | "subtree" | "est" | "act" | "error" | "runs" | "read" | "time" | "issues";
 
 type Row = {
-  node: PlanNode;
+  node: ViewerNode;
   depth: number;
   self: number | null;
   subtree: number | null;
@@ -46,7 +46,7 @@ export function PlanOperations({
   selectedId,
   onSelect,
 }: {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   selectedId: number | null;
@@ -64,7 +64,7 @@ export function PlanOperations({
 
   const all = useMemo(() => {
     const out: Row[] = [];
-    const visit = (n: PlanNode, depth: number) => {
+    const visit = (n: ViewerNode, depth: number) => {
       const list = flagged.get(n.id) ?? [];
       const err = misestimate(plan, n);
       out.push({

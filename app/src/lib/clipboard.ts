@@ -1,4 +1,3 @@
-import { bindPlanViewerClipboard } from "@culpritsql/plan-viewer";
 import { copyText } from "./api";
 import { t } from "./i18n";
 import { toast } from "./store";
@@ -14,5 +13,3 @@ export async function copyAndTell(text: string, message?: string): Promise<boole
     return false;
   }
 }
-
-bindPlanViewerClipboard(copyAndTell);

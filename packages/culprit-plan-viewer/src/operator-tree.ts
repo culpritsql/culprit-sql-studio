@@ -1,8 +1,8 @@
 import { allNodes } from "./plan.js";
-import type { PlanNode } from "./types.js";
+import type { ViewerNode } from "./viewer-plan.js";
 
 /** Record ancestry once so revealing many search matches never rewalks the tree for each hit. */
-export function operatorTree(root: PlanNode) {
+export function operatorTree(root: ViewerNode) {
   const nodes = allNodes(root);
   const parent = new Map<number, number>();
   for (const node of nodes) {

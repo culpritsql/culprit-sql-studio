@@ -18,20 +18,9 @@ export type PlanViewerHostConfig = {
   clipboard?: PlanViewerClipboardHandler | null;
 };
 
-// The legacy single-host API is also the fallback for a tree without a provider.
-const fallback: PlanViewerHostConfig = {};
-
-export function bindPlanViewerI18n(adapter: PlanViewerI18nAdapter | null): void {
-  fallback.i18n = adapter;
-}
-
-export function bindPlanViewerClipboard(handler: PlanViewerClipboardHandler | null): void {
-  fallback.clipboard = handler;
-}
-
 async function copy(handler: PlanViewerHostConfig["clipboard"], text: string, message?: string): Promise<boolean> {
-  if (handler) return (await handler(text, message)) !== false;
   try {
+    if (handler) return (await handler(text, message)) !== false;
     const clipboard = globalThis.navigator?.clipboard;
     if (!clipboard) return false;
     await clipboard.writeText(text);
@@ -41,60 +30,50 @@ async function copy(handler: PlanViewerHostConfig["clipboard"], text: string, me
   }
 }
 
-function viewerFor(host: PlanViewerHostConfig, language?: string) {
-  const t: Translate = (key, args = {}) => host.i18n ? host.i18n.t(key, args) : englishMessage(key, args);
-  const numbers = numberFormats(t, () => host.i18n?.locale() ?? DEFAULT_LOCALE);
-  return {
+function viewerFor({ i18n, clipboard }: PlanViewerHostConfig, language: string) {
+  const t: Translate = (key, args = {}) => i18n ? i18n.t(key, args) : englishMessage(key, args);
+  const numbers = numberFormats(t, () => i18n?.locale() ?? DEFAULT_LOCALE);
+  return Object.freeze({
     t,
     tx: (key: string, args: MessageArgs, elements: Record<string, ReactNode>) => translatedElements(t, key, args, elements),
-    copyAndTell: (text: string, message?: string) => copy(host.clipboard, text, message),
+    copyAndTell: (text: string, message?: string) => copy(clipboard, text, message),
     ...numbers,
-    ...timeFormats(t, numbers.digits, () => language ?? host.i18n?.language() ?? "en"),
+    ...timeFormats(t, numbers.digits, () => language),
     ...planPresentation(t),
-  };
+  });
 }
 
 export type Viewer = ReturnType<typeof viewerFor>;
 
-// Non-React package helpers have no tree. They continue to read the current single-host binding.
-export const defaultViewer = viewerFor(fallback);
+const english = () => "en";
+const noSubscription = () => () => {};
+type Host = Readonly<Required<PlanViewerHostConfig>>;
+type Scope = { host: Host; viewer: Viewer };
+
+const browserHost: Host = Object.freeze({ i18n: null, clipboard: null });
+export const defaultViewer = viewerFor(browserHost, english());
 export const { comparisonCost, findingNoShareReason, noShareReason, planKindLabel, planShares, predicateLabel, sharesNote } = defaultViewer;
 
-type Scope = { host: PlanViewerHostConfig; viewer: Viewer };
-const PlanViewerHostContext = createContext<Scope | null>(null);
-const noSubscription = () => () => {};
-const english = () => "en";
+const PlanViewerHostContext = createContext<Scope>({ host: browserHost, viewer: defaultViewer });
 
-/** Only the provider subscribes to its host. Standalone components subscribe to the global fallback. */
-function useServices({ i18n, clipboard }: PlanViewerHostConfig, inherited?: Viewer): Viewer {
-  const adapter = inherited ? null : i18n;
-  const snapshot = adapter?.language ?? english;
-  const language = useSyncExternalStore(adapter?.subscribe ?? noSubscription, snapshot, snapshot);
-  return useMemo(() => inherited ?? viewerFor({ i18n, clipboard }, language), [inherited, i18n, clipboard, language]);
-}
-
-export function PlanViewerHostProvider({
-  i18n,
-  clipboard,
-  children,
-}: PlanViewerHostConfig & { children: ReactNode }): ReactNode {
+export function PlanViewerHostProvider(props: PlanViewerHostConfig & { children: ReactNode }): ReactNode {
   const parent = usePlanViewerHost();
-  const host = {
-    i18n: i18n === undefined ? parent.i18n : i18n,
-    clipboard: clipboard === undefined ? parent.clipboard : clipboard,
-  };
-  const viewer = useServices(host);
-  const scope = useMemo(() => ({ host, viewer }), [host.i18n, host.clipboard, viewer]);
+  const { i18n = parent.i18n, clipboard = parent.clipboard, children } = props;
+  const snapshot = i18n?.language ?? english;
+  // An inherited adapter already publishes language changes through the parent context.
+  const subscribe = i18n === parent.i18n ? noSubscription : i18n?.subscribe ?? noSubscription;
+  const language = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const scope = useMemo(() => {
+    const host = Object.freeze({ i18n, clipboard });
+    return { host, viewer: viewerFor(host, language) };
+  }, [i18n, clipboard, language]);
   return <PlanViewerHostContext.Provider value={scope}>{children}</PlanViewerHostContext.Provider>;
 }
 
-export function usePlanViewerHost(): PlanViewerHostConfig {
-  const scope = useContext(PlanViewerHostContext);
-  const { i18n = null, clipboard = null } = scope?.host ?? fallback;
-  return { i18n, clipboard };
+export function usePlanViewerHost(): Host {
+  return useContext(PlanViewerHostContext).host;
 }
 
 export function useViewer(): Viewer {
-  const scope = useContext(PlanViewerHostContext);
-  return useServices(fallback, scope?.viewer);
+  return useContext(PlanViewerHostContext).viewer;
 }

@@ -18,7 +18,8 @@ import { useViewer, type Viewer } from "./host.js";
 import { bySeverity, canPlanEstimates, statedInsightShare } from "./plan.js";
 import { Prose } from "./Prose.js";
 import { Sql } from "./Sql.js";
-import type { InsightArea, Plan, PlanInsight, Severity } from "./types.js";
+import type { InsightArea, Severity } from "./types.js";
+import type { ViewerInsight, ViewerPlan } from "./viewer-plan.js";
 
 const AREA: Record<InsightArea, { icon: LucideIcon; label: string }> = {
   index: { icon: KeyRound, label: key("ui.plan_insights.area.index") },
@@ -41,13 +42,13 @@ const SEVERITY_COUNT: Record<Severity, string> = {
   low: key("ui.plan_insights.count.low"),
 };
 
-const shareOf = (plan: Plan, i: PlanInsight): number | null =>
+const shareOf = (plan: ViewerPlan, i: ViewerInsight): number | null =>
   canPlanEstimates(plan.engine) || plan.kind === "actual" ? statedInsightShare(plan, i) : null;
 const SHOWN = 4;
 
 type MarkdownFormat = Pick<Viewer, "t" | "percent">;
 
-const insightMarkdown = ({ t, percent }: MarkdownFormat, i: PlanInsight, share: number | null) => {
+const insightMarkdown = ({ t, percent }: MarkdownFormat, i: ViewerInsight, share: number | null) => {
   const severity = t(SEVERITY_LABEL[i.severity]);
   const area = t(AREA[i.area].label);
   return [
@@ -64,7 +65,7 @@ const insightMarkdown = ({ t, percent }: MarkdownFormat, i: PlanInsight, share: 
   ].join("\n");
 };
 
-const insightsMarkdown = (viewer: MarkdownFormat, plan: Plan, items: PlanInsight[]) => {
+const insightsMarkdown = (viewer: MarkdownFormat, plan: ViewerPlan, items: ViewerInsight[]) => {
   const { t } = viewer;
   return [
     t("ui.plan_insights.md.title"),
@@ -91,8 +92,8 @@ function InsightCounts({ counts }: { counts: Record<Severity, number> }) {
 
 /** One finding: a row naming it and its share of the plan, opening into what it means, the fix and how to verify it. */
 function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNode, onStep }: {
-  plan: Plan;
-  insight: PlanInsight;
+  plan: ViewerPlan;
+  insight: ViewerInsight;
   expanded: boolean;
   related: boolean;
   onToggle: () => void;
@@ -194,7 +195,7 @@ function InsightItem({ plan, insight: i, expanded, related, onToggle, onSelectNo
  * What the plan's rules found, most important first: one line (the counts and the top finding) that opens into the
  * list with each fix. The assessment's caveats belong to the plan's header line, not here.
  */
-export function PlanInsights({ plan, selectedNode, onSelectNode }: { plan: Plan; selectedNode?: number | null; onSelectNode: (id: number) => void }) {
+export function PlanInsights({ plan, selectedNode, onSelectNode }: { plan: ViewerPlan; selectedNode?: number | null; onSelectNode: (id: number) => void }) {
   const viewer = useViewer();
   const { copyAndTell, t } = viewer;
   const items = useMemo(() => [...(plan.insights?.items ?? [])].sort(bySeverity), [plan]);

@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { useViewer } from "./host.js";
-import { planEngineName, type PlanInput, type PlanQueryIdentity } from "./plan.js";
+import { planEngineName, type PlanQueryIdentity } from "./plan.js";
 import { PlanSurface, type PlanLook } from "./PlanSurface.js";
 import { Sql } from "./Sql.js";
-import type { Plan } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 export type PlanViewerTheme = "light" | "dark" | "system";
 
 export type PlanViewerProps = {
-  plan: PlanInput;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   /** Controlled view mode ("diagram" | "tree" | "operations"). */
@@ -51,7 +51,6 @@ export function PlanViewer({
   const [internalLook, setInternalLook] = useState<PlanLook>(defaultLook);
   const [sqlOpen, setSqlOpen] = useState(false);
   const look = controlledLook ?? internalLook;
-  const currentPlan = plan as Plan;
 
   const handleLookChange = (next: PlanLook) => {
     setInternalLook(next);
@@ -64,8 +63,8 @@ export function PlanViewer({
         <div className="pv-toolbar">
           <div className="pv-meta">
             {title && <strong className="pv-title">{title}</strong>}
-            <span className="tag">{planEngineName(currentPlan)}</span>
-            <span className="muted">{planKindLabel(currentPlan)}</span>
+            <span className="tag">{planEngineName(plan)}</span>
+            <span className="muted">{planKindLabel(plan)}</span>
           </div>
           {toolbarActions && (
             <>
@@ -84,7 +83,7 @@ export function PlanViewer({
           <Sql text={plan.statement} />
         </div>
       )}
-      <PlanSurface plan={currentPlan} query={query} focus={focus} look={look} onLookChange={showToolbar ? handleLookChange : undefined} />
+      <PlanSurface plan={plan} query={query} focus={focus} look={look} onLookChange={showToolbar ? handleLookChange : undefined} />
     </div>
   );
 }

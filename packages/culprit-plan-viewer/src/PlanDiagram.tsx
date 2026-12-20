@@ -25,7 +25,7 @@ import {
 import { NodeDetails } from "./NodeDetails.js";
 import { OpIcon } from "./OpIcon.js";
 import type { PlanViewerTheme } from "./PlanViewer.js";
-import type { Plan, PlanInsight, PlanNode } from "./types.js";
+import type { ViewerInsight, ViewerNode, ViewerPlan } from "./viewer-plan.js";
 
 export function compactOp(op: string): string {
   return op
@@ -45,11 +45,11 @@ const MARK_LABEL: Record<Mark, string> = {
 
 export const costBasis = basis;
 
-function nodeReadsValue(n: PlanNode): number | null {
+function nodeReadsValue(n: ViewerNode): number | null {
   return n.runtime?.logical_reads ?? n.rows_read ?? null;
 }
 
-export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: PlanQueryIdentity | null; focus?: number | null; onPick: (id: number) => void }) {
+export function CostStrip({ plan, query, focus, onPick }: { plan: ViewerPlan; query?: PlanQueryIdentity | null; focus?: number | null; onPick: (id: number) => void }) {
   const { duration, findingNoShareReason, percent, planShares, t } = useViewer();
   const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
   const operators = allNodes(plan.root);
@@ -62,7 +62,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
       </div>
     );
   }
-  const own = (n: PlanNode) => shares.stated.get(n.id) ?? 0;
+  const own = (n: ViewerNode) => shares.stated.get(n.id) ?? 0;
   const top = operators
     .filter((n) => own(n) > 0)
     .sort((a, b) => own(b) - own(a))
@@ -108,7 +108,7 @@ export function CostStrip({ plan, query, focus, onPick }: { plan: Plan; query?: 
 }
 
 export function PlanDiagram(props: {
-  plan: Plan;
+  plan: ViewerPlan;
   query?: PlanQueryIdentity | null;
   focus?: number | null;
   marks?: Map<number, Mark>;
@@ -131,7 +131,7 @@ export function PlanDiagram(props: {
   defaultLens?: DiagramLens;
   height?: number | string;
   kindLabel?: string;
-  overlay?: (node: PlanNode, box: { x: number; y: number; w: number; h: number }) => ReactNode;
+  overlay?: (node: ViewerNode, box: { x: number; y: number; w: number; h: number }) => ReactNode;
   theme?: PlanViewerTheme;
   className?: string;
 }) {
@@ -159,15 +159,15 @@ export function PlanDiagram(props: {
     theme,
     className,
   } = props;
-  const reason = (n: PlanNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
+  const reason = (n: ViewerNode) => (focus === n.id ? findingNoShareReason(plan, n, query) : noShareReason(plan, n, query));
   const total = basis(plan);
   const shares = useMemo(() => planShares(plan, query), [plan, query, planShares]);
-  const shareOf = (n: PlanNode) => shares.stated.get(n.id) ?? null;
+  const shareOf = (n: ViewerNode) => shares.stated.get(n.id) ?? null;
   const planCost = plan.total_cost || plan.root.subtree_cost;
   const estimates = canPlanEstimates(plan.engine) || shares.basis === "time";
   const tree = useMemo(() => operatorTree(plan.root), [plan.root]);
   const { nodes } = tree;
-  const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, PlanInsight[]>()), [plan, showInsights]);
+  const flagged = useMemo(() => (showInsights ? insightsByNode(plan) : new Map<number, ViewerInsight[]>()), [plan, showInsights]);
   const hottest = shares.hottest;
   const target = selectedId ?? focus ?? hottest?.id ?? plan.root.id;
 
@@ -224,7 +224,7 @@ export function PlanDiagram(props: {
 
   // Lens metric projection per card
   const lensValue = useCallback(
-    (n: PlanNode): { ratio: number | null; text: string | null } => {
+    (n: ViewerNode): { ratio: number | null; text: string | null } => {
       if (lens === "time") {
         const s = shares.stated.get(n.id) ?? null;
         return { ratio: s, text: s != null ? percent(s) : null };
@@ -471,8 +471,8 @@ function ZoomControls({
 }
 
 function PlanCard(props: {
-  plan: Plan;
-  node: PlanNode;
+  plan: ViewerPlan;
+  node: ViewerNode;
   share: number | null;
   badgeText?: string | null;
   noShare?: string | null;
@@ -483,7 +483,7 @@ function PlanCard(props: {
   matched?: boolean;
   selected: boolean;
   mark?: Mark;
-  insights?: PlanInsight[];
+  insights?: ViewerInsight[];
   tint?: number;
   ownMs?: number;
   estimates: boolean;

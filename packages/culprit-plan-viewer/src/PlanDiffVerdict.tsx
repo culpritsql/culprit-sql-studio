@@ -1,6 +1,7 @@
 import { useViewer, type Viewer } from "./host.js";
 import { allNodes } from "./plan.js";
-import type { Plan, PlanDiff } from "./types.js";
+import type { PlanDiff } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 function verdict({ comparisonRatio, t }: Pick<Viewer, "comparisonRatio" | "t">, diff: PlanDiff): { tone: "worse" | "better" | "same"; text: string } {
   const timed = diff.time_a_ms != null && diff.time_b_ms != null && diff.time_a_ms > 0 && diff.time_b_ms > 0;
@@ -24,8 +25,8 @@ function Figure({ label, value, tone }: { label: string; value: string; tone?: s
 
 export function PlanDiffVerdict({ diff, a, b, names }: {
   diff: PlanDiff;
-  a: Plan;
-  b: Plan;
+  a: ViewerPlan;
+  b: ViewerPlan;
   names: [string, string];
 }) {
   const viewer = useViewer();

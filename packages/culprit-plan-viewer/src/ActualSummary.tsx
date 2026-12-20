@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useViewer } from "./host.js";
 import type { Translate } from "./messages.js";
 import { actualFacts, estRowsForRuns } from "./plan.js";
-import type { Plan } from "./types.js";
+import type { ViewerPlan } from "./viewer-plan.js";
 
 function where(t: Translate, node: { op: string; object: string | null }): string {
   const table = node.object?.split(".").pop();
@@ -25,7 +25,7 @@ function Stat({ icon, value, label, title }: { icon: ReactNode; value: string; l
  * operators that explain the time (slowest step, worst estimate, a worker doing most of the work, a spill).
  * Each callout selects its operator in the diagram.
  */
-export function ActualSummary({ plan, onPick }: { plan: Plan; onPick?: (id: number) => void }) {
+export function ActualSummary({ plan, onPick }: { plan: ViewerPlan; onPick?: (id: number) => void }) {
   const { count, dataSize, duration, percent, rowCount, t, tx, when } = useViewer();
   const f = actualFacts(plan);
   if (!f) return null;

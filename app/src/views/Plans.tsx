@@ -6,7 +6,7 @@ import { NativeEventsImport } from "./NativeEvents";
 import { PlanCatalog } from "../components/PlanCatalog";
 import { WorkspaceWelcome } from "../components/WorkspaceWelcome";
 import { PlanCompare } from "./PlanCompare";
-import { comparisonCost, planEngineName, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
+import { usePlanViewer, planEngineName, type PlanLook, rememberedLook as rememberedPlanLook, rememberLook, Sql } from "@culpritsql/plan-viewer";
 import { PlanSurface } from "../components/PlanSurface";
 import { api, hostApi, isArchiveWeb, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
@@ -189,6 +189,7 @@ function ErrorNote({ error, onDismiss }: { error: ApiError; onDismiss?: () => vo
 }
 
 function PlanRow({ item, active }: { item: LoadedPlan; active: boolean }) {
+  const { comparisonCost } = usePlanViewer();
   const mode = usePlans((s) => s.mode);
   const a = usePlans((s) => s.a);
   const b = usePlans((s) => s.b);
