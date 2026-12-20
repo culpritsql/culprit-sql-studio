@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const SRC = join(import.meta.dir, "..");
-const TOKEN_FILES = new Set(["styles/design-system.css", "styles/foundation.css"]);
+const TOKEN_FILES = new Set([join("styles", "design-system.css"), join("styles", "foundation.css")]);
 
 function files(dir: string, extension: RegExp): string[] {
   return readdirSync(dir).flatMap((name) => {

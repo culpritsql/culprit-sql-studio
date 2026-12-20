@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { pathToFileURL } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import mssqlLogo from "../../../assets/providers/mssql.svg";
 import postgresLogo from "../../../assets/providers/postgres.svg";
@@ -28,7 +29,9 @@ const badges = [
   ["clickhouse", null, "clickhouse", "ClickHouse", clickhouseLogo],
 ] as const;
 
-for (const [engine, product, brand, label, logo] of badges) {
+for (const [engine, product, brand, label, asset] of badges) {
+  // Bun imports a disk path. The rendered src is a URL path, including the drive on Windows.
+  const logo = decodeURIComponent(pathToFileURL(asset).pathname);
   test(`${label} keeps its badge asset, accessible name and environment dot`, () => {
     const plain = renderToStaticMarkup(<EngineBadge engine={engine} product={product} />);
     expect(plain).toContain(`class="engine-badge engine-${brand} size-sm" title="${label}" role="img" aria-label="${label}"`);
