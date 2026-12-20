@@ -1,10 +1,11 @@
 import { ActualSummary, NodeDetails, PlanSurface, PlanView, PlanViewerHostProvider, type DocdbMetrics } from "@culpritsql/plan-viewer";
 import { expect, test } from "bun:test";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import samples from "../../../fixtures/plan-view.sample.json";
 import type { Plan } from "../gen/Plan";
 import { fromRust, partial } from "../test/fixtures";
-import { registerCatalogs, setLanguage, t } from "./i18n";
+import * as i18n from "./i18n";
 
 function triggerPlan() {
   return fromRust<Plan>(samples.find(({ name }) => name === "triggers")!.plan);
@@ -19,12 +20,17 @@ function measuredPlan() {
   return plan;
 }
 
-function details(plan: Plan) {
-  return renderToStaticMarkup(<NodeDetails plan={plan} node={plan.root} share={null} />);
+function renderWithAppLanguage(children: ReactNode) {
+  return renderToStaticMarkup(<PlanViewerHostProvider i18n={i18n}>{children}</PlanViewerHostProvider>);
 }
 
-test("plan cost, grant sizes, sort space and byte counters use the active locale and retain their precision", () => {
-  registerCatalogs({
+function details(plan: Plan) {
+  return renderWithAppLanguage(<NodeDetails plan={plan} node={plan.root} share={null} />);
+}
+
+test("plan cost, grant sizes, sort space and byte counters use the active locale and retain their precision", async () => {
+  const language = i18n.language();
+  await i18n.registerCatalogs({
     xy: {
       _meta: { name: "Test", english_name: "Test", plural: "fr", decimal: ",", group: "." },
       "ui.format.bytes.kb": "{value} Ko",
@@ -34,22 +40,22 @@ test("plan cost, grant sizes, sort space and byte counters use the active locale
   });
   const plan = measuredPlan();
   try {
-    setLanguage("xy");
-    expect(renderToStaticMarkup(<PlanView plan={plan} />)).toContain("cost 1,250");
-    expect(renderToStaticMarkup(<ActualSummary plan={plan} />)).toContain("1,0 Mo");
+    await i18n.setLanguage("xy");
+    expect(renderWithAppLanguage(<PlanView plan={plan} />)).toContain("cost 1,250");
+    expect(renderWithAppLanguage(<ActualSummary plan={plan} />)).toContain("1,0 Mo");
+    expect(renderToStaticMarkup(<ActualSummary plan={plan} />)).toContain("1.0 MB");
     const html = details(plan);
     expect(html).toContain("1,5 Mo");
     expect(html).toContain("2,5 Ko");
     plan.total_cost = 250.5;
     plan.root.facts.sort_space_kb = 11 * 1024;
     plan.root.facts.wal_bytes = 1.5 * 1024 ** 3;
-    expect(renderToStaticMarkup(<PlanView plan={plan} />)).toContain("cost 250,5");
+    expect(renderWithAppLanguage(<PlanView plan={plan} />)).toContain("cost 250,5");
     expect(details(plan)).toContain("11 Mo");
     expect(details(plan)).toContain("1,5 Go");
   } finally {
-    setLanguage("en");
+    await i18n.setLanguage(language);
   }
-  expect(renderToStaticMarkup(<ActualSummary plan={plan} />)).toContain("1.0 MB");
 });
 
 test("operator costs require the parser’s ratio even when raw display properties disagree", () => {
@@ -75,10 +81,10 @@ test("filter and I/O details preserve measured zeroes and ignore untyped display
     "I/O Read Time": "999", "I/O Write Time": "999", "WAL Bytes": "999", "Rows Removed by Filter": "999",
   });
   const unknown = details(plan);
-  expect(unknown).not.toContain(t("ui.node_details.io_read_time"));
-  expect(unknown).not.toContain(t("ui.node_details.io_write_time"));
-  expect(unknown).not.toContain(t("ui.node_details.filtered_out"));
-  expect(unknown).not.toContain(t("ui.node_details.wal_bytes"));
+  expect(unknown).not.toContain(i18n.t("ui.node_details.io_read_time"));
+  expect(unknown).not.toContain(i18n.t("ui.node_details.io_write_time"));
+  expect(unknown).not.toContain(i18n.t("ui.node_details.filtered_out"));
+  expect(unknown).not.toContain(i18n.t("ui.node_details.wal_bytes"));
   facts.io_read_ms = 0;
   facts.io_write_ms = 2.5;
   facts.rows_removed_by_filter = 7;
@@ -98,9 +104,9 @@ test("operator warnings survive absent runtime groups and measured zeroes stay d
   node.warnings = ["spill"];
   node.runtime = { logical_reads: null, physical_reads: null, cpu_ms: null, spill_pages: 0, thread_rows: [9] };
   const absent = details(plan);
-  expect(absent).toContain(t("ui.node_details.warning.spill"));
+  expect(absent).toContain(i18n.t("ui.node_details.warning.spill"));
   expect(absent).not.toContain("Buffers &amp; I/O");
-  expect(absent).not.toContain(t("ui.node_details.parallelism"));
+  expect(absent).not.toContain(i18n.t("ui.node_details.parallelism"));
   expect(absent).not.toContain('class="nd-all"');
 
   node.runtime.logical_reads = 0;
@@ -112,8 +118,8 @@ test("operator warnings survive absent runtime groups and measured zeroes stay d
   expect(measured).toContain("CPU time</dt><dd>0 ms</dd>");
   expect(measured).toContain("Workers launched</dt><dd>0 of 3</dd>");
   expect(measured).not.toContain('class="nd-workers"');
-  expect(measured).not.toContain(t("ui.node_details.from_cache"));
-  expect(measured).not.toContain(t("ui.node_details.spill_pages"));
+  expect(measured).not.toContain(i18n.t("ui.node_details.from_cache"));
+  expect(measured).not.toContain(i18n.t("ui.node_details.spill_pages"));
 });
 
 test("operator I/O, workers and raw properties use the viewer host even without estimates", () => {
@@ -125,7 +131,7 @@ test("operator I/O, workers and raw properties use the viewer host even without 
   plan.root.props = { Zulu: "last", Alpha: "1234", Empty: "", "Workers Launched": "999" };
   const html = renderToStaticMarkup(
     <PlanViewerHostProvider i18n={{
-      t: (key, args) => key.startsWith("ui.node_details.") ? `Scoped ${t(key, args)}` : t(key, args),
+      t: (key, args) => key.startsWith("ui.node_details.") ? `Scoped ${i18n.t(key, args)}` : i18n.t(key, args),
       language: () => "fr",
       locale: () => ({ plural: "fr", decimal: ",", group: "." }),
       subscribe: () => () => {},
@@ -161,5 +167,5 @@ test("native storage separates the whole execution from the exact selected opera
   expect(selected).toContain('class="beyond-value">31</span>');
   expect(selected).not.toContain('class="beyond-value">17</span>');
   delete plan.native.facts.nodes;
-  expect(details(plan)).not.toContain(t("ui.docdb_work.title"));
+  expect(details(plan)).not.toContain(i18n.t("ui.docdb_work.title"));
 });
