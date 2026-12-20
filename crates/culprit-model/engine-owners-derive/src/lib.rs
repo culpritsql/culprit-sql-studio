@@ -2,10 +2,8 @@
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
-use quote::{format_ident, quote, quote_spanned};
-use syn::{
-    Attribute, Data, DeriveInput, Fields, Index, LitStr, Path, Result, parse_macro_input, parse_quote, spanned::Spanned,
-};
+use quote::{format_ident, quote};
+use syn::{Attribute, Data, DeriveInput, Field, Fields, Index, LitStr, Path, Result, parse_macro_input, parse_quote};
 
 #[proc_macro_derive(EngineOwners, attributes(engine_owners))]
 pub fn derive_engine_owners(input: TokenStream) -> TokenStream {
@@ -174,9 +172,13 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
     })
 }
 
+fn visit_field(field: &Field, api: &Path, value: Tokens) -> Tokens {
+    // Keep the declared type's source location on the trait obligation.
+    let ty = &field.ty;
+    quote!(<#ty as #api::EngineOwners<_>>::visit_engine_owners(#value, __visitor)?;)
+}
+
 fn struct_walk(fields: &Fields, api: &Path) -> Result<Tokens> {
-    let receiver = quote!(self);
-    let visitor = quote!(__visitor);
     let visits = fields
         .iter()
         .enumerate()
@@ -186,14 +188,13 @@ fn struct_walk(fields: &Fields, api: &Path) -> Result<Tokens> {
             }
             let member =
                 field.ident.clone().map(syn::Member::Named).unwrap_or_else(|| syn::Member::Unnamed(Index::from(index)));
-            Ok(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(&#receiver.#member, #visitor)?;))
+            Ok(visit_field(field, api, quote!(&self.#member)))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(quote!(#(#visits)* ::core::result::Result::Ok(())))
 }
 
 fn variant_walk(fields: &Fields, api: &Path) -> Result<(Tokens, Tokens)> {
-    let visitor = quote!(__visitor);
     let mut patterns = Vec::new();
     let mut visits = Vec::new();
     for (index, field) in fields.iter().enumerate() {
@@ -201,7 +202,7 @@ fn variant_walk(fields: &Fields, api: &Path) -> Result<(Tokens, Tokens)> {
             quote!(_)
         } else {
             let binding = format_ident!("__engine_owner_field_{index}");
-            visits.push(quote_spanned!(field.span()=> #api::EngineOwners::visit_engine_owners(#binding, #visitor)?;));
+            visits.push(visit_field(field, api, quote!(#binding)));
             quote!(#binding)
         };
         patterns.push(if let Some(name) = &field.ident { quote!(#name: #pattern) } else { pattern });

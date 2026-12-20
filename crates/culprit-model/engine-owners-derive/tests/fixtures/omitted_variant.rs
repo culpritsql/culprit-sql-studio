@@ -9,7 +9,7 @@ enum Tagged {
 
 impl Tagged {
     fn owner(&self) -> Option<u8> {
-        match self {
+        match self { //~ ERROR
             Self::Recorded => Some(1),
         }
     }

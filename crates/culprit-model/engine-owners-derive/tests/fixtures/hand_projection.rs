@@ -10,7 +10,7 @@ impl Serialize for ProjectedReply {
 }
 
 fn project(roster: &Roster, engine: EngineId) {
-    let _ = roster.admit_value(&ProjectedReply(engine));
+    let _ = roster.admit_value(&ProjectedReply(engine)); //~ ERROR
 }
 
 fn main() {}

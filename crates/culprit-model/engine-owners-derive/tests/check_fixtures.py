@@ -10,45 +10,43 @@ from tempfile import TemporaryDirectory
 import sys
 
 FIXTURES = Path(__file__).with_name("fixtures")
-MODEL_CASES = {
+LIBRARIES = ("culprit_model", "serde", "serde_json")
+CASES = {
     "unsupported_field": ("E0277", "Unsupported"),
     "omitted_variant": ("E0004", "AdditionalFormat"),
     "recursive": None,
-}
-CORE_CASES = {
     "json_projection": ("E0277", "Value"),
     "hand_projection": ("E0277", "ProjectedReply"),
 }
 
 
-def check(cases, externs, dependencies):
-    for name, expected in cases.items():
-        source = FIXTURES / f"{name}.rs"
-        if not source.is_file():
-            raise SystemExit(f"missing compiler fixture {source}")
-        with TemporaryDirectory() as output:
-            result = subprocess.run(
-                ["rustc", "--edition=2024", "--emit=metadata", "--error-format=json",
-                 "--out-dir", output, *dependencies,
-                 *externs, str(source)],
-                text=True, capture_output=True, check=False,
-            )
-        errors = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
-        if expected is None:
-            if result.returncode:
-                raise SystemExit(result.stderr)
-        elif not result.returncode or not any(
-            error.get("code") and error["code"]["code"] == expected[0] and expected[1] in error["message"]
-            for error in errors
-        ):
-            raise SystemExit(f"{name}: expected {expected}\n{result.stderr}")
-        if name == "unsupported_field":
-            spans = (span for error in errors if (error.get("code") or {}).get("code") == expected[0]
-                     for span in error["spans"] if span["is_primary"])
-            if not any("hidden:" in line["text"] for span in spans for line in span["text"]):
-                raise SystemExit(f"{name}: expected the primary diagnostic on the hidden field\n{result.stderr}")
-        print(f"{name}: passed")
+def compile_fixture(source, arguments):
+    with TemporaryDirectory() as output:
+        return subprocess.run(
+            ["rustc", "--edition=2024", "--emit=metadata", "--error-format=json",
+             "--out-dir", output, *arguments, str(source)],
+            text=True, capture_output=True, check=False,
+        )
 
+
+def check_diagnostics(source, result, expected):
+    if expected is None:
+        if result.returncode:
+            raise SystemExit(result.stderr)
+        return
+
+    code, subject = expected
+    marked = [number for number, line in enumerate(source.read_text().splitlines(), 1)
+              if line.endswith("//~ ERROR")]
+    diagnostics = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
+    errors = [d for d in diagnostics if d["level"] == "error" and d.get("code")]
+    found = sorted(span["line_start"] for error in errors for span in error["spans"]
+                   if span["is_primary"] and Path(span["file_name"]) == source)
+    if (not result.returncode or not marked or found != marked
+            or any(error["code"]["code"] != code or subject not in error["message"] for error in errors)):
+        rendered = "".join(d.get("rendered") or "" for d in diagnostics)
+        raise SystemExit(f"{source.name}: expected {expected} on lines {marked}, found {found}\n"
+                         f"{rendered or result.stderr}")
 
 
 def audit_manual_walks():
@@ -69,33 +67,39 @@ def audit_manual_walks():
             line = production.count("\n", 0, match.start()) + 1
             print(f"{relative}:{line}: {match[1]}")
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("artifacts", type=Path, help="output of cargo build --message-format=json --locked")
-    parser.add_argument("--core", action="store_true", help="also check cutover cases against culprit-core")
-    args = parser.parse_args()
+
+def compiler_arguments(artifact_log):
     artifacts = {}
     directories = set()
-    for line in args.artifacts.read_text().splitlines():
-        if line.startswith("{"):
-            event = json.loads(line)
-            if event["reason"] == "compiler-artifact":
-                for filename in event["filenames"]:
-                    directory = Path(filename).parent.resolve()
-                    directories.add(directory)
-                    name = event["target"]["name"]
-                    if filename.endswith(".rlib") and (
-                        Path(filename).name == f"lib{name}.rlib" or name in {"serde", "serde_json"}
-                    ):
-                        artifacts[name] = Path(filename).resolve()
+    for line in artifact_log.read_text().splitlines():
+        if not line.startswith("{"):
+            continue
+        event = json.loads(line)
+        if event["reason"] != "compiler-artifact":
+            continue
+        name = event["target"]["name"]
+        for filename in event["filenames"]:
+            path = Path(filename).resolve()
+            directories.add(path.parent)
+            if name in LIBRARIES and path.suffix == ".rlib":
+                artifacts[name] = path
+    missing = set(LIBRARIES) - artifacts.keys()
+    if missing:
+        raise SystemExit(f"missing Cargo artifacts: {sorted(missing)}")
     dependencies = [arg for path in sorted(directories) for arg in ("-L", f"dependency={path}")]
-    def externs(*names):
-        return [arg for name in names for arg in ("--extern", f"{name}={artifacts[name]}")]
+    externs = [arg for name in LIBRARIES for arg in ("--extern", f"{name}={artifacts[name]}")]
+    return dependencies + externs
 
-    check(MODEL_CASES, externs("culprit_model"), dependencies)
-    if args.core:
-        check(CORE_CASES, externs("culprit_model", "serde", "serde_json"), dependencies)
-        audit_manual_walks()
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifacts", type=Path, help="JSON messages from cargo build --locked -p culprit-model --lib")
+    arguments = compiler_arguments(parser.parse_args().artifacts)
+    for name, expected in CASES.items():
+        source = FIXTURES / f"{name}.rs"
+        check_diagnostics(source, compile_fixture(source, arguments), expected)
+        print(f"{name}: passed")
+    audit_manual_walks()
 
 
 if __name__ == "__main__":
