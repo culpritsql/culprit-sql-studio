@@ -624,6 +624,9 @@ mod failure_tests {
                     Err(error) => panic!("missing local request: {error}"),
                 }
             };
+            // The listener polls for an accept deadline. Its socket can inherit nonblocking
+            // mode on Windows, but the buffered request read needs a blocking timeout.
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
@@ -632,8 +635,9 @@ mod failure_tests {
             line
         });
         let result = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await;
-        release.send(()).unwrap();
-        let line = received.await.unwrap();
+        let released = release.send(());
+        let line = received.await.expect("local server failed to read the request");
+        released.expect("local server exited before the dispatch completed");
         let seconds =
             line.split("max_execution_time=").nth(1).unwrap().split(['&', ' ']).next().unwrap().parse::<f64>().unwrap();
         assert!(seconds > 0.0 && seconds <= initial.as_secs_f64());
