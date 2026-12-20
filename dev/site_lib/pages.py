@@ -23,7 +23,7 @@ from .releases import format_bytes, latest_by_product
 BUNDLES: dict[str, dict[str, Any]] = {**BUNDLES_WEST, **BUNDLES_EAST}
 
 THEME_INIT_SCRIPT = (
-    'try{var t=localStorage.getItem("culprit:theme")||localStorage.getItem("culprit-blog:theme");'
+    'try{var t=localStorage.getItem("culprit:theme");'
     'if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(_){}'
 )
 

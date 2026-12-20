@@ -112,46 +112,12 @@ def read_atlas(html):
     return atlas
 
 
-def measured_template(html):
-    """Retire the old simulation controls once. Both remaining snapshots are measured."""
-    if "Local G86" not in html:
-        return html
-    footer = (
-        '<footer><span id="source"></span><details><summary>How to read the graph</summary>'
-        '<p>Both revisions use Cargo metadata with all workspace features and all target conditions. '
-        'Each arrow represents one importer and dependency pair. The graph includes runtime and build dependencies. '
-        'Turn on dev dependencies to see test edges, which can introduce cycles.</p>'
-        '<p>The index includes isolated packages. A dependency can remain in both revisions and change kind.</p>'
-        '</details></footer>'
-    )
-    html = re.sub(r'^<label>Baseline <select id="base">.*</select></label>$', "", html, flags=re.MULTILINE)
-    html = re.sub(r'^<footer>.*</footer>$', footer, html, flags=re.MULTILINE)
-    replacements = {
-        'snapshots[$("base").value]': 'snapshots.staging',
-        '["base","mode","scope"': '["mode","scope"',
-        'const title=$("base").value==="local"?"Local G86":"Pushed staging";': 'const title="Staging baseline";',
-        "Baseline + target changes": "Changes since baseline",
-        "Baseline → target changes": "Changes since baseline",
-        "Removed by target": "Removed since baseline",
-        "Measured staging → G86 difference": "Measured dependency change",
-        "Target projection": "Current graph",
-        " → target": " → current",
-        "Pushed staging ": "Staging baseline ",
-        "local G86 ": "current revision ",
-    }
-    for old, new in replacements.items():
-        html = html.replace(old, new)
-    if "G86" in html or '$("base")' in html:
-        raise ValueError("atlas template contains unrecognized historical controls")
-    return html
-
-
 def refresh_atlas(template, snapshot):
     atlas = read_atlas(template)
     # Keep the original measured comparison point. A real revision supersedes all projected cuts.
     atlas.update(local=snapshot, cuts=[])
     payload = json.dumps(atlas, separators=(",", ":"), ensure_ascii=True).replace("<", r"\u003c")
-    html = DATA.sub(lambda _: f"const DATA={payload};", measured_template(template))
+    html = DATA.sub(lambda _: f"const DATA={payload};", template)
     if read_atlas(html) != atlas:
         raise ValueError("dependency atlas did not round-trip")
     return html

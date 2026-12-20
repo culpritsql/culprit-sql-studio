@@ -7,7 +7,6 @@
   window.plausible.init();
 
   const THEME_KEY = "culprit:theme";
-  const LEGACY_BLOG_KEY = "culprit-blog:theme";
 
   const syncPictureThemes = () => {
     const explicit = document.documentElement.dataset.theme;
@@ -34,7 +33,6 @@
       root.dataset.theme = next;
       try {
         localStorage.setItem(THEME_KEY, next);
-        localStorage.setItem(LEGACY_BLOG_KEY, next);
       } catch {}
       syncPictureThemes();
     });

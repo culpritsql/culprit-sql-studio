@@ -173,14 +173,15 @@ class DependencyAtlasTests(unittest.TestCase):
             "packages": packages,
             "resolve": {"nodes": self.nodes},
         }
-        self.original = {"sha": "aaaaaaaaa", "nodes": [[7, "engine", "1", "old/Cargo.toml"]], "edges": []}
-        data = {"staging": self.original, "local": self.original, "cuts": [[7, 9]]}
-        self.html = (
-            '<label>Baseline <select id="base"><option>Local G86</option></select></label>\n'
-            '<footer>Old target</footer>\n'
-            f'const DATA={json.dumps(data)};\n'
-            'const title=$("base").value==="local"?"Local G86":"Pushed staging";\n'
-        )
+        self.original = {
+            "sha": "aaaaaaaaa",
+            "nodes": [[7, "engine", "1", "old/Cargo.toml"], [9, "helper", "2", ""]],
+            "edges": [[7, 9, 4]],
+        }
+        data = {"staging": self.original, "local": self.original, "cuts": [[7, 9, "Projected removal"]]}
+        self.header = '<footer><span id="source"></span></footer>\n'
+        self.controls = 'const base=snapshots.staging;\nconst title="Staging baseline";\n'
+        self.html = f"{self.header}const DATA={json.dumps(data)};\n{self.controls}"
 
     def snapshot(self):
         return measured_snapshot(self.metadata, "bbbbbbbbb", GRAPH, baseline=self.original["nodes"])
@@ -216,11 +217,11 @@ class DependencyAtlasTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique ID and identity"):
             self.snapshot()
 
-    def test_refresh_preserves_the_measured_baseline_and_drops_historical_projections(self):
+    def test_refresh_preserves_the_template_and_measured_baseline_and_clears_projected_edges(self):
         current = self.snapshot()
         preview = refresh_atlas(self.html, current)
-        self.assertNotIn("G86", preview)
-        self.assertNotIn('id="base"', preview)
+        self.assertTrue(preview.startswith(self.header))
+        self.assertTrue(preview.endswith(self.controls))
         self.assertEqual({"staging": self.original, "local": current, "cuts": []}, read_atlas(preview))
         self.assertEqual(preview, refresh_atlas(preview, current))
         with self.assertRaisesRegex(ValueError, "one const DATA"):
