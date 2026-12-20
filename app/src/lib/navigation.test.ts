@@ -174,8 +174,9 @@ test("an archive workspace never targets the retained connection", () => {
 
 test("archive web offers only archive and plan navigation even with a retained connection", () => {
   expect(canOpenView("editor", shop)).toBe(true);
-  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", { value: { __CULPRIT_ARCHIVE_WEB__: true }, configurable: true });
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const documentElement = { dataset: { culpritArchiveWeb: "true" } };
+  Object.defineProperty(globalThis, "document", { value: { documentElement }, configurable: true });
   try {
     const current = getState();
     for (const view of ["dashboard", "overview", "queries", "live", "schema", "editor", "connections"] as const) {
@@ -194,7 +195,7 @@ test("archive web offers only archive and plan navigation even with a retained c
     expect(workspaceOf(getState())).toEqual({ kind: "archive", archive: null });
     expect(workspaceOf({ view: "plans", active: null, archive: null })).toEqual({ kind: "archive", archive: null });
   } finally {
-    if (original) Object.defineProperty(globalThis, "window", original);
-    else Reflect.deleteProperty(globalThis, "window");
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else Reflect.deleteProperty(globalThis, "document");
   }
 });

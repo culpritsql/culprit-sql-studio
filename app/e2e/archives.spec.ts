@@ -9,8 +9,10 @@ import { section } from "./demo";
 import { eventOpener } from "./native-events";
 
 test("Archive web supports plan files and keeps native tools out of the palette and keyboard", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "__CULPRIT_ARCHIVE_WEB__", { value: true });
+  await page.route("/", async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: html.replace("<html", '<html data-culprit-archive-web="true"') });
   });
   await page.route("**/api/archive/connections", (route) => route.fulfill({ json: [] }));
   const plan = planSamples[0]!.plans[0]!;
