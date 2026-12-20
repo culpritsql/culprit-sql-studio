@@ -402,8 +402,7 @@ pub struct Signal {
     pub scope: SignalScope,
     /// What healthy looks like, e.g. "under 10% is healthy".
     pub healthy: Option<String>,
-    /// Original source context, retained for replay in the reader's language. Legacy captures
-    /// contain only the rendered healthy text. A later finding may override that display.
+    /// Source context for replay in the reader's language. Analysis can override its display.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub healthy_message: Option<crate::i18n::Message>,
@@ -458,15 +457,13 @@ impl Signal {
     /// Restore the source wording before applying the current report's scope and finding rules.
     pub fn render_messages(&mut self) {
         self.label = self.label_message.render();
-        if let Some(message) = &self.healthy_message {
-            self.healthy = Some(message.render());
-        }
+        self.healthy = self.healthy_message.as_ref().map(crate::i18n::Message::render);
     }
 
     /// State the healthy range and grade the value: `watch`/`bad` are the thresholds, `higher_is_worse` their direction.
-    pub fn graded(mut self, healthy: &str, watch: f64, bad: f64, higher_is_worse: bool) -> Signal {
-        self.healthy_message = None;
-        self.healthy = Some(healthy.into());
+    pub fn graded(mut self, healthy: crate::i18n::Message, watch: f64, bad: f64, higher_is_worse: bool) -> Signal {
+        self.healthy_message = Some(healthy);
+        self.render_messages();
         let worse = |limit: f64| if higher_is_worse { self.value >= limit } else { self.value <= limit };
         self.status = if worse(bad) {
             SignalStatus::Bad

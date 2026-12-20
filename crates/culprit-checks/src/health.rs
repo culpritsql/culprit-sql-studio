@@ -114,15 +114,13 @@ pub fn label_within_server(signal: &Signal) -> Option<String> {
             _ => None,
         };
     }
-    // An engine's label words its scope through a `whole` choice. SQL Server's say it for `server`, recorded as a
-    // keyword or as text, and leave it out for any other choice. MySQL's say it unless told `within`, so reports saved
-    // before that choice existed still read as they did.
+    // A label can opt in to a server suffix with a keyword or declare a `within` branch
+    // for displays that already identify the server. Free text never chooses a scope.
     let choices = i18n::catalog_select_branches(label_key.as_str())?;
     let choices = choices.get("whole")?;
     let unscoped = match arguments.get("whole") {
         None if choices.contains("within") => "within",
         Some(MessageValue::Keyword(whole)) if whole.as_str() == "server" => "other",
-        Some(MessageValue::Text(whole)) if whole == "server" => "other",
         _ => return None,
     };
     let mut label = signal.label_message.clone();
@@ -210,15 +208,14 @@ mod tests {
         // The scope this module wraps around a label.
         let wrapped = message!("health.label.whole_server", label = message!("provider.mssql.signal.shared"));
         assert_eq!(label_within_server(&measured(wrapped, server)).unwrap(), t!("provider.mssql.signal.shared"));
-        // SQL Server's labels choose `server` with a keyword or, in saved reports, as text.
+        // SQL Server's labels carry the scope in a keyword.
         let page_life = |whole: MessageValue| message!("provider.mssql.signal.page_life", whole = whole);
         let plain = message!("provider.mssql.signal.page_life", whole = MessageValue::keyword("other")).render();
-        for whole in [MessageValue::keyword("server"), MessageValue::Text("server".into())] {
-            let signal = measured(page_life(whole), server);
-            assert_ne!(signal.label_message.render(), plain);
-            assert_eq!(label_within_server(&signal).unwrap(), plain);
-        }
-        // MySQL's say the scope unless told otherwise, so a saved label without the choice still carries it.
+        let signal = measured(page_life(MessageValue::keyword("server")), server);
+        assert_ne!(signal.label_message.render(), plain);
+        assert_eq!(label_within_server(&signal).unwrap(), plain);
+        assert_eq!(label_within_server(&measured(page_life(MessageValue::Text("server".into())), server)), None);
+        // MySQL labels specify how to read a server-wide signal within a group.
         let row_locks = measured(message!("provider.mysql.signal.row_lock_time"), server);
         let within = message!("provider.mysql.signal.row_lock_time", whole = MessageValue::keyword("within")).render();
         assert_ne!(row_locks.label_message.render(), within);

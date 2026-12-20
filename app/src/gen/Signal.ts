@@ -18,7 +18,6 @@ key: string, label: string, value: number, unit: SignalUnit, scope: SignalScope,
  */
 healthy: string | null, 
 /**
- * Original source context, retained for replay in the reader's language. Legacy captures
- * contain only the rendered healthy text. A later finding may override that display.
+ * Source context for replay in the reader's language. Analysis can override its display.
  */
 healthy_message?: Message, status: SignalStatus, measurement_scope?: MeasurementScope, label_message: Message, };

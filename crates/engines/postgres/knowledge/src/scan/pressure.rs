@@ -184,7 +184,7 @@ pub fn push_checkpoint_signals(counts: &Checkpoints, p: &mut ScanPressure) {
                     SignalScope::SinceStartup,
                 )
                 .graded(
-                    &t!("provider.postgres.signal.checkpoints_requested_healthy"),
+                    culprit_model::message!("provider.postgres.signal.checkpoints_requested_healthy"),
                     10.0,
                     30.0,
                     true,
@@ -216,7 +216,12 @@ pub fn push_connections_signal(row: &impl NativeRow, p: &mut ScanPressure) {
                 SignalUnit::Percent,
                 SignalScope::Now,
             )
-            .graded(&t!("provider.postgres.signal.connections_healthy"), 80.0, 90.0, true),
+            .graded(
+                culprit_model::message!("provider.postgres.signal.connections_healthy"),
+                80.0,
+                90.0,
+                true,
+            ),
         );
     }
 }
@@ -245,7 +250,7 @@ pub fn project_cleanup(p: &mut ScanPressure, retention: RetentionSnapshot) {
                     SignalScope::Now,
                 )
                 .graded(
-                    &t!("provider.postgres.signal.oldest_transaction_healthy"),
+                    culprit_model::message!("provider.postgres.signal.oldest_transaction_healthy"),
                     600.0,
                     1800.0,
                     true,
@@ -375,6 +380,25 @@ pub fn assemble_wait_sample(
 mod tests {
     use super::*;
     use crate::scan::statement_io_waits;
+
+    #[test]
+    fn saved_checkpoint_threshold_requires_both_counters_and_follows_the_reader_language() {
+        let mut pressure = ScanPressure::default();
+        let mut counts = Checkpoints { timed: Some(Counter::new(4)), requested: None };
+        push_checkpoint_signals(&counts, &mut pressure);
+        assert!(pressure.base.signals.is_empty());
+
+        counts.requested = Some(Counter::new(1));
+        push_checkpoint_signals(&counts, &mut pressure);
+        let requested =
+            pressure.base.signals.iter().find(|signal| signal.key == signal_id::CHECKPOINTS_REQUESTED).unwrap();
+        let mut signal: Signal = serde_json::from_value(serde_json::to_value(requested).unwrap()).unwrap();
+        culprit_model::i18n::scope("fr", || {
+            signal.render_messages();
+            assert_eq!(signal.healthy, Some(t!("provider.postgres.signal.checkpoints_requested_healthy")));
+            assert_eq!(signal.value, 20.0);
+        });
+    }
 
     #[test]
     fn events_fold_into_shared_categories() {

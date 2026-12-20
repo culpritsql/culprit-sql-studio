@@ -131,7 +131,7 @@ mod tests {
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         let signal = |key, scope| Signal {
             measurement_scope: Some(culprit_model::MeasurementScope::Database),
-            ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold", 1.0, 2.0, true)
+            ..Signal::new(key, key, 5.0, SignalUnit::Count, scope).graded("test threshold".into(), 1.0, 2.0, true)
         };
         snapshot.pressure = Some(Pressure {
             base: culprit_model::resources::Pressure {
@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn signal_context_uses_the_reader_language_and_preserves_legacy_captures() {
+    fn signal_context_uses_the_reader_language_and_discards_unbound_text() {
         let minimum = 1_200.0;
         let signal = Signal::new(
             culprit_model::resources::signal_id::COMPILATION_WAITING,
@@ -181,12 +181,11 @@ mod tests {
         let mut stored = serde_json::to_value(&signal).unwrap();
         let recovered = serde_json::from_value::<Signal>(stored.clone()).unwrap();
         stored.as_object_mut().unwrap().remove("healthy_message");
-        stored["healthy"] = "legacy explanation".into();
-        let old = serde_json::from_value::<Signal>(stored.clone()).unwrap();
-        assert_eq!(serde_json::to_value(&old).unwrap(), stored);
+        stored["healthy"] = "stale explanation".into();
+        let unbound = serde_json::from_value::<Signal>(stored).unwrap();
         let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
         snapshot.pressure = Some(Pressure {
-            base: culprit_model::resources::Pressure { signals: vec![recovered, old], ..Default::default() },
+            base: culprit_model::resources::Pressure { signals: vec![recovered, unbound], ..Default::default() },
             ..Default::default()
         });
         for language in ["fr", "en", "de", "en"] {
@@ -197,7 +196,7 @@ mod tests {
                 let expected = t!("provider.mssql.signal.compilation_waiting.context", minimum = &minimum);
                 assert_eq!(signals[0].healthy.as_deref(), Some(expected.as_str()));
                 assert_eq!(signals[0].label, t!("provider.mssql.signal.compilation_waiting", minimum = minimum));
-                assert_eq!(signals[1].healthy.as_deref(), Some("legacy explanation"));
+                assert!(signals[1].healthy.is_none());
             });
         }
     }
@@ -212,7 +211,10 @@ mod tests {
                 signals: vec![
                     Signal::new(
                         "compiles-per-batch",
-                        culprit_model::message!("provider.mssql.signal.plans_compiled", whole = "server"),
+                        culprit_model::message!(
+                            "provider.mssql.signal.plans_compiled",
+                            whole = culprit_model::i18n::MessageValue::keyword("server")
+                        ),
                         4.0,
                         culprit_model::resources::SignalUnit::Percent,
                         SignalScope::SinceStartup,
@@ -319,9 +321,9 @@ mod tests {
         let mut s = azure(|_| 2.47);
         s.pressure.as_mut().unwrap().signals = vec![
             Signal::new("signal-wait", "Waiting for CPU", 20.04, SignalUnit::Percent, SignalScope::SinceStartup)
-                .graded("under 20%", 20.0, 35.0, true),
+                .graded("under 20%".into(), 20.0, 35.0, true),
             Signal::new("compiles-per-batch", "Plans compiled", 90.0, SignalUnit::Percent, SignalScope::SinceStartup)
-                .graded("under 10%", 10.0, 25.0, true),
+                .graded("under 10%".into(), 10.0, 25.0, true),
         ];
         let r = {
             let snapshot = s;
@@ -554,8 +556,12 @@ mod tests {
                     signals: keys
                         .iter()
                         .map(|key| {
-                            Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup)
-                                .graded("bad", 1.0, 2.0, true)
+                            Signal::new(key, *key, 99.0, SignalUnit::Percent, SignalScope::SinceStartup).graded(
+                                "bad".into(),
+                                1.0,
+                                2.0,
+                                true,
+                            )
                         })
                         .collect(),
                     ..Default::default()

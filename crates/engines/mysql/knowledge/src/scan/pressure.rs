@@ -280,7 +280,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                     SignalUnit::Percent,
                     SignalScope::SinceStartup,
                 )
-                .graded(&t!("provider.mysql.signal.buffer_pool_hit.healthy"), 99.0, 95.0, false),
+                .graded(
+                    culprit_model::message!("provider.mysql.signal.buffer_pool_hit.healthy"),
+                    99.0,
+                    95.0,
+                    false,
+                ),
             );
             // How much reading from disk that miss rate is: a 98% hit rate can be 1 read a second or 10,000.
             if let Some(u) = uptime_s {
@@ -313,7 +318,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                     SignalUnit::Percent,
                     SignalScope::SinceStartup,
                 )
-                .graded(&t!("provider.mysql.signal.tmp_disk_tables.healthy"), 10.0, 25.0, true),
+                .graded(
+                    culprit_model::message!("provider.mysql.signal.tmp_disk_tables.healthy"),
+                    10.0,
+                    25.0,
+                    true,
+                ),
             );
         }
         if let (Some(q), Some(u)) = (get("Questions"), uptime_s) {
@@ -364,7 +374,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                     SignalUnit::Milliseconds,
                     SignalScope::SinceStartup,
                 )
-                .graded(&t!("provider.mysql.signal.row_lock_avg.healthy"), 50.0, 500.0, true),
+                .graded(
+                    culprit_model::message!("provider.mysql.signal.row_lock_avg.healthy"),
+                    50.0,
+                    500.0,
+                    true,
+                ),
             );
         }
         if let Some(ConnectionLimit { max, own, peak_ago }) = r.connections {
@@ -378,7 +393,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                         SignalUnit::Percent,
                         SignalScope::Now,
                     )
-                    .graded(&t!("provider.mysql.signal.connections.healthy"), 80.0, 90.0, true),
+                    .graded(
+                        culprit_model::message!("provider.mysql.signal.connections.healthy"),
+                        80.0,
+                        90.0,
+                        true,
+                    ),
                 );
             }
             if let Some(peak) = get("Max_used_connections") {
@@ -391,7 +411,7 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                         SignalScope::SinceStartup,
                     )
                     .graded(
-                        &t!("provider.mysql.signal.max_used_connections.healthy"),
+                        culprit_model::message!("provider.mysql.signal.max_used_connections.healthy"),
                         90.0,
                         100.0,
                         true,
@@ -420,7 +440,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                 SignalUnit::Count,
                 SignalScope::Now,
             )
-            .graded(&t!("provider.mysql.signal.history_length.healthy"), 100_000.0, 1_000_000.0, true),
+            .graded(
+                culprit_model::message!("provider.mysql.signal.history_length.healthy"),
+                100_000.0,
+                1_000_000.0,
+                true,
+            ),
         );
     }
     if let Some(oldest) = r.oldest {
@@ -432,7 +457,12 @@ pub fn project_pressure(r: PressureReadings) -> Pressure {
                 SignalUnit::Seconds,
                 SignalScope::Now,
             )
-            .graded(&t!("provider.mysql.signal.oldest_transaction.healthy"), 600.0, 1800.0, true),
+            .graded(
+                culprit_model::message!("provider.mysql.signal.oldest_transaction.healthy"),
+                600.0,
+                1800.0,
+                true,
+            ),
         );
         p.oldest_transaction = Some(oldest);
     }
@@ -580,6 +610,18 @@ mod tests {
             ..PressureReadings::default()
         });
         assert_eq!(words(&early.signals), [("row-lock-waits".into(), "Row-lock waits since start".into(), None)]);
+    }
+
+    #[test]
+    fn saved_history_threshold_follows_the_reader_language() {
+        let pressure = project_pressure(PressureReadings { history: Some(0.0), ..Default::default() });
+        let saved = serde_json::to_value(&pressure.signals[0]).unwrap();
+        let mut signal: Signal = serde_json::from_value(saved).unwrap();
+        culprit_model::i18n::scope("de", || {
+            signal.render_messages();
+            assert_eq!(signal.healthy, Some(t!("provider.mysql.signal.history_length.healthy")));
+            assert_eq!(signal.value, 0.0);
+        });
     }
 
     #[test]

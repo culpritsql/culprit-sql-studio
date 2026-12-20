@@ -101,16 +101,16 @@ mod tests {
     #[test]
     fn signals_grade_both_directions() {
         let high = Signal::new("compiles-per-batch", "Compiles", 31.0, SignalUnit::Percent, SignalScope::SinceStartup)
-            .graded("under 10% is healthy", 10.0, 25.0, true);
+            .graded("under 10% is healthy".into(), 10.0, 25.0, true);
         assert_eq!(high.status, SignalStatus::Bad);
         let hit = Signal::new("cache-hit", "Cache hits", 99.5, SignalUnit::Percent, SignalScope::SinceStartup).graded(
-            "above 99% is healthy",
+            "above 99% is healthy".into(),
             99.0,
             95.0,
             false,
         );
         assert_eq!(hit.status, SignalStatus::Good);
-        let low = Signal { value: 97.0, ..hit.clone() }.graded("above 99% is healthy", 99.0, 95.0, false);
+        let low = Signal { value: 97.0, ..hit.clone() }.graded("above 99% is healthy".into(), 99.0, 95.0, false);
         assert_eq!(low.status, SignalStatus::Watch);
     }
 
