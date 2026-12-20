@@ -35,7 +35,7 @@ function connectionPreviews({ connections, addConnections }: Pick<DemoWorkspace,
     const sample = await discoverSample();
     const saved = connections();
     const selected = sample
-      .filter((d) => (d.cloud ?? "azure") === cloud)
+      .filter((d) => d.cloud === cloud)
       .filter((d) => regions.length === 0 || regions.includes(d.region ?? ""))
       .filter((d) => terms.every((term) => `${d.database} ${d.server}`.toLowerCase().includes(term.toLowerCase())))
       .map((d) => ({

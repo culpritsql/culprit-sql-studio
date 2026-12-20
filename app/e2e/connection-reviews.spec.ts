@@ -36,7 +36,7 @@ async function inspectImport(page: Page, failRefresh = false) {
           return refresh.promise;
         };
       }
-      return saved.map((row) => row.name === "reviewed-billing" ? { ...row, save_warning: "legacy_reports_not_moved" } : row) as T;
+      return saved.map((row) => row.name === "reviewed-billing" ? { ...row, save_warning: "standalone_reports_not_moved" } : row) as T;
     });
     client.importCandidates = async (source) => {
       const rows = await scan(source);
@@ -77,7 +77,7 @@ test("import shows carried, default, omitted-option and weaker reviews and sends
   }))]);
   const card = page.locator(".conn-card").filter({ hasText: "reviewed-billing" });
   await expect(card).toBeVisible();
-  await expect(page.getByRole("status")).toContainText(english["ui.connection_card.legacy_reports_not_moved"]);
+  await expect(page.getByRole("status")).toContainText(english["ui.connection_card.standalone_reports_not_moved"]);
   await expect(panel).toBeHidden();
 });
 
@@ -118,7 +118,7 @@ async function openAwsDiscovery(page: Page, term: string) {
       if (command !== "add_discovered") throw new Error(`Unexpected discovery command ${command}`);
       const selection = args!.items as ImportSelection[];
       capture.saves.push(structuredClone(selection));
-      return (await save(selection)).map((row) => ({ ...row, save_warning: "legacy_reports_not_moved" })) as T;
+      return (await save(selection)).map((row) => ({ ...row, save_warning: "standalone_reports_not_moved" })) as T;
     }).addDiscovered;
     Object.assign(window, { discoveryCapture: capture });
   }, apiPath);
@@ -150,7 +150,7 @@ test("AWS discovery shows bundled additive roots and sends the reviewed selectio
   const row = result.rows[0]!;
   expect(result.saves).toEqual([[{ candidate_id: row.candidate_id, alias: row.alias, environment: row.environment }]]);
   await expect(page.locator(".conn-card").filter({ hasText: row.alias })).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: row.alias })).toContainText(english["ui.connection_card.legacy_reports_not_moved"]);
+  await expect(page.getByRole("status").filter({ hasText: row.alias })).toContainText(english["ui.connection_card.standalone_reports_not_moved"]);
   const mode = await page.evaluate(async ({ apiPath, alias }) => {
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
     return (await (await api()).connections()).find((row) => row.name === alias)?.security?.settings.mode;
@@ -245,7 +245,7 @@ test("a committed warning survives a failed refresh and an active connection fil
   await panel.getByRole("group").filter({ has: page.getByRole("checkbox", { name: "Select billing" }) }).getByRole("textbox", { name: "Connection name" }).fill("reviewed-billing");
   await panel.getByRole("button", { name: "Import 4 connections", exact: true }).click();
   const warning = page.getByRole("status").filter({ hasText: "reviewed-billing" });
-  await expect(warning).toContainText(english["ui.connection_card.legacy_reports_not_moved"]);
+  await expect(warning).toContainText(english["ui.connection_card.standalone_reports_not_moved"]);
   await expect.poll(async () => (await imports(page)).refreshAttempts).toBe(1);
   await expect(panel).toBeHidden();
   await page.evaluate(() => (window as unknown as { refuseRefresh: () => void }).refuseRefresh());
@@ -264,7 +264,7 @@ test("a committed warning stays with the saved target when a refresh reuses its 
   await panel.getByRole("group").filter({ has: page.getByRole("checkbox", { name: "Select billing" }) }).getByRole("textbox", { name: "Connection name" }).fill("reviewed-billing");
   await panel.getByRole("button", { name: "Import 4 connections", exact: true }).click();
   const warning = page.getByRole("status").filter({ hasText: "reviewed-billing" });
-  await expect(warning).toContainText(english["ui.connection_card.legacy_reports_not_moved"]);
+  await expect(warning).toContainText(english["ui.connection_card.standalone_reports_not_moved"]);
   async function refresh(host?: string) {
     await page.evaluate(async ({ apiPath, host }) => {
       const { api } = await import(apiPath) as typeof import("../src/lib/api");

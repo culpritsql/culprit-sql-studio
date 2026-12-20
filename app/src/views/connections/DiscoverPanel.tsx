@@ -221,7 +221,7 @@ export function ImportPanel({ onDone }: { onDone: () => void }) {
     const client = await api(signal);
     const items = await client.importCandidates(null);
     signal.throwIfAborted();
-    const skipped = await client.importSkipped?.() ?? [];
+    const skipped = await client.importSkipped();
     return { items, skipped };
   });
   return (

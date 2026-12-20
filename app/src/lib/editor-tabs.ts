@@ -1,11 +1,9 @@
-import type { ConnectionInfo } from "../gen/ConnectionInfo";
 import { t } from "./i18n";
-import { sameSavedTarget, savedTargetKey, type SavedTarget } from "./saved-target";
+import { savedTargetKey, type SavedTarget } from "./saved-target";
 
 export type EditorTab = { id: string; title: string; sql: string; saved: string | null };
 export type EditorTabs = { tabs: EditorTab[]; active: string };
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-type Connection = SavedTarget & Pick<ConnectionInfo, "name" | "host" | "port" | "database">;
 type Index = { version: 1; tabs: Omit<EditorTab, "sql">[]; active: string };
 
 export const MAX_EDITOR_TABS = 200;
@@ -18,11 +16,6 @@ const tooLarge = () => t("ui.editor_tabs.too_large");
 
 export function editorScope(connection: SavedTarget): string {
   return `culprit.editor.workspace.v2:${encodeURIComponent(savedTargetKey(connection))}`;
-}
-
-/** Older workspaces identified an endpoint without recording the login or saved target. */
-function legacyScope(connection: Connection): string {
-  return `culprit.editor.workspace:${encodeURIComponent(JSON.stringify([connection.name, connection.engine, connection.host, connection.port, connection.database]))}`;
 }
 
 export function newEditorTab(sql = "", title = t("ui.editor_tabs.untitled", { number: "1" }), saved: string | null = null): EditorTab {
@@ -88,15 +81,12 @@ export class EditorTabStorage {
   readonly initial: EditorTabs;
   error: string | null = null;
   private readonly scope: string;
-  private readonly legacy: string;
-  private legacyAvailable = false;
   private index: string | null = null;
   private bodies = new Map<string, string>();
   private blocked = false;
 
-  constructor(connection: Connection, placeholder: string, private readonly storage = deviceStorage()) {
+  constructor(connection: SavedTarget, placeholder: string, private readonly storage = deviceStorage()) {
     this.scope = editorScope(connection);
-    this.legacy = legacyScope(connection);
     const fresh = newEditorTab(placeholder);
     this.initial = { tabs: [fresh], active: fresh.id };
     if (!storage || !connection.preference_scope) {
@@ -111,43 +101,11 @@ export class EditorTabStorage {
         this.index = raw;
         this.bodies = new Map(this.initial.tabs.map((t) => [t.id, t.sql]));
       }
-      this.legacyAvailable = storage.getItem(this.legacy) !== null;
     } catch {
       // Unreadable storage or saved tabs that don't parse: never overwrite what may be there.
       this.error = invalid();
       this.blocked = true;
     }
-  }
-
-  get hasLegacyTabs(): boolean {
-    return this.legacyAvailable && !this.blocked;
-  }
-
-  /** Restore only on request. Existing drafts and the recovered tabs keep their own bodies. */
-  recover(current: EditorTabs): EditorTabs | string {
-    if (!this.hasLegacyTabs || !this.storage || this.error) return this.error ?? unavailable();
-    let recovered: EditorTabs;
-    try {
-      const raw = this.storage.getItem(this.legacy);
-      if (raw === null || this.storage.getItem(this.scope) !== this.index) return invalid();
-      recovered = load(raw, this.storage);
-    } catch {
-      return invalid();
-    }
-    const kept = this.index === null && current === this.initial ? [] : current.tabs;
-    if (recovered.tabs.some((tab) => this.bodies.has(tab.id))) return invalid();
-    const merged = { tabs: [...kept, ...recovered.tabs], active: recovered.active };
-    const index = metadata(merged);
-    if (exceedsLimits(merged, index)) return tooLarge();
-    try {
-      moveIndex(this.storage, this.legacy, this.scope, index, this.index);
-    } catch {
-      return unavailable();
-    }
-    this.index = index;
-    this.bodies = new Map(merged.tabs.map((tab) => [tab.id, tab.sql]));
-    this.legacyAvailable = false;
-    return merged;
   }
 
   write(tabs: EditorTabs): string | null {
@@ -192,35 +150,9 @@ export class EditorTabStorage {
   }
 }
 
-/** Publish the new metadata first. On failure retain the original index and all its bodies. */
-function moveIndex(storage: StorageLike, from: string, to: string, index: string, previous: string | null): void {
-  storage.setItem(to, index);
-  try {
-    storage.removeItem(from);
-  } catch (error) {
-    if (previous === null) storage.removeItem(to);
-    else storage.setItem(to, previous);
-    throw error;
-  }
-}
-
-/** Target-owned tabs survive a rename directly. Keep any older recovery offer with the same endpoint. */
-export function renameLegacyEditorTabs(from: Connection, to: Connection, storage = deviceStorage()): string | null {
-  if (!storage || !sameSavedTarget(from, to) || from.name === to.name) return null;
-  try {
-    const source = legacyScope(from);
-    const destination = legacyScope(to);
-    const raw = storage.getItem(source);
-    if (raw === null) return null;
-    if (storage.getItem(destination) !== null) return t("ui.editor_tabs.rename_failed");
-    moveIndex(storage, source, destination, raw, null);
-    return null;
-  } catch { return t("ui.editor_tabs.rename_failed"); }
-}
-
 /** A removed connection's scratch tabs go with it, so they neither hold device storage other connections' tabs need
  * nor reappear for a connection added later at the same endpoint. An unreadable index still goes. */
-export function removeEditorTabs(connection: Connection, storage = deviceStorage()): string | null {
+export function removeEditorTabs(connection: SavedTarget, storage = deviceStorage()): string | null {
   if (!storage || !connection.preference_scope) return null;
   try {
     const raw = storage.getItem(editorScope(connection));

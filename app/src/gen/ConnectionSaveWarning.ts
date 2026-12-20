@@ -3,4 +3,4 @@
 /**
  * A save committed successfully but could not finish a post-commit action.
  */
-export type ConnectionSaveWarning = "durability_unconfirmed" | "legacy_reports_not_moved" | "replaced_reports_not_moved";
+export type ConnectionSaveWarning = "durability_unconfirmed" | "standalone_reports_not_moved" | "replaced_reports_not_moved";

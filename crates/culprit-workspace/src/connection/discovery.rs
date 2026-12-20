@@ -399,8 +399,8 @@ mod preview_tests {
     fn report_cleanup_failure_returns_a_committed_batch_and_retires_all_ids() {
         let home = tempfile::tempdir().unwrap();
         let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
-        let legacy = ws.paths().reports_dir("first");
-        std::fs::create_dir_all(&legacy).unwrap();
+        let standalone = ws.paths().reports_dir("first");
+        std::fs::create_dir_all(&standalone).unwrap();
         let removed = ws.paths().removed_reports_dir();
         std::fs::create_dir_all(removed.parent().unwrap()).unwrap();
         std::fs::write(&removed, "blocks the move").unwrap();
@@ -417,11 +417,11 @@ mod preview_tests {
             .save_reviewed_discoveries(&[select(&rows[0], "first"), select(&rows[1], "second")])
             .unwrap();
         assert_eq!(saved.len(), 2);
-        assert_eq!(saved[0].save_warning, Some(crate::ConnectionSaveWarning::LegacyReportsNotMoved));
+        assert_eq!(saved[0].save_warning, Some(crate::ConnectionSaveWarning::StandaloneReportsNotMoved));
         assert_eq!(saved[1].save_warning, None);
         assert_eq!(ws.store.get("first").unwrap().database.as_deref(), Some("orders"));
         assert_eq!(ws.store.get("second").unwrap().database.as_deref(), Some("items"));
-        assert!(legacy.is_dir());
+        assert!(standalone.is_dir());
         for row in &rows {
             assert!(ws.connections().save_reviewed_discoveries(&[select(row, "replay")]).is_err());
         }

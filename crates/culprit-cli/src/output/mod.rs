@@ -362,8 +362,8 @@ impl Out {
             ConnectionSaveWarning::DurabilityUnconfirmed => {
                 format!("{}  {}", info.name, t!("engine.store.sync_unconfirmed"))
             }
-            ConnectionSaveWarning::LegacyReportsNotMoved => {
-                t!("cli.connections.legacy_reports_not_moved", name = &info.name)
+            ConnectionSaveWarning::StandaloneReportsNotMoved => {
+                t!("cli.connections.standalone_reports_not_moved", name = &info.name)
             }
             ConnectionSaveWarning::ReplacedReportsNotMoved => {
                 t!("cli.connections.replaced_reports_not_moved", name = &info.name)

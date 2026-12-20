@@ -96,7 +96,7 @@ fn committed_add_replace_and_rename_report_cleanup_failures_as_warnings() {
     fs::create_dir_all(ws.paths.reports_dir("shop")).unwrap();
     fs::write(ws.paths.removed_reports_dir(), "obstruct retirement").unwrap();
     let saved = connections.add(draft("first")).unwrap();
-    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::LegacyReportsNotMoved));
+    assert_eq!(saved.save_warning, Some(ConnectionSaveWarning::StandaloneReportsNotMoved));
 
     let old_id = connections.id("shop").unwrap();
     fs::create_dir_all(ws.paths.reports_dir(&old_id)).unwrap();
@@ -107,7 +107,7 @@ fn committed_add_replace_and_rename_report_cleanup_failures_as_warnings() {
 
     fs::create_dir_all(ws.paths.reports_dir("next")).unwrap();
     let renamed = connections.rename("shop", "next").unwrap();
-    assert_eq!(renamed.save_warning, Some(ConnectionSaveWarning::LegacyReportsNotMoved));
+    assert_eq!(renamed.save_warning, Some(ConnectionSaveWarning::StandaloneReportsNotMoved));
     assert!(connections.get("shop").is_err());
     assert_eq!(connections.get("next").unwrap().host, "second");
 }

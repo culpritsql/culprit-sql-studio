@@ -18,7 +18,7 @@ function saveWarning(warning: ConnectionSaveWarning): string {
   switch (warning) {
     case "durability_unconfirmed": return t("engine.store.sync_unconfirmed");
     case "replaced_reports_not_moved": return t("ui.connection_card.replaced_reports_not_moved");
-    case "legacy_reports_not_moved": return t("ui.connection_card.legacy_reports_not_moved");
+    case "standalone_reports_not_moved": return t("ui.connection_card.standalone_reports_not_moved");
   }
 }
 

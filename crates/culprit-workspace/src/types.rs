@@ -51,7 +51,7 @@ pub struct ConnectionInfo {
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionSaveWarning {
     DurabilityUnconfirmed,
-    LegacyReportsNotMoved,
+    StandaloneReportsNotMoved,
     ReplacedReportsNotMoved,
 }
 

@@ -36,7 +36,6 @@ export function useEditorSession(connection: ConnectionInfo, language: () => Ext
   const [storage] = useState(() => new EditorTabStorage(connection, placeholder()));
   const [tabs, setTabs] = useState(storage.initial);
   const [persistenceError, setPersistenceError] = useState(storage.error);
-  const [offerRecovery, setOfferRecovery] = useState(storage.hasLegacyTabs);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -95,15 +94,11 @@ export function useEditorSession(connection: ConnectionInfo, language: () => Ext
     return true;
   };
 
-  const forget = (id: string) => {
-    runs.retire(id);
-    views.forget(id);
-  };
-
   const close = (id: string) => {
     const before = read();
     if (!commit(withoutTab(before, id))) return;
-    forget(id);
+    runs.retire(id);
+    views.forget(id);
     if (before.active === id) views.show(currentTab(), before.tabs.length > 1);
   };
 
@@ -111,17 +106,6 @@ export function useEditorSession(connection: ConnectionInfo, language: () => Ext
     const { tabs, active } = read();
     const index = tabs.findIndex((tab) => tab.id === active);
     activate(tabs[(index + delta + tabs.length) % tabs.length]!.id);
-  };
-
-  const recover = () => {
-    if (!owns()) return;
-    const before = read();
-    const restored = storage.recover(before);
-    if (typeof restored === "string") return toast(restored);
-    if (!commit(restored)) return;
-    if (!restored.tabs.some((tab) => tab.id === before.active)) forget(before.active);
-    views.show(currentTab());
-    setOfferRecovery(false);
   };
 
   const openDraft = (sql: string) => {
@@ -132,9 +116,8 @@ export function useEditorSession(connection: ConnectionInfo, language: () => Ext
   };
 
   return {
-    tabs: tabs.tabs, active: selected(tabs), currentTab, views, runs, persistenceError, offerRecovery,
-    activate, create, close, cycle, recover, openDraft, linkSaved,
-    dismissRecovery: () => setOfferRecovery(false),
+    tabs: tabs.tabs, active: selected(tabs), currentTab, views, runs, persistenceError,
+    activate, create, close, cycle, openDraft, linkSaved,
   };
 }
 

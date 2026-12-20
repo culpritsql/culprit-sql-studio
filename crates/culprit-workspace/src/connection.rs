@@ -364,12 +364,6 @@ impl Connections<'_> {
         Ok(self.store.get(name)?.id)
     }
 
-    /// Validate that `name` exists, is admitted on the roster, has an installed driver, and uses password auth
-    /// before prompting for or reading a secret.
-    pub fn validate_password_target(&self, name: &str) -> Result<()> {
-        self.password_prompt(name).map(|_| ())
-    }
-
     /// Keep the presentation metadata and the probe on the same captured connection.
     pub(crate) async fn probe_with_metadata(
         &self,
@@ -790,10 +784,6 @@ impl Connections<'_> {
         t!("engine.connection.password_cleanup_warning", service = crate::secrets::KEYCHAIN_SERVICE, account = account)
     }
 
-    fn retire_reports_for_id(&self, alias: &str, id: &str) -> Result<()> {
-        self.retire_unowned_reports(id, alias)
-    }
-
     /// Cleanup is best effort once the connection is committed. Attempt both moves even if the first fails.
     fn finish_save(
         &self,
@@ -804,12 +794,12 @@ impl Connections<'_> {
         if directory_sync.is_err() {
             return Some(ConnectionSaveWarning::DurabilityUnconfirmed);
         }
-        let replaced_failed = replaced.is_some_and(|old| self.retire_reports_for_id(name, &old.id).is_err());
-        let legacy_failed = self.retire_unowned_reports(name, name).is_err();
+        let replaced_failed = replaced.is_some_and(|old| self.retire_unowned_reports(&old.id, name).is_err());
+        let standalone_failed = self.retire_unowned_reports(name, name).is_err();
         if replaced_failed {
             Some(ConnectionSaveWarning::ReplacedReportsNotMoved)
-        } else if legacy_failed {
-            Some(ConnectionSaveWarning::LegacyReportsNotMoved)
+        } else if standalone_failed {
+            Some(ConnectionSaveWarning::StandaloneReportsNotMoved)
         } else {
             None
         }

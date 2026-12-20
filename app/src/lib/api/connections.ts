@@ -17,7 +17,7 @@ import { decodeDesktopAttempt, requireProbe } from "../provider-acquisition";
 export interface ConnectionsApi {
   connections(): Promise<ConnectionInfo[]>;
   /** What `input` connects to, read as `engine` wherever the text leaves the engine open. */
-  parseConnection(input: string, engine: Engine | null, ssh?: boolean): Promise<ParsedConnection>;
+  parseConnection(input: string, engine: Engine | null, ssh: boolean): Promise<ParsedConnection>;
   testConnection(input: NewConnection, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   setConnectionSettings(target: SavedConnectionTarget, settings: ConnectionSettings): Promise<ConnectionInfo>;
   testConnectionSettings(target: SavedConnectionTarget, settings: ConnectionSettings, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
@@ -29,7 +29,7 @@ export interface ConnectionsApi {
   setSsh(target: SavedConnectionTarget, ssh: SshConfig | null): Promise<ConnectionInfo>;
   testSsh(target: SavedConnectionTarget, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   importCandidates(source: ImportSource | null): Promise<ImportCandidate[]>;
-  importSkipped?(): Promise<SkippedImport[]>;
+  importSkipped(): Promise<SkippedImport[]>;
   importConnections(items: ImportSelection[]): Promise<ConnectionInfo[]>;
   /** The log scans read the statements from when the database keeps none (SQLite); null stops. */
   setQueryLog(target: SavedConnectionTarget, path: string | null): Promise<ConnectionInfo>;
@@ -39,7 +39,7 @@ export function desktopConnections(invoke: Invoke): ConnectionsApi {
   const connectionTests = ownedRequests(invoke, "begin_connection_test", "cancel_connection_test");
   return {
     connections: () => invoke("connections"),
-    parseConnection: (input, engine, ssh = false) => invoke("parse_connection", { input, engine, ssh }),
+    parseConnection: (input, engine, ssh) => invoke("parse_connection", { input, engine, ssh }),
     testConnection: async (input, signal, acquisition, askedFor) => requireProbe(
       decodeDesktopAttempt<ObservedProbeAttempt>(await connectionTests<unknown>("test_connection", { input, askedFor }, signal)), acquisition,
     ),

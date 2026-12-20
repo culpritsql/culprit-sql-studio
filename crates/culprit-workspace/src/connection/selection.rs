@@ -83,7 +83,7 @@ impl<'a> SelectedConnection<'a> {
         let stored = removal.value;
         let warning =
             stored.password_account.as_deref().and_then(|account| connections.try_clean_passwords(Some(account)));
-        let report_retirement = connections.retire_reports_for_id(name, &stored.id);
+        let report_retirement = connections.retire_unowned_reports(&stored.id, name);
         Ok(ConnectionRemoval { warning, report_retirement })
     }
 }

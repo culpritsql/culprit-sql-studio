@@ -60,11 +60,6 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
         onClose={session.close}
         onNew={newTab}
       />
-      {session.offerRecovery && !persistenceError && <div className="editor-storage-error">
-        <span>{t("ui.editor_tabs.legacy_notice")}</span>
-        <button type="button" className="btn" onClick={session.recover}>{t("ui.editor_tabs.recover")}</button>
-        <button type="button" className="btn ghost" onClick={session.dismissRecovery}>{t("ui.common.dismiss")}</button>
-      </div>}
       {persistenceError && <div className="editor-storage-error" role="alert">
         <TriangleAlert size={15} /><span>{persistenceError}</span>
         <button type="button" className="btn" onClick={() => library.save()}>{t("ui.editor.save_query")}</button>

@@ -64,9 +64,9 @@ pub(crate) fn parse_connection(
     lang: AppLang<'_>,
     input: Secret,
     engine: Option<culprit_model::EngineId>,
-    ssh: Option<bool>,
+    ssh: bool,
 ) -> Result<ParsedConnection> {
-    lang.current().run(|| preview_connection(&ws, input.expose_secret(), engine, ssh.unwrap_or(false)))
+    lang.current().run(|| preview_connection(&ws, input.expose_secret(), engine, ssh))
 }
 
 fn preview_connection(
@@ -281,7 +281,7 @@ mod tests {
     use tauri::Manager;
 
     #[tokio::test]
-    async fn connection_list_keeps_the_legacy_reply_and_refuses_an_excluded_engine() {
+    async fn connection_list_matches_the_workspace_and_refuses_an_excluded_engine() {
         let home = std::env::temp_dir().join(format!("culprit-desktop-connection-admission-{}", std::process::id()));
         let full = Arc::new(Workspace::open_in(&home, Arc::new(builtin_roster())));
         full.connections()

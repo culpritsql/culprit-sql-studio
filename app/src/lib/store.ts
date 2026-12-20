@@ -11,7 +11,7 @@ import type { WarehouseConnectionInfo } from "../gen/WarehouseConnectionInfo";
 import type { WarehouseConnectionRef } from "../gen/WarehouseConnectionRef";
 import { api, errorMessage, hostApi, isArchiveWeb, type ApiError } from "./api";
 import { type Dismissals, dismissalScope, dismissedFindings, loadDismissals, toggleDismissal } from "./dismissals";
-import { removeEditorTabs, renameLegacyEditorTabs } from "./editor-tabs";
+import { removeEditorTabs } from "./editor-tabs";
 import { ReportRequests, retainReportState, type ReportState, type ScanErrorDisplay, withConnectionName } from "./report-requests";
 import { type LiveTab, rememberedLiveTab } from "./live-tabs";
 import { LatestRequest } from "./requests";
@@ -356,8 +356,6 @@ export function recordConnectionRename(expected: ConnectionInfo, saved: Connecti
   const connections = current.connections
     .filter((row) => row.name !== saved.name || row.name === old)
     .map((row) => row.name === old ? saved : row);
-  const tabError = renameLegacyEditorTabs(previous, saved);
-  if (tabError) toast(tabError);
   if (!sameReportRoute(previous, saved)) {
     // The returned row can keep the same preferences after a concurrent SSH key rotation.
     setState({ connections });
