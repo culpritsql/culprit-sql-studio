@@ -209,16 +209,38 @@ async fn cached_and_fresh_reads_sample_the_same_whole_second_window() {
     assert_eq!(hit, fresh);
     assert_eq!(provider.reads.load(Ordering::SeqCst), 1);
 
-    // Older versions cannot prove which clock judged an episode. Only their resource remains reusable.
-    let mut legacy: Value = serde_json::from_slice(&cache.read().unwrap()).unwrap();
-    assert!(legacy.as_object_mut().unwrap().remove("assessment_version").is_some());
-    cache.write(&serde_json::to_vec(&legacy).unwrap());
-    services.signals(&cache, &connection, start, end, false).await.unwrap();
-    assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
-    assert_eq!(provider.resolves.load(Ordering::SeqCst), 1);
-
     let longer = services.signals(&cache, &connection, start + 0.9, end + 1.1, false).await.unwrap();
     assert_eq!(longer.period_seconds, 300);
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 2);
+    assert_eq!(provider.resolves.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn only_current_cache_entries_supply_resource_metadata_or_measurements() {
+    let provider = Arc::new(Metrics { name: "fixture", resolves: AtomicUsize::new(0), reads: AtomicUsize::new(0) });
+    let services = CloudServices::default().with_metrics_provider(provider.clone());
+    let cache = Cache::default();
+    let connection = test_support::connection("fixture", engine_ids::SQLITE, "external-provider", None);
+    let end = chrono::Utc::now().timestamp() as f64 - 60.0;
+    let read = || services.signals(&cache, &connection, end - 3600.0, end, false);
+    let fresh = read().await.unwrap();
+    let current: Value = serde_json::from_slice(&cache.read().unwrap()).unwrap();
+    let mut missing = current.clone();
+    missing.as_object_mut().unwrap().remove("assessment_version").unwrap();
+    let mut foreign = current.clone();
+    foreign["assessment_version"] = 0.into();
+    let mut incomplete = current;
+    incomplete.as_object_mut().unwrap().remove("fetches").unwrap();
+    for invalid in [missing, foreign, incomplete] {
+        cache.write(&serde_json::to_vec(&invalid).unwrap());
+        let expected_reads = provider.reads.load(Ordering::SeqCst) + 1;
+        let refreshed = read().await.unwrap();
+        assert_eq!(refreshed, fresh);
+        let hit = read().await.unwrap();
+        assert_eq!(hit, refreshed);
+        assert_eq!(provider.resolves.load(Ordering::SeqCst), expected_reads);
+        assert_eq!(provider.reads.load(Ordering::SeqCst), expected_reads);
+    }
 }
 
 #[tokio::test]

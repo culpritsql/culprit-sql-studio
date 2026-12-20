@@ -229,7 +229,6 @@ pub struct QueryChange {
     pub reason: Option<String>,
     /// Changes around then that may explain it (a dropped index on a table it reads, a deploy, throttling), likeliest
     /// first; ids point into `Changes::events`.
-    #[serde(default)]
     pub context: Vec<EventLink>,
 }
 
@@ -280,7 +279,6 @@ pub struct Changes<Identity> {
     #[ts(optional)]
     pub periods_from_scans: Option<String>,
     /// What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
-    #[serde(default = "Vec::new")]
     pub events: Vec<crate::events::ChangeEvent<Identity>>,
 }
 

@@ -168,12 +168,7 @@ mod telemetry_cloud {
         /// Still going at the end of the period.
         pub ongoing: bool,
         // Near a limit does not itself prove query latency or throttling.
-        #[serde(default = "episode_watch")]
         pub status: SignalStatus,
-    }
-
-    fn episode_watch() -> SignalStatus {
-        SignalStatus::Watch
     }
 
     /// What the cloud measured for a server over a period, and when it held the server back.
@@ -526,8 +521,9 @@ mod telemetry_cloud {
             let e = episodes(&s, 300, &rule).remove(0);
             assert_eq!(e.status, SignalStatus::Bad);
             let mut saved = serde_json::to_value(&e).unwrap();
+            assert_eq!(serde_json::from_value::<ThrottleEpisode>(saved.clone()).unwrap().status, SignalStatus::Bad);
             saved.as_object_mut().unwrap().remove("status");
-            assert_eq!(serde_json::from_value::<ThrottleEpisode>(saved).unwrap().status, SignalStatus::Watch);
+            assert!(serde_json::from_value::<ThrottleEpisode>(saved).is_err());
         }
 
         #[test]

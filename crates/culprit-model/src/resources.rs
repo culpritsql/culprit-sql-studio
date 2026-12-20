@@ -15,9 +15,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{
-    Counter, FileKind, MeasurementContext, catalog::TableStat, format, identity::ScanReference, t, waits::SignalScope,
-};
+use crate::{Counter, FileKind, MeasurementContext, format, identity::ScanReference, t, waits::SignalScope};
 
 pub use crate::plan::deadlock::DeadlockReport;
 
@@ -192,7 +190,6 @@ impl<Role> ResourceMeasurement<Role> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct ResourceSample<Measurement = ()> {
-    #[serde(default)]
     pub measurement: Measurement,
     pub data_io_accounting: DataIoAccounting,
     pub at: String,
@@ -540,7 +537,6 @@ pub struct OpenTransaction {
     pub seconds: f64,
     pub program: Option<String>,
     /// What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
-    #[serde(default)]
     pub activity: TransactionActivity,
     /// The engine's own word for what it's doing (PostgreSQL's pg_stat_activity.state), shown as data; `None` where
     /// the activity says it all.
@@ -1066,7 +1062,6 @@ pub struct Replica {
     pub name: String,
     pub role: ReplicaRole,
     /// How it stands, as a fact: what replica-lag decides on, and what [`Replica::state_words`] says.
-    #[serde(default)]
     pub condition: ReplicaCondition,
     /// The engine's own word for what it's doing (streaming, catchup, SYNCHRONIZED, NOT SYNCHRONIZING, MySQL's I/O
     /// thread state), shown as data; `None` where the condition says it all.
@@ -1165,15 +1160,6 @@ pub struct SizeBaseline {
 }
 
 impl SizeBaseline {
-    /// Capture the known sizes as one baseline while preserving the original scan reference.
-    pub fn from_tables(taken_at: &str, tables: &[TableStat], reference: ScanReference) -> Option<Self> {
-        Self::from_sizes(
-            taken_at,
-            tables.iter().filter_map(|table| Some((table.qualified(), table.rows_bytes()?))),
-            reference,
-        )
-    }
-
     /// Keep a baseline only when at least one table was measured.
     pub fn from_sizes(
         taken_at: &str,
@@ -1523,6 +1509,15 @@ pub const CLEANUP_ATTENTION_AGE_SECONDS: u64 = 30 * 60;
 #[cfg(test)]
 mod signal_tests {
     use super::*;
+
+    #[test]
+    fn saved_replicas_require_the_observed_condition() {
+        let replica = Replica::new("one", ReplicaRole::Replica);
+        let mut saved = serde_json::to_value(&replica).unwrap();
+        assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().condition, replica.condition);
+        saved.as_object_mut().unwrap().remove("condition");
+        assert!(serde_json::from_value::<Replica>(saved).is_err());
+    }
 
     #[test]
     fn pressure_signal_looks_up_by_typed_metric_key() {

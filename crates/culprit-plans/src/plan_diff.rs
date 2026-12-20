@@ -105,11 +105,9 @@ pub struct PlanDiff {
     pub warnings_added: Vec<PlanWarning>,
     pub warnings_removed: Vec<PlanWarning>,
     // Identical parts of the two plans, largest first.
-    #[serde(default)]
     pub regions: Vec<PlanRegion>,
     // Conditions that differ between the plans (estimator, parameter values, statistics, memory, parallelism), each in
     // plain language: why the optimizer may have chosen differently.
-    #[serde(default)]
     pub scenarios: Vec<Scenario>,
 }
 

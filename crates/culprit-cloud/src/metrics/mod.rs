@@ -31,7 +31,7 @@ const FRESH_SECONDS: f64 = 300.0;
 const RESOLVE_SECONDS: f64 = 86_400.0;
 const MIN_WINDOW_SECONDS: f64 = 10.0 * 60.0;
 const MAX_WINDOW_SECONDS: f64 = 30.0 * 86_400.0;
-/// Earlier cached assessments mixed fractional request bounds with whole-second measurements.
+/// Resource metadata and measured periods belong to the same cache format.
 const ASSESSMENT_VERSION: u8 = 1;
 const CLI_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -125,16 +125,14 @@ pub(crate) struct Resource {
     pub(crate) sku_tier: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize)]
 struct Cache {
     host: String,
     resource: Option<Value>,
     provider: String,
     resolved_at: Option<f64>,
-    #[serde(default)]
     assessment_version: u8,
     /// Recent fetches at each resolution, assessed for their original period.
-    #[serde(default)]
     fetches: Vec<Fetch>,
 }
 
@@ -147,17 +145,22 @@ pub(crate) struct Fetch {
 }
 
 fn read_cache(cache: &dyn MetricsCache, host: &str, provider: &str) -> Cache {
-    let mut cache = cache
+    cache
         .read()
         .and_then(|bytes| serde_json::from_slice::<Cache>(&bytes).ok())
-        .filter(|cache| cache.host == host && cache.provider == provider)
-        .unwrap_or_else(|| Cache { host: host.into(), provider: provider.into(), ..Default::default() });
-    if cache.assessment_version != ASSESSMENT_VERSION {
-        cache.fetches.clear();
-        cache.assessment_version = ASSESSMENT_VERSION;
-    }
-    cache
+        .filter(|cache| {
+            cache.assessment_version == ASSESSMENT_VERSION && cache.host == host && cache.provider == provider
+        })
+        .unwrap_or_else(|| Cache {
+            host: host.into(),
+            provider: provider.into(),
+            assessment_version: ASSESSMENT_VERSION,
+            resource: None,
+            resolved_at: None,
+            fetches: Vec::new(),
+        })
 }
+
 fn write_cache(store: &dyn MetricsCache, cache: &Cache) {
     match serde_json::to_vec(cache) {
         Ok(bytes) => store.write(&bytes),

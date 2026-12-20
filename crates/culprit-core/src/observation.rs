@@ -36,10 +36,6 @@ use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementCoun
 use culprit_model::ObservationWindow;
 use culprit_protocol::ObservedSourceId as SourceId;
 
-fn default_observation_scope() -> MeasurementScope {
-    MeasurementScope::Database
-}
-
 pub(crate) const SOURCE_ACQUISITION: &str = "source-acquisition";
 pub(crate) const PROVIDER_ACQUISITION: &str = "provider-acquisition";
 
@@ -54,7 +50,6 @@ pub struct Observation {
     pub source: SourceId,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
-    #[serde(default = "default_observation_scope")]
     pub scope: MeasurementScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -596,5 +591,25 @@ impl crate::SnapshotDraft {
 
     pub fn clear_source_acquisitions(&mut self) {
         self.observations.retain(|obs| !matches!(obs.body, ObservationBody::SourceAcquisition(_)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_observations_require_explicit_scope_for_database_and_server_evidence() {
+        for (fixture, expected) in [
+            (include_str!("../../../fixtures/postgres-demo.json"), MeasurementScope::Database),
+            (include_str!("../../../fixtures/clickhouse-demo.json"), MeasurementScope::Server),
+        ] {
+            let snapshot: crate::SnapshotDraft = serde_json::from_str(fixture).unwrap();
+            let observation = snapshot.observations.iter().find(|row| row.scope == expected).unwrap();
+            let mut saved = serde_json::to_value(observation).unwrap();
+            assert_eq!(serde_json::from_value::<Observation>(saved.clone()).unwrap().scope, expected);
+            saved.as_object_mut().unwrap().remove("scope");
+            assert!(serde_json::from_value::<Observation>(saved).is_err());
+        }
     }
 }
