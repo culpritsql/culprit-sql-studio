@@ -10,8 +10,7 @@ use culprit_workspace::collector::fleet::onboarding::OnboardingOptions;
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,
     inventory_onboarding::{
-        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, PlannedInventory,
-        plan_discovered_inventory_with_owner_in,
+        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, PlannedInventory, plan_discovered_inventory_in,
         presets::{AwsOptions, AzureOptions, ONBOARDING_PRESETS, OnboardingPreset, TargetOptions},
         write_rendered_artifacts,
     },
@@ -110,7 +109,7 @@ pub(crate) async fn run(
         explicit_query_history: false,
     };
     let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, args.cloud) {
-        (Some(path), _) => plan_discovered_inventory_with_owner_in(&read_discovery_json(path)?, &options, &roster)?,
+        (Some(path), _) => plan_discovered_inventory_in(&read_discovery_json(path)?, &options, &roster)?,
         (None, Some(cloud)) => {
             if cloud == Cloud::Azure && !args.regions.is_empty() {
                 return Err(Error::invalid(t!("cli.discover.region_aws")));

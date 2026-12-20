@@ -269,13 +269,8 @@ pub(crate) fn scan_prepared_in(source: Option<ImportSource>, roster: &Roster) ->
     PreparedImportScan { candidates: out.into_iter().filter_map(|row| row.finish().ok()).collect(), skipped }
 }
 
-/// Read one tool's file. `source` picks the format; `None` guesses it from the file name and contents.
-pub fn read_file(source: ImportSource, path: &Path, roster: &Roster) -> Result<Vec<ImportCandidate>> {
-    Ok(read_file_with_skipped(source, path, roster)?.candidates)
-}
-
 /// Read one tool's file, returning both importable candidates and typed notices for any skipped entries.
-pub fn read_file_with_skipped(source: ImportSource, path: &Path, roster: &Roster) -> Result<ImportScan> {
+pub fn read_file(source: ImportSource, path: &Path, roster: &Roster) -> Result<ImportScan> {
     let scan = read_prepared_file_in(source, path, roster)?;
     Ok(ImportScan {
         candidates: scan.candidates.into_iter().map(PreparedImport::into_candidate).collect(),

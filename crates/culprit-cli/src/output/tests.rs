@@ -2055,9 +2055,7 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
     )
     .unwrap();
     let roster = culprit_portable_roster::builtin_roster();
-    let scan =
-        culprit_workspace::import::read_file_with_skipped(culprit_workspace::ImportSource::Datagrip, &file, &roster)
-            .unwrap();
+    let scan = culprit_workspace::import::read_file(culprit_workspace::ImportSource::Datagrip, &file, &roster).unwrap();
     assert_eq!(scan.candidates.len(), 1);
     assert_eq!(scan.skipped.len(), 2);
     let rows: Vec<_> =

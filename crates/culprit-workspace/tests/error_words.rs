@@ -259,10 +259,9 @@ fn files_that_dont_read_say_what_they_said() {
              "providerName": "MSSQL"}
         ]}"#,
     );
-    let found = import::read_file(ImportSource::Ads, &ads, ws.roster()).unwrap();
-    assert!(found.is_empty(), "Integrated and non-Azure Entra must not coerce to candidates: {found:?}");
-    let scan = import::read_file_with_skipped(ImportSource::Ads, &ads, ws.roster()).unwrap();
-    assert!(scan.candidates.is_empty());
+    let scan = import::read_file(ImportSource::Ads, &ads, ws.roster()).unwrap();
+    assert!(scan.candidates.is_empty(), "Integrated and non-Azure Entra must not coerce to candidates");
+    assert_eq!(scan.skipped.len(), 2);
     for s in &scan.skipped {
         out.push(format!("import skipped {}: {}", s.alias, s.message));
     }

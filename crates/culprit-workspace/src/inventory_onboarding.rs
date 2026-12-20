@@ -81,56 +81,30 @@ pub trait InventoryRenderer: Send + Sync {
     fn render(&self, plan: &OnboardingPlan, target: &OnboardingTargetSpec) -> Result<Vec<RenderedArtifact>>;
 }
 
-/// Convert a bounded cloud `DiscoveryResult` into `OnboardingCandidate` entries, refusing incomplete pages
-/// or cloud warnings so partial discovery never silently omits databases from static shard assignments.
-#[cfg(test)]
-fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
-    result.require_complete_inventory()?;
-    result.items.iter().map(candidate_from_discovered).collect()
-}
-
-#[cfg(test)]
-fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
-    candidate_from_discovered_with_owner(d, crate::fixture_admission::fixture_roster().require(&d.engine)?)
-}
-
-fn candidate_from_discovered_with_owner(d: &DiscoveredDatabase, owner: Engine) -> Result<OnboardingCandidate> {
-    let resolved = crate::connection::resolve_cloud_target_in(d, owner.spec())?;
+fn inventory_candidate(row: &DiscoveredDatabase, owner: Engine) -> Result<OnboardingCandidate> {
+    let resolved = crate::connection::resolve_cloud_target_in(row, owner.spec())?;
     Ok(OnboardingCandidate {
-        alias: d.alias.clone(),
-        engine: d.engine.clone(),
-        environment: d.environment,
-        server_group: d.server.clone(),
-        host: d.host.clone(),
+        alias: row.alias.clone(),
+        engine: row.engine.clone(),
+        environment: row.environment,
+        server_group: row.server.clone(),
+        host: row.host.clone(),
         port: resolved.port,
-        database: d.database.clone(),
+        database: row.database.clone(),
         user: resolved.user,
         auth: resolved.auth,
         options: resolved.options,
     })
 }
 
-#[cfg(test)]
-fn plan_discovered_inventory(result: &DiscoveryResult, options: &OnboardingOptions) -> Result<OnboardingPlan> {
-    let candidates = candidates_from_discovery(result)?;
-    plan_inventory_in(&candidates, options, crate::fixture_admission::fixture_roster())
-}
-
-/// Plan a complete discovery result using the roster supplied by the inventory command.
-pub fn plan_discovered_inventory_in(
-    result: &DiscoveryResult,
-    options: &OnboardingOptions,
-    roster: &Roster,
-) -> Result<OnboardingPlan> {
-    Ok(plan_discovered_inventory_with_owner_in(result, options, roster)?.plan)
-}
-
+#[derive(Debug)]
 pub struct PlannedInventory {
     pub plan: OnboardingPlan,
     pub aws_owner: Option<String>,
 }
 
-pub fn plan_discovered_inventory_with_owner_in(
+/// Admit the complete discovery before planning shards and selecting a recovery account.
+pub fn plan_discovered_inventory_in(
     result: &DiscoveryResult,
     options: &OnboardingOptions,
     roster: &Roster,
@@ -151,10 +125,6 @@ impl crate::Workspace {
         let discovery = self.cloud.discover_inventory_in(cloud, &request, self.roster()).await?;
         plan_inventory_targets(options, self.roster(), || discovery.admit_targets(self.roster()), inventory_candidate)
     }
-}
-
-fn inventory_candidate(row: &DiscoveredDatabase, owner: Engine) -> Result<OnboardingCandidate> {
-    candidate_from_discovered_with_owner(row, owner)
 }
 
 fn plan_inventory_targets<'a>(
@@ -567,6 +537,7 @@ mod tests {
 
     use super::*;
     use crate::discover::Cloud;
+    use crate::fixture_admission::fixture_roster;
     use culprit_model::{Environment, cloud::aws};
 
     fn sample_discovery() -> DiscoveryResult {
@@ -636,34 +607,31 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_discovery_is_refused_before_planning() {
+    fn incomplete_discovery_is_refused_before_admitting_engines() {
         let mut truncated = sample_discovery();
         truncated.has_more = true;
-        assert!(plan_discovered_inventory(&truncated, &OnboardingOptions::default()).is_err());
-
         let mut warned = sample_discovery();
         warned.warnings.push("subscription throttled".into());
-        assert!(plan_discovered_inventory(&warned, &OnboardingOptions::default()).is_err());
+        let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        for discovery in [truncated, warned] {
+            let error = plan_discovered_inventory_in(&discovery, &OnboardingOptions::default(), &excluded).unwrap_err();
+            assert_eq!(error.message, t!("onboarding.discovery_incomplete"));
+            assert!(error.hint.is_none());
+        }
     }
 
     #[test]
-    fn scoped_inventory_keeps_the_legacy_plan_and_refuses_an_excluded_owner() {
+    fn scoped_inventory_plans_all_admitted_targets_or_refuses_an_excluded_engine() {
         let discovery = sample_discovery();
         let options = OnboardingOptions::default();
-        let expected = plan_discovered_inventory(&discovery, &options).unwrap();
-        let actual =
-            plan_discovered_inventory_in(&discovery, &options, &culprit_portable_roster::builtin_roster()).unwrap();
-        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+        let planned = plan_discovered_inventory_in(&discovery, &options, fixture_roster()).unwrap();
+        assert_eq!(planned.plan.total_targets, 3);
+        assert_eq!(planned.aws_owner, None);
 
         let excluded = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let error = plan_discovered_inventory_in(&discovery, &options, &excluded).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
-
-        let truncated = DiscoveryResult { has_more: true, ..discovery };
-        let expected = plan_discovered_inventory(&truncated, &options).unwrap_err();
-        let actual = plan_discovered_inventory_in(&truncated, &options, &excluded).unwrap_err();
-        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
     }
 
     #[test]
@@ -695,10 +663,9 @@ mod tests {
         }
         let options = OnboardingOptions::default();
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
-        let actual = plan_discovered_inventory_in(&discovery, &options, &roster).unwrap();
-        discovery.items.drain(..2);
-        let expected = plan_discovered_inventory(&discovery, &options).unwrap();
-        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+        let planned = plan_discovered_inventory_in(&discovery, &options, &roster).unwrap();
+        assert_eq!(planned.plan.total_targets, 1);
+        assert!(planned.plan.shards[0].connections.contains_key("users-flex"));
     }
 
     #[test]
@@ -716,8 +683,7 @@ mod tests {
                 inventory_candidate(row, owner)
             },
         )
-        .err()
-        .unwrap();
+        .unwrap_err();
         assert_eq!(error.hint.as_deref(), Some("mssql"));
         assert_eq!(calls.get(), 0, "even an earlier admitted row must wait for target selection");
     }
@@ -746,7 +712,7 @@ mod tests {
         assert_eq!(preview.items.len(), 1);
         assert!(preview.items[0].review.is_some());
         let error =
-            ws.plan_cloud_inventory_in(Cloud::Azure, &[], &[], &OnboardingOptions::default()).await.err().unwrap();
+            ws.plan_cloud_inventory_in(Cloud::Azure, &[], &[], &OnboardingOptions::default()).await.unwrap_err();
         assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
 
@@ -937,11 +903,13 @@ mod tests {
 
     #[test]
     fn helm_renderer_emits_zero_replica_quiescent_false_and_no_inline_secrets() {
-        let plan = plan_discovered_inventory(
+        let plan = plan_discovered_inventory_in(
             &sample_discovery(),
             &OnboardingOptions { shard_count: 4, shard_prefix: "estate".into(), ..Default::default() },
+            fixture_roster(),
         )
-        .unwrap();
+        .unwrap()
+        .plan;
         let spec = OnboardingTargetSpec::AzureAdx {
             pipeline: "database-telemetry".into(),
             storage_account: "culpritprodstore".into(),
@@ -971,7 +939,9 @@ mod tests {
     fn json_config_renderer_passes_collector_service_validate_end_to_end() {
         let dir = std::env::temp_dir().join(format!("culprit-onboarding-validate-az-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let plan = plan_discovered_inventory(&sample_discovery(), &OnboardingOptions::default()).unwrap();
+        let plan = plan_discovered_inventory_in(&sample_discovery(), &OnboardingOptions::default(), fixture_roster())
+            .unwrap()
+            .plan;
         let renderer = JsonConfigRenderer { runtime_root: dir.clone() };
         let spec = OnboardingTargetSpec::AzureAdx {
             pipeline: "database-telemetry".into(),
@@ -1020,7 +990,8 @@ mod tests {
             has_more: false,
             warnings: Vec::new(),
         };
-        let plan = plan_discovered_inventory(&aws_discovery, &OnboardingOptions::default()).unwrap();
+        let PlannedInventory { plan, aws_owner } =
+            plan_discovered_inventory_in(&aws_discovery, &OnboardingOptions::default(), fixture_roster()).unwrap();
         let mut bad_spec = presets::OnboardingPreset::for_discovery(Some(culprit_cloud::Cloud::Aws))
             .configure("database-telemetry".into(), Default::default(), None)
             .unwrap();
@@ -1034,7 +1005,7 @@ mod tests {
             pipeline: "database-telemetry".into(),
             s3_bucket: "culprit-prod-archive".into(),
             s3_region: "us-east-1".into(),
-            s3_expected_owner: "123456789012".into(),
+            s3_expected_owner: aws_owner.expect("single discovered AWS account"),
             clickhouse_endpoint: "https://clickhouse.internal:8443".into(),
             clickhouse_database: "culprit".into(),
             aws_profile: None,
@@ -1074,7 +1045,9 @@ mod tests {
 
     #[test]
     fn custom_inventory_renderer_plugs_in_without_touching_planner() {
-        let plan = plan_discovered_inventory(&sample_discovery(), &OnboardingOptions::default()).unwrap();
+        let plan = plan_discovered_inventory_in(&sample_discovery(), &OnboardingOptions::default(), fixture_roster())
+            .unwrap()
+            .plan;
         let renderer: &dyn InventoryRenderer = &CustomKustomizeRenderer;
         let out = renderer
             .render(
@@ -1090,6 +1063,8 @@ mod tests {
 
     #[test]
     fn candidate_from_discovered_enforces_exhaustive_engine_ports_rds_ca_and_unsupported_engines() {
+        let candidate_from_discovered =
+            |row: &DiscoveredDatabase| inventory_candidate(row, fixture_roster().require(&row.engine)?);
         let base = DiscoveredDatabase {
             alias: "db-1".into(),
             cloud: Cloud::Aws,
