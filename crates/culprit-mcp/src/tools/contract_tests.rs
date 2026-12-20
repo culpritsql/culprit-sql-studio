@@ -261,6 +261,16 @@ fn each_finding_selector_has_one_published_spelling() {
         assert_eq!(schema["required"].as_array().unwrap().iter().any(|key| key == field), required);
         assert_eq!(schema["additionalProperties"], false);
     }
+}
+
+#[test]
+fn finding_selectors_decode_only_their_published_fields() {
+    let finding = args::<FindingArgs>(json!({"connection":"shop","id":"issue"})).unwrap();
+    let export = args::<ExportFindingArgs>(json!({"connection":"shop","finding_id":"issue"})).unwrap();
+    let verify = args::<VerifyArgs>(json!({"connection":"shop","finding_ids":["issue"]})).unwrap();
+    assert_eq!(finding.id, "issue");
+    assert_eq!(export.finding_id, "issue");
+    assert_eq!(verify.finding_ids.unwrap(), ["issue"]);
     assert!(args::<VerifyArgs>(json!({"connection":"shop"})).unwrap().finding_ids.is_none());
     assert!(args::<VerifyArgs>(json!({"connection":"shop","ids":["issue"]})).is_err());
     assert!(args::<ExportFindingArgs>(json!({"connection":"shop","id":"issue"})).is_err());

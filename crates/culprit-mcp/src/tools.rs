@@ -1427,16 +1427,7 @@ mod tests {
     }
 
     #[test]
-    fn promised_argument_spellings_select_the_same_finding_and_window() {
-        for key in ["id", "finding_id"] {
-            let input = json!({"connection":"shop", key:"issue"});
-            assert_eq!(args::<FindingArgs>(input.clone()).unwrap().id, "issue");
-            assert_eq!(args::<ExportFindingArgs>(input).unwrap().finding_id, "issue");
-        }
-        for key in ["ids", "finding_ids"] {
-            let input = json!({"connection":"shop", key:["issue"]});
-            assert_eq!(args::<VerifyArgs>(input).unwrap().finding_ids.unwrap(), ["issue"]);
-        }
+    fn every_windowed_tool_accepts_a_duration_or_a_day_count() {
         macro_rules! check_window {
             ($args:ty, $required:expr) => {
                 for (key, value) in [("window", json!("2d")), ("window_days", json!(2))] {
