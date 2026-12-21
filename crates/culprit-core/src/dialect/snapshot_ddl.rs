@@ -75,7 +75,8 @@ mod catalog_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::snapshot_table_ddls_for;
+    use culprit_model::engine_access::EngineAccess;
     use culprit_model::lookup_observer::observe_policy;
     use culprit_portable_roster::{builtin_roster, engine_ids};
 

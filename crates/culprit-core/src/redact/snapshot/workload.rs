@@ -4,31 +4,38 @@ use culprit_model::redact::{redact_baseline_with, redact_native_identity, redact
 use culprit_model::{SensitiveKind, workload::RuntimePopulationCatalog};
 
 impl SnapshotShare<'_, '_> {
-    pub(super) fn original_workload(&self, shared: &mut Snapshot) {
+    pub(super) fn workload<E>(
+        &self,
+        shared: &mut Snapshot,
+        redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
+    ) -> Result<(), E> {
         retain_public_population(&mut shared.runtime_populations);
-        let Some(workload) = &mut shared.workload else { return };
-        let mut rejected = false;
-        for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
-            if let Some(summary) = &mut plan.page_server_reads
-                && self.redaction.page_server_reads(summary).is_err()
-            {
-                plan.page_server_reads = None;
-                rejected = true;
+        let Some(workload) = &mut shared.workload else { return Ok(()) };
+        self.workload_metadata(workload);
+        let mut rejected_summary = false;
+        for query in &mut workload.queries {
+            self.query_details(query, redact_nested_plan)?;
+            for variant in &mut query.plans {
+                variant.native_identity = None;
+                variant.compiled = None;
+                if let Some(summary) = &mut variant.page_server_reads
+                    && self.redaction.page_server_reads(summary).is_err()
+                {
+                    variant.page_server_reads = None;
+                    rejected_summary = true;
+                }
             }
         }
-        if rejected {
+        if rejected_summary {
             shared.record_unavailable_evidence(
                 crate::source_id::QUERY_STORE,
                 culprit_model::message!("view.page_server_reads.invalid"),
             );
         }
+        Ok(())
     }
 
-    pub(super) fn workload<E>(
-        &self,
-        workload: &mut Workload,
-        redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
-    ) -> Result<(), E> {
+    fn workload_metadata(&self, workload: &mut Workload) {
         if let Some(population) = &mut workload.population {
             redact_native_identity(population, self.lookup);
         }
@@ -45,14 +52,9 @@ impl SnapshotShare<'_, '_> {
         for reference in &mut workload.history_inputs {
             redact_baseline_with(reference, self.lookup);
         }
-
-        for query in &mut workload.queries {
-            self.query(query, redact_nested_plan)?;
-        }
-        Ok(())
     }
 
-    fn query<E>(
+    fn query_details<E>(
         &self,
         query: &mut QueryStat,
         redact_nested_plan: &impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
@@ -86,11 +88,6 @@ impl SnapshotShare<'_, '_> {
             history.note.redact(|message| redact_scoped_message(message, self.lookup));
             history.captured_plan = history.captured_plan.as_ref().map(redact_nested_plan).transpose()?;
         }
-        for variant in &mut query.plans {
-            variant.native_identity = None;
-            variant.compiled = None;
-        }
-
         Ok(())
     }
 }

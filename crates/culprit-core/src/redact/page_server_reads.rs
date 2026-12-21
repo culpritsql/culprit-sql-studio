@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::SnapshotDraft;
-    use culprit_model::identity::NativeIdentity;
+    use culprit_model::identity::{NativeIdentity, NativePlanIdentity, NativeQueryIdentity};
     use culprit_mssql_portable::reports::page_reads::{
         PageServerReadAvailability, PageServerReadStatistics, PageServerReadSummary,
     };
@@ -83,7 +83,13 @@ mod tests {
     fn a_bad_summary_does_not_skip_other_plans_or_duplicate_the_query_store_gap() {
         let mut original = original();
         let query = original.workload.as_mut().unwrap().queries.iter_mut().find(|q| !q.plans.is_empty()).unwrap();
-        let good = query.plans[0].clone();
+        let mut good = query.plans[0].clone();
+        good.compiled = Some("PAGE-SERVER-PRIVATE-parameter".into());
+        good.native_identity = Some(NativePlanIdentity {
+            plan_id: "PAGE-SERVER-PRIVATE-plan".into(),
+            query: NativeQueryIdentity { query_id: "PAGE-SERVER-PRIVATE-query".into(), qualifiers: Default::default() },
+            qualifiers: Default::default(),
+        });
         let mut bad = good.clone();
         let Some(PageServerReadSummary::NativeFragment { statistics, .. }) = bad.page_server_reads.as_deref_mut()
         else {
@@ -94,6 +100,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         let plans = &shared.queries().iter().find(|q| !q.plans.is_empty()).unwrap().plans;
+        assert!(plans.iter().all(|plan| plan.compiled.is_none() && plan.native_identity.is_none()));
         assert!(plans[0].page_server_reads.is_none() && plans[2].page_server_reads.is_none());
         let summary = plans[1].page_server_reads.as_deref().unwrap();
         assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));

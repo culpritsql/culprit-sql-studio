@@ -62,7 +62,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
     ) -> Result<(), E> {
         // Withdraw original reads and record their gaps before masking source coverage.
         shared.withdraw_declared_originals_for_sharing();
-        self.original_workload(shared);
+        self.workload(shared, &redact_nested_plan)?;
         self.resources_and_waits(shared);
         self.withdraw_observations(shared);
         self.resource_counters(shared);
@@ -70,9 +70,6 @@ impl<'a, 's> SnapshotShare<'a, 's> {
         self.observations(shared);
         self.schema(shared);
         self.baselines(shared);
-        if let Some(workload) = &mut shared.workload {
-            self.workload(workload, &redact_nested_plan)?;
-        }
         self.redaction.tuning_advice(&mut shared.tuning, self.profile.grammar());
         self.pressure_and_retention(shared);
         self.memory_grants(shared);
@@ -201,8 +198,9 @@ impl<'a, 's> SnapshotShare<'a, 's> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{SharedResourceCounters, SharingGap};
+    use super::SnapshotShare;
+    use crate::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
+    use culprit_model::StampLookup;
     use culprit_model::lookup_observer::observe_policy;
     use culprit_model::native_counters::NativeCounterSet;
     use culprit_portable_roster::{builtin_roster, engine_ids};
