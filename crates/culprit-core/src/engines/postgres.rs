@@ -12,20 +12,29 @@ pub(crate) use culprit_postgres_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
-    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
-        self
+    super::provide_policies! {
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        evidence: NativeCheckEvidence,
+        incidents: NativeIncidentReports,
+        pressure: NativePressure,
+        replication: NativeReplication,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        scan: NativeScan,
+        sections: NativeSections,
+        source_scope: NativeSourceScope,
+        source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
     }
 
-    fn replication(&self) -> &dyn super::NativeReplication {
-        self
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
-    fn settings(&self) -> Option<&dyn super::NativeSettings> {
-        Some(self)
-    }
-
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        Some(&culprit_postgres_portable::PROFILE)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -36,12 +45,12 @@ impl NativeEngineSpec for Postgres {
         &super::postgres_family::SessionCensus
     }
 
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_postgres_portable::PROFILE)
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        Some(self)
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -50,54 +59,6 @@ impl NativeEngineSpec for Postgres {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_postgres_knowledge::wait_policy::WAITS
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
-        self
-    }
-
-    fn checks(&self) -> &dyn super::NativeChecks {
-        self
-    }
-
-    fn cleanup(&self) -> &dyn super::NativeCleanup {
-        self
-    }
-
-    fn pressure(&self) -> &dyn super::NativePressure {
-        self
-    }
-
-    fn statements(&self) -> &dyn super::NativeStatementCounters {
-        self
-    }
-
-    fn incidents(&self) -> &dyn super::NativeIncidentReports {
-        self
-    }
-
-    fn source_scope(&self) -> &dyn super::NativeSourceScope {
-        self
-    }
-
-    fn sections(&self) -> &dyn super::NativeSections {
-        self
-    }
-
-    fn requests(&self) -> &dyn super::NativeRequests {
-        self
     }
 }
 

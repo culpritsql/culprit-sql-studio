@@ -30,20 +30,27 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
 pub(crate) use culprit_sqlite_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Sqlite {
-    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
-        self
+    super::provide_policies! {
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        evidence: NativeCheckEvidence,
+        history: NativeHistory,
+        scan: NativeScan,
+        sections: NativeSections,
+        source_vocabulary: NativeSourceVocabulary,
     }
 
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -52,34 +59,6 @@ impl NativeEngineSpec for Sqlite {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_sqlite_knowledge::wait_policy::WAITS
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
-        self
-    }
-
-    fn history(&self) -> &dyn super::NativeHistory {
-        self
-    }
-
-    fn checks(&self) -> &dyn super::NativeChecks {
-        self
-    }
-
-    fn cleanup(&self) -> &dyn super::NativeCleanup {
-        self
-    }
-
-    fn sections(&self) -> &dyn super::NativeSections {
-        self
     }
 }
 

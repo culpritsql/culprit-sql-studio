@@ -18,16 +18,24 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 pub(crate) use culprit_clickhouse_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for ClickHouse {
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
+    super::provide_policies! {
+        catalog: NativeCatalogPolicy,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        evidence: NativeCheckEvidence,
+        scan: NativeScan,
+        sections: NativeSections,
+    }
+
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_clickhouse_portable::PROFILE)
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
@@ -40,26 +48,6 @@ impl NativeEngineSpec for ClickHouse {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_clickhouse_knowledge::wait_policy::WAITS
-    }
-
-    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
-        self
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
-        self
-    }
-
-    fn sections(&self) -> &dyn super::NativeSections {
-        self
     }
 }
 

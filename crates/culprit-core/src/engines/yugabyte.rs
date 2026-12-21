@@ -9,28 +9,37 @@ pub(super) struct Yugabyte;
 pub(crate) use culprit_yugabyte_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Yugabyte {
-    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
-        self
+    super::provide_policies! {
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        evidence: NativeCheckEvidence,
+        pressure: NativePressure,
+        replication: NativeReplication,
+        retained_settings: NativeRetainedSettings,
+        scan: NativeScan,
+        sections: NativeSections,
+        source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
     }
 
-    fn replication(&self) -> &dyn super::NativeReplication {
-        self
-    }
-
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
     }
 
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
+    }
+
+    fn session_census(&self) -> &dyn super::NativeCensus {
+        &super::postgres_family::SessionCensus
+    }
+
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
@@ -39,42 +48,6 @@ impl NativeEngineSpec for Yugabyte {
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_yugabyte_knowledge::wait_policy::WAITS
-    }
-
-    fn session_census(&self) -> &dyn super::NativeCensus {
-        &super::postgres_family::SessionCensus
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
-        self
-    }
-
-    fn checks(&self) -> &dyn super::NativeChecks {
-        self
-    }
-
-    fn pressure(&self) -> &dyn super::NativePressure {
-        self
-    }
-
-    fn statements(&self) -> &dyn super::NativeStatementCounters {
-        self
-    }
-
-    fn sections(&self) -> &dyn super::NativeSections {
-        self
     }
 }
 

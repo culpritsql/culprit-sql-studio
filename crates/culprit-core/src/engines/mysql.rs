@@ -13,12 +13,33 @@ pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
-    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
-        self
+    super::provide_policies! {
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        evidence: NativeCheckEvidence,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        pressure: NativePressure,
+        replication: NativeReplication,
+        samples: NativeSamples,
+        scan: NativeScan,
+        sections: NativeSections,
+        session_census: NativeCensus,
+        source_scope: NativeSourceScope,
+        source_vocabulary: NativeSourceVocabulary,
     }
 
-    fn replication(&self) -> &dyn super::NativeReplication {
-        self
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
+    }
+
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        Some(&culprit_mysql_portable::PROFILE)
+    }
+
+    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
+        Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
     }
 
     fn settings(&self) -> Option<&dyn super::NativeSettings> {
@@ -29,72 +50,12 @@ impl NativeEngineSpec for Mysql {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
-        Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_mysql_portable::PROFILE)
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
-    }
-
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         &culprit_mysql_knowledge::wait_policy::RULES
     }
 
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         &culprit_mysql_knowledge::wait_policy::WAITS
-    }
-
-    fn session_census(&self) -> &dyn super::NativeCensus {
-        self
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
-        self
-    }
-
-    fn checks(&self) -> &dyn super::NativeChecks {
-        self
-    }
-
-    fn cleanup(&self) -> &dyn super::NativeCleanup {
-        self
-    }
-
-    fn pressure(&self) -> &dyn super::NativePressure {
-        self
-    }
-
-    fn operational(&self) -> &dyn super::NativeOperationalReports {
-        self
-    }
-
-    fn incidents(&self) -> &dyn super::NativeIncidentReports {
-        self
-    }
-
-    fn samples(&self) -> &dyn super::NativeSamples {
-        self
-    }
-
-    fn source_scope(&self) -> &dyn super::NativeSourceScope {
-        self
-    }
-
-    fn sections(&self) -> &dyn super::NativeSections {
-        self
     }
 }
 

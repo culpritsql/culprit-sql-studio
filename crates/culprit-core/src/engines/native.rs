@@ -1,89 +1,15 @@
 use culprit_model::Engine;
 use culprit_protocol::editor::EditorCatalogQueries;
 
-/// Source-owned evidence, catalogs, and native admission for one engine.
+/// The native policies installed for an engine. Resolve this registration at setup
+/// and pass only the selected policies to the operation. Inputs and decisions
+/// belong to those policies. Portable engines inherit conservative defaults.
 pub trait NativeEngineSpec: Send + Sync {
-    /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
-    }
-
-    /// Create the native projector for one authenticated set of retained catalogs.
-    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
-        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
-    }
-
-    /// Portable policy for canonical reconstruction of original native records.
-    #[doc(hidden)]
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        None
-    }
-
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        None
-    }
-
-    /// Engines with native event or index evidence supply their digest policy here.
-    fn digest(&self) -> &dyn NativeDigest {
-        &Portable
-    }
-
-    /// An owner must explicitly claim its replication views and their native vocabulary.
-    fn replication(&self) -> &dyn NativeReplication {
-        &Portable
-    }
-
-    /// Census fields are portable unless this owner supplies native session evidence.
-    fn session_census(&self) -> &dyn NativeCensus {
-        &Portable
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
-
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        None
-    }
-
-    /// Header-qualified setting observations are independent of plain setting snapshots.
-    fn settings(&self) -> Option<&dyn NativeSettings> {
-        None
-    }
-
-    fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary {
-        &Portable
-    }
-
-    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction {
-        &Portable
-    }
-
-    fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs {
-        &Portable
-    }
-
-    fn scan(&self) -> &dyn NativeScan {
-        &Portable
-    }
-
-    fn retained_settings(&self) -> &dyn NativeRetainedSettings {
-        &Portable
-    }
-
-    fn evidence(&self) -> &dyn NativeCheckEvidence {
-        &Portable
-    }
-
-    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline {
+    fn cached_plans(&self) -> &dyn NativeCachedPlans {
         &Portable
     }
 
     fn catalog(&self) -> &dyn NativeCatalogPolicy {
-        &Portable
-    }
-
-    fn history(&self) -> &dyn NativeHistory {
         &Portable
     }
 
@@ -95,23 +21,28 @@ pub trait NativeEngineSpec: Send + Sync {
         &Portable
     }
 
-    fn pressure(&self) -> &dyn NativePressure {
+    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline {
         &Portable
     }
 
-    fn cached_plans(&self) -> &dyn NativeCachedPlans {
+    fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs {
         &Portable
     }
 
-    fn operational(&self) -> &dyn NativeOperationalReports {
+    /// Engines with native event or index evidence supply their digest policy here.
+    fn digest(&self) -> &dyn NativeDigest {
         &Portable
     }
 
-    fn statements(&self) -> &dyn NativeStatementCounters {
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        None
+    }
+
+    fn evidence(&self) -> &dyn NativeCheckEvidence {
         &Portable
     }
 
-    fn query_history(&self) -> &dyn NativeQueryHistory {
+    fn history(&self) -> &dyn NativeHistory {
         &Portable
     }
 
@@ -119,11 +50,11 @@ pub trait NativeEngineSpec: Send + Sync {
         &Portable
     }
 
-    fn samples(&self) -> &dyn NativeSamples {
+    fn operational(&self) -> &dyn NativeOperationalReports {
         &Portable
     }
 
-    fn source_scope(&self) -> &dyn NativeSourceScope {
+    fn pressure(&self) -> &dyn NativePressure {
         &Portable
     }
 
@@ -131,13 +62,84 @@ pub trait NativeEngineSpec: Send + Sync {
         &Portable
     }
 
-    fn sections(&self) -> &dyn NativeSections {
+    fn query_history(&self) -> &dyn NativeQueryHistory {
+        &Portable
+    }
+
+    /// Portable policy for canonical reconstruction of original native records.
+    #[doc(hidden)]
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        None
+    }
+
+    /// An owner must explicitly claim its replication views and their native vocabulary.
+    fn replication(&self) -> &dyn NativeReplication {
         &Portable
     }
 
     fn requests(&self) -> &dyn NativeRequests {
         &Portable
     }
+
+    /// Create the native projector for one authenticated set of retained catalogs.
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
+    fn retained_settings(&self) -> &dyn NativeRetainedSettings {
+        &Portable
+    }
+
+    fn samples(&self) -> &dyn NativeSamples {
+        &Portable
+    }
+
+    fn scan(&self) -> &dyn NativeScan {
+        &Portable
+    }
+
+    fn sections(&self) -> &dyn NativeSections {
+        &Portable
+    }
+
+    /// Census fields are portable unless this owner supplies native session evidence.
+    fn session_census(&self) -> &dyn NativeCensus {
+        &Portable
+    }
+
+    /// Header-qualified setting observations are independent of plain setting snapshots.
+    fn settings(&self) -> Option<&dyn NativeSettings> {
+        None
+    }
+
+    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction {
+        &Portable
+    }
+
+    fn source_scope(&self) -> &dyn NativeSourceScope {
+        &Portable
+    }
+
+    fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary {
+        &Portable
+    }
+
+    /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
+    }
+
+    fn statements(&self) -> &dyn NativeStatementCounters {
+        &Portable
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 }
 
 mod cached_plans;

@@ -2,6 +2,19 @@
 
 use culprit_model::key;
 
+// List only the policies the engine implements itself. Shared implementations
+// and policies constructed for each request use explicit methods.
+macro_rules! provide_policies {
+    ($($selector:ident: $policy:ident),+ $(,)?) => {
+        $(
+            fn $selector(&self) -> &dyn $crate::engines::$policy {
+                self
+            }
+        )+
+    };
+}
+use provide_policies;
+
 pub(crate) mod clickhouse;
 pub(crate) use clickhouse::CLICKHOUSE_OPERATIONAL_READ;
 mod inputs;
