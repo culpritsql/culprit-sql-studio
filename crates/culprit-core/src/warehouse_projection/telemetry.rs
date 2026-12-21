@@ -121,13 +121,13 @@ pub(super) fn project(
             && let Some(snapshot) = source.observation.snapshot()
             && snapshot.dataset.stream() == culprit_protocol::TelemetryStream::WaitCounterSamples
         {
-            let native = crate::native_spec(owner);
+            let wait_rules = crate::native_spec(owner).wait_rules();
             let sources = CapturedRows::<WaitCounterObservation>::sources(capture, snapshot.dataset)?;
             let rows = sources.into_iter().flat_map(CapturedRows::into_rows).map(|row| {
                 let class = row
                     .mechanism
                     .map(|mechanism| mechanism.class())
-                    .or_else(|| native.wait_rules().class(&row.wait_type))
+                    .or_else(|| wait_rules.class(&row.wait_type))
                     .unwrap_or(WaitClass::Other);
                 (row, class)
             });

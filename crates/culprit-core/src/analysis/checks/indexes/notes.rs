@@ -23,7 +23,7 @@ pub(crate) fn index_notes(
     let required = engine
         .profile()
         .foreign_key_requires_backing_index()
-        .then(|| crate::native_spec(engine.resolved()).required_foreign_key_index_note())
+        .then(|| crate::native_spec(engine.resolved()).catalog().required_foreign_key_index_note())
         .flatten();
     portable::index_notes(&catalog, &since, required, findings)
 }

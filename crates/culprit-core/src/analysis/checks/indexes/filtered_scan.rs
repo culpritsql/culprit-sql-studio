@@ -44,13 +44,13 @@ pub(crate) fn scan_groups_in<'s>(
         let plan = check_query_plan(query, plans)?;
         PlanReading::application(position, query, plan.portable())
     });
-    let owner = crate::native_spec(access.resolved());
+    let policy = crate::native_spec(access.resolved()).catalog();
     filter_groups::select(
         reading,
         snapshot.workload.as_ref(),
         access.profile(),
         &IndexCatalogRows::from_snapshot(snapshot),
-        |schema, table| owner.permits_table_index_advice(snapshot, schema, table),
+        |schema, table| policy.permits_table_index_advice(snapshot, schema, table),
     )
 }
 

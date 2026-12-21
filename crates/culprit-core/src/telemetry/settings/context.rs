@@ -29,7 +29,8 @@ pub struct NativeSettingsContext {
 }
 impl NativeSettingsContext {
     pub fn is_valid(&self) -> bool {
-        self.product_version().is_some()
+        <dyn crate::NativeSettings>::for_format(self.format)
+            .is_some_and(|settings| self.product_version(settings).is_some())
     }
     pub fn is_valid_for(&self, engine: EngineId) -> bool {
         self.is_valid() && self.format.engine() == engine
@@ -37,36 +38,31 @@ impl NativeSettingsContext {
     /// Project observed values without applying a role policy. PostgreSQL applicability remains on its
     /// original raw cohort; missing values are never converted into empty strings or native defaults.
     pub fn project(&self, observation: &SettingObservation) -> Option<Setting> {
-        if !self.is_valid() {
-            return None;
-        }
-        <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
-            spec.settings()?.project(self.format, observation)
-        })
+        let settings = <dyn crate::NativeSettings>::for_format(self.format)?;
+        self.product_version(settings)?;
+        settings.project(self.format, observation)
     }
 
     pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: culprit_model::Engine) -> bool {
         if engine.id() != server.engine || self.format.engine() != server.engine {
             return false;
         }
-        let Some((id, version)) = self.product_version() else { return false };
+        let Some(settings) = crate::native_spec(engine).settings() else { return false };
+        let Some((id, version)) = self.product_version(settings) else { return false };
         let Some(product) = engine.spec().products().iter().find(|product| product.id == id) else {
             return false;
         };
-        let Some(settings) = crate::native_spec(engine).settings() else { return false };
         server.product = settings.product_label(self.format, product, &version);
         server.version = version;
         true
     }
 
     /// The decoder and product identity must come from the same native acquisition format.
-    fn product_version(&self) -> Option<(&'static str, String)> {
+    fn product_version(&self, settings: &dyn crate::NativeSettings) -> Option<(&'static str, String)> {
         if self.version.is_empty() || self.version.len() > MAX_NATIVE_VERSION_BYTES || !self.version.is_ascii() {
             return None;
         }
-        <dyn crate::NativeEngineSpec>::with_engine(&self.format.engine(), |spec| {
-            spec.settings()?.product_version(self.format, &self.version)
-        })
+        settings.product_version(self.format, &self.version)
     }
 }
 

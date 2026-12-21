@@ -260,7 +260,8 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
                     // opaque qualifiers; it does not reinterpret redacted identities as native OIDs/booleans.
                     assert!(
                         culprit_core::native_spec(crate::fixture_admission::fixture_engine(source.target.engine()))
-                            .statement_counter_member(&sample.identity)
+                            .statements()
+                            .member(&sample.identity)
                             .is_none(),
                         "{changed}"
                     );
@@ -325,7 +326,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
         let key = sample.key().unwrap();
         let envelope = culprit_protocol::ObservedSample::plain(&source, &key, sample.scope);
         let point = culprit_protocol::StatementPoint::bind(envelope, sample).unwrap();
-        culprit_core::native_spec(engine).statement_retries(&point)
+        culprit_core::native_spec(engine).statements().retries(&point)
     };
     assert!(retry_data(native_engine, "foreign-statement-source", sample).is_none());
     for engine in

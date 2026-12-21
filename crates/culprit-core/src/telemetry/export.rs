@@ -143,7 +143,8 @@ impl TelemetryRecord {
                 })?;
                 require_rule(
                     crate::engines::native_spec_for_id(&source.target.engine())
-                        .runtime_page_reads_match_history(row, source.query_history()),
+                        .query_history()
+                        .page_reads_match(row, source.query_history()),
                     || locate_error!(invalid_page(), "telemetry.export.runtime_page_reads_match"),
                 )?;
             }

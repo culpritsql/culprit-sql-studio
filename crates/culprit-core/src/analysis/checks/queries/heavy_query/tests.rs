@@ -4012,6 +4012,7 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     let readings = Readings {
         snapshot: &snapshot,
         access,
+        catalog: crate::native_spec(access.resolved()).catalog(),
         plans: culprit_model::CheckEngines::Admitted(&roster).plans(),
         policies: crate::engines::builtin_analysis_policies(),
     };

@@ -219,7 +219,7 @@ fn blocking_impl(activity: &activity::Activity<'_>, engine: RetainedAccess<'_>) 
     let closure = culprit_checks::views::focused_blocking::FocusedClosure { frame: &frame, result };
     let owner = engine.owner();
     closure.incident(report, owner.spec(), |head, wait, lock| {
-        crate::engines::native_spec(owner).focused_lock_guidance(head, wait, lock)
+        crate::engines::native_spec(owner).incidents().focused_lock_guidance(head, wait, lock)
     })
 }
 
@@ -263,7 +263,8 @@ impl<'a> OriginalObservation<'a> {
                 },
                 Some(SnapshotDataset::Native(dataset)) => {
                     crate::engines::native_spec_for_id(&source.target.engine())
-                        .validate_native_incident_dataset(dataset, record.operational())?;
+                        .incidents()
+                        .validate_dataset(dataset, record.operational())?;
                     Self::Native(dataset)
                 }
                 _ => Self::Unavailable,
@@ -296,7 +297,8 @@ impl<'a> OriginalObservation<'a> {
             Self::Native(dataset) => {
                 let mut out = Explanation::default();
                 crate::native_spec(engine.owner())
-                    .explain_native_incident_dataset(dataset, original, position, engine, &mut out)?;
+                    .incidents()
+                    .explain_dataset(dataset, original, position, engine, &mut out)?;
                 Ok(out)
             }
             Self::Unavailable => Ok(Explanation::default()),

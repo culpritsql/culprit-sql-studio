@@ -25,47 +25,12 @@ impl NativeEngineSpec for Mysql {
         Some(self)
     }
 
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
-            culprit_mysql_knowledge::operations::PARTITION_BOUNDS,
-        ))
-    }
-
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
-        Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
-    }
-
-    fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
-        Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
-    }
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mysql_knowledge::catalog::TableEngines::default())
-    }
-
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
-    }
-
-    fn configuration_check<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_mysql_knowledge::ID)?;
-        Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
-    }
-
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
-        use culprit_mysql_knowledge::connection_limit_words as connections;
-        culprit_checks::worker_pressure::WordsPolicy {
-            idle: Some(connections::idle),
-            fix: Some(connections::fix),
-            queue: None,
-        }
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
@@ -76,6 +41,64 @@ impl NativeEngineSpec for Mysql {
         Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
 
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_mysql_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_mysql_knowledge::wait_policy::WAITS
+    }
+
+    fn session_census(&self) -> &dyn super::NativeCensus {
+        self
+    }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
+        self
+    }
+
+    fn checks(&self) -> &dyn super::NativeChecks {
+        self
+    }
+
+    fn cleanup(&self) -> &dyn super::NativeCleanup {
+        self
+    }
+
+    fn pressure(&self) -> &dyn super::NativePressure {
+        self
+    }
+
+    fn operational(&self) -> &dyn super::NativeOperationalReports {
+        self
+    }
+
+    fn incidents(&self) -> &dyn super::NativeIncidentReports {
+        self
+    }
+
+    fn samples(&self) -> &dyn super::NativeSamples {
+        self
+    }
+
+    fn source_scope(&self) -> &dyn super::NativeSourceScope {
+        self
+    }
+
+    fn sections(&self) -> &dyn super::NativeSections {
+        self
+    }
+}
+
+impl super::NativeSections for Mysql {
     fn operational_dashboard(
         &self,
         input: &OperationalDashboard<'_>,
@@ -90,27 +113,23 @@ impl NativeEngineSpec for Mysql {
         tiles
     }
 
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_mysql_knowledge::wait_policy::RULES
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_mysql_knowledge::jobs::JOBS_SECTION)
     }
+}
 
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_mysql_knowledge::wait_policy::WAITS
+impl super::NativeSourceScope for Mysql {
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
+        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
+}
 
-    fn connection_outcome_profile(
-        &self,
-        source: &str,
-        counters: &culprit_model::native_counters::NativeCounterSet,
-    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
-        culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
-    }
-
+impl super::NativeSamples for Mysql {
     fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
         culprit_mysql_knowledge::reads::native::operational::claims_mysql_counter_set(sample, source)
     }
 
-    fn unscoped_operational_sample_verdict(
+    fn unscoped_verdict(
         &self,
         source: &crate::telemetry::CollectionDescription,
         row: &crate::Observation,
@@ -131,24 +150,20 @@ impl NativeEngineSpec for Mysql {
             _ => None,
         })
     }
+}
 
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
-    }
-
-    fn session_census(&self) -> &dyn super::NativeCensus {
-        self
-    }
-
-    fn missing_source_read_answer_limitation(
+impl super::NativeIncidentReports for Mysql {
+    fn missing_read_limitation(
         &self,
         answer: &crate::telemetry::SourceReadAnswer,
     ) -> Option<culprit_model::i18n::Message> {
         matches!(answer, crate::telemetry::SourceReadAnswer::Mysql(_))
             .then(culprit_mysql_knowledge::incident_history::missing_metadata_lock_context)
     }
+}
 
-    fn explain_local_snapshot_report(
+impl super::NativeOperationalReports for Mysql {
+    fn explain_local_report(
         &self,
         kind: crate::LocalCaptureAnalysisKind,
         read: &crate::telemetry::CapturedOperationalRead,
@@ -160,16 +175,54 @@ impl NativeEngineSpec for Mysql {
             *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
         }
     }
+}
 
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
+impl super::NativePressure for Mysql {
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        use culprit_mysql_knowledge::connection_limit_words as connections;
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: Some(connections::idle),
+            fix: Some(connections::fix),
+            queue: None,
+        }
     }
 
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
+    fn connection_outcome_profile(
+        &self,
+        source: &str,
+        counters: &culprit_model::native_counters::NativeCounterSet,
+    ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
+        culprit_mysql_knowledge::operations::connection_outcome_profile(source, counters)
     }
 }
 
+impl super::NativeCleanup for Mysql {
+    fn check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
+        Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
+    }
+}
+
+impl super::NativeChecks for Mysql {
+    fn configuration<'s>(
+        &self,
+        source: crate::ResolvedSnapshot<'s>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        source.access().require_owner(culprit_mysql_knowledge::ID)?;
+        Ok(Some(Box::new(culprit_mysql_knowledge::checks::ConfigDiagnosis)))
+    }
+}
+
+impl super::NativeCatalogPolicy for Mysql {
+    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
+        Some(culprit_check_kit::partition_tail::PartitionPolicy::SequenceCapacity(
+            culprit_mysql_knowledge::operations::PARTITION_BOUNDS,
+        ))
+    }
+
+    fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
+        Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
+    }
+}
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Mysql {
     fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY

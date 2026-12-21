@@ -43,7 +43,9 @@ pub(super) fn index_advice_with(
         sources: &s.sources,
         reading: diagnosis::counter_reading(s, engine),
     }
-    .compose(candidates, |links| crate::native_spec(engine.resolved()).optimizer_candidates(source, plans, links))
+    .compose(candidates, |links| {
+        crate::native_spec(engine.resolved()).catalog().optimizer_candidates(source, plans, links)
+    })
 }
 
 /// Whether a statement on the child table goes through the foreign key.

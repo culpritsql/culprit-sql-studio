@@ -14,11 +14,11 @@ pub(crate) fn bind(
     source: crate::ResolvedSnapshot<'_>,
     base: &SnapshotBase,
 ) -> culprit_model::error::Result<HeldCleanupDiagnosis> {
-    let owner = crate::native_spec(source.engine());
-    let retained = owner.cleanup_check_evidence(source)?;
+    let cleanup = crate::native_spec(source.engine()).cleanup();
+    let retained = cleanup.check_evidence(source)?;
     Ok(HeldCleanupDiagnosis::bind(
         Contributed::new(crate::analysis::portable::scan_origin(source, base), retained),
-        owner.cleanup_check_words(),
+        cleanup.check_words(),
     ))
 }
 

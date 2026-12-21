@@ -25,7 +25,7 @@ pub fn apply_native_baselines(history: &impl ScanHistory, snapshot: &mut Snapsho
         earlier(&previous.id, &previous.taken_at)
             && previous.options.as_ref().is_none_or(|options| options.workload_population.is_none())
     });
-    crate::engines::native_spec_for_id(&snapshot.server.engine).apply_native_baselines(snapshot, &mut candidates);
+    crate::engines::native_spec_for_id(&snapshot.server.engine).history().apply_baselines(snapshot, &mut candidates);
 }
 
 /// How big each table was at the newest earlier scan of the same database that is old enough for a daily growth rate.

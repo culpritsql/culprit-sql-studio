@@ -150,12 +150,14 @@ fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borr
     for engine in roster.engines().map(|owner| owner.id()) {
         assert!(
             crate::engines::native_spec_for_id(&engine)
+                .pressure()
                 .connection_outcome_profile("unknown-native-source", native)
                 .is_none()
         );
         if engine != culprit_portable_roster::engine_ids::POSTGRES {
             assert!(
                 crate::engines::native_spec_for_id(&engine)
+                    .pressure()
                     .connection_outcome_profile("pg_stat_database", native)
                     .is_none()
             );

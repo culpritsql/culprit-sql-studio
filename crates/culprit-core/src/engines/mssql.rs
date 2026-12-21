@@ -30,158 +30,12 @@ impl NativeEngineSpec for Mssql {
         Some(self)
     }
 
-    fn plan_recovery(
-        &self,
-        baseline: &culprit_model::reports::digest::PlanBaseline,
-        current: &crate::SnapshotDraft,
-    ) -> culprit_checks::views::verification::PlanRecovery {
-        use culprit_checks::views::verification::PlanRecovery;
-        match culprit_mssql::plan_replacement::recovery_problem(baseline, current.workload.as_ref(), &current.sources) {
-            Some(reason) => PlanRecovery::Unproven(reason),
-            None => PlanRecovery::Confirmed,
-        }
-    }
-
-    fn explain_request_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
-        culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
-    }
-
-    fn apply_native_baselines(
-        &self,
-        current: &mut crate::SnapshotDraft,
-        previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
-    ) {
-        // Compilation counters are query-global. Use one original read, never a sum of population copies.
-        if crate::facts::mssql::query_compilation(current).is_none() {
-            return;
-        }
-        // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
-        for prior in previous {
-            if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
-                current.compilations_before = Some(baseline);
-                return;
-            }
-        }
-    }
-
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mssql::sql_lint::CONTRIBUTION
     }
 
-    fn refresh_resource_signals(
-        &self,
-        samples: &[crate::ResourceSample],
-        taken_at: &str,
-        minutes: Option<u32>,
-        pressure: &mut Option<crate::Pressure>,
-    ) {
-        if samples.is_empty() && pressure.is_none() {
-            return;
-        }
-        let pressure = pressure.get_or_insert_with(crate::Pressure::default);
-        culprit_mssql::pressure_checks::utilization::signals::refresh(
-            samples,
-            taken_at,
-            minutes,
-            &mut pressure.signals,
-        );
-    }
-
-    fn check_plan_warnings(
-        &self,
-        plan: culprit_plans::insights::PlanInput<'_>,
-        query: &crate::QueryStat,
-        insights: &[culprit_model::plan::PlanInsight],
-        statistics: &[culprit_model::catalog::StatisticsInfo],
-        tables: &[culprit_model::catalog::TableStat],
-    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
-        culprit_mssql::plan_warnings::read(
-            plan.wire(),
-            &query.id,
-            &query.text,
-            query.parameters.as_deref(),
-            insights,
-            statistics,
-            tables,
-        )
-    }
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_mssql::synthesis::catalog_projection::RetainedCatalog::default())
-    }
-
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_mssql::agent_jobs::JOBS_SECTION)
-    }
-
-    fn optimizer_candidates(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-        plans: culprit_model::engine_access::CheckPlans<'_>,
-        findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
-    ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
-        crate::analysis::checks::mssql::missing_index::advisor::candidates(source, plans, findings)
-    }
-
-    fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
-        crate::analysis::checks::mssql::missing_index::candidates::permits_table_advice(snapshot, schema, table)
-    }
-
-    fn configuration_check<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_mssql::ID)?;
-        Ok(Some(Box::new(culprit_mssql::config_check::MssqlConfigDiagnosis)))
-    }
-
-    fn worker_queue(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        access: culprit_model::engine_access::EngineAccess,
-    ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
-        culprit_mssql::worker_queue::assess(
-            &snapshot.server,
-            &snapshot.pressure.as_ref()?.base,
-            crate::analysis::support::app_queries_in(snapshot, access),
-        )
-    }
-
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
-        culprit_checks::worker_pressure::WordsPolicy {
-            idle: None,
-            fix: None,
-            queue: Some(culprit_mssql::worker_queue::words),
-        }
-    }
-
-    fn query_family_companion<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        base: &'a culprit_model::SnapshotBase,
-    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
-        source.wire().plan_cache.as_ref().map(|cache| {
-            Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
-        })
-    }
-
-    fn compiled_plan_statistics<'a>(
-        &self,
-        plan: &'a culprit_portable_roster::BuiltinPlan,
-        out: &mut Vec<(&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
-    ) {
-        use culprit_portable_roster::BuiltinPlanExt;
-        if let Some(facts) = plan.mssql_facts() {
-            out.extend(facts.statistics.iter().map(|s| (&s.relation, &s.name)));
-        }
-    }
-
-    fn explain_snapshot_cleanup(
-        &self,
-        snapshot: &mut crate::SnapshotDraft,
-        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
-    ) {
-        *out = crate::analysis::pipeline::mssql::cleanup::explain(snapshot);
     }
 
     fn digest(&self) -> &dyn NativeDigest {
@@ -192,33 +46,417 @@ impl NativeEngineSpec for Mssql {
         self
     }
 
-    fn verify_retained_cleanup_capture(
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        Some(&culprit_mssql_portable::PROFILE)
+    }
+
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_mssql::catalog::EDITOR_CATALOG)
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_mssql::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_mssql::wait_policy::WAITS
+    }
+
+    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
+        self
+    }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn commit_pipeline(&self) -> &dyn super::NativeCommitPipeline {
+        self
+    }
+
+    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
+        self
+    }
+
+    fn history(&self) -> &dyn super::NativeHistory {
+        self
+    }
+
+    fn checks(&self) -> &dyn super::NativeChecks {
+        self
+    }
+
+    fn cleanup(&self) -> &dyn super::NativeCleanup {
+        self
+    }
+
+    fn pressure(&self) -> &dyn super::NativePressure {
+        self
+    }
+
+    fn cached_plans(&self) -> &dyn super::NativeCachedPlans {
+        self
+    }
+
+    fn operational(&self) -> &dyn super::NativeOperationalReports {
+        self
+    }
+
+    fn query_history(&self) -> &dyn super::NativeQueryHistory {
+        self
+    }
+
+    fn incidents(&self) -> &dyn super::NativeIncidentReports {
+        self
+    }
+
+    fn samples(&self) -> &dyn super::NativeSamples {
+        self
+    }
+
+    fn source_scope(&self) -> &dyn super::NativeSourceScope {
+        self
+    }
+
+    fn publication(&self) -> &dyn super::NativePublication {
+        self
+    }
+
+    fn sections(&self) -> &dyn super::NativeSections {
+        self
+    }
+
+    fn requests(&self) -> &dyn super::NativeRequests {
+        self
+    }
+}
+
+impl super::NativeRequests for Mssql {
+    fn explain_pages(&self, pages: &str) -> culprit_model::Result<crate::actual::RequestPageReport> {
+        culprit_mssql::query_store::page_server_reads::report::explain_request(pages)
+    }
+
+    fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
+        let point = observation.point();
+        observation.record(
+            Signal::request(point).map(DiagnosticSignal::Mssql),
+            Signal::pages(point).map(DiagnosticSignal::Mssql),
+        );
+    }
+
+    fn reports_sql_agent_step(&self) -> bool {
+        true
+    }
+}
+
+impl super::NativeSections for Mssql {
+    fn claims_generic_section(&self, id: &str) -> bool {
+        id == culprit_mssql::suspect_pages::SOURCE
+    }
+
+    fn operational_dashboard(
         &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        rows: &mut dyn Iterator<Item = &crate::Observation>,
-    ) -> culprit_model::Result<()> {
-        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        let mut tiles = input.readings.replica_lag(
+            &input.findings,
+            Some(crate::source_id::PERFORMANCE_COUNTERS),
+            culprit_model::reports::dashboard::TileStatus::Good,
+            key!("view.dashboard.replication.none_mssql"),
+        );
+        tiles.connection_source = Some(crate::source_id::LOGINS);
+        tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
+        tiles
+    }
+
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_mssql::agent_jobs::JOBS_SECTION)
+    }
+}
+
+impl super::NativePublication for Mssql {
+    fn prepare(&self, row: &crate::Observation, document: &mut serde_json::Value) -> culprit_model::Result<()> {
+        use culprit_model::error_detail::DeliveryProblem;
+        use culprit_model::locate_error;
+        use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
+        if let crate::ObservationBody::CounterSet(sample) = &row.body
+            && culprit_mssql::publication_references::uses_database_performance_identity(
+                sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
+            )
         {
-            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
+            *document.pointer_mut("/record/data/body/data/identity").ok_or_else(|| {
+                locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
+            })? = culprit_mssql::publication_references::database_reference(
+                &sample.identity,
+                culprit_model::time::valid_local_time,
+            )?;
         }
-        source.retained_cleanup(rows).map(|_| ())
+        Ok(())
     }
 
-    fn explains_retained_cleanup_source(
+    fn restore(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        group_source: &str,
-    ) -> bool {
-        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
-        !(native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target)
-            && CleanupFamily::declared(group_source).is_some_and(CleanupFamily::explains_cleanup)
+        kind: &str,
+        details: &mut serde_json::Value,
+    ) -> culprit_model::Result<()> {
+        if culprit_mssql::publication_references::is_page_wait(kind) {
+            source.restore_page_target_reference(details)?;
+        }
+        if kind == "counter-set" {
+            source.restore_database_counter_reference(details)?;
+        }
+        Ok(())
+    }
+}
+
+impl super::NativeSourceScope for Mssql {
+    fn requires_operational_scope(&self, target: &culprit_protocol::CollectionTarget) -> bool {
+        culprit_mssql::resources::pool::is_mssql_pool_shared_target(target)
     }
 
-    fn accepts_native_plan_dataset(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
+    fn local_resource_accepts_partition(
+        &self,
+        snapshot: &crate::telemetry::StateSnapshotDescription,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+    ) -> bool {
+        crate::telemetry::mssql_local_resource_accepts_partition(snapshot, target, partition)
+    }
+
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
+        match target {
+            culprit_protocol::CollectionTarget::Shared(_) => true,
+            culprit_protocol::CollectionTarget::Database(database) => {
+                culprit_mssql::native_failures::extended_events::owns_database_events(database, source)
+            }
+            culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
+        }
+    }
+
+    fn claims_scoped_sample_history_source(&self, source: &str) -> bool {
+        source == culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
+            || source == crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
+    }
+
+    fn permits_unidentified_failure_member(
+        &self,
+        target: &culprit_protocol::CollectionTarget,
+        partition: &culprit_protocol::SourcePartition,
+        source: &str,
+    ) -> bool {
+        culprit_mssql::native_failures::extended_events::permits_unidentified_member(target, partition, source)
+    }
+
+    fn focused_references_complete(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        references: &crate::telemetry::ObservationReferences,
+    ) -> bool {
+        references.mssql_focused_complete(source)
+    }
+}
+
+impl super::NativeSamples for Mssql {
+    fn accepts_space(&self) -> bool {
+        true
+    }
+
+    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
+        culprit_mssql::resources::counter_samples::claims_mssql_counter_set(sample, source)
+    }
+
+    fn valid_portable_counter_set(
+        &self,
+        sample: &culprit_model::native_counters::NativeCounterSet,
+        observed: &culprit_protocol::ObservedSample<'_>,
+    ) -> bool {
+        culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
+    }
+
+    fn unscoped_verdict(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        row: &crate::Observation,
+    ) -> culprit_model::Result<Option<bool>> {
+        Ok(match &row.body {
+            crate::ObservationBody::CounterSet(sample) => {
+                Some(source.accepts_unscoped_counter_set(sample, &row.observed_sample())?)
+            }
+            crate::ObservationBody::OperationalSpace(point) => Some(point.fits_source(source)),
+            _ => None,
+        })
+    }
+
+    fn wait_counter_fits_source(
+        &self,
+        row: &culprit_protocol::wait_semantics::WaitCounterObservation,
+        source: &crate::telemetry::CollectionDescription,
+    ) -> bool {
+        crate::telemetry::mssql_wait_counter_fits_source(row, source)
+    }
+}
+
+impl super::NativeIncidentReports for Mssql {
+    fn validate_dataset(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        point: Option<&crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        crate::retained_synthesis::checks_synthesis::explanations::mssql::incident_sample(dataset, point).map(|_| ())
+    }
+
+    fn explain_dataset(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        original: &crate::evidence::NativeProjection<'_>,
+        position: usize,
+        engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
+        out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
+    ) -> culprit_model::Result<()> {
+        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
+            dataset, original, position, engine,
+        )?;
+        Ok(())
+    }
+
+    fn job_context<'a>(
+        &self,
+        original: &'a crate::evidence::NativeProjection<'a>,
+        out: &mut Option<
+            Box<
+                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
+            >,
+        >,
+    ) {
+        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original);
+    }
+
+    fn focused_lock_guidance(
+        &self,
+        head: &culprit_model::ActivityKey,
+        wait_type: &str,
+        lock: &crate::blocking::LockWait,
+    ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
+        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock, |native| match native {
+            crate::blocking::NativeLockEvidence::MssqlObject(point) => Some(point.as_ref()),
+            _ => None,
+        })
+    }
+}
+
+impl super::NativeQueryHistory for Mssql {
+    fn accepts_properties(&self, history: &culprit_protocol::QueryHistoryDescription) -> bool {
+        culprit_mssql::query_store::page_server_reads::declared_availability(Some(history)).is_ok()
+    }
+
+    fn page_reads_match(
+        &self,
+        row: &crate::telemetry::RuntimeMeasurement,
+        history: Option<&culprit_protocol::QueryHistoryDescription>,
+    ) -> bool {
+        culprit_mssql::query_store::page_server_reads::matches_declaration(row, history)
+    }
+
+    fn retained_page_summary(
+        &self,
+        rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
+            '_,
+            crate::telemetry::TelemetryRecord,
+            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
+        >],
+        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
+        culprit_mssql::query_store::page_server_reads::retained_summary(rows, limitations)
+    }
+
+    fn episode_interval(
+        &self,
+        episode: &crate::telemetry::DiagnosticEpisode,
+        out: &mut Option<culprit_model::time::TelemetryInterval>,
+    ) {
+        use crate::telemetry::{
+            DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind,
+        };
+        use culprit_protocol::TelemetryRange;
+        if let (
+            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
+            DiagnosticPopulation::Source {
+                source: DiagnosticSourceKind::QueryHistory,
+                range: TelemetryRange::NativeInterval { interval },
+            },
+        ) = (&episode.signal, &episode.scope.population)
+            && native.query_history().is_some()
+        {
+            *out = Some(interval.clone());
+        }
+    }
+}
+
+impl super::NativeOperationalReports for Mssql {
+    fn supports_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
+        crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset).is_some()
+    }
+
+    fn populate_dataset(
+        &self,
+        dataset: crate::telemetry::NativeDataset,
+        original: &crate::evidence::NativeProjection<'_>,
+        snapshot: &mut crate::SnapshotDraft,
+        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        let project = crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset)
+            .ok_or_else(|| {
+                culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
+            })?;
+        project(original, snapshot, measured)
+    }
+
+    fn populate_snapshot(
+        &self,
+        original: &crate::evidence::NativeProjection<'_>,
+        header: &crate::telemetry::StateSnapshotDescription,
+        snapshot: &mut crate::SnapshotDraft,
+        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
+    ) -> culprit_model::Result<()> {
+        crate::retained_synthesis::collected_evidence::mssql::apply_operational_population(
+            snapshot, original, header, measured,
+        )
+    }
+
+    fn explain_local_report(
+        &self,
+        kind: crate::LocalCaptureAnalysisKind,
+        read: &crate::telemetry::CapturedOperationalRead,
+        context: culprit_protocol::NativeReadContext,
+        access: culprit_model::engine_access::EngineAccess,
+        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
+    ) {
+        if let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind {
+            *out = Some(kind.explain_retained_read(read, context, access));
+        }
+    }
+}
+
+impl super::NativeCachedPlans for Mssql {
+    fn matches_request(
+        &self,
+        provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
+        request: &culprit_protocol::RetainedActualPlanRequest,
+    ) -> bool {
+        provenance.matches_request(request)
+    }
+
+    fn accepts_dataset(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
         matches!(
             dataset,
             crate::telemetry::SnapshotDataset::Native(crate::telemetry::NativeDataset::Mssql(
@@ -227,7 +465,7 @@ impl NativeEngineSpec for Mssql {
         )
     }
 
-    fn explain_native_plan_statement(
+    fn explain_statement(
         &self,
         definition: &crate::telemetry::ObjectDefinitionRecord,
         input: &crate::telemetry::catalog::BoundPlan<'_>,
@@ -259,348 +497,185 @@ impl NativeEngineSpec for Mssql {
             },
         ));
     }
+}
 
-    fn supports_native_operational_dataset(&self, dataset: crate::telemetry::NativeDataset) -> bool {
-        crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset).is_some()
+impl super::NativePressure for Mssql {
+    fn refresh_resource_signals(
+        &self,
+        samples: &[crate::ResourceSample],
+        taken_at: &str,
+        minutes: Option<u32>,
+        pressure: &mut Option<crate::Pressure>,
+    ) {
+        if samples.is_empty() && pressure.is_none() {
+            return;
+        }
+        let pressure = pressure.get_or_insert_with(crate::Pressure::default);
+        culprit_mssql::pressure_checks::utilization::signals::refresh(
+            samples,
+            taken_at,
+            minutes,
+            &mut pressure.signals,
+        );
     }
 
-    fn populate_native_operational(
+    fn worker_queue(
         &self,
-        dataset: crate::telemetry::NativeDataset,
-        original: &crate::evidence::NativeProjection<'_>,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        let project = crate::retained_synthesis::collected_evidence::mssql::operational_projection(dataset)
-            .ok_or_else(|| {
-                culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
-            })?;
-        project(original, snapshot, measured)
-    }
-
-    fn populate_operational_snapshot(
-        &self,
-        original: &crate::evidence::NativeProjection<'_>,
-        header: &crate::telemetry::StateSnapshotDescription,
-        snapshot: &mut crate::SnapshotDraft,
-        measured: &mut culprit_evidence::original_projection::finding::OperationalEvidence,
-    ) -> culprit_model::Result<()> {
-        crate::retained_synthesis::collected_evidence::mssql::apply_operational_population(
-            snapshot, original, header, measured,
+        snapshot: &crate::SnapshotDraft,
+        access: culprit_model::engine_access::EngineAccess,
+    ) -> Option<culprit_check_kit::worker_queue::WorkerQueue> {
+        culprit_mssql::worker_queue::assess(
+            &snapshot.server,
+            &snapshot.pressure.as_ref()?.base,
+            crate::analysis::support::app_queries_in(snapshot, access),
         )
     }
 
-    fn retained_page_summary(
-        &self,
-        rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
-            '_,
-            crate::telemetry::TelemetryRecord,
-            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
-        >],
-        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
-        culprit_mssql::query_store::page_server_reads::retained_summary(rows, limitations)
-    }
-
-    fn episode_query_history_interval(
-        &self,
-        episode: &crate::telemetry::DiagnosticEpisode,
-        out: &mut Option<culprit_model::time::TelemetryInterval>,
-    ) {
-        use crate::telemetry::{
-            DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind,
-        };
-        use culprit_protocol::TelemetryRange;
-        if let (
-            DiagnosticSignal::OriginalObservation { condition: DiagnosticOriginalCondition::Mssql(native), .. },
-            DiagnosticPopulation::Source {
-                source: DiagnosticSourceKind::QueryHistory,
-                range: TelemetryRange::NativeInterval { interval },
-            },
-        ) = (&episode.signal, &episode.scope.population)
-            && native.query_history().is_some()
-        {
-            *out = Some(interval.clone());
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: None,
+            fix: None,
+            queue: Some(culprit_mssql::worker_queue::words),
         }
-    }
-
-    fn retained_job_context<'a>(
-        &self,
-        original: &'a crate::evidence::NativeProjection<'a>,
-        out: &mut Option<
-            Box<
-                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
-            >,
-        >,
-    ) {
-        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original);
-    }
-
-    fn validate_native_incident_dataset(
-        &self,
-        dataset: crate::telemetry::NativeDataset,
-        point: Option<&crate::Observation>,
-    ) -> culprit_model::Result<()> {
-        crate::retained_synthesis::checks_synthesis::explanations::mssql::incident_sample(dataset, point).map(|_| ())
-    }
-
-    fn explain_native_incident_dataset(
-        &self,
-        dataset: crate::telemetry::NativeDataset,
-        original: &crate::evidence::NativeProjection<'_>,
-        position: usize,
-        engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
-        out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
-    ) -> culprit_model::Result<()> {
-        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
-            dataset, original, position, engine,
-        )?;
-        Ok(())
-    }
-
-    fn explain_local_snapshot_report(
-        &self,
-        kind: crate::LocalCaptureAnalysisKind,
-        read: &crate::telemetry::CapturedOperationalRead,
-        context: culprit_protocol::NativeReadContext,
-        access: culprit_model::engine_access::EngineAccess,
-        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
-    ) {
-        if let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind {
-            *out = Some(kind.explain_retained_read(read, context, access));
-        }
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_mssql_portable::PROFILE)
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_mssql::catalog::EDITOR_CATALOG)
-    }
-
-    fn operational_dashboard(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        let mut tiles = input.readings.replica_lag(
-            &input.findings,
-            Some(crate::source_id::PERFORMANCE_COUNTERS),
-            culprit_model::reports::dashboard::TileStatus::Good,
-            key!("view.dashboard.replication.none_mssql"),
-        );
-        tiles.connection_source = Some(crate::source_id::LOGINS);
-        tiles.statistics_warning = culprit_mssql::query_store::settings::storage_warning(input.readings.settings);
-        tiles
-    }
-
-    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
-        use crate::telemetry::{DiagnosticSignal, MssqlDiagnosticSignal as Signal};
-        let point = observation.point();
-        observation.record(
-            Signal::request(point).map(DiagnosticSignal::Mssql),
-            Signal::pages(point).map(DiagnosticSignal::Mssql),
-        );
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_mssql::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_mssql::wait_policy::WAITS
-    }
-
-    fn focused_lock_guidance(
-        &self,
-        head: &culprit_model::ActivityKey,
-        wait_type: &str,
-        lock: &crate::blocking::LockWait,
-    ) -> Option<(culprit_model::i18n::Message, culprit_model::i18n::Message)> {
-        culprit_mssql::activity::locks::focused_lock_guidance(head, wait_type, lock, |native| match native {
-            crate::blocking::NativeLockEvidence::MssqlObject(point) => Some(point.as_ref()),
-            _ => None,
-        })
-    }
-
-    fn requires_local_catalog_owner_without_incarnation(&self) -> bool {
-        true
-    }
-
-    fn accepts_operational_space_sample(&self) -> bool {
-        true
-    }
-
-    fn claims_counter_set(&self, sample: &culprit_model::native_counters::NativeCounterSet, source: &str) -> bool {
-        culprit_mssql::resources::counter_samples::claims_mssql_counter_set(sample, source)
-    }
-
-    fn valid_portable_counter_set(
-        &self,
-        sample: &culprit_model::native_counters::NativeCounterSet,
-        observed: &culprit_protocol::ObservedSample<'_>,
-    ) -> bool {
-        culprit_mssql::resources::counter_samples::CounterReadBinding::from_observation(sample, observed).is_some()
-    }
-
-    fn unscoped_operational_sample_verdict(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        row: &crate::Observation,
-    ) -> culprit_model::Result<Option<bool>> {
-        Ok(match &row.body {
-            crate::ObservationBody::CounterSet(sample) => {
-                Some(source.accepts_unscoped_counter_set(sample, &row.observed_sample())?)
-            }
-            crate::ObservationBody::OperationalSpace(point) => Some(point.fits_source(source)),
-            _ => None,
-        })
-    }
-
-    fn accepts_query_history_properties(&self, history: &culprit_protocol::QueryHistoryDescription) -> bool {
-        culprit_mssql::query_store::page_server_reads::declared_availability(Some(history)).is_ok()
-    }
-
-    fn runtime_page_reads_match_history(
-        &self,
-        row: &crate::telemetry::RuntimeMeasurement,
-        history: Option<&culprit_protocol::QueryHistoryDescription>,
-    ) -> bool {
-        culprit_mssql::query_store::page_server_reads::matches_declaration(row, history)
-    }
-
-    fn wait_counter_fits_source(
-        &self,
-        row: &culprit_protocol::wait_semantics::WaitCounterObservation,
-        source: &crate::telemetry::CollectionDescription,
-    ) -> bool {
-        crate::telemetry::mssql_wait_counter_fits_source(row, source)
     }
 
     fn has_positive_worker_queue(&self, row: &crate::Observation) -> bool {
         row.mssql_has_positive_worker_queue()
     }
+}
 
-    fn prepare_operational_publication(
+impl super::NativeCleanup for Mssql {
+    fn explain_snapshot(
         &self,
-        row: &crate::Observation,
-        document: &mut serde_json::Value,
+        snapshot: &mut crate::SnapshotDraft,
+        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
+    ) {
+        *out = crate::analysis::pipeline::mssql::cleanup::explain(snapshot);
+    }
+
+    fn verify_capture(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        native: &crate::telemetry::StateSnapshotDescription,
+        rows: &mut dyn Iterator<Item = &crate::Observation>,
     ) -> culprit_model::Result<()> {
-        use culprit_model::error_detail::DeliveryProblem;
-        use culprit_model::locate_error;
-        use culprit_mssql::resources::performance::PERFORMANCE_COUNTER_PROFILE_PROPERTY;
-        if let crate::ObservationBody::CounterSet(sample) = &row.body
-            && culprit_mssql::publication_references::uses_database_performance_identity(
-                sample.properties.get(PERFORMANCE_COUNTER_PROFILE_PROPERTY).map(String::as_str),
-            )
+        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target
         {
-            *document.pointer_mut("/record/data/body/data/identity").ok_or_else(|| {
-                locate_error!(DeliveryProblem::Integrity.error(), "evidence.operational_projection.counter_identity")
-            })? = culprit_mssql::publication_references::database_reference(
-                &sample.identity,
-                culprit_model::time::valid_local_time,
-            )?;
+            return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
         }
-        Ok(())
+        source.retained_cleanup(rows).map(|_| ())
     }
 
-    fn restore_published_observation(
+    fn explains_source(
         &self,
         source: &crate::telemetry::CollectionDescription,
-        kind: &str,
-        details: &mut serde_json::Value,
-    ) -> culprit_model::Result<()> {
-        if culprit_mssql::publication_references::is_page_wait(kind) {
-            source.restore_page_target_reference(details)?;
-        }
-        if kind == "counter-set" {
-            source.restore_database_counter_reference(details)?;
-        }
-        Ok(())
-    }
-
-    fn reports_sql_agent_step(&self) -> bool {
-        true
-    }
-
-    fn claims_generic_section(&self, id: &str) -> bool {
-        id == culprit_mssql::suspect_pages::SOURCE
-    }
-
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, source: &str) -> bool {
-        match target {
-            culprit_protocol::CollectionTarget::Shared(_) => true,
-            culprit_protocol::CollectionTarget::Database(database) => {
-                culprit_mssql::native_failures::extended_events::owns_database_events(database, source)
-            }
-            culprit_protocol::CollectionTarget::ConfiguredConnection(_) => false,
-        }
-    }
-
-    fn requires_operational_scope(&self, target: &culprit_protocol::CollectionTarget) -> bool {
-        culprit_mssql::resources::pool::is_mssql_pool_shared_target(target)
-    }
-
-    fn claims_scoped_sample_history_source(&self, source: &str) -> bool {
-        source == culprit_mssql::resources::readable_history::MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
-            || source == crate::telemetry::MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE
-    }
-
-    fn permits_unidentified_failure_member(
-        &self,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-        source: &str,
+        native: &crate::telemetry::StateSnapshotDescription,
+        group_source: &str,
     ) -> bool {
-        culprit_mssql::native_failures::extended_events::permits_unidentified_member(target, partition, source)
-    }
-
-    fn local_resource_accepts_partition(
-        &self,
-        snapshot: &crate::telemetry::StateSnapshotDescription,
-        target: &culprit_protocol::CollectionTarget,
-        partition: &culprit_protocol::SourcePartition,
-    ) -> bool {
-        crate::telemetry::mssql_local_resource_accepts_partition(snapshot, target, partition)
-    }
-
-    fn focused_references_complete(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        references: &crate::telemetry::ObservationReferences,
-    ) -> bool {
-        references.mssql_focused_complete(source)
-    }
-
-    fn retained_plan_matches_request(
-        &self,
-        provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
-        request: &culprit_protocol::RetainedActualPlanRequest,
-    ) -> bool {
-        provenance.matches_request(request)
-    }
-
-    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
-        self
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
-
-    fn commit_pipeline(&self) -> &dyn super::NativeCommitPipeline {
-        self
+        use culprit_mssql::operations::reads::cleanup::CleanupFamily;
+        !(native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target)
+            && CleanupFamily::declared(group_source).is_some_and(CleanupFamily::explains_cleanup)
     }
 }
 
+impl super::NativeChecks for Mssql {
+    fn configuration<'s>(
+        &self,
+        source: crate::ResolvedSnapshot<'s>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        source.access().require_owner(culprit_mssql::ID)?;
+        Ok(Some(Box::new(culprit_mssql::config_check::MssqlConfigDiagnosis)))
+    }
+
+    fn query_family_companion<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        base: &'a culprit_model::SnapshotBase,
+    ) -> Option<Box<dyn culprit_check_kit::Check + 'a>> {
+        source.wire().plan_cache.as_ref().map(|cache| {
+            Box::new(culprit_mssql::plan_cache::PlanCacheCheck::bind(base, cache)) as Box<dyn culprit_check_kit::Check>
+        })
+    }
+
+    fn compiled_plan_statistics<'a>(
+        &self,
+        plan: &'a culprit_portable_roster::BuiltinPlan,
+        out: &mut Vec<(&'a culprit_model::PlanRelationName, &'a culprit_model::SqlIdent)>,
+    ) {
+        use culprit_portable_roster::BuiltinPlanExt;
+        if let Some(facts) = plan.mssql_facts() {
+            out.extend(facts.statistics.iter().map(|s| (&s.relation, &s.name)));
+        }
+    }
+
+    fn plan_warnings(
+        &self,
+        plan: culprit_plans::insights::PlanInput<'_>,
+        query: &crate::QueryStat,
+        insights: &[culprit_model::plan::PlanInsight],
+        statistics: &[culprit_model::catalog::StatisticsInfo],
+        tables: &[culprit_model::catalog::TableStat],
+    ) -> culprit_check_kit::plan_warnings::NativeWarnings {
+        culprit_mssql::plan_warnings::read(
+            plan.wire(),
+            &query.id,
+            &query.text,
+            query.parameters.as_deref(),
+            insights,
+            statistics,
+            tables,
+        )
+    }
+}
+
+impl super::NativeHistory for Mssql {
+    fn apply_baselines(
+        &self,
+        current: &mut crate::SnapshotDraft,
+        previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
+    ) {
+        // Compilation counters are query-global. Use one original read, never a sum of population copies.
+        if crate::facts::mssql::query_compilation(current).is_none() {
+            return;
+        }
+        // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
+        for prior in previous {
+            if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
+                current.compilations_before = Some(baseline);
+                return;
+            }
+        }
+    }
+
+    fn plan_recovery(
+        &self,
+        baseline: &culprit_model::reports::digest::PlanBaseline,
+        current: &crate::SnapshotDraft,
+    ) -> culprit_checks::views::verification::PlanRecovery {
+        use culprit_checks::views::verification::PlanRecovery;
+        match culprit_mssql::plan_replacement::recovery_problem(baseline, current.workload.as_ref(), &current.sources) {
+            Some(reason) => PlanRecovery::Unproven(reason),
+            None => PlanRecovery::Confirmed,
+        }
+    }
+}
+
+impl super::NativeCatalogPolicy for Mssql {
+    fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
+        crate::analysis::checks::mssql::missing_index::candidates::permits_table_advice(snapshot, schema, table)
+    }
+
+    fn optimizer_candidates(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+        plans: culprit_model::engine_access::CheckPlans<'_>,
+        findings: &culprit_check_kit::index_findings::links::CatalogLinks<'_>,
+    ) -> Vec<culprit_model::reports::advice::IndexCandidate> {
+        crate::analysis::checks::mssql::missing_index::advisor::candidates(source, plans, findings)
+    }
+}
 impl super::NativeCommitPipeline for Mssql {
     fn is_log_space(&self, point: &culprit_mssql::resources::space::OperationalSpace) -> bool {
         culprit_mssql::commit_evidence::is_log_space(point)

@@ -113,7 +113,7 @@ pub fn present_query_progress_with(
     if progress.running != Some(true) || progress.session_context.is_some() {
         progress.page_server_reads = None;
     } else if let Some(pages) = progress.page_server_reads.as_deref() {
-        progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).explain_request_pages(pages)?));
+        progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).requests().explain_pages(pages)?));
     }
 
     progress.summarize_nodes();

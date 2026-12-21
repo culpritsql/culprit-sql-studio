@@ -53,9 +53,9 @@ impl<'s> CheckContext<'s> {
     pub(super) fn scans(&self) -> Result<&PreparedScans<'s>> {
         self.scans
             .get_or_init(|| {
-                let owner = crate::native_spec(self.source.engine());
+                let policy = crate::native_spec(self.source.engine()).catalog();
                 PreparedScans::admit(self.catalog()?, self.scan(), self.source.roster(), |schema, table| {
-                    owner.permits_table_index_advice(self.source.wire(), schema, table)
+                    policy.permits_table_index_advice(self.source.wire(), schema, table)
                 })
             })
             .as_ref()

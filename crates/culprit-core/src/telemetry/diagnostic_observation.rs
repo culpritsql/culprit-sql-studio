@@ -155,7 +155,7 @@ fn signals(
             statement_identity: row.statement_identity.clone(),
         });
     }
-    owner.observe_request_waits(RequestWaitObservation { point: row, signals: &mut signals });
+    owner.requests().observe_waits(RequestWaitObservation { point: row, signals: &mut signals });
     signals
 }
 

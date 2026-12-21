@@ -1,13 +1,5 @@
-use super::{CollectionDescription, RetainedAccess, SnapshotCaptureHeader, SourceObservation};
-use culprit_evidence::original_projection::catalog::{CatalogPolicy, CatalogScope, CatalogSource, ReadOwner};
-
-pub(crate) fn policy(engine: RetainedAccess<'_>) -> CatalogPolicy {
-    let owner = crate::native_spec(engine.owner());
-    CatalogPolicy {
-        requires_local_owner_without_incarnation: owner.requires_local_catalog_owner_without_incarnation(),
-        shares_cluster_catalog: owner.shares_cluster_catalog_across_nodes(),
-    }
-}
+use super::{CollectionDescription, SnapshotCaptureHeader, SourceObservation};
+use culprit_evidence::original_projection::catalog::{CatalogScope, CatalogSource, ReadOwner};
 
 impl CatalogSource for CollectionDescription {
     type NativeDataset = crate::telemetry::NativeDataset;

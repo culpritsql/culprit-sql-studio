@@ -66,23 +66,21 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
     for engine in roster.engines().map(|owner| owner.id()) {
         let expected = (engine == culprit_portable_roster::engine_ids::YUGABYTE)
             .then(|| ysql_node_member("0123456789abcdef0123456789abcdef").unwrap());
-        assert_eq!(
-            crate::engines::native_spec_for_id(&engine).statement_counter_member(&identity),
-            expected,
-            "{engine:?}"
-        );
+        assert_eq!(crate::engines::native_spec_for_id(&engine).statements().member(&identity), expected, "{engine:?}");
     }
     let mut legacy = identity.clone();
     legacy.qualifiers.remove("toplevel");
     assert!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-            .statement_counter_member(&legacy)
+            .statements()
+            .member(&legacy)
             .is_some()
     );
     legacy.qualifiers.insert("future_native_dimension".into(), "retained".into());
     assert!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-            .statement_counter_member(&legacy)
+            .statements()
+            .member(&legacy)
             .is_some()
     );
     for key in ["node", "userid", "database_oid"] {
@@ -90,7 +88,8 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
         missing.qualifiers.remove(key);
         assert!(
             crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statement_counter_member(&missing)
+                .statements()
+                .member(&missing)
                 .is_none(),
             "{key}"
         );
@@ -110,7 +109,8 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
         changed.qualifiers.insert(key.into(), value.into());
         assert!(
             crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statement_counter_member(&changed)
+                .statements()
+                .member(&changed)
                 .is_none(),
             "{key}={value}"
         );
@@ -120,7 +120,8 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
         changed.query_id = query.into();
         assert!(
             crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::YUGABYTE)
-                .statement_counter_member(&changed)
+                .statements()
+                .member(&changed)
                 .is_none(),
             "{query}"
         );
@@ -150,7 +151,7 @@ fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_fronte
             _ => unreachable!("fixture owner outside the built-in roster"),
         };
         assert_eq!(
-            super::native_spec(fixture_owner).partition_policy().is_some(),
+            super::native_spec(fixture_owner).catalog().partition_policy().is_some(),
             expected == PartitionTail::FromCatalog,
             "{engine:?}"
         );

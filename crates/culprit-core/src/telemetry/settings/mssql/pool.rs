@@ -26,7 +26,7 @@ pub fn mssql_pool_settings_membership(source: &CollectionDescription) -> Result<
 
 impl CollectionDescription {
     pub fn accepts_setting(&self, row: &SettingObservation) -> bool {
-        crate::engines::native_spec_for_id(&self.target.engine()).accepts_setting(self, row)
+        <dyn crate::NativeSettings>::accepts_setting(self, row)
     }
 
     pub(crate) fn mssql_accepts_setting(&self, row: &SettingObservation) -> bool {

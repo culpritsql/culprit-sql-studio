@@ -3,7 +3,7 @@ use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::{Engine, PartitionTail};
 
 pub(super) fn policy(engine: Engine) -> Option<PartitionPolicy> {
-    admitted(engine.spec(), crate::engines::native_spec(engine).partition_policy())
+    admitted(engine.spec(), crate::engines::native_spec(engine).catalog().partition_policy())
 }
 
 pub(crate) fn admitted(profile: &culprit_model::Profile, policy: Option<PartitionPolicy>) -> Option<PartitionPolicy> {

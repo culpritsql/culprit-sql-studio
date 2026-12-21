@@ -38,18 +38,6 @@ impl NativeEngineSpec for Sqlite {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
-        Some(culprit_sqlite_knowledge::checks::CLEANUP_CHECK_WORDS)
-    }
-
-    fn configuration_check<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_sqlite_knowledge::ID)?;
-        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
-    }
-
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
     }
@@ -58,6 +46,44 @@ impl NativeEngineSpec for Sqlite {
         Some(culprit_sqlite_knowledge::catalog::EDITOR_CATALOG)
     }
 
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_sqlite_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_sqlite_knowledge::wait_policy::WAITS
+    }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
+        self
+    }
+
+    fn history(&self) -> &dyn super::NativeHistory {
+        self
+    }
+
+    fn checks(&self) -> &dyn super::NativeChecks {
+        self
+    }
+
+    fn cleanup(&self) -> &dyn super::NativeCleanup {
+        self
+    }
+
+    fn sections(&self) -> &dyn super::NativeSections {
+        self
+    }
+}
+
+impl super::NativeSections for Sqlite {
     fn operational_dashboard(
         &self,
         input: &OperationalDashboard<'_>,
@@ -69,16 +95,26 @@ impl NativeEngineSpec for Sqlite {
             guidance::REPLICATION_EMPTY,
         )
     }
+}
 
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_sqlite_knowledge::wait_policy::RULES
+impl super::NativeCleanup for Sqlite {
+    fn check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
+        Some(culprit_sqlite_knowledge::checks::CLEANUP_CHECK_WORDS)
     }
+}
 
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_sqlite_knowledge::wait_policy::WAITS
+impl super::NativeChecks for Sqlite {
+    fn configuration<'s>(
+        &self,
+        source: crate::ResolvedSnapshot<'s>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        source.access().require_owner(culprit_sqlite_knowledge::ID)?;
+        Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
     }
+}
 
-    fn compare_engine_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
+impl super::NativeHistory for Sqlite {
+    fn compare_observations(&self, previous: &crate::SnapshotDraft, current: &mut crate::SnapshotDraft) {
         if let Some(health) = crate::facts::sqlite::file_health_mut(current) {
             health.record_baseline(
                 crate::facts::sqlite::file_health(previous),
@@ -87,13 +123,15 @@ impl NativeEngineSpec for Sqlite {
         }
     }
 
-    fn snapshot_baseline_reference<'a>(
+    fn baseline_reference<'a>(
         &self,
         snapshot: &'a crate::SnapshotDraft,
     ) -> Option<&'a culprit_model::measurement::CounterReading> {
         crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
     }
+}
 
+impl super::NativeCatalogPolicy for Sqlite {
     fn table_ddl_source(
         &self,
         table: &crate::TableStat,
@@ -101,16 +139,7 @@ impl NativeEngineSpec for Sqlite {
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source(table.is_virtual())
     }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
 }
-
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Sqlite {
     fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_sqlite_knowledge::analysis_policy::EVIDENCE_POLICY

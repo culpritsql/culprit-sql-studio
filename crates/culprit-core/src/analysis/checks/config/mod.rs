@@ -18,6 +18,8 @@ check!(ConfigCheck: culprit_check_kit::settings::CONFIGURATION, kit = run);
 
 pub(crate) fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {
     let source = context.source;
-    let Some(check) = crate::native_spec(source.engine()).configuration_check(source)? else { return Ok(Vec::new()) };
+    let Some(check) = crate::native_spec(source.engine()).checks().configuration(source)? else {
+        return Ok(Vec::new());
+    };
     context.evaluate(check.as_ref())
 }

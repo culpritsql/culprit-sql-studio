@@ -32,6 +32,13 @@ fn facts<'a>(original: &'a NativeProjection<'a>) -> impl Iterator<Item = Option<
 }
 
 impl CatalogProjection for RetainedCatalog {
+    fn scope(&self) -> culprit_evidence::original_projection::catalog::CatalogPolicy {
+        culprit_evidence::original_projection::catalog::CatalogPolicy {
+            requires_local_owner_without_incarnation: true,
+            shares_cluster_catalog: false,
+        }
+    }
+
     fn qualify(&self, selection: &mut CatalogSelection<'_, TelemetryRecord>) {
         selection.require_complete_partitions(|original| MssqlFact::complete_partitions(facts(original)));
         let originals = selection.originals();

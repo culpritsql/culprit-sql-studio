@@ -159,7 +159,9 @@ mod telemetry_finding {
             baseline: Option<&PlanBaseline>,
         ) -> Option<String> {
             self.coverage().finding_absence_problem(finding, check, queries, baseline, |baseline| {
-                crate::engines::native_spec_for_id(&self.snapshot.server.engine).plan_recovery(baseline, &self.snapshot)
+                crate::engines::native_spec_for_id(&self.snapshot.server.engine)
+                    .history()
+                    .plan_recovery(baseline, &self.snapshot)
             })
         }
     }

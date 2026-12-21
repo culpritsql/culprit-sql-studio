@@ -9,9 +9,7 @@ impl CollectionDescription {
     /// A shared pool Operational snapshot needs its native authority even when no rows are read.
     pub(super) fn requires_operational_scope(&self) -> bool {
         self.observation.snapshot().is_some_and(|snapshot| snapshot.dataset == SnapshotDataset::Operational)
-            && <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
-                spec.requires_operational_scope(&self.target)
-            })
+            && <dyn crate::NativeSourceScope>::for_target(&self.target).requires_operational_scope(&self.target)
     }
 
     /// Structural native-instance census ownership; storage authenticity and selected-source admission stay separate.
@@ -53,7 +51,7 @@ impl CollectionDescription {
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
             return scope.source_history(self, header).is_some();
         }
-        if <dyn crate::NativeEngineSpec>::any_engine_claims_scoped_sample_history_source(&self.source) {
+        if <dyn crate::NativeSourceScope>::any_engine_claims_scoped_sample_history_source(&self.source) {
             return false;
         }
         if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {
@@ -73,9 +71,11 @@ impl CollectionDescription {
             scope: None,
         } = &self.observation
         {
-            return <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
-                spec.local_resource_accepts_partition(snapshot, &self.target, &self.partition)
-            });
+            return <dyn crate::NativeSourceScope>::for_target(&self.target).local_resource_accepts_partition(
+                snapshot,
+                &self.target,
+                &self.partition,
+            );
         }
         if let Some(valid) = SourceObservation::focused_partition(self) {
             return valid;
@@ -85,9 +85,11 @@ impl CollectionDescription {
         }
         if !self.partition.is_qualified()
             && self.observation.collection() == TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures)
-            && <dyn crate::NativeEngineSpec>::with_engine(&self.target.engine(), |spec| {
-                spec.permits_unidentified_failure_member(&self.target, &self.partition, &self.source)
-            })
+            && <dyn crate::NativeSourceScope>::for_target(&self.target).permits_unidentified_failure_member(
+                &self.target,
+                &self.partition,
+                &self.source,
+            )
         {
             return true;
         }

@@ -45,8 +45,10 @@ pub(crate) fn snapshot_read<'a>(
     engine.require_owner(read.engine())?;
     let (source, _) = read.singleton_envelope().ok_or_else(|| locate_error!(invalid()))?;
     let context = read.jobs_context().ok_or_else(|| locate_error!(invalid()))?;
-    let declaration =
-        crate::native_spec(engine.resolved()).jobs_declaration().ok_or(culprit_model::EngineRefusal::InvalidSource)?;
+    let declaration = crate::native_spec(engine.resolved())
+        .sections()
+        .jobs_declaration()
+        .ok_or(culprit_model::EngineRefusal::InvalidSource)?;
     if !declaration.owns(&engine.id(), source) {
         return Err(culprit_model::EngineRefusal::InvalidSource.into());
     }

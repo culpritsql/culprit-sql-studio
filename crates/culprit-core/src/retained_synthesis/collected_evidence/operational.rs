@@ -26,8 +26,9 @@ pub fn supports_operational(original: &NativeProjection<'_>) -> bool {
         && (source.observation.events().is_some()
             || source.observation.snapshot().is_some_and(|snapshot| match snapshot.dataset {
                 SnapshotDataset::Operational | SnapshotDataset::Cleanup => true,
-                SnapshotDataset::Native(dataset) => crate::engines::native_spec_for_id(&source.target.engine())
-                    .supports_native_operational_dataset(dataset),
+                SnapshotDataset::Native(dataset) => {
+                    crate::engines::native_spec_for_id(&source.target.engine()).operational().supports_dataset(dataset)
+                }
                 _ => false,
             }))
 }
@@ -114,14 +115,14 @@ pub(crate) fn analyze_operational_original_registered(
         }
         contributions = projection.contributions(&read)?;
     } else if let Some(header) = source.observation.snapshot() {
-        let spec = crate::native_spec(engine.owner());
+        let operational = crate::native_spec(engine.owner()).operational();
         match header.dataset {
             SnapshotDataset::Operational | SnapshotDataset::Cleanup => {
                 CapturedRows::<crate::Observation>::verified_points(original)?;
-                spec.populate_operational_snapshot(original, header, &mut snapshot, &mut measured)?;
+                operational.populate_snapshot(original, header, &mut snapshot, &mut measured)?;
             }
             SnapshotDataset::Native(dataset) => {
-                spec.populate_native_operational(dataset, original, &mut snapshot, &mut measured)?;
+                operational.populate_dataset(dataset, original, &mut snapshot, &mut measured)?;
             }
             _ => return Err(locate_error!(invalid())),
         }

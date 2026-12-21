@@ -25,7 +25,7 @@ impl HistoryDomain for NativeRange {
         rows: &[RuntimeRow<'_, TelemetryRecord, Self::Pages>],
         limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
     ) -> Option<Box<Self::PageSummary>> {
-        <dyn crate::NativeEngineSpec>::retained_page_summary_for_rows(rows, limitations)
+        <dyn crate::NativeQueryHistory>::retained_page_summary_for_rows(rows, limitations)
     }
 
     fn query_source(source: &CollectionDescription) -> Result<Option<QuerySource<'_>>> {

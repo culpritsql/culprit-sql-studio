@@ -56,8 +56,8 @@ impl ReportSection {
                 {
                     return false;
                 }
-                let owner = crate::engines::native_spec_for_id(&header.provenance.engine);
-                let Some(declaration) = owner.jobs_declaration() else { return false };
+                let sections = crate::engines::native_spec_for_id(&header.provenance.engine).sections();
+                let Some(declaration) = sections.jobs_declaration() else { return false };
                 return declaration
                     .checked_title(
                         &culprit_model::i18n::ReportText::from(&header.title),
@@ -157,7 +157,7 @@ impl SectionSet {
 
     pub(crate) fn is_bound_to(&self, snapshot: &SnapshotDraft) -> bool {
         let mut ids = std::collections::BTreeSet::new();
-        let owner = crate::engines::native_spec_for_id(&snapshot.server.engine);
+        let sections = crate::engines::native_spec_for_id(&snapshot.server.engine).sections();
         self.0.iter().all(|section| {
             let header = section.header();
             let origin = &header.provenance;
@@ -167,7 +167,7 @@ impl SectionSet {
                 && origin.scan_id.as_deref() == Some(snapshot.id.as_str())
                 && origin.taken_at.as_str() == snapshot.taken_at
                 && origin.database == snapshot.identity
-                && owner.permits_generic_section(&header.id)
+                && sections.permits_generic_section(&header.id)
         })
     }
 }

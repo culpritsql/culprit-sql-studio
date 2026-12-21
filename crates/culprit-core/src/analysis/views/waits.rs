@@ -65,6 +65,8 @@ fn explain_observations(
     let engine = source.engine();
     let profile = engine.spec();
     let spec = crate::native_spec(engine);
+    let rules = spec.wait_rules();
+    let report_notes = spec.waits().report_notes;
     culprit_checks::views::waits::explain(WaitsInput {
         engine,
         server: &snapshot.server,
@@ -72,11 +74,11 @@ fn explain_observations(
         workload: snapshot.workload.as_ref(),
         display_workload: display.workload.as_ref(),
         pressure: snapshot.pressure.as_ref().map(|pressure| &pressure.base),
-        native_wait_mechanism: &|native_type| spec.wait_rules().mechanism(native_type),
+        native_wait_mechanism: &|native_type| rules.mechanism(native_type),
         plan_rules: source.policies().plan_for_engine(engine),
         activity: activity(display, profile),
         engine_notes: &|scope| {
-            (spec.waits().report_notes)(culprit_check_kit::wait_policy::WaitReportInput {
+            report_notes(culprit_check_kit::wait_policy::WaitReportInput {
                 server: &display.server,
                 settings: &display.settings,
                 sources: &display.sources,

@@ -29,34 +29,66 @@ pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: EngineAccess) -> Vec
         rows.columns.sort_by_key(|column| column.ordinal);
     }
     let empty = TableRows::default();
+    let renderer = TableDdlRenderer::new(engine);
     snapshot
         .tables
         .iter()
         .map(|table| {
             let rows = catalog.get(&(table.schema.as_str(), table.name.as_str())).unwrap_or(&empty);
-            table_ddl_refs(engine, table, &rows.columns, &rows.indexes, &rows.foreign_keys)
+            renderer.render(table, &rows.columns, &rows.indexes, &rows.foreign_keys)
         })
         .collect()
 }
 
-fn table_ddl_refs(
-    engine: EngineAccess,
-    table: &TableStat,
-    columns: &[&ColumnInfo],
-    indexes: &[&IndexStat],
-    outgoing_foreign_keys: &[&ForeignKey],
-) -> TableDdl {
-    let primary_key = indexes.iter().copied().find(|index| index.is_primary_key);
-    let source = crate::native_spec(engine.resolved()).table_ddl_source(table, primary_key);
-    TableDefinition {
-        table: &table.base,
-        columns,
-        primary_key: primary_key.map(|index| &index.base),
-        outgoing_foreign_keys,
+struct TableDdlRenderer {
+    profile: &'static culprit_model::Profile,
+    policy: &'static dyn crate::NativeCatalogPolicy,
+}
+
+impl TableDdlRenderer {
+    fn new(engine: EngineAccess) -> Self {
+        Self { profile: engine.profile(), policy: crate::native_spec(engine.resolved()).catalog() }
     }
-    .render(engine.profile(), source, indexes.iter().map(|index| &index.base))
+
+    fn render(
+        &self,
+        table: &TableStat,
+        columns: &[&ColumnInfo],
+        indexes: &[&IndexStat],
+        outgoing_foreign_keys: &[&ForeignKey],
+    ) -> TableDdl {
+        let primary_key = indexes.iter().copied().find(|index| index.is_primary_key);
+        let source = self.policy.table_ddl_source(table, primary_key);
+        TableDefinition {
+            table: &table.base,
+            columns,
+            primary_key: primary_key.map(|index| &index.base),
+            outgoing_foreign_keys,
+        }
+        .render(self.profile, source, indexes.iter().map(|index| &index.base))
+    }
 }
 
 #[cfg(test)]
 #[path = "tests/catalog_ddls.rs"]
 mod catalog_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::lookup_observer::observe_policy;
+    use culprit_portable_roster::{builtin_roster, engine_ids};
+
+    #[test]
+    fn one_catalog_policy_renders_all_table_definitions_for_an_owner() {
+        let roster = builtin_roster();
+        for id in [engine_ids::POSTGRES, engine_ids::MYSQL, engine_ids::MSSQL] {
+            let engine = EngineAccess::admitted(roster.require(&id).unwrap());
+            let snapshot = crate::analysis::waits::snapshot_with(id.clone());
+            assert!(snapshot.tables.len() > 1, "{id}");
+            let (definitions, _, lookups, _) = observe_policy(|| snapshot_table_ddls_for(&snapshot, engine));
+            assert_eq!(definitions.len(), snapshot.tables.len(), "{id}");
+            assert_eq!(lookups, 1, "{id}");
+        }
+    }
+}

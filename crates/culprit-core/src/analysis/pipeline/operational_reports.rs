@@ -98,7 +98,7 @@ const SHARED: &[Step] = &[
         report.project(
             |snapshot, access| {
                 let mut out = None;
-                crate::engines::native_spec(access.resolved()).explain_snapshot_cleanup(snapshot, &mut out);
+                crate::engines::native_spec(access.resolved()).cleanup().explain_snapshot(snapshot, &mut out);
                 out
             },
             SharedDetail::Cleanup,

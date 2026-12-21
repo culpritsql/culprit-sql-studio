@@ -38,6 +38,7 @@ impl<'a> NativeFailureRead<'a> {
     pub fn bind(source: &'a CollectionDescription) -> Option<Self> {
         let acquisition = SourceObservation::failure_acquisition(source)?;
         if !crate::engines::native_spec_for_id(acquisition.engine())
+            .source_scope()
             .permits_failure_history_target(&source.target, &source.source)
         {
             return None;

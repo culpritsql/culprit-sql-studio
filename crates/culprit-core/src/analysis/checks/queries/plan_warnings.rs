@@ -17,7 +17,7 @@ pub(crate) fn bind(
     let plans = source.plans();
     let snapshot = source.wire();
     culprit_check_kit::statement_handle::verify_plan_rows(base, source.wire().queries())?;
-    let native = crate::native_spec(source.engine());
+    let checks = crate::native_spec(source.engine()).checks();
     for (position, _) in scan.application_queries() {
         let query = &snapshot.queries()[position];
         readings.extend(WarningRead::from_query(
@@ -27,7 +27,7 @@ pub(crate) fn bind(
             plans,
             culprit_portable_roster::PLAN_REGISTRATIONS,
             |plan, insights| {
-                native.check_plan_warnings(plan, query, insights, &base.fields().statistics, &base.fields().tables)
+                checks.plan_warnings(plan, query, insights, &base.fields().statistics, &base.fields().tables)
             },
         ));
     }

@@ -125,9 +125,7 @@ impl ObservationReferences {
         let verified = source_rechecked
             && self.diagnostics_complete(source)
             && source.is_none_or(|source| {
-                <dyn crate::NativeEngineSpec>::with_engine(&source.target.engine(), |spec| {
-                    spec.focused_references_complete(source, self)
-                })
+                <dyn crate::NativeSourceScope>::for_target(&source.target).focused_references_complete(source, self)
             });
         let observation = source.map(|source| &source.observation);
         let sources =

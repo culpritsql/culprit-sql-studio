@@ -215,7 +215,7 @@ fn postgres_target_never_falls_back_to_mysql_replication_or_mssql_coverage_limit
     .into();
 
     // Even if an unclaimed source carries MySQL channel properties ("io_running" = "No", "sql_running" = "No"),
-    // a PostgreSQL target must evaluate strictly its own NativeEngineSpec and never fall through to MySQL rules.
+    // a PostgreSQL target must use its own replication policy and never fall through to MySQL rules.
     let mysql_shaped_set = NativeCounterSet {
         ratios: Vec::new(),
         ratio_gaps: Vec::new(),

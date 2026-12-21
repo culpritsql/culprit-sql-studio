@@ -30,6 +30,40 @@ impl NativeEngineSpec for ClickHouse {
         Some(culprit_clickhouse_knowledge::reads::EDITOR_CATALOG)
     }
 
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        Some(reads::TERMINAL_HISTORY_WORDING)
+    }
+
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_clickhouse_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_clickhouse_knowledge::wait_policy::WAITS
+    }
+
+    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
+        self
+    }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
+        self
+    }
+
+    fn sections(&self) -> &dyn super::NativeSections {
+        self
+    }
+}
+
+impl super::NativeSections for ClickHouse {
     fn operational_dashboard(&self, input: &OperationalDashboard<'_>) -> OperationalTiles {
         use culprit_checks::views::dashboard::family_in;
         use culprit_model::finding::DashboardSignalSlot;
@@ -44,19 +78,9 @@ impl NativeEngineSpec for ClickHouse {
         );
         OperationalTiles::new(health, replication)
     }
+}
 
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        Some(reads::TERMINAL_HISTORY_WORDING)
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_clickhouse_knowledge::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_clickhouse_knowledge::wait_policy::WAITS
-    }
-
+impl super::NativeCatalogPolicy for ClickHouse {
     fn table_ddl_source(
         &self,
         _table: &crate::TableStat,
@@ -64,20 +88,7 @@ impl NativeEngineSpec for ClickHouse {
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source()
     }
-
-    fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
-        self
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
 }
-
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for ClickHouse {
     fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_clickhouse_knowledge::analysis_policy::EVIDENCE_POLICY

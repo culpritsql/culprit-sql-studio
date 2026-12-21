@@ -29,8 +29,8 @@ fn explain_read(read: &StatementCounterRead<'_>, engine: EngineAccess) -> Result
     if let Some(context) = read.context() {
         engine.require_owner(context.target.engine())?;
     }
-    let owner = crate::native_spec(engine.resolved());
-    culprit_checks::views::statement_work::explain(read, |point| owner.statement_retries(point))
+    let statements = crate::native_spec(engine.resolved()).statements();
+    culprit_checks::views::statement_work::explain(read, |point| statements.retries(point))
 }
 
 #[cfg(test)]

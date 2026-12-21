@@ -43,6 +43,7 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
     ] {
         let native = row(&name.to_ascii_lowercase(), 1, CounterNature::Cumulative);
         let policy = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL)
+            .pressure()
             .connection_outcome_profile("global-status", &native)
             .unwrap();
         assert_eq!(policy.metrics.len(), 1);
@@ -61,17 +62,22 @@ fn source_schema_and_engine_ownership_do_not_fall_back_from_lookalike_names() {
     let native = row("Connections", 0, CounterNature::Cumulative);
     assert!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL)
+            .pressure()
             .connection_outcome_profile("session-status", &native)
             .is_none()
     );
     assert!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL)
+            .pressure()
             .connection_outcome_profile("global-status", &row("Questions", 0, CounterNature::Cumulative))
             .is_none()
     );
     for engine in roster.engines().map(|owner| owner.id()) {
         assert_eq!(
-            crate::engines::native_spec_for_id(&engine).connection_outcome_profile("global-status", &native).is_some(),
+            crate::engines::native_spec_for_id(&engine)
+                .pressure()
+                .connection_outcome_profile("global-status", &native)
+                .is_some(),
             engine == culprit_portable_roster::engine_ids::MYSQL,
             "{engine:?}"
         );
@@ -121,6 +127,7 @@ fn current_thread_gauges_keep_their_native_nature_and_unknown_statuses_gain_no_m
     ] {
         let native = row(name, 0, CounterNature::Gauge);
         let profile = crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL)
+            .pressure()
             .connection_outcome_profile("global-status", &native)
             .unwrap();
         assert_eq!(profile.metrics[0].kind, expected);
@@ -129,6 +136,7 @@ fn current_thread_gauges_keep_their_native_nature_and_unknown_statuses_gain_no_m
     let native = row("sessions_fatal", 2, CounterNature::Cumulative);
     assert!(
         crate::engines::native_spec_for_id(&culprit_portable_roster::engine_ids::MYSQL)
+            .pressure()
             .connection_outcome_profile("global-status", &native)
             .is_none()
     );

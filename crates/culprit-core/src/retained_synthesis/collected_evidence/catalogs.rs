@@ -15,7 +15,7 @@ mod mssql;
 mod projection;
 pub use projection::CatalogProjection;
 pub(crate) use projection::{SettingsOnly, project_sqlite_catalog};
-pub mod selection;
+mod selection;
 mod settings;
 
 #[derive(Default)]
@@ -43,9 +43,10 @@ impl CatalogContext {
         originals: &[&NativeProjection<'_>],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        let selection = CatalogInputs::<NativeRange>::companions(primary, originals)
-            .select(selection::policy(engine), engine.roster())?;
-        Self::project_selection(selection, engine)
+        let projection = crate::native_spec(engine.owner()).retained_catalog();
+        let selection =
+            CatalogInputs::<NativeRange>::companions(primary, originals).select(projection.scope(), engine.roster())?;
+        Self::project_selection(selection, &engine.id(), projection)
     }
 
     pub fn from_catalog_primary_in(
@@ -66,18 +67,19 @@ impl CatalogContext {
     ) -> Result<(Self, RetainedAccess<'r>)> {
         let inputs = CatalogInputs::<NativeRange>::standalone(primary, originals)?;
         let engine = admit()?;
-        let selection = inputs.select(selection::policy(engine), engine.roster())?;
-        let context = Self::project_selection(selection, engine)?;
+        let projection = crate::native_spec(engine.owner()).retained_catalog();
+        let selection = inputs.select(projection.scope(), engine.roster())?;
+        let context = Self::project_selection(selection, &engine.id(), projection)?;
         Ok((context, engine))
     }
 
     pub(in crate::retained_synthesis) fn project_selection(
         mut selection: CatalogSelection<'_, TelemetryRecord>,
-        engine: RetainedAccess<'_>,
+        owner: &culprit_model::EngineId,
+        mut projection: Box<dyn CatalogProjection>,
     ) -> Result<Self> {
         let primary = selection.primary();
         let role = selection.role();
-        let mut projection = crate::native_spec(engine.owner()).retained_catalog();
         projection.qualify(&mut selection);
         let (heads, issues) = selection.into_parts();
         let mut context = Self {
@@ -85,9 +87,8 @@ impl CatalogContext {
             coverage: CatalogCoverage::with_issues(issues),
             ..Default::default()
         };
-        let owner = engine.id();
         for (index, original) in heads {
-            context.project(index, original, &owner, projection.as_mut())?;
+            context.project(index, original, owner, projection.as_mut())?;
         }
         projection.finish(&mut context);
         if matches!(role, CatalogRole::Companion) && !context.inputs().is_empty() {

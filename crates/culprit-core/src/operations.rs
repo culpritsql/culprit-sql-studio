@@ -71,7 +71,7 @@ fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: culprit_mo
                 reference: Some(reference.clone()),
             });
     }
-    crate::engines::native_spec_for_id(&id).compare_engine_observations(previous, current);
+    crate::engines::native_spec_for_id(&id).history().compare_observations(previous, current);
 }
 
 #[cfg(test)]

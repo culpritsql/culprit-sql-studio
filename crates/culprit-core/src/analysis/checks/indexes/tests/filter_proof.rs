@@ -221,7 +221,7 @@ fn single_statement_selection_matches_the_catalog_scan_and_excludes_monitoring()
                 access.profile(),
                 &IndexCatalogRows::from_snapshot(&snapshot),
                 |schema, table| {
-                    crate::native_spec(access.resolved()).permits_table_index_advice(&snapshot, schema, table)
+                    crate::native_spec(access.resolved()).catalog().permits_table_index_advice(&snapshot, schema, table)
                 },
             )
         };

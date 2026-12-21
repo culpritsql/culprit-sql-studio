@@ -47,7 +47,7 @@ fn project_snapshot(
     report: Option<&JobsReport>,
 ) -> Result<Option<JobsSection<JobEntryRow>>> {
     let snapshot = source.wire();
-    if let Some(declaration) = crate::native_spec(source.engine()).jobs_declaration() {
+    if let Some(declaration) = crate::native_spec(source.engine()).sections().jobs_declaration() {
         let origin = SectionProvenance {
             engine: source.engine().id(),
             scan_id: Some(snapshot.id.clone()),
@@ -64,7 +64,7 @@ fn project_snapshot(
 /// A verified original supplies the native namespace and acquisition clock for publication.
 pub fn retained_section(owner: Engine, report: &JobsReport) -> Result<JobsSection<JobEntryRow>> {
     let context = &report.context;
-    let declaration = crate::native_spec(owner).jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
+    let declaration = crate::native_spec(owner).sections().jobs_declaration().ok_or(EngineRefusal::InvalidSource)?;
     let origin = SectionProvenance {
         engine: context.target.engine(),
         scan_id: None,

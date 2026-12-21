@@ -51,9 +51,9 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
         return Err(DeliveryProblem::UnsupportedSchema.error());
     }
     let groups = CapturedState::from_original(original)?;
-    let owner = crate::engines::native_spec_for_id(&source.target.engine());
+    let cleanup = crate::engines::native_spec_for_id(&source.target.engine()).cleanup();
     let mut rows = groups.iter().flat_map(|group| group.rows().iter().copied());
-    owner.verify_retained_cleanup_capture(source, native, &mut rows)?;
+    cleanup.verify_capture(source, native, &mut rows)?;
     if let Some(roster) = roster {
         roster.require(&source.target.engine())?;
         culprit_evidence::original_projection::admit_records_in(
@@ -67,7 +67,7 @@ fn from_original_impl(original: &NativeProjection<'_>, roster: Option<&Roster>) 
     let mut sources = Vec::new();
     for group in groups {
         let outcome = group.outcome()?;
-        if owner.explains_retained_cleanup_source(source, native, &group.coverage.source) {
+        if cleanup.explains_source(source, native, &group.coverage.source) {
             sources.push(outcome);
             observations.extend(group.into_rows());
         }
@@ -114,20 +114,20 @@ mod tests {
                 continuity: SourceContinuity::Unverified,
                 observation: SourceObservation::Snapshot { snapshot: native.clone(), header: None, scope: None },
             };
-            let spec = crate::engines::native_spec_for_id(&engine);
+            let cleanup = crate::engines::native_spec_for_id(&engine).cleanup();
             for mssql_cleanup_source in [
                 crate::source_id::OPEN_TRANSACTIONS,
                 crate::source_id::VERSION_STORE,
                 crate::source_id::PERSISTENT_VERSION_STORE,
             ] {
                 assert!(
-                    !spec.explains_retained_cleanup_source(&source, &native, mssql_cleanup_source),
+                    !cleanup.explains_source(&source, &native, mssql_cleanup_source),
                     "{engine:?} must never claim MSSQL cleanup family source {mssql_cleanup_source}"
                 );
             }
             let mut empty = std::iter::empty();
             assert!(
-                spec.verify_retained_cleanup_capture(&source, &native, &mut empty).is_err(),
+                cleanup.verify_capture(&source, &native, &mut empty).is_err(),
                 "{engine:?} operational capture must not validate through MSSQL cleanup rules"
             );
         }
@@ -152,11 +152,7 @@ mod tests {
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Snapshot { snapshot: mssql_native.clone(), header: None, scope: None },
         };
-        let mssql_spec = crate::engines::native_spec_for_id(&engine_ids::MSSQL);
-        assert!(mssql_spec.explains_retained_cleanup_source(
-            &mssql_source,
-            &mssql_native,
-            crate::source_id::OPEN_TRANSACTIONS
-        ));
+        let mssql_cleanup = crate::engines::native_spec_for_id(&engine_ids::MSSQL).cleanup();
+        assert!(mssql_cleanup.explains_source(&mssql_source, &mssql_native, crate::source_id::OPEN_TRANSACTIONS));
     }
 }

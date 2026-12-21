@@ -116,7 +116,7 @@ pub(crate) fn profiles(
     let policy = std::cell::OnceCell::new();
     move |row| {
         policy
-            .get_or_init(|| crate::engines::native_spec_for_id(&owner))
+            .get_or_init(|| crate::engines::native_spec_for_id(&owner).pressure())
             .connection_outcome_profile(&row.source, &row.counters)
     }
 }

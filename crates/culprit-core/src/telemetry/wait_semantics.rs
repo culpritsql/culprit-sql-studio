@@ -20,7 +20,7 @@ impl WaitCounterBinding for WaitCounterObservation {
     }
 
     fn fits_source(&self, source: &super::CollectionDescription) -> bool {
-        crate::engines::native_spec_for_id(&source.target.engine()).wait_counter_fits_source(self, source)
+        crate::engines::native_spec_for_id(&source.target.engine()).samples().wait_counter_fits_source(self, source)
     }
 }
 

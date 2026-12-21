@@ -68,7 +68,7 @@ pub fn analyze_statement_counters_in<'a>(
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let mut projected = None;
-    crate::native_spec(engine.owner()).project_retained_statement_counters(&counters, originals, &mut projected)?;
+    crate::native_spec(engine.owner()).statements().project_retained(&counters, originals, &mut projected)?;
     let Some((workload, observations, partial, query_evidence)) = projected else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };

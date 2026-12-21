@@ -26,7 +26,8 @@ pub fn append(
     for (focus, answer) in episode.source_reads.initial_answers() {
         let Some(selected) = select_originals(originals, focus, answer)? else {
             if let Some(limitation) = crate::engines::native_spec_for_id(&episode.scope.target.engine())
-                .missing_source_read_answer_limitation(answer)
+                .incidents()
+                .missing_read_limitation(answer)
             {
                 explanation.limitations.push(limitation);
             }

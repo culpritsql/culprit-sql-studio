@@ -15,7 +15,7 @@ fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>>
 
 pub(crate) fn bind<'a>(source: ResolvedSnapshot<'a>, base: &'a SnapshotBase) -> FamilyChecks<'a> {
     let policy = source.policies().statements_for(source.engine()).family;
-    let companion = crate::native_spec(source.engine()).query_family_companion(source, base);
+    let companion = crate::native_spec(source.engine()).checks().query_family_companion(source, base);
     FamilyChecks { base, portable: QueryFamilyDiagnosis::new(policy), companion }
 }
 

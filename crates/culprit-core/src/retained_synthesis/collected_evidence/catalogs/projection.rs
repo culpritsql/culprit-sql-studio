@@ -10,6 +10,13 @@ use culprit_model::{EngineId, derived_diagnosis::DerivedContextIssue as Issue, l
 /// Native joins are scoped to one admitted catalog selection. The completed
 /// catalog only retains the material used by checks and its original provenance.
 pub trait CatalogProjection {
+    fn scope(&self) -> culprit_evidence::original_projection::catalog::CatalogPolicy {
+        culprit_evidence::original_projection::catalog::CatalogPolicy {
+            requires_local_owner_without_incarnation: false,
+            shares_cluster_catalog: false,
+        }
+    }
+
     fn qualify(&self, _selection: &mut super::CatalogSelection<'_, TelemetryRecord>) {}
 
     fn project(

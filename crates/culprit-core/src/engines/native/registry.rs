@@ -53,6 +53,11 @@ impl<'a> Registry<'a> {
         self.entries().find(|entry| entry.id() == id)
     }
 
+    /// A typed wire owner can select its validator without resolving an unrelated portable profile.
+    pub(super) fn select<T>(&self, id: &EngineId, select: impl FnOnce(&'static dyn NativeEngineSpec) -> T) -> T {
+        select(self.find(id).map_or(&super::Portable, |owner| owner.spec))
+    }
+
     /// Absence permits generic validation. An ambiguous native claim must fail closed.
     pub(super) fn claimant(
         &self,

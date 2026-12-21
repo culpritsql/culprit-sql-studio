@@ -35,7 +35,8 @@ impl<'a> JobHistory<'a> {
         let context = slot.get_or_init(|| {
             let mut out = None;
             crate::engines::native_spec_for_id(&original.source().target.engine())
-                .retained_job_context(original, &mut out);
+                .incidents()
+                .job_context(original, &mut out);
             out
         });
         match context {

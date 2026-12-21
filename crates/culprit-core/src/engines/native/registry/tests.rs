@@ -30,6 +30,12 @@ impl NativeEngineSpec for Seventh {
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         super::super::Portable.waits()
     }
+    fn sections(&self) -> &dyn crate::NativeSections {
+        self
+    }
+}
+
+impl crate::NativeSections for Seventh {
     fn claims_generic_section(&self, id: &str) -> bool {
         id == "test-section"
     }
@@ -41,8 +47,9 @@ fn one_native_entry_supplies_selection_claims_and_analysis_without_granting_admi
     extended.push(Registration { spec: &Seventh, policy: &POLICY });
     let registry = Registry::new(&extended).unwrap();
     assert_eq!(registry.entries().last().unwrap().id(), &SEVENTH);
-    assert!(registry.find(&SEVENTH).unwrap().spec.claims_generic_section("test-section"));
-    let claimant = registry.claimant(|spec| spec.claims_generic_section("test-section")).ok().flatten().unwrap();
+    assert!(registry.find(&SEVENTH).unwrap().spec.sections().claims_generic_section("test-section"));
+    let claimant =
+        registry.claimant(|spec| spec.sections().claims_generic_section("test-section")).ok().flatten().unwrap();
     assert_eq!(claimant.id(), &SEVENTH);
     let shipped = culprit_portable_roster::builtin_roster();
     assert!(shipped.require(&SEVENTH).is_err());

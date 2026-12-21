@@ -21,10 +21,10 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>) -> culprit_model::error:
         database: snapshot.identity.clone(),
         taken_at: UtcInstant::parse(&snapshot.taken_at)?,
     };
-    let owner = crate::native_spec(engine);
+    let pressure = crate::native_spec(engine).pressure();
     let queue =
-        owner.worker_queue(snapshot, EngineAccess::admitted(engine)).map(|queue| Contributed::new(origin, queue));
-    Ok(WorkerPressureDiagnosis::bind(queue, owner.worker_pressure_words()))
+        pressure.worker_queue(snapshot, EngineAccess::admitted(engine)).map(|queue| Contributed::new(origin, queue));
+    Ok(WorkerPressureDiagnosis::bind(queue, pressure.worker_pressure_words()))
 }
 
 fn run(context: &CheckContext<'_>) -> culprit_model::error::Result<Vec<Finding>> {

@@ -17,14 +17,14 @@ pub(crate) fn bind<'a>(
     let queries = source.wire().queries();
     let plans = source.plans();
     let access = source.access();
-    let owner = crate::native_spec(source.engine());
+    let checks = crate::native_spec(source.engine()).checks();
     let captured = scan
         .application_queries()
         .filter_map(|(position, _)| {
             let plan = crate::analysis::support::check_query_plan(queries.get(position)?, Some(plans))?.wire();
             access.require_owner(plan.engine_id()).ok()?;
             let mut names = Vec::new();
-            owner.compiled_plan_statistics(plan, &mut names);
+            checks.compiled_plan_statistics(plan, &mut names);
             (!names.is_empty()).then_some((position, names))
         })
         .collect();

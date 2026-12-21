@@ -77,9 +77,8 @@ impl dyn NativeReplication {
         has_topology: bool,
     ) -> bool {
         match owner {
-            Some(engine) => <dyn super::NativeEngineSpec>::with_engine(engine, |spec| {
-                spec.replication().topology_coverage_valid(source, has_topology)
-            }),
+            Some(engine) => registry::builtin()
+                .select(engine, |spec| spec.replication().topology_coverage_valid(source, has_topology)),
             None => {
                 !has_topology
                     && registry::builtin()

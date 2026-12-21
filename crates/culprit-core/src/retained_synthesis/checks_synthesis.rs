@@ -28,11 +28,7 @@ mod operational;
 mod settings;
 mod statement_counters;
 use crate::retained_synthesis::{
-    collected_evidence::{
-        self, RetainedCatalogAnalysis,
-        catalogs::{CatalogContext, selection::policy},
-        native_operations::NativeMeaning,
-    },
+    collected_evidence::{self, RetainedCatalogAnalysis, catalogs::CatalogContext, native_operations::NativeMeaning},
     report_parts::ReportPartsBuilder,
 };
 type IncidentReferences<'a> = culprit_evidence::original_projection::references::ReferenceIndex<'a, TelemetryRecord>;
@@ -108,9 +104,10 @@ impl ChecksSynthesizer {
         culprit_evidence::original_projection::admit_originals_in(originals, roster)?;
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let builder = self.report_builder.as_deref().unwrap_or(self.pipeline.as_ref());
-        let catalog = CatalogInputs::<NativeRange>::replay(&selection, policy(engine), roster)?;
+        let projection = crate::native_spec(engine.owner()).retained_catalog();
+        let catalog = CatalogInputs::<NativeRange>::replay(&selection, projection.scope(), roster)?;
         let role = catalog.selection.role();
-        let context = CatalogContext::project_selection(catalog.selection, engine)?;
+        let context = CatalogContext::project_selection(catalog.selection, &engine.id(), projection)?;
         let (standalone_catalog, catalogs) = match role {
             culprit_protocol::synthesis_catalog::CatalogRole::Primary => {
                 let report = collected_evidence::catalog_findings::analyze_selected(primary, context, builder, engine)?;

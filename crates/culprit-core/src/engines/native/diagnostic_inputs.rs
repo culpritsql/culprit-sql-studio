@@ -55,6 +55,6 @@ impl dyn NativeDiagnosticInputs {
         target: &CollectionTarget,
         qualify: impl FnOnce(&dyn NativeDiagnosticInputs) -> R,
     ) -> R {
-        <dyn super::NativeEngineSpec>::with_engine(&target.engine(), |spec| qualify(spec.diagnostic_inputs()))
+        super::registry::builtin().select(&target.engine(), |spec| qualify(spec.diagnostic_inputs()))
     }
 }

@@ -53,7 +53,7 @@ pub(super) fn operational(
         fact.prepare_publication(native)?;
     }
     let input = &mut native.document;
-    crate::engines::native_spec_for_id(&source.target.engine()).prepare_operational_publication(row, input)?;
+    crate::engines::native_spec_for_id(&source.target.engine()).publication().prepare(row, input)?;
     if let ObservationBody::DiagnosticRevision(revision) = &row.body {
         // The authenticated recovery description owns every original native scope. This opaque reference also
         // preserves older replica epochs without duplicating private database or compute-member identity.

@@ -34,7 +34,7 @@ pub(crate) fn bind_unused<'a>(
     scans: &PreparedScans<'a>,
 ) -> culprit_model::error::Result<UnusedCheck<'a>> {
     let catalog = scans.catalog();
-    let invalid = crate::native_spec(source.engine()).invalid_index_check(source, scans)?;
+    let invalid = crate::native_spec(source.engine()).checks().invalid_index(source, scans)?;
     Ok(UnusedCheck { portable: CatalogCheck::bind(catalog.clone(), CatalogRule::Unused), invalid })
 }
 

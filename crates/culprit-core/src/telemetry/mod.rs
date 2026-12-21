@@ -330,7 +330,7 @@ pub type CollectionRequest = culprit_protocol::CollectionRequestFields<Collectio
 
 impl culprit_protocol::collection_selection::SnapshotAdmission<ActivityObservation> for NativeDataset {
     fn permits_settings_source(source: &str, subject: &CollectionSubject) -> bool {
-        <dyn crate::engines::NativeEngineSpec>::permits_any_settings_source(source, subject)
+        <dyn crate::NativeSettings>::permits_any_settings_source(source, subject)
     }
 
     fn validate_focus(
@@ -524,16 +524,12 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         return Ok(true);
     }
     if let ObservationBody::CounterSet(sample) = &row.body
-        && !<dyn crate::engines::NativeEngineSpec>::counter_set_fits_owner(
-            sample,
-            row.source.as_str(),
-            &source.target.engine(),
-        )
+        && !<dyn crate::NativeSamples>::counter_set_fits_owner(sample, row.source.as_str(), &source.target.engine())
     {
         return Ok(false);
     }
     if let Some(accepted) =
-        crate::engines::native_spec_for_id(&source.target.engine()).unscoped_operational_sample_verdict(source, row)?
+        crate::engines::native_spec_for_id(&source.target.engine()).samples().unscoped_verdict(source, row)?
     {
         return Ok(accepted);
     }

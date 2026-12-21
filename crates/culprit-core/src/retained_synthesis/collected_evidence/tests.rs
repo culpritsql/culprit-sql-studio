@@ -314,7 +314,7 @@ fn local_settings(target: CollectionTarget) -> CollectionDescription {
 fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
     let engine = culprit_portable_roster::engine_ids::YUGABYTE;
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = catalogs::selection::policy(RetainedAccess::resolve(&roster, engine.clone()).unwrap());
+    let policy = crate::native_spec(roster.require(&engine).unwrap()).retained_catalog().scope();
     let mut database =
         culprit_model::identity::DatabaseIdentity::server(engine, "orders", "cluster.example.test", 5433, None);
     database.incarnation = Some("orders-owner".into());
@@ -335,7 +335,7 @@ fn shared_cluster_catalogs_do_not_make_settings_portable_across_nodes() {
 fn only_the_history_acquisition_can_qualify_settings_from_a_specific_local_owner() {
     let (mut primary, _) = captures::orders_history();
     let roster = culprit_portable_roster::builtin_roster();
-    let policy = catalogs::selection::policy(RetainedAccess::resolve(&roster, primary.target.engine()).unwrap());
+    let policy = crate::native_spec(roster.require(&primary.target.engine()).unwrap()).retained_catalog().scope();
     let mut local = local_settings(primary.target.clone());
     let SourceObservation::QueryHistory(history) = &mut primary.observation else { unreachable!() };
     history.acquisition_owner = None;

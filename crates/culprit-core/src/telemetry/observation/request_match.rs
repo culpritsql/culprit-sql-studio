@@ -20,7 +20,7 @@ impl CollectionDescription {
             ));
         }
         if let Some(history) = self.query_history()
-            && !crate::engines::native_spec_for_id(&self.target.engine()).accepts_query_history_properties(history)
+            && !crate::engines::native_spec_for_id(&self.target.engine()).query_history().accepts_properties(history)
         {
             return Err(locate_error!(
                 CollectionStop::InvalidPage.error(),

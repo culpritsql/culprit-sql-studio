@@ -24,109 +24,137 @@ impl NativeEngineSpec for Postgres {
         Some(self)
     }
 
-    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
-        Some(culprit_check_kit::partition_tail::PartitionPolicy::TableBloat(
-            culprit_postgres_knowledge::family::partition_bound::BOUNDS,
-        ))
-    }
-
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn cleanup_check_evidence(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-    ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
-        let snapshot = source.wire();
-        let Some(retention) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref()) else {
-            return Ok(Vec::new());
-        };
-        culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
-            .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
-        Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_postgres_knowledge::catalog_scan::archive::Archive::default())
     }
 
-    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
-        Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
-    }
-
-    fn configuration_check<'s>(
-        &self,
-        source: crate::ResolvedSnapshot<'s>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
-        source.access().require_owner(culprit_postgres_knowledge::ID)?;
-        let snapshot = source.wire();
-        let observed =
-            crate::analysis::checks::config::kit::Bound::from_snapshot(snapshot, snapshot.postgres_configuration())?
-                .into_contribution();
-        Ok(Some(Box::new(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis::bind(observed))))
-    }
-
-    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
-        use culprit_postgres_knowledge::family::connection_limit_words as connections;
-        culprit_checks::worker_pressure::WordsPolicy {
-            idle: Some(connections::idle),
-            fix: Some(connections::fix),
-            queue: None,
-        }
-    }
-
-    fn invalid_index_check<'a>(
-        &self,
-        source: crate::ResolvedSnapshot<'a>,
-        scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
-    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
-        crate::analysis::checks::postgres::invalid_index_check(source, scans)
-    }
-
-    fn explain_snapshot_cleanup(
-        &self,
-        snapshot: &mut crate::SnapshotDraft,
-        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
-    ) {
-        *out = crate::analysis::pipeline::postgres_cleanup::explain(snapshot);
-    }
-
     fn session_census(&self) -> &dyn super::NativeCensus {
         &super::postgres_family::SessionCensus
     }
 
-    fn verify_retained_cleanup_capture(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        rows: &mut dyn Iterator<Item = &crate::Observation>,
-    ) -> culprit_model::Result<()> {
-        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
-        {
-            culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holders(
-                &source.target,
-                &source.partition,
-                native,
-                rows.map(crate::Observation::retention_row),
-            )
-        } else {
-            Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
-        }
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        Some(&culprit_postgres_portable::PROFILE)
     }
 
-    fn explains_retained_cleanup_source(
-        &self,
-        source: &crate::telemetry::CollectionDescription,
-        native: &crate::telemetry::StateSnapshotDescription,
-        _group_source: &str,
-    ) -> bool {
-        native.dataset == crate::telemetry::SnapshotDataset::Cleanup
-            && source.partition == culprit_protocol::SourcePartition::Target
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
 
-    fn project_retained_statement_counters<'a>(
+    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
+        &culprit_postgres_knowledge::wait_policy::RULES
+    }
+
+    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
+        &culprit_postgres_knowledge::wait_policy::WAITS
+    }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn catalog(&self) -> &dyn super::NativeCatalogPolicy {
+        self
+    }
+
+    fn checks(&self) -> &dyn super::NativeChecks {
+        self
+    }
+
+    fn cleanup(&self) -> &dyn super::NativeCleanup {
+        self
+    }
+
+    fn pressure(&self) -> &dyn super::NativePressure {
+        self
+    }
+
+    fn statements(&self) -> &dyn super::NativeStatementCounters {
+        self
+    }
+
+    fn incidents(&self) -> &dyn super::NativeIncidentReports {
+        self
+    }
+
+    fn source_scope(&self) -> &dyn super::NativeSourceScope {
+        self
+    }
+
+    fn sections(&self) -> &dyn super::NativeSections {
+        self
+    }
+
+    fn requests(&self) -> &dyn super::NativeRequests {
+        self
+    }
+}
+
+impl super::NativeRequests for Postgres {
+    fn observe_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
+        use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
+        let point = observation.point();
+        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
+    }
+}
+
+impl super::NativeSections for Postgres {
+    fn operational_dashboard(
+        &self,
+        input: &OperationalDashboard<'_>,
+    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
+        input.readings.replica_lag(
+            &input.findings,
+            Some(crate::source_id::DATABASE_STATS),
+            culprit_model::reports::dashboard::TileStatus::Good,
+            key!("view.dashboard.replication.none_postgres"),
+        )
+    }
+
+    fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
+        Some(&culprit_postgres_knowledge::timescale::jobs::JOBS_SECTION)
+    }
+}
+
+impl super::NativeSourceScope for Postgres {
+    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
+        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
+    }
+}
+
+impl super::NativeIncidentReports for Postgres {
+    fn job_context<'a>(
+        &self,
+        original: &'a crate::evidence::NativeProjection<'a>,
+        out: &mut Option<
+            Box<
+                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
+            >,
+        >,
+    ) {
+        let Some(scheduler) = original.source().timescale_original() else { return };
+        let rows = original
+            .records()
+            .iter()
+            .enumerate()
+            .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
+        *out = Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))));
+    }
+}
+
+impl super::NativeStatementCounters for Postgres {
+    fn project_retained<'a>(
         &self,
         counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
             'a,
@@ -164,57 +192,16 @@ impl NativeEngineSpec for Postgres {
         *out = Some((workload, limitations, partial, query_evidence));
         Ok(())
     }
+}
 
-    fn retained_job_context<'a>(
-        &self,
-        original: &'a crate::evidence::NativeProjection<'a>,
-        out: &mut Option<
-            Box<
-                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
-            >,
-        >,
-    ) {
-        let Some(scheduler) = original.source().timescale_original() else { return };
-        let rows = original
-            .records()
-            .iter()
-            .enumerate()
-            .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-        *out = Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))));
-    }
-
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        Some(&culprit_postgres_portable::PROFILE)
-    }
-
-    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
-        Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
-    }
-
-    fn operational_dashboard(
-        &self,
-        input: &OperationalDashboard<'_>,
-    ) -> culprit_checks::views::dashboard::health::OperationalTiles {
-        input.readings.replica_lag(
-            &input.findings,
-            Some(crate::source_id::DATABASE_STATS),
-            culprit_model::reports::dashboard::TileStatus::Good,
-            key!("view.dashboard.replication.none_postgres"),
-        )
-    }
-
-    fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
-        use crate::telemetry::{DiagnosticSignal, PostgresDiagnosticSignal as Signal};
-        let point = observation.point();
-        observation.record(Signal::request(point).map(DiagnosticSignal::Postgres), []);
-    }
-
-    fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        &culprit_postgres_knowledge::wait_policy::RULES
-    }
-
-    fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        &culprit_postgres_knowledge::wait_policy::WAITS
+impl super::NativePressure for Postgres {
+    fn worker_pressure_words(&self) -> culprit_checks::worker_pressure::WordsPolicy {
+        use culprit_postgres_knowledge::family::connection_limit_words as connections;
+        culprit_checks::worker_pressure::WordsPolicy {
+            idle: Some(connections::idle),
+            fix: Some(connections::fix),
+            queue: None,
+        }
     }
 
     fn connection_outcome_profile(
@@ -223,6 +210,89 @@ impl NativeEngineSpec for Postgres {
         counters: &culprit_model::native_counters::NativeCounterSet,
     ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
+    }
+}
+
+impl super::NativeCleanup for Postgres {
+    fn check_evidence(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+    ) -> culprit_model::error::Result<Vec<culprit_check_kit::maintenance::RetainedCleanup>> {
+        let snapshot = source.wire();
+        let Some(retention) = snapshot.pressure.as_ref().and_then(|pressure| pressure.native.retention.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        culprit_model::OwnerVisitor::walk(retention, &mut |id| id == &source.engine().id())
+            .map_err(|_| culprit_model::EngineRefusal::InvalidSource)?;
+        Ok(culprit_postgres_knowledge::retention::diagnosis_holders(retention))
+    }
+
+    fn explain_snapshot(
+        &self,
+        snapshot: &mut crate::SnapshotDraft,
+        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
+    ) {
+        *out = crate::analysis::pipeline::postgres_cleanup::explain(snapshot);
+    }
+
+    fn verify_capture(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        native: &crate::telemetry::StateSnapshotDescription,
+        rows: &mut dyn Iterator<Item = &crate::Observation>,
+    ) -> culprit_model::Result<()> {
+        if native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target
+        {
+            culprit_postgres_knowledge::synthesis::cleanup::verify_retained_holders(
+                &source.target,
+                &source.partition,
+                native,
+                rows.map(crate::Observation::retention_row),
+            )
+        } else {
+            Err(culprit_model::error_detail::DeliveryProblem::Integrity.error())
+        }
+    }
+
+    fn explains_source(
+        &self,
+        source: &crate::telemetry::CollectionDescription,
+        native: &crate::telemetry::StateSnapshotDescription,
+        _group_source: &str,
+    ) -> bool {
+        native.dataset == crate::telemetry::SnapshotDataset::Cleanup
+            && source.partition == culprit_protocol::SourcePartition::Target
+    }
+}
+
+impl super::NativeChecks for Postgres {
+    fn configuration<'s>(
+        &self,
+        source: crate::ResolvedSnapshot<'s>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
+        source.access().require_owner(culprit_postgres_knowledge::ID)?;
+        let snapshot = source.wire();
+        let observed =
+            crate::analysis::checks::config::kit::Bound::from_snapshot(snapshot, snapshot.postgres_configuration())?
+                .into_contribution();
+        Ok(Some(Box::new(culprit_postgres_knowledge::checks::config::PostgresConfigDiagnosis::bind(observed))))
+    }
+
+    fn invalid_index<'a>(
+        &self,
+        source: crate::ResolvedSnapshot<'a>,
+        scans: &culprit_checks::indexes::filter_groups::PreparedScans<'a>,
+    ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 'a>>> {
+        crate::analysis::checks::postgres::invalid_index_check(source, scans)
+    }
+}
+
+impl super::NativeCatalogPolicy for Postgres {
+    fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
+        Some(culprit_check_kit::partition_tail::PartitionPolicy::TableBloat(
+            culprit_postgres_knowledge::family::partition_bound::BOUNDS,
+        ))
     }
 
     fn table_ddl_source(
@@ -241,24 +311,7 @@ impl NativeEngineSpec for Postgres {
             &source.key_names(),
         )
     }
-
-    fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
-        matches!(target, culprit_protocol::CollectionTarget::Shared(_))
-    }
-
-    fn scan(&self) -> &dyn super::NativeScan {
-        self
-    }
-
-    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
-        self
-    }
-
-    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
-        self
-    }
 }
-
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Postgres {
     fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY

@@ -149,7 +149,7 @@ pub(super) fn project(
         let affected_queries = affected(&explanations.originals, episode)?;
         let explanation = explanations.for_replay(replay, episode)?;
         let mut original_interval = None;
-        crate::native_spec(replay.engine.owner()).episode_query_history_interval(episode, &mut original_interval);
+        crate::native_spec(replay.engine.owner()).query_history().episode_interval(episode, &mut original_interval);
         let mut incident =
             explanation.finish(entry, affected_queries, description, database.clone(), original_interval)?;
         incident.redact_for_grammar(replay.engine.owner().grammar())?;

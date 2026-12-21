@@ -626,7 +626,7 @@ fn publish_row(engine: culprit_model::EngineId, row: JobEntryRow) -> Value {
     // Use the producer's declaration without a client-side copy of its field policy.
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
-    let declaration = culprit_core::native_spec(owner).jobs_declaration().unwrap();
+    let declaration = culprit_core::native_spec(owner).sections().jobs_declaration().unwrap();
     let origin = culprit_model::SectionProvenance {
         engine,
         scan_id: None,

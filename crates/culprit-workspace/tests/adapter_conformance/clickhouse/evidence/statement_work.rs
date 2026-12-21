@@ -61,7 +61,8 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
                 culprit_core::native_spec(
                     culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap()
                 )
-                .statement_counter_member(&native.identity)
+                .statements()
+                .member(&native.identity)
                 .as_ref(),
                 Some(member)
             );

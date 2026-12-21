@@ -1,6 +1,6 @@
 //! Setting formats own their projections, version evidence and any additional source scope.
 
-use super::{NativeEngineSpec, native_spec_for_id, registry};
+use super::{native_spec_for_id, registry};
 use crate::telemetry::{CollectionDescription, NativeSettingsFormat};
 use culprit_model::{MeasurementScope, catalog::Setting, products::ProductDescriptor};
 use culprit_protocol::{CollectionSubject, settings::SettingObservation};
@@ -35,15 +35,21 @@ pub trait NativeSettings: Send + Sync {
 fn accepts_plain(row: &SettingObservation) -> bool {
     row.is_valid()
         && row.scope != MeasurementScope::Pool
-        && !<dyn NativeEngineSpec>::any_engine_claims_settings_source(&row.source)
+        && !<dyn NativeSettings>::any_engine_claims_settings_source(&row.source)
 }
 
-impl dyn NativeEngineSpec {
-    pub(crate) fn accepts_setting(&self, source: &CollectionDescription, row: &SettingObservation) -> bool {
-        self.settings().map_or_else(|| accepts_plain(row), |policy| policy.accepts(source, row))
+impl dyn NativeSettings {
+    pub(crate) fn for_format(format: NativeSettingsFormat) -> Option<&'static dyn NativeSettings> {
+        registry::builtin().select(&format.engine(), |entry| entry.settings())
     }
 
-    pub(crate) fn any_engine_claims_settings_source(source: &str) -> bool {
+    pub(crate) fn accepts_setting(source: &CollectionDescription, row: &SettingObservation) -> bool {
+        native_spec_for_id(&source.target.engine())
+            .settings()
+            .map_or_else(|| accepts_plain(row), |policy| policy.accepts(source, row))
+    }
+
+    fn any_engine_claims_settings_source(source: &str) -> bool {
         registry::builtin()
             .entries()
             .filter_map(|entry| entry.spec.settings())

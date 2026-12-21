@@ -63,7 +63,7 @@ pub(super) fn captured_plan<'a>(
 
 fn require_plan_dataset(source: &CollectionDescription, dataset: SnapshotDataset) -> Result<()> {
     if dataset.is_portable_retained_plans()
-        || crate::engines::native_spec_for_id(&source.target.engine()).accepts_native_plan_dataset(dataset)
+        || crate::engines::native_spec_for_id(&source.target.engine()).cached_plans().accepts_dataset(dataset)
     {
         Ok(())
     } else {
@@ -81,7 +81,7 @@ fn explain_definition(
         scope: crate::analysis::plan_presentation::scope(engine.roster()),
     };
     let mut native_entry = None;
-    crate::native_spec(engine.owner()).explain_native_plan_statement(
+    crate::native_spec(engine.owner()).cached_plans().explain_statement(
         definition,
         input,
         &view,

@@ -200,8 +200,7 @@ impl Observation {
         visitor: &mut culprit_model::OwnerVisitor<'_, culprit_model::EngineId>,
     ) -> culprit_model::OwnerWalkResult {
         if let ObservationBody::CounterSet(counters) = &self.body
-            && let Some(owner) =
-                <dyn crate::engines::NativeEngineSpec>::claimed_counter_set_owner(counters, &self.source)?
+            && let Some(owner) = <dyn crate::NativeSamples>::claimed_counter_set_owner(counters, &self.source)?
         {
             visitor.claim(&owner)?;
         }
@@ -373,9 +372,7 @@ impl ObservationBody {
             Self::CounterSample(counter) => counter.is_valid(),
             Self::RuntimeDistribution(point) => point.distribution.source == source && same_key(point.key()),
             Self::DiagnosticRevision(revision) => revision.id == sample.key && revision.is_valid(),
-            Self::CounterSet(counters) => {
-                <dyn crate::engines::NativeEngineSpec>::portable_counter_set_is_valid(counters, sample)
-            }
+            Self::CounterSet(counters) => <dyn crate::NativeSamples>::portable_counter_set_is_valid(counters, sample),
             Self::CatalogCounters(point) => point.is_valid() && same_key(point.catalog.key()),
             Self::StatementCounters(_)
             | Self::Engine(_)
@@ -397,12 +394,12 @@ impl ObservationBody {
         sample: &culprit_protocol::ObservedSample<'_>,
     ) -> bool {
         if matches!(self, Self::OperationalSpace(_))
-            && !crate::engines::native_spec_for_id(engine).accepts_operational_space_sample()
+            && !crate::engines::native_spec_for_id(engine).samples().accepts_space()
         {
             return false;
         }
         if let Self::CounterSet(counters) = self
-            && !<dyn crate::engines::NativeEngineSpec>::counter_set_fits_owner(counters, sample.source, engine)
+            && !<dyn crate::NativeSamples>::counter_set_fits_owner(counters, sample.source, engine)
         {
             return false;
         }

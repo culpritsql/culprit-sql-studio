@@ -34,7 +34,7 @@ impl SessionNativeContext {
         engine: &culprit_model::EngineId,
         caller: &crate::DerivedCaller,
     ) -> Option<culprit_mssql::agent_jobs::ReportedMssqlAgentStep> {
-        if !crate::engines::native_spec_for_id(engine).reports_sql_agent_step() {
+        if !crate::engines::native_spec_for_id(engine).requests().reports_sql_agent_step() {
             return None;
         }
         if caller

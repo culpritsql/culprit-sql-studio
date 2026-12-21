@@ -87,7 +87,7 @@ fn restore_observation(source: &CollectionDescription, kind: &str, details: &mut
         }
         *scope = serde_json::to_value(original).map_err(|_| locate_error!(invalid()))?;
     }
-    crate::engines::native_spec_for_id(&source.target.engine()).restore_published_observation(source, kind, details)?;
+    crate::engines::native_spec_for_id(&source.target.engine()).publication().restore(source, kind, details)?;
     Ok(())
 }
 

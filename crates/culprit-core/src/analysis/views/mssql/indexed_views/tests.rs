@@ -196,7 +196,7 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
     let roster = culprit_portable_roster::builtin_roster();
     let permits = |snapshot: &Snapshot, schema: &str, table: &str| {
         let engine = roster.require(&snapshot.server.engine).unwrap();
-        crate::native_spec(engine).permits_table_index_advice(snapshot, schema, table)
+        crate::native_spec(engine).catalog().permits_table_index_advice(snapshot, schema, table)
     };
     let mut snapshot = current();
     let table = snapshot.tables[0].clone();

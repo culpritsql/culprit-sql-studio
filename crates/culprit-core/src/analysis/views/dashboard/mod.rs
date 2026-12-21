@@ -77,7 +77,7 @@ fn dashboard_with_plans(
             crate::analysis::plan_advice::query_plan_insights_with_policies(s, query, input, Some(engine), policies)
         },
     );
-    let operations = crate::native_spec(owner).operational_dashboard(&observed);
+    let operations = crate::native_spec(owner).sections().operational_dashboard(&observed);
     let assessment =
         DashboardAnalysis { findings: observed.findings, plans: plan_summary, indexes: advice, operations };
     DashboardReport {

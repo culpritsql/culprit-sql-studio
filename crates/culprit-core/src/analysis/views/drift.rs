@@ -28,9 +28,11 @@ pub fn drift_with_policies(
     let snap_b = build_snapshot(sb);
 
     let non_config_settings = policies.non_config_settings_for(a_engine.resolved());
+    let target_a = IndexTarget::open(sa, a_engine);
+    let target_b = IndexTarget::open(sb, b_engine);
     let create_index_sql = |source_side: DriftSideId, index_pos: usize| match source_side {
-        DriftSideId::A => sa.indexes.get(index_pos).and_then(|ix| create_sql(sb, ix, b_engine)),
-        DriftSideId::B => sb.indexes.get(index_pos).and_then(|ix| create_sql(sa, ix, a_engine)),
+        DriftSideId::A => target_b.as_ref()?.create_sql(sa.indexes.get(index_pos)?),
+        DriftSideId::B => target_a.as_ref()?.create_sql(sb.indexes.get(index_pos)?),
     };
 
     culprit_checks::views::drift::drift(DriftInput {
@@ -59,28 +61,39 @@ fn build_snapshot(s: &Snapshot) -> DriftSnapshot<'_> {
     }
 }
 
-/// The statement that creates `index` (as defined on the other side) in `target`. Primary keys and clustered indexes
-/// reshape the table, so they are left to a person.
-fn create_sql(
-    target: &Snapshot,
-    index: &IndexStat,
-    engine: culprit_model::engine_access::EngineAccess,
-) -> Option<culprit_model::SuggestedSql> {
-    let server = culprit_model::ResolvedServer::open(&target.server, engine.resolved()).ok()?;
-    let table = IndexCatalogRows::from_snapshot(target).table(&index.schema, &index.table);
-    if !crate::native_spec(server.engine()).permits_drift_index(table, index) {
-        return None;
+/// Drift always builds a statement under the destination's catalog and grammar.
+struct IndexTarget<'a> {
+    server: culprit_model::ResolvedServer<'a>,
+    catalog: IndexCatalogRows<'a>,
+    policy: &'static dyn crate::NativeCatalogPolicy,
+}
+
+impl<'a> IndexTarget<'a> {
+    fn open(snapshot: &'a Snapshot, engine: culprit_model::engine_access::EngineAccess) -> Option<Self> {
+        let server = culprit_model::ResolvedServer::open(&snapshot.server, engine.resolved()).ok()?;
+        Some(Self {
+            server,
+            catalog: IndexCatalogRows::from_snapshot(snapshot),
+            policy: crate::native_spec(server.engine()).catalog(),
+        })
     }
-    culprit_check_kit::index_findings::recreate_index(
-        server,
-        table.and_then(|table| table.kind.as_deref()),
-        &index.base,
-    )
+
+    fn create_sql(&self, index: &IndexStat) -> Option<culprit_model::SuggestedSql> {
+        let table = self.catalog.table(&index.schema, &index.table);
+        if !self.policy.permits_drift_index(table, index) {
+            return None;
+        }
+        culprit_check_kit::index_findings::recreate_index(
+            self.server,
+            table.and_then(|table| table.kind.as_deref()),
+            &index.base,
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Report, Snapshot, create_sql, same_type};
+    use super::{IndexTarget, Report, Snapshot, same_type};
     use culprit_model::reports::drift::{DriftKind, DriftPresence};
 
     #[test]
@@ -89,8 +102,8 @@ mod tests {
         let index = snapshot.indexes.iter().find(|index| index.name == "ix_orders_channel").unwrap();
         let roster = culprit_portable_roster::builtin_roster();
         let access = |id| culprit_model::engine_access::EngineAccess::admitted(roster.require(id).unwrap());
-        assert!(create_sql(&snapshot, index, access(&snapshot.server.engine)).is_some());
-        assert!(create_sql(&snapshot, index, access(&culprit_portable_roster::engine_ids::POSTGRES)).is_none());
+        assert!(IndexTarget::open(&snapshot, access(&snapshot.server.engine)).unwrap().create_sql(index).is_some());
+        assert!(IndexTarget::open(&snapshot, access(&culprit_portable_roster::engine_ids::POSTGRES)).is_none());
     }
 
     #[test]
@@ -101,11 +114,11 @@ mod tests {
         index.is_unique = true;
         let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
         let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
-        let create = create_sql(&snapshot, &index, engine).expect("ordinary unique index");
+        let create = IndexTarget::open(&snapshot, engine).unwrap().create_sql(&index).expect("ordinary unique index");
         for kind in ["hypertable", "timescale-unresolved"] {
             let table = snapshot.tables.iter_mut().find(|t| t.schema == index.schema && t.name == index.table).unwrap();
             table.kind = Some(kind.to_owned());
-            assert_eq!(create_sql(&snapshot, &index, engine).as_ref(), Some(&create));
+            assert_eq!(IndexTarget::open(&snapshot, engine).unwrap().create_sql(&index).as_ref(), Some(&create));
         }
     }
 
@@ -129,9 +142,9 @@ mod tests {
         index.columns = vec!["device_id".into()];
         let owner = crate::test_support::engine(&culprit_portable_roster::builtin_roster(), &snapshot.server.engine);
         let engine = culprit_model::engine_access::EngineAccess::admitted(owner);
-        assert!(create_sql(&snapshot, &index, engine).is_none());
+        assert!(IndexTarget::open(&snapshot, engine).unwrap().create_sql(&index).is_none());
         index.columns.push("observed_at DESC".into());
-        let advice = create_sql(&snapshot, &index, engine);
+        let advice = IndexTarget::open(&snapshot, engine).unwrap().create_sql(&index);
         let sql = crate::test_support::granted_suggested(owner.spec(), advice.as_ref()).unwrap();
         assert!(
             sql.starts_with("CREATE UNIQUE INDEX")
