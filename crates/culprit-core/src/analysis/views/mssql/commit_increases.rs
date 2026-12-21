@@ -1,6 +1,6 @@
 //! Bind measured SQL Server cleanup, file and idle activity samples to their own original receipts.
 use crate::{
-    analysis::views::commit_pipeline::CommitLogIncreases,
+    CommitLogIncreases,
     evidence::NativeProjection,
     telemetry::{ActivityFrameEvidence, SnapshotDataset, StorageRead},
 };

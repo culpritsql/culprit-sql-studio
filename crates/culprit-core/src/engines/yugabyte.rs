@@ -27,41 +27,12 @@ impl NativeEngineSpec for Yugabyte {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
     }
 
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_yugabyte_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
-
-    fn verifies_index_catalog_sharding(&self) -> bool {
-        true
-    }
-
-    fn index_catalog_problem(
-        &self,
-        snapshot: &crate::SnapshotDraft,
-        judged: &dyn Fn(&str, &str) -> bool,
-    ) -> Option<String> {
-        let missing = snapshot
-            .indexes
-            .iter()
-            .filter(|index| judged(&index.schema, &index.table))
-            .any(|index| index.docdb.is_none());
-        culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
-    }
-
-    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
-        Some(culprit_yugabyte_knowledge::settings::project_observation)
-    }
-
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_yugabyte_portable::PROFILE)
-    }
-
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -117,10 +88,6 @@ impl NativeEngineSpec for Yugabyte {
         Some((counts, culprit_yugabyte_knowledge::retries::outcome_metrics(&counts)))
     }
 
-    fn has_statement_retry_total(&self, query: &crate::QueryStat) -> bool {
-        qualified_query_retries(query).is_some_and(|(_, _, counts)| counts.total.is_some())
-    }
-
     fn table_ddl_source(
         &self,
         table: &crate::TableStat,
@@ -160,8 +127,65 @@ impl NativeEngineSpec for Yugabyte {
     fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
         culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
 }
 
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Yugabyte {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_yugabyte_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
+
+    fn verifies_index_catalog_sharding(&self) -> bool {
+        true
+    }
+
+    fn index_catalog_problem(
+        &self,
+        snapshot: &crate::SnapshotDraft,
+        judged: &dyn Fn(&str, &str) -> bool,
+    ) -> Option<String> {
+        let missing = snapshot
+            .indexes
+            .iter()
+            .filter(|index| judged(&index.schema, &index.table))
+            .any(|index| index.docdb.is_none());
+        culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
+    }
+
+    fn query_has_internal_retries(&self, source: &crate::SnapshotDraft, query_id: &str) -> bool {
+        source
+            .workload
+            .as_ref()
+            .and_then(|workload| workload.query(query_id))
+            .and_then(qualified_query_retries)
+            .is_some_and(|(_, _, counts)| counts.total.is_some())
+    }
+}
+
+impl super::NativeCheckEvidence for Yugabyte {}
+
+impl super::NativeRetainedSettings for Yugabyte {
+    fn plain_projection(&self) -> Option<super::PlainSettingProjection> {
+        Some(culprit_yugabyte_knowledge::settings::project_observation)
+    }
+}
+
+impl super::NativeScan for Yugabyte {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
+    }
+}
 impl super::NativeSourceVocabulary for Yugabyte {
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
         culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)

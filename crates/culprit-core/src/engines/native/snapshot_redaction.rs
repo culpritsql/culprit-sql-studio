@@ -16,8 +16,7 @@ pub struct SharedResourceCounters {
     pub counters: Result<Vec<NativeCounterSet>, SharingGap>,
 }
 
-pub(super) struct Portable;
-impl NativeSnapshotRedaction for Portable {}
+impl NativeSnapshotRedaction for super::Portable {}
 
 pub trait NativeSnapshotRedaction: Send + Sync {
     /// An unsupported or invalid summary must be withdrawn, even if another plan was valid.

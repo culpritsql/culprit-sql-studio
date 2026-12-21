@@ -1,8 +1,7 @@
 //! Only registered native vocabulary can remain readable in a shared report.
 use culprit_model::redact::ReplicaStatuses;
 
-pub(super) struct Portable;
-impl NativeSourceVocabulary for Portable {}
+impl NativeSourceVocabulary for super::Portable {}
 
 pub trait NativeSourceVocabulary: Send + Sync {
     /// Only the owner of the recorded code can rebuild its public name from the catalog.

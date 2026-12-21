@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 fn archive_sources_match_provider_coverage() {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_mssql_portable::ID).unwrap();
-    let declared = culprit_core::native_spec(owner).scan_sources().archive.iter().copied().collect::<BTreeSet<_>>();
+    let declared = culprit_core::native_spec(owner).scan().sources().archive.iter().copied().collect::<BTreeSet<_>>();
     let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
     // The replication descriptors keep their own retained coverage. The
     // history projection and the activity, plan, recovery and deadlock readers emit IDs outside ALL.

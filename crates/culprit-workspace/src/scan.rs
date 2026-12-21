@@ -547,7 +547,8 @@ mod tests {
         for &opt_in in SnapshotOptIn::ALL {
             assert!(
                 culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
-                    .snapshot_opt_in_sources(opt_in)
+                    .scan()
+                    .opt_in_sources(opt_in)
                     .is_empty()
             );
         }
@@ -566,7 +567,8 @@ mod tests {
             };
             assert_eq!(
                 culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
-                    .snapshot_opt_in_sources(opt_in),
+                    .scan()
+                    .opt_in_sources(opt_in),
                 expected
             );
         }

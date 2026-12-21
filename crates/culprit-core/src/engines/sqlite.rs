@@ -34,9 +34,6 @@ impl NativeEngineSpec for Sqlite {
         self
     }
 
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_sqlite_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_sqlite_knowledge::sql_lint::CONTRIBUTION
     }
@@ -55,10 +52,6 @@ impl NativeEngineSpec for Sqlite {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
-    }
-
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -108,8 +101,29 @@ impl NativeEngineSpec for Sqlite {
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source(table.is_virtual())
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
 }
 
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Sqlite {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_sqlite_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
+}
+
+impl super::NativeCheckEvidence for Sqlite {}
+
+impl super::NativeScan for Sqlite {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
+    }
+}
 impl super::NativeSourceVocabulary for Sqlite {
     fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
         culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)

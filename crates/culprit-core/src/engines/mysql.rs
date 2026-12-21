@@ -39,10 +39,6 @@ impl NativeEngineSpec for Mysql {
         Some(culprit_mysql_portable::REQUIRED_FOREIGN_KEY_NOTE)
     }
 
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
-
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
         Some(culprit_mysql_knowledge::checks::CLEANUP_CHECK_WORDS)
     }
@@ -74,19 +70,6 @@ impl NativeEngineSpec for Mysql {
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mysql_portable::PROFILE)
-    }
-
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mysql_knowledge::reads::sources::SCAN_SOURCES)
-    }
-
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
-        use crate::{SnapshotOptIn::*, facts::mysql};
-        match opt_in {
-            SessionMemory => mysql::session_memory(snapshot).is_some(),
-            NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
-            RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
-        }
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -177,8 +160,38 @@ impl NativeEngineSpec for Mysql {
             *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
         }
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
 }
 
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Mysql {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_mysql_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
+}
+
+impl super::NativeCheckEvidence for Mysql {}
+
+impl super::NativeScan for Mysql {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_mysql_knowledge::reads::sources::SCAN_SOURCES)
+    }
+
+    fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
+        use crate::{SnapshotOptIn::*, facts::mysql};
+        match opt_in {
+            SessionMemory => mysql::session_memory(snapshot).is_some(),
+            NativeFailures => mysql::error_log(snapshot).is_some() || mysql::scheduled_events(snapshot).is_some(),
+            RequestMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
+        }
+    }
+}
 impl super::NativeSourceVocabulary for Mysql {
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
         culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)

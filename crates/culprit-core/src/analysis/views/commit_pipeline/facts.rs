@@ -14,7 +14,7 @@ use culprit_protocol::{
 };
 
 struct ScopedObservation<'a> {
-    owner: &'static dyn crate::NativeEngineSpec,
+    samples: &'static dyn crate::NativeCommitPipeline,
     body: &'a crate::ObservationBody,
 }
 
@@ -37,9 +37,13 @@ impl<'a> OperationalSample<'a> for ScopedObservation<'a> {
     }
 
     fn native_fact(&self, original: CommitPipelineOriginal) -> Option<Self::Fact> {
-        let mut out = None;
-        self.owner.commit_observation_fact(self.body, original, &mut out);
-        out
+        match self.body {
+            crate::ObservationBody::OperationalSpace(point) if self.samples.is_log_space(point) => {
+                Some(CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
+            }
+            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
+            _ => None,
+        }
     }
 }
 
@@ -47,11 +51,9 @@ pub(super) fn observe(
     inputs: &Inputs<'_>,
     activity: &ActivityFrameEvidence<'_>,
     report: &mut CommitPipelineReport,
-    id: culprit_model::Engine,
+    policy: &super::CommitPolicy,
 ) -> Result<()> {
-    let owner = crate::native_spec(id);
-    let mut samples = None;
-    owner.commit_log_increases(&report.context, &report.observed_at, &mut samples);
+    let mut samples = policy.samples.log_increases(&report.context, &report.observed_at);
     let mut frames = CounterFrames::default();
     let primary = inputs.primary();
     examine(report, &primary.source().target, primary.records().len())?;
@@ -86,9 +88,13 @@ pub(super) fn observe(
                 frames.observe(
                     &capture,
                     points.iter().map(|(receipt, point)| {
-                        (receipt, point.source.as_str(), ScopedObservation { owner, body: &point.body })
+                        (
+                            receipt,
+                            point.source.as_str(),
+                            ScopedObservation { samples: policy.samples, body: &point.body },
+                        )
                     }),
-                    |source, set, sample| owner.wait_rules().commit_counter(source, set, sample),
+                    |source, set, sample| policy.waits.commit_counter(source, set, sample),
                     report,
                 )?;
                 if let (Some(samples), Some(context)) = (&mut samples, context) {

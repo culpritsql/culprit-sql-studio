@@ -30,13 +30,6 @@ impl NativeEngineSpec for Mssql {
         Some(self)
     }
 
-    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        culprit_checks::refine::RefinementInputs {
-            matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
-            ..Default::default()
-        }
-    }
-
     fn plan_recovery(
         &self,
         baseline: &culprit_model::reports::digest::PlanBaseline,
@@ -94,9 +87,6 @@ impl NativeEngineSpec for Mssql {
         );
     }
 
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_mssql::analysis_policy::EVIDENCE_POLICY
-    }
     fn check_plan_warnings(
         &self,
         plan: culprit_plans::insights::PlanInput<'_>,
@@ -114,10 +104,6 @@ impl NativeEngineSpec for Mssql {
             statistics,
             tables,
         )
-    }
-
-    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
-        Some(culprit_mssql::catalog::settings::project_observation)
     }
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
@@ -139,22 +125,6 @@ impl NativeEngineSpec for Mssql {
 
     fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
         crate::analysis::checks::mssql::missing_index::candidates::permits_table_advice(snapshot, schema, table)
-    }
-
-    fn check_contributions(
-        &self,
-        source: crate::ResolvedSnapshot<'_>,
-        origin: culprit_model::SectionProvenance,
-    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
-        let snapshot = source.wire();
-        let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
-        let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
-        let automatic_plan_correction = snapshot
-            .tuning
-            .as_ref()
-            .and_then(|advice| advice.automatic_plan_correction())
-            .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
-        Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
     }
 
     fn configuration_check<'s>(
@@ -212,30 +182,6 @@ impl NativeEngineSpec for Mssql {
         out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
     ) {
         *out = crate::analysis::pipeline::mssql::cleanup::explain(snapshot);
-    }
-
-    fn commit_observation_fact(
-        &self,
-        body: &crate::ObservationBody,
-        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
-        out: &mut Option<crate::CommitPipelineFact>,
-    ) {
-        *out = match body {
-            crate::ObservationBody::OperationalSpace(point) if culprit_mssql::commit_evidence::is_log_space(point) => {
-                Some(crate::CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
-            }
-            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
-            _ => None,
-        };
-    }
-
-    fn commit_log_increases<'a>(
-        &self,
-        context: &culprit_protocol::NativeReadContext,
-        observed_at: &str,
-        out: &mut Option<Box<dyn crate::analysis::views::commit_pipeline::CommitLogIncreases<'a> + 'a>>,
-    ) {
-        *out = crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at);
     }
 
     fn digest(&self) -> &dyn NativeDigest {
@@ -425,49 +371,8 @@ impl NativeEngineSpec for Mssql {
         }
     }
 
-    fn supplies_setting_evidence(
-        &self,
-        setting: &culprit_protocol::settings::SettingObservation,
-        subject: &str,
-    ) -> bool {
-        culprit_mssql::catalog::settings::SettingsCatalog::recorded(setting).is_some_and(|catalog| {
-            culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
-        })
-    }
-
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
-    }
-
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_mssql::sources::SCAN_SOURCES)
-    }
-
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
-        use crate::{SnapshotOptIn::*, facts::mssql};
-        match opt_in {
-            RequestMemory => {
-                snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.request_memory.is_some())
-            }
-            PageWaitTargets => mssql::page_waits(snapshot).is_some(),
-            TaskSpace => mssql::task_space(snapshot).is_some(),
-            MemoryFailures => mssql::memory_failures(snapshot).is_some(),
-            NativeFailures => mssql::extended_events(snapshot).is_some() || mssql::agent_jobs(snapshot).is_some(),
-            SharedResources => {
-                let answers = |source: &str| self.snapshot_opt_in_sources(SharedResources).contains(&source);
-                snapshot
-                    .pressure
-                    .as_ref()
-                    .and_then(|pressure| pressure.native.instance_resources.as_deref())
-                    .is_some_and(|read| answers(&read.source.source) && read.is_valid())
-                    || mssql::memory_clerks(snapshot).is_some_and(|read| {
-                        read.description.target.engine() == snapshot.server.engine
-                            && crate::analysis::memory_clerks::captured_coverage(read)
-                                .is_ok_and(|coverage| answers(&coverage.source))
-                    })
-            }
-            SessionMemory => false,
-        }
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -678,8 +583,113 @@ impl NativeEngineSpec for Mssql {
     fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
         self
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
+
+    fn commit_pipeline(&self) -> &dyn super::NativeCommitPipeline {
+        self
+    }
 }
 
+impl super::NativeCommitPipeline for Mssql {
+    fn is_log_space(&self, point: &culprit_mssql::resources::space::OperationalSpace) -> bool {
+        culprit_mssql::commit_evidence::is_log_space(point)
+    }
+
+    fn log_increases<'a>(
+        &self,
+        context: &culprit_protocol::NativeReadContext,
+        observed_at: &str,
+    ) -> Option<Box<dyn crate::CommitLogIncreases<'a> + 'a>> {
+        crate::analysis::views::mssql::commit_increases::new_collector(context, observed_at)
+    }
+}
+
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Mssql {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_mssql::analysis_policy::EVIDENCE_POLICY
+    }
+}
+
+impl super::NativeCheckEvidence for Mssql {
+    fn check_contributions(
+        &self,
+        source: crate::ResolvedSnapshot<'_>,
+        origin: culprit_model::SectionProvenance,
+    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
+        let snapshot = source.wire();
+        let access = culprit_model::engine_access::EngineAccess::admitted(source.engine());
+        let config_cases = crate::analysis::checks::mssql::query_store::query_store_contribution(snapshot, access)?;
+        let automatic_plan_correction = snapshot
+            .tuning
+            .as_ref()
+            .and_then(|advice| advice.automatic_plan_correction())
+            .map(|enabled| culprit_check_kit::Contributed::new(origin, enabled));
+        Ok(Some(culprit_check_kit::Contributions { config_cases, automatic_plan_correction, ..Default::default() }))
+    }
+
+    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
+        culprit_checks::refine::RefinementInputs {
+            matched_tuning_population: crate::analysis::tuning::plan_workload(snapshot).is_some(),
+            ..Default::default()
+        }
+    }
+}
+
+impl super::NativeRetainedSettings for Mssql {
+    fn plain_projection(&self) -> Option<super::PlainSettingProjection> {
+        Some(culprit_mssql::catalog::settings::project_observation)
+    }
+
+    fn supplies_evidence(&self, setting: &culprit_protocol::settings::SettingObservation, subject: &str) -> bool {
+        culprit_mssql::catalog::settings::SettingsCatalog::recorded(setting).is_some_and(|catalog| {
+            culprit_mssql::config_check::subjects::includes_field(subject, catalog, &setting.name)
+        })
+    }
+}
+
+impl super::NativeScan for Mssql {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_mssql::sources::SCAN_SOURCES)
+    }
+
+    fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
+        use crate::{SnapshotOptIn::*, facts::mssql};
+        match opt_in {
+            RequestMemory => {
+                snapshot.pressure.as_ref().is_some_and(|pressure| pressure.native.request_memory.is_some())
+            }
+            PageWaitTargets => mssql::page_waits(snapshot).is_some(),
+            TaskSpace => mssql::task_space(snapshot).is_some(),
+            MemoryFailures => mssql::memory_failures(snapshot).is_some(),
+            NativeFailures => mssql::extended_events(snapshot).is_some() || mssql::agent_jobs(snapshot).is_some(),
+            SharedResources => {
+                let answers = |source: &str| self.opt_in_sources(SharedResources).contains(&source);
+                snapshot
+                    .pressure
+                    .as_ref()
+                    .and_then(|pressure| pressure.native.instance_resources.as_deref())
+                    .is_some_and(|read| answers(&read.source.source) && read.is_valid())
+                    || mssql::memory_clerks(snapshot).is_some_and(|read| {
+                        read.description.target.engine() == snapshot.server.engine
+                            && crate::analysis::memory_clerks::captured_coverage(read)
+                                .is_ok_and(|coverage| answers(&coverage.source))
+                    })
+            }
+            SessionMemory => false,
+        }
+    }
+}
 impl From<IncidentFamily> for DiagnosticSourceKind {
     fn from(family: IncidentFamily) -> Self {
         match family {

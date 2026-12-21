@@ -9,7 +9,7 @@ use culprit_model::key;
 use culprit_model::{finding::CatalogObjectRef, refinement::RefinementOutcome, resources::CleanupHolder};
 
 fn retention_proofs(snapshot: &Snapshot, findings: &[Finding]) -> Vec<SlotHold> {
-    let inputs = crate::engines::native_spec_for_id(&snapshot.server.engine).refinement_inputs(snapshot);
+    let inputs = crate::engines::native_spec_for_id(&snapshot.server.engine).evidence().refinement_inputs(snapshot);
     slot_holds(&inputs.retention_slots, findings)
 }
 

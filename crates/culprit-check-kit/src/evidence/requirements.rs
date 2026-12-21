@@ -36,12 +36,6 @@ pub trait EvidenceContribution<S: ?Sized = SnapshotBase> {
         EvidencePolicy::default()
     }
 
-    /// A native adapter can prove the additional observation requested by its declaration.
-    /// No adapter means the presence or absence of that evidence is unknown.
-    fn additional_observation(&self, _source: &S) -> Option<bool> {
-        None
-    }
-
     /// Whether this contribution verifies engine-native sharding metadata when
     /// `Profile::requires_sharding_for_index_catalog()` is true.
     fn verifies_index_catalog_sharding(&self) -> bool {
@@ -396,21 +390,24 @@ pub fn assess_in<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
 ) -> CheckEvidence {
-    assess_with(requirements, s, engine, &NoEvidenceContribution)
+    assess_with(requirements, s, engine, &NoEvidenceContribution, None)
 }
 
+/// The registered owner supplies stable evidence rules. Each check independently reports
+/// whether its additional observation was made for this scan. Absence of a verdict stays unknown.
 pub fn assess_with<S: ScanEvidenceSource + ?Sized>(
     requirements: &[Requirement<'_>],
     s: &S,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
+    additional_observation: Option<bool>,
 ) -> CheckEvidence {
     if requirements.is_empty() {
         return CheckEvidence::Insufficient(t!("evidence.undeclared"));
     }
     let mut result = CheckEvidence::Available;
     for requirement in requirements {
-        match requirement.assess(s, engine, contribution) {
+        match requirement.assess(s, engine, contribution, additional_observation) {
             evidence @ CheckEvidence::Unavailable(_) => return evidence,
             evidence @ CheckEvidence::NotApplicable(_) => result = evidence,
             evidence @ CheckEvidence::Insufficient(_) if matches!(result, CheckEvidence::Available) => {
@@ -526,6 +523,7 @@ impl Requirement<'_> {
         s: &S,
         engine: EngineAccess,
         contribution: &dyn EvidenceContribution<S>,
+        additional_observation: Option<bool>,
     ) -> CheckEvidence {
         use CheckEvidence::*;
         let insufficient = |why: String| Insufficient(why);
@@ -537,7 +535,7 @@ impl Requirement<'_> {
                 };
                 assess_observed(s, has_observation(s, *observation), sources)
             }
-            Self::Additional(sources) => match contribution.additional_observation(s) {
+            Self::Additional(sources) => match additional_observation {
                 Some(observed) => assess_observed(s, observed, sources),
                 None => Unavailable(t!("evidence.source_not_recorded")),
             },

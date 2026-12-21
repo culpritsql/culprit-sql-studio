@@ -209,7 +209,7 @@ pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_model::Profile) ->
         snapshot.pressure.as_ref().and_then(|p| p.uptime_hours),
         &snapshot.taken_at,
         &snapshot.sources,
-        crate::engines::native_spec_for_id(profile.id).evidence_policy().per_node_index_usage_source,
+        crate::engines::native_spec_for_id(profile.id).evidence().policy().per_node_index_usage_source,
         snapshot.indexes.iter().filter(|i| i.reads.is_some()).map(|i| i.counters_since.as_deref()),
         profile,
     )

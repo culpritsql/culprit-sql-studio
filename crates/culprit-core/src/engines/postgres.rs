@@ -24,16 +24,6 @@ impl NativeEngineSpec for Postgres {
         Some(self)
     }
 
-    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        let retention_slots = snapshot
-            .pressure
-            .as_ref()
-            .and_then(|pressure| pressure.native.retention.as_ref())
-            .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
-            .unwrap_or_default();
-        culprit_checks::refine::RefinementInputs { retention_slots, ..Default::default() }
-    }
-
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
         Some(culprit_check_kit::partition_tail::PartitionPolicy::TableBloat(
             culprit_postgres_knowledge::family::partition_bound::BOUNDS,
@@ -42,14 +32,6 @@ impl NativeEngineSpec for Postgres {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
-
-    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
-        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
     }
 
     fn cleanup_check_evidence(
@@ -144,54 +126,6 @@ impl NativeEngineSpec for Postgres {
             && source.partition == culprit_protocol::SourcePartition::Target
     }
 
-    fn prepare_retained_settings(
-        &self,
-        metadata: &crate::telemetry::NativeSettingsContext,
-        captured: &culprit_evidence::original_projection::settings::recorded::RecordedSettings<
-            '_,
-            crate::telemetry::TelemetryRecord,
-        >,
-        database: Option<&culprit_model::DatabaseIdentity>,
-        out: &mut Option<
-            culprit_model::Result<(culprit_protocol::settings::RecordedConfiguration, Option<crate::Observation>)>,
-        >,
-    ) {
-        if metadata.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
-            return;
-        }
-        *out = Some(
-            culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead::prepare_retained(
-                metadata.version.clone(),
-                captured.rows().cloned().collect(),
-                captured.is_complete(),
-                captured.acquisition().clone(),
-                database,
-            )
-            .map(|(recorded, read)| (recorded, Some(read.into())))
-            .ok_or_else(|| {
-                culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error())
-            }),
-        );
-    }
-
-    fn project_catalog_advice_setting(
-        &self,
-        context: &crate::telemetry::NativeSettingsContext,
-        value: &culprit_protocol::settings::SettingObservation,
-        database_writable: Option<bool>,
-        out: &mut Option<
-            Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue>,
-        >,
-    ) {
-        if context.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
-            return;
-        }
-        *out = Some(
-            culprit_postgres_knowledge::settings::cohort::catalog_advice_setting(value, database_writable)
-                .map_err(|_| culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog),
-        );
-    }
-
     fn project_retained_statement_counters<'a>(
         &self,
         counters: &'a culprit_evidence::original_projection::statements::CounterRoster<
@@ -253,20 +187,6 @@ impl NativeEngineSpec for Postgres {
         Some(&culprit_postgres_portable::PROFILE)
     }
 
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(culprit_postgres_knowledge::scan_sources::SCAN_SOURCES)
-    }
-
-    fn snapshot_opt_in_has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
-        use crate::{SnapshotOptIn::*, facts::postgres};
-        match opt_in {
-            NativeFailures => {
-                postgres::log_failures(snapshot).is_some() || postgres::timescale_jobs(snapshot).is_some()
-            }
-            RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
-        }
-    }
-
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
@@ -325,8 +245,95 @@ impl NativeEngineSpec for Postgres {
     fn permits_failure_history_target(&self, target: &culprit_protocol::CollectionTarget, _source: &str) -> bool {
         matches!(target, culprit_protocol::CollectionTarget::Shared(_))
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn retained_settings(&self) -> &dyn super::NativeRetainedSettings {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
 }
 
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Postgres {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_postgres_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
+
+    fn configuration_applicability_problem(&self, snapshot: &crate::SnapshotDraft) -> Option<String> {
+        culprit_postgres_knowledge::settings::cohort::settings_problem(&snapshot.postgres_configuration()?)
+    }
+}
+
+impl super::NativeCheckEvidence for Postgres {
+    fn refinement_inputs(&self, snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
+        let retention_slots = snapshot
+            .pressure
+            .as_ref()
+            .and_then(|pressure| pressure.native.retention.as_ref())
+            .map(culprit_postgres_knowledge::retention::RetentionSnapshot::unique_slot_proofs)
+            .unwrap_or_default();
+        culprit_checks::refine::RefinementInputs { retention_slots, ..Default::default() }
+    }
+}
+
+impl super::NativeRetainedSettings for Postgres {
+    fn prepare(
+        &self,
+        metadata: &crate::telemetry::NativeSettingsContext,
+        captured: &culprit_evidence::original_projection::settings::recorded::RecordedSettings<
+            '_,
+            crate::telemetry::TelemetryRecord,
+        >,
+        database: Option<&culprit_model::DatabaseIdentity>,
+    ) -> culprit_model::Result<crate::PreparedSettings> {
+        if metadata.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
+            return Ok(crate::PreparedSettings::plain(captured));
+        }
+        let (recorded, read) = culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead::prepare_retained(
+            metadata.version.clone(),
+            captured.rows().cloned().collect(),
+            captured.is_complete(),
+            captured.acquisition().clone(),
+            database,
+        )
+        .ok_or_else(|| culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))?;
+        Ok(crate::PreparedSettings { recorded, native: Some(read.into()) })
+    }
+
+    fn catalog_advice(
+        &self,
+        context: &crate::telemetry::NativeSettingsContext,
+        value: &culprit_protocol::settings::SettingObservation,
+        database_writable: Option<bool>,
+    ) -> Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue> {
+        if context.format != crate::telemetry::NativeSettingsFormat::PostgresSettings {
+            return Err(culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog);
+        }
+        culprit_postgres_knowledge::settings::cohort::catalog_advice_setting(value, database_writable)
+            .map_err(|_| culprit_model::derived_diagnosis::DerivedContextIssue::PartialCatalog)
+    }
+}
+
+impl super::NativeScan for Postgres {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(culprit_postgres_knowledge::scan_sources::SCAN_SOURCES)
+    }
+
+    fn has_evidence(&self, opt_in: crate::SnapshotOptIn, snapshot: &crate::SnapshotDraft) -> bool {
+        use crate::{SnapshotOptIn::*, facts::postgres};
+        match opt_in {
+            NativeFailures => {
+                postgres::log_failures(snapshot).is_some() || postgres::timescale_jobs(snapshot).is_some()
+            }
+            RequestMemory | SessionMemory | PageWaitTargets | TaskSpace | MemoryFailures | SharedResources => false,
+        }
+    }
+}
 impl super::NativeSourceVocabulary for Postgres {
     fn declares_native_source(&self, source: &str) -> bool {
         culprit_postgres_knowledge::retention::declares_source(source)

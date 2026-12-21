@@ -129,8 +129,7 @@ fn assert_requested_outcomes(
     for &opt_in in requested {
         let sources = expected_opt_in_sources(&engine, opt_in);
         assert_eq!(
-            culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine))
-                .snapshot_opt_in_sources(opt_in),
+            culprit_core::native_spec(crate::fixture_admission::fixture_engine(&engine)).scan().opt_in_sources(opt_in),
             sources,
             "{engine:?} {opt_in:?}"
         );

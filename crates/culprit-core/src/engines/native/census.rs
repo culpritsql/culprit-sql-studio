@@ -7,8 +7,7 @@ use culprit_checks::views::session_census::{
 };
 use culprit_protocol::reports::session_census_report::SessionCensusField;
 
-pub(super) struct PortableCensus;
-impl NativeCensus for PortableCensus {}
+impl NativeCensus for super::Portable {}
 
 pub trait NativeCensus: Send + Sync {
     /// Optional owner-specific session census limitation derived from captured native session rows.

@@ -119,7 +119,7 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             let expected = owns_sections.then_some(SourceState::Unavailable);
             assert_eq!(snapshot.source_outcome(id).map(|row| row.state), expected, "{id}");
         }
-        let declared = crate::native_spec(roster.require(&engine).unwrap()).scan_sources().archive;
+        let declared = crate::native_spec(roster.require(&engine).unwrap()).scan().sources().archive;
         let expected: Vec<_> = declared.iter().copied().chain(expected_extra.iter().map(|(id, _)| *id)).collect();
         let actual: Vec<_> = snapshot.sources.iter().map(|outcome| outcome.source.as_str()).collect();
         assert_eq!(actual, expected, "{engine:?} archive sources");

@@ -5,8 +5,7 @@ use culprit_protocol::{CollectionTarget, DiagnosticInputIneligibility, NativeRea
 
 pub type QualifiedDiagnosticInput = Result<(DiagnosticSourceKind, MeasurementScope), DiagnosticInputIneligibility>;
 
-pub(super) struct Unsupported;
-impl NativeDiagnosticInputs for Unsupported {}
+impl NativeDiagnosticInputs for super::Portable {}
 
 pub trait NativeDiagnosticInputs: Send + Sync {
     /// A named original belongs exclusively to its owner, even when other engines admit the same dataset.

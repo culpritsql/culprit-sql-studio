@@ -8,16 +8,16 @@ use culprit_protocol::{DiagnosticEvidenceRef, derived_diagnosis::DerivedFindingS
 pub(super) fn findings(projection: SettingsProjection<'_>, context: &mut FindingContext<'_>) -> Result<()> {
     let original = projection.original();
     let analysis = projection.analyze(context.pipeline, context.engine)?;
-    let native = crate::engines::native_spec(context.engine.owner());
+    let settings = crate::engines::native_spec(context.engine.owner()).retained_settings();
     context.project(DerivedFindingScope::Settings, &analysis.report, &analysis.limitations, &[], |finding| {
-        Ok(FindingEvidence { inputs: references(original, finding, native)?, query: None })
+        Ok(FindingEvidence { inputs: references(original, finding, settings)?, query: None })
     })
 }
 
 fn references(
     original: &NativeProjection<'_>,
     finding: &Finding,
-    native: &dyn crate::engines::NativeEngineSpec,
+    settings: &dyn crate::NativeRetainedSettings,
 ) -> Result<Vec<DiagnosticEvidenceRef>> {
     if finding.subject.kind != SubjectKind::Setting {
         return Ok(vec![]);
@@ -28,7 +28,7 @@ fn references(
         .enumerate()
         .filter(|(_, row)| {
             matches!(&row.row().record, TelemetryRecord::Setting(setting)
-                if native.supplies_setting_evidence(setting, &finding.subject.name))
+                if settings.supplies_evidence(setting, &finding.subject.name))
         })
         .map(|(position, _)| original.reference(position))
         .collect()

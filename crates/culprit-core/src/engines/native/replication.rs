@@ -7,8 +7,7 @@ use culprit_model::replication::{NativeReplicationSample, ReplicationCondition};
 /// The optional original supplies session fields only when explicitly selected by the owner.
 pub type ReplicationDetails<'a> = (Details, Option<&'a NativeReplicationSample>);
 
-pub(super) struct PortableReplication;
-impl NativeReplication for PortableReplication {}
+impl NativeReplication for super::Portable {}
 
 pub trait NativeReplication: Send + Sync {
     fn claims_view(&self, _source: &str) -> bool {

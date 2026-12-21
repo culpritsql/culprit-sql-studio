@@ -139,7 +139,7 @@ fn with_profile<R>(
     let owner = engine
         .map(|access| crate::engines::native_spec(access.resolved()))
         .unwrap_or_else(|| crate::engines::native_spec_for_id(profile.id));
-    let inputs = owner.refinement_inputs(snapshot);
+    let inputs = owner.evidence().refinement_inputs(snapshot);
     let cx = RefineContext::new(
         core_snapshot(snapshot, snapshot.sizes_before.as_ref()),
         profile,

@@ -18,19 +18,12 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 pub(crate) use culprit_clickhouse_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for ClickHouse {
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_clickhouse_knowledge::analysis_policy::EVIDENCE_POLICY
-    }
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_clickhouse_knowledge::sql_lint::CONTRIBUTION
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_clickhouse_portable::PROFILE)
-    }
-
-    fn scan_sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
-        crate::source_id::bind_scan_sources!(reads::SCAN_SOURCES)
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -75,8 +68,29 @@ impl NativeEngineSpec for ClickHouse {
     fn diagnostic_inputs(&self) -> &dyn super::NativeDiagnosticInputs {
         self
     }
+
+    fn scan(&self) -> &dyn super::NativeScan {
+        self
+    }
+
+    fn evidence(&self) -> &dyn super::NativeCheckEvidence {
+        self
+    }
 }
 
+impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for ClickHouse {
+    fn policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
+        culprit_clickhouse_knowledge::analysis_policy::EVIDENCE_POLICY
+    }
+}
+
+impl super::NativeCheckEvidence for ClickHouse {}
+
+impl super::NativeScan for ClickHouse {
+    fn sources(&self) -> &'static culprit_protocol::scan_sources::ScanSources<&'static [&'static str]> {
+        crate::source_id::bind_scan_sources!(reads::SCAN_SOURCES)
+    }
+}
 impl super::NativeDiagnosticInputs for ClickHouse {
     fn reserves_source(&self, source: &str) -> bool {
         culprit_clickhouse_knowledge::evidence::OperationalSource::from_name(source).is_some()

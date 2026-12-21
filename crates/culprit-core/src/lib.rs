@@ -38,9 +38,10 @@ pub use actual::QueryProgress;
 pub type Changes = culprit_model::changes::Changes<crate::JobExecutionIdentity>;
 pub use dialect::snapshot_table_ddls_for;
 pub use engines::{
-    DigestEventComparer, NativeCensus, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec,
-    NativeReplication, NativeSettings, NativeSnapshotRedaction, NativeSourceVocabulary, QualifiedDiagnosticInput,
-    ReplicationDetails, SharedResourceCounters, SharingGap, native_spec,
+    CommitLogIncreases, DigestEventComparer, NativeCensus, NativeCheckEvidence, NativeCommitPipeline,
+    NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec, NativeReplication,
+    NativeRetainedSettings, NativeScan, NativeSettings, NativeSnapshotRedaction, NativeSourceVocabulary,
+    PreparedSettings, QualifiedDiagnosticInput, ReplicationDetails, SharedResourceCounters, SharingGap, native_spec,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};

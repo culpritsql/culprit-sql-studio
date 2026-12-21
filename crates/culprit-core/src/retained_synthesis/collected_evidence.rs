@@ -213,7 +213,7 @@ fn snapshot(
         workload.as_ref(),
         partial,
         policy.pipeline.archive_placeholder_sources(engine.owner()),
-        crate::native_spec(engine.owner()).scan_sources().retained_plans,
+        crate::native_spec(engine.owner()).scan().sources().retained_plans,
         policy.pipeline.required_capabilities(engine.roster()),
     )?;
     Ok(Snapshot {

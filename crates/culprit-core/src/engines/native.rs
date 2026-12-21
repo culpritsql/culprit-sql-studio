@@ -2,18 +2,12 @@ use super::OperationalDashboard;
 use culprit_model::Engine;
 use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
-use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// The catalog layout determines which observations can prove a partition expiry.
     fn partition_policy(&self) -> Option<culprit_check_kit::partition_tail::PartitionPolicy> {
         None
-    }
-
-    /// Typed cross-boundary refinement proofs derived from this owner's native snapshot sections.
-    fn refinement_inputs(&self, _snapshot: &crate::SnapshotDraft) -> culprit_checks::refine::RefinementInputs {
-        Default::default()
     }
 
     /// An engine must opt into comparing its retained plan measurements.
@@ -59,42 +53,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Engine-declared source IDs used by portable evidence rules.
-    fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
-        culprit_check_kit::evidence::requirements::EvidencePolicy::default()
-    }
-
-    /// Whether this owner verifies sharding metadata for index catalog completeness.
-    fn verifies_index_catalog_sharding(&self) -> bool {
-        false
-    }
-
-    /// Engine-specific prerequisite for index catalog completeness on tables matching `judged`.
-    fn index_catalog_problem(
-        &self,
-        _snapshot: &crate::SnapshotDraft,
-        _judged: &dyn Fn(&str, &str) -> bool,
-    ) -> Option<String> {
-        None
-    }
-
-    /// Bind one finding to its original measurement. Engines whose checks
-    /// combine several fields declare those inputs with the check.
-    fn supplies_setting_evidence(
-        &self,
-        setting: &culprit_protocol::settings::SettingObservation,
-        subject: &str,
-    ) -> bool {
-        use culprit_model::MeasurementScope;
-        setting.name == subject
-            && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)
-    }
-
-    /// Engine-specific configuration applicability prerequisite.
-    fn configuration_applicability_problem(&self, _snapshot: &crate::SnapshotDraft) -> Option<String> {
-        None
-    }
-
     fn cleanup_check_evidence(
         &self,
         _: crate::ResolvedSnapshot<'_>,
@@ -103,12 +61,6 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     fn cleanup_check_words(&self) -> Option<culprit_check_kit::maintenance::CleanupWords> {
-        None
-    }
-
-    /// Plain snapshots require an explicit native converter. An acquisition's
-    /// settings format or a declared read takes precedence when present.
-    fn plain_setting_projection(&self) -> Option<super::PlainSettingProjection> {
         None
     }
 
@@ -129,15 +81,6 @@ pub trait NativeEngineSpec: Send + Sync {
 
     fn jobs_declaration(&self) -> Option<&'static culprit_check_kit::sections::JobsDecl> {
         None
-    }
-
-    /// Settings and tuning evidence that this owner can contribute to Kit.
-    fn check_contributions(
-        &self,
-        _source: crate::ResolvedSnapshot<'_>,
-        _origin: culprit_model::SectionProvenance,
-    ) -> culprit_model::error::Result<Option<culprit_check_kit::Contributions>> {
-        Ok(None)
     }
 
     /// Configuration decisions and wording from the admitted native owner.
@@ -215,42 +158,19 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// Project a native operational observation onto the commit-pipeline report.
-    fn commit_observation_fact(
-        &self,
-        body: &crate::ObservationBody,
-        original: culprit_protocol::reports::commit_pipeline::CommitPipelineOriginal,
-        out: &mut Option<crate::CommitPipelineFact>,
-    ) {
-        *out = match body {
-            crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
-            _ => None,
-        };
-    }
-
-    /// Optional owner-specific transaction/log-allocation increase accumulator for commit-pipeline views.
-    #[allow(private_interfaces)]
-    fn commit_log_increases<'a>(
-        &self,
-        _context: &culprit_protocol::NativeReadContext,
-        _observed_at: &str,
-        _out: &mut Option<Box<dyn crate::analysis::views::commit_pipeline::CommitLogIncreases<'a> + 'a>>,
-    ) {
-    }
-
     /// Engines with native event or index evidence supply their digest policy here.
     fn digest(&self) -> &dyn NativeDigest {
-        &digest::PortableDigest
+        &Portable
     }
 
     /// An owner must explicitly claim its replication views and their native vocabulary.
     fn replication(&self) -> &dyn NativeReplication {
-        &replication::PortableReplication
+        &Portable
     }
 
     /// Census fields are portable unless this owner supplies native session evidence.
     fn session_census(&self) -> &dyn NativeCensus {
-        &census::PortableCensus
+        &Portable
     }
 
     /// Validate an authenticated retained cleanup capture against this engine's source & partition rules.
@@ -334,33 +254,6 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
-    /// Prepare an engine-specific retained settings cohort when `metadata` uses an engine-owned cohort format.
-    fn prepare_retained_settings(
-        &self,
-        _metadata: &crate::telemetry::NativeSettingsContext,
-        _captured: &culprit_evidence::original_projection::settings::recorded::RecordedSettings<
-            '_,
-            crate::telemetry::TelemetryRecord,
-        >,
-        _database: Option<&culprit_model::DatabaseIdentity>,
-        _out: &mut Option<
-            culprit_model::Result<(culprit_protocol::settings::RecordedConfiguration, Option<crate::Observation>)>,
-        >,
-    ) {
-    }
-
-    /// Project a setting observation for catalog advice when `context` uses an engine-owned cohort format.
-    fn project_catalog_advice_setting(
-        &self,
-        _context: &crate::telemetry::NativeSettingsContext,
-        _value: &culprit_protocol::settings::SettingObservation,
-        _database_writable: Option<bool>,
-        _out: &mut Option<
-            Result<Option<culprit_model::catalog::Setting>, culprit_model::derived_diagnosis::DerivedContextIssue>,
-        >,
-    ) {
-    }
-
     /// Project guarded retained statement-counter points joined with same-owner SQL definitions.
     fn project_retained_statement_counters<'a>(
         &self,
@@ -441,18 +334,6 @@ pub trait NativeEngineSpec: Send + Sync {
     ) {
     }
 
-    /// The same declaration accounts for the live scan and archived coverage.
-    fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]>;
-
-    fn snapshot_opt_in_sources(&self, opt_in: crate::SnapshotOptIn) -> &'static [&'static str] {
-        opt_in.sources(&self.scan_sources().optional)
-    }
-
-    /// Whether the engine's typed snapshot evidence accounts for this request without a top-level source outcome.
-    fn snapshot_opt_in_has_evidence(&self, _opt_in: crate::SnapshotOptIn, _snapshot: &crate::SnapshotDraft) -> bool {
-        false
-    }
-
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
 
     fn observe_request_waits(&self, observation: crate::telemetry::RequestWaitObservation<'_>) {
@@ -512,11 +393,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _point: &culprit_protocol::StatementPoint<'_>,
     ) -> Option<(crate::StatementRetryCounts, Vec<culprit_model::Metric>)> {
         None
-    }
-
-    /// A reason count alone cannot establish that the overall retry count was measured.
-    fn has_statement_retry_total(&self, _query: &crate::QueryStat) -> bool {
-        false
     }
 
     /// Optional explanation and next step for one qualified, direct blocking edge.
@@ -640,11 +516,11 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary {
-        &vocabulary::Portable
+        &Portable
     }
 
     fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction {
-        &snapshot_redaction::Portable
+        &Portable
     }
 
     fn claims_generic_section(&self, _id: &str) -> bool {
@@ -702,22 +578,46 @@ pub trait NativeEngineSpec: Send + Sync {
     }
 
     fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs {
-        &diagnostic_inputs::Unsupported
+        &Portable
+    }
+
+    fn scan(&self) -> &dyn NativeScan {
+        &Portable
+    }
+
+    fn retained_settings(&self) -> &dyn NativeRetainedSettings {
+        &Portable
+    }
+
+    fn evidence(&self) -> &dyn NativeCheckEvidence {
+        &Portable
+    }
+
+    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline {
+        &Portable
     }
 }
 
 mod census;
+mod commit_pipeline;
 mod diagnostic_inputs;
 mod digest;
+mod evidence;
 mod registry;
 mod replication;
+mod retained_settings;
+mod scan;
 mod settings;
 mod snapshot_redaction;
 mod vocabulary;
 pub use census::NativeCensus;
+pub use commit_pipeline::{CommitLogIncreases, NativeCommitPipeline};
 pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
+pub use evidence::NativeCheckEvidence;
 pub use replication::{NativeReplication, ReplicationDetails};
+pub use retained_settings::{NativeRetainedSettings, PreparedSettings};
+pub use scan::NativeScan;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
 pub use vocabulary::NativeSourceVocabulary;
@@ -731,7 +631,7 @@ impl dyn NativeEngineSpec {
     pub(crate) fn with_engine<R>(id: &culprit_model::EngineId, f: impl FnOnce(&dyn NativeEngineSpec) -> R) -> R {
         match registry::builtin().find(id) {
             Some(owner) => f(owner.spec),
-            None => f(&UNREGISTERED_NATIVE_SPEC),
+            None => f(&Portable),
         }
     }
 
@@ -818,18 +718,13 @@ pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
 /// Dispatch source-native facts for a typed wire owner without reading its portable policy.
 pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn NativeEngineSpec {
     culprit_model::record_native_lookup();
-    registry::builtin().find(id).map_or(&UNREGISTERED_NATIVE_SPEC, |entry| entry.spec)
+    registry::builtin().find(id).map_or(&Portable, |entry| entry.spec)
 }
 
-struct UnregisteredNativeSpec;
+/// Default behavior for an admitted portable engine with no native registration.
+struct Portable;
 
-static UNREGISTERED_NATIVE_SPEC: UnregisteredNativeSpec = UnregisteredNativeSpec;
-
-impl NativeEngineSpec for UnregisteredNativeSpec {
-    fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]> {
-        &ScanSources { archive: &[], retained_plans: None, optional: OptionalSources::NONE }
-    }
-
+impl NativeEngineSpec for Portable {
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         &culprit_protocol::wait_semantics::WaitRules::NONE
     }

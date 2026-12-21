@@ -19,8 +19,7 @@ pub struct NativeDigestIndexes {
     pub drops: Vec<DigestIndexDrop>,
 }
 
-pub(super) struct PortableDigest;
-impl NativeDigest for PortableDigest {}
+impl NativeDigest for super::Portable {}
 
 pub trait NativeDigest: Send + Sync {
     /// Only a supported, measured counter can produce a count, including zero.

@@ -2,7 +2,6 @@ use super::{ENTRIES, EngineId, Registration, Registry, RosterBuildError, builtin
 use crate::engines::NativeEngineSpec;
 use culprit_check_kit::engine_policy::EngineAnalysisPolicy;
 use culprit_model::Roster;
-use culprit_protocol::scan_sources::ScanSources;
 use std::collections::BTreeSet;
 
 // Adding a shipped portable engine requires an explicit native or portable-only decision.
@@ -25,14 +24,11 @@ static POLICY: EngineAnalysisPolicy =
 struct Seventh;
 
 impl NativeEngineSpec for Seventh {
-    fn scan_sources(&self) -> &'static ScanSources<&'static [&'static str]> {
-        super::super::UNREGISTERED_NATIVE_SPEC.scan_sources()
-    }
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
-        super::super::UNREGISTERED_NATIVE_SPEC.wait_rules()
+        super::super::Portable.wait_rules()
     }
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
-        super::super::UNREGISTERED_NATIVE_SPEC.waits()
+        super::super::Portable.waits()
     }
     fn claims_generic_section(&self, id: &str) -> bool {
         id == "test-section"

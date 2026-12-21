@@ -51,17 +51,9 @@ impl<'a> SettingsProjection<'a> {
         let original = captured.original();
         let source = original.source();
         let metadata = source.observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
-        let mut prepared = None;
-        crate::engines::native_spec_for_id(&source.target.engine()).prepare_retained_settings(
-            metadata,
-            &captured,
-            source.target.database(),
-            &mut prepared,
-        );
-        let (recorded, native) = match prepared {
-            Some(result) => result?,
-            None => (captured.project_rows(), None),
-        };
+        let settings = crate::engines::native_spec_for_id(&source.target.engine()).retained_settings();
+        let crate::PreparedSettings { recorded, native } =
+            settings.prepare(metadata, &captured, source.target.database())?;
         Ok(Self { original, metadata, observed_until: captured.observed_until(), recorded, native })
     }
 

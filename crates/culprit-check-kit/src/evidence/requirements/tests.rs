@@ -18,8 +18,9 @@ use culprit_model::{
 };
 
 use super::{
-    EvidenceContribution, EvidencePolicy, Observation, QueryMeasure, Requirement, ScanEvidenceSource, TableMeasure,
-    assess_in, assess_with, index_catalog_for_table_with, index_catalog_in, index_catalog_with,
+    EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
+    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_in,
+    index_catalog_with,
 };
 use crate::tests::profile;
 
@@ -361,7 +362,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution),
+        assess_with(&[Requirement::Query(QueryMeasure::InternalRetries)], &base, access, &RetryContribution, None),
         CheckEvidence::Queries { ref assessed, reason: None } if assessed == &["q1"]
     ));
 
@@ -617,14 +618,15 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         assess_in(&[Requirement::Observed(Observation::SyncStatsWaits, &[])], &base, access),
         CheckEvidence::Available
     ));
-    struct SettingsRead;
-    impl EvidenceContribution<SnapshotBase> for SettingsRead {
-        fn additional_observation(&self, s: &SnapshotBase) -> Option<bool> {
-            Some(s.has_settings())
-        }
-    }
     let observation = [Requirement::Additional(&[])];
-    assert!(matches!(assess_with(&observation, &base, access, &SettingsRead), CheckEvidence::Available));
+    assert!(matches!(
+        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(base.has_settings())),
+        CheckEvidence::Available
+    ));
+    assert!(matches!(
+        assess_with(&observation, &base, access, &NoEvidenceContribution, Some(false)),
+        CheckEvidence::Insufficient(_)
+    ));
     assert!(matches!(assess_in(&observation, &base, access), CheckEvidence::Unavailable(_)));
     assert!(matches!(
         assess_in(&[], &base, access),
@@ -705,7 +707,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     }
     assert!(matches!(assess_in(&[Requirement::Settings], &settings_base, access), CheckEvidence::Available));
     assert!(matches!(
-        assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution),
+        assess_with(&[Requirement::Settings], &settings_base, access, &SettingsContribution, None),
         CheckEvidence::Insufficient(reason) if reason == "extra settings denied"
     ));
     assert!(matches!(
@@ -713,7 +715,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         CheckEvidence::Available
     ));
     assert!(matches!(
-        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution),
+        assess_with(&[Requirement::ConfigurationApplicability], &settings_base, access, &SettingsContribution, None),
         CheckEvidence::Insufficient(reason) if reason == "role qualification missing"
     ));
 
@@ -827,7 +829,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         }
     }
     assert!(matches!(
-        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution),
+        assess_with(&[Requirement::IndexHistory], &scoped, per_node_access, &PerNodeContribution, None),
         CheckEvidence::Available
     ));
 }

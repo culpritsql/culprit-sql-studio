@@ -383,7 +383,7 @@ fn archive_sources_match_provider_coverage() {
     use std::collections::BTreeSet;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
-    let declared = culprit_core::native_spec(owner).scan_sources().archive.iter().copied().collect::<BTreeSet<_>>();
+    let declared = culprit_core::native_spec(owner).scan().sources().archive.iter().copied().collect::<BTreeSet<_>>();
     let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
     expected.extend(culprit_core::source_id::ARCHIVE_FRAMEWORK_SOURCES);
     assert_eq!(declared, expected);

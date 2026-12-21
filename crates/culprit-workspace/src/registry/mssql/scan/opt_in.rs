@@ -35,9 +35,9 @@ async fn acquire_pair(handler: scripted::ScanHandler, opt_in: SnapshotOptIn) -> 
 fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &Snapshot) {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let spec = culprit_core::native_spec(owner);
-    assert!(!spec.snapshot_opt_in_has_evidence(opt_in, default), "{opt_in:?} leaked into default scan");
-    assert!(spec.snapshot_opt_in_has_evidence(opt_in, opted_in), "{opt_in:?} produced no composed evidence");
+    let scan = culprit_core::native_spec(owner).scan();
+    assert!(!scan.has_evidence(opt_in, default), "{opt_in:?} leaked into default scan");
+    assert!(scan.has_evidence(opt_in, opted_in), "{opt_in:?} produced no composed evidence");
 
     let mut changed = opted_in
         .sources
@@ -48,7 +48,7 @@ fn assert_opt_in_contract(opt_in: SnapshotOptIn, default: &Snapshot, opted_in: &
         })
         .map(|outcome| outcome.source.as_str())
         .collect::<Vec<_>>();
-    let mut declared = spec.snapshot_opt_in_sources(opt_in).to_vec();
+    let mut declared = scan.opt_in_sources(opt_in).to_vec();
     changed.sort_unstable();
     declared.sort_unstable();
     assert_eq!(changed, declared, "{opt_in:?} changed sources must match native_spec");

@@ -49,7 +49,7 @@ impl<'s> ScanInputs<'s> {
         self.scan(&supplied)?;
         let owner = self.source.engine();
         let origin = scan_origin(self.source, self.base());
-        let Some(projected) = crate::native_spec(owner).check_contributions(self.source, origin)? else {
+        let Some(projected) = crate::native_spec(owner).evidence().check_contributions(self.source, origin)? else {
             if supplied.config_cases.is_some() || supplied.automatic_plan_correction.is_some() {
                 return Err(EngineRefusal::InvalidSource.into());
             }
