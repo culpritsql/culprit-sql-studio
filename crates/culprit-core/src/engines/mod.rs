@@ -24,7 +24,8 @@ pub use inputs::{ResolvedReport, ResolvedSnapshot};
 // Host fixture composition uses the owner’s production statement identity.
 pub use native::{
     DigestEventComparer, NativeCensus, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes, NativeEngineSpec,
-    NativeReplication, NativeSettings, QualifiedDiagnosticInput, ReplicationDetails, native_spec,
+    NativeReplication, NativeSettings, NativeSnapshotRedaction, NativeSourceVocabulary, QualifiedDiagnosticInput,
+    ReplicationDetails, SharedResourceCounters, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 

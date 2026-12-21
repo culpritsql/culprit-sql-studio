@@ -30,6 +30,10 @@ pub(crate) const SQLITE_WAL_READ: CaptureRegistration = CaptureRegistration {
 pub(crate) use culprit_sqlite_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Sqlite {
+    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
+        self
+    }
+
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
         culprit_sqlite_knowledge::analysis_policy::EVIDENCE_POLICY
     }
@@ -47,10 +51,6 @@ impl NativeEngineSpec for Sqlite {
     ) -> culprit_model::error::Result<Option<Box<dyn culprit_check_kit::Check + 's>>> {
         source.access().require_owner(culprit_sqlite_knowledge::ID)?;
         Ok(Some(Box::new(culprit_sqlite_knowledge::checks::ConfigDiagnosis)))
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
@@ -107,5 +107,11 @@ impl NativeEngineSpec for Sqlite {
         _primary_key: Option<&crate::IndexStat>,
     ) -> culprit_model::catalog::TableDdlSource {
         guidance::table_ddl_source(table.is_virtual())
+    }
+}
+
+impl super::NativeSourceVocabulary for Sqlite {
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)
     }
 }

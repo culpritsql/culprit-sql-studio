@@ -1,11 +1,12 @@
-use super::{
-    CollectionDescription, ResetMarker, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    WaitCounterSnapshot, redact,
-};
+use super::WaitVocabulary;
 use crate::SnapshotDraft as Snapshot;
 use crate::redact::SourceLabels;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::{
+    CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, WaitCounterSnapshot,
+};
 use culprit_model::coverage::{SourceOutcome, SourceState};
+use culprit_model::time::ResetMarker;
 use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -55,13 +56,16 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(original.clone());
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let stamps = snapshot.redaction_stamps.unwrap();
-    let shared = redact(
-        original,
-        &snapshot.server,
-        &stamps.lookup(),
-        &mut SourceLabels::new(&snapshot.server.engine, &stamps.lookup()),
-    )
-    .unwrap();
+    let spec = crate::engines::native_spec_for_id(&snapshot.server.engine);
+    let vocabulary = WaitVocabulary::new(spec.wait_rules(), spec.waits());
+    let shared = vocabulary
+        .redact_counters(
+            original,
+            &snapshot.server.engine,
+            &stamps.lookup(),
+            &mut SourceLabels::for_test(&snapshot.server.engine, &stamps.lookup()),
+        )
+        .unwrap();
     assert!(crate::telemetry::checked_wait_counters(&shared, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -78,13 +82,14 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
     assert_eq!(
         serde_json::to_string(
-            &redact(
-                shared,
-                &snapshot.server,
-                &StampLookup::shared(),
-                &mut SourceLabels::new(&snapshot.server.engine, &StampLookup::shared())
-            )
-            .unwrap()
+            &vocabulary
+                .redact_counters(
+                    shared,
+                    &snapshot.server.engine,
+                    &StampLookup::shared(),
+                    &mut SourceLabels::for_test(&snapshot.server.engine, &StampLookup::shared())
+                )
+                .unwrap()
         )
         .unwrap(),
         encoded

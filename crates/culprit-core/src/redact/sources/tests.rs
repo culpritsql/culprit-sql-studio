@@ -88,7 +88,7 @@ fn public_coverage_keeps_source_joins_states_and_only_the_authorized_table_suffi
 fn registered_sources_and_their_coverage_spellings_remain_readable() {
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
-    let mut labels = SourceLabels::new(&owner, &lookup);
+    let mut labels = SourceLabels::for_test(&owner, &lookup);
     for id in crate::source_id::ALL {
         assert_eq!(labels.name(id), *id);
     }
@@ -113,7 +113,7 @@ fn two_part_relation_owners_remove_the_database_from_a_collector_note() {
     let roster = culprit_portable_roster::builtin_roster();
     for owner in roster.engines() {
         let profile = owner.spec();
-        let mut labels = SourceLabels::new(profile.id, &lookup);
+        let mut labels = SourceLabels::for_test(profile.id, &lookup);
         let mut note = CollectorNote {
             collector: culprit_model::coverage::sources::TABLES.into(),
             table: Some("commerce.orders".into()),
@@ -151,7 +151,7 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     assert!(sample.is_valid_sample());
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
-    let mut labels = SourceLabels::new(&owner, &lookup);
+    let mut labels = SourceLabels::for_test(&owner, &lookup);
     for row in [&mut slot, &mut sample, &mut invalid] {
         labels.observation(row);
         assert!(!serde_json::to_string(row).unwrap().contains(PRIVATE));
@@ -169,7 +169,7 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
     let owner = culprit_portable_roster::engine_ids::MYSQL;
     let other = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
-    let mut labels = SourceLabels::new(&owner, &lookup);
+    let mut labels = SourceLabels::for_test(&owner, &lookup);
     let source = culprit_mysql_knowledge::jobs::SOURCE;
     let reason = culprit_model::message!("view.mysql_events.sharing_withheld");
     let mut read = outcome(source);
@@ -181,12 +181,12 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
     assert_eq!(read.source, source);
     assert_eq!(read.reason_text(), Some(reason.render().as_str()));
     let mut replayed = read.clone();
-    SourceLabels::new(&owner, &StampLookup::shared()).outcome(&mut replayed);
+    SourceLabels::for_test(&owner, &StampLookup::shared()).outcome(&mut replayed);
     assert_eq!(replayed, read);
 
     let omitted = culprit_model::message!("core.redact.collection_omitted");
     let mut foreign = read.clone();
-    SourceLabels::new(&other, &lookup).outcome(&mut foreign);
+    SourceLabels::for_test(&other, &lookup).outcome(&mut foreign);
     assert_eq!(foreign.reason_text(), Some(omitted.render().as_str()));
     let mut wrong_source = read.clone();
     wrong_source.source = culprit_model::SourceId::parse(culprit_model::coverage::sources::TABLES).unwrap();
@@ -210,7 +210,7 @@ fn retention_coverage_gap_wording_is_bound_to_the_postgresql_owner() {
     let lookup = StampLookup::unstamped();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let profile = owner.spec();
-        let mut labels = SourceLabels::new(profile.id, &lookup);
+        let mut labels = SourceLabels::for_test(profile.id, &lookup);
         let mut read = outcome(source);
         read.reason = Some(LocalizedText::new(reason.clone()));
         let mut note = CollectorNote::recorded(source, reason.clone());
@@ -227,8 +227,8 @@ fn retention_coverage_gap_wording_is_bound_to_the_postgresql_owner() {
 fn refused_reads_release_only_their_own_source_labels_for_every_builtin_owner() {
     let lookup = StampLookup::unstamped();
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let mut labels = SourceLabels::new(owner.spec().id, &lookup);
-        let mut reference = SourceLabels::new(owner.spec().id, &lookup);
+        let mut labels = SourceLabels::for_test(owner.spec().id, &lookup);
+        let mut reference = SourceLabels::for_test(owner.spec().id, &lookup);
         let first = reference.name("accepted-before");
         let next = reference.name("accepted-after");
         assert_ne!(first, next);

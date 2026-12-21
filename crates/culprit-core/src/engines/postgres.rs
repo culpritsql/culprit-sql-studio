@@ -12,6 +12,10 @@ pub(crate) use culprit_postgres_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_postgres_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Postgres {
+    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
+        self
+    }
+
     fn replication(&self) -> &dyn super::NativeReplication {
         self
     }
@@ -38,19 +42,6 @@ impl NativeEngineSpec for Postgres {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_postgres_knowledge::redact::public_evidence_issues(source)
-    }
-
-    fn declares_native_source(&self, source: &str) -> bool {
-        culprit_postgres_knowledge::retention::declares_source(source)
-            || culprit_postgres_knowledge::replication::declares_source(source)
-    }
-
-    fn transaction_states(&self) -> &'static [&'static str] {
-        culprit_postgres_knowledge::redact::TRANSACTION_STATES
     }
 
     fn evidence_policy(&self) -> culprit_check_kit::evidence::requirements::EvidencePolicy {
@@ -258,10 +249,6 @@ impl NativeEngineSpec for Postgres {
         *out = Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))));
     }
 
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_postgres_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_postgres_portable::PROFILE)
     }
@@ -340,6 +327,29 @@ impl NativeEngineSpec for Postgres {
     }
 }
 
+impl super::NativeSourceVocabulary for Postgres {
+    fn declares_native_source(&self, source: &str) -> bool {
+        culprit_postgres_knowledge::retention::declares_source(source)
+            || culprit_postgres_knowledge::replication::declares_source(source)
+    }
+
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_postgres_knowledge::redact::public_evidence_issues(source)
+    }
+
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_postgres_knowledge::settings::recognizes_public_setting(scope, name)
+    }
+
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_postgres_knowledge::redact::replica_statuses(role)
+    }
+
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
+    }
+}
+
 impl super::NativeReplication for Postgres {
     fn claims_view(&self, source: &str) -> bool {
         culprit_postgres_knowledge::replication::view_owner(source).is_some()
@@ -369,14 +379,6 @@ impl super::NativeReplication for Postgres {
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
         super::postgres_family::describe_replication(row)
-    }
-
-    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_postgres_knowledge::redact::replica_statuses(role)
-    }
-
-    fn declares_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_postgres_knowledge::replication::declares_counter(key, native_name)
     }
 }
 

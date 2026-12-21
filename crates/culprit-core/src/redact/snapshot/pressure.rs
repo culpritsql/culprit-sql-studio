@@ -1,7 +1,5 @@
 use super::{Snapshot, SnapshotShare};
-use crate::redact::{
-    connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources, wait_counters,
-};
+use crate::redact::{connection_outcomes, pressure, redact_activity_context_for_sharing, replication, resources};
 use crate::waits::PressureNative;
 use culprit_model::{SensitiveKind, error::Result, i18n::Message};
 
@@ -25,26 +23,16 @@ fn project_read<T>(
     }
 }
 
-fn admit_shared_evidence<T>(snapshot: &mut Snapshot, source: &str, message: Message, result: Result<T>) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(_) => {
-            snapshot.record_unavailable_evidence(source, message);
-            None
-        }
-    }
-}
-
 impl SnapshotShare<'_, '_> {
     pub(super) fn resources_and_waits(&mut self, shared: &mut Snapshot) {
         let resources = std::mem::take(&mut shared.resources);
-        shared.resources = admit_shared_evidence(
-            shared,
-            crate::source_id::RESOURCES,
-            culprit_model::message!("collection.invalid_source"),
-            resources::redact(resources, self.lookup),
-        )
-        .unwrap_or_default();
+        match resources::redact(resources, self.lookup) {
+            Ok(masked) => shared.resources = masked,
+            Err(_) => shared.record_unavailable_evidence(
+                crate::source_id::RESOURCES,
+                culprit_model::message!("collection.invalid_source"),
+            ),
+        }
 
         project_read(
             shared,
@@ -52,7 +40,7 @@ impl SnapshotShare<'_, '_> {
             crate::source_id::WAITS,
             culprit_model::message!("view.wait_counters.invalid"),
             |read| {
-                self.labels.try_read(|labels| wait_counters::redact(read, &self.original.server, self.lookup, labels))
+                self.labels.try_read(|labels| self.waits.redact_counters(read, self.profile.id, self.lookup, labels))
             },
         );
     }
@@ -65,17 +53,18 @@ impl SnapshotShare<'_, '_> {
             culprit_model::message!("view.instance_resources.invalid"),
             |read| culprit_mssql::redact::redact_instance_resources(read, self.lookup),
         );
-        let counters = shared.pressure.as_mut().and_then(|pressure| pressure.native.resource_counters.take());
-        if let Some(counters) = counters {
-            let (clerk_gap, error_source, error_message, result) =
-                self.native.redact_snapshot_resource_counters(counters, self.profile, self.lookup);
-            if let Some((source, message)) = clerk_gap {
-                shared.record_unavailable_evidence(source, message);
+        let Some(pressure) = &mut shared.pressure else { return };
+        let Some(counters) = pressure.native.resource_counters.take() else { return };
+        let projected = self.redaction.resource_counters(counters, self.profile, self.lookup);
+        let failure = match projected.counters {
+            Ok(masked) => {
+                pressure.native.resource_counters = Some(masked);
+                None
             }
-            let redacted = admit_shared_evidence(shared, error_source, error_message, result);
-            if let Some(pressure) = &mut shared.pressure {
-                pressure.native.resource_counters = redacted;
-            }
+            Err(gap) => Some(gap),
+        };
+        for gap in [projected.withheld, failure].into_iter().flatten() {
+            shared.record_unavailable_evidence(gap.source, gap.reason);
         }
     }
 
@@ -104,7 +93,7 @@ impl SnapshotShare<'_, '_> {
             return;
         };
         let database = &self.original.server.database;
-        let mut labels = pressure::redact(&mut pressure.base, database, self.profile, self.lookup);
+        let mut labels = pressure::redact(&mut pressure.base, database, self.profile, self.vocabulary, self.lookup);
         project_read(
             shared,
             |native| &mut native.retention,
@@ -143,7 +132,7 @@ impl SnapshotShare<'_, '_> {
             },
         );
         if let Some(pressure) = &mut shared.pressure {
-            self.native.redact_snapshot_statement_grants(&mut pressure.native.grants, grammar, self.lookup);
+            self.redaction.statement_grants(&mut pressure.native.grants, grammar, self.lookup);
         }
     }
 

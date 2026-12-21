@@ -13,6 +13,10 @@ pub(crate) use culprit_mysql_knowledge::NON_CONFIG_SETTINGS;
 pub(crate) use culprit_mysql_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mysql {
+    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
+        self
+    }
+
     fn replication(&self) -> &dyn super::NativeReplication {
         self
     }
@@ -29,18 +33,6 @@ impl NativeEngineSpec for Mysql {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_mysql_knowledge::redact::public_evidence_issues(source)
-    }
-
-    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
-        culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
-    }
-
-    fn declares_native_source(&self, source: &str) -> bool {
-        source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
     }
 
     fn required_foreign_key_index_note(&self) -> Option<culprit_model::i18n::CatalogKey<'static>> {
@@ -78,10 +70,6 @@ impl NativeEngineSpec for Mysql {
             fix: Some(connections::fix),
             queue: None,
         }
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
@@ -191,6 +179,32 @@ impl NativeEngineSpec for Mysql {
     }
 }
 
+impl super::NativeSourceVocabulary for Mysql {
+    fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
+        culprit_mysql_knowledge::failure_advice::shared_error_label(profile, error)
+    }
+
+    fn declares_native_source(&self, source: &str) -> bool {
+        source == culprit_mysql_knowledge::replication_trends::CHANNEL_SOURCE
+    }
+
+    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
+        culprit_mysql_knowledge::redact::public_evidence_issues(source)
+    }
+
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
+    }
+
+    fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
+        culprit_mysql_knowledge::redact::replica_statuses(role)
+    }
+
+    fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
+        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
+    }
+}
+
 impl super::NativeReplication for Mysql {
     fn claims_view(&self, source: &str) -> bool {
         culprit_mysql_knowledge::replication::view_owner(source).is_some()
@@ -226,14 +240,6 @@ impl super::NativeReplication for Mysql {
             Some((condition.explanation(), condition.investigation()))
         })?;
         Some((details, None))
-    }
-
-    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mysql_knowledge::redact::replica_statuses(role)
-    }
-
-    fn declares_counter(&self, key: &str, native_name: &str) -> bool {
-        culprit_mysql_knowledge::replication::declares_counter(key, native_name)
     }
 }
 

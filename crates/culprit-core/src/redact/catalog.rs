@@ -17,12 +17,12 @@ pub(super) fn redact_namespaces(snapshot: &mut Snapshot, grammar: &GrammarProfil
     culprit_model::redact::redact_catalog_schema_names(grammar, lookup, schemas);
 }
 
-pub(super) fn redact_settings(snapshot: &mut Snapshot, profile: &culprit_model::Profile) {
-    if snapshot.settings.is_empty() {
-        return;
-    }
-    let native = crate::engines::native_spec_for_id(profile.id);
+pub(super) fn redact_settings(
+    snapshot: &mut Snapshot,
+    profile: &culprit_model::Profile,
+    vocabulary: &dyn crate::NativeSourceVocabulary,
+) {
     culprit_model::redact::redact_catalog_settings(&mut snapshot.settings, profile, |scope, name| {
-        native.recognizes_public_setting(scope, name)
+        vocabulary.recognizes_public_setting(scope, name)
     });
 }

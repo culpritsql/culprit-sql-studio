@@ -12,9 +12,6 @@ use crate::timescale::jobs::evidence::{
     TimescaleJobProcedure, TimescaleJobRun, TimescaleJobState, TimescaleJobsSnapshot, TimescaleReportedJobState,
 };
 
-pub const TRANSACTION_STATES: &[&str] =
-    &["active", "idle", "idle in transaction", "idle in transaction (aborted)", "fastpath function call", "disabled"];
-
 pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     match role {
         ReplicaRole::Slot => ReplicaStatuses {

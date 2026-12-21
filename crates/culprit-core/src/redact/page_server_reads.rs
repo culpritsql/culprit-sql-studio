@@ -62,6 +62,52 @@ mod tests {
     }
 
     #[test]
+    fn a_portable_only_owner_cannot_publish_sql_server_data_even_with_the_same_profile() {
+        static OTHER: culprit_model::EngineId = culprit_model::EngineId::from_static("portable-share");
+        let builtins = culprit_portable_roster::builtin_roster();
+        let sql = builtins.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let profile = Box::leak(Box::new(culprit_model::Profile { id: &OTHER, ..*sql.spec() }));
+        let roster = culprit_model::Roster::new([&*profile], &[]).unwrap();
+        let portable = crate::native_spec(roster.require(&OTHER).unwrap());
+        let mut summary = first_summary(&original()).clone();
+        assert!(summary.is_valid());
+        assert!(portable.snapshot_redaction().page_server_reads(&mut summary).is_err());
+        assert!(!portable.source_vocabulary().recognizes_public_setting("database", "compatibility_level"));
+        let registered = crate::native_spec(sql);
+        assert!(registered.source_vocabulary().recognizes_public_setting("database", "compatibility_level"));
+        registered.snapshot_redaction().page_server_reads(&mut summary).unwrap();
+        assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
+    }
+
+    #[test]
+    fn a_bad_summary_does_not_skip_other_plans_or_duplicate_the_query_store_gap() {
+        let mut original = original();
+        let query = original.workload.as_mut().unwrap().queries.iter_mut().find(|q| !q.plans.is_empty()).unwrap();
+        let good = query.plans[0].clone();
+        let mut bad = good.clone();
+        let Some(PageServerReadSummary::NativeFragment { statistics, .. }) = bad.page_server_reads.as_deref_mut()
+        else {
+            unreachable!()
+        };
+        statistics.last_pages = Some("-1".into());
+        query.plans = vec![bad.clone(), good, bad];
+        let roster = culprit_portable_roster::builtin_roster();
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        let plans = &shared.queries().iter().find(|q| !q.plans.is_empty()).unwrap().plans;
+        assert!(plans[0].page_server_reads.is_none() && plans[2].page_server_reads.is_none());
+        let summary = plans[1].page_server_reads.as_deref().unwrap();
+        assert!(matches!(summary, PageServerReadSummary::NativeFragment { native: None, .. }));
+        assert_eq!(summary.statistics().last_pages.as_deref(), Some("9007199254740993"));
+        let gaps = shared.notes.iter().filter(|note| note.collector == crate::source_id::QUERY_STORE);
+        assert_eq!(
+            gaps.filter(|note| note.message.message() == culprit_model::message!("view.page_server_reads.invalid"))
+                .count(),
+            1
+        );
+        assert!(!serde_json::to_string(&shared).unwrap().contains("PAGE-SERVER-PRIVATE"));
+    }
+
+    #[test]
     fn redaction_does_not_repair_invalid_original_statistics_or_identity() {
         let roster = culprit_portable_roster::builtin_roster();
         for invalid_identity in [true, false] {

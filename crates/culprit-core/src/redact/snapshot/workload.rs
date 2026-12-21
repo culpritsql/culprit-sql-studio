@@ -1,18 +1,27 @@
-use super::{BuiltinPlan, Snapshot, SnapshotShare, redact_wait_stat};
+use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::{QueryStat, Workload};
 use culprit_model::redact::{redact_baseline_with, redact_native_identity, redact_scope, redact_scoped_message};
 use culprit_model::{SensitiveKind, workload::RuntimePopulationCatalog};
 
 impl SnapshotShare<'_, '_> {
     pub(super) fn original_workload(&self, shared: &mut Snapshot) {
-        if self.native.redact_workload_page_server_reads(shared).is_err() {
+        retain_public_population(&mut shared.runtime_populations);
+        let Some(workload) = &mut shared.workload else { return };
+        let mut rejected = false;
+        for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
+            if let Some(summary) = &mut plan.page_server_reads
+                && self.redaction.page_server_reads(summary).is_err()
+            {
+                plan.page_server_reads = None;
+                rejected = true;
+            }
+        }
+        if rejected {
             shared.record_unavailable_evidence(
                 crate::source_id::QUERY_STORE,
                 culprit_model::message!("view.page_server_reads.invalid"),
             );
         }
-
-        retain_public_population(&mut shared.runtime_populations);
     }
 
     pub(super) fn workload<E>(
@@ -51,7 +60,7 @@ impl SnapshotShare<'_, '_> {
         let profile = self.profile;
         let grammar = self.profile.grammar();
         for wait in &mut query.waits {
-            redact_wait_stat(wait, profile);
+            self.waits.redact_stat(wait);
         }
         // Shared query labels and metrics are not authority for a current native lookup.
         if let Some(costs) = query.costs.as_mut() {

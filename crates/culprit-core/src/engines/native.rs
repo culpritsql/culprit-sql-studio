@@ -4,13 +4,6 @@ use culprit_model::reports::dashboard::TileStatus;
 use culprit_protocol::editor::EditorCatalogQueries;
 use culprit_protocol::scan_sources::{OptionalSources, ScanSources};
 
-pub(crate) type RedactedResourceCounters = (
-    Option<(&'static str, culprit_model::i18n::Message)>,
-    &'static str,
-    culprit_model::i18n::Message,
-    culprit_model::Result<Vec<culprit_model::native_counters::NativeCounterSet>>,
-);
-
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
     /// The catalog layout determines which observations can prove a partition expiry.
@@ -48,25 +41,6 @@ pub trait NativeEngineSpec: Send + Sync {
         _current: &mut crate::SnapshotDraft,
         _previous: &mut dyn Iterator<Item = std::borrow::Cow<'_, crate::SnapshotDraft>>,
     ) {
-    }
-
-    /// Only the owner of the recorded code can rebuild its public name from the catalog.
-    fn public_statement_error(&self, _profile: &culprit_model::Profile, _error: &str) -> Option<String> {
-        None
-    }
-
-    /// Native read identifiers outside the portable coverage catalog.
-    fn declares_native_source(&self, _source: &str) -> bool {
-        false
-    }
-
-    /// Only these fixed catalog reasons may be kept for this native source in a public snapshot.
-    fn public_evidence_issues(&self, _source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        &[]
-    }
-
-    fn transaction_states(&self) -> &'static [&'static str] {
-        &[]
     }
 
     /// Only an engine with a known sampling clock can grade a utilization series.
@@ -114,12 +88,6 @@ pub trait NativeEngineSpec: Send + Sync {
         use culprit_model::MeasurementScope;
         setting.name == subject
             && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database)
-    }
-
-    /// Only settings in a native, public measurement population may be shared.
-    /// An owner without a settings source admits no user-supplied setting names.
-    fn recognizes_public_setting(&self, _scope: &str, _name: &str) -> bool {
-        false
     }
 
     /// Engine-specific configuration applicability prerequisite.
@@ -671,43 +639,12 @@ pub trait NativeEngineSpec: Send + Sync {
         false
     }
 
-    fn redact_workload_page_server_reads(&self, snapshot: &mut crate::SnapshotDraft) -> culprit_model::Result<()> {
-        let mut present = false;
-        if let Some(workload) = &mut snapshot.workload {
-            for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
-                if plan.page_server_reads.take().is_some() {
-                    present = true;
-                }
-            }
-        }
-        if present { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
+    fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary {
+        &vocabulary::Portable
     }
 
-    fn redact_snapshot_resource_counters(
-        &self,
-        counters: Vec<culprit_model::native_counters::NativeCounterSet>,
-        _profile: &culprit_model::Profile,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> RedactedResourceCounters {
-        let redacted = culprit_model::redact::redact_resource_counters(counters, "", |_| Ok(false), lookup);
-        (None, crate::source_id::RESOURCES, culprit_model::message!("collection.invalid_source"), redacted)
-    }
-
-    fn redact_snapshot_tuning(
-        &self,
-        tuning: &mut Option<culprit_mssql::workload_advice::TuningAdvice>,
-        _grammar: &culprit_model::GrammarProfile,
-    ) {
-        *tuning = None;
-    }
-
-    fn redact_snapshot_statement_grants(
-        &self,
-        grants: &mut Vec<crate::telemetry::StatementGrantSnapshot>,
-        _grammar: &culprit_model::GrammarProfile,
-        _lookup: &culprit_model::StampLookup<'_>,
-    ) {
-        grants.clear();
+    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction {
+        &snapshot_redaction::Portable
     }
 
     fn claims_generic_section(&self, _id: &str) -> bool {
@@ -775,11 +712,15 @@ mod digest;
 mod registry;
 mod replication;
 mod settings;
+mod snapshot_redaction;
+mod vocabulary;
 pub use census::NativeCensus;
 pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use replication::{NativeReplication, ReplicationDetails};
 pub use settings::NativeSettings;
+pub use snapshot_redaction::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
+pub use vocabulary::NativeSourceVocabulary;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {
     &registry::builtin().policies

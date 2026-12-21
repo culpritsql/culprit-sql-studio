@@ -12,7 +12,7 @@ pub fn redact_pressure_signal(signal: &mut Signal, profile: &Profile, lookup: &S
 
 #[cfg(test)]
 fn replica_status(replica: &mut Replica, profile: &Profile) {
-    let names = <dyn crate::NativeReplication>::for_engine(profile.id).statuses(replica.role);
+    let names = crate::engines::native_spec_for_id(profile.id).source_vocabulary().replica_statuses(replica.role);
     culprit_model::redact::redact_replica_status(replica, names, || {
         culprit_model::t!("core.redact.replication_omitted")
     });
@@ -22,16 +22,16 @@ pub(super) fn redact<'a, 's>(
     p: &mut Pressure,
     selected: &'a str,
     profile: &Profile,
+    vocabulary: &dyn crate::NativeSourceVocabulary,
     lookup: &'a StampLookup<'s>,
 ) -> PressureLabels<'a, 's> {
-    let replication = <dyn crate::NativeReplication>::for_engine(profile.id);
     culprit_model::redact::redact_pressure_base(
         p,
         selected,
         profile,
         lookup,
         profile.session_states(),
-        |role| replication.statuses(role),
+        |role| vocabulary.replica_statuses(role),
         |key| culprit_model::i18n::t(key, &[]),
         || culprit_model::t!("core.redact.replication_omitted"),
     )
@@ -39,7 +39,6 @@ pub(super) fn redact<'a, 's>(
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
     use culprit_model::resources::{Pressure, Replica, ReplicaRole, Signal, signal_id};
     use culprit_model::{
         FileKind,
@@ -47,6 +46,11 @@ mod tests {
         waits::SignalScope,
     };
     use culprit_model::{REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+
+    fn redact(pressure: &mut Pressure, selected: &str, profile: &culprit_model::Profile, lookup: &StampLookup<'_>) {
+        let vocabulary = crate::engines::native_spec_for_id(profile.id).source_vocabulary();
+        super::redact(pressure, selected, profile, vocabulary, lookup);
+    }
 
     #[test]
     fn restored_connection_context_uses_only_the_recorded_engines_declared_meaning() {

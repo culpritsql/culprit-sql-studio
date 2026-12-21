@@ -136,6 +136,31 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
 }
 
 #[test]
+fn withheld_clerks_and_invalid_remaining_counters_report_both_gaps_on_replay() {
+    let mut invalid = other();
+    invalid.counters.push(invalid.counters[0].clone());
+    assert!(!invalid.is_valid());
+    let original = snapshot(vec![clerk(), invalid]);
+    let roster = culprit_portable_roster::builtin_roster();
+    let share = |snapshot: &Snapshot| {
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap()
+    };
+    let shared = share(&original);
+    assert!(shared.pressure.as_ref().unwrap().native.resource_counters.is_none());
+    for (source, reason) in [
+        (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.sharing_withheld")),
+        (crate::source_id::PERFORMANCE_COUNTERS, culprit_model::message!("view.counter_ratios.invalid")),
+    ] {
+        let gap = shared.sources.iter().find(|row| row.source == source).unwrap();
+        assert_eq!(gap.state, SourceState::Unavailable);
+        assert_eq!(gap.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(&reason));
+    }
+    let again = share(&shared);
+    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&again).unwrap());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
+}
+
+#[test]
 fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_counters() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut malformed = clerk();

@@ -1,6 +1,8 @@
 //! A single projection keeps source ordinals, coverage and native policy consistent across the snapshot.
 
-use super::{Snapshot, SourceLabels, catalog, redact_wait_stat};
+use super::{Snapshot, SourceLabels, catalog, wait_counters::WaitVocabulary};
+use crate::{NativeSnapshotRedaction, NativeSourceVocabulary};
+use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::redact::{
     redact_identity_with, redact_measurement_with, redact_native_identity, redact_reference, redact_resource_identity,
 };
@@ -20,33 +22,7 @@ pub(super) fn redact_snapshot_with<E>(
     let mut shared = snapshot.clone();
     let stamps = shared.redaction_stamps.take().unwrap_or_default();
     let lookup = stamps.lookup();
-    let profile = owner.spec();
-    let mut projection = SnapshotShare {
-        original: snapshot,
-        profile,
-        native: crate::native_spec(owner),
-        lookup: &lookup,
-        labels: SourceLabels::new(profile.id, &lookup),
-    };
-
-    // Withdraw original reads and record their gaps before masking source coverage.
-    shared.withdraw_declared_originals_for_sharing();
-    projection.original_workload(&mut shared);
-    projection.resources_and_waits(&mut shared);
-    projection.withdraw_observations(&mut shared);
-    projection.resource_counters(&mut shared);
-    projection.identity_and_coverage(&mut shared);
-    projection.observations(&mut shared);
-    projection.schema(&mut shared, owner);
-    projection.baselines(&mut shared);
-    if let Some(workload) = &mut shared.workload {
-        projection.workload(workload, &redact_nested_plan)?;
-    }
-    projection.native.redact_snapshot_tuning(&mut shared.tuning, profile.grammar());
-    projection.pressure_and_retention(&mut shared);
-    projection.memory_grants(&mut shared);
-    projection.replication(&mut shared);
-    projection.server_and_catalog(&mut shared);
+    SnapshotShare::new(snapshot, owner, &lookup).project(&mut shared, redact_nested_plan)?;
     shared.redaction_stamps = Some(RedactionStamps::shared());
     Ok(shared)
 }
@@ -54,12 +30,57 @@ pub(super) fn redact_snapshot_with<E>(
 struct SnapshotShare<'a, 's> {
     original: &'a Snapshot,
     profile: &'static culprit_model::Profile,
-    native: &'static dyn crate::engines::NativeEngineSpec,
+    redaction: &'a dyn NativeSnapshotRedaction,
+    vocabulary: &'static dyn NativeSourceVocabulary,
+    waits: WaitVocabulary,
+    partition: Option<PartitionPolicy>,
     lookup: &'a StampLookup<'s>,
     labels: SourceLabels<'a, 's>,
 }
 
-impl SnapshotShare<'_, '_> {
+impl<'a, 's> SnapshotShare<'a, 's> {
+    fn new(original: &'a Snapshot, owner: Engine, lookup: &'a StampLookup<'s>) -> Self {
+        let profile = owner.spec();
+        let native = crate::native_spec(owner);
+        let vocabulary = native.source_vocabulary();
+        Self {
+            original,
+            profile,
+            redaction: native.snapshot_redaction(),
+            vocabulary,
+            waits: WaitVocabulary::new(native.wait_rules(), native.waits()),
+            partition: crate::analysis::partition_tail::admitted(profile, native.partition_policy()),
+            lookup,
+            labels: SourceLabels::new(profile.id, vocabulary, native.record_profile(), lookup),
+        }
+    }
+
+    fn project<E>(
+        &mut self,
+        shared: &mut Snapshot,
+        redact_nested_plan: impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
+    ) -> Result<(), E> {
+        // Withdraw original reads and record their gaps before masking source coverage.
+        shared.withdraw_declared_originals_for_sharing();
+        self.original_workload(shared);
+        self.resources_and_waits(shared);
+        self.withdraw_observations(shared);
+        self.resource_counters(shared);
+        self.identity_and_coverage(shared);
+        self.observations(shared);
+        self.schema(shared);
+        self.baselines(shared);
+        if let Some(workload) = &mut shared.workload {
+            self.workload(workload, &redact_nested_plan)?;
+        }
+        self.redaction.tuning_advice(&mut shared.tuning, self.profile.grammar());
+        self.pressure_and_retention(shared);
+        self.memory_grants(shared);
+        self.replication(shared);
+        self.server_and_catalog(shared);
+        Ok(())
+    }
+
     // A snapshot's sql_mode cannot disable double-quote redaction. Other sessions may run without ANSI_QUOTES.
     fn statement(&self, text: &str) -> String {
         redact_sql_for_grammar(text, self.profile.grammar())
@@ -88,9 +109,9 @@ impl SnapshotShare<'_, '_> {
         }
     }
 
-    fn schema(&self, shared: &mut Snapshot, owner: Engine) {
+    fn schema(&self, shared: &mut Snapshot) {
         let grammar = self.profile.grammar();
-        let precomputed_expiry = crate::analysis::partition_tail::for_sharing(owner, shared);
+        let precomputed_expiry = crate::analysis::partition_tail::for_sharing(self.partition, shared);
         for table in &mut shared.tables {
             culprit_model::redact::redact_partition_parent(&mut table.partition_of, grammar);
             table.definition = table.definition.as_deref().map(|text| self.statement(text));
@@ -154,7 +175,7 @@ impl SnapshotShare<'_, '_> {
             redact_measurement_with(measurement, self.lookup);
         }
         for wait in &mut shared.waits {
-            redact_wait_stat(wait, self.profile);
+            self.waits.redact_stat(wait);
         }
     }
 
@@ -172,8 +193,70 @@ impl SnapshotShare<'_, '_> {
             });
         }
         catalog::redact_namespaces(shared, profile.grammar(), self.lookup);
-        catalog::redact_settings(shared, profile);
+        catalog::redact_settings(shared, profile, self.vocabulary);
         shared.server.redact_banner(profile);
         shared.server.database = self.lookup.mask(SensitiveKind::DatabaseName, &shared.server.database);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SharedResourceCounters, SharingGap};
+    use culprit_model::lookup_observer::observe_policy;
+    use culprit_model::native_counters::NativeCounterSet;
+    use culprit_portable_roster::{builtin_roster, engine_ids};
+
+    #[test]
+    fn sharing_uses_one_native_selection_for_labels_settings_and_all_wait_rows() {
+        let roster = builtin_roster();
+        let mut original = crate::analysis::waits::snapshot_with(engine_ids::MYSQL);
+        original.observations.clear();
+        original.workload = None;
+        assert!(!original.settings.is_empty());
+        assert!(!original.waits.is_empty());
+        let snapshot = crate::test_support::snapshot(&roster, &original);
+        let (shared, _, native, _) = observe_policy(|| crate::redact::redact_snapshot_in(&snapshot).unwrap());
+        assert_eq!(native, 1);
+        assert_eq!(shared.waits.len(), original.waits.len());
+    }
+
+    struct RejectCounters;
+
+    impl NativeSnapshotRedaction for RejectCounters {
+        fn resource_counters(
+            &self,
+            _counters: Vec<NativeCounterSet>,
+            _profile: &culprit_model::Profile,
+            _lookup: &StampLookup<'_>,
+        ) -> SharedResourceCounters {
+            SharedResourceCounters {
+                withheld: None,
+                counters: Err(SharingGap {
+                    source: crate::source_id::RESOURCES,
+                    reason: culprit_model::message!("collection.invalid_source"),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn a_redaction_policy_can_reject_a_read_without_implementing_other_engine_services() {
+        let roster = builtin_roster();
+        let owner = roster.require(&engine_ids::MYSQL).unwrap();
+        let mut original = crate::analysis::waits::snapshot_with(owner.id());
+        original.pressure.get_or_insert_default().native.resource_counters = Some(Vec::new());
+        let mut shared = original.clone();
+        let stamps = shared.redaction_stamps.take().unwrap_or_default();
+        let lookup = stamps.lookup();
+        let mut projection =
+            SnapshotShare { redaction: &RejectCounters, ..SnapshotShare::new(&original, owner, &lookup) };
+        projection.project(&mut shared, |plan| crate::redact::redact_plan_in_roster(plan, &roster)).unwrap();
+        assert!(original.pressure.unwrap().native.resource_counters.is_some());
+        assert!(shared.pressure.unwrap().native.resource_counters.is_none());
+        assert!(shared.sources.iter().any(|source| {
+            source.source == crate::source_id::RESOURCES
+                && source.state == culprit_model::coverage::SourceState::Unavailable
+        }));
     }
 }

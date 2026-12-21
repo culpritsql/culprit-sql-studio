@@ -1,30 +1,31 @@
 //! Open provider source labels are data. Only registered terminology is public.
 //! A single projection keeps each coverage outcome joined to its notes and retained rows.
-use crate::Observation;
+use crate::{NativeSourceVocabulary, Observation};
 use culprit_model::{CollectorNote, EngineId, StampLookup, coverage::SourceOutcome};
 use culprit_protocol::redact::{SourceLabelPolicy, SourceLabelProjector, SourceLabels as ProtocolSourceLabels};
 
 /// Shared by snapshot redaction and every display projection of a source reference.
 pub fn public_source_name(owner: &EngineId, source: &str) -> bool {
-    registered_source(owner, crate::engines::native_spec_for_id(owner), source)
+    registered_source(owner, crate::engines::native_spec_for_id(owner).source_vocabulary(), source)
 }
 
-fn registered_source(owner: &EngineId, native: &dyn crate::engines::NativeEngineSpec, source: &str) -> bool {
+fn registered_source(owner: &EngineId, vocabulary: &dyn NativeSourceVocabulary, source: &str) -> bool {
     source == owner.as_str()
         || matches!(source, crate::observation::SOURCE_ACQUISITION | crate::observation::PROVIDER_ACQUISITION)
         || crate::source_id::ALL.iter().any(|id| culprit_model::coverage::same_source(id, source))
-        || native.declares_native_source(source)
-        || !native.public_evidence_issues(source).is_empty()
+        || vocabulary.declares_native_source(source)
+        || !vocabulary.public_evidence_issues(source).is_empty()
 }
 
 pub(crate) struct CoreSourceLabelPolicy<'a> {
     owner: &'a EngineId,
-    native: &'static dyn crate::engines::NativeEngineSpec,
+    vocabulary: &'static dyn NativeSourceVocabulary,
+    states: &'static [&'static str],
 }
 
 impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
     fn is_registered_source(&self, source: &str) -> bool {
-        registered_source(self.owner, self.native, source)
+        registered_source(self.owner, self.vocabulary, source)
     }
 
     fn is_public_evidence_issue(&self, source: &str, key: &str) -> bool {
@@ -34,24 +35,22 @@ impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
                 | (crate::source_id::RESOURCES, "collection.invalid_source")
                 | (crate::source_id::WAITS, "view.wait_counters.invalid")
         ) || self
-            .native
+            .vocabulary
             .public_evidence_issues(source)
             .iter()
             .any(|declared| culprit_model::i18n::catalog_key_text(declared) == key)
     }
 
     fn public_statement_error(&self, profile: &culprit_model::Profile, error: &str) -> Option<String> {
-        self.native.public_statement_error(profile, error)
+        self.vocabulary.public_statement_error(profile, error)
     }
 
     fn transaction_states(&self) -> &'static [&'static str] {
-        self.native
-            .record_profile()
-            .map_or_else(|| self.native.transaction_states(), |profile| profile.session_states())
+        self.states
     }
 
     fn declares_replication_counter(&self, key: &str, native_name: &str) -> bool {
-        self.native.replication().declares_counter(key, native_name)
+        self.vocabulary.declares_replication_counter(key, native_name)
     }
 }
 
@@ -60,13 +59,25 @@ pub(crate) struct SourceLabels<'a, 's> {
 }
 
 impl<'a, 's> SourceLabels<'a, 's> {
-    pub(super) fn new(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
-        let policy = CoreSourceLabelPolicy { owner, native: crate::engines::native_spec_for_id(owner) };
+    pub(super) fn new(
+        owner: &'a EngineId,
+        vocabulary: &'static dyn NativeSourceVocabulary,
+        record_profile: Option<&'static culprit_model::Profile>,
+        lookup: &'a StampLookup<'s>,
+    ) -> Self {
+        let states = record_profile.map_or(&[][..], culprit_model::Profile::session_states);
+        let policy = CoreSourceLabelPolicy { owner, vocabulary, states };
         Self { inner: ProtocolSourceLabels::new(policy, lookup) }
     }
 
+    #[cfg(test)]
+    pub(super) fn for_test(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
+        let spec = crate::engines::native_spec_for_id(owner);
+        Self::new(owner, spec.source_vocabulary(), spec.record_profile(), lookup)
+    }
+
     pub(super) fn withholds_replication_topology_source(&self, source: &str) -> bool {
-        self.inner.policy().native.replication().withholds_topology_source(source)
+        self.inner.policy().vocabulary.withholds_replication_topology_source(source)
     }
 
     /// Only published reads occupy local ordinals. If the post-projection check refuses a

@@ -9,6 +9,10 @@ pub(super) struct Yugabyte;
 pub(crate) use culprit_yugabyte_knowledge::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Yugabyte {
+    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
+        self
+    }
+
     fn replication(&self) -> &dyn super::NativeReplication {
         self
     }
@@ -50,10 +54,6 @@ impl NativeEngineSpec for Yugabyte {
 
     fn retained_catalog(&self) -> Box<dyn catalogs::CatalogProjection> {
         Box::new(culprit_yugabyte_knowledge::catalog_scan::archive::Archive::default())
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)
     }
 
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
@@ -159,6 +159,12 @@ impl NativeEngineSpec for Yugabyte {
 
     fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
         culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+    }
+}
+
+impl super::NativeSourceVocabulary for Yugabyte {
+    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
+        culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)
     }
 }
 

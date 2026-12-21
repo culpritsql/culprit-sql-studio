@@ -3,17 +3,18 @@ use culprit_check_kit::partition_tail::PartitionPolicy;
 use culprit_model::{Engine, PartitionTail};
 
 pub(super) fn policy(engine: Engine) -> Option<PartitionPolicy> {
-    if engine.spec().partition_tail() != PartitionTail::FromCatalog {
-        return None;
-    }
-    crate::engines::native_spec(engine).partition_policy()
+    admitted(engine.spec(), crate::engines::native_spec(engine).partition_policy())
+}
+
+pub(crate) fn admitted(profile: &culprit_model::Profile, policy: Option<PartitionPolicy>) -> Option<PartitionPolicy> {
+    policy.filter(|_| profile.partition_tail() == PartitionTail::FromCatalog)
 }
 
 pub(crate) fn for_sharing(
-    engine: Engine,
+    policy: Option<PartitionPolicy>,
     snapshot: &crate::SnapshotDraft,
 ) -> Vec<(usize, culprit_model::catalog::PartitionExpiryFacts)> {
-    let Some(policy) = policy(engine) else {
+    let Some(policy) = policy else {
         return Vec::new();
     };
     policy.bounds().before_sharing(
@@ -121,14 +122,15 @@ mod tests {
                 catalog(owner.clone(), &["FOR VALUES FROM ('2026-10-13') TO ('2026-10-14')"])
             };
             snapshot.taken_at = "2026-10-13T12:00:00Z".into();
-            let expiry = super::for_sharing(engine, &snapshot);
+            let policy = super::policy(engine);
+            let expiry = super::for_sharing(policy, &snapshot);
             assert_eq!(expiry.len(), 1, "{owner:?}");
             assert_eq!(expiry[0].1.ends_on, "2026-10-14");
             assert_eq!(expiry[0].1.days_remaining, 0.5);
             if owner == engine_ids::MYSQL {
                 let storage = snapshot.tables[0].storage.as_mut().unwrap();
                 storage.options = vec![options::partition_bound("VALUES LESS THAN (MAXVALUE):pmax")];
-                assert!(super::for_sharing(engine, &snapshot).is_empty());
+                assert!(super::for_sharing(policy, &snapshot).is_empty());
             }
         }
     }

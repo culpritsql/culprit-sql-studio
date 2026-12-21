@@ -1,30 +1,42 @@
 //! Sharing masks unrecognized native labels without changing exact measurements or source/read qualification.
 
-use crate::telemetry::*;
-use culprit_model::StampLookup;
-#[cfg(test)]
-use culprit_model::time::ResetMarker;
-use culprit_model::{ServerInfo, error::Result};
+use crate::telemetry::WaitCounterSnapshot;
+use culprit_check_kit::wait_policy::WaitPolicy;
+use culprit_model::{EngineId, StampLookup, error::Result, i18n::CatalogKey};
+use culprit_protocol::wait_semantics::WaitRules;
 
 /// Keep the measured row even when its native label is untrusted. A broad
 /// prefix match may classify a wait, but only a closed vocabulary can publish its name.
 pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Profile) {
     let native = crate::engines::native_spec_for_id(profile.id);
-    culprit_protocol::redact::redact_wait_stat(wait, native.wait_rules(), |name| {
-        native.waits().display_labels.iter().any(|&key| culprit_model::i18n::matches_catalog_phrase(key, name))
-    });
+    WaitVocabulary::new(native.wait_rules(), native.waits()).redact_stat(wait);
 }
 
-pub(super) fn redact(
-    read: Box<WaitCounterSnapshot>,
-    owner: &ServerInfo,
-    lookup: &StampLookup<'_>,
-    sources: &mut super::SourceLabels<'_, '_>,
-) -> Result<Box<WaitCounterSnapshot>> {
-    let native = crate::engines::native_spec_for_id(&owner.engine);
-    culprit_protocol::redact::redact_wait_counters(read, &owner.engine, native.wait_rules(), lookup, |raw| {
-        sources.name(raw)
-    })
+pub(super) struct WaitVocabulary {
+    rules: &'static WaitRules,
+    labels: &'static [CatalogKey<'static>],
+}
+
+impl WaitVocabulary {
+    pub(super) fn new(rules: &'static WaitRules, policy: &'static WaitPolicy) -> Self {
+        Self { rules, labels: policy.display_labels }
+    }
+
+    pub(super) fn redact_stat(&self, wait: &mut crate::WaitStat) {
+        culprit_protocol::redact::redact_wait_stat(wait, self.rules, |name| {
+            self.labels.iter().any(|&key| culprit_model::i18n::matches_catalog_phrase(key, name))
+        });
+    }
+
+    pub(super) fn redact_counters(
+        &self,
+        read: Box<WaitCounterSnapshot>,
+        owner: &EngineId,
+        lookup: &StampLookup<'_>,
+        sources: &mut super::SourceLabels<'_, '_>,
+    ) -> Result<Box<WaitCounterSnapshot>> {
+        culprit_protocol::redact::redact_wait_counters(read, owner, self.rules, lookup, |raw| sources.name(raw))
+    }
 }
 
 #[cfg(test)]

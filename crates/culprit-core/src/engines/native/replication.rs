@@ -1,11 +1,8 @@
-//! One owner's replication view claims, interpretation and publishable fields.
+//! One owner's replication view claims and interpretation.
 use super::registry;
 use crate::telemetry::ReplicationObservation;
 use culprit_check_kit::replication::Details;
-use culprit_model::{
-    redact::ReplicaStatuses,
-    replication::{NativeReplicationSample, ReplicationCondition},
-};
+use culprit_model::replication::{NativeReplicationSample, ReplicationCondition};
 
 /// The optional original supplies session fields only when explicitly selected by the owner.
 pub type ReplicationDetails<'a> = (Details, Option<&'a NativeReplicationSample>);
@@ -56,19 +53,6 @@ pub trait NativeReplication: Send + Sync {
     /// Only a supported row can provide native details and an optional session reference.
     fn describe<'a>(&self, _row: &'a ReplicationObservation) -> Option<ReplicationDetails<'a>> {
         None
-    }
-
-    fn statuses(&self, _role: culprit_model::resources::ReplicaRole) -> ReplicaStatuses {
-        ReplicaStatuses::default()
-    }
-
-    /// Only the registered counter schema establishes which key and native name may be shown together.
-    fn declares_counter(&self, _key: &str, _native_name: &str) -> bool {
-        false
-    }
-
-    fn withholds_topology_source(&self, _source: &str) -> bool {
-        false
     }
 }
 

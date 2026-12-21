@@ -6,6 +6,7 @@ use crate::telemetry::DiagnosticSourceKind;
 use culprit_mssql::catalog::index_operations::contention::history::events::EscalationEvent;
 use culprit_mssql::dataset::IncidentFamily;
 
+mod sharing;
 pub(crate) mod suspect_pages;
 
 pub(super) struct Mssql;
@@ -13,6 +14,14 @@ pub(super) struct Mssql;
 pub(crate) use culprit_mssql::analysis_policy::ANALYSIS_POLICY;
 
 impl NativeEngineSpec for Mssql {
+    fn source_vocabulary(&self) -> &dyn super::NativeSourceVocabulary {
+        self
+    }
+
+    fn snapshot_redaction(&self) -> &dyn super::NativeSnapshotRedaction {
+        self
+    }
+
     fn replication(&self) -> &dyn super::NativeReplication {
         self
     }
@@ -64,15 +73,6 @@ impl NativeEngineSpec for Mssql {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mssql::sql_lint::CONTRIBUTION
-    }
-
-    fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
-        culprit_mssql::redact::public_evidence_issues(source)
-    }
-
-    fn declares_native_source(&self, source: &str) -> bool {
-        source == culprit_mssql::replication::MSSQL_REPLICATION_STATE_SOURCE
-            || culprit_mssql::replication::samples::is_topology_source(source)
     }
 
     fn refresh_resource_signals(
@@ -435,10 +435,6 @@ impl NativeEngineSpec for Mssql {
         })
     }
 
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_mssql::catalog::settings::recognizes_public_setting(scope, name)
-    }
-
     fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
         Some(&culprit_mssql_portable::PROFILE)
     }
@@ -622,72 +618,6 @@ impl NativeEngineSpec for Mssql {
         true
     }
 
-    fn redact_workload_page_server_reads(&self, snapshot: &mut crate::SnapshotDraft) -> culprit_model::Result<()> {
-        let mut malformed = false;
-        if let Some(workload) = &mut snapshot.workload {
-            for plan in workload.queries.iter_mut().flat_map(|query| &mut query.plans) {
-                let Some(summary) = &mut plan.page_server_reads else { continue };
-                if culprit_mssql::redact::redact_page_server_read_summary(summary).is_err() {
-                    plan.page_server_reads = None;
-                    malformed = true;
-                }
-            }
-        }
-        if malformed { Err(culprit_model::error_detail::CollectionStop::InvalidPage.error()) } else { Ok(()) }
-    }
-
-    fn redact_snapshot_resource_counters(
-        &self,
-        counters: Vec<culprit_model::native_counters::NativeCounterSet>,
-        profile: &culprit_model::Profile,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) -> super::native::RedactedResourceCounters {
-        let (withheld_clerks, redacted) =
-            culprit_mssql::redact::redact_mssql_resource_counters(counters, profile, lookup);
-        let clerk_gap = withheld_clerks.then(|| {
-            (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.sharing_withheld"))
-        });
-        (
-            clerk_gap,
-            crate::source_id::PERFORMANCE_COUNTERS,
-            culprit_model::message!("view.counter_ratios.invalid"),
-            redacted,
-        )
-    }
-
-    fn redact_snapshot_tuning(
-        &self,
-        tuning: &mut Option<culprit_mssql::workload_advice::TuningAdvice>,
-        grammar: &culprit_model::GrammarProfile,
-    ) {
-        if let Some(tuning) = tuning {
-            culprit_mssql::redact::redact_tuning_advice(
-                tuning,
-                grammar,
-                || culprit_model::t!("core.redact.failure_omitted"),
-                || culprit_model::t!("core.redact.recommendation_reason_omitted"),
-            );
-        }
-    }
-
-    fn redact_snapshot_statement_grants(
-        &self,
-        grants: &mut Vec<crate::telemetry::StatementGrantSnapshot>,
-        grammar: &culprit_model::GrammarProfile,
-        lookup: &culprit_model::StampLookup<'_>,
-    ) {
-        for read in grants {
-            culprit_mssql::redact::snapshot::redact_statement_grant_fields(
-                &mut read.description.target,
-                &mut read.description.partition,
-                &mut read.capture,
-                &mut read.observations,
-                grammar,
-                lookup,
-            );
-        }
-    }
-
     fn claims_generic_section(&self, id: &str) -> bool {
         id == culprit_mssql::suspect_pages::SOURCE
     }
@@ -847,14 +777,6 @@ impl super::NativeReplication for Mssql {
 
     fn describe<'a>(&self, row: &'a crate::telemetry::ReplicationObservation) -> Option<super::ReplicationDetails<'a>> {
         row.fact.owner_sample().map(|sample| (sample.details(), None))
-    }
-
-    fn statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
-        culprit_mssql::redact::replica_statuses(role)
-    }
-
-    fn withholds_topology_source(&self, source: &str) -> bool {
-        culprit_mssql::replication::samples::is_topology_source(source)
     }
 }
 

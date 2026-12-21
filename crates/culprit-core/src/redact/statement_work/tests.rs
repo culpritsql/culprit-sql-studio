@@ -102,7 +102,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             crate::redact::visit::visit_statement_work(&original, record);
         });
         assert_eq!(
-            redact(original.clone(), &stamps.lookup(), &mut SourceLabels::new(&engine, &stamps.lookup()))
+            redact(original.clone(), &stamps.lookup(), &mut SourceLabels::for_test(&engine, &stamps.lookup()))
                 .unwrap_err()
                 .detail,
             Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)),
@@ -150,7 +150,7 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     let shared = redact(
         original,
         &stamps.lookup(),
-        &mut SourceLabels::new(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup()),
+        &mut SourceLabels::for_test(&culprit_portable_roster::engine_ids::MYSQL, &stamps.lookup()),
     )
     .unwrap();
     assert_eq!(shared.coverage.records, 2);
