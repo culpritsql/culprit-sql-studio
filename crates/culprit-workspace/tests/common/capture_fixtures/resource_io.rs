@@ -76,6 +76,8 @@ pub fn resource_role_evidence_cases() -> Vec<(CollectionDescription, Vec<Telemet
 
 pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
     let (manifest, _) = fixture();
+    let owner = crate::fixture_admission::fixture_engine(manifest.source.target.engine());
+    let waits = culprit_core::native_spec(owner).wait_rules();
     let names = [
         "RBIO_RG_STORAGE",
         "RBIO_RG_REPLICA",
@@ -90,13 +92,7 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
         .into_iter()
         .map(|name| {
             TelemetryRecord::WaitCounter(WaitCounterObservation {
-                mechanism: culprit_core::native_spec(
-                    culprit_portable_roster::builtin_roster()
-                        .require(&culprit_portable_roster::engine_ids::MSSQL)
-                        .unwrap(),
-                )
-                .wait_rules()
-                .mechanism(name),
+                mechanism: waits.mechanism(name),
                 source: culprit_core::source_id::WAITS.into(),
                 wait_type: name.into(),
                 scope: culprit_model::MeasurementScope::Database,

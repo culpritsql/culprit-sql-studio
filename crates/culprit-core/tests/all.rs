@@ -37,7 +37,7 @@ fn archive_source_declarations_cover_the_historical_list_in_order() {
     let archived = historical.iter().copied().chain([source_id::CHECKSUM_FAILURES]);
     let mut union = BTreeSet::new();
     for owner in culprit_portable_roster::builtin_roster().engines() {
-        let sources = culprit_core::native_spec(owner).scan_sources().archive;
+        let sources = culprit_core::native_spec(owner).scan().sources().archive;
         assert!(source_id::ARCHIVE_FRAMEWORK_SOURCES.iter().all(|source| sources.contains(source)));
         assert_eq!(
             sources.contains(&source_id::CHECKSUM_FAILURES),

@@ -87,8 +87,8 @@ async fn wait_capture<'a>(
     use culprit_model::coverage::StateSourceCoverage;
     let (mut source, _) = crate::capture_fixtures::resource_io::rbio_wait_evidence();
     let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { unreachable!() };
-    let roster = culprit_portable_roster::builtin_roster();
-    let native = culprit_core::native_spec(roster.require(&source.target.engine()).unwrap());
+    let owner = crate::fixture_admission::fixture_engine(source.target.engine());
+    let waits = culprit_core::native_spec(owner).wait_rules();
     let rows = values
         .into_iter()
         .map(|(name, total_ms, max_ms)| {
@@ -96,7 +96,7 @@ async fn wait_capture<'a>(
                 source: culprit_core::source_id::WAITS.into(),
                 scope: MeasurementScope::Database,
                 wait_type: name.into(),
-                mechanism: native.wait_rules().mechanism(name),
+                mechanism: waits.mechanism(name),
                 reset: ResetMarker::Generation("shared-generation".into()),
                 wait_time_ms: total_ms.to_string(),
                 waiting_tasks_count: "2".into(),

@@ -61,15 +61,13 @@ pub fn pool_wait_counter_evidence(case: PoolWaitCounterCase) -> (CollectionDescr
     let (mut source, mut rows) = wait_counter_evidence(WaitCounterCase::Exact);
     let mut snapshot = source.observation.snapshot().unwrap().clone();
     let names = ["WRITELOG", "PAGEIOLATCH_SH", "RESOURCE_SEMAPHORE", "SOS_SCHEDULER_YIELD", "THREADPOOL", "SLEEP_TASK"];
+    let owner = crate::fixture_admission::fixture_engine(source.target.engine());
+    let waits = culprit_core::native_spec(owner).wait_rules();
     rows.truncate(names.len());
     for (record, name) in rows.iter_mut().zip(names) {
         let TelemetryRecord::WaitCounter(row) = record else { unreachable!() };
         row.wait_type = name.into();
-        row.mechanism = culprit_core::native_spec(
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        )
-        .wait_rules()
-        .mechanism(name);
+        row.mechanism = waits.mechanism(name);
         row.scope = culprit_model::MeasurementScope::Pool;
         row.reset = culprit_model::ResetMarker::Unknown;
     }
