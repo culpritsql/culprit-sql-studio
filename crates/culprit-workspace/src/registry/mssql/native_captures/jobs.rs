@@ -152,14 +152,20 @@ async fn capture_original(
     assert_eq!(fixture.source_shutdown(), SourceShutdown::Quiescent);
     let original = captures
         .read_snapshot(&captured, SnapshotDataset::Jobs, cancellation, CompletedSnapshot::into_operational_read)
-        .await?;
+        .await?
+        .into_read();
+    assert!(original.read_complete);
     let captured_rows = original.observations.len();
     let native = original.description.observation.snapshot().ok_or_else(invalid_data)?;
     assert_eq!(original.description.target, target);
     assert!(matches!(original.description.partition, SourcePartition::InstanceLocal { .. }));
     assert!(original.description.partition.is_qualified());
     assert_eq!(native.records as usize, captured_rows);
-    let fact = culprit_core::facts::EngineFact::jobs_from_source(&original.description, original.observations, true)?;
+    let fact = culprit_core::facts::EngineFact::jobs_from_source(
+        &original.description,
+        original.observations,
+        original.read_complete,
+    )?;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&fact.engine())?;
     let report = culprit_core::analysis::jobs::explain(

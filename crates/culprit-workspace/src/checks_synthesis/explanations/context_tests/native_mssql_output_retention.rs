@@ -15,7 +15,9 @@ use crate::collector::{
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
-use culprit_model::{NativeActivityIdentity, error::Result, identity::FocusedRequestMembership};
+use culprit_model::{
+    NativeActivityIdentity, engine_access::EngineAccess, error::Result, identity::FocusedRequestMembership,
+};
 use culprit_model::{blocking::OutputBlockingStatus, limits::OperationGuard};
 use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -83,29 +85,13 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
 
     eprintln!("owned mssql output retention phase: evaluate OutputGrantRetention active + ended + resolved Gold");
     // 1. Verify OutputGrantRetention positive, ended, and resolved Gold.
-    let grant_answer = build_grant_answer(r_basis, r_grant, &output_focus, &output_id)?;
-    let grant_read = operational_original(r_grant)?;
-    let grant_report = culprit_core::analysis::output_grant_retention::explain(
-        &output_focus,
-        &grant_answer,
-        &grant_read,
-        culprit_model::engine_access::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        ),
-    )?;
-    assert_eq!(grant_report.status, OutputGrantRetentionStatus::Observed);
-
-    let grant_ended_answer = build_grant_answer(r_basis, r_grant_ended, &output_focus, &output_id)?;
-    let grant_ended_read = operational_original(r_grant_ended)?;
-    let grant_ended_report = culprit_core::analysis::output_grant_retention::explain(
-        &output_focus,
-        &grant_ended_answer,
-        &grant_ended_read,
-        culprit_model::engine_access::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&culprit_portable_roster::engine_ids::MSSQL).unwrap(),
-        ),
-    )?;
-    assert_ne!(grant_ended_report.status, OutputGrantRetentionStatus::Observed);
+    let roster = culprit_portable_roster::builtin_roster();
+    let access = EngineAccess::admitted(roster.require(&culprit_portable_roster::engine_ids::MSSQL)?);
+    let basis_original = r_basis.verified_original()?;
+    let (grant_answer, active) = evaluate_grant(&basis_original, r_grant, &output_focus, &output_id, access)?;
+    assert_eq!(active, OutputGrantRetentionStatus::Observed);
+    let (_, ended) = evaluate_grant(&basis_original, r_grant_ended, &output_focus, &output_id, access)?;
+    assert_ne!(ended, OutputGrantRetentionStatus::Observed);
 
     let answered_output_ep = output_ep
         .enroll_source_read(output_focus.clone())?
@@ -145,7 +131,7 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
         block_orig.source(),
         &block_frame_rows,
         true,
-        &culprit_portable_roster::builtin_roster(),
+        &roster,
     )?;
     assert_eq!(block_report.output_retention.evidence.status, OutputBlockingStatus::Observed);
 
@@ -159,8 +145,8 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Cancella
         .collect::<Vec<_>>();
     let block_ckpt = DiagnosticCheckpoint {
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
-        target: r_basis.verified_original()?.source().target.clone(),
-        input: r_basis.verified_original()?.original().clone(),
+        target: basis_original.source().target.clone(),
+        input: basis_original.original().clone(),
         episodes: vec![lock_ep],
     };
     let answered_lock_rev = analyze_diagnostic_blocking(
@@ -334,32 +320,29 @@ fn select_episodes(
     Ok((output_ep, output_focus, output_exec, lock_ep, *lock_focus))
 }
 
-fn build_grant_answer(
-    basis: &SynthesisCapture,
-    result: &SynthesisCapture,
+fn evaluate_grant(
+    basis: &NativeProjection<'_>,
+    capture: &SynthesisCapture,
     focus: &SourceReadFocus,
     output_id: &NativeActivityIdentity,
-) -> Result<OutputGrantRetentionAnswer> {
-    let b_orig = basis.verified_original()?;
-    let b_pos = b_orig
+    access: EngineAccess,
+) -> Result<(OutputGrantRetentionAnswer, OutputGrantRetentionStatus)> {
+    let activity = basis
         .records()
         .iter()
-        .position(|r| matches!(&r.row().record, TelemetryRecord::Activity(obs) if obs.key.session == *output_id))
-        .unwrap();
-    let r_orig = result.verified_original()?;
-    let refs = (0..r_orig.records().len()).map(|i| r_orig.reference(i)).collect::<Result<Vec<_>>>()?;
-    let pairs = refs.iter().zip(r_orig.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
-    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) = focus.answer_from_originals(
-        b_orig.source(),
-        b_orig.records()[b_pos].row(),
-        r_orig.source(),
-        r_orig.original(),
-        &pairs,
-    )?
+        .find(|row| matches!(&row.row().record, TelemetryRecord::Activity(obs) if obs.key.session == *output_id))
+        .expect("basis must contain the output session");
+    let result = capture.verified_original()?;
+    let refs = (0..result.records().len()).map(|i| result.reference(i)).collect::<Result<Vec<_>>>()?;
+    let pairs = refs.iter().zip(result.records()).map(|(r, row)| (r, row.row())).collect::<Vec<_>>();
+    let SourceReadAnswer::Mssql(MssqlAnswer::OutputGrantRetention(answer)) =
+        focus.answer_from_originals(basis.source(), activity.row(), result.source(), result.original(), &pairs)?
     else {
         panic!("expected OutputGrantRetention")
     };
-    Ok(*answer)
+    let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result)?;
+    let report = culprit_core::analysis::output_grant_retention::explain(focus, &answer, read.as_read(), access)?;
+    Ok((*answer, report.status))
 }
 
 fn resolve_episode(
