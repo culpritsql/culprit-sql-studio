@@ -1,7 +1,7 @@
 //! Project qualified application measurements. A missing plan cannot be reconstructed
 //! from another variant, and the engine owns interpretation of remote-page evidence.
 use super::{
-    Limit, Limitation, NativeGroup, NativePlanFacts, Plan, PlanVariant, PlanWire, QueryStat, RemoteSummary, Result,
+    Limit, Limitation, NativeGroup, NativePlanFacts, PageSummarizer, Plan, PlanVariant, PlanWire, QueryStat, Result,
     RuntimePageStatistics, RuntimeRow, TelemetryInterval, invalid, locate_error,
 };
 use crate::original_projection::window::NativeQuery;
@@ -35,7 +35,7 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     id: &str,
     groups: &[&NativeGroup<'_, Row, Pages>],
     parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-    remote: RemoteSummary<Row, Pages, R>,
+    remote: PageSummarizer<Row, Pages, R>,
     limitations: &mut Vec<Limitation>,
 ) -> Result<Option<NativeQuery<F, C, R, W>>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };

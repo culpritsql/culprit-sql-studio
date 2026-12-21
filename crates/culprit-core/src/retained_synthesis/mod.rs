@@ -8,9 +8,10 @@ pub mod collected_resources;
 pub mod incident_history;
 pub mod operational_reports;
 pub mod report_parts;
-pub(crate) mod retained_access;
+mod retained_access;
 
 pub use checks_synthesis::{BUILTIN_RULES_VERSION, ChecksSynthesizer};
+pub use retained_access::RetainedAccess;
 
 impl crate::telemetry::CollectionDescription {
     /// The native union binds the declared event source to its registered engine and partition.

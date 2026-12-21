@@ -1,5 +1,13 @@
 //! Keep statement counter identities, workload projection and internal retries under the same owner.
 
+/// The workload, its coverage and the original measurements form one projection.
+pub struct RetainedStatements {
+    pub workload: Option<crate::Workload>,
+    pub limitations: Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
+    pub partial: bool,
+    pub query_evidence: culprit_evidence::original_projection::finding::StatementEvidence,
+}
+
 pub trait NativeStatementCounters: Send + Sync {
     /// Source-owned native statement qualifiers may identify a compute member. A scope label, endpoint or query
     /// identifier alone cannot supply that identity; the enclosing read must independently qualify its epoch.
@@ -26,14 +34,8 @@ pub trait NativeStatementCounters: Send + Sync {
             crate::telemetry::TelemetryRecord,
         >,
         _originals: &[&'a crate::evidence::NativeProjection<'a>],
-        _out: &mut Option<(
-            Option<crate::Workload>,
-            Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-            bool,
-            culprit_evidence::original_projection::finding::StatementEvidence,
-        )>,
-    ) -> culprit_model::Result<()> {
-        Ok(())
+    ) -> culprit_model::Result<Option<RetainedStatements>> {
+        Ok(None)
     }
 }
 

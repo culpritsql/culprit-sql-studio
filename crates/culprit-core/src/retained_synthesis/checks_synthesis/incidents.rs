@@ -141,6 +141,7 @@ pub(super) fn project(
         revisions.is_read_complete(),
     )?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
+    let query_history = crate::native_spec(replay.engine.owner()).query_history();
     let mut output = Vec::with_capacity(history.entries.len());
     for entry in history.entries {
         let original = entry.original.as_ref().ok_or_else(|| locate_error!(invalid()))?;
@@ -148,8 +149,7 @@ pub(super) fn project(
         let episode = &revision.episode;
         let affected_queries = affected(&explanations.originals, episode)?;
         let explanation = explanations.for_replay(replay, episode)?;
-        let mut original_interval = None;
-        crate::native_spec(replay.engine.owner()).query_history().episode_interval(episode, &mut original_interval);
+        let original_interval = query_history.episode_interval(episode);
         let mut incident =
             explanation.finish(entry, affected_queries, description, database.clone(), original_interval)?;
         incident.redact_for_grammar(replay.engine.owner().grammar())?;

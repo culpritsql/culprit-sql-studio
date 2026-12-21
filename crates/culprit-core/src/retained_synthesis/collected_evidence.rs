@@ -28,7 +28,7 @@ pub use settings::RetainedSettingsAnalysis;
 #[cfg(test)]
 mod tests;
 pub mod window;
-use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::retained_synthesis::RetainedAccess;
 pub use window::analyze_window_with_in;
 
 /// Analyze one explicitly selected capture. This cannot merge overlapping captures, source epochs or databases.
@@ -156,7 +156,7 @@ fn analyze_populations(
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let parse = RetainedAccess::plan_parser(roster);
     Ok(history
-        .prepare(move |text| parse(engine.owner(), text))
+        .prepare(engine.owner(), move |text| parse(engine.owner(), text))?
         .map(move |prepared| finish_population(capture, history.database(), prepared?, &policy, engine, &mut inspect)))
 }
 

@@ -125,7 +125,7 @@ pub(crate) enum IncidentSample<'a> {
 
 struct MssqlAgentJobContext<'a>(culprit_mssql::synthesis::agent_steps::FailedSteps<'a>);
 
-impl<'a> super::job_history::RetainedJobContext<'a> for MssqlAgentJobContext<'a> {
+impl<'a> crate::RetainedJobContext<'a> for MssqlAgentJobContext<'a> {
     fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()> {
         self.0.annotate(position, answer, |index| original.reference(index))
     }
@@ -133,7 +133,7 @@ impl<'a> super::job_history::RetainedJobContext<'a> for MssqlAgentJobContext<'a>
 
 pub(crate) fn retained_job_context<'a>(
     original: &'a NativeProjection<'a>,
-) -> Option<Box<dyn super::job_history::RetainedJobContext<'a> + 'a>> {
+) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
     let rows = original
         .records()
         .iter()

@@ -67,9 +67,8 @@ pub fn analyze_statement_counters_in<'a>(
     let CollectionTarget::Database(database) = &primary.source().target else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    let mut projected = None;
-    crate::native_spec(engine.owner()).statements().project_retained(&counters, originals, &mut projected)?;
-    let Some((workload, observations, partial, query_evidence)) = projected else {
+    let statements = crate::native_spec(engine.owner()).statements();
+    let Some(projected) = statements.project_retained(&counters, originals)? else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
     let analysis_key = primary.original().key()?;
@@ -79,12 +78,17 @@ pub fn analyze_statement_counters_in<'a>(
         origin: culprit_model::analysis_provenance::AnalysisOrigin::RetainedInput,
         catalogs,
     };
-    let mut snapshot = super::snapshot(primary, database.clone(), workload, partial, &policy, engine)?;
+    let mut snapshot =
+        super::snapshot(primary, database.clone(), projected.workload, projected.partial, &policy, engine)?;
     catalogs.apply(&mut snapshot);
     let mut limitations = report_limitations(&DerivedFindingScope::StatementCounters, catalogs.settings_complete());
-    limitations.extend(observations);
+    limitations.extend(projected.limitations);
     let report =
         finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
 
-    Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters { report, limitations, query_evidence })))
+    Ok(StatementCounterOutcome::Evaluated(Box::new(EvaluatedStatementCounters {
+        report,
+        limitations,
+        query_evidence: projected.query_evidence,
+    })))
 }

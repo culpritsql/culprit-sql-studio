@@ -1,5 +1,13 @@
 //! Qualify the original evidence for a diagnostic episode and supply its explanations.
 
+use crate::evidence::NativeProjection;
+use crate::retained_synthesis::checks_synthesis::explanations::Explanation;
+use culprit_model::Result;
+
+pub trait RetainedJobContext<'a> {
+    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()>;
+}
+
 pub trait NativeIncidentReports: Send + Sync {
     /// Validate that a `SnapshotDataset::Native` row at `point` is well-formed for incident synthesis.
     fn validate_dataset(
@@ -11,29 +19,22 @@ pub trait NativeIncidentReports: Send + Sync {
     }
 
     /// Explain a `SnapshotDataset::Native` incident observation selected at `position`.
-    #[allow(private_interfaces)]
     fn explain_dataset(
         &self,
         _dataset: crate::telemetry::NativeDataset,
         _original: &crate::evidence::NativeProjection<'_>,
         _position: usize,
-        _engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
-        _out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
-    ) -> culprit_model::Result<()> {
-        Ok(())
+        _engine: crate::retained_synthesis::RetainedAccess<'_>,
+    ) -> Result<Explanation> {
+        Ok(Explanation::default())
     }
 
     /// Index an engine-owned `SnapshotDataset::Jobs` capture for incident explanation annotation.
-    #[allow(private_interfaces)]
     fn job_context<'a>(
         &self,
         _original: &'a crate::evidence::NativeProjection<'a>,
-        _out: &mut Option<
-            Box<
-                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
-            >,
-        >,
-    ) {
+    ) -> Option<Box<dyn RetainedJobContext<'a> + 'a>> {
+        None
     }
 
     /// Limitation message to record when an answered `SourceReadAnswer`'s capture is absent from the incident bundle.

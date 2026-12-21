@@ -5,7 +5,7 @@ use super::super::{
     populations::{NativeRows, PopulationIndex},
     scope::QuerySource,
 };
-use super::{BoundDefinitions, Plan, RuntimeRow, measurements::Measurements};
+use super::{BoundDefinitions, PageSummarizer, Plan, measurements::Measurements};
 use crate::{
     analytical::evidence::EvidenceDomain,
     original_projection::{OriginalProjection, finding::FindingEvidence, references::verified_range},
@@ -33,10 +33,7 @@ pub trait HistoryDomain: EvidenceDomain<Source: DefinitionSource + 'static, Row:
     type Costs: Clone + serde::Serialize;
     type PageSummary: Clone + serde::Serialize;
     type Wait: Clone + culprit_model::waits::RecordedWait + From<culprit_model::waits::WaitStat> + serde::Serialize;
-    fn page_summary(
-        rows: &[RuntimeRow<'_, Self::Row, Self::Pages>],
-        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-    ) -> Option<Box<Self::PageSummary>>;
+    fn page_summarizer(owner: culprit_model::Engine) -> PageSummarizer<Self::Row, Self::Pages, Self::PageSummary>;
     fn query_source(source: &Self::Source) -> Result<Option<QuerySource<'_>>>;
     fn history_row(row: &Self::Row) -> Option<HistoryRow<'_, Self::Pages>>;
 }

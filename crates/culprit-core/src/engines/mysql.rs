@@ -169,11 +169,11 @@ impl super::NativeOperationalReports for Mysql {
         read: &crate::telemetry::CapturedOperationalRead,
         _context: culprit_protocol::NativeReadContext,
         _access: culprit_model::engine_access::EngineAccess,
-        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
-    ) {
-        if let crate::LocalCaptureAnalysisKind::Mysql(kind) = kind {
-            *out = Some(kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql));
-        }
+    ) -> culprit_model::Result<crate::LocalSnapshotReport> {
+        let crate::LocalCaptureAnalysisKind::Mysql(kind) = kind else {
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+        };
+        kind.report_from_snapshot(read).map(crate::LocalSnapshotReport::Mysql)
     }
 }
 

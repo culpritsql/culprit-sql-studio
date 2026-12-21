@@ -5,9 +5,11 @@ use super::super::{
     identity::{RULES_VERSION, SectionIdentity},
     invalid,
 };
-use super::{EngineAccess, HistoryDomain, QueryHistory, SelectedWindow, WindowCatalog, WindowPart};
+use super::{HistoryDomain, QueryHistory, SelectedWindow, WindowCatalog, WindowPart};
 use crate::original_projection::analysis::output_bytes;
-use culprit_model::{Engine, Result, derived_diagnosis::DerivedContextIssue, locate_error};
+use culprit_model::{
+    Engine, Result, derived_diagnosis::DerivedContextIssue, engine_access::EngineAccess, locate_error,
+};
 use culprit_protocol::{
     CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow,
     collected_analysis::CollectedQueryAnalysisResult,

@@ -2,7 +2,7 @@
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
 
 use crate::evidence::NativeRange;
-use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::retained_synthesis::RetainedAccess;
 use crate::{Finding, ResolvedSnapshot, telemetry::*};
 use culprit_model::derived_diagnosis::DerivedContextIssue;
 use culprit_model::{ComponentVersion, Engine, error::Error, finding::SubjectKind, locate_error};

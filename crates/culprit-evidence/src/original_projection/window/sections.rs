@@ -7,9 +7,7 @@ use super::{
     invalid, time,
 };
 use chrono::{DateTime, FixedOffset};
-use culprit_model::{
-    Engine, Result, derived_diagnosis::CollectedQueryPopulation, engine_access::EngineAccess, locate_error,
-};
+use culprit_model::{Engine, Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
 use culprit_protocol::{
     CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow, TelemetryStream,
     derived_diagnosis::DerivedInputReference,
@@ -56,7 +54,6 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
         gaps: &mut Vec<CollectedWindowGap>,
     ) -> Result<()> {
-        EngineAccess::admitted(catalog.engine).require_owner(&query.database().engine)?;
         let receipt = query.original().original();
         let source = query.source();
         let history = source.history;
@@ -66,7 +63,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
             return Err(locate_error!(invalid()));
         }
         let capture = Rc::new(WindowSource { history: query, catalog, from, until });
-        for prepared in capture.history.prepare(parse) {
+        for prepared in capture.history.prepare(capture.catalog.engine, parse)? {
             let prepared = prepared?;
             if prepared.population == CollectedQueryPopulation::Unknown {
                 gaps.push(CollectedWindowGap::UnknownPopulation { original: receipt.clone() });

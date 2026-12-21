@@ -15,19 +15,18 @@ pub trait NativeCachedPlans: Send + Sync {
     }
 
     /// Explain a native cached-statement plan definition if recognized by this engine.
-    #[allow(private_interfaces)]
     fn explain_statement(
         &self,
-        _definition: &crate::telemetry::ObjectDefinitionRecord,
-        _input: &crate::telemetry::catalog::BoundPlan<'_>,
-        _view: &culprit_checks::plan_presentation::cached::Presentation<
+        definition: &crate::telemetry::ObjectDefinitionRecord,
+        _input: &culprit_mssql::plan_capture::StoredStatement<'_>,
+        view: &culprit_checks::plan_presentation::cached::Presentation<
             '_,
             culprit_portable_roster::AnyNativePlan,
             culprit_portable_roster::ExtendedEventsBatch,
         >,
         _engine_id: &culprit_model::EngineId,
-        _out: &mut Option<culprit_model::Result<crate::CachedPlanEntry>>,
-    ) {
+    ) -> culprit_model::Result<crate::CachedPlanEntry> {
+        view.unsupported(definition)
     }
 }
 

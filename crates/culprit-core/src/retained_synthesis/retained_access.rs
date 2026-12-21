@@ -5,8 +5,9 @@ use culprit_check_kit::Contributions;
 use culprit_model::{Engine, EngineId, Result, Roster, error_detail::DeliveryProblem};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
+/// The roster and owner Core admitted together before calling a retained evidence policy.
 #[derive(Clone, Copy)]
-pub(crate) struct RetainedAccess<'a> {
+pub struct RetainedAccess<'a> {
     roster: &'a Roster,
     owner: Engine,
 }
@@ -23,15 +24,15 @@ impl<'a> RetainedAccess<'a> {
         Self::resolve(roster, id)
     }
 
-    pub(crate) fn id(self) -> EngineId {
+    pub fn id(self) -> EngineId {
         self.owner.id()
     }
 
-    pub(crate) fn owner(self) -> Engine {
+    pub fn owner(self) -> Engine {
         self.owner
     }
 
-    pub(crate) fn roster(self) -> &'a Roster {
+    pub fn roster(self) -> &'a Roster {
         self.roster
     }
 

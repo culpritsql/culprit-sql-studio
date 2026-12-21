@@ -65,7 +65,8 @@ pub(super) struct BoundDefinitions<'a> {
 }
 
 pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasurement<Pages>);
-type RemoteSummary<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
+/// Bound by the admitted history owner once for all populations in a capture.
+pub type PageSummarizer<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
 
 struct NativeGroup<'a, Row, Pages> {
     rows: Vec<RuntimeRow<'a, Row, Pages>>,
@@ -92,10 +93,14 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
     /// parser and the native page metric projection belong to the host.
     pub fn prepare(
         &self,
+        owner: culprit_model::Engine,
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
-    ) -> impl Iterator<Item = Result<HistoryPopulation<D>>> {
-        self.populations()
-            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, D::page_summary))
+    ) -> Result<impl Iterator<Item = Result<HistoryPopulation<D>>>> {
+        culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
+        let summarize = D::page_summarizer(owner);
+        Ok(self
+            .populations()
+            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, summarize)))
     }
 }
 
@@ -105,7 +110,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         capture: &OriginalProjection<'_, Row>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-        remote: RemoteSummary<Row, Pages, R>,
+        remote: PageSummarizer<Row, Pages, R>,
     ) -> Result<Population<PlanWire<F>, C, R, W>>
     where
         Row: culprit_protocol::RetainedRecord,

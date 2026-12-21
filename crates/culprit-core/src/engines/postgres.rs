@@ -137,19 +137,14 @@ impl super::NativeIncidentReports for Postgres {
     fn job_context<'a>(
         &self,
         original: &'a crate::evidence::NativeProjection<'a>,
-        out: &mut Option<
-            Box<
-                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
-            >,
-        >,
-    ) {
-        let Some(scheduler) = original.source().timescale_original() else { return };
+    ) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
+        let scheduler = original.source().timescale_original()?;
         let rows = original
             .records()
             .iter()
             .enumerate()
             .filter_map(|(position, record)| Some((position, record.row().record.operational()?)));
-        *out = Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))));
+        Some(Box::new(PostgresTimescaleJobContext(scheduler.policy_catalog(original.is_read_complete(), rows))))
     }
 }
 
@@ -161,13 +156,7 @@ impl super::NativeStatementCounters for Postgres {
             crate::telemetry::TelemetryRecord,
         >,
         originals: &[&'a crate::evidence::NativeProjection<'a>],
-        out: &mut Option<(
-            Option<crate::Workload>,
-            Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-            bool,
-            culprit_evidence::original_projection::finding::StatementEvidence,
-        )>,
-    ) -> culprit_model::Result<()> {
+    ) -> culprit_model::Result<Option<crate::RetainedStatements>> {
         use culprit_postgres_knowledge::synthesis::statement_counters::{CounterPoint, Population};
         fn guarded<'b>(
             roster: &'b culprit_evidence::original_projection::statements::CounterRoster<
@@ -177,9 +166,9 @@ impl super::NativeStatementCounters for Postgres {
         ) -> Option<CounterPoint<'b>> {
             CounterPoint::guarded(&roster.read().coverage().source, roster.qualified_acquisition()?, roster.rows())
         }
-        let Some(point) = guarded(counters) else { return Ok(()) };
+        let Some(point) = guarded(counters) else { return Ok(None) };
         let Some(selected) = counters.definitions::<crate::evidence::NativeRange>(originals)? else {
-            return Ok(());
+            return Ok(None);
         };
         let Population { workload, limitations, partial, evidence } = point.project(
             selected.entries(),
@@ -189,8 +178,7 @@ impl super::NativeStatementCounters for Postgres {
         )?;
         let query_evidence = selected.bind(evidence)?;
         let workload = crate::WorkloadNative::default().join(workload)?;
-        *out = Some((workload, limitations, partial, query_evidence));
-        Ok(())
+        Ok(Some(crate::RetainedStatements { workload, limitations, partial, query_evidence }))
     }
 }
 
@@ -230,9 +218,8 @@ impl super::NativeCleanup for Postgres {
     fn explain_snapshot(
         &self,
         snapshot: &mut crate::SnapshotDraft,
-        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
-    ) {
-        *out = crate::analysis::pipeline::postgres_cleanup::explain(snapshot);
+    ) -> Option<culprit_model::cleanup_report::CleanupReport> {
+        crate::analysis::pipeline::postgres_cleanup::explain(snapshot)
     }
 
     fn verify_capture(
@@ -469,9 +456,7 @@ impl super::NativeSettings for Postgres {
 
 struct PostgresTimescaleJobContext<'a>(culprit_postgres_knowledge::synthesis::timescale::TimescalePolicyCatalog<'a>);
 
-impl<'a> crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a>
-    for PostgresTimescaleJobContext<'a>
-{
+impl<'a> crate::RetainedJobContext<'a> for PostgresTimescaleJobContext<'a> {
     fn annotate(
         &self,
         original: &'a crate::evidence::NativeProjection<'a>,

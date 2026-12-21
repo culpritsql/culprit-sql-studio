@@ -5,10 +5,7 @@ use crate::{
     telemetry::{CollectionDescription, TelemetryRecord},
 };
 use culprit_evidence::original_projection::window::{
-    history::{
-        RuntimeRow,
-        index::{HistoryDomain, HistoryRow},
-    },
+    history::index::{HistoryDomain, HistoryRow},
     scope::QuerySource,
 };
 use culprit_model::locate_error;
@@ -21,11 +18,8 @@ impl HistoryDomain for NativeRange {
     type PageSummary = culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
     type Wait = crate::WaitStat;
 
-    fn page_summary(
-        rows: &[RuntimeRow<'_, TelemetryRecord, Self::Pages>],
-        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-    ) -> Option<Box<Self::PageSummary>> {
-        <dyn crate::NativeQueryHistory>::retained_page_summary_for_rows(rows, limitations)
+    fn page_summarizer(owner: culprit_model::Engine) -> crate::NativePageSummarizer {
+        crate::native_spec(owner).query_history().page_summarizer()
     }
 
     fn query_source(source: &CollectionDescription) -> Result<Option<QuerySource<'_>>> {

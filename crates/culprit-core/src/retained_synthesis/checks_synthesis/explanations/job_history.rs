@@ -5,9 +5,7 @@ use crate::evidence::NativeProjection;
 use culprit_model::CaptureIdentity;
 use std::{collections::HashMap, sync::OnceLock};
 
-pub(crate) trait RetainedJobContext<'a> {
-    fn annotate(&self, original: &'a NativeProjection<'a>, position: usize, answer: &mut Explanation) -> Result<()>;
-}
+use crate::RetainedJobContext;
 
 pub(super) struct JobHistory<'a> {
     // ReferenceIndex first rejects duplicate identities and validates each
@@ -33,11 +31,7 @@ impl<'a> JobHistory<'a> {
     ) -> Result<()> {
         let Some(slot) = self.captures.get(original.capture()) else { return Ok(()) };
         let context = slot.get_or_init(|| {
-            let mut out = None;
-            crate::engines::native_spec_for_id(&original.source().target.engine())
-                .incidents()
-                .job_context(original, &mut out);
-            out
+            crate::engines::native_spec_for_id(&original.source().target.engine()).incidents().job_context(original)
         });
         match context {
             Some(context) => context.annotate(original, position, answer),

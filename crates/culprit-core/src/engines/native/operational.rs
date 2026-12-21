@@ -28,34 +28,17 @@ pub trait NativeOperationalReports: Send + Sync {
         Ok(())
     }
 
-    /// Explain an engine-owned `LocalCaptureAnalysisKind` variant from a captured operational read.
+    /// The caller already checked that the report accepts the dataset. A different
+    /// owner at this point means the capture is inconsistent, even with no rows.
     fn explain_local_report(
         &self,
         _kind: crate::LocalCaptureAnalysisKind,
         _read: &crate::telemetry::CapturedOperationalRead,
         _context: culprit_protocol::NativeReadContext,
         _access: culprit_model::engine_access::EngineAccess,
-        _out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
-    ) {
+    ) -> culprit_model::Result<crate::LocalSnapshotReport> {
+        Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()))
     }
 }
 
 impl NativeOperationalReports for super::Portable {}
-
-impl dyn NativeOperationalReports {
-    pub(crate) fn explain_local_snapshot_report_for_kind(
-        kind: crate::LocalCaptureAnalysisKind,
-        read: &crate::telemetry::CapturedOperationalRead,
-        context: culprit_protocol::NativeReadContext,
-        access: culprit_model::engine_access::EngineAccess,
-    ) -> Option<culprit_model::Result<crate::LocalSnapshotReport>> {
-        for owner in super::registry::builtin().entries() {
-            let mut out = None;
-            owner.spec.operational().explain_local_report(kind, read, context.clone(), access, &mut out);
-            if out.is_some() {
-                return out;
-            }
-        }
-        None
-    }
-}

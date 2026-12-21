@@ -127,7 +127,7 @@ pub trait NativeEngineSpec: Send + Sync {
         &Portable
     }
 
-    fn publication(&self) -> &dyn NativePublication {
+    fn publication(&self) -> &dyn NativeOperationalPublication {
         &Portable
     }
 
@@ -177,11 +177,11 @@ pub use diagnostic_inputs::{NativeDiagnosticInputs, QualifiedDiagnosticInput};
 pub use digest::{DigestEventComparer, NativeDigest, NativeDigestIndexes};
 pub use evidence::NativeCheckEvidence;
 pub use history::NativeHistory;
-pub use incidents::NativeIncidentReports;
+pub use incidents::{NativeIncidentReports, RetainedJobContext};
 pub use operational::NativeOperationalReports;
 pub use pressure::NativePressure;
-pub use publication::NativePublication;
-pub use query_history::NativeQueryHistory;
+pub use publication::NativeOperationalPublication;
+pub use query_history::{NativePageSummarizer, NativeQueryHistory};
 pub use replication::{NativeReplication, ReplicationDetails};
 pub use requests::NativeRequests;
 pub use retained_settings::{NativeRetainedSettings, PreparedSettings};
@@ -191,7 +191,7 @@ pub use sections::NativeSections;
 pub use settings::NativeSettings;
 pub use snapshot_redaction::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
 pub use source_scope::NativeSourceScope;
-pub use statements::NativeStatementCounters;
+pub use statements::{NativeStatementCounters, RetainedStatements};
 pub use vocabulary::NativeSourceVocabulary;
 
 pub(super) fn analysis_policies() -> &'static culprit_check_kit::engine_policy::AnalysisPolicies {

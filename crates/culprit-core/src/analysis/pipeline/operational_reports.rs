@@ -96,11 +96,7 @@ const SHARED: &[Step] = &[
     PreparationSlot::new(35).bind(|report| report.project(super::statement_work::explain, SharedDetail::StatementWork)),
     PreparationSlot::new(40).bind(|report| {
         report.project(
-            |snapshot, access| {
-                let mut out = None;
-                crate::engines::native_spec(access.resolved()).cleanup().explain_snapshot(snapshot, &mut out);
-                out
-            },
+            |snapshot, access| crate::native_spec(access.resolved()).cleanup().explain_snapshot(snapshot),
             SharedDetail::Cleanup,
         )
     }),

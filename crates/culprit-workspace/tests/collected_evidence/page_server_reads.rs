@@ -77,13 +77,41 @@ async fn original_runtime_fragments_reuse_the_pure_explanation_with_no_definitio
 
 mod informational;
 
-#[tokio::test]
-async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_without_using_display_ids_as_authority() {
+async fn single_fragment_with_definitions() -> Fixture {
     let case = page_server_read_evidence_cases()
         .into_iter()
         .find(|case| case.name == "single_fragment_with_definitions")
         .unwrap();
-    let fixture = Fixture::new(case.source, case.records).await;
+    Fixture::new(case.source, case.records).await
+}
+
+#[tokio::test]
+async fn only_the_history_owner_can_project_native_page_statistics() {
+    use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
+
+    let fixture = single_fragment_with_definitions().await;
+    let capture = fixture.read().await;
+    let original = capture.verified_original().unwrap();
+    let runtime = original
+        .records()
+        .iter()
+        .find_map(|row| match &row.row().record {
+            TelemetryRecord::QueryRuntime(runtime) => Some((row.row(), runtime)),
+            _ => None,
+        })
+        .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let summarize = |id| culprit_core::native_spec(roster.require(&id).unwrap()).query_history().page_summarizer();
+    let mut limitations = Vec::new();
+    let summary = summarize(MSSQL)(&[runtime], &mut limitations).unwrap();
+    assert_eq!(summary.statistics().last_pages.as_deref(), Some("17"));
+    assert!(summarize(POSTGRES)(&[runtime], &mut limitations).is_none());
+    assert!(limitations.is_empty());
+}
+
+#[tokio::test]
+async fn exact_one_fragment_plan_projection_retains_the_same_pure_statistics_without_using_display_ids_as_authority() {
+    let fixture = single_fragment_with_definitions().await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read().await;
     assert!(capture.is_read_complete(), "{:?}", capture.gaps());

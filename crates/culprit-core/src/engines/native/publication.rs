@@ -1,6 +1,6 @@
 //! Prepare operational records for storage and reconstruct their original read on replay.
 
-pub trait NativePublication: Send + Sync {
+pub trait NativeOperationalPublication: Send + Sync {
     fn prepare(&self, _row: &crate::Observation, _document: &mut serde_json::Value) -> culprit_model::Result<()> {
         Ok(())
     }
@@ -15,4 +15,4 @@ pub trait NativePublication: Send + Sync {
     }
 }
 
-impl NativePublication for super::Portable {}
+impl NativeOperationalPublication for super::Portable {}

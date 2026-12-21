@@ -4,7 +4,7 @@ mod query_compilation;
 use super::super::mssql::task_space_report;
 use super::{AnswerCapture, Explanation, MssqlAnswer, Result, Roster, TelemetryRecord, invalid};
 use crate::facts::{EngineFact, MssqlFact};
-use crate::retained_synthesis::retained_access::RetainedAccess;
+use crate::retained_synthesis::RetainedAccess;
 use culprit_model::locate_error;
 use culprit_mssql::source_read::relational_input::RelationalInputSelection;
 use culprit_mssql::source_read::temporary::TemporaryResourceAnswer;

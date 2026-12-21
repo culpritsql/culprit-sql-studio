@@ -295,11 +295,7 @@ impl<'a> OriginalObservation<'a> {
             }
             Self::Operational(owner) => Ok(owner.explain_original(original, position)?.unwrap_or_default()),
             Self::Native(dataset) => {
-                let mut out = Explanation::default();
-                crate::native_spec(engine.owner())
-                    .incidents()
-                    .explain_dataset(dataset, original, position, engine, &mut out)?;
-                Ok(out)
+                crate::native_spec(engine.owner()).incidents().explain_dataset(dataset, original, position, engine)
             }
             Self::Unavailable => Ok(Explanation::default()),
         }

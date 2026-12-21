@@ -222,10 +222,9 @@ fn assert_owner_refusal(error: culprit_model::error::Error, roster: &Roster, eng
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 }
 
-#[tokio::test]
-async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
+async fn orders_history_capture() -> EvidenceCapture {
     let (source, rows) = captures::orders_history();
-    let queries = ReadOnlyFixture::capture_selected(
+    ReadOnlyFixture::capture_selected(
         source,
         rows,
         301,
@@ -237,7 +236,31 @@ async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
             EvidenceFamily::QueryWaits,
         ],
     )
-    .await;
+    .await
+}
+
+#[tokio::test]
+async fn history_qualifies_one_page_reader_before_any_population_is_prepared() {
+    let capture = orders_history_capture().await;
+    let original = capture.verified_original().unwrap();
+    let history = super::HistoryInput::<NativeRange>::require(&original).unwrap().index(None).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&capture.source().target.engine()).unwrap();
+    let foreign = roster.engines().find(|engine| *engine != owner).unwrap();
+    let (_, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
+        assert!(history.prepare(foreign, |_| panic!("foreign owner reached the parser")).is_err());
+    });
+    assert_eq!(lookups, 0);
+    let (prepared, _, lookups, _) = culprit_model::lookup_observer::observe_policy(|| {
+        history.prepare(owner, |_| Ok(None)).unwrap().collect::<Result<Vec<_>>>().unwrap()
+    });
+    assert!(!prepared.is_empty());
+    assert_eq!(lookups, 1);
+}
+
+#[tokio::test]
+async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
+    let queries = orders_history_capture().await;
     let (source, rows) = captures::table_storage();
     let catalog = ReadOnlyFixture::capture_selected(
         source,

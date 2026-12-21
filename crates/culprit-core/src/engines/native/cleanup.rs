@@ -16,8 +16,8 @@ pub trait NativeCleanup: Send + Sync {
     fn explain_snapshot(
         &self,
         _snapshot: &mut crate::SnapshotDraft,
-        _out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
-    ) {
+    ) -> Option<culprit_model::cleanup_report::CleanupReport> {
+        None
     }
 
     /// Validate an authenticated retained cleanup capture against this engine's source & partition rules.

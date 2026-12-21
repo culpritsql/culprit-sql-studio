@@ -21,15 +21,14 @@ pub(crate) mod yugabyte;
 
 pub(crate) use culprit_portable_roster::PlanView;
 pub use inputs::{ResolvedReport, ResolvedSnapshot};
-// Host fixture composition uses the owner’s production statement identity.
 pub use native::{
     CommitLogIncreases, DigestEventComparer, NativeCachedPlans, NativeCatalogPolicy, NativeCensus, NativeCheckEvidence,
     NativeChecks, NativeCleanup, NativeCommitPipeline, NativeDiagnosticInputs, NativeDigest, NativeDigestIndexes,
-    NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalReports, NativePressure,
-    NativePublication, NativeQueryHistory, NativeReplication, NativeRequests, NativeRetainedSettings, NativeSamples,
-    NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction, NativeSourceScope, NativeSourceVocabulary,
-    NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput, ReplicationDetails, SharedResourceCounters,
-    SharingGap, native_spec,
+    NativeEngineSpec, NativeHistory, NativeIncidentReports, NativeOperationalPublication, NativeOperationalReports,
+    NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
+    NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
+    NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
+    ReplicationDetails, RetainedJobContext, RetainedStatements, SharedResourceCounters, SharingGap, native_spec,
 };
 pub(crate) use native::{native_spec_for_id, recorded_capability_label};
 

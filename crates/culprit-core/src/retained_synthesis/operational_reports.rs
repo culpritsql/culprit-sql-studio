@@ -88,10 +88,7 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
-        other => {
-            <dyn crate::NativeOperationalReports>::explain_local_snapshot_report_for_kind(other, read, context, access)
-                .unwrap_or_else(|| Err(DeliveryProblem::UnsupportedSchema.error()))
-        }
+        other => crate::native_spec(owner).operational().explain_local_report(other, read, context, access),
     }
 }
 

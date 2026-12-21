@@ -126,7 +126,7 @@ impl NativeEngineSpec for Mssql {
         self
     }
 
-    fn publication(&self) -> &dyn super::NativePublication {
+    fn publication(&self) -> &dyn super::NativeOperationalPublication {
         self
     }
 
@@ -183,7 +183,7 @@ impl super::NativeSections for Mssql {
     }
 }
 
-impl super::NativePublication for Mssql {
+impl super::NativeOperationalPublication for Mssql {
     fn prepare(&self, row: &crate::Observation, document: &mut serde_json::Value) -> culprit_model::Result<()> {
         use culprit_model::error_detail::DeliveryProblem;
         use culprit_model::locate_error;
@@ -320,25 +320,18 @@ impl super::NativeIncidentReports for Mssql {
         dataset: crate::telemetry::NativeDataset,
         original: &crate::evidence::NativeProjection<'_>,
         position: usize,
-        engine: crate::retained_synthesis::retained_access::RetainedAccess<'_>,
-        out: &mut crate::retained_synthesis::checks_synthesis::explanations::Explanation,
-    ) -> culprit_model::Result<()> {
-        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
+        engine: crate::retained_synthesis::RetainedAccess<'_>,
+    ) -> culprit_model::Result<crate::retained_synthesis::checks_synthesis::explanations::Explanation> {
+        crate::retained_synthesis::checks_synthesis::explanations::mssql::explain_incident_dataset(
             dataset, original, position, engine,
-        )?;
-        Ok(())
+        )
     }
 
     fn job_context<'a>(
         &self,
         original: &'a crate::evidence::NativeProjection<'a>,
-        out: &mut Option<
-            Box<
-                dyn crate::retained_synthesis::checks_synthesis::explanations::job_history::RetainedJobContext<'a> + 'a,
-            >,
-        >,
-    ) {
-        *out = crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original);
+    ) -> Option<Box<dyn crate::RetainedJobContext<'a> + 'a>> {
+        crate::retained_synthesis::checks_synthesis::explanations::mssql::retained_job_context(original)
     }
 
     fn focused_lock_guidance(
@@ -367,23 +360,14 @@ impl super::NativeQueryHistory for Mssql {
         culprit_mssql::query_store::page_server_reads::matches_declaration(row, history)
     }
 
-    fn retained_page_summary(
-        &self,
-        rows: &[culprit_evidence::original_projection::window::history::RuntimeRow<
-            '_,
-            crate::telemetry::TelemetryRecord,
-            culprit_mssql_portable::reports::page_reads::PageServerReadStatistics,
-        >],
-        limitations: &mut Vec<culprit_model::derived_diagnosis::CollectedAnalysisLimitation>,
-    ) -> Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>> {
-        culprit_mssql::query_store::page_server_reads::retained_summary(rows, limitations)
+    fn page_summarizer(&self) -> crate::NativePageSummarizer {
+        culprit_mssql::query_store::page_server_reads::retained_summary
     }
 
     fn episode_interval(
         &self,
         episode: &crate::telemetry::DiagnosticEpisode,
-        out: &mut Option<culprit_model::time::TelemetryInterval>,
-    ) {
+    ) -> Option<culprit_model::time::TelemetryInterval> {
         use crate::telemetry::{
             DiagnosticOriginalCondition, DiagnosticPopulation, DiagnosticSignal, DiagnosticSourceKind,
         };
@@ -397,7 +381,9 @@ impl super::NativeQueryHistory for Mssql {
         ) = (&episode.signal, &episode.scope.population)
             && native.query_history().is_some()
         {
-            *out = Some(interval.clone());
+            Some(interval.clone())
+        } else {
+            None
         }
     }
 }
@@ -439,11 +425,11 @@ impl super::NativeOperationalReports for Mssql {
         read: &crate::telemetry::CapturedOperationalRead,
         context: culprit_protocol::NativeReadContext,
         access: culprit_model::engine_access::EngineAccess,
-        out: &mut Option<culprit_model::Result<crate::LocalSnapshotReport>>,
-    ) {
-        if let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind {
-            *out = Some(kind.explain_retained_read(read, context, access));
-        }
+    ) -> culprit_model::Result<crate::LocalSnapshotReport> {
+        let crate::LocalCaptureAnalysisKind::Mssql(kind) = kind else {
+            return Err(culprit_model::locate_error!(culprit_model::error_detail::DeliveryProblem::Integrity.error()));
+        };
+        kind.explain_retained_read(read, context, access)
     }
 }
 
@@ -468,18 +454,16 @@ impl super::NativeCachedPlans for Mssql {
     fn explain_statement(
         &self,
         definition: &crate::telemetry::ObjectDefinitionRecord,
-        input: &crate::telemetry::catalog::BoundPlan<'_>,
+        native: &culprit_mssql::plan_capture::StoredStatement<'_>,
         view: &culprit_checks::plan_presentation::cached::Presentation<
             '_,
             culprit_portable_roster::AnyNativePlan,
             culprit_portable_roster::ExtendedEventsBatch,
         >,
         engine_id: &culprit_model::EngineId,
-        out: &mut Option<culprit_model::Result<crate::CachedPlanEntry>>,
-    ) {
-        let crate::telemetry::catalog::BoundPlan::Statement(native) = input else { return };
+    ) -> culprit_model::Result<crate::CachedPlanEntry> {
         let (context, statement) = native.statement();
-        *out = Some(view.statement(
+        view.statement(
             definition,
             crate::CachedPlanIdentity::Mssql(context.identity.clone()),
             &statement.payload,
@@ -495,7 +479,7 @@ impl super::NativeCachedPlans for Mssql {
                 #[cfg(not(any(test, feature = "native-plan-codecs")))]
                 Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine_id.clone() }.into())
             },
-        ));
+        )
     }
 }
 
@@ -548,9 +532,8 @@ impl super::NativeCleanup for Mssql {
     fn explain_snapshot(
         &self,
         snapshot: &mut crate::SnapshotDraft,
-        out: &mut Option<culprit_model::cleanup_report::CleanupReport>,
-    ) {
-        *out = crate::analysis::pipeline::mssql::cleanup::explain(snapshot);
+    ) -> Option<culprit_model::cleanup_report::CleanupReport> {
+        crate::analysis::pipeline::mssql::cleanup::explain(snapshot)
     }
 
     fn verify_capture(
