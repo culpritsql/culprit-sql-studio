@@ -10,6 +10,7 @@ Each release's notes are its section below: the release workflow publishes them 
 - **CLI and MCP arguments.** Use `lint-sql`, `--fail-on high` and `--format md` in scripts. Each MCP tool accepts only its published selector. Use `id` for `finding`, `finding_id` for `export_finding` and `finding_ids` for `verify`. Omit `finding_ids` to verify all findings.
 - **Plan Viewer integrations.** Supply translations and clipboard behavior through `PlanViewerHostProvider`. Each viewer tree can use a separate language and copy handler.
 - **Rust pressure signals.** Pass a `Message` and either `SignalThresholds::AtLeast { watch, bad }` or `SignalThresholds::AtMost { watch, bad }` to `Signal::graded`. Both limits are inclusive.
+- **Rust engine policies.** Select the policy for each operation through `native_spec(engine)`. For example, `scan_sources()` is now `scan().sources()`. The [migration guide](docs/ARCHITECTURE.md#migrating-rust-callers) also covers changes to check evidence and retained query history.
 
 ### Fixes
 

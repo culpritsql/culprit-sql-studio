@@ -4956,6 +4956,82 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.replace_in(self.native, "pub fn native_spec", "fn native_spec")
         self.reject("expected a single native_spec selector")
 
+    def test_native_registration_accepts_selectors_and_separate_policies(self):
+        self.replace_in(self.native, "pub trait NativeEngineSpec {", """
+            pub trait Redaction { fn redact(&self, snapshot: &mut Snapshot); }
+            pub trait NativeEngineSpec: Send + Sync {
+                fn redaction(&self,) -> &dyn Redaction;
+        """)
+        self.portable.write_text(self.portable.read_text() + """
+            mod first {
+                use super::NativeEngineSpec;
+                impl NativeEngineSpec for First {}
+            }
+        """)
+        self.write(self.src / "lib.rs", """
+            pub mod engines;
+            pub use engines::NativeEngineSpec;
+            mod sharing {
+                struct Share<'a> { policy: &'a dyn crate::engines::native::Redaction }
+                fn run(owner: Engine) { let policy = crate::engines::native_spec(owner).redaction(); }
+                #[cfg(test)] fn fixture(spec: &dyn crate::NativeEngineSpec) {}
+            }
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+
+    def test_native_registration_cannot_take_feature_inputs_or_run_actions(self):
+        original = self.native.read_text()
+        for signature in (
+            "fn redact(&self, snapshot: &mut Snapshot) -> bool;",
+            "fn redact<T>(&self) -> T;",
+            "fn redact(&mut self) -> bool { true }",
+            "fn redact(&self);",
+            "fn redact(&self) -> () {}",
+        ):
+            with self.subTest(signature=signature):
+                self.native.write_text(original.replace("fn read(&self) -> bool { true }", signature))
+                self.reject("NativeEngineSpec::redact must select a policy")
+
+    def test_native_registration_cannot_inherit_or_hide_operations(self):
+        self.replace_in(self.native, "trait NativeEngineSpec", "trait NativeEngineSpec: Send + Sync + Redaction")
+        self.reject("without inherited capabilities")
+        self.replace_in(self.native, ": Send + Sync + Redaction {", "{ declare_operations!();")
+        self.reject("declare NativeEngineSpec selectors explicitly")
+
+    def test_native_consumers_cannot_keep_or_forward_the_whole_registration(self):
+        self.write(self.src / "lib.rs", "pub mod engines; pub use engines::NativeEngineSpec as Everything; mod sharing;")
+        for consumer in (
+            "struct Share { spec: &'static dyn crate::engines::NativeEngineSpec }",
+            "fn share(spec: &dyn crate::Everything) {}",
+            "fn share<T: Send + crate::Everything>(spec: &T) {}",
+            "use crate::Everything as Policy; fn share(spec: &dyn Policy) {}",
+            "mod inner { fn share(spec: &impl crate::Everything) {} }",
+        ):
+            with self.subTest(consumer=consumer):
+                self.write(self.src / "sharing.rs", consumer)
+                self.reject("sharing.rs:1 depend on a selected policy")
+
+    def test_native_engine_adapters_may_implement_but_cannot_store_the_registration(self):
+        self.portable.write_text(self.portable.read_text() + """
+            mod first {
+                use super::NativeEngineSpec as Policy;
+                impl Policy for First {}
+                struct Cache<'a> { spec: &'a dyn Policy }
+            }
+        """)
+        self.reject("depend on a selected policy")
+
+    def test_workspace_selects_policies_without_importing_the_registration(self):
+        other = self.root / "crates/culprit-workspace/src/lib.rs"
+        self.write(other, """
+            // NativeEngineSpec appears only in documentation.
+            fn scan(owner: Engine) { let policy = culprit_core::native_spec(owner).scan(); }
+            #[cfg(test)] fn fixture(spec: &dyn culprit_core::NativeEngineSpec) {}
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.write(other, "use culprit_core::NativeEngineSpec as Whole; fn share(spec: &dyn Whole) {}")
+        self.reject("culprit-workspace/src/lib.rs:1 depend on a selected policy")
+
     def test_only_core_may_define_the_native_selector(self):
         other = self.root / "crates/culprit-other/src/lib.rs"
         self.write(other, "fn native_spec(engine: Engine) {}")

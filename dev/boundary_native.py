@@ -1,10 +1,13 @@
-"""One native dispatch entry in Core, regardless of type aliases or module paths."""
+"""One native dispatch entry in Core. Consumers depend on the selected policies."""
 import re
 
 from boundary_rust import (
-    BRACES, PATH, RUST_FUNCTION, TYPE_ALIAS, RustNames, RustSources, after_balanced, alias_type,
-    function_params_end, location, mask_tokens, path_parts, return_type,
+    BRACES, PATH, RUST_FUNCTION, TYPE_ALIAS, USE, RustNames, RustSources, after_balanced, alias_type,
+    blank_ranges, function_params_end, location, mask_tokens, module_surface, path_parts, return_type,
 )
+
+NATIVE_TRAIT = ("engines", "native", "NativeEngineSpec")
+POLICY_DEPENDENCY = "depend on a selected policy instead of NativeEngineSpec"
 
 
 def verify_native_spec_selector(root, rust, native_module):
@@ -18,10 +21,14 @@ def verify_native_spec_selector(root, rust, native_module):
     }
     for path in sorted(paths):
         body = rust.read(path).code
-        if "native_spec" in body:
-            syntax = mask_tokens(body, literals=True)
-            declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
-                                for decl in re.finditer(r"\bfn\s+(?:r#)?native_spec\s*\(", syntax))
+        if "native_spec" not in body and NATIVE_TRAIT[-1] not in body:
+            continue
+        syntax = mask_tokens(body, literals=True)
+        if not path.is_relative_to(root / "crates/culprit-core"):
+            if reference := re.search(r"\bNativeEngineSpec\b", syntax):
+                raise RuntimeError(location(path.relative_to(root), syntax, reference.start(), POLICY_DEPENDENCY))
+        declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
+                            for decl in re.finditer(r"\bfn\s+(?:r#)?native_spec\s*\(", syntax))
 
     selector = re.search(
         r"\bpub\s+fn\s+native_spec\s*\(\s*(?P<owner>\w+)\s*:\s*Engine\s*,?\s*\)\s*->"
@@ -51,11 +58,54 @@ def verify_native_spec_selector(root, rust, native_module):
     return native_path, selector.start(), end
 
 
-NATIVE_TRAIT = ("engines", "native", "NativeEngineSpec")
+def verify_policy_selectors(root, native):
+    """Keep data and operations on the individual policies, including when a default is supplied."""
+    header = re.search(r"\btrait\s+NativeEngineSpec\b([^{]*)\{", native.surface)
+    if not header or not re.fullmatch(r"\s*(?::\s*(?:Send|Sync)(?:\s*\+\s*(?:Send|Sync))*)?\s*", header[1]):
+        raise RuntimeError("expected NativeEngineSpec without inherited capabilities in engines/native.rs")
+    stop = after_balanced(native.syntax, header.end(), BRACES, "{")
+    body = module_surface(native.syntax[header.end():stop - 1])
+    if re.search(r"\w\s*!\s*[{(\[]", body):
+        raise RuntimeError("declare NativeEngineSpec selectors explicitly so their inputs are visible")
+    for method in RUST_FUNCTION.finditer(body):
+        end = function_params_end(body, method.end())
+        result, _ = return_type(body, end)
+        receiver = body[method.end():end]
+        takes_only_self = re.fullmatch(r"\(\s*&\s*self\s*,?\s*\)", receiver)
+        if not takes_only_self or not result.strip() or re.fullmatch(r"\s*\(\s*\)\s*", result):
+            raise RuntimeError(location(
+                native.path.relative_to(root), native.syntax, header.end() + method.start(),
+                f"NativeEngineSpec::{method[1]} must select a policy with (&self) and a return type",
+            ))
 
 
 def names_native_spec(names, module, parts, items):
     return any(parts[-1] == item[-1] for item in items) or names.resolve(module.name, parts) in items
+
+
+def verify_policy_consumers(root, rust, modules, names):
+    """Permit registration, implementation and re-export, but no blanket dependencies in Core."""
+    spellings = {name for items in names.visible.values() for name, target in items.items() if target == NATIVE_TRAIT}
+    spellings.add(NATIVE_TRAIT[-1])
+    candidate = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(spellings))) + r")\b")
+    adapter = re.compile(rf"\bimpl\s+{PATH.pattern}\s+for\b")
+    for module in modules:
+        if module.name in {("engines", "native"), ("engines", "native", "registry")}:
+            continue
+        if not candidate.search(module.syntax):
+            continue
+        engine = module.name[:1] == ("engines",)
+        allowed = [(use.start(), module.syntax.index(";", use.end()) + 1)
+                   for use in USE.finditer(module.surface) if engine or (not module.name and use[1])]
+        if engine:
+            allowed.extend(match.span() for match in adapter.finditer(module.surface))
+        code = blank_ranges(module.syntax, sorted(allowed))
+        for token in PATH.finditer(code):
+            if candidate.search(token[0]) and names_native_spec(names, module, path_parts(token[0]), (NATIVE_TRAIT,)):
+                raise RuntimeError(location(
+                    module.path.relative_to(root), rust.read(module.path).code, module.offset + token.start(),
+                    POLICY_DEPENDENCY,
+                ))
 
 
 def verify_unique_native_spec_result(root, rust, modules, names, selector):
@@ -101,4 +151,6 @@ def verify_native_spec_boundary(root, rust=None):
         raise RuntimeError("expected Core's engines/native.rs in the module walk")
     selector = verify_native_spec_selector(root, rust, native_module)
     verify_unique_native_spec_result(root, rust, modules, names, selector)
+    verify_policy_selectors(root, native_module)
+    verify_policy_consumers(root, rust, modules, names)
     return selector

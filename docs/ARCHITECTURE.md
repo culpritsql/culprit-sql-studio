@@ -66,6 +66,14 @@ supply owner registrations, credentials and adapters at composition.
 Core's [native registry](../crates/culprit-core/src/engines/native/registry.rs) pairs each implementation
 with its analysis policy. The policy supplies the engine ID. Duplicate IDs fail registration and
 conflicting ownership claims fail admission. Callers use the roster installed for their request.
+
+[`NativeEngineSpec`](../crates/culprit-core/src/engines/native.rs) selects policies at setup.
+Resolve `native_spec(owner)` once when several policies are needed together. Pass the selected
+policies or values into the operation. The [boundary check](../dev/boundary_native.py) rejects
+data arguments on selectors and dependencies on the entire registration in feature code.
+An engine lists its own implementations in `provide_policies!`. Use an explicit method for a
+shared policy or for state constructed per request. A portable-only engine keeps the defaults.
+
 Owners implement [NativeSettings](../crates/culprit-core/src/engines/native/settings.rs) for typed
 settings and [NativeCensus](../crates/culprit-core/src/engines/native/census.rs) for native session
 fields and client grouping. The portable census adds no native fields. PostgreSQL and YugabyteDB
@@ -119,6 +127,46 @@ Run `python3 -B dev/check-boundaries.py --final-architecture` to check the resol
 with default, featureless, all-feature and all-target selections. The
 [warehouse read check](../dev/warehouse-read-boundary.py) verifies the reader and writer selections
 from their manifests. An all-target dependency check uses the edge kinds specified by its caller.
+
+### Selecting native policies
+
+The request roster admits an engine. The engine supplies the decisions. Core owns the order of
+operations, the lifetime of each projection and the handling of missing evidence.
+
+| Consumer | Selected policy | Responsibility |
+|---|---|---|
+| [Snapshot sharing](../crates/culprit-core/src/redact/snapshot.rs) | [`snapshot_redaction()`](../crates/culprit-core/src/engines/native/snapshot_redaction.rs) | Sanitize a page summary, resource counters, tuning advice or statement grants. |
+| [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`source_vocabulary()`](../crates/culprit-core/src/engines/native/vocabulary.rs) | Recognize the source names, settings, replication terms and error codes that may remain public. |
+| [Scan coverage](../crates/culprit-workspace/src/scan.rs) | [`scan()`](../crates/culprit-core/src/engines/native/scan.rs) | Supply the source declaration and account for optional evidence. |
+| Catalog and drift | [`catalog()`](../crates/culprit-core/src/engines/native/catalog.rs) | Interpret partitions, definitions and index eligibility. The destination owns drift SQL. |
+| Snapshot comparisons | [`history()`](../crates/culprit-core/src/engines/native/history.rs) | Apply prior measurements and decide whether a plan comparison proves recovery. |
+| Retained query history | [`query_history()`](../crates/culprit-core/src/engines/native/query_history.rs) | Choose a page summarizer once for every population of an admitted capture. |
+| Local reports | [`operational()`](../crates/culprit-core/src/engines/native/operational.rs) | Interpret the captured dataset under the admitted owner, including a read with zero rows. |
+
+During export, `SnapshotShare` gets redaction and vocabulary from the same registration.
+Each export owns one mutable label map. Core walks the plans once, drops rejected page summaries
+and records one gap while continuing with later plans. `SharedResourceCounters` can report both
+a withheld family and a failure to validate the remaining counters. An independent plan
+attachment still needs its own engine from the request roster.
+
+For example, a SQL Server sharing change belongs in the
+[SQL Server adapter](../crates/culprit-core/src/engines/mssql/sharing.rs) and its
+[knowledge owner](../crates/engines/mssql/knowledge/src/redact.rs). Test the same measurement
+with a second owner to confirm that its shape alone cannot select SQL Server policy. A test of
+the traversal can supply only `NativeSnapshotRedaction`.
+
+### Migrating Rust callers
+
+Choose the relevant policy before calling its operations. For example, use
+`native_spec(engine).scan().sources()` for a scan declaration and
+`native_spec(engine).history().plan_recovery(...)` for a retained comparison. The former
+methods on `NativeEngineSpec` have been removed.
+
+Check Kit's `assess_with` now receives the check's additional observation separately from
+the engine's evidence rules. Pass `None` for unknown, `Some(false)` for a known absence and
+`Some(true)` for a confirmed observation. Implement `HistoryDomain::page_summarizer(owner)`
+for retained query history. Call `history.prepare(owner, parse)?` to validate the owner
+before iterating the populations.
 
 ## Extending native telemetry
 
