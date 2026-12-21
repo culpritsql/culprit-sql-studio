@@ -89,8 +89,17 @@ def verify_policy_consumers(root, rust, modules, names):
     spellings.add(NATIVE_TRAIT[-1])
     candidate = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(spellings))) + r")\b")
     adapter = re.compile(rf"\bimpl\s+{PATH.pattern}\s+for\b")
+    inherent = re.compile(rf"\bimpl(?:\s*<[^>]*>)?\s*(?:\(\s*)?dyn\s+({PATH.pattern})")
     for module in modules:
         if module.name in {("engines", "native"), ("engines", "native", "registry")}:
+            # Registration needs the full type. Inherent methods would expose extra
+            # operations to every caller outside the checked trait declaration.
+            for block in inherent.finditer(module.surface):
+                if names_native_spec(names, module, path_parts(block[1]), (NATIVE_TRAIT,)):
+                    raise RuntimeError(location(
+                        module.path.relative_to(root), rust.read(module.path).code, module.offset + block.start(),
+                        "put inherent operations on the selected policy",
+                    ))
             continue
         if not candidate.search(module.syntax):
             continue

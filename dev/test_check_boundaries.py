@@ -4998,6 +4998,16 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.replace_in(self.native, ": Send + Sync + Redaction {", "{ declare_operations!();")
         self.reject("declare NativeEngineSpec selectors explicitly")
 
+    def test_native_helpers_stay_on_the_individual_policy(self):
+        self.native.write_text(self.native.read_text() + """
+            pub trait Redaction {}
+            impl dyn Redaction { fn redact(&self, snapshot: &mut Snapshot) {} }
+            use self::NativeEngineSpec as Everything;
+        """)
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "impl dyn Redaction", "impl dyn Everything")
+        self.reject("put inherent operations on the selected policy")
+
     def test_native_consumers_cannot_keep_or_forward_the_whole_registration(self):
         self.write(self.src / "lib.rs", "pub mod engines; pub use engines::NativeEngineSpec as Everything; mod sharing;")
         for consumer in (
