@@ -51,7 +51,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
             waits: WaitVocabulary::new(native.wait_rules(), native.waits()),
             partition: crate::analysis::partition_tail::admitted(profile, native.catalog().partition_policy()),
             lookup,
-            labels: SourceLabels::new(profile.id, vocabulary, native.record_profile(), lookup),
+            labels: SourceLabels::new(profile.id, vocabulary, native.samples(), native.record_profile(), lookup),
         }
     }
 

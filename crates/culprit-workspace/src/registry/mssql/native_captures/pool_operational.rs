@@ -44,7 +44,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
         )
         .await
         .unwrap();
-    let original = captured.into_operational_read().unwrap();
+    let original = captured.into_operational_read().unwrap().into_read();
     assert!(original.is_valid() && original.read_complete);
     assert!(original.captured_references().unwrap().len() == original.observations.len());
     let clerks = culprit_core::analysis::memory_clerks::explain_captured(&original).unwrap();

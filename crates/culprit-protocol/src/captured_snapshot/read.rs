@@ -44,7 +44,61 @@ pub struct CapturedSnapshotRead<Source, Row> {
     pub read_complete: bool,
 }
 
-impl<Source: CapturedPopulation<Row>, Row: Clone> CapturedSnapshotRead<Source, Row>
+/// An immutable population whose rows and original positions were checked together.
+/// This proves structure only. Each caller still authenticates the files and admits
+/// the engine in its own roster. Extracting a mutable or serializable read ends the proof.
+#[derive(Debug)]
+pub struct VerifiedSnapshotRead<Source, Row>(CapturedSnapshotRead<Source, Row>);
+
+/// Borrow the exact rows checked against one source and completeness claim.
+/// A population alone carries no receipt or authority to identify a capture.
+pub struct VerifiedPopulation<'a, Source, Row> {
+    source: &'a Source,
+    rows: Vec<&'a Row>,
+    read_complete: bool,
+}
+
+impl<'a, Source: CapturedPopulation<Row>, Row> VerifiedPopulation<'a, Source, Row> {
+    pub fn bind(source: &'a Source, rows: impl IntoIterator<Item = &'a Row>, read_complete: bool) -> Result<Self> {
+        let mut observations = Vec::new();
+        source.validate_population(rows.into_iter().inspect(|row| observations.push(*row)), read_complete)?;
+        Ok(Self { source, rows: observations, read_complete })
+    }
+}
+
+impl<'a, Source, Row> VerifiedPopulation<'a, Source, Row> {
+    fn from_read(read: &'a CapturedSnapshotRead<Source, Row>) -> Self {
+        Self { source: &read.description, rows: read.observations.iter().collect(), read_complete: read.read_complete }
+    }
+
+    pub fn source(&self) -> &'a Source {
+        self.source
+    }
+
+    pub fn is_read_complete(&self) -> bool {
+        self.read_complete
+    }
+
+    pub fn into_rows(self) -> Vec<&'a Row> {
+        self.rows
+    }
+}
+
+impl<Source, Row> VerifiedSnapshotRead<Source, Row> {
+    pub fn population(&self) -> VerifiedPopulation<'_, Source, Row> {
+        VerifiedPopulation::from_read(&self.0)
+    }
+
+    pub fn as_read(&self) -> &CapturedSnapshotRead<Source, Row> {
+        &self.0
+    }
+
+    pub fn into_read(self) -> CapturedSnapshotRead<Source, Row> {
+        self.0
+    }
+}
+
+impl<Source: CapturedPopulation<Row>, Row: Clone> VerifiedSnapshotRead<Source, Row>
 where
     Source::Record: From<Row>,
 {
@@ -57,12 +111,26 @@ where
         read_complete: bool,
     ) -> Result<Self> {
         let origin = CapturedSnapshotOrigin::captured(&description, capture, positions)?;
-        let read = Self { origin, description, observations, read_complete };
-        read.is_valid().then_some(read).ok_or_else(|| culprit_model::locate_error!(invalid_page()))
+        CapturedSnapshotRead { origin, description, observations, read_complete }.verify()
+    }
+}
+
+impl<Source: CapturedPopulation<Row>, Row: Clone> CapturedSnapshotRead<Source, Row>
+where
+    Source::Record: From<Row>,
+{
+    pub fn verify(self) -> Result<VerifiedSnapshotRead<Source, Row>> {
+        self.verified_rows().map_err(|_| culprit_model::locate_error!(invalid_page()))?;
+        Ok(VerifiedSnapshotRead(self))
     }
 
     pub fn is_valid(&self) -> bool {
         self.verified_rows().is_ok()
+    }
+
+    pub fn verified_population(&self) -> Result<VerifiedPopulation<'_, Source, Row>> {
+        self.verified_rows()?;
+        Ok(VerifiedPopulation::from_read(self))
     }
 
     pub fn verified_rows(&self) -> Result<Source::Members<'_>> {

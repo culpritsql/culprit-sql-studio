@@ -221,33 +221,19 @@ impl Observation {
         }
     }
 
-    pub fn is_valid_sample_for(&self, engine: &culprit_model::EngineId) -> bool {
-        let mut matches_engine = true;
-        if culprit_model::OwnerVisitor::walk(self, &mut |owner| {
-            matches_engine &= owner == engine;
-            matches_engine
-        })
-        .is_err()
-            || !matches_engine
-        {
+    pub(crate) fn is_valid_sample_for(
+        &self,
+        engine: &culprit_model::EngineId,
+        samples: &dyn crate::NativeSamples,
+    ) -> bool {
+        // The owner walk includes the registered counter-set claim as well as nested native facts.
+        if culprit_model::OwnerVisitor::walk(self, &mut |owner| owner == engine).is_err() {
             return false;
         }
-        let sample = self.observed_sample();
         match &self.body {
-            ObservationBody::StatementCounters(_) => self.statement_point().is_some(),
-            ObservationBody::Engine(fact) => {
-                fact.engine() == *engine && fact.sample_payload().is_some_and(|owner| sample.matches_payload(owner))
-            }
-            ObservationBody::DeclaredSample(point) => {
-                sample.is_plain_at(MeasurementScope::Database)
-                    && point.is_valid()
-                    && point.coordinates() == (self.source.as_str(), self.key.as_str())
-            }
-            body => {
-                sample.is_valid()
-                    && self.scope == body.sample_scope()
-                    && body.accepts_portable_sample_for(engine, &sample)
-            }
+            ObservationBody::Engine(fact) if fact.engine() != *engine => false,
+            ObservationBody::OperationalSpace(_) if !samples.accepts_space() => false,
+            _ => self.is_valid_sample(),
         }
     }
 }
@@ -386,24 +372,6 @@ impl ObservationBody {
             | Self::SourceAcquisition(_)
             | Self::ProviderAcquisition(_) => false,
         }
-    }
-
-    pub(crate) fn accepts_portable_sample_for(
-        &self,
-        engine: &culprit_model::EngineId,
-        sample: &culprit_protocol::ObservedSample<'_>,
-    ) -> bool {
-        if matches!(self, Self::OperationalSpace(_))
-            && !crate::engines::native_spec_for_id(engine).samples().accepts_space()
-        {
-            return false;
-        }
-        if let Self::CounterSet(counters) = self
-            && !<dyn crate::NativeSamples>::counter_set_fits_owner(counters, sample.source, engine)
-        {
-            return false;
-        }
-        self.accepts_portable_sample(sample)
     }
 
     /// These samples use a provider-supplied key rather than a key derived from their payload.

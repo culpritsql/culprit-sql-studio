@@ -378,9 +378,8 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     );
 
     let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
-    let mut local =
-        CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
-    let owner = full.require(&local.description.target.engine()).unwrap();
+    let local = CapturedRows::<culprit_core::Observation>::reconstruct(&empty.verified_original().unwrap()).unwrap();
+    let owner = full.require(&local.as_read().description.target.engine()).unwrap();
     assert!(matches!(
         culprit_core::retained_synthesis::operational_reports::explain_in(kind, &local, owner, &full, &Default::default())
             .unwrap(),
@@ -396,6 +395,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     )
     .unwrap_err();
     assert_owner_refusal(refused, &excluding, culprit_portable_roster::engine_ids::MSSQL);
+    let mut local = local.into_read();
     reassign_database(&mut local.description, culprit_portable_roster::engine_ids::POSTGRES);
     let foreign = ReadOnlyFixture::capture_selected_for_foreign_owner_refusal(
         local.description,
@@ -411,7 +411,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         culprit_core::retained_synthesis::operational_reports::explain_in(
             kind,
             &foreign,
-            full.require(&foreign.description.target.engine()).unwrap(),
+            full.require(&foreign.as_read().description.target.engine()).unwrap(),
             &full,
             &Default::default(),
         )

@@ -114,7 +114,7 @@ use culprit_evidence::original_projection::admit_captures_in;
 fn selected_report(capture: &EvidenceCapture) -> Result<crate::LocalSnapshotReport> {
     let snapshot = capture.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     let read = CapturedState::reconstruct_selected(capture, snapshot.dataset)?;
-    super::collected_evidence::native_operations::project_selected_report(&read, None)
+    super::collected_evidence::native_operations::project_selected_report(read.as_read(), None)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?
         .ok_or_else(|| locate_error!(invalid()))
 }

@@ -104,6 +104,11 @@ fn assert_native_caller(query: &DerivedIncidentQuery) {
     assert!(session.native.is_none(), "an unknown native session database stays unknown");
     assert!(query.evidence.contains(&caller.evidence));
 }
+
+fn operational_original(capture: &EvidenceCapture) -> Result<culprit_core::telemetry::CapturedOperationalRead> {
+    Ok(CapturedRows::<culprit_core::Observation>::reconstruct(&capture.verified_original()?)?.into_read())
+}
+
 async fn retained(source: CollectionDescription, records: Vec<TelemetryRecord>, sequence: u64) -> EvidenceCapture {
     let family = if source.observation.collection() == TelemetryCollection::Activity {
         EvidenceFamily::ActivityObservations

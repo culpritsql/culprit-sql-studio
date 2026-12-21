@@ -1,6 +1,6 @@
 use super::{
-    CapturedOperationalRead, CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result,
-    SingleSource, invalid,
+    CompilationEvidence, DeliveryProblem, EngineAccess, LocalSnapshotReport, Result, SingleSource,
+    VerifiedOperationalRead, invalid,
 };
 use crate::LocalCaptureAnalysisKind;
 use crate::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
@@ -50,14 +50,14 @@ impl SingleSource<'_> {
 impl MssqlCaptureAnalysis {
     pub(crate) fn explain_retained_read(
         self,
-        read: &CapturedOperationalRead,
+        read: &VerifiedOperationalRead,
         context: NativeReadContext,
         access: EngineAccess,
     ) -> Result<LocalSnapshotReport> {
         match self {
             MssqlCaptureAnalysis::InstanceResources => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(Box::new(
-                    culprit_core::analysis::instance_resources::explain_captured(read)?,
+                    culprit_core::analysis::instance_resources::explain_verified(read)?,
                 ))))
             }
             MssqlCaptureAnalysis::Compilation => {
@@ -80,10 +80,10 @@ impl MssqlCaptureAnalysis {
             ))),
             MssqlCaptureAnalysis::CompletedSpills => {
                 Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::CompletedSpills(Box::new(
-                    culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read)?,
+                    culprit_mssql::plan_cache::runtime::spills_report::explain_captured(read.as_read())?,
                 ))))
             }
-            _ => self.report_from_snapshot(read, access).map(LocalSnapshotReport::Mssql),
+            _ => self.report_from_snapshot(read.as_read(), access).map(LocalSnapshotReport::Mssql),
         }
     }
 }

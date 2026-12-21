@@ -334,7 +334,7 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    CapturedManagedInstanceResourceRead::captured(
+    culprit_protocol::captured_snapshot::VerifiedSnapshotRead::captured(
         source.clone(),
         DiagnosticCaptureRef {
             capture,
@@ -346,6 +346,7 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
         true,
     )
     .unwrap()
+    .into_read()
 }
 #[test]
 fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and_positions() {

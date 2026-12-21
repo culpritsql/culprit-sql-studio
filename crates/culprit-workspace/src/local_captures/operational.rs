@@ -1,10 +1,13 @@
 //! One original Operational owner is shared by local report families and typed scan-attachment results.
-use culprit_core::{LocalSnapshotReport, telemetry::CapturedOperationalRead};
+use culprit_core::{
+    LocalSnapshotReport,
+    telemetry::{CapturedOperationalRead, VerifiedOperationalRead},
+};
 
 #[derive(Debug)]
 pub struct LocalOperationalCapture {
     pub(super) connection: String,
-    pub(super) read: Box<CapturedOperationalRead>,
+    pub(super) read: Box<VerifiedOperationalRead>,
     pub(super) collected_from: String,
     pub(super) collected_until: String,
     pub(super) bytes_read: u64,
@@ -15,10 +18,10 @@ impl LocalOperationalCapture {
         &self.connection
     }
     pub fn read(&self) -> &CapturedOperationalRead {
-        &self.read
+        self.read.as_read()
     }
     pub fn into_read(self) -> Box<CapturedOperationalRead> {
-        self.read
+        Box::new(self.read.into_read())
     }
     /// Original client acquisition clocks; native observations retain their own independent bounds.
     pub fn collected_from(&self) -> &str {

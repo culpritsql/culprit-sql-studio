@@ -8,7 +8,7 @@ use culprit_core::telemetry::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, limits::OperationHandle};
-use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
+use culprit_protocol::captured_snapshot::{CapturedSnapshotPosition, VerifiedSnapshotRead};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use tokio_util::sync::CancellationToken;
 #[derive(Debug)]
@@ -48,13 +48,8 @@ impl CompletedResourceSamples {
                 _ => Err(locate_error!(DeliveryProblem::UnsupportedSchema.error())),
             })
             .collect::<Result<Vec<_>>>()?;
-        CapturedManagedInstanceResourceRead::captured(
-            self.completed.source,
-            self.completed.capture,
-            positions,
-            observations,
-            true,
-        )
+        VerifiedSnapshotRead::captured(self.completed.source, self.completed.capture, positions, observations, true)
+            .map(VerifiedSnapshotRead::into_read)
     }
 }
 impl OutboxDelivery {

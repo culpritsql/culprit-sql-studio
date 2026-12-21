@@ -1,8 +1,6 @@
 use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset};
 use crate::telemetry::NativeDataset;
-use crate::telemetry::{
-    CapturedOperationalRead, ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord,
-};
+use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
@@ -155,7 +153,15 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
     crate::facts::mssql::set_hyperscale_log_components(
         &mut snapshot,
         Some(Box::new(
-            CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap(),
+            crate::telemetry::VerifiedOperationalRead::captured(
+                description,
+                reference,
+                vec![position],
+                vec![observation],
+                true,
+            )
+            .unwrap()
+            .into_read(),
         )),
     )
     .unwrap();

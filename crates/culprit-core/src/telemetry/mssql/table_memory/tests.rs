@@ -303,7 +303,7 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    CapturedOperationalRead::captured(
+    crate::telemetry::VerifiedOperationalRead::captured(
         source,
         capture,
         vec![CapturedSnapshotPosition::from_export(&exported, 0).unwrap()],
@@ -311,6 +311,7 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
         true,
     )
     .unwrap()
+    .into_read()
 }
 #[test]
 fn original_collection_coexists_by_native_object_generation_member_and_capture_and_refuses_conflicts() {

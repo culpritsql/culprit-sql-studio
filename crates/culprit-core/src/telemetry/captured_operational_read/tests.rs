@@ -112,7 +112,9 @@ fn bind_original(
             CapturedSnapshotPosition::from_export(&exported, ordinal as u32).unwrap()
         })
         .collect();
-    CapturedOperationalRead::captured(description, capture, positions, observations, complete).unwrap()
+    crate::telemetry::VerifiedOperationalRead::captured(description, capture, positions, observations, complete)
+        .unwrap()
+        .into_read()
 }
 
 #[test]
@@ -139,6 +141,29 @@ fn all_original_sources_positions_and_exact_values_survive_roundtrip_without_nat
     assert!(!String::from_utf8(bytes).unwrap().contains("native-read"));
     let crate::ObservationBody::CounterSet(sample) = &restored.observations[0].body else { panic!() };
     assert_eq!(sample.counters[0].value.integer(), Some(9_007_199_254_740_993));
+}
+
+#[test]
+fn checking_all_operational_rows_selects_the_sample_policy_once() {
+    use culprit_model::lookup_observer::observe_policy;
+    use culprit_protocol::captured_snapshot::CapturedPopulation;
+
+    let original = read();
+    assert!(original.observations.len() > 1);
+    let (result, _, native, _) =
+        observe_policy(|| original.description.validate_population(&original.observations, original.read_complete));
+    result.unwrap();
+    assert_eq!(native, 1);
+}
+
+#[test]
+fn extracting_the_original_for_editing_requires_fresh_verification() {
+    let verified = read().verify().unwrap();
+    assert_eq!(verified.as_read().observations.len(), 3);
+    let mut edited = verified.into_read();
+    let crate::ObservationBody::CounterSet(sample) = &mut edited.observations[0].body else { panic!() };
+    sample.counters[0].value = MeasurementValue::count(9_007_199_254_740_994);
+    assert_eq!(edited.verify().unwrap_err().detail, CollectionStop::InvalidPage.error().detail);
 }
 
 #[test]

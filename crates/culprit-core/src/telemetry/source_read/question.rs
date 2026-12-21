@@ -99,6 +99,7 @@ impl SourceReadQuestion {
         self,
         source: &CollectionDescription,
         row: &crate::Observation,
+        samples: &dyn crate::NativeSamples,
     ) -> Result<bool> {
         let QuestionDefinition::Snapshot(question) = self.definition() else { return Ok(false) };
         match question.rows {
@@ -106,7 +107,7 @@ impl SourceReadQuestion {
                 .body
                 .engine_fact()
                 .is_some_and(|fact| fact.fits_restricted_source_read(source, question.dataset))),
-            SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source),
+            SnapshotRows::Unscoped => super::super::unscoped_operational_row_fits(row, source, samples),
         }
     }
     pub(in crate::telemetry) fn reserves_source(collection: TelemetryCollection, source: &str) -> bool {

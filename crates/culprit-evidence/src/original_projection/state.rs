@@ -11,7 +11,7 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::captured_snapshot::{
-    CapturedPopulation, CapturedSnapshotPosition, CapturedSnapshotRead, CapturedSource, population::SourcePopulation,
+    CapturedPopulation, CapturedSnapshotPosition, CapturedSource, VerifiedSnapshotRead, population::SourcePopulation,
 };
 use culprit_protocol::query_definitions::ObjectDefinitionRecord;
 use culprit_protocol::{
@@ -173,13 +173,13 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// Operational reports use the same sole-source rule whether the body was
     /// already bound by a local reader or reconstructed from individual positions.
-    pub fn from_single_read<S>(read: &'a CapturedSnapshotRead<S, T>) -> Result<Self>
+    pub fn from_single_read<S>(verified: &'a VerifiedSnapshotRead<S, T>) -> Result<Self>
     where
         S: SnapshotEnvelope + CapturedPopulation<T>,
     {
+        let read = verified.as_read();
         let source = &read.description;
         let (native, coverage) = source.sole_source()?;
-        source.validate_population(&read.observations, read.read_complete)?;
         Ok(Self::at_snapshot(source.target(), native, coverage, read.observations.iter().collect(), read.read_complete))
     }
 
@@ -287,7 +287,7 @@ impl<'a, T> CapturedRows<'a, T> {
     pub fn reconstruct_selected<D>(
         capture: &'a EvidenceCapture<D>,
         dataset: <D::Source as SnapshotEnvelope>::Dataset,
-    ) -> Result<CapturedSnapshotRead<D::Source, T>>
+    ) -> Result<VerifiedSnapshotRead<D::Source, T>>
     where
         D: EvidenceDomain,
         D::Source: SnapshotEnvelope + CapturedPopulation<T, Record = D::Row>,
@@ -301,7 +301,7 @@ impl<'a, T> CapturedRows<'a, T> {
 
     /// Reconstruct an owned snapshot for native consumers that must retain it. Sparse selections
     /// preserve their original positions and can never change the declared stream population.
-    pub fn reconstruct<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<CapturedSnapshotRead<Row::Source, T>>
+    pub fn reconstruct<Row>(original: &'a OriginalProjection<'a, Row>) -> Result<VerifiedSnapshotRead<Row::Source, T>>
     where
         Row: RetainedRecord + From<T> + 'a,
         Row::Source: SnapshotEnvelope + CapturedPopulation<T, Record = Row> + Clone,
@@ -321,7 +321,7 @@ impl<'a, T> CapturedRows<'a, T> {
             });
             observations.push(row.clone());
         }
-        CapturedSnapshotRead::captured(
+        VerifiedSnapshotRead::captured(
             source.clone(),
             original.original().clone(),
             positions,

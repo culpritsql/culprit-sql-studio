@@ -4,10 +4,11 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_protocol::{
     CollectionBudget, NativeReadContext, TelemetryStream,
     capture_history::RecordedRead,
-    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, OperationalSource},
+    captured_snapshot::{CapturedPopulation, CapturedSnapshotRead, OperationalSource, VerifiedSnapshotRead},
 };
 
 pub type CapturedOperationalRead = CapturedSnapshotRead<CollectionDescription, crate::Observation>;
+pub type VerifiedOperationalRead = VerifiedSnapshotRead<CollectionDescription, crate::Observation>;
 pub type RecordedOperationalRead = RecordedRead<CapturedOperationalRead>;
 
 impl From<crate::Observation> for TelemetryRecord {
@@ -40,14 +41,16 @@ impl CapturedPopulation<crate::Observation> for CollectionDescription {
         {
             return Err(culprit_model::locate_error!(invalid()));
         }
+        let engine = self.target.engine();
+        let samples = crate::engines::native_spec_for_id(&engine).samples();
         let rows = observations.into_iter().map(|row| {
-            if !row.is_valid_sample_for(&self.target.engine()) {
+            if !row.is_valid_sample_for(&engine, samples) {
                 return Err(culprit_model::locate_error!(invalid()));
             }
             if matches!(row.body, crate::ObservationBody::DeclaredSample(_)) {
                 crate::retained_synthesis::collected_evidence::native_operations::check_declared_sample(self, row)?;
             } else {
-                super::export::validate_operational(row, self)?;
+                super::export::validate_operational(row, self, samples)?;
             }
             Ok((row.source.as_str(), row.key.as_str()))
         });

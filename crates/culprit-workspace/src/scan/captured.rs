@@ -95,7 +95,7 @@ impl Operational {
     }
 
     pub(super) fn completed(&self, captured: CompletedSnapshot, owner: Engine) -> Result<CapturedScanEvidence> {
-        self.admit(owner, Box::new(captured.into_operational_read()?))
+        self.admit(owner, Box::new(captured.into_operational_read()?.into_read()))
     }
 }
 

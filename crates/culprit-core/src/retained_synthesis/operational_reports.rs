@@ -14,14 +14,12 @@ use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 
 pub fn explain_in(
     kind: LocalCaptureAnalysisKind,
-    read: &CapturedOperationalRead,
+    verified: &VerifiedOperationalRead,
     owner: Engine,
     roster: &Roster,
     meaning: &NativeMeaning,
 ) -> Result<LocalSnapshotReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(invalid()));
-    }
+    let read = verified.as_read();
     let source = &read.description;
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     if !kind.accepts_snapshot_dataset(header.dataset) {
@@ -88,7 +86,7 @@ pub fn explain_in(
         | LocalCaptureAnalysisKind::CatalogObjects
         | LocalCaptureAnalysisKind::CatalogMeasurements
         | LocalCaptureAnalysisKind::Blocking => Err(DeliveryProblem::UnsupportedSchema.error()),
-        other => crate::native_spec(owner).operational().explain_local_report(other, read, context, access),
+        other => crate::native_spec(owner).operational().explain_local_report(other, verified, context, access),
     }
 }
 
@@ -102,9 +100,9 @@ pub(super) struct SingleSource<'a> {
 
 impl<'a> SingleSource<'a> {
     /// The local dispatcher has already authenticated the captured read and its owner.
-    fn local(read: &'a CapturedOperationalRead, access: EngineAccess) -> Result<Self> {
+    fn local(read: &'a VerifiedOperationalRead, access: EngineAccess) -> Result<Self> {
         let input = CapturedRows::from_single_read(read)?;
-        Ok(Self { description: &read.description, input, access })
+        Ok(Self { description: &read.as_read().description, input, access })
     }
 
     pub(super) fn original(original: &'a NativeProjection<'a>, owner: Engine, roster: &Roster) -> Result<Self> {

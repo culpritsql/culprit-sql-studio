@@ -89,8 +89,8 @@ fn observation(sample: NativeCounterSet) -> crate::Observation {
 }
 
 fn explain(source: &CollectionDescription, rows: &[crate::Observation], complete: bool) -> Result<SchedulerReport> {
-    source
-        .instance_operations(rows, complete)?
+    let population = culprit_protocol::captured_snapshot::VerifiedPopulation::bind(source, rows, complete)?;
+    crate::telemetry::instance_operations(population)?
         .schedulers()?
         .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())
 }

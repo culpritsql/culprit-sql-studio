@@ -308,7 +308,7 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         }),
     );
     assert!(space_obs.is_valid_sample());
-    assert!(space_obs.is_valid_sample_for(&MSSQL));
+    assert!(space_obs.is_valid_sample_for(&MSSQL, crate::engines::native_spec_for_id(&MSSQL).samples()));
 
     let roster = culprit_portable_roster::builtin_roster();
     let pg_fixture: crate::SnapshotDraft =
@@ -321,9 +321,10 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
         let target: culprit_protocol::CollectionTarget =
             DatabaseIdentity::server(engine.clone(), "shop", "fixture.invalid", port, None).into();
 
-        assert!(!valid_perf.is_valid_sample_for(&engine));
-        assert!(!valid_clerks.is_valid_sample_for(&engine));
-        assert!(!space_obs.is_valid_sample_for(&engine));
+        let samples = crate::native_spec(profile).samples();
+        assert!(!valid_perf.is_valid_sample_for(&engine, samples));
+        assert!(!valid_clerks.is_valid_sample_for(&engine, samples));
+        assert!(!space_obs.is_valid_sample_for(&engine, samples));
 
         for row in [&valid_perf, &valid_clerks, &space_obs] {
             let mut draft = base_fixture.clone();

@@ -230,8 +230,8 @@ fn operational_source(context: NativeReadContext, records: u32) -> CollectionDes
 
 fn topology_report(rows: &[crate::Observation]) -> culprit_model::Result<()> {
     let source = operational_source(original().0, rows.len() as u32);
-    source
-        .instance_operations(rows, true)?
+    let population = culprit_protocol::captured_snapshot::VerifiedPopulation::bind(&source, rows, true)?;
+    crate::telemetry::instance_operations(population)?
         .process_cpu()?
         .map(|_| ())
         .ok_or_else(|| culprit_protocol::CollectionStop::InvalidPage.error())

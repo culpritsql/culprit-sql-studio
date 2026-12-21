@@ -251,7 +251,8 @@ async fn existing_captured_or_live_clerk_evidence_is_not_overwritten_or_merged()
                 .await
                 .unwrap()
                 .into_operational_read()
-                .unwrap();
+                .unwrap()
+                .into_read();
             culprit_core::facts::mssql::set_memory_clerks(&mut batch.requested, Some(Box::new(read))).unwrap();
         } else {
             let TelemetryRecord::Operational(row) = &captured.rows[0] else { panic!() };

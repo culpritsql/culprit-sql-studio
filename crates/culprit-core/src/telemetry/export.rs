@@ -97,7 +97,10 @@ impl TelemetryRecord {
                     locate_error!(invalid_page(), "telemetry.export.deadlock_matches_history")
                 })?
             }
-            Self::Operational(row) => validate_operational(row, source)?,
+            Self::Operational(row) => {
+                let samples = crate::engines::native_spec_for_id(&source.target.engine()).samples();
+                validate_operational(row, source, samples)?;
+            }
             Self::ObjectDefinition(row) => {
                 super::catalog::BoundPlan::bind(row, source)?;
             }
@@ -186,7 +189,11 @@ fn validate_checkpoint(row: &DiagnosticCheckpointPart, source: &CollectionDescri
     Ok(())
 }
 
-pub(super) fn validate_operational(row: &Observation, source: &CollectionDescription) -> Result<()> {
+pub(super) fn validate_operational(
+    row: &Observation,
+    source: &CollectionDescription,
+    samples: &dyn crate::NativeSamples,
+) -> Result<()> {
     require_rule(source.observation.accepts_snapshot_record(row.stream(), &row.source), || {
         locate_error!(invalid_page(), "telemetry.export.operational_stream_and_source_match")
     })?;
@@ -272,12 +279,12 @@ pub(super) fn validate_operational(row: &Observation, source: &CollectionDescrip
                 require_rule(question.accepts_dataset(*dataset), || {
                     locate_error!(invalid_page(), "telemetry.export.operational_source_read_dataset_matches")
                 })?;
-                require_rule(question.accepts_operational(source, row)?, || {
+                require_rule(question.accepts_operational(source, row, samples)?, || {
                     locate_error!(invalid_page(), "telemetry.export.operational_source_read_row_matches")
                 })?;
             }
             (SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) }, _) => {
-                validate_scoped_operational(source, snapshot, scope, row)?;
+                validate_scoped_operational(source, snapshot, scope, row, samples)?;
             }
             (SourceObservation::Snapshot { header: Some(_), scope: Some(_), .. }, _)
             | (SourceObservation::PagedSnapshot { scope: Some(_), .. }, _) => {
@@ -287,7 +294,7 @@ pub(super) fn validate_operational(row: &Observation, source: &CollectionDescrip
                 require_rule(!source.requires_operational_scope(), || {
                     locate_error!(invalid_page(), "telemetry.export.unscoped_operational_excludes_pool")
                 })?;
-                let accepted = unscoped_operational_row_fits(row, source)?;
+                let accepted = unscoped_operational_row_fits(row, source, samples)?;
                 require_rule(accepted, || {
                     locate_error!(invalid_page(), "telemetry.export.unscoped_operational_row_matches")
                 })?;
@@ -307,6 +314,7 @@ fn validate_scoped_operational(
     snapshot: &StateSnapshotDescription,
     scope: &crate::facts::EngineFact,
     row: &Observation,
+    samples: &dyn crate::NativeSamples,
 ) -> Result<()> {
     match scope.accepts_scoped_operational_row(source, snapshot, row)? {
         Some(valid) => {
@@ -316,7 +324,7 @@ fn validate_scoped_operational(
             require_rule(!source.requires_operational_scope(), || {
                 locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_excludes_pool")
             })?;
-            require_rule(unscoped_operational_row_fits(row, source)?, || {
+            require_rule(unscoped_operational_row_fits(row, source, samples)?, || {
                 locate_error!(invalid_page(), "telemetry.export.scoped_operational_fallback_matches")
             })?;
         }

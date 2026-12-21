@@ -12,6 +12,7 @@ use culprit_mssql::{
         sample::{ResourcePoint, ResourceSample},
     },
 };
+use culprit_protocol::captured_snapshot::VerifiedPopulation;
 
 impl ResourceSample for Observation {
     fn resource_point(&self) -> Option<ResourcePoint<'_>> {
@@ -28,14 +29,11 @@ impl ResourceSample for Observation {
     }
 }
 
-impl CollectionDescription {
-    pub(crate) fn instance_operations<'a>(
-        &'a self,
-        observations: impl IntoIterator<Item = &'a Observation>,
-        read_complete: bool,
-    ) -> Result<OperationalRead<'a, Observation>> {
-        OperationalRead::bind(self, crate::telemetry::mssql_pool_current_authority(self)?, observations, read_complete)
-    }
+pub(crate) fn instance_operations(
+    population: VerifiedPopulation<'_, CollectionDescription, Observation>,
+) -> Result<OperationalRead<'_, Observation>> {
+    let authority = crate::telemetry::mssql_pool_current_authority(population.source())?;
+    OperationalRead::bind(population, authority)
 }
 
 pub fn instance_resource_read<'a>(
@@ -43,5 +41,5 @@ pub fn instance_resource_read<'a>(
     observations: impl IntoIterator<Item = &'a Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceRead> {
-    source.instance_operations(observations, read_complete)?.aggregate()
+    instance_operations(VerifiedPopulation::bind(source, observations, read_complete)?)?.aggregate()
 }

@@ -431,7 +431,7 @@ fn snapshot_report(
 ) -> Result<LocalCapturedAnalysis> {
     let report = culprit_core::retained_synthesis::operational_reports::explain_in(
         kind,
-        original.read(),
+        &original.read,
         owner,
         roster,
         &Default::default(),

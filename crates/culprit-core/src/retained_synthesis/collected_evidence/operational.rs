@@ -98,7 +98,8 @@ pub(crate) fn analyze_operational_original_registered(
     let mut contributions = culprit_check_kit::Contributions::default();
     let mut measured = OperationalEvidence::bind(original);
     if let Some(projection) = meaning {
-        let read = CapturedRows::<crate::Observation>::reconstruct(original)?;
+        let verified = CapturedRows::<crate::Observation>::reconstruct(original)?;
+        let read = verified.as_read();
         let identity = snapshot.database_identity();
         let id = snapshot.id.clone();
         let taken_at = snapshot.taken_at.clone();
@@ -109,11 +110,11 @@ pub(crate) fn analyze_operational_original_registered(
             read.observations.iter().map(|row| row.source.as_str()),
             read.read_complete,
         )?;
-        projection.populate(&read, &mut snapshot, roster)?;
+        projection.populate(read, &mut snapshot, roster)?;
         if snapshot.database_identity() != identity || snapshot.id != id || snapshot.taken_at != taken_at {
             return Err(locate_error!(invalid()));
         }
-        contributions = projection.contributions(&read)?;
+        contributions = projection.contributions(read)?;
     } else if let Some(header) = source.observation.snapshot() {
         let operational = crate::native_spec(engine.owner()).operational();
         match header.dataset {

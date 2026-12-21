@@ -1511,7 +1511,8 @@ async fn a_missing_operational_row_does_not_change_the_original_stream_or_popula
     inflated.streams[0].1 += 1;
     assert!(ReferenceIndex::new(&[&inflated]).resolve(reference).is_err());
     assert!(ReferenceIndex::new(&[&inflated]).capture(original.original()).is_err());
-    let accepted = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
+    let verified = CapturedRows::<crate::Observation>::reconstruct(&partial).unwrap();
+    let accepted = verified.as_read();
     assert!(!accepted.read_complete);
     assert_eq!(accepted.description.observation.snapshot().unwrap().records, count);
     assert_eq!(accepted.observations.len() + 1, count as usize);

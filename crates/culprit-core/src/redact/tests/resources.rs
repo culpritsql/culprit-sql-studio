@@ -230,7 +230,7 @@ fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
     let TelemetryRecord::ResourceSample(ResourceSampleRecord::ManagedInstance(sample)) = &record.record else {
         panic!()
     };
-    let original = CapturedManagedInstanceResourceRead::captured(
+    let original = culprit_protocol::captured_snapshot::VerifiedSnapshotRead::captured(
         source.clone(),
         DiagnosticCaptureRef {
             capture,
@@ -241,7 +241,8 @@ fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
         vec![sample.as_ref().clone()],
         true,
     )
-    .unwrap();
+    .unwrap()
+    .into_read();
     let mut snapshot = snapshot();
     crate::facts::mssql::set_managed_instance_resources(
         &mut snapshot,

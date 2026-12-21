@@ -79,7 +79,7 @@ impl CompletedSnapshot {
     }
 
     /// Retain the whole original Operational dataset, including unrelated source rows and coverage.
-    pub fn into_operational_read(self) -> Result<CapturedOperationalRead> {
+    pub fn into_operational_read(self) -> Result<VerifiedOperationalRead> {
         if !self
             .source
             .observation
@@ -96,7 +96,7 @@ impl CompletedSnapshot {
             observations,
             read_complete: true,
         };
-        read.is_valid().then_some(read).ok_or_else(|| locate_error!(integrity()))
+        read.verify().map_err(|_| locate_error!(integrity()))
     }
 
     fn original_position(&self, index: usize) -> Result<&CapturedSnapshotPosition> {

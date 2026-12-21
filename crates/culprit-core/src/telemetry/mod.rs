@@ -43,7 +43,7 @@ mod captured_operational_read;
 #[cfg(test)]
 mod captured_reference;
 mod captured_snapshot;
-pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead};
+pub use captured_operational_read::{CapturedOperationalRead, RecordedOperationalRead, VerifiedOperationalRead};
 pub(crate) mod catalog;
 mod collection_activity;
 mod collection_references;
@@ -77,6 +77,7 @@ mod mssql;
 mod mysql;
 #[cfg(test)]
 pub(in crate::telemetry) use mssql::compiler_admission;
+pub(crate) use mssql::instance_operations;
 pub use mssql::{
     CachedRuntimeRead, CleanupSnapshot, CompilationSnapshot, CompilerAdmissionSnapshot, CompilerWaiterObservation,
     ExecutionGrantObservation, HyperscaleLogComponentRead, MssqlCurrentExecutionProfilePoint, MssqlPageTaskHolder,
@@ -505,7 +506,11 @@ impl TelemetryRecord {
 
 pub type CollectionRead = CollectionReadFields<TelemetryRecord, String>;
 
-fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDescription) -> Result<bool> {
+fn unscoped_operational_row_fits(
+    row: &crate::Observation,
+    source: &CollectionDescription,
+    samples: &dyn crate::NativeSamples,
+) -> Result<bool> {
     use crate::ObservationBody;
     let dataset = source.observation.snapshot_dataset();
     if dataset == Some(SnapshotDataset::NativeFailures) {
@@ -528,9 +533,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
     {
         return Ok(false);
     }
-    if let Some(accepted) =
-        crate::engines::native_spec_for_id(&source.target.engine()).samples().unscoped_verdict(source, row)?
-    {
+    if let Some(accepted) = samples.unscoped_verdict(source, row)? {
         return Ok(accepted);
     }
     Ok(match &row.body {

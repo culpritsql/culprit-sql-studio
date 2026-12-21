@@ -155,18 +155,20 @@ For example, a SQL Server sharing change belongs in the
 with a second owner to confirm that its shape alone cannot select SQL Server policy. A test of
 the traversal can supply only `NativeSnapshotRedaction`.
 
-### Migrating Rust callers
+For operational reports, the outbox and the archive reader return a
+[`VerifiedSnapshotRead`](../crates/culprit-protocol/src/captured_snapshot/read.rs). It owns the
+rows and their checked positions together. Each request still admits the owner against its own
+roster. SQL Server borrows the `VerifiedPopulation` from this read to interpret instance resources
+and check pool membership. A population carries the source, rows and completeness claim.
+Only the original read carries the receipt. Editing the raw capture requires fresh verification
+before reporting.
 
-Choose the relevant policy before calling its operations. For example, use
-`native_spec(engine).scan().sources()` for a scan declaration and
-`native_spec(engine).history().plan_recovery(...)` for a retained comparison. The former
-methods on `NativeEngineSpec` have been removed.
-
-Check Kit's `assess_with` now receives the check's additional observation separately from
+Check Kit's `assess_with` receives the check's additional observation separately from
 the engine's evidence rules. Pass `None` for unknown, `Some(false)` for a known absence and
-`Some(true)` for a confirmed observation. Implement `HistoryDomain::page_summarizer(owner)`
-for retained query history. Call `history.prepare(owner, parse)?` to validate the owner
-before iterating the populations.
+`Some(true)` for a confirmed observation.
+
+For retained query history, implement `HistoryDomain::page_summarizer(owner)` and call
+`history.prepare(owner, parse)?` to validate the owner before iterating the populations.
 
 ## Extending native telemetry
 

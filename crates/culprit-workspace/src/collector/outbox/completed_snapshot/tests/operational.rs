@@ -39,6 +39,37 @@ async fn read(fixture: &LocalCaptureFixture) -> Result<CompletedSnapshot> {
 }
 
 #[tokio::test]
+async fn replaying_verified_schedulers_selects_only_the_admitted_engine_once() {
+    use crate::capture_fixtures::instance_resources::schedulers::{
+        SchedulerCase, instance_resource_scheduler_evidence,
+    };
+    use culprit_core::local_capture_analysis::{MssqlCaptureAnalysis, MssqlSnapshotReport};
+    use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
+    use culprit_model::lookup_observer::observe_policy;
+
+    let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Exact);
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let fixture = LocalCaptureFixture::snapshot(source, rows).await;
+    let verified = read(&fixture).await.unwrap().into_operational_read().unwrap();
+    let kind = LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::InstanceResources);
+    let (result, _, native, _) = observe_policy(|| {
+        culprit_core::retained_synthesis::operational_reports::explain_in(
+            kind,
+            &verified,
+            owner,
+            &roster,
+            &Default::default(),
+        )
+    });
+    let LocalSnapshotReport::Mssql(MssqlSnapshotReport::InstanceResources(report)) = result.unwrap() else {
+        panic!("expected a SQL Server instance report");
+    };
+    assert_eq!(report.schedulers.unwrap().native_rows, Some(2));
+    assert_eq!(native, 1);
+}
+
+#[tokio::test]
 async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_compact_positions() {
     let fixture = original().await;
     assert_eq!(fixture.manifest.status, CollectionStatus::Complete);
@@ -51,7 +82,7 @@ async fn operational_conversion_keeps_all_original_rows_shared_scope_clocks_and_
     let references = (0..original.records().len()).map(|index| original.reference(index).unwrap()).collect::<Vec<_>>();
     let expected_rows = original.records().iter().map(|row| row.record.clone()).collect::<Vec<_>>();
     let expected_capture = original.capture().clone();
-    let retained = original.into_operational_read().unwrap();
+    let retained = original.into_operational_read().unwrap().into_read();
     assert!(retained.is_valid());
     assert!(retained.read_complete);
     assert_eq!(retained.origin.capture, expected_capture);
@@ -84,7 +115,7 @@ async fn partial_native_visibility_and_unavailable_sources_survive_a_complete_or
         let coverage = source.observation.snapshot().unwrap().sources.clone();
         let fixture = LocalCaptureFixture::snapshot(source, rows).await;
         let original = read(&fixture).await.unwrap();
-        let retained = original.into_operational_read().unwrap();
+        let retained = original.into_operational_read().unwrap().into_read();
         assert!(retained.read_complete);
         assert_eq!(retained.description.observation.snapshot().unwrap().sources, coverage);
         assert_eq!(retained.observations.len(), if case == MemoryClerkCase::Denied { 1 } else { 3 });
@@ -198,7 +229,7 @@ async fn operational_lookup_honors_cancellation_and_deadline_before_projecting_p
         Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
     );
     drop(locked);
-    assert!(read(&fixture).await.unwrap().into_operational_read().unwrap().is_valid());
+    assert!(read(&fixture).await.unwrap().into_operational_read().unwrap().as_read().is_valid());
 }
 
 #[tokio::test]
@@ -221,7 +252,7 @@ async fn cancellation_after_verification_cannot_publish_a_finished_operational_p
             operation,
             (),
             move |original| {
-                assert!(original.into_operational_read()?.is_valid());
+                assert!(original.into_operational_read()?.as_read().is_valid());
                 drop(guard);
                 Ok(())
             },
@@ -229,7 +260,7 @@ async fn cancellation_after_verification_cannot_publish_a_finished_operational_p
         .await
         .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::Cancelled)));
-    assert!(read(&fixture).await.unwrap().into_operational_read().unwrap().is_valid());
+    assert!(read(&fixture).await.unwrap().into_operational_read().unwrap().as_read().is_valid());
 }
 
 #[tokio::test]
@@ -286,6 +317,7 @@ async fn snapshot_lookup_accepts_only_explicit_unique_same_layout_datasets_and_a
         )
         .await
         .unwrap();
+    let read = read.as_read();
     assert_eq!(&read.description, fixture.manifest.description.as_ref().unwrap());
     assert_eq!(read.observations.len(), 1);
     assert!(read.is_valid());

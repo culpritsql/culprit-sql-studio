@@ -118,7 +118,9 @@ fn captured() -> CapturedPoolSettingsRead {
             .unwrap()
         })
         .collect();
-    CapturedPoolSettingsRead::captured(source, capture, positions, rows, true).unwrap()
+    culprit_protocol::captured_snapshot::VerifiedSnapshotRead::captured(source, capture, positions, rows, true)
+        .unwrap()
+        .into_read()
 }
 #[test]
 fn current_configuration_keeps_native_units_zero_unknown_and_pool_scope_without_a_fault_verdict() {

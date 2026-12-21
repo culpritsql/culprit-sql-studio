@@ -73,7 +73,9 @@ fn captured() -> CapturedOperationalRead {
             CapturedSnapshotPosition::from_export(&row, ordinal as u32).unwrap()
         })
         .collect();
-    CapturedOperationalRead::captured(description, capture, positions, observations, true).unwrap()
+    crate::telemetry::VerifiedOperationalRead::captured(description, capture, positions, observations, true)
+        .unwrap()
+        .into_read()
 }
 
 #[test]
@@ -178,8 +180,15 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
             CapturedSnapshotPosition::from_export(&row, ordinal as u32).unwrap()
         })
         .collect();
-    let database_read =
-        CapturedOperationalRead::captured(description, capture, positions, original.observations, true).unwrap();
+    let database_read = crate::telemetry::VerifiedOperationalRead::captured(
+        description,
+        capture,
+        positions,
+        original.observations,
+        true,
+    )
+    .unwrap()
+    .into_read();
     assert!(database_read.is_valid());
     assert!(explain_captured(&database_read).is_err());
 }

@@ -59,6 +59,7 @@ pub use full_text_populations::{
 };
 pub use hyperscale_log_components::HyperscaleLogComponentRead;
 pub(crate) use hyperscale_log_components::component_read;
+pub(crate) use instance_resources::instance_operations;
 pub use instance_resources::instance_resource_read;
 pub use page_waits::{
     MssqlPageTaskHolder, MssqlPageTaskHolderPoint, PageTaskHolderFocus, PageTaskHolderObservation, PageWaitObservation,

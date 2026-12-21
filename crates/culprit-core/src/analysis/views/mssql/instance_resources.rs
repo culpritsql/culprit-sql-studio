@@ -8,6 +8,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Result, locate_error};
 use culprit_mssql::resources::instance::report::{self as owner, InstanceResourceReport, ProcessCpuReport};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_protocol::{DiagnosticCaptureRef, captured_snapshot::VerifiedPopulation};
 
 mod process_cpu;
 
@@ -16,11 +17,22 @@ pub fn explain_source<'a>(
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,
 ) -> Result<InstanceResourceReport> {
+    project(VerifiedPopulation::bind(source, observations, read_complete)?, None)
+}
+
+fn project(
+    population: VerifiedPopulation<'_, CollectionDescription, crate::Observation>,
+    capture: Option<&DiagnosticCaptureRef>,
+) -> Result<InstanceResourceReport> {
+    let source = population.source();
+    let read_complete = population.is_read_complete();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?;
     match header.dataset {
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::ProcessCpu)) => {
+            let mut cpu = process_cpu::explain_profile(source, population.into_rows(), read_complete)?;
+            cpu.capture = capture.cloned();
             let mut report = owner::unavailable();
-            report.process_cpu = Some(Box::new(process_cpu::explain_profile(source, observations, read_complete)?));
+            report.process_cpu = Some(Box::new(cpu));
             Ok(report)
         }
         SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
@@ -30,12 +42,12 @@ pub fn explain_source<'a>(
             owner::numa_nodes::explain_rows(
                 source.snapshot_read_context()?,
                 &header.sources,
-                observations,
+                population.into_rows(),
                 header.records,
                 read_complete,
             )
         }
-        SnapshotDataset::Operational => source.instance_operations(observations, read_complete)?.explain(),
+        SnapshotDataset::Operational => instance_operations(population)?.explain(),
         _ => Err(locate_error!(CollectionStop::InvalidPage.error())),
     }
 }
@@ -55,15 +67,12 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<InstanceResourceRe
 }
 
 pub fn explain_captured(read: &CapturedOperationalRead) -> Result<InstanceResourceReport> {
-    if !read.is_valid() {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    }
-    let mut report = explain_source(&read.description, &read.observations, read.read_complete)?;
-    if cpu_profile_header_is_valid(&read.description) {
-        report.process_cpu.as_mut().ok_or_else(|| locate_error!(CollectionStop::InvalidPage.error()))?.capture =
-            Some(read.origin.capture.clone());
-    }
-    Ok(report)
+    let population = read.verified_population().map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+    project(population, Some(&read.origin.capture))
+}
+
+pub(crate) fn explain_verified(read: &VerifiedOperationalRead) -> Result<InstanceResourceReport> {
+    project(read.population(), Some(&read.as_read().origin.capture))
 }
 
 pub fn explain_numa_recorded(recorded: &RecordedOperationalRead) -> Result<InstanceResourceReport> {

@@ -42,7 +42,9 @@ fn captured() -> CapturedOperationalRead {
             CapturedSnapshotPosition::from_export(&exported, ordinal as u32).unwrap()
         })
         .collect();
-    CapturedOperationalRead::captured(*read.description, capture, positions, read.observations, true).unwrap()
+    crate::telemetry::VerifiedOperationalRead::captured(*read.description, capture, positions, read.observations, true)
+        .unwrap()
+        .into_read()
 }
 fn scan(read: CapturedOperationalRead) -> Snapshot {
     let mut snapshot: Snapshot =

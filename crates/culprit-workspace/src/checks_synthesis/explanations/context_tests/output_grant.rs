@@ -2,7 +2,6 @@ use super::*;
 use crate::capture_fixtures::output_grant::OutputGrantCase as Case;
 use crate::capture_fixtures::output_grant::output_grant_original;
 use crate::capture_fixtures::output_grant::output_grant_result;
-use culprit_evidence::original_projection::state::CapturedRows;
 use culprit_model::plan::digest;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus,
@@ -164,8 +163,7 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         let revisions = history(episode, 920_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
-        let read =
-            CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+        let read = operational_original(&result).unwrap();
         let report = standalone(&focus, &answer, &read).unwrap();
         assert_eq!(report.status, OutputGrantRetentionStatus::Observed);
         assert!(report.memory.entries.iter().any(|entry| entry.mechanism
@@ -247,8 +245,7 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
  {
     for (index, case) in [Case::OtherWait, Case::Zero, Case::Null, Case::Missing].into_iter().enumerate() {
         let (basis, result, episode, answer) = scenario(case, 921_000 + index as u64 * 10).await;
-        let read =
-            CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+        let read = operational_original(&result).unwrap();
         let report = standalone(&grant_focus(&episode), &answer, &read).unwrap();
         assert_ne!(report.status, OutputGrantRetentionStatus::Observed);
         let revisions = history(episode, 921_002 + index as u64 * 10).await;
@@ -299,8 +296,7 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
         .is_none()
     );
     let (_, result, episode, answer) = scenario(Case::Held, 922_000).await;
-    let mut read =
-        CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+    let mut read = operational_original(&result).unwrap();
     let mut changed_original_role = answer.clone();
     changed_original_role.basis_context.database_writable = Some(false);
     let matched_focus = grant_focus(&episode);
@@ -422,8 +418,7 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert!(result.is_read_complete());
     assert_eq!(result.records().len(), peers + 1);
     assert_eq!(answer.peers.len(), peers);
-    let native_read =
-        CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+    let native_read = operational_original(&result).unwrap();
     let full_report = standalone(&grant_focus(&episode), &answer, &native_read).unwrap();
     assert_eq!(full_report.memory.entries.len(), peers + 1);
     let original_body = serde_json::to_vec(&result.source()).unwrap();
@@ -638,7 +633,7 @@ fn exchange_answer_roles(answer: &mut OutputGrantRetentionAnswer) {
 async fn standalone_output_reports_require_the_original_reservation_subject_even_with_genuine_receipts() {
     let (_, result, episode, mut answer) = scenario(Case::Peer, 922_972).await;
     let focus = grant_focus(&episode);
-    let read = CapturedRows::<culprit_core::Observation>::reconstruct(&result.verified_original().unwrap()).unwrap();
+    let read = operational_original(&result).unwrap();
     assert_eq!(standalone(&focus, &answer, &read).unwrap().status, OutputGrantRetentionStatus::Observed);
     let mut other_request = focus.clone();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) =

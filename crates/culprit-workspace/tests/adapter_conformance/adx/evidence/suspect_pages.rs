@@ -74,7 +74,7 @@ async fn suspect_page_states_return_the_admitted_original_through_adx() {
         fixture.reply_families(FAMILY, 1);
         let capture = read(&fixture, fixture.reader(), budget).await.unwrap();
         let original = crate::capture_fixtures::suspect_pages::verify_readback(case, &capture, &fixture.range);
-        let replay = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
+        let replay = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap().into_read();
         assert_eq!(replay.observations.len(), points, "{case:?}");
         assert_eq!(
             replay.source_coverage("suspect_pages"),
@@ -329,7 +329,7 @@ async fn missing_suspect_page_receipts_and_rows_never_establish_a_measured_zero(
         assert_eq!(capture.metrics().recovery_objects, 0);
         if reason != EvidenceGapReason::NotPublished {
             let original = capture.verified_original().unwrap();
-            let operational = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap();
+            let operational = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap().into_read();
             assert!(operational.observations.is_empty());
             assert!(!operational.read_complete);
             assert!(operational.captured_references().unwrap().is_empty());

@@ -109,7 +109,8 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
                 .await
                 .unwrap()
                 .into_operational_read()
-                .unwrap();
+                .unwrap()
+                .into_read();
             culprit_core::facts::mssql::set_tempdb_metadata_memory(&mut batch.requested, Some(Box::new(read))).unwrap();
         }
         let (_home, workspace, state) =

@@ -28,7 +28,9 @@ fn original() -> CapturedOperationalRead {
     }
     .unwrap();
     let positions = vec![CapturedSnapshotPosition::from_export(&exported, 0).unwrap()];
-    CapturedOperationalRead::captured(description, capture, positions, vec![row], true).unwrap()
+    crate::telemetry::VerifiedOperationalRead::captured(description, capture, positions, vec![row], true)
+        .unwrap()
+        .into_read()
 }
 fn snapshot(recorded: RecordedOperationalRead) -> Snapshot {
     let mut snapshot: Snapshot =

@@ -12,7 +12,7 @@ use ts_rs::TS;
 pub mod history;
 pub mod population;
 mod read;
-pub use read::{CapturedPopulation, CapturedSnapshotRead, OperationalSource};
+pub use read::{CapturedPopulation, CapturedSnapshotRead, OperationalSource, VerifiedPopulation, VerifiedSnapshotRead};
 mod references;
 pub use references::{CapturedPosition, CapturedReadBinding, CapturedReadRef, CapturedRecordReference};
 

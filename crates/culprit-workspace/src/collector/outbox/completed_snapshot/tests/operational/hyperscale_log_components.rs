@@ -12,7 +12,7 @@ async fn genuine_ready_component_captures_keep_original_native_coverage_all_bodi
             (0..completed.records().len()).map(|index| completed.reference(index).unwrap()).collect::<Vec<_>>();
         assert_eq!(completed.bytes_read(), fixture.original_bytes());
         let capture = completed.capture().clone();
-        let input = completed.into_operational_read().unwrap();
+        let input = completed.into_operational_read().unwrap().into_read();
         assert!(input.is_valid());
         assert!(input.read_complete);
         assert_eq!(input.description, source);

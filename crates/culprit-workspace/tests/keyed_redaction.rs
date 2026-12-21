@@ -674,8 +674,15 @@ fn sharing_an_admitted_label_preserves_original_capture_ids_keys_and_digest() {
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
     let position = CapturedSnapshotPosition::from_export(&exported, 0).unwrap();
-    let original =
-        CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap();
+    let original = culprit_core::telemetry::VerifiedOperationalRead::captured(
+        description,
+        reference,
+        vec![position],
+        vec![observation],
+        true,
+    )
+    .unwrap()
+    .into_read();
     let before = serde_json::to_vec(&original).unwrap();
     let references = original.captured_references().unwrap();
     let original_key = original.observations[0].key.clone();

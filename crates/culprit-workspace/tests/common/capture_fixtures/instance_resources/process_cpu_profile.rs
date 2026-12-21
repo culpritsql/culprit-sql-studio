@@ -225,7 +225,9 @@ pub fn process_cpu_interval_originals(case: ProcessCpuIntervalCase) -> [Captured
                 manifest_sha256: digest(format!("controlled-cpu-manifest-{index}").as_bytes()),
                 source_scope_id: source.captured_range().unwrap().scope_id,
             };
-            CapturedOperationalRead::captured(source, reference, positions, observations, true).unwrap()
+            culprit_core::telemetry::VerifiedOperationalRead::captured(source, reference, positions, observations, true)
+                .unwrap()
+                .into_read()
         })
         .collect::<Vec<_>>()
         .try_into()

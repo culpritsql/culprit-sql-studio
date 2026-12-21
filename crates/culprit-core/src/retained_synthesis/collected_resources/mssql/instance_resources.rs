@@ -35,7 +35,7 @@ fn instance_resources_impl(
                 roster.require(&capture.source().target.engine())?;
                 culprit_evidence::original_projection::admit_captures_in(std::iter::once(capture), roster)?;
             }
-            crate::analysis::instance_resources::explain_captured(&original)?
+            crate::analysis::instance_resources::explain_verified(&original)?
         }
         SnapshotDataset::Operational | SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::NumaNodes)) => {
             let report = explain_rows(capture, dataset)?;
@@ -107,5 +107,5 @@ fn process_cpu_interval_impl(
         roster.require(&second.source().target.engine())?;
         culprit_evidence::original_projection::admit_captures_in([first, second], roster)?;
     }
-    compare_cpu_originals(&first_read, &second_read)
+    compare_cpu_originals(first_read.as_read(), second_read.as_read())
 }

@@ -56,7 +56,7 @@ impl NativeOperationalReports for Mssql {
     fn explain_local_report(
         &self,
         kind: crate::LocalCaptureAnalysisKind,
-        read: &crate::telemetry::CapturedOperationalRead,
+        read: &crate::telemetry::VerifiedOperationalRead,
         context: culprit_protocol::NativeReadContext,
         access: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::Result<crate::LocalSnapshotReport> {

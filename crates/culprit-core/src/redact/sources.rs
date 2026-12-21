@@ -56,24 +56,26 @@ impl SourceLabelPolicy for CoreSourceLabelPolicy<'_> {
 
 pub(crate) struct SourceLabels<'a, 's> {
     inner: ProtocolSourceLabels<'a, 's, CoreSourceLabelPolicy<'a>>,
+    samples: &'static dyn crate::NativeSamples,
 }
 
 impl<'a, 's> SourceLabels<'a, 's> {
     pub(super) fn new(
         owner: &'a EngineId,
         vocabulary: &'static dyn NativeSourceVocabulary,
+        samples: &'static dyn crate::NativeSamples,
         record_profile: Option<&'static culprit_model::Profile>,
         lookup: &'a StampLookup<'s>,
     ) -> Self {
         let states = record_profile.map_or(&[][..], culprit_model::Profile::session_states);
         let policy = CoreSourceLabelPolicy { owner, vocabulary, states };
-        Self { inner: ProtocolSourceLabels::new(policy, lookup) }
+        Self { inner: ProtocolSourceLabels::new(policy, lookup), samples }
     }
 
     #[cfg(test)]
     pub(super) fn for_test(owner: &'a EngineId, lookup: &'a StampLookup<'s>) -> Self {
         let spec = crate::engines::native_spec_for_id(owner);
-        Self::new(owner, spec.source_vocabulary(), spec.record_profile(), lookup)
+        Self::new(owner, spec.source_vocabulary(), spec.samples(), spec.record_profile(), lookup)
     }
 
     pub(super) fn withholds_replication_topology_source(&self, source: &str) -> bool {
@@ -121,7 +123,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
     }
 
     pub(super) fn observation(&mut self, observation: &mut Observation) {
-        let is_valid = observation.is_valid_sample_for(self.inner.policy().owner);
+        let is_valid = observation.is_valid_sample_for(self.inner.policy().owner, self.samples);
         let has_key = observation.body.has_provider_sample_key();
         self.inner.redact_observation_envelope(
             is_valid,

@@ -11,7 +11,7 @@ pub async fn original_retained_history_counts_and_unavailable_states_survive_the
     H: StoreEvidenceHarness,
 >() {
     for_each_verified_suspect_page_history::<H>(|_, original| {
-        let read = CapturedRows::<culprit_core::Observation>::reconstruct(original).unwrap();
+        let read = CapturedRows::<culprit_core::Observation>::reconstruct(original).unwrap().into_read();
         assert!(read.read_complete);
         assert_eq!(read.captured_references().unwrap().len(), original.records().len());
     })

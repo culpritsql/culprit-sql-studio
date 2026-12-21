@@ -13,7 +13,8 @@ use crate::{
 use culprit_model::{Error, Result, SourceState, StateSourceCoverage, locate_error};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{
-    CollectionStop, DatasetFields, NativeReadContext, ObservationReadContext, captured_snapshot::OperationalSource,
+    CollectionStop, DatasetFields, NativeReadContext, ObservationReadContext,
+    captured_snapshot::{OperationalSource, VerifiedPopulation},
 };
 
 pub struct OperationalRead<'a, Row> {
@@ -26,14 +27,13 @@ pub struct OperationalRead<'a, Row> {
 
 impl<'a, Row: ResourceSample> OperationalRead<'a, Row> {
     pub fn bind<S: OperationalSource<Row>>(
-        source: &'a S,
+        population: VerifiedPopulation<'a, S, Row>,
         authority: Option<&'a MssqlPoolCurrentAuthority>,
-        rows: impl IntoIterator<Item = &'a Row>,
-        read_complete: bool,
     ) -> Result<Self>
     where
         S::NativeDataset: From<MssqlDataset> + PartialEq,
     {
+        let source = population.source();
         let header = source.operational_header().ok_or_else(|| locate_error!(invalid()))?;
         let context = source.operational_context()?;
         if header.dataset != DatasetFields::Operational || context.target.engine() != crate::ID {
@@ -49,11 +49,13 @@ impl<'a, Row: ResourceSample> OperationalRead<'a, Row> {
             })
             .transpose()?;
 
-        // The same admission as a captured read checks every source, including
-        // native pool membership. Keep only the borrowed rows admitted by it.
-        let mut observations = Vec::new();
-        source.validate_population(rows.into_iter().inspect(|row| observations.push(*row)), read_complete)?;
-        Ok(Self { context, sources: &header.sources, observations, read_complete, pool })
+        Ok(Self {
+            context,
+            sources: &header.sources,
+            read_complete: population.is_read_complete(),
+            observations: population.into_rows(),
+            pool,
+        })
     }
 
     pub fn explain(&self) -> Result<InstanceResourceReport> {

@@ -33,7 +33,7 @@ pub trait NativeOperationalReports: Send + Sync {
     fn explain_local_report(
         &self,
         _kind: crate::LocalCaptureAnalysisKind,
-        _read: &crate::telemetry::CapturedOperationalRead,
+        _read: &crate::telemetry::VerifiedOperationalRead,
         _context: culprit_protocol::NativeReadContext,
         _access: culprit_model::engine_access::EngineAccess,
     ) -> culprit_model::Result<crate::LocalSnapshotReport> {
