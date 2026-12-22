@@ -3,7 +3,7 @@
 use culprit_check_kit::evidence::requirements::{QueryMeasure, Requirement};
 use std::sync::LazyLock;
 
-use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time, severity_for_share};
+use culprit_check_kit::evidence::{RateBasis, severity_for_recent_time};
 use culprit_check_kit::index_findings::{score_for_share, subject};
 use culprit_check_kit::settings::parse_epoch_seconds;
 use culprit_check_kit::work_comparison::{MIN_BASELINE_RUNS, MIN_EXTRA_MS, MIN_FACTOR, MIN_RECENT_RUNS};
@@ -192,14 +192,9 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
         return None;
     }
     let plan = plan_change(timeline, q, &s);
-    let factor = s.factor();
     // Runs that came in bursts are graded on their total, never extrapolated to a day.
     let hours = if workload.cadence(q).is_burst() { after_hours.max(24.0) } else { after_hours };
-    let amount = severity_for_recent_time(hours, s.after_time_ms, 1.0);
-    let mut severity = severity_for_share(share_after).min(amount);
-    if factor >= 3.0 && extra_share >= 0.05 {
-        severity = severity.max(Severity::Medium.min(amount));
-    }
+    let mut severity = severity_for_recent_time(hours, s.after_time_ms, share_after);
     let mut confidence =
         if timeline.source.is_complete_interval_history() { Confidence::High } else { Confidence::Medium };
     // A server that started just before the step runs its first hours on a cold cache: slower, and not for good. Under
@@ -223,7 +218,7 @@ fn regression_of<'s, P, C, V: PlanVariantTiming, W>(
         db_time_share: workload.statement_share(q).min(1.0),
         workload_kind: workload.kind(),
         automatic_plan_correction: None,
-        score: score_for_share(share_after.max(extra_share)),
+        score: score_for_share(share_after),
         severity,
         confidence,
         restarted,
