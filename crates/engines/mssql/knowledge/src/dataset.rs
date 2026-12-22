@@ -9,8 +9,10 @@ use crate::resources::processor_capture::ProcessorRead;
 use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
 
 mod focus;
+mod row;
 pub use culprit_mssql_portable::capture::MssqlDataset;
 pub use focus::FocusedSelection;
+use row::{PlainSubject, Unscoped, row};
 /// Additional evidence a read needs when it has no native scope attached.
 pub enum UnscopedRead {
     Refused,
@@ -37,118 +39,51 @@ pub trait DatasetRules: Sized {
 
 impl DatasetRules for MssqlDataset {
     fn incident_family(self) -> Option<IncidentFamily> {
-        IncidentFamily::for_dataset(DatasetFields::Native(self), &crate::ID)
+        row(self).incident
     }
 
     fn database_analysis(self) -> Option<DatabaseAnalysis> {
-        match self {
-            Self::PlanCacheSummary => Some(DatabaseAnalysis::PlanCache),
-            Self::WaitCounters => Some(DatabaseAnalysis::Waits),
-            Self::BackupHistory => Some(DatabaseAnalysis::LastFullBackup),
-            _ => None,
-        }
+        row(self).analysis
     }
 
     fn streams(self) -> &'static [TelemetryStream] {
-        match self {
-            Self::WaitCounters => &[TelemetryStream::WaitCounterSamples],
-            Self::Tuning => &[TelemetryStream::TuningObservations],
-            Self::CachedDefinitions => &[TelemetryStream::ObjectDefinitions],
-            Self::Cdc
-            | Self::ChangeFeed
-            | Self::BackupHistory
-            | Self::ColumnstoreRowgroups
-            | Self::TableMemory
-            | Self::FullTextPopulations
-            | Self::NumaNodes
-            | Self::ProcessCpu
-            | Self::DatabasePerformanceCounters
-            | Self::SuspectPages
-            | Self::HyperscaleLogComponents
-            | Self::PlanCacheSummary
-            | Self::CacheEntryMemory
-            | Self::StatementGrants
-            | Self::CurrentRequestMemory
-            | Self::PageWaitTargets
-            | Self::PageWaitWriters
-            | Self::PageTaskHolders
-            | Self::TaskSpace
-            | Self::MemoryFailures
-            | Self::IndexOperations
-            | Self::MissingIndexes
-            | Self::QueryCompilation
-            | Self::CompilerAdmission
-            | Self::WorkerStarvation
-            | Self::CurrentExecutionProfile
-            | Self::CachedRuntime => &[TelemetryStream::OperationalSamples],
-        }
+        row(self).streams
     }
 
     fn validate_plain_subject(self, subject: &CollectionSubject) -> Result<()> {
-        match self {
-            Self::ProcessCpu
-                if !matches!(subject, CollectionSubject::Shared { resource }
+        match row(self).plain_subject {
+            PlainSubject::Any => Ok(()),
+            PlainSubject::Database => subject.require_database().map(|_| ()),
+            PlainSubject::Instance
+                if matches!(subject, CollectionSubject::Shared { resource }
                 if resource.engine == crate::ID && resource.kind == SharedResourceKind::Instance) =>
             {
-                Err(locate_error!(CollectionStop::InvalidPage.error()))
-            }
-            Self::HyperscaleLogComponents => {
-                subject.require_database()?;
                 Ok(())
             }
-            Self::CacheEntryMemory
-            | Self::ColumnstoreRowgroups
-            | Self::TableMemory
-            | Self::FullTextPopulations
-            | Self::PageWaitWriters
-            | Self::PageTaskHolders => Err(locate_error!(CollectionStop::InvalidPage.error())),
-            _ => Ok(()),
+            PlainSubject::Instance | PlainSubject::Nobody => Err(locate_error!(CollectionStop::InvalidPage.error())),
         }
     }
 
     fn permits_plain_capture(self) -> bool {
-        !matches!(self, Self::CacheEntryMemory | Self::PageWaitTargets | Self::PageWaitWriters | Self::PageTaskHolders)
+        row(self).plain_capture
     }
+
     fn unscoped_read(self, target: &CollectionTarget, plain_snapshot: bool) -> UnscopedRead {
-        match self {
-            Self::WaitCounters
+        match row(self).unscoped {
+            Unscoped::Always(read) => read,
+            Unscoped::NeedsInput if plain_snapshot => UnscopedRead::Refused,
+            Unscoped::RefusedForPool
                 if matches!(target, CollectionTarget::Shared(pool)
                 if pool.engine == crate::ID && pool.kind == SharedResourceKind::Pool) =>
             {
                 UnscopedRead::Refused
             }
-            Self::CurrentRequestMemory | Self::TaskSpace => UnscopedRead::RequestMeasurement,
-            Self::HyperscaleLogComponents
-            | Self::QueryCompilation
-            | Self::IndexOperations
-            | Self::MissingIndexes
-            | Self::MemoryFailures => UnscopedRead::NativeMeasurement,
-            Self::PlanCacheSummary => UnscopedRead::PlanCacheSummary,
-            Self::ProcessCpu => UnscopedRead::Processor(ProcessorRead::ProcessCpu),
-            Self::NumaNodes => UnscopedRead::Processor(ProcessorRead::NumaNodes),
-            Self::Cdc => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::Cdc),
-            Self::ChangeFeed => UnscopedRead::ChangeCapture(MssqlChangeCaptureFamily::ChangeFeed),
-            Self::SuspectPages | Self::DatabasePerformanceCounters | Self::BackupHistory => UnscopedRead::Refused,
-            Self::PageWaitTargets
-            | Self::PageTaskHolders
-            | Self::PageWaitWriters
-            | Self::ColumnstoreRowgroups
-            | Self::TableMemory
-            | Self::FullTextPopulations
-            | Self::CacheEntryMemory
-            | Self::CompilerAdmission
-            | Self::WorkerStarvation
-            | Self::CurrentExecutionProfile
-                if plain_snapshot =>
-            {
-                UnscopedRead::Refused
-            }
-            _ => UnscopedRead::Standard,
+            Unscoped::NeedsInput | Unscoped::RefusedForPool => UnscopedRead::Standard,
         }
     }
 
     fn is_commit_point(&self) -> bool {
-        matches!(self, Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents)
+        row(*self).commit_point
     }
 }
 
@@ -170,11 +105,9 @@ impl LocalResourceRead {
             | DatasetFields::ForeignKeys
             | DatasetFields::CheckConstraints
             | DatasetFields::Objects
-            | DatasetFields::Triggers
-            | DatasetFields::Native(MssqlDataset::IndexOperations | MssqlDataset::MissingIndexes) => {
-                Some(Self::Catalog)
-            }
-            DatasetFields::Cleanup | DatasetFields::Native(MssqlDataset::TaskSpace) => Some(Self::Measurement),
+            | DatasetFields::Triggers => Some(Self::Catalog),
+            DatasetFields::Cleanup => Some(Self::Measurement),
+            DatasetFields::Native(native) => row(native).local,
             _ => None,
         }
     }
@@ -208,13 +141,12 @@ impl IncidentFamily {
         if owner != &crate::ID {
             return None;
         }
-        Some(match dataset {
-            DatasetFields::Operational => Self::WorkerQueues,
-            DatasetFields::Cleanup => Self::Cleanup,
-            DatasetFields::Native(MssqlDataset::MemoryFailures) => Self::MemoryFailures,
-            DatasetFields::Native(MssqlDataset::TaskSpace) => Self::TaskSpace,
-            _ => return None,
-        })
+        match dataset {
+            DatasetFields::Operational => Some(Self::WorkerQueues),
+            DatasetFields::Cleanup => Some(Self::Cleanup),
+            DatasetFields::Native(native) => row(native).incident,
+            _ => None,
+        }
     }
 
     /// The route to a database does not make server-wide worker counts database-local.
