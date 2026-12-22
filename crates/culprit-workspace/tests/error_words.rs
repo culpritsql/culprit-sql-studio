@@ -180,7 +180,10 @@ async fn refusals_say_what_they_said() {
     out.push(said(
         dir,
         "with an index that isn't one",
-        ws.execution().explain_hypothetical("dev", "SELECT 1", &["DROP TABLE orders".into()]).await,
+        ws.require_local_saved_report("dev")
+            .unwrap()
+            .explain_hypothetical("SELECT 1", &["DROP TABLE orders".into()])
+            .await,
     ));
     out.push(said(dir, "verify no index", ws.execution().verify_index("dev", "SELECT 1", &[]).await));
     let production = crate::session_actions::support::unbound_request("prod", SessionAction::Cancel);

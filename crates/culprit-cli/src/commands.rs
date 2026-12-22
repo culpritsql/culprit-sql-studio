@@ -208,37 +208,42 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         out.prepared_plan(&plan)?;
         return Ok(0);
     }
-    let sql = explain_sql(ws, &args)?;
+    let given = given_sql(&args)?;
+    let source = ws.require_local_saved_report(&args.connection)?;
+    let sql = match given {
+        GivenSql::Text(sql) => sql,
+        GivenSql::Query(id) => query_text(&source, &args.connection, id)?,
+    };
     let plan = if !args.with_index.is_empty() {
-        ws.execution().explain_hypothetical(&args.connection, &sql, &args.with_index).await?
+        source.explain_hypothetical(&sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        ws.execution()
-            .explain(&ws.connections().select(&args.connection)?, &sql, mode, args.yes_execute_on_production)
-            .await?
+        source.explain(&sql, mode, args.yes_execute_on_production).await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)
 }
 
-fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
+enum GivenSql<'a> {
+    Text(String),
+    Query(&'a str),
+}
+
+fn given_sql(args: &ExplainArgs) -> Result<GivenSql<'_>> {
     if let Some(sql) = &args.sql {
-        return Ok(sql.clone());
+        return Ok(GivenSql::Text(sql.clone()));
     }
     if let Some(file) = &args.file {
-        return crate::input::sql(file);
+        return crate::input::sql(file).map(GivenSql::Text);
     }
-    if let Some(id) = &args.query_id {
-        let report = load(ws, &args.connection, None)?;
-        let q = report
-            .snapshot
-            .workload
-            .as_ref()
-            .and_then(|w| w.query(id))
-            .ok_or_else(|| Error::not_found(t!("cli.explain.no_query", id = id)))?;
-        return Ok(q.text.clone());
-    }
-    Err(Error::invalid(t!("cli.explain.pass_sql")))
+    args.query_id.as_deref().map(GivenSql::Query).ok_or_else(|| Error::invalid(t!("cli.explain.pass_sql")))
+}
+
+/// The text of a query in the connection's latest report.
+fn query_text(source: &culprit_workspace::LocalSavedReport<'_>, connection: &str, id: &str) -> Result<String> {
+    let report = source.report()?.ok_or_else(|| crate::no_saved_report(connection))?;
+    let query = report.snapshot.workload.as_ref().and_then(|workload| workload.query(id));
+    query.map(|query| query.text.clone()).ok_or_else(|| Error::not_found(t!("cli.explain.no_query", id = id)))
 }
 
 #[cfg(test)]

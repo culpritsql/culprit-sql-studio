@@ -60,6 +60,25 @@ impl LocalSavedReport<'_> {
         self.workspace.execution().query_progress_on(self.route.clone(), session, with_plan).await
     }
 
+    /// The plan of `sql` on this connection. Refused if the connection has changed since it was looked up.
+    pub async fn explain(
+        &self,
+        sql: &str,
+        mode: culprit_model::interactive::ExplainMode,
+        confirmed: bool,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        self.workspace.execution().explain_on(&self.route, sql, mode, confirmed).await
+    }
+
+    /// The estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`).
+    pub async fn explain_hypothetical(
+        &self,
+        sql: &str,
+        indexes: &[String],
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        self.workspace.execution().explain_hypothetical_on(&self.route, sql, indexes).await
+    }
+
     pub fn report(&self) -> Result<Option<Report>> {
         let connections = self.workspace.connections();
         connections.require_current_route(&self.route)?;

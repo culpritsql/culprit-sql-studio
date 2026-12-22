@@ -28,9 +28,6 @@ use crate::{
 const LOOKS_UP_AGAIN: &[(&str, usize)] = &[
     // Each side of a comparison is a name of its own.
     ("plan diff shop:{query} shop:{query}", 2),
-    // Still to fix: the query's SQL is read from the report by name, and then runs by name.
-    ("explain shop --query-id {query} --analyze", 2),
-    ("explain shop --query-id {query} --with-index {index}", 2),
 ];
 
 const INDEX: &str = "CREATE INDEX i ON t (c)";

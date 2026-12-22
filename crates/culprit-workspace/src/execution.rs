@@ -301,24 +301,22 @@ impl Execution<'_> {
         confirmed: bool,
     ) -> Result<Plan> {
         let route = connection.route()?;
-        self.explain_on(&route.name, Some(&route), sql, mode, confirmed).await
+        self.explain_on(&route, sql, mode, confirmed).await
     }
 
     pub(crate) async fn explain_on(
         &self,
-        name: &str,
-        route: Option<&SavedRoute>,
+        route: &SavedRoute,
         sql: &str,
         mode: ExplainMode,
         _confirmed: bool,
     ) -> Result<Plan> {
-        let route = self.execution_route(name, route)?;
-        let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
+        let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         // One statement only: Analyze runs it inside a transaction that's rolled back, and a second statement
         // (`… COMMIT …` on SQL Server, which needs no semicolons) could end that transaction early.
         culprit_model::sql::single_statement_for_grammar(sql, engine.grammar())?;
         guard_execution_in(&info, sql, mode == ExplainMode::Analyze, engine)?;
-        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(
             if mode == ExplainMode::Analyze {
@@ -330,8 +328,7 @@ impl Execution<'_> {
                 // A measured run executes the text inside a rolled-back transaction: the server must see one statement (and on
                 // production, one read), or a second statement could end the transaction.
                 if mode == ExplainMode::Analyze
-                    && let Some(types) =
-                        self.connections.forget_rejected(&route, provider.statement_types(sql).await)?
+                    && let Some(types) = self.connections.forget_rejected(route, provider.statement_types(sql).await)?
                 {
                     let seen = reads_as(&types);
                     if types.len() != 1 {
@@ -343,9 +340,9 @@ impl Execution<'_> {
                             .with_hint(format!("{seen} {}", t!("engine.execution.analyze_production_hint"))));
                     }
                 }
-                self.connections.require_current_route(&route)?;
-                let plan = self.connections.forget_rejected(&route, provider.explain(sql, mode).await)?;
-                let (mut plan, policy) = self.bind_plan(&route, plan)?;
+                self.connections.require_current_route(route)?;
+                let plan = self.connections.forget_rejected(route, provider.explain(sql, mode).await)?;
+                let (mut plan, policy) = self.bind_plan(route, plan)?;
                 present_explained_plan(&mut plan, policy)?;
                 Ok(plan)
             },
@@ -355,19 +352,13 @@ impl Execution<'_> {
     }
 
     /// Estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
-    pub async fn explain_hypothetical(&self, name: &str, sql: &str, indexes: &[String]) -> Result<Plan> {
-        self.explain_hypothetical_on(name, None, sql, indexes).await
-    }
-
     pub(crate) async fn explain_hypothetical_on(
         &self,
-        name: &str,
-        route: Option<&SavedRoute>,
+        route: &SavedRoute,
         sql: &str,
         indexes: &[String],
     ) -> Result<Plan> {
-        let route = self.execution_route(name, route)?;
-        let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
+        let (_, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         culprit_model::sql::single_statement_for_grammar(sql, engine.grammar())?;
         for idx in indexes {
             culprit_model::sql::single_statement_for_grammar(idx, engine.grammar())?;
@@ -375,11 +366,11 @@ impl Execution<'_> {
                 return Err(Error::invalid(t!("engine.execution.not_an_index")));
             }
         }
-        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-            let plan = self.connections.forget_rejected(&route, provider.explain_hypothetical(sql, indexes).await)?;
-            let (mut plan, policy) = self.bind_plan(&route, plan)?;
+            let plan = self.connections.forget_rejected(route, provider.explain_hypothetical(sql, indexes).await)?;
+            let (mut plan, policy) = self.bind_plan(route, plan)?;
             present_explained_plan(&mut plan, policy)?;
             Ok(plan)
         })
@@ -400,8 +391,8 @@ impl Execution<'_> {
             return Err(Error::invalid(t!("engine.execution.no_index")));
         }
         let route = self.connections.saved_route(name)?;
-        let hypothetical = self.explain_hypothetical_on(name, Some(&route), sql, indexes).await?;
-        let baseline = self.explain_on(name, Some(&route), sql, ExplainMode::Estimated, false).await?;
+        let hypothetical = self.explain_hypothetical_on(&route, sql, indexes).await?;
+        let baseline = self.explain_on(&route, sql, ExplainMode::Estimated, false).await?;
         culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, crate::plan_io::scope(self.reports.roster))
     }
 
