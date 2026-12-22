@@ -10,7 +10,7 @@ use culprit_check_kit::{
     evidence::requirements::{Requirement, TableMeasure},
     statement_handle::{TableTarget, is_write_statement},
     table_advice::{NativeTableAdvice, TableAdvice},
-    workload_finding::{number, query_impact, runs_of_all, share_words},
+    workload_finding::{number, query_impact, runs_of_all, share_words, workload_is_dated},
 };
 use culprit_model::waits::WaitStat;
 use culprit_model::{
@@ -182,16 +182,9 @@ fn runs_at_least<P, C, V, W>(
     statements: &[&QueryStat<P, C, V, W>],
     per_day: f64,
 ) -> bool {
-    let Some(w) = context.workload else {
+    let Some(w) = context.workload.filter(|w| workload_is_dated(w, context.server, context.profile)) else {
         return false;
     };
-    if (context.profile.workload_window_start_is_exact_reset()
-        && !culprit_model::version_at_least(&context.server.version, [14, 0, 0])
-        && !w.is_windowed())
-        || w.window_unknown()
-    {
-        return false;
-    }
     let runs = statements.iter().map(|entry| entry.executions).sum::<f64>();
     let rate = statements.iter().map(|entry| w.rate_per_day_of(entry, entry.executions)).sum::<Option<f64>>();
     rate.is_some_and(|rate| rate >= per_day)

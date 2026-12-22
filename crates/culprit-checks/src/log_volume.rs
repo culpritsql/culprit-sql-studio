@@ -19,7 +19,9 @@ use culprit_check_kit::{
     query_health::ImageCompression,
     severity_score as base_score,
     statement_handle::{Handle, capitalize, first_verb, is_write_statement},
-    workload_finding::{number, share_words, statement_evidence, workload_at_least, workload_ran_phrase},
+    workload_finding::{
+        number, share_words, statement_evidence, workload_at_least, workload_is_dated, workload_ran_phrase,
+    },
 };
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{
@@ -320,14 +322,8 @@ fn cases<'s>(
             let severity = if busy || wide { Severity::Medium } else { Severity::Low };
             // Ranked by the log it writes a day, not by the statement's share of database time: a quarter of a quiet
             // database's time spent writing a few megabytes of log a day is no log problem.
-            let a_day = if profile.workload_window_start_is_exact_reset()
-                && !culprit_model::version_at_least(&server.version, [14, 0, 0])
-                && !workload.is_windowed()
-            {
-                0.0
-            } else {
-                workload.rate_per_day_of(q, bytes).unwrap_or(0.0)
-            };
+            let dated = workload_is_dated(workload, server, profile);
+            let a_day = workload.rate_per_day_of(q, bytes).filter(|_| dated).unwrap_or(0.0);
             let score = base_score(severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
             // The table it changes: whether its rows are mostly large values (then the log is the data itself) and
             // whether it keeps an index nobody reads (then dropping it is advice, not a guess).

@@ -94,6 +94,7 @@ pub enum QueryMeasure {
     Failures,
     Planning,
     Jit,
+    /// The log a statement writes, its share of all of it, and the period both were counted over.
     LogBytes,
     Rows,
     Histograms,
@@ -521,7 +522,12 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 }),
                 QueryMeasure::Planning => costs.is_some_and(|costs| costs.plan_ms.is_some()),
                 QueryMeasure::Jit => costs.is_some_and(|costs| costs.jit_ms.is_some()),
-                QueryMeasure::LogBytes => costs.is_some_and(|costs| costs.log_bytes.is_some()),
+                QueryMeasure::LogBytes => {
+                    crate::workload_finding::workload_is_dated(w, s.server(), engine.profile())
+                        && costs.is_some_and(|costs| {
+                            costs.log_bytes.is_some_and(|bytes| bytes <= 0.0 || costs.log_share.is_some())
+                        })
+                }
                 QueryMeasure::Rows => q.rows_per_execution().is_some(),
                 QueryMeasure::Histograms => s.has_histograms(),
                 QueryMeasure::ParallelWorkers => costs.is_some_and(|costs| {

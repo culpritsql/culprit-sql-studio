@@ -82,6 +82,19 @@ pub fn share_words(share: f64) -> String {
     if share >= 0.97 { t!("common.signals.almost_all") } else { format::percent(share) }
 }
 
+/// Whether the workload says over which hours it counted, so an amount can be put against a day. PostgreSQL before 14
+/// doesn't record when its statement counters were last reset.
+pub fn workload_is_dated<P, C, V, W>(
+    workload: &Workload<P, C, V, W>,
+    server: &culprit_model::ServerInfo,
+    profile: &Profile,
+) -> bool {
+    let reset_unknown = profile.workload_window_start_is_exact_reset()
+        && !culprit_model::version_at_least(&server.version, [14, 0, 0])
+        && !workload.is_windowed();
+    !reset_unknown && workload.measurement_hours().is_some_and(|hours| hours > 0.0)
+}
+
 pub fn workload_at_least<P, C, V, W>(
     workload: &culprit_model::workload::Workload<P, C, V, W>,
     server: &culprit_model::ServerInfo,
@@ -90,15 +103,9 @@ pub fn workload_at_least<P, C, V, W>(
     total: f64,
     per_day: f64,
 ) -> bool {
-    if profile.workload_window_start_is_exact_reset()
-        && !culprit_model::version_at_least(&server.version, [14, 0, 0])
-        && !workload.is_windowed()
-    {
-        return false;
-    }
-    let Some(hours) = workload.measurement_hours() else { return false };
-    workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
-        || (hours > 0.0 && hours <= 24.0 && total >= per_day)
+    workload_is_dated(workload, server, profile)
+        && (workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
+            || (total >= per_day && workload.measurement_hours().is_some_and(|hours| hours <= 24.0)))
 }
 
 pub fn statement_evidence<P, C, V, W>(

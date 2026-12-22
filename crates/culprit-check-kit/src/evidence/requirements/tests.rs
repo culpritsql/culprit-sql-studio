@@ -282,6 +282,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
         plan_ms: Some(15.0),
         jit_ms: Some(5.0),
         log_bytes: Some(4096.0),
+        log_share: Some(0.5),
         parallel_workers: Some(ParallelWorkerCounts { requested: Counter::new(4), launched: Counter::new(2) }),
         ..Default::default()
     });
@@ -696,6 +697,22 @@ fn round_trips_need_a_period_and_the_rows_of_every_statement_that_ran() {
     for hours in [None, Some(0.0)] {
         assert!(matches!(assess(hours, counted()), CheckEvidence::Insufficient(_)), "{hours:?}");
     }
+}
+
+#[test]
+fn log_volume_needs_its_period_and_its_share() {
+    let measured = |window_hours, log_bytes, log_share| {
+        let costs = QueryCosts { log_bytes: Some(log_bytes), log_share, ..Default::default() };
+        let mut f = fields();
+        f.workload = Some(Workload { window_hours, ..workload(vec![QueryStat { costs: Some(costs), ..query("q1") }]) });
+        let requirement = [Requirement::Query(QueryMeasure::LogBytes)];
+        let assessed = assess_in(&requirement, &assemble(f), EngineAccess::admitted(profile::engine()));
+        matches!(assessed, CheckEvidence::Queries { reason: None, .. })
+    };
+    assert!(measured(Some(240.0), 1e9, Some(0.5)));
+    assert!(!measured(None, 1e9, Some(0.5)));
+    assert!(!measured(Some(240.0), 1e9, None));
+    assert!(measured(Some(240.0), 0.0, None), "a statement that wrote no log has no share to know");
 }
 
 #[test]
