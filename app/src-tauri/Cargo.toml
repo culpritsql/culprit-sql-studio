@@ -46,4 +46,5 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 
 [dev-dependencies]
 async-trait.workspace = true
+culprit-admission.workspace = true
 tauri = { version = "2.13.0", features = ["test"] }
