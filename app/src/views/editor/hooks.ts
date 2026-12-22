@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
-import { t } from "../../lib/i18n";
+import { t, useLanguage } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { allLintFixes, lintFix } from "../../lib/lint-fixes";
 import { remember, rememberedAs } from "../../lib/prefs";
@@ -28,7 +28,8 @@ const HAS_DDL = /\b(create|alter|drop|truncate|rename|reindex|vacuum|cluster)\b/
  */
 export function useLiveLint(connection: string, tab: { id: string; sql: string }, view: RefObject<EditorView | null>) {
   const { id, sql: source } = tab;
-  const typed = useMemo(() => source && source !== placeholder().trim() && HAS_DDL.test(source) ? { connection, id, source } : null, [connection, id, source]);
+  const language = useLanguage();
+  const typed = useMemo(() => source && source !== placeholder().trim() && HAS_DDL.test(source) ? { connection, id, source, language } : null, [connection, id, source, language]);
   const read = useResource(typed, async ({ connection, source }, signal) => {
     await abortableDelay(200, signal);
     return (await api(signal)).lintSql(shownConnection(connection), source);

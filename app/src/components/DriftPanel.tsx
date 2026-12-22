@@ -7,7 +7,7 @@ import type { DriftSide } from "../gen/DriftSide";
 import type { Report } from "../gen/Report";
 import { api } from "../lib/api";
 import { ago } from "../lib/format";
-import { t } from "../lib/i18n";
+import { t, useLanguage } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
 import type { SavedConnectionTarget } from "../lib/saved-target";
 import { shownConnection, useStore } from "../lib/store";
@@ -43,7 +43,8 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
     const last = remembered(pickKey(active));
     return others.find((c) => c.name === last) ?? others[0] ?? null;
   });
-  const pair = useMemo(() => other && { active, other }, [active, other]);
+  const language = useLanguage();
+  const pair = useMemo(() => other && { active, other, language }, [active, other, language]);
   const state = useResource(pair, async ({ active, other }, signal) => (await api(signal)).drift(shownConnection(active), other));
 
   const choose = (connection: SavedConnectionTarget) => {
