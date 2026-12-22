@@ -280,7 +280,7 @@ const htmlPage = `<!doctype html>
   </script>
 </head>
 <body>
-  <button id="host-btn" type="button">Host button</button>
+  <button id="host-btn" class="btn" type="button">Host button</button>
   <div id="mount"></div>
 </body>
 </html>`;
@@ -507,7 +507,11 @@ try {
       const beforeBodyOverflow = getComputedStyle(document.body).overflow;
       const beforeBodySelect = getComputedStyle(document.body).userSelect;
       const hostBtn = document.getElementById("host-btn");
-      const beforeBtnBorder = getComputedStyle(hostBtn).borderTopStyle;
+      const hostBtnLook = () => {
+        const style = getComputedStyle(hostBtn);
+        return ["border-top-style", "border-radius", "height", "font-size"].map((name) => style.getPropertyValue(name)).join(" ");
+      };
+      const beforeBtnLook = hostBtnLook();
 
       await new Promise((resolve, reject) => {
         const link = document.createElement("link");
@@ -518,10 +522,10 @@ try {
         document.head.appendChild(link);
       });
 
-      // Host isolation check: styles.css must never alter body overflow/user-select or external buttons
+      // Host isolation check: styles.css must never alter body overflow/user-select or the host's own .btn
       ensure(getComputedStyle(document.body).overflow === beforeBodyOverflow, "styles.css mutated body overflow");
       ensure(getComputedStyle(document.body).userSelect === beforeBodySelect, "styles.css mutated body user-select");
-      ensure(getComputedStyle(hostBtn).borderTopStyle === beforeBtnBorder, "styles.css mutated host button border");
+      ensure(hostBtnLook() === beforeBtnLook, "styles.css mutated the host's own .btn");
 
       const parser = await import("/wasm/index.js");
       await parser.init();

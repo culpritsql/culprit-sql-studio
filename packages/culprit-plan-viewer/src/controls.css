@@ -1,0 +1,364 @@
+/* Controls and text styles the viewer's markup shares with its host: buttons, tags, search, SQL. They know nothing
+ * about plans. Culprit's app imports this file as it is; the published stylesheet nests it under .culprit-pv, so
+ * another host's own buttons keep their look. Colours and sizes come from the host's tokens or from theme.css. */
+
+/* ───────── buttons and links ───────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--raised);
+  font-weight: 500;
+  font-size: var(--fs-ui);
+  white-space: nowrap;
+}
+
+.btn:not(:disabled):hover {
+  background: var(--sunken);
+}
+
+/* Disabled looks disabled under the pointer too: no hover rule here applies to it. */
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn.primary {
+  background: var(--text);
+  color: var(--text-inverse);
+  border-color: var(--text);
+}
+
+.btn.primary:not(:disabled):hover {
+  background: var(--text);
+  opacity: 0.88;
+}
+
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.btn.ghost:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.btn.small {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-meta);
+}
+
+.btn.icon {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.link {
+  color: var(--link);
+  font-weight: 500;
+  padding: 0 2px;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+/* ───────── tags, chips and status ───────── */
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  background: var(--sunken);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.tag.high {
+  background: var(--high-bg);
+  color: var(--high-text);
+}
+
+.tag.medium {
+  background: var(--medium-bg);
+  color: var(--medium-text);
+}
+
+.tag.low {
+  background: var(--low-bg);
+  color: var(--low-text);
+}
+
+.tag.good {
+  background: var(--good-bg);
+  color: var(--good-text);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-ui-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* One of two sides: A or B. */
+.side-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  background: var(--text);
+  color: var(--text-inverse);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  flex: none;
+}
+
+.sig-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-3);
+}
+
+/* ───────── text ───────── */
+
+.muted {
+  color: var(--text-3);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--fs-meta);
+}
+
+/* Technical text can be selected, and keeps its own direction inside a right-to-left page. */
+.selectable,
+code,
+pre,
+.sql {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+code,
+.mono,
+.sql {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.inline-code {
+  font: 0.92em/1 var(--mono);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xs);
+  padding: 1px 4px;
+  word-break: break-word;
+  color: var(--text);
+}
+
+/* Inline SQL follows prose across lines without repeated padding widening a line. */
+p code,
+li code {
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
+  overflow-wrap: anywhere;
+}
+
+.sql {
+  font: var(--fs-meta)/1.55 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+
+.sql .k {
+  color: var(--code-keyword);
+  font-weight: 500;
+}
+
+.sql .s {
+  color: var(--code-string);
+}
+
+.sql .n {
+  color: var(--code-number);
+}
+
+.sql .c {
+  color: var(--code-comment);
+  font-style: italic;
+}
+
+.sql .p {
+  color: var(--code-param);
+}
+
+/* A statement's first lines, fading out until a click opens the rest. */
+.plans-sql {
+  max-height: 64px;
+  overflow: hidden;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--code-bg);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  mask-image: linear-gradient(180deg, #000 60%, transparent);
+}
+
+.plans-sql.open {
+  max-height: none;
+  mask-image: none;
+}
+
+/* ───────── boxes ───────── */
+
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: var(--fs-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-3);
+  text-align: center;
+  padding: 40px;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+  color: var(--text-3);
+  min-width: 180px;
+}
+
+.search input {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  width: 100%;
+  font-size: var(--fs-ui);
+  color: var(--text);
+}
+
+/* Segments keep their labels whole and wrap onto a second row where the line is too short for them. */
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--sunken);
+}
+
+.seg button {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.seg button.on {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Measured figures as rows: a status dot, a label and its value. */
+.beyond-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.beyond-row {
+  display: grid;
+  grid-template-columns: 7px 140px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px 14px 8px 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-ui);
+  line-height: 1.45;
+}
+
+.beyond-row:first-child {
+  border-top: 0;
+}
+
+.beyond-label {
+  color: var(--text-2);
+}
+
+.beyond-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beyond-foot {
+  margin: 8px 0 0;
+  font-size: var(--fs-ui-sm);
+  color: var(--text-3);
+}
+
+.beyond-foot + .beyond-rows {
+  margin-top: 8px;
+}
