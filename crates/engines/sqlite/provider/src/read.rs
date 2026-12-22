@@ -6,7 +6,7 @@ use culprit_model::GrammarProfile;
 use culprit_model::{Result, limits};
 use culprit_protocol::read_metrics::ClientReadMetrics;
 use culprit_protocol::{CollectionStop, ReadConnectionOutcome, ReadConnectionStage, SourceShutdown};
-use culprit_read::{ReadFence, StatementSettlement};
+use culprit_read::{ReadFence, ReadWork, StatementSettlement};
 
 use rusqlite::{Connection, OpenFlags};
 use std::{
@@ -81,7 +81,7 @@ impl FileReader {
     }
 
     pub(crate) fn shutdown(&self) -> SourceShutdown {
-        if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+        self.fence.shutdown()
     }
 
     pub(crate) async fn execute<T: Send + 'static>(
@@ -145,7 +145,7 @@ impl FileReader {
             let _permit = permit;
             let _capacity = capacity;
             let observed = accounting.clone();
-            let (result, shutdown) = run(&path, handle, interruption, accounting, operation);
+            let (result, shutdown) = run(&path, &worker, handle, interruption, accounting, operation);
             if let Some(settle) = observation {
                 observed.publish();
                 settle(shutdown);
@@ -174,7 +174,8 @@ impl FileReader {
     }
 }
 
-pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
+/// A connection for work that `_work` has to settle.
+pub(crate) fn open(path: &std::path::Path, _work: &ReadWork) -> Result<Connection> {
     match std::fs::metadata(path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -199,6 +200,7 @@ pub(crate) fn open(path: &std::path::Path) -> Result<Connection> {
 
 fn run<T>(
     path: &std::path::Path,
+    work: &ReadWork,
     handle: limits::OperationHandle,
     interruption: Interruption,
     accounting: FileAccounting,
@@ -210,7 +212,7 @@ fn run<T>(
     let attempt = accounting.connection_work().map(|work| work.begin());
     let phase = attempt.as_ref().map(|attempt| attempt.phase(ReadConnectionStage::Acquire, None));
     accounting.publish();
-    let opened = open(path);
+    let opened = open(path, work);
     if let Some(phase) = phase {
         phase.finish(match &opened {
             Ok(_) => ReadConnectionOutcome::Completed,

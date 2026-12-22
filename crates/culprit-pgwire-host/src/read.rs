@@ -515,7 +515,7 @@ impl NativeRead for ReadSession {
             let _ = self.finish_active().await;
         }
         self.client.take();
-        let shutdown = if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent };
+        let shutdown = self.fence.shutdown();
         self.observe_work();
         if let Some(observer) = self.observation.take() {
             (observer.settle)(shutdown);

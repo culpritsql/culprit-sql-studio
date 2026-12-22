@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     cancellation,
-    connect::{Flavor, SESSION_SETUP, map_error},
+    connect::{Flavor, SESSION_SETUP, Session, map_error},
 };
+use culprit_read::ReadWork;
 use mysql_async::{QueryResult, prelude::Protocol};
 use std::{
     future::{Future, poll_fn},
@@ -65,7 +66,7 @@ impl<O: Operation> Task<O> {
         let mut interrupted = false;
         let peer = match self.peer.take() {
             Some(peer) => Ok(peer),
-            None => self.acquire(&mut cancellation, &mut shutdown).await,
+            None => self.acquire(&work, &mut cancellation, &mut shutdown).await,
         };
         let mut peer = match peer {
             Ok(peer) => peer,
@@ -106,7 +107,7 @@ impl<O: Operation> Task<O> {
         work.complete(shutdown);
         Reply { peer, result, shutdown }
     }
-    async fn connect(&self, control: bool) -> Result<Conn> {
+    async fn connect(&self, control: bool, work: &ReadWork) -> Result<Conn> {
         self.connector.check_profile()?;
         let attempt = self.accounting.connection_work.as_ref().map(|work| work.begin());
         let phase = attempt.as_ref().map(|attempt| attempt.phase(ReadConnectionStage::Acquire, None));
@@ -115,11 +116,11 @@ impl<O: Operation> Task<O> {
         }
         self.accounting.publish();
         let result = if control {
-            self.connector.connect_for_cancellation().await
+            self.connector.open_session(Session::Control, work).await
         } else if !self.operation.person_started() {
-            self.connector.connect_unconfigured().await
+            self.connector.open_session(Session::Read, work).await
         } else {
-            self.connector.connect_for_person().await
+            self.connector.open_session(Session::Person, work).await
         };
         if result.is_ok() {
             self.accounting.acquired(attempt.as_ref());
@@ -143,12 +144,17 @@ impl<O: Operation> Task<O> {
         self.accounting.publish();
         result
     }
-    async fn acquire(&self, cancellation: &mut oneshot::Receiver<()>, shutdown: &mut SourceShutdown) -> Result<Peer> {
+    async fn acquire(
+        &self,
+        work: &ReadWork,
+        cancellation: &mut oneshot::Receiver<()>,
+        shutdown: &mut SourceShutdown,
+    ) -> Result<Peer> {
         // Both raw connections perform handshake only. Every SQL setup statement below is an owned phase.
         // The control route remains owned even if a caller disappears during original-response retirement.
         let connect = async {
-            let client = self.connect(false).await?;
-            let control = self.connect(true).await?;
+            let client = self.connect(false, work).await?;
+            let control = self.connect(true, work).await?;
             Ok(Peer { client, control, initialized: false })
         };
         let timeout = self.accounting.remaining()?;

@@ -1,10 +1,11 @@
 //! A statement a person started keeps its session until SQL Server answers it, or confirms that it stopped.
 use crate::{
-    conn::{MsClient, Pool, SessionKind},
+    conn::{MsClient, Pool},
     read::{CANCELLATION_DRAIN_GRACE, STREAMING_DRAIN_GRACE, stop_confirmed},
 };
 use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
 use culprit_protocol::{CollectionStop, SourceShutdown};
+use culprit_read::ReadWork;
 use futures_util::future::BoxFuture;
 use std::{
     sync::{
@@ -45,11 +46,16 @@ pub(crate) async fn until_settled<T: Send + 'static>(
         observer.untracked_enrichment();
     }
     let caller = pool.start_work()?;
+    let worker = pool.start_work()?;
     let (owner, cancelled) = oneshot::channel();
     let language = LanguageContext::current();
     // The pool holds the SSH route, which has to outlive the caller until the server has answered.
     let pool = pool.clone();
-    let task = tokio::spawn(async move { language.run_async(settle(pool, limit, work, cancelled)).await });
+    let task = tokio::spawn(async move {
+        let (result, shutdown) = language.run_async(settle(pool, &worker, limit, work, cancelled)).await;
+        worker.complete(shutdown);
+        (result, shutdown)
+    });
     let (result, shutdown) = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     drop(owner);
     caller.complete(shutdown);
@@ -58,6 +64,7 @@ pub(crate) async fn until_settled<T: Send + 'static>(
 
 async fn settle<T: Send>(
     pool: Arc<Pool>,
+    worker: &ReadWork,
     limit: Duration,
     work: impl for<'a> FnOnce(&'a mut MsClient, &'a Progress) -> BoxFuture<'a, Result<T>> + Send,
     mut cancelled: oneshot::Receiver<()>,
@@ -66,7 +73,7 @@ async fn settle<T: Send>(
     let connected = tokio::select! {
         biased;
         _ = &mut cancelled => Err(CollectionStop::Cancelled.error()),
-        connected = tokio::time::timeout(limit, pool.connect(SessionKind::User)) =>
+        connected = tokio::time::timeout(limit, pool.connect_for_person(worker)) =>
             connected.unwrap_or_else(|_| Err(CollectionStop::TimedOut.error())),
     };
     let mut client = match connected {

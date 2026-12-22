@@ -31,6 +31,16 @@ const LARGEST_PACKET_BYTES: usize = 1024 * 1024 * 1024;
 const NATIVE_CLIENT_IDLE_SECONDS: usize = 60;
 
 #[derive(Clone, Copy)]
+pub(crate) enum Session {
+    /// Culprit's own bounded reads.
+    Read,
+    /// A statement a person started: its values can be as large as the server allows.
+    Person,
+    /// Stops the work of another session. It still opens once the provider is closed, or that work could never be stopped.
+    Control,
+}
+
+#[derive(Clone, Copy)]
 enum Bootstrap {
     #[cfg(test)]
     DriverManaged,
@@ -367,20 +377,30 @@ impl Connector {
         Ok(conn)
     }
 
+    /// A session for work that `_work` has to settle.
+    pub(crate) async fn open_session(&self, session: Session, _work: &culprit_read::ReadWork) -> Result<Conn> {
+        self.connect_as(session).await
+    }
+
+    async fn connect_as(&self, session: Session) -> Result<Conn> {
+        let bootstrap = match session {
+            Session::Read => Bootstrap::Owned,
+            Session::Person => Bootstrap::PersonStarted,
+            Session::Control => return self.open_connection(Bootstrap::Owned, None).await,
+        };
+        self.fence.ensure_available()?;
+        self.open_connection(bootstrap, self.profile()).await
+    }
+
+    /// A test's own session, which this provider doesn't track.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn connect_unconfigured(&self) -> Result<Conn> {
-        self.fence.ensure_available()?;
-        self.open_connection(Bootstrap::Owned, self.profile()).await
+        self.connect_as(Session::Read).await
     }
 
-    /// Like `connect_unconfigured`, for a statement a person started: its values can be as large as the server allows.
-    pub(crate) async fn connect_for_person(&self) -> Result<Conn> {
-        self.fence.ensure_available()?;
-        self.open_connection(Bootstrap::PersonStarted, self.profile()).await
-    }
-
-    /// Retirement must still be able to stop already admitted work after its caller closes the shared fence.
+    #[cfg(feature = "native-test-support")]
     pub(crate) async fn connect_for_cancellation(&self) -> Result<Conn> {
-        self.open_connection(Bootstrap::Owned, None).await
+        self.connect_as(Session::Control).await
     }
 
     pub(crate) fn record_version(&self, version: String) -> Flavor {
@@ -420,7 +440,7 @@ impl Connector {
     }
 
     pub(crate) fn source_shutdown(&self) -> SourceShutdown {
-        if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+        self.fence.shutdown()
     }
 
     /// Which server this is, once a session has been opened (MySQL until then).

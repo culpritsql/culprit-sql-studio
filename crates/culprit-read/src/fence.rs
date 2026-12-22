@@ -9,6 +9,8 @@ use std::sync::{
 pub struct ReadFence(Arc<AtomicBool>);
 
 /// An owned worker must explicitly establish shutdown. Panic, abortion and abandoned setup all retain uncertainty.
+/// Opening a session takes one, so no statement can run that this provider doesn't know about.
+#[must_use = "dropping it closes the provider until a new one is created"]
 pub struct ReadWork {
     fence: ReadFence,
     confirmed: bool,
@@ -32,6 +34,10 @@ impl ReadFence {
     pub fn is_uncertain(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
+    /// What the provider can say about all the work it ever started.
+    pub fn shutdown(&self) -> SourceShutdown {
+        if self.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
+    }
     pub fn mark_uncertain(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -51,6 +57,7 @@ mod tests {
         other.mark_uncertain();
         assert!(fence.ensure_available().is_err());
         assert!(other.is_uncertain());
+        assert_eq!(fence.shutdown(), SourceShutdown::Unconfirmed);
     }
     #[test]
     fn abandoned_or_unconfirmed_workers_close_admission() {
@@ -80,5 +87,6 @@ mod tests {
         let fence = ReadFence::default();
         fence.start_work().unwrap().complete(SourceShutdown::Quiescent);
         assert!(fence.ensure_available().is_ok());
+        assert_eq!(fence.shutdown(), SourceShutdown::Quiescent);
     }
 }

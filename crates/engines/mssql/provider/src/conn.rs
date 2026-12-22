@@ -615,6 +615,12 @@ impl Pool {
         self.engine
     }
 
+    /// A session for a statement a person started, which `work` has to settle.
+    pub(crate) async fn connect_for_person(&self, _work: &culprit_read::ReadWork) -> Result<MsClient> {
+        self.connect_observed(SessionKind::User, None, None).await
+    }
+    /// A test's own session, which this provider doesn't track.
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) async fn connect(&self, kind: SessionKind) -> Result<MsClient> {
         self.connect_observed(kind, None, None).await
     }
@@ -643,11 +649,7 @@ impl Pool {
         self.uncertain.ensure_available()
     }
     pub(crate) fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        if self.ensure_available().is_ok() {
-            culprit_protocol::SourceShutdown::Quiescent
-        } else {
-            culprit_protocol::SourceShutdown::Unconfirmed
-        }
+        self.uncertain.shutdown()
     }
     pub(crate) fn transport_owner(&self) -> Option<Arc<dyn ConnectionTransport>> {
         self.transport.clone()

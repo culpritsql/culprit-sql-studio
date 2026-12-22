@@ -114,11 +114,7 @@ impl Connector {
         }
     }
     pub fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
-        if self.fence.is_uncertain() {
-            culprit_protocol::SourceShutdown::Unconfirmed
-        } else {
-            culprit_protocol::SourceShutdown::Quiescent
-        }
+        self.fence.shutdown()
     }
 
     /// Build a wire connector for the explicitly selected native provider.
