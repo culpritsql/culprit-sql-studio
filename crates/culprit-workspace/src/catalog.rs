@@ -40,7 +40,7 @@ pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueri
     let started = std::time::Instant::now();
     let tables = match provider.run(supplement.list_tables, LIMIT).await {
         Ok(tables) => tables,
-        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+        Err(error) if culprit_read::shutdown_unknown(&error) => return Err(error),
         Err(_) => {
             columns.truncated = true;
             return Ok(columns);
@@ -62,7 +62,7 @@ pub(crate) async fn columns(provider: &dyn Provider, queries: EditorCatalogQueri
                 columns.rows.extend(part.rows);
                 columns.truncated |= part.truncated;
             }
-            Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+            Err(error) if culprit_read::shutdown_unknown(&error) => return Err(error),
             Err(_) => columns.truncated = true,
         }
     }

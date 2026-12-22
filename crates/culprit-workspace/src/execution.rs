@@ -725,9 +725,7 @@ impl Execution<'_> {
             match (provider.explain_recorded(statement).await, &query.plan) {
                 (Ok(plan), _) => bind(plan, false),
                 // Normalized text (`WHERE id = ?`) can't be planned again; the scan planned a real sample of it.
-                (Err(e), Some(captured))
-                    if e.code != ErrorCode::AuthFailed && !crate::source_operation::native_shutdown_uncertain(&e) =>
-                {
+                (Err(e), Some(captured)) if e.code != ErrorCode::AuthFailed && !culprit_read::shutdown_unknown(&e) => {
                     bind(captured.clone(), true)
                 }
                 (Err(e), _) => {
@@ -822,7 +820,7 @@ impl Execution<'_> {
                 self.connections.require_current_route(route)?;
                 let locks = match self.connections.forget_rejected(route, provider.lock_waits().await) {
                     Ok(locks) => locks,
-                    Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
+                    Err(error) if culprit_read::shutdown_unknown(&error) => {
                         return Err(error);
                     }
                     Err(error) => {
@@ -1157,7 +1155,7 @@ impl Execution<'_> {
             let columns = self.connections.forget_rejected(&route, catalog::columns(provider, queries).await)?;
             let databases = match self.connections.forget_rejected(&route, provider.run(queries.databases, 500).await) {
                 Ok(databases) => Some(databases),
-                Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
+                Err(error) if culprit_read::shutdown_unknown(&error) => {
                     return Err(error);
                 }
                 Err(_) => None,

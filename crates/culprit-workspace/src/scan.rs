@@ -290,7 +290,7 @@ impl CollectedPopulationScan {
 fn auxiliary_read<T>(source: &str, result: Result<T>, notes: &mut Vec<CollectorNote>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => Err(error),
+        Err(error) if culprit_read::shutdown_unknown(&error) => Err(error),
         Err(error) if error.code == ErrorCode::Unsupported => Ok(None),
         Err(error) => {
             notes.push(CollectorNote::recorded(source, error.summary_message()));

@@ -390,8 +390,8 @@ impl<'a> SourceOperation<'a> {
         self.finish_call(result, shutdown).await.into_result()
     }
     pub(crate) async fn finish_call<T>(mut self, result: Result<T>, shutdown: SourceShutdown) -> ProviderCall<T> {
-        let uncertain =
-            shutdown == SourceShutdown::Unconfirmed || result.as_ref().err().is_some_and(native_shutdown_uncertain);
+        let uncertain = shutdown == SourceShutdown::Unconfirmed
+            || result.as_ref().err().is_some_and(culprit_read::shutdown_unknown);
         let shutdown = if uncertain { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent };
         let (settlement, finalization) = self.settle(shutdown).await;
         let disposition = if settlement == SourceShutdown::Unconfirmed {
@@ -417,14 +417,3 @@ impl<'a> SourceOperation<'a> {
 
 #[cfg(all(test, feature = "collector"))]
 mod tests;
-
-/// Untyped outer timeouts retire a provider future without proving its native shutdown. A typed read timeout can
-/// retain its native completion proof; the provider's aggregate state is checked separately before clearing debt.
-pub(crate) fn native_shutdown_uncertain(error: &culprit_model::error::Error) -> bool {
-    CollectionStop::from_error(error) == CollectionStop::CancellationUnconfirmed
-        || (error.code == culprit_model::error::ErrorCode::Timeout
-            && !matches!(
-                error.detail,
-                Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut))
-            ))
-}

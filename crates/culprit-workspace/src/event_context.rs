@@ -136,7 +136,7 @@ impl Timeline<'_> {
                         provider.recorded_changes_in(&last_scan, EngineAccess::admitted(engine)).await,
                     ) {
                         Ok(events) => events,
-                        Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => return Err(error),
+                        Err(error) if culprit_read::shutdown_unknown(&error) => return Err(error),
                         Err(error) => {
                             out.notes.push(
                                 culprit_model::message!(

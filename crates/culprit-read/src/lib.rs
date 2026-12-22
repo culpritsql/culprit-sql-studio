@@ -32,7 +32,7 @@ pub use application::application_budget;
 pub use capture::{NativeFrozenCapture, PagedProgress, PendingDescription, PendingPage, invalid_source};
 pub use capture_buffer::{FrozenStream, RecordEnvelope, SnapshotBuffer};
 pub use culprit_protocol::{SettledSession, confirm_shutdown};
-pub use fence::{ReadFence, ReadWork};
+pub use fence::{ReadFence, ReadWork, shutdown_unknown};
 pub use observation::{
     ReadApproval, ReadProgress, ReaderCheckpoint, ReaderObservation, ReaderObserver, StatementObserver,
     StatementSettlement,
