@@ -59,6 +59,10 @@ token rules below, so a stray size or a domain import fails `bun test` rather th
 - **Type.** Six sizes from `styles/design-system.css`: caption 11, meta 12, body 13, lead 15, title 18 (one per view)
   and metric 22 (big numbers only). Weights are 400, 500 and 600. Uppercase only for labels of three words or fewer,
   never for a sentence. Corner radii are `--r-xs`, `--r-sm`, `--r-md` and `--r-lg`.
+- **One owner per rule.** The plan viewer also ships on its own, so `packages/culprit-plan-viewer/src` owns how a plan,
+  a comparison and a deadlock look (`styles.css`) and the buttons, tags and segmented controls it shares with the app
+  (`controls.css`). The app imports both and only places the viewer in its screens; the same test fails when it defines
+  one of their selectors again. `theme.css` holds the colours and sizes of a viewer without the app around it.
 - **The kit.** `app/src/components/ui/` holds the generic parts: `Dialog`, `Menu`, `Popover`, `InfoTip`, `Pager` with
   `usePage`, `Id`, `When`, `TimedText`, `ReadPeriod`, `StatePanel`, `TestResult`, `Spinner`, `BusyLabel`, `AboutFold`
   and `TagDetails`. They know nothing about reports, engines, the store or the views; each keeps its CSS beside it.

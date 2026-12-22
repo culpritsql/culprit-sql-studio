@@ -156,14 +156,6 @@ body {
   cursor: default;
 }
 
-.selectable,
-code,
-pre,
-.sql {
-  user-select: text;
-  -webkit-user-select: text;
-}
-
 button {
   font: inherit;
   color: inherit;

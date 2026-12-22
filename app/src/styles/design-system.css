@@ -953,16 +953,11 @@
 
 /* Database identifiers and paths can be longer than a prose pane. */
 .detail,
-.ia,
-.insights,
-.nd,
-.notice {
+.ia {
   overflow-wrap: anywhere;
 }
 
 /* Inline SQL follows prose across lines without repeated padding widening a line. */
-p code,
-li code,
 .prose code {
   -webkit-box-decoration-break: slice;
   box-decoration-break: slice;
@@ -999,23 +994,6 @@ li code,
 .tc-peak.below span {
   top: 6px;
 }
-
-/* Long operator names (after compactOp) step down a size instead of truncating the word that tells them apart. */
-.pc-op.long {
-  font-size: var(--fs-ui-sm);
-  letter-spacing: -0.01em;
-}
-
-.pc-rows .pc-mark {
-  margin-inline-start: auto;
-}
-/* Separately recorded trigger work stays readable without competing with the plan operator grid. */
-.actual-triggers { width: 100%; min-width: 0; padding: 12px 0; }
-.actual-triggers h4 { margin: 0 0 6px; }
-.actual-triggers p { margin: 0 0 8px; line-height: 1.5; }
-.actual-triggers ul { padding: 0; margin: 0; list-style: none; }
-.actual-triggers li { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; padding: 6px 0; }
-.actual-triggers li > span { min-width: 0; overflow-wrap: anywhere; }
 
 .operational-health { margin-top: 24px; min-width: 0; }
 .observation-list { overflow-wrap: anywhere; }

@@ -273,3 +273,44 @@ th.r > .queries-sort > button {
 .query-plans-loading {
   padding: 30px;
 }
+
+/* ───────── a query's plans to choose from ───────── */
+
+.plan-variants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.variant {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  text-align: start;
+  font-size: var(--fs-meta);
+}
+
+.variant:hover {
+  border-color: var(--border-strong);
+}
+
+.variant.on {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 18%, transparent);
+}
+
+.variant .v-name {
+  font-weight: 600;
+}
+
+.variant .v-stats {
+  color: var(--text-2);
+}
+
+.variant .slow {
+  color: var(--high-text);
+}

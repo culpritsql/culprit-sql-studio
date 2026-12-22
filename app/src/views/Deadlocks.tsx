@@ -255,7 +255,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
                   onClick={() => setSelected(d.id)}
                 >
                   <span className="dl-item-top">
-                    <span className="dl-pattern">{patternLabel(d.pattern)}</span>
+                    <span className="culprit-pv dl-pattern">{patternLabel(d.pattern)}</span>
                     <span className="muted" title={at.full}>
                       {d.source === "pasted" ? t("ui.deadlocks.pasted") : at.short}
                     </span>
@@ -323,7 +323,7 @@ function Skeleton() {
           </div>
         ))}
       </div>
-      <div className="dl-detail">
+      <div className="culprit-pv dl-detail">
         <span className="sk sk-title" />
         <span className="sk sk-block" />
       </div>

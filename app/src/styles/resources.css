@@ -29,51 +29,14 @@
   background: var(--high);
 }
 
-.beyond-rows {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.beyond-row {
-  display: grid;
+/* A figure that explains itself takes a fourth column for the note. */
+.beyond-row:has(> .beyond-note) {
   grid-template-columns: 7px 108px minmax(120px, 168px) minmax(0, 1fr);
-  gap: 12px;
-  align-items: center;
-  padding: 8px 14px 8px 12px;
-  border-top: 1px solid var(--border);
-  font-size: var(--fs-ui);
-  line-height: 1.45;
-}
-
-.beyond-row:first-child {
-  border-top: none;
-}
-
-.beyond-label {
-  color: var(--text-2);
-}
-
-.beyond-value {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .beyond-note {
   color: var(--text-3);
   min-width: 0;
-}
-
-.beyond-foot {
-  margin: 8px 0 0;
-  font-size: var(--fs-ui-sm);
-  color: var(--text-3);
 }
 
 .io-panel {
@@ -235,10 +198,11 @@
 }
 
 @container (max-width: 560px) {
-  .beyond-row {
+  .beyond-row:has(> .beyond-note) {
     grid-template-columns: 7px 108px minmax(0, 1fr);
     row-gap: 2px;
   }
+
   .beyond-note {
     grid-column: 3;
   }

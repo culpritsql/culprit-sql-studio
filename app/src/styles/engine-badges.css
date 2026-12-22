@@ -97,18 +97,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.pill {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--r-md);
-  font-size: var(--fs-ui-sm);
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .pill.head {
   background: var(--medium-bg);
   color: var(--text);
@@ -117,11 +105,6 @@
 .pill.waiting {
   background: var(--sunken);
   color: var(--text-2);
-}
-
-.pill.victim {
-  background: var(--high-bg);
-  color: var(--high-text);
 }
 
 .block-what {

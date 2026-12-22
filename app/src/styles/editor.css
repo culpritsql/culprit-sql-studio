@@ -29,12 +29,6 @@
   animation: spin 0.9s linear infinite;
 }
 
-.link {
-  color: var(--link);
-  font-weight: 500;
-  padding: 0 2px;
-}
-
 .link.danger {
   color: var(--high-text);
 }
