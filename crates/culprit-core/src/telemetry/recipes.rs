@@ -45,7 +45,7 @@ impl FocusedRecipeKind {
         match self {
             Self::Blocking | Self::CurrentRequestWork => true,
             Self::MaintenanceProgress | Self::RecordedExecution => false,
-            Self::Mssql(kind) => culprit_mssql::focused_recipe::allows_cost_receipt(kind),
+            Self::Mssql(kind) => culprit_mssql::focused_recipe::rules(kind).cost_receipt,
         }
     }
 }
@@ -176,6 +176,6 @@ impl RecipeSelector {
     }
 
     pub(super) fn permits_shared_execution(&self) -> bool {
-        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::permits_shared_execution(*kind))
+        matches!(self, Self::Focused(FocusedRecipeKind::Mssql(kind)) if culprit_mssql::focused_recipe::rules(*kind).shared_execution)
     }
 }
