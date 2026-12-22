@@ -122,3 +122,68 @@ pub struct IndexEscalationCounts {
 fn valid_counter_delta(before: f64, after: f64) -> bool {
     before.is_finite() && before >= 0.0 && after.is_finite() && after >= before
 }
+
+#[cfg(test)]
+mod tests {
+    use culprit_check_kit::evidence::requirements::assess_in;
+    use culprit_model::{
+        Coverage, Environment, LocalizedText, Roster, ServerInfo, SnapshotBase, SourceId, SourceOutcome, SourceState,
+        UtcInstant, check_evidence::CheckEvidence, coverage::sources, engine_access::EngineAccess,
+    };
+
+    /// Contention counters are read onto the catalog's index rows. When the catalog read failed there are no rows to
+    /// hold them, so an empty result says nothing about contention, even though the counters' own read succeeded.
+    #[test]
+    fn contention_counters_without_their_index_catalog_assess_nothing() {
+        let access = EngineAccess::admitted(
+            Roster::new([&culprit_mssql_portable::PROFILE], &[]).unwrap().require(&crate::ID).unwrap(),
+        );
+        let scan = |catalog: SourceState| {
+            let mut fields = crate::scan::database_fields(
+                "scan-1".into(),
+                "demo".into(),
+                Environment::Development,
+                UtcInstant::parse("2026-01-01T00:00:00Z").unwrap(),
+                12.0,
+                ServerInfo {
+                    engine: crate::ID,
+                    product: String::new(),
+                    version: "16.0".into(),
+                    edition: None,
+                    cloud: None,
+                    platform: None,
+                    database: "shop".into(),
+                    database_size_bytes: None,
+                    started_at: None,
+                    read_only_session: true,
+                    capabilities: Vec::new(),
+                    missing: Vec::new(),
+                },
+            );
+            fields.sources = [
+                (sources::INDEXES, catalog),
+                (crate::read_sources::catalog::INDEX_CONTENTION.id, SourceState::Collected),
+            ]
+            .map(|(source, state)| SourceOutcome {
+                source: SourceId::parse(source).unwrap(),
+                state,
+                reason: (state == SourceState::Unavailable).then(|| LocalizedText::from("permission denied")),
+            })
+            .into();
+            SnapshotBase::assemble(fields, Coverage::default()).unwrap()
+        };
+        let assessed_with = |catalog| {
+            [
+                &*crate::hot_rows::DECLARATION,
+                &*crate::lock_escalations::DECLARATION,
+                &*crate::pressure_checks::page_latch::DECLARATION,
+            ]
+            .into_iter()
+            .filter(|check| matches!(assess_in(check.requires, &scan(catalog), access), CheckEvidence::Available))
+            .map(|check| check.id.to_string())
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(assessed_with(SourceState::Collected), ["hot-rows", "lock-escalations", "last-page-insert"]);
+        assert_eq!(assessed_with(SourceState::Unavailable), [""; 0]);
+    }
+}

@@ -25,7 +25,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     kit::declaration(
         CheckId::parse("hot-rows").expect("declared check ID"),
         Category::Indexes,
-        &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.hot_rows.info.title"),
             description: culprit_model::t!("check.hot_rows.info.description"),

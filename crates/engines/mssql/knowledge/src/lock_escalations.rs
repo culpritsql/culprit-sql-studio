@@ -27,7 +27,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = kit::declaration(
         CheckId::parse("lock-escalations").expect("declared check ID"),
         Category::Indexes,
-        &[Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
+        &[Requirement::IndexCatalog, Requirement::Source(crate::read_sources::catalog::INDEX_CONTENTION.id)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.lock_escalations.info.title"),
             description: culprit_model::t!("check.lock_escalations.info.description"),
