@@ -495,7 +495,8 @@ async fn observed_captured_scan(
     cancellation: &CancellationToken,
 ) -> Result<Box<Report>> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
-    let result = super::captured_scan(workspace, args, reader, original, cancellation, owner.operation()?).await;
+    let source = workspace.require_local_saved_report(&args.connection)?;
+    let result = super::captured_scan(&source, args, reader, original, cancellation, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
 async fn observe<T>(
@@ -509,7 +510,8 @@ async fn observe<T>(
 
 async fn observed_scan(workspace: &Workspace, args: &crate::ScanArgs) -> Result<Box<Report>> {
     let owner = workspace.begin_provider_read(ProviderReadKind::Scan)?;
-    let result = super::scan(workspace, args, owner.operation()?).await;
+    let mut source = workspace.require_local_saved_report(&args.connection)?;
+    let result = super::scan(workspace, &mut source, args, owner.operation()?).await;
     owner.finish_call(result).into_result()
 }
 

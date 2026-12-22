@@ -46,10 +46,12 @@ fn doctor_checks(
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
     out.progress(&t!("cli.scanning", connection = &args.connection));
-    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, &args, operation)).await?;
+    let mut source = ws.require_local_saved_report(&args.connection)?;
+    let selected = &mut source;
+    let attempt = ws.scan_attempt(|operation| crate::scan_capture::scan(ws, selected, &args, operation)).await?;
     let (report, _) = finish_scan(attempt, out)?;
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
-    out.scan(&admitted, args.full, &ws.reports().directory(&args.connection)?)?;
+    out.scan(&admitted, args.full, &source.reports_directory())?;
     Ok(fail_code(&report, args.fail_on))
 }
 

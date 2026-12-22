@@ -145,21 +145,22 @@ fn captured_scan_concrete_controllers_and_completed_outputs_are_bounded_before_n
     // not only the erased wrapper's16 bytes, and include the completion shape carried by each controller.
     let bodies = [
         storage(
-            |(workspace, args, observation): (
+            |(workspace, source, args, observation): (
                 &'static Workspace,
+                &'static mut LocalSavedReport<'static>,
                 &'static crate::ScanArgs,
                 culprit_workspace::ProviderOperationObservation,
-            )| scan_body(workspace, args, observation),
+            )| scan_body(workspace, source, args, observation),
         ),
         storage(
-            |(workspace, args, reader, original, cancel, observation): (
-                &'static Workspace,
+            |(source, args, reader, original, cancel, observation): (
+                &'static LocalSavedReport<'static>,
                 &'static crate::ScanArgs,
                 &'static dyn LocalCaptureIdReader,
                 CapturedOriginal<'static>,
                 &'static CancellationToken,
                 culprit_workspace::ProviderOperationObservation,
-            )| captured_scan_body(workspace, args, reader, original, cancel, observation),
+            )| captured_scan_body(source, args, reader, original, cancel, observation),
         ),
         storage(|(cancel, work): (&'static CancellationToken, ScanTask<'static>)| {
             scan_until_cancelled(cancel, move || work)

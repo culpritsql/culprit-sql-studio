@@ -7,7 +7,7 @@ use culprit_core::{Check, Report, ResolvedReport, ResolvedSnapshot, SnapshotDraf
 use culprit_model::reports::advice::IndexAdvice;
 use culprit_model::reports::drift::Drift;
 use culprit_model::{
-    CheckEngines, EngineRefusal, Roster,
+    CheckEngines, Engine, EngineRefusal, Roster,
     engine_access::{CheckPlans, EngineAccess},
     error::{Error, Result},
     t,
@@ -35,8 +35,25 @@ impl LocalSavedReport<'_> {
         Ok(masker)
     }
 
+    pub fn engine(&self) -> Result<Engine> {
+        self.workspace.roster().require(&self.route.stored.engine)
+    }
+
+    /// The folder that holds this connection's reports.
+    pub fn reports_directory(&self) -> std::path::PathBuf {
+        self.workspace.paths().reports_dir(&self.route.stored.id)
+    }
+
     pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
         self.workspace.timeline().changes_on(&self.route, request).await
+    }
+
+    pub async fn cloud(&self, request: &crate::EventsRequest) -> Result<culprit_model::cloud::CloudSignals> {
+        self.workspace.timeline().cloud_on(&self.route, request).await
+    }
+
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_model::plan::DeadlockReport> {
+        self.workspace.execution().deadlocks_on(&self.route, since_hours).await
     }
 
     pub async fn query_progress(&self, session: &str, with_plan: bool) -> Result<culprit_core::QueryProgress> {
@@ -61,15 +78,23 @@ impl LocalSavedReport<'_> {
         })
     }
 
-    pub async fn scan(
+    pub async fn scan<'r>(
         &mut self,
-        options: &culprit_model::snapshot_options::SnapshotOptions,
+        request: impl Into<crate::ScanRequest<'r>>,
         observation: crate::ProviderOperationObservation,
     ) -> Result<crate::ProviderCall<Box<Report>>> {
+        let crate::ScanRequest { options, query_log } = request.into();
         let (call, successor) =
-            self.workspace.scan_observation_and_route(&self.route, options, None, None, observation).await?;
+            Box::pin(self.workspace.scan_observation_and_route(&self.route, options, query_log, None, observation))
+                .await?;
         self.route = successor;
         call.map(crate::provider_reads::requested_call)
+    }
+
+    /// A scan that also takes in an original from the local journal.
+    #[cfg(feature = "collector")]
+    pub fn capture_local_scan(&self, attachment: crate::ScanAttachment) -> crate::LocalCaptureScan<'_> {
+        crate::LocalCaptureScan::on(self.workspace, self.route.clone(), attachment)
     }
 
     pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<crate::PreparedDashboard> {
@@ -252,6 +277,8 @@ impl Reports<'_> {
     }
 
     fn try_reports_target(&self, name: &str) -> Result<(std::path::PathBuf, Option<crate::store::StoredConnection>)> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.store.record_name_lookup(name);
         let saved = self.store.list()?;
         if let Some((_, row)) = saved.iter().find(|(alias, _)| alias == name) {
             return Ok((self.paths.reports_dir(&row.id), Some(row.clone())));

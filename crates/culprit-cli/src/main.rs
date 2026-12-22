@@ -16,6 +16,8 @@ mod lint_cmd;
 mod live_cmd;
 mod locks;
 mod logs_cmd;
+#[cfg(test)]
+mod name_lookup_tests;
 mod notify_cmd;
 mod outbox_cmd;
 mod output;

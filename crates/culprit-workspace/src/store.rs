@@ -289,6 +289,26 @@ pub fn is_connection_store_failure(error: &Error) -> bool {
         .is_some_and(|rule| rule.as_str() == "workspace.connection_store.read")
 }
 
+/// Counts how often a saved connection is found by its name. Work that finds it twice can reach two different servers,
+/// because the name may have moved in between.
+#[cfg(any(test, feature = "test-support"))]
+pub mod name_lookups {
+    use super::{Path, PathBuf, Paths};
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    static LOOKUPS: Mutex<BTreeMap<(PathBuf, String), usize>> = Mutex::new(BTreeMap::new());
+
+    pub(super) fn record(file: &Path, name: &str) {
+        *LOOKUPS.lock().unwrap().entry((file.to_owned(), name.to_owned())).or_default() += 1;
+    }
+
+    /// The lookups of `name` since the last call, in the workspace kept in `directory`.
+    pub fn take(directory: &Path, name: &str) -> usize {
+        let paths = Paths { config: directory.to_owned(), data: directory.to_owned() };
+        LOOKUPS.lock().unwrap().remove(&(paths.connections_file(), name.to_owned())).unwrap_or(0)
+    }
+}
+
 pub(crate) fn connection_not_found(name: &str) -> Error {
     Error::not_found(culprit_model::t!("engine.store.not_found", name = name))
         .with_hint(culprit_model::t!("engine.store.not_found_hint"))
@@ -558,7 +578,7 @@ impl Store {
     }
 
     pub fn get(&self, name: &str) -> Result<StoredConnection> {
-        self.load()?.connections.remove(name).ok_or_else(|| connection_not_found(name))
+        self.get_optional(name)?.ok_or_else(|| connection_not_found(name))
     }
 
     #[cfg(feature = "collector")]
@@ -567,7 +587,14 @@ impl Store {
     }
 
     pub fn get_optional(&self, name: &str) -> Result<Option<StoredConnection>> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.record_name_lookup(name);
         Ok(self.load()?.connections.remove(name))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_name_lookup(&self, name: &str) {
+        name_lookups::record(&self.file, name);
     }
 
     pub fn put(&self, name: &str, mut connection: StoredConnection) -> Result<()> {

@@ -137,9 +137,9 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
             )
         }
         (None, Some(connection)) => {
-            let report = ws.execution().deadlocks(connection, parse_since(&args.since)?).await?;
-            let engine = ws.roster().require(&ws.connections().get(connection)?.engine)?;
-            (report, SqlDisclosure::redacted(engine))
+            let since_hours = parse_since(&args.since)?;
+            let source = ws.require_local_saved_report(connection)?;
+            (source.deadlocks(since_hours).await?, SqlDisclosure::redacted(source.engine()?))
         }
         (None, None) => return Err(Error::invalid(t!("cli.deadlocks.name_one"))),
     };
