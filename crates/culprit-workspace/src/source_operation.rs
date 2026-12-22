@@ -213,8 +213,11 @@ impl ObservedProvider<'_> {
         }
     }
     pub async fn finish<T>(self, result: Result<T>) -> Result<T> {
+        self.finish_call(result).await.into_result()
+    }
+    pub(crate) async fn finish_call<T>(self, result: Result<T>) -> ProviderCall<T> {
         let shutdown = self.provider().source_shutdown();
-        self.operation.finish(result, shutdown).await
+        self.operation.finish_call(result, shutdown).await
     }
 }
 impl<'a> Connections<'a> {

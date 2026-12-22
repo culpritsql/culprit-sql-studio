@@ -13,10 +13,8 @@ pub async fn ensure_supported<R: SqlServerSession>(session: &mut R) -> Result<()
     supported_profile(session, GovernanceProjection::Identity).await.map(|_| ())
 }
 
-/// Only this projection returns a single edition value without reading any native source.
-pub fn is_edition_probe(template: &str) -> bool {
-    template == culprit_model::plan::digest(sql::EDITION.as_bytes())
-}
+mod probe;
+pub use probe::is_empty_profile_probe;
 
 pub async fn supported_profile<R: SqlServerSession>(
     session: &mut R,

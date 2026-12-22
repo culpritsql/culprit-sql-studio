@@ -1,6 +1,6 @@
 use super::*;
 use crate::collector::{
-    fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, test_support::*},
+    fleet::{FleetBackend, FleetCaptureOutcome, FleetMetadataResult, FleetSourceAdmission, test_support::*},
     outbox::Outbox,
 };
 use culprit_collector::journal_open::SCHEDULE_JOURNAL_FILENAME;
@@ -65,7 +65,7 @@ impl FleetBackend<BuiltinCaptureFiles> for RetiringSource<'_> {
         _: &str,
         _: &IntervalDiscoveryRequest,
         _: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("resource windows do not discover query intervals")
     }
 

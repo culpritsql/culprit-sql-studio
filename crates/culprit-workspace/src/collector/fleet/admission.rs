@@ -1,6 +1,8 @@
 //! A durable reservation grants a bounded start window; waiting on disk cannot authorize a late native start.
 
-use super::{FleetBackend, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW};
+use super::{
+    FleetBackend, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission, scheduler::ADMISSION_START_WINDOW,
+};
 use crate::collector::capture::{CaptureResult, CollectionAdmissionWindow};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
@@ -71,11 +73,6 @@ impl<'a> AdmittedBackend<'a> {
     pub fn used_route_revision(&self) -> Option<&str> {
         self.dispatch_route.get().and_then(|revision| revision.as_deref())
     }
-    /// Discovery and definition reads have no capture lease. We can prove a local refusal
-    /// until handing the route to the backend, including a route without a revision.
-    pub fn metadata_work(&self) -> Option<SourceWorkState> {
-        self.dispatch_route.get().is_none().then_some(SourceWorkState::NotStarted)
-    }
     pub fn source_work(&self) -> SourceWorkState {
         self.capture.lock().map_or(SourceWorkState::Unconfirmed, |state| state.source_work)
     }
@@ -94,8 +91,8 @@ impl<'a> AdmittedBackend<'a> {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-    ) -> Result<IntervalDiscoveryPage> {
-        let admission = self.context(connection, &request.budget, None)?;
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        let admission = self.context(connection, &request.budget, None).map_err(FleetMetadataFailure::not_started)?;
         self.backend.discover(connection, request, admission).await
     }
     pub async fn definitions(
@@ -103,8 +100,10 @@ impl<'a> AdmittedBackend<'a> {
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         original_route: &str,
-    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        let admission = self.context(connection, &request.budget, Some(original_route))?;
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        let admission = self
+            .context(connection, &request.budget, Some(original_route))
+            .map_err(FleetMetadataFailure::not_started)?;
         self.backend.definitions(connection, request, admission).await
     }
     pub async fn capture_history(

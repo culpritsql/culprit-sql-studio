@@ -1,6 +1,7 @@
 //! Discovery and definition batches share the same saved-route approval and settlement boundary.
 use super::{FleetSourceAdmission, Workspace};
 use crate::TelemetryProvider;
+use crate::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection};
 use culprit_model::{Result, error_detail::CollectionStop};
 use culprit_protocol::{
@@ -61,7 +62,7 @@ impl Workspace {
         name: &str,
         operation: &R,
         admitted: Option<&FleetSourceAdmission>,
-    ) -> Result<R::Output> {
+    ) -> FleetMetadataResult<R::Output> {
         let window = operation.window()?;
         let connections = self.connections();
         let profile = admitted
@@ -84,6 +85,6 @@ impl Workspace {
             }
         }
         .await;
-        observed.finish(result).await
+        observed.finish_call(result).await.into_settled()?.map_err(FleetMetadataFailure::quiescent)
     }
 }

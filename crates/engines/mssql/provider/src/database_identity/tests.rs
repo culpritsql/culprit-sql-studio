@@ -114,13 +114,20 @@ async fn collector_identity_stays_strict_and_retains_one_existing_native_read() 
     assert!(reader.calls[0].sql.ends_with("OPTION(MAXDOP 1)"));
     assert_eq!(reader.closed, 0, "the caller still owns completion and shutdown");
 
+    let mut hidden = FakeRead::new(vec![Ok(vec![])]);
+    let missing = read_azure(&mut hidden).await.unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert_eq!(CollectionStop::from_error(&missing), CollectionStop::SourceUnavailable);
+    assert_eq!(hidden.calls.len(), 1);
+    assert_eq!(hidden.closed, 0);
+
     for rows in [
-        Vec::new(),
         vec![azure_row(), azure_row()],
         vec![replace(&azure_row(), &[("incarnation", Val::Null), ("physical_incarnation", Val::Null)])],
     ] {
         let mut reader = FakeRead::new(vec![Ok(rows)]);
-        assert!(read_azure(&mut reader).await.is_err());
+        let error = read_azure(&mut reader).await.unwrap_err();
+        assert_ne!(error.code, ErrorCode::NotFound);
         assert_eq!(reader.calls.len(), 1);
         assert_eq!(reader.closed, 0);
     }

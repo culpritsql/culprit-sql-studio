@@ -94,10 +94,10 @@ impl PendingActivityFrame {
         if !matches!(&projection, MetadataProjection::Census) && !census_scope.is_database() {
             return Err(crate::row::invalid_data());
         }
-        if let Some(profile) = &profile {
+        let before = if let Some(profile) = &profile {
             profile.guard().ensure_active()?;
-        }
-        let before = if authority != ActivityAuthorityPolicy::MetadataOnly {
+            AuthorityRead::observed(database_context::profiled(reader).await?)
+        } else if authority != ActivityAuthorityPolicy::MetadataOnly {
             AuthorityRead::admit(database_context::initial(reader).await, authority)?
         } else {
             AuthorityRead::unobserved()
@@ -284,12 +284,15 @@ struct AuthorityRead {
     error_code: Option<ErrorCode>,
 }
 impl AuthorityRead {
+    fn observed(context: Context) -> Self {
+        Self { error_code: context.qualification_error, context: Some(context) }
+    }
     fn unobserved() -> Self {
         Self { context: None, error_code: None }
     }
     fn admit(result: Result<Context>, policy: ActivityAuthorityPolicy) -> Result<Self> {
         match result {
-            Ok(context) => Ok(Self { error_code: context.qualification_error, context: Some(context) }),
+            Ok(context) => Ok(Self::observed(context)),
             Err(error) if crate::session::stops_remaining_reads(&error) => Err(error),
             Err(error)
                 if policy == ActivityAuthorityPolicy::AdministrativeCandidates

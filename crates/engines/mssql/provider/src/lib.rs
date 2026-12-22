@@ -150,7 +150,7 @@ pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
     capture_recipes,
     catalog::capture::CatalogRead,
-    database_identity::profile::is_edition_probe,
+    database_identity::profile::is_empty_profile_probe,
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},

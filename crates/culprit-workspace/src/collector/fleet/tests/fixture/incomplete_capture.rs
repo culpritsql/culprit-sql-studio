@@ -86,7 +86,7 @@ impl FleetBackend<BuiltinCaptureFiles> for BackendFor {
         _: &str,
         _: &IntervalDiscoveryRequest,
         _: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         unreachable!("snapshot work does not discover intervals")
     }
     async fn capture(

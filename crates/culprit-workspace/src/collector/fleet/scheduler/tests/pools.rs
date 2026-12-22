@@ -274,6 +274,73 @@ pub(in super::super) fn busy_shard() -> FleetInventory {
 }
 
 #[test]
+fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_history_stage() {
+    use crate::collector::fleet::work::failure_for;
+    use culprit_model::{Error, ErrorCode};
+    use culprit_protocol::{FleetWork, SourceWorkState};
+
+    let fleet = busy_shard();
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    while now < seconds(900) {
+        now += scheduler.wait(now);
+        let job = scheduled(scheduler.take(now).unwrap().unwrap());
+        let times = starts.entry((job.target.clone(), job.schedule.id.clone())).or_default();
+        times.push(now);
+        let history = matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. });
+        let outcome = if job.target != "0" {
+            let work = if history { FleetWork::DiscoverIntervals } else { FleetWork::Capture };
+            let code = if job.target == "1" { ErrorCode::PermissionDenied } else { ErrorCode::NotFound };
+            let refusal = failure_for(
+                (&job).into(),
+                work,
+                Error::new(code, String::new()),
+                None,
+                Some(SourceWorkState::Quiescent),
+            )
+            .unwrap();
+            assert_eq!(refusal.event.error_code, Some(code));
+            refusal.outcome
+        } else if history {
+            match times.len() {
+                1 => Outcome::More,
+                2 | 3 => Outcome::ContinueBatch,
+                _ => Outcome::Complete,
+            }
+        } else {
+            Outcome::Complete
+        };
+        now += seconds(1);
+        scheduler.finish(now, outcome).unwrap();
+    }
+
+    for target in &fleet.targets {
+        let starts_for = |name: &str| &starts[&(target.id.clone(), name.to_owned())];
+        for poll in ["live", "deadlocks"] {
+            let times = starts_for(poll);
+            if target.id == "0" {
+                assert!(times.len() >= 12, "{times:?}");
+                assert!(
+                    times.windows(2).all(|pair| (seconds(60)..=seconds(75)).contains(&(pair[1] - pair[0]))),
+                    "{times:?}"
+                );
+            } else {
+                assert!(times.len() >= 3 && times.len() <= 5, "{times:?}");
+                assert!(times[2] - times[1] >= seconds(120));
+            }
+        }
+        if target.id == "0" {
+            let history = starts_for("history");
+            assert!(history.len() >= 4 && history[3] < seconds(480), "{history:?}");
+            for schedule in &target.schedules {
+                assert!(!starts_for(&schedule.id).is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queue() {
     let fleet = busy_shard();
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();

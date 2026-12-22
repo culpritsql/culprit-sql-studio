@@ -70,6 +70,12 @@ impl<T, Summary> ProviderCall<T, Summary> {
         (self.original, self.finalization, self.acquisition.map(|value| *value))
     }
     pub fn into_result(self) -> Result<T> {
+        self.into_settled()?
+    }
+
+    /// Outer failures carry no settlement proof. Only expose the original result
+    /// (including an access refusal) after the owner has confirmed shutdown.
+    pub fn into_settled(self) -> Result<Result<T>> {
         if let Some(error) = self.publication_error {
             return Err(*error);
         }
@@ -81,7 +87,7 @@ impl<T, Summary> ProviderCall<T, Summary> {
         {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
-        self.original.ok_or_else(invalid)?
+        self.original.ok_or_else(invalid)
     }
 }
 /// The original call error and actual gate/finalization error stay independent; neither gains metadata in detail.

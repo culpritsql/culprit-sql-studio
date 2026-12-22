@@ -42,6 +42,38 @@ fn census_context() -> NativeReadContext {
 }
 
 #[tokio::test]
+async fn profiled_census_preserves_a_refused_database_read_and_stops_before_requesting_sessions() {
+    use culprit_model::{Error, ErrorCode};
+    use culprit_mssql::row::Val;
+    use culprit_mssql_provider::native_test_support::scripted::{
+        self, ScriptError, database_context, instance_metadata, replace,
+    };
+
+    let request = census_request();
+    let admission = baseline_profile_expectation(&request, &census_context(), || true);
+    let refused = [ErrorCode::PermissionDenied, ErrorCode::NotFound, ErrorCode::AuthFailed]
+        .map(|code| (code, vec![Err(ScriptError::Source(Error::new(code, "database unavailable")))]));
+    let azure = || Ok(vec![replace(&instance_metadata(), &[("edition", Val::Int(5))])]);
+    let restricted = vec![azure(), Ok(vec![replace(&database_context(5), &[("database_wide", Val::Int(0))])])];
+    let invisible = vec![azure(), Ok(vec![])];
+    for (code, replies) in
+        refused.into_iter().chain([(ErrorCode::PermissionDenied, restricted), (ErrorCode::NotFound, invisible)])
+    {
+        let expected_reads = replies.len() as u32;
+        let (driver, trace) = scripted::provider("fixture.invalid", 1433, Some(1), replies).unwrap();
+        let provider = MssqlBinding(driver);
+        let mut source =
+            provider.telemetry_source(TelemetryRequest::Profiled { request: &request, profile: &admission }).unwrap();
+        let refusal = source.describe().await.unwrap_err();
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        assert_eq!(trace.close_count(), 1);
+        assert_eq!(source.query_count(), expected_reads);
+        assert_eq!(refusal.code, code);
+        assert_eq!(CollectionStop::from_error(&refusal), CollectionStop::SourceUnavailable);
+    }
+}
+
+#[tokio::test]
 async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source_work() {
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();

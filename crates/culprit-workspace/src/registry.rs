@@ -42,12 +42,17 @@ use culprit_protocol::connection::ConnectionSpec;
 ))]
 use std::sync::Arc;
 
-/// Only a registered owner can classify a preidentity statement as a capability check.
+/// Only a registered owner can classify a preidentity read as a capability check.
 #[cfg(feature = "collector")]
-pub(crate) fn is_capability_probe(engine: &EngineId, template: &str) -> bool {
-    match (engine.as_str(), template) {
+pub(crate) fn is_empty_profile_probe(
+    engine: &EngineId,
+    metrics: &culprit_core::telemetry::ReadWorkMetrics,
+    first: &culprit_protocol::ReadConnectionPhase,
+    code: culprit_model::ErrorCode,
+) -> bool {
+    match (engine.as_str(), metrics, first, code) {
         #[cfg(feature = "mssql")]
-        ("mssql", id) => culprit_mssql_provider::is_edition_probe(id),
+        ("mssql", metrics, first, code) => culprit_mssql_provider::is_empty_profile_probe(metrics, first, code),
         _ => false,
     }
 }

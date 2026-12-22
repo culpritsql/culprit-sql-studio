@@ -71,7 +71,7 @@ pub(super) enum Outcome {
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
     ContinueBatch,
-    /// A confirmed capability or permission failure belongs to this read, not the pool.
+    /// A settled access or capability failure backs off the affected read.
     ReadUnavailable,
     /// Admission expired or was canceled before any native work. Only this job owes a retry.
     NotStarted,
@@ -93,6 +93,7 @@ pub(super) enum Outcome {
 pub(super) enum FocusRetry {
     More,
     NotStarted,
+    ReadUnavailable,
     Failed,
     Pressure,
 }
@@ -122,7 +123,9 @@ impl Outcome {
         match self {
             Self::Complete | Self::More | Self::ContinueBatch | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
-            Self::ReadUnavailable => OutcomeKind::ReadUnavailable,
+            Self::ReadUnavailable | Self::FocusedRetry { reason: FocusRetry::ReadUnavailable, .. } => {
+                OutcomeKind::ReadUnavailable
+            }
             Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,

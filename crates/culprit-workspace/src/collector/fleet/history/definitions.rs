@@ -147,7 +147,7 @@ pub(super) async fn step(
         Ok(results) => results,
         Err(error) => {
             // Validate settlement before mutating durable progress.
-            let failure = metadata_failure(backend, job, FleetWork::ReadDefinitions, error)?;
+            let failure = metadata_failure(job, FleetWork::ReadDefinitions, error)?;
             if matches!(failure.outcome, Outcome::NotStarted) {
                 return Ok(failure);
             }

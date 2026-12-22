@@ -1,9 +1,9 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
 
 use crate::Workspace;
-use crate::collector::fleet::FleetBackend;
-use crate::collector::fleet::FleetCaptureOutcome;
-use crate::collector::fleet::FleetSourceAdmission;
+use crate::collector::fleet::{
+    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+};
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
@@ -15,6 +15,11 @@ use culprit_protocol::{
 use tokio_util::sync::CancellationToken;
 
 impl Workspace {
+    fn validate_fleet_source(&self, connection: &str, admission: &FleetSourceAdmission) -> Result<()> {
+        admission.window.check_start()?;
+        self.validate_target(connection)
+    }
+
     /// Validate connection existence, roster admission, installed driver, and `(engine, auth)` compatibility
     /// before resolving any background source credential profile.
     pub(crate) fn validate_target_route(&self, connection: &str) -> Result<crate::store::StoredConnection> {
@@ -71,9 +76,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         connection: &str,
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
-        admission.window.check_start()?;
-        self.validate_target(connection)?;
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
         self.discover_intervals_admitted(connection, request, &admission).await
     }
     async fn definitions(
@@ -81,9 +85,8 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         admission: FleetSourceAdmission,
-    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        admission.window.check_start()?;
-        self.validate_target(connection)?;
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        self.validate_fleet_source(connection, &admission).map_err(FleetMetadataFailure::not_started)?;
         self.read_definitions_admitted(connection, request, &admission).await
     }
     async fn capture(
@@ -94,8 +97,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         cancellation: &CancellationToken,
         admission: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
-        let validation = admission.window.check_start().and_then(|()| self.validate_target(connection));
-        if let Err(error) = validation {
+        if let Err(error) = self.validate_fleet_source(connection, &admission) {
             return FleetCaptureOutcome {
                 result: Err(error),
                 diagnostic: None,

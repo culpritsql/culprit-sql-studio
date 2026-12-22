@@ -11,8 +11,8 @@ pub use overhead::inspect_source_overhead;
 mod tests;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
-use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::fleet::FleetSourceAdmission;
+use crate::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
 use crate::collector::outbox::Outbox;
 use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
@@ -159,14 +159,14 @@ impl Workspace {
         name: &str,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        self.read_history(name, request, None).await
+        self.read_history(name, request, None).await.map_err(|failure| failure.error)
     }
     pub(crate) async fn discover_intervals_admitted(
         &self,
         name: &str,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         admitted: &FleetSourceAdmission,
-    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
+    ) -> FleetMetadataResult<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.read_history(name, request, Some(admitted)).await
     }
     pub(crate) async fn read_definitions_admitted(
@@ -174,7 +174,7 @@ impl Workspace {
         name: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         admitted: &FleetSourceAdmission,
-    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
         self.read_history(name, request, Some(admitted)).await
     }
     async fn settle_collection(&self, admission: &RouteAdmission<'_>) -> Result<()> {

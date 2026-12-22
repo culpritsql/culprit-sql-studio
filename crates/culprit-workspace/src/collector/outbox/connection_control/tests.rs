@@ -22,9 +22,9 @@ use std::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Case {
-    Probe { statement: &'static str, code: culprit_model::ErrorCode },
+    Probe { statements: Vec<String>, code: culprit_model::ErrorCode },
     FactoryFailure,
     ConnectionFailure,
     ChargedConnectionFailure,
@@ -32,6 +32,12 @@ enum Case {
     Unconfirmed,
     Partial,
 }
+impl Case {
+    fn probe(statements: &[&str], code: culprit_model::ErrorCode) -> Self {
+        Self::Probe { statements: statements.iter().map(|sql| (*sql).to_owned()).collect(), code }
+    }
+}
+
 #[derive(Default)]
 struct Calls {
     opens: AtomicU32,
@@ -72,7 +78,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for AttemptFact
             culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().grammar(),
         );
         Ok(Box::new(AttemptSource {
-            case: self.case,
+            case: self.case.clone(),
             calls: self.calls.clone(),
             recorder: Default::default(),
             statements,
@@ -122,32 +128,45 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
         }
         attempt.acquired(1);
         phase.finish(ReadConnectionOutcome::Completed);
-        if let Case::Probe { statement, code } = self.case {
-            let id = self.statements.begin(statement).unwrap();
-            let phase = attempt.phase(ReadConnectionStage::FirstQuery, Some(id.clone()));
-            let denied = code == culprit_model::ErrorCode::PermissionDenied;
-            let progress = culprit_read::ReadProgress::default();
-            if denied {
-                phase.finish(ReadConnectionOutcome::Failed { code, native_code: Some(300) });
-            } else {
-                progress.rows.store(1, Ordering::SeqCst);
-                progress.bytes.store(16, Ordering::SeqCst);
-                phase.finish(ReadConnectionOutcome::Completed);
+        if let Case::Probe { ref statements, code } = self.case {
+            for (position, statement) in statements.iter().enumerate() {
+                let id = self.statements.begin(statement).unwrap();
+                let last = position + 1 == statements.len();
+                let denied = last && code == culprit_model::ErrorCode::PermissionDenied;
+                let progress = culprit_read::ReadProgress::default();
+                let result = if denied {
+                    ReadConnectionOutcome::Failed { code, native_code: Some(300) }
+                } else {
+                    if !last || code != culprit_model::ErrorCode::NotFound {
+                        progress.rows.store(1, Ordering::SeqCst);
+                        progress.bytes.store(16, Ordering::SeqCst);
+                    }
+                    ReadConnectionOutcome::Completed
+                };
+                if position == 0 {
+                    attempt.phase(ReadConnectionStage::FirstQuery, Some(id.clone())).finish(result);
+                }
+                let outcome = culprit_read::ReadTaskOutcome { failed: denied, ..Default::default() };
+                self.statements.finish(Some(&id), std::time::Duration::from_millis(4), &progress, &outcome);
             }
-            let outcome = culprit_read::ReadTaskOutcome { failed: denied, ..Default::default() };
-            self.statements.finish(Some(&id), std::time::Duration::from_millis(4), &progress, &outcome);
             return Err(culprit_model::Error::new(code, "profile"));
         }
         Ok(super::super::tests::source())
     }
     fn query_count(&self) -> u32 {
         // A pre-dispatch admission charge remains paid even when acquisition fails without a reader.
-        u32::from(matches!(self.case, Case::ChargedConnectionFailure | Case::Probe { .. }))
+        match &self.case {
+            Case::ChargedConnectionFailure => 1,
+            Case::Probe { statements, .. } => statements.len() as u32,
+            _ => 0,
+        }
     } // This source-boundary stub performs no native SQL or connection work.
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         let mut metrics: ReadWorkMetrics = self.statements.snapshot().unwrap().into();
         metrics.connection_work = self.recorder.snapshot().map(Box::new);
-        if self.case == Case::ChargedConnectionFailure {
+        if self.case == Case::ChargedConnectionFailure
+            || matches!(&self.case, Case::Probe { statements, .. } if statements.iter().any(|sql| sql == culprit_mssql::instance::AUTHORITY_CHECKS[0]))
+        {
             metrics.native_session_work =
                 Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
                     qualification_work: None,
@@ -174,7 +193,7 @@ impl CaptureSource<BuiltinCaptureFiles> for AttemptSource {
 }
 async fn attempt(outbox: &mut Outbox, case: Case) -> (CaptureIdentity, Arc<Calls>) {
     let calls = Arc::new(Calls::default());
-    let factory = AttemptFactory { case, calls: calls.clone() };
+    let factory = AttemptFactory { case: case.clone(), calls: calls.clone() };
     let request = original_request();
     let mut lease = outbox
         .reserve_connection("configured-route", &request, &digest(b"exact-route"), engine_ids::MSSQL)
@@ -224,7 +243,7 @@ async fn real_preidentity_failure_and_unhooked_reader_keep_exact_failure_unknown
         let mut outbox =
             Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default())
                 .unwrap();
-        let (original, calls) = attempt(&mut outbox, case).await;
+        let (original, calls) = attempt(&mut outbox, case.clone()).await;
         assert_eq!(outbox.status(10, None).await.unwrap().connection_controls_pending, 1);
         let output = materialized(&outbox).await;
         let row = record(&mut outbox, &path, &output).await;
@@ -377,7 +396,7 @@ async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_par
     for case in [Case::FactoryFailure, Case::Partial, Case::Unconfirmed] {
         let root = tempfile::tempdir().unwrap();
         let (store, owner, contract, mut outbox) = super::super::tests::eviction::remote_box(root.path()).await;
-        let (original, _) = attempt(&mut outbox, case).await;
+        let (original, _) = attempt(&mut outbox, case.clone()).await;
         let output = materialized(&outbox).await;
         let row = record(&mut outbox, &root.path().join("outbox"), &output).await;
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
@@ -609,28 +628,59 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
 }
 
 #[tokio::test]
-async fn only_the_owners_single_settled_capability_probe_retires_after_archive() {
+async fn only_the_owners_settled_profile_checks_retire_after_archive() {
     use crate::collector::delivery::recovery::stage_and_commit;
     use culprit_model::ErrorCode;
     use culprit_mssql::query_store::reads::catalog_sql::EDITION;
 
-    for (statement, code, recognized) in [
-        (EDITION, ErrorCode::Unsupported, true),
-        (EDITION, ErrorCode::PermissionDenied, true),
-        (EDITION, ErrorCode::QueryFailed, false),
-        ("SELECT /* culprit */ 1", ErrorCode::Unsupported, false),
+    use culprit_mssql::instance::AUTHORITY_CHECKS;
+    const IDENTITY: &str = AUTHORITY_CHECKS[0];
+    const EPOCH: &str = AUTHORITY_CHECKS[1];
+    use culprit_mssql::activity::reads::IdentityDetail;
+    use culprit_mssql::database_identity::{GovernanceProjection, azure_query_detail};
+    use culprit_mssql::local_source::{self, Detail};
+    const OTHER: &str = "SELECT /* culprit */ 1";
+    let context = local_source::query(IdentityDetail::AzureDatabase, Detail::Activity);
+    let database = azure_query_detail(GovernanceProjection::Identity);
+    let rates = azure_query_detail(GovernanceProjection::ConfiguredLogRates);
+    let configured = culprit_mssql::query_store::reads::catalog_sql::edition(GovernanceProjection::ConfiguredLogRates);
+    for (statements, code, recognized) in [
+        (&[EDITION] as &[&str], ErrorCode::Unsupported, true),
+        (&[EDITION], ErrorCode::PermissionDenied, true),
+        (&[EDITION], ErrorCode::QueryFailed, false),
+        (&[OTHER], ErrorCode::Unsupported, false),
+        (&AUTHORITY_CHECKS, ErrorCode::PermissionDenied, true),
+        (&[EDITION, IDENTITY, EPOCH], ErrorCode::PermissionDenied, true),
+        (&[OTHER, IDENTITY, EPOCH], ErrorCode::PermissionDenied, false),
+        (&[IDENTITY, EPOCH, OTHER], ErrorCode::PermissionDenied, false),
+        (&[IDENTITY, OTHER], ErrorCode::PermissionDenied, false),
+        (&[EPOCH, IDENTITY], ErrorCode::PermissionDenied, false),
+        (&AUTHORITY_CHECKS, ErrorCode::Unsupported, false),
+        (&AUTHORITY_CHECKS, ErrorCode::NotFound, false),
+        (&[IDENTITY, &context], ErrorCode::PermissionDenied, true),
+        (&[IDENTITY, &context], ErrorCode::NotFound, true),
+        (&[IDENTITY, &context], ErrorCode::QueryFailed, false),
+        (&[IDENTITY, &database], ErrorCode::NotFound, false),
+        (&[EDITION, &context], ErrorCode::PermissionDenied, false),
+        (&[EDITION, &database], ErrorCode::PermissionDenied, true),
+        (&[EDITION, &database], ErrorCode::NotFound, true),
+        (&[EDITION, &rates], ErrorCode::PermissionDenied, false),
+        (&[&configured, &rates], ErrorCode::PermissionDenied, true),
+        (&[&configured, &database], ErrorCode::NotFound, true),
+        (&[&database], ErrorCode::NotFound, true),
+        (&[&database], ErrorCode::PermissionDenied, true),
     ] {
         let eligible = recognized && cfg!(feature = "mssql");
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("outbox");
         let (store, owner, contract, mut outbox) = super::super::tests::eviction::remote_box(root.path()).await;
-        let (original, calls) = attempt(&mut outbox, Case::Probe { statement, code }).await;
+        let (original, calls) = attempt(&mut outbox, Case::probe(statements, code)).await;
         let directory = path.join("captures").join(&original.observation_id);
         let output = materialized(&outbox).await;
         let row = record(&mut outbox, &path, &output).await;
         assert_eq!(row.original.capture, original);
         assert_eq!(row.collector_outcome, CollectorCaptureOutcome::Failed { code });
-        assert_eq!(row.original_source_queries, Some(1));
+        assert_eq!(row.original_source_queries, Some(statements.len() as u32));
         assert_eq!(
             row.original_evidence == CollectorConnectionOriginalEvidence::NoNativeEvidence,
             eligible,
@@ -638,7 +688,7 @@ async fn only_the_owners_single_settled_capability_probe_retires_after_archive()
         );
         assert_eq!(
             row.connections.unwrap().attempts[0].phases.last().unwrap().template_id,
-            Some(digest(statement.as_bytes()))
+            Some(digest(statements[0].as_bytes()))
         );
         assert!(directory.exists());
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
@@ -654,11 +704,18 @@ async fn only_the_owners_single_settled_capability_probe_retires_after_archive()
 #[tokio::test]
 async fn incomplete_or_conflicting_probe_receipts_keep_the_original() {
     use culprit_model::ErrorCode;
+    use culprit_mssql::instance::AUTHORITY_CHECKS;
     use culprit_mssql::query_store::reads::catalog_sql::EDITION;
+    check_probe_receipt(&[EDITION], ErrorCode::Unsupported).await;
+    check_probe_receipt(&AUTHORITY_CHECKS, ErrorCode::PermissionDenied).await;
+}
+
+#[cfg(feature = "mssql")]
+async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode) {
+    use culprit_model::ErrorCode;
     let root = tempfile::tempdir().unwrap();
     let (_store, _owner, _contract, mut outbox) = super::super::tests::eviction::remote_box(root.path()).await;
-    let code = ErrorCode::Unsupported;
-    let (original, _) = attempt(&mut outbox, Case::Probe { statement: EDITION, code }).await;
+    let (original, _) = attempt(&mut outbox, Case::probe(statements, code)).await;
     let directory = root.path().join("outbox/captures").join(original.observation_id);
     let bytes = fs::read(directory.join("manifest.json")).unwrap();
     let mut recorded = attempts::RecordedManifest {
@@ -678,6 +735,17 @@ async fn incomplete_or_conflicting_probe_receipts_keep_the_original() {
         inspect(CollectorCaptureOutcome::Failed { code }) == CollectorConnectionOriginalEvidence::NoNativeEvidence
     };
     assert!(proof(&recorded));
+    let failed = CollectorCaptureOutcome::Failed { code };
+    for (engine, work) in [
+        (&engine_ids::POSTGRES, SourceWorkState::Quiescent),
+        (&engine_ids::MSSQL, SourceWorkState::Unconfirmed),
+        (&engine_ids::MSSQL, SourceWorkState::Active),
+    ] {
+        assert_eq!(
+            Original::failed(&directory, &recorded, work).evidence(engine, failed),
+            CollectorConnectionOriginalEvidence::MayContainNativeEvidence
+        );
+    }
     recorded.sealed = false;
     assert!(!evidence::still_empty(&directory, &recorded, SourceWorkState::Quiescent));
     recorded.sealed = true;
@@ -699,14 +767,35 @@ async fn incomplete_or_conflicting_probe_receipts_keep_the_original() {
     });
     reject("untracked work", |manifest| metrics(manifest).untracked_tasks = 1);
     reject("multiple tasks", |manifest| metrics(manifest).templates[0].completed_tasks = 2);
-    reject("multiple queries", |manifest| manifest.source_queries = 2);
+    reject("missing query", |manifest| manifest.source_queries += 1);
+    reject("unaccounted check result", |manifest| {
+        let query = metrics(manifest).templates.iter_mut().find(|q| q.failures == 0).unwrap();
+        query.charged_value_bytes = "0".into();
+    });
+    reject("zero charge with leading zeros", |manifest| {
+        let query = metrics(manifest).templates.iter_mut().find(|q| q.failures == 0).unwrap();
+        query.charged_value_bytes = "00".into();
+    });
+    reject("conflicting refusal", |manifest| manifest.files[0].error_code = Some(ErrorCode::AuthFailed));
     reject("collected rows", |manifest| manifest.files[0].rows = 1);
-    reject("native session evidence", |manifest| {
+    if statements.len() > 1 {
+        reject("missing settlement", |manifest| metrics(manifest).native_session_work = None);
+        reject("failed read decoded data", |manifest| {
+            let query = metrics(manifest).templates.iter_mut().find(|q| q.failures > 0).unwrap();
+            query.rows_decoded = "1".into();
+            query.charged_value_bytes = "8".into();
+        });
+    }
+    reject("unexpected native session", |manifest| {
         metrics(manifest).native_session_work =
             Some(Box::new(culprit_core::telemetry::NativeSessionReadWork::from(MssqlSessionReadWork {
                 qualification_work: None,
                 settlement: NativeReadSettlement::Quiescent,
-                issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
+                issue: Some(if manifest.source_queries == 1 {
+                    NativeReadWorkIssue::NativeScopeUnqualified
+                } else {
+                    NativeReadWorkIssue::MissingSession
+                }),
                 interval: None,
             })));
     });

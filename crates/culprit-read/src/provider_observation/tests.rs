@@ -7,6 +7,19 @@ use culprit_protocol::{
 /// This probe only observes the operation itself. No native session can be opened.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 enum NoSession {}
+
+#[test]
+fn original_refusals_are_only_exposed_as_settled_after_successful_finalization() {
+    let denied = || Error::new(culprit_model::ErrorCode::PermissionDenied, String::new());
+    let call = |finalization| super::ProviderCall::<(), NoSession>::completed(Err(denied()), finalization, None);
+    let refused = call(Ok(())).into_settled().unwrap().unwrap_err();
+    assert_eq!(refused.code, culprit_model::ErrorCode::PermissionDenied);
+    let stop = CollectionStop::CancellationUnconfirmed;
+    let uncertain = call(Err(stop.error())).into_settled().unwrap_err();
+    assert_eq!(CollectionStop::from_error(&uncertain), stop);
+    assert!(call(Ok(())).with_publication_check(Err(denied())).into_settled().is_err());
+}
+
 impl NativeSummary for NoSession {
     fn is_valid(&self) -> bool {
         match *self {}

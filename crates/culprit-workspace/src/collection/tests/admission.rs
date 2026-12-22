@@ -712,9 +712,9 @@ async fn interval_discovery_refuses_tls_hardening_before_authentication() {
     assert_eq!(workspace.store.get("pilot").unwrap().options["sslmode"], "verify-full");
     let requests = state.requests.lock().unwrap();
     assert!(requests.is_empty(), "authentication received an endpoint after its TLS policy changed");
-    let error = result.unwrap_err();
-    assert_eq!(error.code, ErrorCode::QueryFailed);
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    let failure = result.unwrap_err();
+    assert_eq!(failure.error.code, ErrorCode::QueryFailed);
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::SourceChanged);
     assert_no_source(&state);
 }
 

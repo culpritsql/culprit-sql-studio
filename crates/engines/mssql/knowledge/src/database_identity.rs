@@ -2,6 +2,7 @@
 pub mod acquisition;
 pub mod catalog;
 pub mod profile;
+use crate::activity::reads::IdentityDetail;
 use crate::resources::log_rates;
 use crate::row::{NativeRow, database_writable, integer, invalid_data, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
@@ -19,12 +20,24 @@ pub async fn read_azure(reader: &mut impl SqlServerSession) -> Result<DatabaseAu
     Ok(read_azure_detail(reader, GovernanceProjection::Identity).await?.context)
 }
 
+/// Azure identity reads join the current database to the caller's visible governance rows.
+/// A missing match cannot establish why the database is invisible. Duplicates are malformed.
+pub(crate) fn current_database_row(rows: &[NativeRow], identity: IdentityDetail) -> Result<&NativeRow> {
+    match rows {
+        [row] => Ok(row),
+        [] if identity == IdentityDetail::AzureDatabase => {
+            Err(culprit_model::Error::not_found(culprit_model::t!("provider.mssql.catalog.metadata_unavailable")))
+        }
+        _ => Err(invalid_data()),
+    }
+}
+
 pub async fn read_azure_detail(
     reader: &mut impl SqlServerSession,
     detail: GovernanceProjection,
 ) -> Result<GovernanceRead> {
     let rows = reader.query(&azure_query_detail(detail), vec![], 2).await.map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    let row = current_database_row(&rows, IdentityDetail::AzureDatabase)?;
     let context = DatabaseAuthority::from_governance(row)?;
     let configured_log_rates = if detail == GovernanceProjection::ConfiguredLogRates {
         context.configured_log_rates(row, "configured_log_observed_at")

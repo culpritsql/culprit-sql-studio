@@ -48,6 +48,7 @@ struct State {
     changes_denied: AtomicBool,
     live_timeout: AtomicBool,
     malformed_discovery: AtomicBool,
+    discovery_denied: AtomicBool,
     stop_discovery: AtomicBool,
     uncertain_after_discovery: AtomicBool,
     entered: tokio::sync::Notify,
@@ -66,6 +67,9 @@ impl TelemetryProvider for FixtureProvider {
         }
         if self.0.uncertain_after_discovery.swap(false, Ordering::AcqRel) {
             self.0.uncertain.store(true, Ordering::Release);
+        }
+        if self.0.discovery_denied.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorCode::PermissionDenied, "fixture history denied"));
         }
         let from = if self.0.malformed_discovery.load(Ordering::Acquire) {
             "2026-11-10T07:00:00Z"
@@ -678,6 +682,20 @@ fn request() -> CollectionRequest {
     }
 }
 
+fn discovery_admission(workspace: &Workspace, name: &str) -> crate::collector::fleet::FleetSourceAdmission {
+    crate::collector::fleet::FleetSourceAdmission {
+        window: crate::collector::capture::CollectionAdmissionWindow::new(
+            tokio::time::Instant::now(),
+            &Default::default(),
+        )
+        .unwrap(),
+        route_revision: Some(workspace.connections().route_revision(name).unwrap()),
+        investigation: None,
+        profile: None,
+        definitions: None,
+    }
+}
+
 fn discovery_request() -> culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
     culprit_protocol::collector_fleet::IntervalDiscoveryRequest {
         from: "2026-11-10T06:30:00Z".into(),
@@ -737,19 +755,10 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
     let gate = workspace.source_gate_for("pilot");
     let mut occupied = gate.acquire().await.unwrap();
     occupied.begin().unwrap();
-    let admitted = crate::collector::fleet::FleetSourceAdmission {
-        window: crate::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
-        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
-        investigation: None,
-        profile: None,
-        definitions: None,
-    };
-    let error = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
+    let admitted = discovery_admission(&workspace, "pilot");
+    let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(failure.source_work, None);
     assert!(tokio::time::Instant::now() >= admitted.window.start_before());
     assert_eq!(authentication.0.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -778,20 +787,11 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         .await
         .unwrap();
     drop(journal);
-    let fresh = crate::collector::fleet::FleetSourceAdmission {
-        window: crate::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
-        route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
-        investigation: None,
-        profile: None,
-        definitions: None,
-    };
-    let error = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
-    assert_eq!(error.message, CollectionStop::CancellationUnconfirmed.error().message);
+    let fresh = discovery_admission(&workspace, "pilot");
+    let failure = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::SourceUnavailable);
+    assert_eq!(failure.error.message, CollectionStop::CancellationUnconfirmed.error().message);
+    assert_eq!(failure.source_work, None);
     let debt = workspace.collection_admission_status().await.unwrap();
     assert!(debt.source_quiescence_required);
     assert_eq!(debt.observation_id.as_deref(), Some(original.observation_id.as_str()));
@@ -2596,19 +2596,10 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
     let operation = connections.source_operation_on(&route, ProviderOperationObservation::unobserved()).await.unwrap();
     drop(operation);
 
-    let admission = |name| crate::collector::fleet::FleetSourceAdmission {
-        window: crate::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
-        route_revision: Some(connections.route_revision(name).unwrap()),
-        investigation: None,
-        profile: None,
-        definitions: None,
-    };
+    let admission = |name| discovery_admission(&ws, name);
     let blocked = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission("pilot")).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&blocked), CollectionStop::SourceUnavailable);
+    assert_eq!(CollectionStop::from_error(&blocked.error), CollectionStop::SourceUnavailable);
+    assert_eq!(blocked.source_work, None);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let other = ws.discover_intervals_admitted("other", &discovery_request(), &admission("other")).await.unwrap();
     assert_eq!(other.intervals.len(), 1);
@@ -2645,25 +2636,34 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
 }
 
 #[tokio::test]
+async fn history_denial_carries_settlement_only_after_the_native_owner_confirms_closure() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State { discovery_denied: AtomicBool::new(true), ..Default::default() });
+    let ws = configured(home.path(), &state);
+    let admission = || discovery_admission(&ws, "pilot");
+    let refused = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    assert_eq!(refused.error.code, ErrorCode::PermissionDenied);
+    assert_eq!(refused.source_work, Some(culprit_protocol::SourceWorkState::Quiescent));
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
+
+    state.uncertain_after_discovery.store(true, Ordering::Release);
+    let uncertain = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&uncertain.error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(uncertain.source_work, None);
+    assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
+#[tokio::test]
 async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_shutdown() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = configured(home.path(), &state);
-    let admission = || crate::collector::fleet::FleetSourceAdmission {
-        window: crate::collector::capture::CollectionAdmissionWindow::new(
-            tokio::time::Instant::now(),
-            &Default::default(),
-        )
-        .unwrap(),
-        route_revision: Some(ws.connections().route_revision("pilot").unwrap()),
-        investigation: None,
-        profile: None,
-        definitions: None,
-    };
+    let admission = || discovery_admission(&ws, "pilot");
     ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
     state.uncertain_after_discovery.store(true, Ordering::SeqCst);
-    let error = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
-    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    let failure = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(failure.source_work, None);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "quiet work reused its cached provider");
     let id = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
     let peer = workspace(home.path(), &state);

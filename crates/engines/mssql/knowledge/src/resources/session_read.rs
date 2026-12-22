@@ -241,8 +241,9 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn has_unconfirmed_work(&self) -> bool {
         self.settlement == NativeReadSettlement::Unconfirmed
     }
-    /// Only a quiescent, explicitly unobserved connection can lack native work before dispatch.
-    pub fn is_unobserved_after_failed_acquisition(&self) -> bool {
+    /// A closed session with neither a measurement nor qualification evidence.
+    /// The caller must independently verify which statements ran, if any.
+    pub fn has_no_observation(&self) -> bool {
         self.settlement == NativeReadSettlement::Quiescent
             && self.issue == Some(NativeReadWorkIssue::NativeScopeUnqualified)
             && self.interval.is_none()

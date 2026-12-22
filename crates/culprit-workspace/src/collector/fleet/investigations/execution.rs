@@ -411,7 +411,8 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
         Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::NotStarted => FocusRetry::NotStarted,
-        Outcome::Failed | Outcome::ReadUnavailable => FocusRetry::Failed,
+        Outcome::ReadUnavailable => FocusRetry::ReadUnavailable,
+        Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
     Ok(Outcome::FocusedRetry { reason, attempt, source_work })

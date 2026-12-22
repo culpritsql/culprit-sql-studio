@@ -1,7 +1,9 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
 
 use super::*;
-use crate::collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission};
+use crate::collector::fleet::{
+    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+};
 use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -468,8 +470,8 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         connection: &str,
         request: &IntervalDiscoveryRequest,
         mut admission: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
-        self.admit_history(connection, &mut admission)?;
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
         FleetBackend::discover(self.workspace, connection, request, admission).await
     }
     async fn definitions(
@@ -477,8 +479,8 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         connection: &str,
         request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         mut admission: FleetSourceAdmission,
-    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        self.admit_history(connection, &mut admission)?;
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        self.admit_history(connection, &mut admission).map_err(FleetMetadataFailure::not_started)?;
         FleetBackend::definitions(self.workspace, connection, request, admission).await
     }
     async fn capture(

@@ -22,6 +22,7 @@ use crate::collector::diagnostics::drain_pending;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetCaptureOutcome;
 use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::FleetMetadataResult;
 use crate::collector::fleet::FleetSourceAdmission;
 use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
@@ -244,7 +245,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &str,
         _: &IntervalDiscoveryRequest,
         _: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         panic!("planning must never discover a native source")
     }
     async fn capture(

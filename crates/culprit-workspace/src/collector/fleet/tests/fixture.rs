@@ -67,7 +67,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &str,
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
         admission.window.check_start()?;
         *self.discoveries.lock().unwrap() += 1;
         let page = IntervalDiscoveryPage {

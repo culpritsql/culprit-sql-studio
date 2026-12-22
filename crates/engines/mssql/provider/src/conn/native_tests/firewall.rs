@@ -43,6 +43,15 @@ async fn firewall_rejections_preserve_the_server_error_and_admit_the_next_read()
     server.await.unwrap();
 }
 
+#[test]
+fn a_denied_database_context_reports_missing_access_without_disclosing_the_principal() {
+    let error = server_error(916, "private principal".into());
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(916)));
+    assert!(!error.message.contains("private principal"));
+    assert_eq!(error.hint, Some(t!("provider.mssql.error.database.hint")));
+}
+
 #[tokio::test]
 async fn rejected_logins_keep_their_cause_without_fencing_an_unopened_session() {
     let codes = [4060, 18452, 18456, 18470, 18486, 18487, 18488];

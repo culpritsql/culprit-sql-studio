@@ -1,9 +1,11 @@
 //! Eligibility for retiring a failed preidentity attempt after its exact control is archived.
 //! The failed API result, sealed manifest and local inventory are independent witnesses.
 use super::*;
-use culprit_model::{EngineId, ErrorCode};
+use culprit_core::telemetry::ReadWorkMetrics;
+use culprit_model::EngineId;
 use culprit_protocol::{
-    CollectionStatus, CollectionStop, ReadConnectionOutcome, ReadConnectionStage, ReadConnectionUse, ReadConnectionWork,
+    CollectionStatus, CollectionStop, ReadConnectionOutcome, ReadConnectionPhase, ReadConnectionStage,
+    ReadConnectionUse, ReadConnectionWork,
 };
 
 #[derive(Clone, Copy)]
@@ -17,7 +19,7 @@ pub(in crate::collector::outbox) struct Original<'a> {
 enum Contents<'a> {
     Retain,
     Empty,
-    Probe { template: &'a str, expected: ErrorCode },
+    Probe { metrics: &'a ReadWorkMetrics, first: &'a ReadConnectionPhase },
 }
 
 impl<'a> Original<'a> {
@@ -35,11 +37,11 @@ impl<'a> Original<'a> {
         engine: &EngineId,
         outcome: CollectorCaptureOutcome,
     ) -> CollectorConnectionOriginalEvidence {
-        match self.contents {
-            Contents::Empty => CollectorConnectionOriginalEvidence::NoNativeEvidence,
-            Contents::Probe { template, expected }
-                if outcome == (CollectorCaptureOutcome::Failed { code: expected })
-                    && crate::registry::is_capability_probe(engine, template) =>
+        match (self.contents, outcome) {
+            (Contents::Empty, _) => CollectorConnectionOriginalEvidence::NoNativeEvidence,
+            (Contents::Probe { metrics, first }, CollectorCaptureOutcome::Failed { code })
+                if self.manifest.files.iter().all(|file| file.error_code.is_none_or(|recorded| recorded == code))
+                    && crate::registry::is_empty_profile_probe(engine, metrics, first, code) =>
             {
                 CollectorConnectionOriginalEvidence::NoNativeEvidence
             }
@@ -85,7 +87,7 @@ fn inspect<'a>(directory: &Path, manifest: &'a CollectionManifest, source_work: 
 fn probe(manifest: &CollectionManifest, work: SourceWorkState) -> Option<Contents<'_>> {
     if work != SourceWorkState::Quiescent
         || manifest.status != CollectionStatus::Incomplete(CollectionStop::SourceUnavailable)
-        || manifest.source_queries != 1
+        || manifest.source_queries == 0
         || manifest.files.is_empty()
         || manifest.files.iter().any(|file| file.status != manifest.status)
     {
@@ -96,36 +98,22 @@ fn probe(manifest: &CollectionManifest, work: SourceWorkState) -> Option<Content
         || metrics.has_unconfirmed_work()
         || metrics.active_tasks != 0
         || metrics.untracked_tasks != 0
-        || metrics.native_session_work.is_some()
+        || metrics.templates.len() != manifest.source_queries as usize
+        || metrics.templates.iter().any(|query| {
+            query.completed_tasks != 1
+                || query.timeouts != 0
+                || query.cancellations != 0
+                || query.unconfirmed_cancellations != 0
+                || !query.stop_causes.is_empty()
+        })
     {
         return None;
     }
-    let [query] = metrics.templates.as_slice() else { return None };
-    if query.completed_tasks != 1
-        || query.timeouts != 0
-        || query.cancellations != 0
-        || query.unconfirmed_cancellations != 0
-        || !query.stop_causes.is_empty()
-    {
-        return None;
-    }
-    let outcome = sole_query(metrics.connection_work.as_deref()?, &query.template_id)?;
-    let expected = match outcome {
-        ReadConnectionOutcome::Completed if query.failures == 0 && query.rows_decoded == "1" => ErrorCode::Unsupported,
-        ReadConnectionOutcome::Failed { code: ErrorCode::PermissionDenied, .. }
-            if query.failures == 1 && query.rows_decoded == "0" && query.charged_value_bytes == "0" =>
-        {
-            ErrorCode::PermissionDenied
-        }
-        _ => return None,
-    };
-    if manifest.files.iter().any(|file| file.error_code.is_some_and(|code| code != expected)) {
-        return None;
-    }
-    Some(Contents::Probe { template: &query.template_id, expected })
+    let first = first_query(metrics.connection_work.as_deref()?)?;
+    Some(Contents::Probe { metrics, first })
 }
 
-fn sole_query<'a>(work: &'a ReadConnectionWork, template: &str) -> Option<&'a ReadConnectionOutcome> {
+fn first_query(work: &ReadConnectionWork) -> Option<&ReadConnectionPhase> {
     let [attempt] = work.attempts.as_slice() else { return None };
     let (query, setup) = attempt.phases.split_last()?;
     if work.attempted != 1
@@ -137,7 +125,6 @@ fn sole_query<'a>(work: &'a ReadConnectionWork, template: &str) -> Option<&'a Re
         || attempt.connection_use == ReadConnectionUse::Unknown
         || attempt.reader_generation.is_none()
         || query.stage != ReadConnectionStage::FirstQuery
-        || query.template_id.as_deref() != Some(template)
         || setup.is_empty()
         || setup.iter().any(|phase| {
             phase.stage == ReadConnectionStage::FirstQuery
@@ -146,7 +133,7 @@ fn sole_query<'a>(work: &'a ReadConnectionWork, template: &str) -> Option<&'a Re
     {
         return None;
     }
-    Some(&query.outcome)
+    Some(query)
 }
 
 fn empty_files(directory: &Path, manifest: &CollectionManifest) -> bool {

@@ -92,7 +92,7 @@ impl NativeWork for NativeSessionReadWork {
     // A failed fresh acquisition may retain an explicit unavailable-accounting record without ever
     // observing a native session. Other unavailable states can follow native work and are not empty.
     fn is_unobserved_after_failed_acquisition(&self) -> bool {
-        self.is_valid() && self.as_mssql().is_some_and(MssqlSessionReadWork::is_unobserved_after_failed_acquisition)
+        self.is_valid() && self.as_mssql().is_some_and(MssqlSessionReadWork::has_no_observation)
     }
     fn is_valid(&self) -> bool {
         self.as_mssql().is_some_and(|work| work.is_valid(MssqlQualificationReadWork::is_valid))

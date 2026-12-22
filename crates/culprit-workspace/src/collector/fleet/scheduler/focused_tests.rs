@@ -550,6 +550,26 @@ fn a_settled_denial_keeps_measured_pool_rest_and_its_own_retry_across_restart() 
 }
 
 #[test]
+fn a_settled_focused_refusal_charges_measured_rest_and_preserves_a_separate_retry() {
+    let fleet = single_target(3600);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    baseline(&mut scheduler, &mut state, 0);
+    let focus = job(&fleet, "refused", "page-target");
+    enqueue(&mut scheduler, &mut state, focus.clone(), 0);
+    assert!(matches!(reserve(&mut scheduler, &mut state, 60), Work::Focused(_)));
+    let refused =
+        |source_work| Outcome::FocusedRetry { reason: FocusRetry::ReadUnavailable, attempt: None, source_work };
+    for state in [SourceWorkState::Active, SourceWorkState::Unconfirmed] {
+        assert!(scheduler.finish(seconds(61), refused(state)).is_err());
+    }
+    let cost = ReadCost { cpu_ms: Some(81), ..Default::default() };
+    finish_with_cost(&mut scheduler, &mut state, 61, refused(SourceWorkState::Quiescent), cost);
+    assert_eq!(scheduler.resources[&focus.resource].poll_due, seconds(66));
+    assert_eq!(state.focused[&focus.key].failures, 1);
+    assert_eq!(scheduler.wait(seconds(61)), seconds(u64::from(focus.cooldown_seconds)));
+}
+
+#[test]
 fn a_settled_denial_cannot_release_an_existing_pool_pressure_delay() {
     let mut inventory = single_target(60);
     inventory.targets[0].schedules[0].budget.total_timeout_ms = 15_000;

@@ -23,8 +23,12 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: &str,
         _: &IntervalDiscoveryRequest,
         _: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage> {
-        panic!("capture admission must not discover a source")
+    ) -> FleetMetadataResult<IntervalDiscoveryPage> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Err(FleetMetadataFailure {
+            error: culprit_model::Error::new(culprit_model::ErrorCode::PermissionDenied, String::new()),
+            source_work: Some(self.source_work),
+        })
     }
     async fn capture(
         &self,
@@ -113,22 +117,37 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
     let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(admitted.source_work(), SourceWorkState::NotStarted);
-    assert_eq!(admitted.metadata_work(), Some(SourceWorkState::NotStarted));
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 }
 
-#[test]
-fn handing_off_an_unversioned_route_ends_the_proof_that_metadata_work_never_started() {
+#[tokio::test(start_paused = true)]
+async fn metadata_distinguishes_expired_admission_from_a_settled_database_refusal_without_a_route_revision() {
     let backend = Backend {
         source_work: SourceWorkState::Quiescent,
         response: Err(CollectionStop::Pressure),
         calls: AtomicU32::new(0),
     };
+    let interval = IntervalDiscoveryRequest {
+        from: "2026-11-10T10:00:00Z".into(),
+        until: "2026-11-10T12:00:00Z".into(),
+        cursor: None,
+        limit: 1,
+        budget: CollectionBudget::default(),
+    };
+    let expired = AdmittedBackend::new(&backend, Instant::now());
+    tokio::time::advance(ADMISSION_START_WINDOW).await;
+    let failure = expired.discover("source", &interval).await.unwrap_err();
+    assert_eq!(failure.source_work, Some(SourceWorkState::NotStarted));
+    assert_eq!(CollectionStop::from_error(&failure.error), CollectionStop::TimedOut);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+
     let admitted = AdmittedBackend::new(&backend, Instant::now());
-    assert_eq!(admitted.metadata_work(), Some(SourceWorkState::NotStarted));
-    admitted.context("source", &request().budget, None).unwrap();
+    let failure = admitted.discover("source", &interval).await.unwrap_err();
     assert!(admitted.used_route_revision().is_none());
-    assert_eq!(admitted.metadata_work(), None);
+    assert_eq!(failure.error.code, culprit_model::ErrorCode::PermissionDenied);
+    assert_eq!(failure.source_work, Some(SourceWorkState::Quiescent));
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    assert!(FleetMetadataFailure::from(failure.error).source_work.is_none());
 }
 
 #[tokio::test]

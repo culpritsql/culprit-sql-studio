@@ -232,14 +232,16 @@ fn retry_outcome(stopped: CollectionStop, code: Option<ErrorCode>, source_work: 
         CollectionStop::TimedOut | CollectionStop::Cancelled if source_work == Some(SourceWorkState::NotStarted) => {
             Outcome::NotStarted
         }
-        CollectionStop::SourceUnavailable
-            if matches!(code, Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied))
-                && matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) =>
-        {
-            Outcome::ReadUnavailable
-        }
+        CollectionStop::SourceUnavailable if settled_read_unavailable(code, source_work) => Outcome::ReadUnavailable,
         _ => Outcome::Failed,
     }
+}
+fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> bool {
+    matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
+        && matches!(
+            code,
+            Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound)
+        )
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value).map(|at| at.with_timezone(&Utc)).map_err(|_| locate_error!(state_failed()))
@@ -259,7 +261,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_settled_capability_error_can_release_the_pool_early() {
+    fn only_settled_access_and_capability_failures_can_release_the_pool_early() {
         let fail = |code, state| {
             failure_for(
                 WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
@@ -269,7 +271,7 @@ mod tests {
                 state,
             )
         };
-        for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied] {
+        for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied, ErrorCode::AuthFailed, ErrorCode::NotFound] {
             for state in [SourceWorkState::NotStarted, SourceWorkState::Quiescent] {
                 let retry = fail(code, Some(state)).unwrap();
                 assert!(matches!(retry.outcome, Outcome::ReadUnavailable));

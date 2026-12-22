@@ -27,8 +27,8 @@ use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::Outbox;
 use async_trait::async_trait;
 use culprit_core::telemetry::*;
-use culprit_model::Result;
 use culprit_model::locate_error;
+use culprit_model::{Error, Result};
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use scheduler::Scheduler;
 use std::time::Duration;
@@ -55,6 +55,32 @@ pub struct FleetCaptureOutcome<D: CaptureFileDomain> {
     /// Allocation belongs to the owner, independently of authentication, native description or capture success.
     pub attempt: Option<DiagnosticAttemptReceipt>,
 }
+
+/// Metadata has no capture manifest. A backend can only attest to a settled
+/// refusal once the source has closed or before handing work to it.
+#[derive(Debug)]
+pub struct FleetMetadataFailure {
+    pub error: Error,
+    pub source_work: Option<SourceWorkState>,
+}
+
+impl FleetMetadataFailure {
+    pub fn not_started(error: Error) -> Self {
+        Self { error, source_work: Some(SourceWorkState::NotStarted) }
+    }
+
+    pub fn quiescent(error: Error) -> Self {
+        Self { error, source_work: Some(SourceWorkState::Quiescent) }
+    }
+}
+
+impl From<Error> for FleetMetadataFailure {
+    fn from(error: Error) -> Self {
+        Self { error, source_work: None }
+    }
+}
+
+pub type FleetMetadataResult<T> = Result<T, FleetMetadataFailure>;
 
 #[async_trait]
 pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
@@ -102,14 +128,14 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
         connection: &str,
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
-    ) -> Result<IntervalDiscoveryPage>;
+    ) -> FleetMetadataResult<IntervalDiscoveryPage>;
     async fn definitions(
         &self,
         _connection: &str,
         _request: &culprit_protocol::query_definitions::hydration::BodyRequest,
         _admission: FleetSourceAdmission,
-    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
-        Err(culprit_protocol::CollectionStop::SourceUnavailable.error())
+    ) -> FleetMetadataResult<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        Err(FleetMetadataFailure::not_started(culprit_protocol::CollectionStop::SourceUnavailable.error()))
     }
     /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
     async fn capture(

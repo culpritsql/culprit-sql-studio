@@ -302,6 +302,13 @@ impl Scheduler {
                 pending.last_attempt = Some(result.capture.clone());
                 pending.source_work = SourceWorkState::Quiescent;
             }
+            Outcome::FocusedRetry {
+                reason: FocusRetry::ReadUnavailable,
+                source_work: SourceWorkState::Unconfirmed,
+                ..
+            } => {
+                return Err(locate_error!(state_failed()));
+            }
             Outcome::FocusedRetry { attempt, source_work, .. }
                 if *source_work != SourceWorkState::Active && attempt.as_ref().is_none_or(valid_attempt) =>
             {

@@ -291,9 +291,7 @@ async fn read_projection<R: SqlServerSession>(
         .query(&query(identity, detail), vec![SqlParameter::Integer(1)], 1)
         .await
         .map_err(ReadError::into_error)?;
-    let [row] = rows.as_slice() else {
-        return Err(invalid_data());
-    };
+    let row = crate::database_identity::current_database_row(&rows, identity)?;
     let mut context = decode(row, address.host, address.port, identity, instance, qualification_error)?;
     context.connection_generation = reader.connection_generation();
     Ok((context, rows.into_iter().next().ok_or_else(invalid_data)?))

@@ -744,6 +744,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::AuthFailed, Class::Permission, Some(hint))
         }
         DATABASE_LOGIN_DENIED => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
+        916 => (ErrorCode::PermissionDenied, Class::Permission, Some(t!("provider.mssql.error.database.hint"))),
         code if is_firewall_denial(code) => {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
