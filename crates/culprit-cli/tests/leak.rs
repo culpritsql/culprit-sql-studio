@@ -1,7 +1,7 @@
 //! Drive the real entry point without a disclosure grant. Each command reads only the test workspace or explicitly
 //! supplied local files, so an unavailable database cannot turn this into a suite of accepted refusals.
 use super::workspace::{Home, cli, home};
-use culprit_workspace::{AgentAccess, NewConnection, Workspace, reports};
+use culprit_workspace::{AgentAccess, AuditEntry, AuditOutcome, NewConnection, Workspace, reports};
 use serde_json::Value;
 use std::fs;
 use std::sync::Arc;
@@ -80,6 +80,22 @@ fn a_local_scan_without_a_persistent_key_reports_only_the_failed_attempt() {
         assert!(receipt["provider_acquisition"].is_object());
         assert!(receipt.get("snapshot").is_none());
     }
+    ws.audit(&AuditEntry {
+        ts: "2026-01-01T00:00:00Z".into(),
+        client: "test".into(),
+        tool: "run_query".into(),
+        connection: Some("local".into()),
+        outcome: AuditOutcome::Error,
+        duration_ms: 1.0,
+        sql: Some(sql.clone()),
+        sql_len: None,
+        sql_fingerprint: None,
+        with_indexes: Some(vec![format!("CREATE INDEX ix ON items (name) WHERE name = '{VALUE}'")]),
+        message: None,
+    })
+    .unwrap();
+    assert_eq!(violation(&fs::read_to_string(ws.paths().data.join("audit.jsonl")).unwrap()), None, "agent audit log");
+    assert!(published(&h, &["audit"]).contains("run_query"));
     let project = h.path().join("project");
     fs::create_dir(&project).unwrap();
     for args in [

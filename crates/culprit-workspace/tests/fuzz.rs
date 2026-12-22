@@ -444,6 +444,8 @@ fn a_number_past_a_double_is_refused_not_saved_unreadable() {
     }
 }
 
+#[path = "../../../tests/support/disclosure_both_sides.rs"]
+mod disclosure_both_sides;
 #[path = "../../../tests/support/disclosure.rs"]
 mod disclosure_probe;
 #[path = "../../../tests/support/disclosure_snapshot.rs"]
@@ -832,6 +834,29 @@ mod leak {
             publish_all(&mut hits, &engine, &planted_sql());
         }
         hits.finish(engines().len());
+    }
+
+    #[test]
+    fn a_shared_report_hides_what_is_private_and_keeps_the_rest() {
+        let roster = crate::fixture_admission::fixture_roster();
+        let mut comparison = super::disclosure_both_sides::Comparison::default();
+        let mut found = Vec::new();
+        for engine in engines() {
+            let owner = roster.require(&engine).unwrap();
+            let report =
+                culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], roster, owner).unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
+            let shared = disclosure::report(&admitted).unwrap();
+            let json = |report: &culprit_core::Report| serde_json::to_value(report).unwrap();
+            let shared_json = json(&shared);
+            if let Some(leak) = violation(&shared_json.to_string()) {
+                found.push(format!("{}: {leak}", engine.as_str()));
+            }
+            let changed = comparison.differences(&json(&report), &shared_json);
+            found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
+        }
+        found.extend(comparison.unused().into_iter().map(|path| format!("nothing changed at {path}")));
+        assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
     }
 
     #[test]
