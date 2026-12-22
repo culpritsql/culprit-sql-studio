@@ -1326,16 +1326,24 @@ Unavailable and truncated sources must remain distinguishable from complete empt
 Collection admits one native operation at a time per workspace. Give every database sharing a physical pool
 the same `admission_group` and assign that group to one shard owner. Each database keeps its own checkpoints
 and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
-cooldown, with a two-second floor. Failures and pressure keep conservative delays. Inspect
+cooldown, with a two-second floor. A settled permission or capability failure backs off that read
+and records the gap. Other jobs in the pool still pay for the work spent on it. Pressure, timeouts
+and uncertain failures keep the longer pool delay. Inspect
 missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
 periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
 for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
 
-An admitted investigation can run before a due settings or structural-catalog refresh when its full execution,
-shutdown and resource-cooldown reservation fits before the protected deadlines of all scheduled work. Those catalogs
-may yield for at most half their configured period, capped at five minutes. Activity, history and other live
-observations retain their original deadlines. A restart cannot renew a catalog's grace period.
+Investigations and background reads with a total timeout of at most 30 seconds take turns when both fit
+between polls. Admission reserves the full execution and shutdown time and protects long-running jobs.
+On a healthy pool, the next short background read waits for the largest charge from the previous read.
+The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
+per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
+the same pool always start at least 60 seconds apart.
+
+A longer investigation must fit before every protected deadline, including the resource cooldown.
+Settings and structural catalog refreshes may yield for at most half their configured period, capped at
+five minutes. A restart preserves both the turn order and the original grace period.
 
 The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family
 cooldowns, including each catalog's protected deadline. A reservation commits before a backend call can start;
@@ -1375,7 +1383,8 @@ policy limit what the database exposes. The collector does not change either set
    its counters. Later captures of that range are replacements. Recent intervals are eligible for a
    late-counter check 15 minutes after close. Unresolved definitions get another opportunity within
    the reconciliation window. For hourly intervals the collector stops starting definition batches
-   five minutes before the next expected close. Older intervals get up to 12 minutes per turn.
+   five minutes before the next expected close. Once the following interval has closed, catch-up
+   work gets up to 12 minutes per turn even when Query Store uses short intervals.
    A recompile can trigger one further pass within the original deadline.
 
 The workload view separates application queries from internal and monitoring statements. For each

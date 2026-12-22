@@ -194,3 +194,35 @@ async fn uncertain_native_shutdown_keeps_owner_history_and_the_active_scheduler_
     assert_eq!(runtime.scheduler.focused_state(&job.key).unwrap().source_work, SourceWorkState::Active);
     assert_eq!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap(), vec![job.key]);
 }
+
+#[tokio::test]
+async fn absent_local_authority_defers_only_the_unstarted_question_and_corruption_still_stops_the_runner() {
+    use culprit_model::error_detail::OutboxProblem;
+    for problem in [OutboxProblem::MissingCapture, OutboxProblem::Integrity] {
+        let mut runtime = Runtime::new().await;
+        assert!(runtime.enroll().await);
+        let job = runtime.take_focus().await;
+        let calls = runtime.native_calls();
+        runtime.fixture.backend.preflight_error = Some(problem.error());
+        let result = runtime.try_execute(&job).await;
+        assert_eq!(runtime.native_calls(), calls);
+        if problem == OutboxProblem::Integrity {
+            assert_eq!(result.err().unwrap().detail, problem.error().detail);
+            continue;
+        }
+        let result = result.unwrap();
+        assert!(matches!(
+            result.outcome,
+            Outcome::FocusedRetry { source_work: SourceWorkState::NotStarted, attempt: None, .. }
+        ));
+        assert!(result.event.capture.is_none());
+        runtime.finish(result.outcome).await;
+        let saved = runtime.fixture.journal.scheduler().await.unwrap().unwrap();
+        assert!(saved.clock.pending_job.is_none());
+        assert_eq!(saved.focused[&job.key].source_work, SourceWorkState::NotStarted);
+        assert!(owner_events(&runtime).await.iter().any(|(_, event)| matches!(
+            event.outcome,
+            DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::EvidenceUnavailable }
+        )));
+    }
+}

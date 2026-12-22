@@ -121,20 +121,19 @@ impl Investigations {
             Err(error) => {
                 let source_work = admitted.source_work();
                 let attempt = admitted.attempt()?;
-                let issue = stopped_issue(
-                    CollectionStop::from_error(&error),
-                    Some(error.code),
-                    error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)),
-                );
+                let issue = capture_failure_issue(&error, attempt.as_ref(), source_work);
                 // Persist the owner receipt before failure classification can stop the fleet for uncertain closure.
                 record_attempt(
                     storage.outbox,
                     &intent,
                     attempt.clone(),
                     source_work,
-                    DiagnosticInvestigationOutcome::Stopped { issue },
+                    DiagnosticInvestigationOutcome::Stopped { issue: issue.clone() },
                 )
                 .await?;
+                if issue == DiagnosticAnalysisIssue::EvidenceUnavailable {
+                    return withheld(job, &issue);
+                }
                 return failed(job, error, attempt.map(|attempt| attempt.capture), source_work);
             }
         };
@@ -348,6 +347,23 @@ async fn record_attempt(
     record_investigation(outbox, event).await
 }
 
+/// A recovered row may lack local authority for a saved route. Only a refusal before
+/// allocation and dispatch is optional. Losing an allocated attempt remains fatal.
+fn capture_failure_issue(
+    error: &culprit_model::Error,
+    attempt: Option<&DiagnosticAttemptReceipt>,
+    source_work: SourceWorkState,
+) -> DiagnosticAnalysisIssue {
+    if source_work == SourceWorkState::NotStarted && attempt.is_none() && super::evidence::evidence_unavailable(error) {
+        return DiagnosticAnalysisIssue::EvidenceUnavailable;
+    }
+    stopped_issue(
+        CollectionStop::from_error(error),
+        Some(error.code),
+        error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::Capacity)),
+    )
+}
+
 fn stopped_issue(
     stopped: CollectionStop,
     code: Option<culprit_model::ErrorCode>,
@@ -394,7 +410,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
     let reason = match outcome {
         Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
-        Outcome::Failed => FocusRetry::Failed,
+        Outcome::Failed | Outcome::ReadUnavailable => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
     Ok(Outcome::FocusedRetry { reason, attempt, source_work })

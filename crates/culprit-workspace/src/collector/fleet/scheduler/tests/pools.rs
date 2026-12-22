@@ -64,7 +64,7 @@ fn settled_background_rest_uses_the_largest_observed_cost_with_a_bounded_delay()
         scheduler.take(Duration::ZERO).unwrap().unwrap();
         let finished = seconds(elapsed);
         let cost = culprit_protocol::read_metrics::ReadCost { statements, bytes, cpu_ms, logical_reads };
-        scheduler.finish(finished, Outcome::More.with_cost(cost)).unwrap();
+        scheduler.finish_with_cost(finished, Outcome::More, cost).unwrap();
         assert_eq!(scheduler.wait(finished), seconds(delay));
     }
 }
@@ -141,6 +141,40 @@ fn three_pools() -> FleetInventory {
 }
 
 #[test]
+fn unavailable_deadlock_reads_back_off_individually_without_starving_five_activity_polls() {
+    let mut fleet = three_pools();
+    for target in &mut fleet.targets {
+        target.schedules.truncate(3);
+    }
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    while now < seconds(360) {
+        now += scheduler.wait(now);
+        let job = scheduled(scheduler.take(now).unwrap().unwrap());
+        starts.entry((job.target, job.schedule.id.clone())).or_default().push(now);
+        let outcome = match job.schedule.collection {
+            ScheduledCollection::DeadlockHistory { .. } => Outcome::ReadUnavailable,
+            _ => Outcome::Complete,
+        };
+        now += seconds(1);
+        scheduler.finish(now, outcome).unwrap();
+    }
+    for target in fleet.targets {
+        let starts_for = |name: &str| &starts[&(target.id.clone(), name.to_owned())];
+        let activity = starts_for("live");
+        assert!(activity[0] <= seconds(30));
+        assert!(activity.len() >= 5);
+        assert!(activity.windows(2).all(|pair| pair[1] - pair[0] <= seconds(75)));
+        assert!(starts_for("history")[0] < seconds(60));
+        let retries = starts_for("deadlocks");
+        assert_eq!(retries.len(), 3);
+        assert!(retries[1] - retries[0] >= seconds(60));
+        assert!(retries[2] - retries[1] >= seconds(120));
+    }
+}
+
+#[test]
 fn evenly_staggered_incident_clocks_reopen_space_for_queued_history() {
     let mut fleet = three_pools();
     for target in &mut fleet.targets {
@@ -209,7 +243,7 @@ fn five_databases_in_three_pools_keep_their_turns_during_history_backlog_and_slo
 
 // The scheduling cost of a long queue is independent of the database engine.
 // Two incident timers, one history reader and twenty other jobs per member.
-fn busy_shard() -> FleetInventory {
+pub(in super::super) fn busy_shard() -> FleetInventory {
     let mut fleet = three_pools();
     for target in &mut fleet.targets {
         target.schedules.push(FleetSchedule {
@@ -269,7 +303,7 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
         };
         let observed = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
         now += seconds(elapsed);
-        scheduler.finish(now, outcome.with_cost(observed)).unwrap();
+        scheduler.finish_with_cost(now, outcome, observed).unwrap();
     }
     for target in &fleet.targets {
         for schedule in &target.schedules {

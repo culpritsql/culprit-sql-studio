@@ -204,6 +204,7 @@ fn advance(checkpoint: &mut Checkpoint) -> Result<bool> {
 }
 fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
     WorkResult {
+        cost: Default::default(),
         source: None,
         event: FleetCollectionEvent {
             target: job.target.clone(),

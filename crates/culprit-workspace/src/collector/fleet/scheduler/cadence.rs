@@ -1,8 +1,8 @@
-//! Healthy estimates size the schedule. Only a settled periodic step earns measured spacing.
+//! Healthy estimates size the schedule. Only a settled step earns measured spacing.
 //! Unfinished work always reserves the full start, timeout, shutdown and failure delay.
-use super::{
-    CollectionBudget, CollectionManifest, Duration, FleetSchedule, Outcome, RESOURCE_GAP, ScheduledCollection,
-};
+use super::{CollectionBudget, CollectionManifest, Duration, FleetSchedule, RESOURCE_GAP, ScheduledCollection};
+
+use culprit_protocol::read_metrics::ReadCost;
 
 const MIN_HEALTHY_GAP: Duration = Duration::from_secs(2);
 const EXPECTED_STEP: Duration = Duration::from_secs(2);
@@ -42,7 +42,11 @@ impl ScheduleClass {
     }
 
     pub(crate) fn short_batch(schedule: &FleetSchedule) -> bool {
-        schedule.budget.total_timeout_ms <= MAX_BATCH_MS
+        Self::bounded(&schedule.budget)
+    }
+
+    pub(super) fn bounded(budget: &CollectionBudget) -> bool {
+        budget.total_timeout_ms <= MAX_BATCH_MS
     }
 
     pub(crate) fn healthy_step(schedule: &FleetSchedule) -> Duration {
@@ -53,7 +57,7 @@ impl ScheduleClass {
         if Self::short_batch(schedule) { MIN_HEALTHY_GAP } else { RESOURCE_GAP }
     }
 
-    /// An admitted focused read must leave the entire resource gap before another background read.
+    /// A long batch always needs a full gap after an investigation.
     pub(super) fn after_focus(self) -> Duration {
         match self {
             Self::Incident => MIN_HEALTHY_GAP,
@@ -66,47 +70,48 @@ impl ScheduleClass {
     }
 }
 
-impl Outcome {
-    /// The original manifest owns the statement count and charged bytes. Either can extend the
-    /// measured rest, but a missing client measurement can never reduce the elapsed-time charge.
-    pub(in crate::collector::fleet) fn with_measurements(self, manifest: &CollectionManifest) -> Self {
-        let mut cost =
-            culprit_protocol::read_metrics::ReadCost { statements: manifest.source_queries, ..Default::default() };
-        if let Some(metrics) = manifest.read_metrics.as_ref() {
-            cost.bytes = metrics.charged_bytes();
-            if let Some(native) = metrics.native_session_work.as_deref()
-                && let Some(source) = manifest.description.as_ref()
-            {
-                native.record_cost(source, &mut cost);
-            }
+/// The same receipt pays for native work regardless of how its caller classifies the outcome.
+pub(in crate::collector::fleet) fn recorded_cost(manifest: &CollectionManifest) -> ReadCost {
+    let mut cost = ReadCost { statements: manifest.source_queries, ..Default::default() };
+    if let Some(metrics) = manifest.read_metrics.as_ref() {
+        cost.bytes = metrics.charged_bytes();
+        if let Some(native) = metrics.native_session_work.as_deref()
+            && let Some(source) = manifest.description.as_ref()
+        {
+            native.record_cost(source, &mut cost);
         }
-        self.with_cost(cost)
+    }
+    cost
+}
+
+pub(super) struct Spacing {
+    pub batch: Duration,
+    pub focus: Duration,
+    pub heavy: Duration,
+}
+
+impl Spacing {
+    pub fn periodic(schedule: &FleetSchedule, elapsed: Duration, cost: ReadCost) -> Self {
+        let batch = measured_rest(&schedule.budget, elapsed, cost);
+        let heavy = batch.max(ScheduleClass::for_schedule(schedule).after_focus());
+        Self { batch, focus: batch, heavy }
     }
 
-    pub(in crate::collector::fleet) fn with_cost(self, cost: culprit_protocol::read_metrics::ReadCost) -> Self {
-        if !matches!(self, Self::Complete | Self::More | Self::ContinueBatch) {
-            return self;
-        }
-        let delay = |amount: Option<u64>, rate| {
-            amount.map_or(Duration::ZERO, |amount| Duration::from_secs(amount.div_ceil(rate)))
-        };
-        let charge = STATEMENT_CHARGE
-            .saturating_mul(cost.statements)
-            .max(delay(cost.bytes, BYTES_PER_SECOND_OF_REST))
-            .max(delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST))
-            .max(delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST));
-        Self::Settled { charge, continue_batch: matches!(self, Self::ContinueBatch) }
+    pub fn focused(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Self {
+        Self { batch: measured_rest(budget, elapsed, cost), focus: RESOURCE_GAP, heavy: RESOURCE_GAP }
     }
+}
 
-    pub(super) fn continues_batch(&self) -> bool {
-        matches!(self, Self::ContinueBatch | Self::Settled { continue_batch: true, .. })
+fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Duration {
+    if !ScheduleClass::bounded(budget) {
+        return RESOURCE_GAP;
     }
-
-    pub(super) fn batch_gap(&self, schedule: &FleetSchedule, elapsed: Duration) -> Duration {
-        let work = match self {
-            Self::Settled { charge, .. } => elapsed.max(*charge),
-            _ => elapsed,
-        };
-        work.clamp(ScheduleClass::healthy_gap(schedule), RESOURCE_GAP)
-    }
+    let delay =
+        |amount: Option<u64>, rate| amount.map_or(Duration::ZERO, |amount| Duration::from_secs(amount.div_ceil(rate)));
+    elapsed
+        .max(STATEMENT_CHARGE.saturating_mul(cost.statements))
+        .max(delay(cost.bytes, BYTES_PER_SECOND_OF_REST))
+        .max(delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST))
+        .max(delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST))
+        .clamp(MIN_HEALTHY_GAP, RESOURCE_GAP)
 }

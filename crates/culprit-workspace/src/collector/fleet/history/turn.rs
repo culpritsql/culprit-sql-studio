@@ -38,11 +38,12 @@ impl Turn {
         if span <= TimeDelta::zero() {
             return Err(locate_error!(state_failed()));
         }
-        // Leave time before the next expected close. A historical interval
-        // still needs a bounded opportunity to fill persistent cache misses.
+        // Reserve time before the next close only while that close is ahead.
+        // Once it has passed, the native interval width no longer measures
+        // how long separate text and plan admissions can take.
         let next_close = (until - now) + span;
         let duration = if next_close <= TimeDelta::zero() {
-            CATCH_UP_SLICE.min(span)
+            CATCH_UP_SLICE
         } else {
             let reserve = CLOSE_RESERVE.min(span / 4);
             (next_close - reserve).clamp(TimeDelta::zero(), MAX_TURN)

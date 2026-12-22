@@ -1,6 +1,7 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 
 use super::*;
+use crate::collector::fleet::admission_state::ResourceDeadlines;
 use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
 use culprit_protocol::{CollectionBudget, SourceWorkState};
@@ -15,10 +16,14 @@ fn job_state(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<J
     })
 }
 fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<ResourceState> {
+    let deadlines = ResourceDeadlines {
+        heavy: resource.due,
+        focus: resource.focus_due,
+        batch: resource.batch_due,
+        poll: resource.poll_due,
+    };
     Ok(ResourceState {
-        delay: Delay::new(resource.due, now, wall)?,
-        batch_delay: Delay::new(resource.batch_due, now, wall)?,
-        poll_delay: Delay::new(resource.poll_due, now, wall)?,
+        delays: deadlines.checkpoint(now, wall)?,
         pressure_failures: resource.pressure_failures,
         attempts: resource.attempts,
         max_reservation_ms: resource
@@ -94,11 +99,13 @@ impl Scheduler {
             now.checked_add(self.work(active)?.reservation()).ok_or_else(|| locate_error!(state_failed()))?;
         let mut update = match active {
             WorkKey::Scheduled { key } => {
-                let completion = self.completion(self.static_index(key)?, completion_at, &Outcome::Failed)?;
+                let completion =
+                    self.completion(self.static_index(key)?, completion_at, &Outcome::Failed, ReadCost::default())?;
                 self.static_update(&completion.job, &completion.resource, completion.family_due, now, wall)?
             }
             WorkKey::Focused { key } => {
-                let mut completion = self.focus_completion(key, completion_at, &Outcome::Failed)?;
+                let mut completion =
+                    self.focus_completion(key, completion_at, &Outcome::Failed, ReadCost::default())?;
                 completion.pending.status = FocusStatus::Admitted;
                 completion.pending.source_work = SourceWorkState::Active;
                 self.focus_update(&completion.pending, &completion.family, &completion.resource, now, wall)?
@@ -205,6 +212,7 @@ impl Scheduler {
         Ok(ScheduleClock {
             revision,
             sequence: self.sequence,
+            yield_to_background: self.yield_to_background,
             wall: self.clock.as_ref().map_or(wall, |previous| wall.max(previous.wall)),
             pending_job: None,
         })
@@ -213,6 +221,7 @@ impl Scheduler {
         let wanted = self.clock.as_ref().map_or(Some(0), |previous| previous.revision.checked_add(1));
         if wanted != Some(clock.revision)
             || clock.sequence != self.sequence
+            || clock.yield_to_background != self.yield_to_background
             || !valid_wall(clock.wall)
             || self.clock.as_ref().is_some_and(|previous| clock.wall < previous.wall)
             || clock.pending_job.as_ref() != self.active.as_ref().map(|admission| &admission.key)

@@ -1,7 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, Duration, FocusedJob, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+    BTreeMap, Duration, FocusedJob, RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler,
+    native_reservation,
 };
 use std::cmp::Ordering;
 
@@ -43,12 +44,20 @@ impl Deadlines {
 pub(super) struct PeriodicDeadlines<'a> {
     periodic: Deadlines,
     incidents: Deadlines,
+    heavy: Deadlines,
     last_turn: BTreeMap<&'a str, u64>,
 }
 
 impl PeriodicDeadlines<'_> {
     pub(super) fn permits(&self, job: &FocusedJob, start: Duration) -> bool {
-        self.periodic.permits(&job.resource, start, native_reservation(&job.budget))
+        let fits = |limits: &Deadlines| limits.permits(&job.resource, start, native_reservation(&job.budget));
+        if ScheduleClass::bounded(&job.budget) {
+            // Short investigations and short background batches take turns in the
+            // same opening. Neither can preempt a poll or displace a long read.
+            fits(&self.incidents) && fits(&self.heavy)
+        } else {
+            fits(&self.periodic)
+        }
     }
 
     /// Poll deadlines have already been protected at admission. Age the work
@@ -124,6 +133,7 @@ impl Scheduler {
     }
 
     fn waiting_batch_reservation(&self, now: Duration) -> Option<Duration> {
+        let focus = self.active.as_ref().and_then(|admitted| admitted.waiting_focus);
         self.jobs
             .iter()
             .filter(|job| {
@@ -133,6 +143,7 @@ impl Scheduler {
                     && self.periodic_ready_at(job) <= now
             })
             .map(|job| native_reservation(&job.job.schedule.budget))
+            .chain(focus)
             .max()
     }
 
@@ -148,6 +159,8 @@ impl Scheduler {
             deadlines.periodic.protect(&pending.job.resource, due, class.after_focus());
             if class == ScheduleClass::Incident {
                 deadlines.incidents.protect(&pending.job.resource, due, ScheduleClass::poll_gap());
+            } else if !ScheduleClass::short_batch(&pending.job.schedule) {
+                deadlines.heavy.protect(&pending.job.resource, due, RESOURCE_GAP);
             }
         }
         deadlines

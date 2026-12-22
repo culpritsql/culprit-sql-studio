@@ -92,6 +92,7 @@ impl Scheduler {
         self.focused = focused;
         self.focused_families = focused_families;
         self.sequence = state.clock.sequence;
+        self.yield_to_background = state.clock.yield_to_background;
         self.completed = state.clock.pending_job.clone();
         self.clock = Some(state.clock);
         Ok(())
@@ -236,14 +237,15 @@ fn restore_resources(
                 return Err(locate_error!(state_failed()));
             }
             let pending = interrupted.is_some_and(|work| work.resource() == key);
-            let (due, batch_due, poll_due) =
+            let deadlines =
                 saved.restore_deadlines(&state.clock, now, wall, pending, max_reservation + MAX_FAILURE_DELAY)?;
             Ok((
                 key.clone(),
                 ResourceAdmission {
-                    due,
-                    batch_due,
-                    poll_due,
+                    due: deadlines.heavy,
+                    focus_due: deadlines.focus,
+                    batch_due: deadlines.batch,
+                    poll_due: deadlines.poll,
                     pressure_failures: saved.pressure_failures,
                     attempts: saved.attempts,
                     max_reservation,

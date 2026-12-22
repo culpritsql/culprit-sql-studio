@@ -264,7 +264,7 @@ impl<'a> FleetRunner<'a> {
                 || matches!(&job, scheduler::Work::Scheduled(job)
                     if investigations::is_baseline(job));
             let result = self.execute_work(&job, admitted_at, cancellation).await?;
-            self.scheduler.finish(self.started.elapsed(), result.outcome)?;
+            self.scheduler.finish_with_cost(self.started.elapsed(), result.outcome, result.cost)?;
             self.save_completion().await?;
             self.analyze_pending(cancellation).await?;
             if maintain_investigations {
@@ -321,7 +321,6 @@ impl<'a> FleetRunner<'a> {
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
         match job {
             scheduler::Work::Scheduled(job) => {
-                self.investigations.starting_baseline(job);
                 let result =
                     work::execute(&backend, self.journal, &mut self.storage, job, cancellation, chrono::Utc::now())
                         .await?;

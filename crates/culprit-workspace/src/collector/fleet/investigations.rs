@@ -1,7 +1,7 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
 
 use culprit_model::error_detail::CollectionStop;
-use culprit_protocol::{CollectionStatus, CollectionSubject};
+use culprit_protocol::{CollectionStatus, CollectionSubject, FleetWork};
 mod evidence;
 mod execution;
 mod planning;
@@ -45,12 +45,6 @@ impl Investigations {
         planning::PLANNING_TIME
     }
 
-    pub fn starting_baseline(&mut self, job: &Job) {
-        if is_baseline(job) {
-            self.bindings.invalidate(&job.target);
-        }
-    }
-
     pub async fn completed_baseline(
         &mut self,
         job: &Job,
@@ -58,6 +52,26 @@ impl Investigations {
         route: Option<&str>,
         outbox: &mut crate::collector::outbox::Outbox,
     ) -> Result<()> {
+        if !is_baseline(job) {
+            return Ok(());
+        }
+        // A checkpoint skip reads no source. Successful metadata and body steps
+        // can preserve an existing route, but can never establish a new one.
+        if result.event.status == CollectionStatus::Complete {
+            match result.event.work {
+                FleetWork::SkipCommitted => return Ok(()),
+                FleetWork::DiscoverIntervals | FleetWork::ReadDefinitions
+                    if self
+                        .bindings
+                        .get(&job.target)
+                        .is_some_and(|binding| Some(binding.revision.as_str()) == route) =>
+                {
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        self.bindings.invalidate(&job.target);
         if shared_owner_baseline(job)
             && result.event.status == CollectionStatus::Complete
             && let (Some(capture), Some(source), Some(revision)) = (&result.event.capture, &result.source, route)

@@ -77,7 +77,6 @@ impl Runtime {
             panic!("the initial periodic baseline runs before any targeted work")
         };
         self.persist_admission().await;
-        self.investigations.starting_baseline(&job);
         let admitted = AdmittedBackend::new(&self.fixture.backend, Instant::now());
         let result = work::execute(
             &admitted,
@@ -636,5 +635,47 @@ async fn unqualified_catalog_or_refused_cost_artifact_never_enrolls_or_opens_a_f
         if unqualified {
             assert_eq!(runtime.fixture.backend.components.load(Ordering::SeqCst), 0);
         }
+    }
+}
+
+#[tokio::test]
+async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_matches() {
+    use culprit_protocol::{FleetCollectionEvent, FleetWork};
+    let mut runtime = Runtime::new().await;
+    let mut scheduler = Scheduler::new(&runtime.fixture.inventory, "one").unwrap();
+    let Work::Scheduled(mut job) = scheduler.take(std::time::Duration::ZERO).unwrap().unwrap() else {
+        panic!("missing baseline")
+    };
+    job.schedule.collection = ScheduledCollection::QueryHistory { lookback_seconds: 7200, reconcile_seconds: 7200 };
+    let revision = runtime.investigations.bindings.get(&job.target).unwrap().revision.clone();
+    let mut step = work::WorkResult {
+        event: FleetCollectionEvent {
+            target: job.target.clone(),
+            connection: job.connection.clone(),
+            schedule: "history".into(),
+            work: FleetWork::SkipCommitted,
+            status: CollectionStatus::Complete,
+            native_coverage: None,
+            capture: None,
+            error_code: None,
+            diagnostic: None,
+            gap: None,
+        },
+        source: None,
+        cost: Default::default(),
+        outcome: Outcome::More,
+        pause_all: false,
+    };
+    for (work, route, bound) in [
+        (FleetWork::SkipCommitted, None, true),
+        (FleetWork::DiscoverIntervals, Some(revision.as_str()), true),
+        (FleetWork::ReadDefinitions, Some(revision.as_str()), true),
+        (FleetWork::ReadDefinitions, Some("different-route"), false),
+        (FleetWork::SkipCommitted, None, false),
+        (FleetWork::DiscoverIntervals, Some(revision.as_str()), false),
+    ] {
+        step.event.work = work;
+        runtime.investigations.completed_baseline(&job, &step, route, &mut runtime.fixture.outbox).await.unwrap();
+        assert_eq!(runtime.investigations.bindings.get(&job.target).is_some(), bound);
     }
 }

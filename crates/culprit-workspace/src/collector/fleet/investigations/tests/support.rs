@@ -162,6 +162,7 @@ pub(in crate::collector::fleet::investigations) struct Backend {
     pub(in crate::collector::fleet::investigations) cancel: Option<CancellationToken>,
     pub(in crate::collector::fleet::investigations) changed: AtomicBool,
     pub(in crate::collector::fleet::investigations) route_error: Option<culprit_model::Error>,
+    pub(in crate::collector::fleet::investigations) preflight_error: Option<culprit_model::Error>,
     pub(in crate::collector::fleet::investigations) activity: Frame,
     pub(in crate::collector::fleet::investigations) shared: Option<Frame>,
     pub(in crate::collector::fleet::investigations) current_work: Option<Frame>,
@@ -261,6 +262,11 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
             assert_eq!(connection, "saved-source");
             admission.window.check_start()?;
             assert_eq!(admission.route_revision.as_deref(), Some(self.revision.as_str()));
+            if admission.investigation.is_some()
+                && let Some(error) = &self.preflight_error
+            {
+                return Err(error.clone());
+            }
             let frame = match &request.selection {
                 CollectionSelection::Activity { focus: None } => {
                     assert!(admission.investigation.is_none());
@@ -698,6 +704,7 @@ impl Harness {
                 cancel: None,
                 changed: AtomicBool::new(false),
                 route_error: None,
+                preflight_error: None,
                 activity,
                 shared,
                 current_work: None,

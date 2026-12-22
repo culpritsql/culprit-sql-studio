@@ -56,7 +56,10 @@ fn reserve(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) -> Wor
     work
 }
 fn finish(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64, outcome: Outcome) {
-    scheduler.finish(seconds(at), outcome).unwrap();
+    finish_with_cost(scheduler, state, at, outcome, ReadCost::default());
+}
+fn finish_with_cost(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64, outcome: Outcome, cost: ReadCost) {
+    scheduler.finish_with_cost(seconds(at), outcome, cost).unwrap();
     let update = scheduler.completion_checkpoint(seconds(at), wall(at as i64)).unwrap();
     persist(scheduler, state, update);
 }
@@ -326,7 +329,7 @@ fn interrupted_focus_never_earns_downtime_or_erases_its_durable_native_reservati
 }
 
 #[test]
-fn measured_batches_never_accelerate_focused_admission_or_an_interrupted_source() {
+fn bounded_focus_shares_measured_rest_but_an_interrupted_source_keeps_its_full_reservation() {
     let mut inventory = single_target(600);
     let schedules = &mut inventory.targets[0].schedules;
     schedules[0].budget.total_timeout_ms = 15_000;
@@ -344,28 +347,77 @@ fn measured_batches_never_accelerate_focused_admission_or_an_interrupted_source(
     persist(&mut crashed, &mut interrupted, checkpoint);
     assert_eq!(crashed.wait(Duration::ZERO), seconds(82));
 
-    finish(
+    finish_with_cost(
         &mut scheduler,
         &mut state,
         3,
-        Outcome::Complete.with_cost(culprit_protocol::read_metrics::ReadCost { statements: 80, ..Default::default() }),
+        Outcome::Complete,
+        ReadCost { statements: 80, ..Default::default() },
     );
     let focus = job(&inventory, "short-batch", "page-target");
     enqueue(&mut scheduler, &mut state, focus.clone(), 3);
     for wall_time in [2, 3] {
         let mut resumed = Scheduler::new(&inventory, "one").unwrap();
         resumed.restore(state.clone(), Duration::ZERO, wall(wall_time)).unwrap();
-        assert_eq!(resumed.focus_ready_at(&resumed.focused[&focus.key]), seconds(60));
+        assert_eq!(resumed.focus_ready_at(&resumed.focused[&focus.key]), seconds(8));
         assert_eq!(resumed.wait(Duration::ZERO), seconds(8));
-        assert!(matches!(resumed.take(seconds(8)).unwrap(), Some(Work::Scheduled(_))));
+        assert!(matches!(resumed.take(seconds(8)).unwrap(), Some(Work::Focused(_))));
     }
-    for (delay, observed) in [(1, 3), (61, 3), (8, 2)] {
+    for (field, value) in [
+        ("batch_ms", serde_json::json!(1_000)),
+        ("batch_ms", serde_json::json!(61_000)),
+        ("focus_ms", serde_json::json!(7_999)),
+        ("observed_at", serde_json::json!(wall(4))),
+    ] {
         let mut invalid = state.clone();
-        invalid.resources.get_mut("shared").unwrap().batch_delay =
-            Delay::new(seconds(delay), Duration::ZERO, wall(observed)).unwrap();
+        let resource = invalid.resources.get_mut("shared").unwrap();
+        let mut serialized = serde_json::to_value(&*resource).unwrap();
+        serialized["delays"][field] = value;
+        *resource = serde_json::from_value(serialized).unwrap();
         let mut resumed = Scheduler::new(&inventory, "one").unwrap();
         assert!(resumed.restore(invalid, Duration::ZERO, wall(3)).is_err());
     }
+}
+
+#[test]
+fn a_settled_denial_keeps_measured_pool_rest_and_its_own_retry_across_restart() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    for target in &mut fleet.targets {
+        let budget = &mut target.schedules[0].budget;
+        budget.total_timeout_ms = 15_000;
+        budget.statement_timeout_ms = 1_000;
+        budget.max_queries = 8;
+    }
+    let (mut scheduler, mut state) = initialize(&fleet);
+    reserve(&mut scheduler, &mut state, 0);
+    let cost = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(81), ..Default::default() };
+    finish_with_cost(&mut scheduler, &mut state, 1, Outcome::ReadUnavailable, cost);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(1)).unwrap();
+    assert_eq!(resumed.jobs[0].failures, 1);
+    assert_eq!(resumed.jobs[0].due, seconds(60));
+    assert_eq!(resumed.wait(Duration::ZERO), seconds(5));
+    assert!(resumed.take(seconds(4)).unwrap().is_none());
+    let Some(Work::Scheduled(job)) = resumed.take(seconds(5)).unwrap() else { panic!("missing sibling poll") };
+    assert_eq!(job.target, "b");
+}
+
+#[test]
+fn a_settled_denial_cannot_release_an_existing_pool_pressure_delay() {
+    let mut inventory = single_target(60);
+    inventory.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
+    let (mut scheduler, mut state) = initialize(&inventory);
+    for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (180, Outcome::ReadUnavailable)] {
+        reserve(&mut scheduler, &mut state, at);
+        finish(&mut scheduler, &mut state, at, outcome);
+    }
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(180)).unwrap();
+    assert_eq!(resumed.resources["shared"].pressure_failures, 2);
+    assert_eq!(resumed.resources["shared"].poll_due, seconds(120));
+    assert_eq!(resumed.jobs[0].failures, 3);
+    assert_eq!(resumed.wait(Duration::ZERO), seconds(240));
 }
 
 #[test]
@@ -708,3 +760,80 @@ fn restore_rejects_unknown_route_duplicate_episode_and_unmatched_admitted_marker
 }
 
 mod catalogs;
+
+#[test]
+fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {
+    let inventory = super::tests::pools::busy_shard();
+    let (mut scheduler, mut state) = initialize(&inventory);
+    assert_eq!(scheduler.jobs.len(), 115);
+    let mut now = 0;
+    let mut enqueued = None;
+    let mut focused = Vec::new();
+    let mut polls = BTreeMap::<_, Vec<u64>>::new();
+    let mut histories = BTreeMap::<_, Vec<u64>>::new();
+    while now < 900 {
+        if enqueued.is_none() && now >= 65 {
+            enqueued = Some(now);
+            for (index, budget_ms) in [15_000, 5_000, 5_000].into_iter().enumerate() {
+                let mut followup = job(&inventory, &format!("episode-{index}"), "request-work");
+                followup.budget.total_timeout_ms = budget_ms;
+                enqueue(&mut scheduler, &mut state, followup, now);
+            }
+        }
+        now += scheduler.wait(seconds(now)).as_secs();
+        let (elapsed, outcome) = match reserve(&mut scheduler, &mut state, now) {
+            Work::Focused(pending) => {
+                focused.push(now);
+                (3, Outcome::FocusedComplete { result: result(&pending.key) })
+            }
+            Work::Scheduled(pending) => match pending.schedule.collection {
+                ScheduledCollection::Activity { .. } => {
+                    polls.entry(pending.target).or_default().push(now);
+                    (1, Outcome::Complete)
+                }
+                ScheduledCollection::DeadlockHistory { .. } => (1, Outcome::ReadUnavailable),
+                ScheduledCollection::QueryHistory { .. } => {
+                    histories.entry(pending.target).or_default().push(now);
+                    (4, Outcome::ContinueBatch)
+                }
+                _ => (2, Outcome::Complete),
+            },
+        };
+        now += elapsed;
+        finish(&mut scheduler, &mut state, now, outcome);
+    }
+    assert_eq!(focused.len(), 3, "{focused:?}");
+    assert!(focused[0] <= enqueued.unwrap() + 60, "{focused:?}");
+    assert!(focused[2] <= enqueued.unwrap() + 300, "{focused:?}");
+    assert!(focused.windows(2).all(|pair| pair[1] - pair[0] >= 63));
+    assert_eq!(polls.len(), 5);
+    assert_eq!(histories.len(), 5);
+    for times in polls.values() {
+        assert!(times.len() >= 12 && times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{times:?}");
+    }
+    for times in histories.values() {
+        assert!(times.len() >= 5, "{times:?}");
+    }
+}
+
+#[test]
+fn a_focused_read_pays_its_measured_rest_and_preserves_a_periodic_turn_across_restart() {
+    let mut fleet = single_target(120);
+    let schedule = &mut fleet.targets[0].schedules[0];
+    schedule.collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+    schedule.budget.total_timeout_ms = 15_000;
+    let (mut scheduler, mut state) = initialize(&fleet);
+    for recipe in ["blocker", "request-work"] {
+        enqueue(&mut scheduler, &mut state, job(&fleet, recipe, recipe), 0);
+    }
+    let Work::Focused(first) = reserve(&mut scheduler, &mut state, 0) else { panic!("first follow-up") };
+    let cost = ReadCost { cpu_ms: Some(161), ..Default::default() };
+    finish_with_cost(&mut scheduler, &mut state, 2, Outcome::FocusedComplete { result: result(&first.key) }, cost);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(2)).unwrap();
+    assert_eq!(resumed.resources["shared"].batch_due, seconds(9));
+    assert_eq!(resumed.resources["shared"].focus_due, seconds(60));
+    assert!(resumed.take(seconds(8)).unwrap().is_none());
+    // A delayed wake now has both lanes available. The next turn belongs to periodic work.
+    assert!(matches!(resumed.take(seconds(60)).unwrap(), Some(Work::Scheduled(_))));
+}

@@ -168,7 +168,8 @@ pub(super) async fn step(
     pending.next += results.len();
     journal.settle_definitions(&job.key, &route, offset, checkpoint, results).await?;
     let mut progress = metadata_result(job, FleetWork::ReadDefinitions, true);
-    progress.outcome = Outcome::ContinueBatch.with_cost(batch.cost);
+    progress.outcome = Outcome::ContinueBatch;
+    progress.cost = batch.cost;
     Ok(progress)
 }
 
@@ -216,6 +217,24 @@ mod tests {
             observed_until: "2020-01-01T00:00:01Z".into(),
             database_writable: Some(writable),
         }
+    }
+
+    #[test]
+    fn a_short_historical_interval_can_finish_both_text_and_plan_reads_across_a_restart() {
+        let now = super::super::parse_time("2026-12-01T10:00:00Z").unwrap();
+        let interval = TelemetryInterval {
+            native_id: "1".into(),
+            from: (now - TimeDelta::minutes(3)).to_rfc3339(),
+            until: (now - TimeDelta::minutes(2)).to_rfc3339(),
+        };
+        let turn = Turn::first(&interval, now, &[], 250).unwrap();
+        let mut pending = Pending::new(&context(true), &digest(b"route"), 2, turn).unwrap();
+        assert!(pending.ready(now + TimeDelta::seconds(31)));
+        pending.next = 1;
+        let checkpoint = serde_json::to_vec(&pending).unwrap();
+        let pending: Pending = serde_json::from_slice(&checkpoint).unwrap();
+        assert!(pending.ready(now + TimeDelta::seconds(62)));
+        assert!(!pending.ready(now + TimeDelta::minutes(12)));
     }
 
     #[test]

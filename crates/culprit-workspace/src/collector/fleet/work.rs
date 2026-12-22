@@ -2,7 +2,7 @@ use super::{
     admission::AdmittedBackend,
     history,
     journal::FleetJournal,
-    scheduler::{FocusedJob, HistoryLane, Job, Outcome, state_failed},
+    scheduler::{FocusedJob, HistoryLane, Job, Outcome, recorded_cost, state_failed},
     storage::CaptureStorage,
     windows,
 };
@@ -35,6 +35,7 @@ pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,
     pub source: Option<CollectionDescription>,
     pub outcome: Outcome,
+    pub cost: culprit_protocol::read_metrics::ReadCost,
     pub pause_all: bool,
 }
 pub(super) struct WorkIdentity<'a> {
@@ -125,10 +126,12 @@ pub(super) fn completed_for(
     if manifest.status == CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed) {
         return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
+    let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
     let outcome = match manifest.status {
-        CollectionStatus::Complete => on_complete.with_measurements(&manifest),
-        CollectionStatus::Incomplete(stopped) => retry_outcome(stopped),
+        CollectionStatus::Complete => on_complete,
+        CollectionStatus::Incomplete(stopped) => retry_outcome(stopped, error_code, Some(SourceWorkState::Quiescent)),
     };
+    let cost = recorded_cost(&manifest);
     let native_coverage = manifest
         .description
         .as_ref()
@@ -145,7 +148,6 @@ pub(super) fn completed_for(
             }
         });
     let diagnostic = diagnostic.filter(|_| manifest.status != CollectionStatus::Complete).map(|value| *value);
-    let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
     Ok(WorkResult {
         source: manifest.description,
         event: FleetCollectionEvent {
@@ -161,6 +163,7 @@ pub(super) fn completed_for(
             gap,
         },
         outcome,
+        cost,
         pause_all: false,
     })
 }
@@ -201,7 +204,7 @@ pub(super) fn failure_for(
         return Err(error);
     }
     let stopped = CollectionStop::from_error(&error);
-    let outcome = retry_outcome(stopped);
+    let outcome = retry_outcome(stopped, Some(error.code), source_work);
     Ok(WorkResult {
         source: None,
         event: FleetCollectionEvent {
@@ -217,13 +220,20 @@ pub(super) fn failure_for(
             gap,
         },
         outcome,
+        cost: Default::default(),
         pause_all: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Capacity)),
     })
 }
-fn retry_outcome(stopped: CollectionStop) -> Outcome {
+fn retry_outcome(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Outcome {
     match stopped {
         CollectionStop::SourceNotReady => Outcome::NotReady,
         CollectionStop::Pressure | CollectionStop::PressureUnavailable => Outcome::Pressure,
+        CollectionStop::SourceUnavailable
+            if matches!(code, Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied))
+                && matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) =>
+        {
+            Outcome::ReadUnavailable
+        }
         _ => Outcome::Failed,
     }
 }
@@ -243,6 +253,38 @@ mod tests {
     use culprit_protocol::{CollectionStatus, CollectionTarget, FleetWork, SourceWorkState};
 
     use super::*;
+
+    #[test]
+    fn only_a_settled_capability_error_can_release_the_pool_early() {
+        let fail = |code, state| {
+            failure_for(
+                WorkIdentity { target: "target", connection: "source", schedule: "recipe" },
+                FleetWork::Capture,
+                Error::new(code, String::new()),
+                None,
+                state,
+            )
+        };
+        for code in [ErrorCode::Unsupported, ErrorCode::PermissionDenied] {
+            for state in [SourceWorkState::NotStarted, SourceWorkState::Quiescent] {
+                let retry = fail(code, Some(state)).unwrap();
+                assert!(matches!(retry.outcome, Outcome::ReadUnavailable));
+                assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::SourceUnavailable));
+                assert_eq!(retry.event.error_code, Some(code));
+            }
+            assert!(matches!(fail(code, None).unwrap().outcome, Outcome::Failed));
+            for state in [SourceWorkState::Active, SourceWorkState::Unconfirmed] {
+                let error = fail(code, Some(state)).err().unwrap();
+                assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+            }
+            for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
+                let outcome = retry_outcome(stop, Some(code), Some(SourceWorkState::Quiescent));
+                assert!(matches!(outcome, Outcome::Pressure));
+            }
+        }
+        let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();
+        assert!(matches!(unknown.outcome, Outcome::Failed));
+    }
 
     #[test]
     fn a_timeout_can_retry_only_after_an_explicit_capture_owner_proves_its_settlement() {

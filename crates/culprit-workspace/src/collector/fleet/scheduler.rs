@@ -4,6 +4,7 @@ use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_protocol::read_metrics::ReadCost;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState, collector_fleet::MAX_TARGET_SCHEDULES,
 };
@@ -21,6 +22,7 @@ pub(super) use super::admission_state::{
     ScheduleState, ScheduleUpdate, WorkKey, focus_family_key, state_failed, valid_attempt, valid_wall,
 };
 pub(crate) use cadence::ScheduleClass;
+pub(super) use cadence::recorded_cost;
 pub(crate) use checkpoint::native_reservation;
 use deadlines::PeriodicDeadlines;
 pub(super) use focus::{FocusEnrollment, Work, focused_job, matches_intent};
@@ -67,10 +69,8 @@ pub(super) enum Outcome {
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
     ContinueBatch,
-    Settled {
-        charge: Duration,
-        continue_batch: bool,
-    },
+    /// A confirmed capability or permission failure belongs to this read, not the pool.
+    ReadUnavailable,
     Failed,
     Pressure,
     Skipped {
@@ -95,6 +95,7 @@ pub(super) enum FocusRetry {
 enum OutcomeKind {
     Complete,
     NotReady,
+    ReadUnavailable,
     Failed,
     Pressure,
     Skipped { more: bool },
@@ -102,7 +103,9 @@ enum OutcomeKind {
 impl OutcomeKind {
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::Pressure => previous.checked_add(1).ok_or_else(|| locate_error!(state_failed())),
+            Self::Failed | Self::ReadUnavailable | Self::Pressure => {
+                previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
+            }
             Self::NotReady => Ok(previous),
             Self::Complete | Self::Skipped { .. } => Ok(0),
         }
@@ -111,10 +114,9 @@ impl OutcomeKind {
 impl Outcome {
     fn kind(&self) -> OutcomeKind {
         match self {
-            Self::Complete | Self::More | Self::ContinueBatch | Self::Settled { .. } | Self::FocusedComplete { .. } => {
-                OutcomeKind::Complete
-            }
+            Self::Complete | Self::More | Self::ContinueBatch | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
+            Self::ReadUnavailable => OutcomeKind::ReadUnavailable,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -125,6 +127,7 @@ impl Outcome {
 struct ResourceAdmission {
     due: Duration,
     batch_due: Duration,
+    focus_due: Duration,
     poll_due: Duration,
     pressure_failures: u32,
     attempts: u64,
@@ -133,6 +136,7 @@ struct ResourceAdmission {
 struct Admission {
     key: WorkKey,
     started: Duration,
+    waiting_focus: Option<Duration>,
 }
 pub(super) struct Scheduler {
     jobs: Vec<ScheduledJob>,
@@ -142,6 +146,7 @@ pub(super) struct Scheduler {
     resources: BTreeMap<String, ResourceAdmission>,
     families: BTreeMap<String, Duration>,
     sequence: u64,
+    yield_to_background: bool,
     active: Option<Admission>,
     completed: Option<WorkKey>,
     clock: Option<ScheduleClock>,
@@ -231,6 +236,7 @@ impl Scheduler {
             resources,
             families,
             sequence,
+            yield_to_background: false,
             active: None,
             completed: None,
             clock: None,
@@ -247,6 +253,13 @@ impl Scheduler {
             return Err(locate_error!(state_failed()));
         }
         let deadlines = self.periodic_deadlines();
+        let scheduled = self
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, pending)| self.periodic_admission_at(pending, now, &deadlines) == Some(now))
+            .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
+            .map(|(index, _)| index);
         let selected_focus = self
             .focused
             .iter()
@@ -254,32 +267,45 @@ impl Scheduler {
             .min_by(|(left_key, left), (right_key, right)| {
                 left.turn.cmp(&right.turn).then_with(|| left_key.cmp(right_key))
             })
-            .map(|(key, _)| key.clone());
+            .map(|(key, _)| key.clone())
+            .filter(|_| {
+                !self.yield_to_background
+                    || scheduled.is_none_or(|index| !ScheduleClass::short_batch(&self.jobs[index].job.schedule))
+            });
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let work = if let Some(key) = selected_focus {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
+            self.yield_to_background = true;
             Work::Focused(pending.job.clone())
         } else {
-            let selected = self
-                .jobs
-                .iter()
-                .enumerate()
-                .filter(|(_, pending)| self.periodic_admission_at(pending, now, &deadlines) == Some(now))
-                .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
-                .map(|(index, _)| index);
-            let Some(index) = selected else {
-                return Ok(None);
-            };
+            let Some(index) = scheduled else { return Ok(None) };
+            if ScheduleClass::for_schedule(&self.jobs[index].job.schedule) == ScheduleClass::Background {
+                self.yield_to_background = false;
+            }
             self.jobs[index].turn = self.sequence;
             Work::Scheduled(self.jobs[index].job.clone())
         };
         self.sequence = next_sequence;
-        self.active = Some(Admission { key: work.key(), started: now });
+        let waiting_focus = self
+            .focused
+            .values()
+            .filter(|pending| {
+                pending.status == FocusStatus::Pending
+                    && ScheduleClass::bounded(&pending.job.budget)
+                    && self.focus_ready_at(pending) <= now
+                    && allowed(&pending.job)
+            })
+            .map(|pending| native_reservation(&pending.job.budget))
+            .max();
+        self.active = Some(Admission { key: work.key(), started: now, waiting_focus });
         Ok(Some(work))
     }
     pub fn finish(&mut self, now: Duration, outcome: Outcome) -> Result<()> {
+        self.finish_with_cost(now, outcome, ReadCost::default())
+    }
+    pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
         let active = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?.key.clone();
         match &active {
             WorkKey::Scheduled { key } => {
@@ -287,27 +313,30 @@ impl Scheduler {
                     return Err(locate_error!(state_failed()));
                 }
                 let index = self.static_index(key)?;
-                let completion = self.completion(index, now, &outcome)?;
+                let completion = self.completion(index, now, &outcome, cost)?;
                 self.resources.insert(completion.job.job.resource.clone(), completion.resource);
                 if let Some(due) = completion.family_due {
                     self.families.insert(completion.job.job.family.clone(), due);
                 }
                 self.jobs[index] = completion.job;
             }
-            WorkKey::Focused { key } => self.finish_focus(key, now, &outcome)?,
+            WorkKey::Focused { key } => self.finish_focus(key, now, &outcome, cost)?,
         }
         self.active = None;
         self.completed = Some(active);
         Ok(())
     }
-    fn completion(&self, index: usize, now: Duration, outcome: &Outcome) -> Result<Completion> {
-        let mut pending = self.jobs[index].clone();
+    fn elapsed(&self, now: Duration) -> Result<Duration> {
         let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
-        let elapsed = now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))?;
+        now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))
+    }
+    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion> {
+        let mut pending = self.jobs[index].clone();
+        let elapsed = self.elapsed(now)?;
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         let kind = outcome.kind();
         pending.failures = kind.failures_after(pending.failures)?;
-        pending.continuation = outcome.continues_batch() && pending.supports_continuation()?;
+        pending.continuation = matches!(outcome, Outcome::ContinueBatch) && pending.supports_continuation()?;
         let delay = pending.next_delay(outcome);
         pending.due = now.saturating_add(delay);
         if matches!(kind, OutcomeKind::Complete) {
@@ -316,10 +345,9 @@ impl Scheduler {
         pending.protected_deadline = catalog::deadline(&pending.job.schedule, pending.due)?;
         let resource = self.resource_completion(
             &pending.job.resource,
-            ScheduleClass::for_schedule(&pending.job.schedule),
             now,
             kind,
-            outcome.batch_gap(&pending.job.schedule, elapsed),
+            cadence::Spacing::periodic(&pending.job.schedule, elapsed, cost),
             native_reservation(&pending.job.schedule.budget),
         )?;
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
@@ -372,10 +400,9 @@ impl Scheduler {
     fn resource_completion(
         &self,
         key: &str,
-        class: ScheduleClass,
         now: Duration,
         outcome: OutcomeKind,
-        batch_gap: Duration,
+        spacing: cadence::Spacing,
         reservation: Duration,
     ) -> Result<ResourceAdmission> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
@@ -391,12 +418,18 @@ impl Scheduler {
                     resource.pressure_failures = 0;
                     ScheduleClass::poll_gap()
                 }
-                OutcomeKind::NotReady => failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures),
+                OutcomeKind::ReadUnavailable if resource.pressure_failures == 0 => spacing.batch,
+                OutcomeKind::ReadUnavailable | OutcomeKind::NotReady => {
+                    failure_delay(MIN_RESOURCE_GAP_SECONDS, resource.pressure_failures)
+                }
                 _ => RESOURCE_GAP,
             };
             resource.poll_due = now.checked_add(poll_delay).ok_or_else(|| locate_error!(state_failed()))?;
-            let batch_delay = poll_delay.max(batch_gap);
-            let delay = batch_delay.max(class.after_focus());
+            let batch_delay = poll_delay.max(spacing.batch);
+            let focus_delay = batch_delay.max(spacing.focus);
+            resource.focus_due =
+                resource.focus_due.max(now.checked_add(focus_delay).ok_or_else(|| locate_error!(state_failed()))?);
+            let delay = focus_delay.max(spacing.heavy);
             let due = now.checked_add(delay).ok_or_else(|| locate_error!(state_failed()))?;
             resource.due = resource.due.max(due);
             resource.batch_due =

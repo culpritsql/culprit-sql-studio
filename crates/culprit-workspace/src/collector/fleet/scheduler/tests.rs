@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject, collector_fleet::ActivityPolicy};
-mod pools;
+pub(super) mod pools;
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
@@ -75,7 +75,7 @@ fn incident_polls_keep_their_turns_while_short_background_steps_share_the_pool()
 }
 
 #[test]
-fn any_failure_blocks_incident_polls_on_the_whole_resource() {
+fn pressure_and_uncertain_failures_block_incident_polls_on_the_whole_resource() {
     for outcome in [Outcome::Pressure, Outcome::Failed] {
         let mut fleet = inventory();
         fleet.targets.truncate(2);

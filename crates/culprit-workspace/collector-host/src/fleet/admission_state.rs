@@ -107,6 +107,8 @@ pub const MAX_SCHEDULE_FAMILIES: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULE
 pub struct ScheduleClock {
     pub revision: u64,
     pub sequence: u64,
+    /// Alternate competing investigations with regular work across restarts.
+    pub yield_to_background: bool,
     pub wall: DateTime<Utc>,
     /// An uncompleted backend call has no established native end, regardless of elapsed wall time.
     pub pending_job: Option<WorkKey>,
@@ -119,10 +121,14 @@ pub struct Delay {
 }
 impl Delay {
     pub fn new(due: Duration, now: Duration, wall: DateTime<Utc>) -> Result<Self> {
+        Ok(Self { observed_at: wall, remaining_ms: Self::remaining_ms(due, now)? })
+    }
+
+    fn remaining_ms(due: Duration, now: Duration) -> Result<u64> {
         let remaining = due.saturating_sub(now);
         // Truncating a sub-millisecond delay would make the persisted admission earlier than the live one.
         let millis = remaining.as_millis() + u128::from(!remaining.subsec_nanos().is_multiple_of(1_000_000));
-        Ok(Self { observed_at: wall, remaining_ms: millis.try_into().map_err(|_| locate_error!(state_failed()))? })
+        millis.try_into().map_err(|_| locate_error!(state_failed()))
     }
     pub fn restore(
         &self,
@@ -186,12 +192,40 @@ impl JobState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceState {
-    pub delay: Delay,
-    pub batch_delay: Delay,
-    pub poll_delay: Delay,
+    pub delays: ResourceDelays,
     pub pressure_failures: u32,
     pub attempts: u64,
     pub max_reservation_ms: u64,
+}
+
+/// One settlement establishes all four delays. They must earn the same elapsed time on restart.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceDelays {
+    observed_at: DateTime<Utc>,
+    poll_ms: u64,
+    batch_ms: u64,
+    focus_ms: u64,
+    heavy_ms: u64,
+}
+
+pub struct ResourceDeadlines {
+    pub heavy: Duration,
+    pub focus: Duration,
+    pub batch: Duration,
+    pub poll: Duration,
+}
+
+impl ResourceDeadlines {
+    pub fn checkpoint(self, now: Duration, wall: DateTime<Utc>) -> Result<ResourceDelays> {
+        Ok(ResourceDelays {
+            observed_at: wall,
+            poll_ms: Delay::remaining_ms(self.poll, now)?,
+            batch_ms: Delay::remaining_ms(self.batch, now)?,
+            focus_ms: Delay::remaining_ms(self.focus, now)?,
+            heavy_ms: Delay::remaining_ms(self.heavy, now)?,
+        })
+    }
 }
 
 impl ResourceState {
@@ -202,19 +236,22 @@ impl ResourceState {
         wall: DateTime<Utc>,
         pending: bool,
         maximum: Duration,
-    ) -> Result<(Duration, Duration, Duration)> {
-        if self.poll_delay.observed_at != self.delay.observed_at
-            || self.batch_delay.observed_at != self.delay.observed_at
-            || self.poll_delay.remaining_ms > self.batch_delay.remaining_ms
-            || self.batch_delay.remaining_ms > self.delay.remaining_ms
-            || ((pending || self.pressure_failures > 0) && self.poll_delay.remaining_ms != self.delay.remaining_ms)
+    ) -> Result<ResourceDeadlines> {
+        let ResourceDelays { observed_at, poll_ms, batch_ms, focus_ms, heavy_ms } = self.delays;
+        if poll_ms > batch_ms
+            || batch_ms > focus_ms
+            || focus_ms > heavy_ms
+            || ((pending || self.pressure_failures > 0) && poll_ms != heavy_ms)
         {
             return Err(locate_error!(state_failed()));
         }
-        let due = self.delay.restore(clock, now, wall, maximum, pending)?;
-        let batch_due = self.batch_delay.restore(clock, now, wall, maximum, pending)?;
-        let poll_due = self.poll_delay.restore(clock, now, wall, maximum, pending)?;
-        Ok((due, batch_due, poll_due))
+        let restore = |remaining_ms| Delay { observed_at, remaining_ms }.restore(clock, now, wall, maximum, pending);
+        Ok(ResourceDeadlines {
+            heavy: restore(heavy_ms)?,
+            focus: restore(focus_ms)?,
+            batch: restore(batch_ms)?,
+            poll: restore(poll_ms)?,
+        })
     }
 }
 

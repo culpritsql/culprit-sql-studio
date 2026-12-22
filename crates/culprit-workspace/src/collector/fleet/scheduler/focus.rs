@@ -283,10 +283,18 @@ impl Scheduler {
     pub(super) fn focus_ready_at(&self, pending: &FocusedAdmission) -> Duration {
         pending
             .due
-            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| state.due))
+            .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
+                if ScheduleClass::bounded(&pending.job.budget) { state.focus_due } else { state.due }
+            }))
             .max(self.focused_families.get(&pending.job.family).map_or(Duration::ZERO, |family| family.due))
     }
-    pub(super) fn focus_completion(&self, key: &str, now: Duration, outcome: &Outcome) -> Result<FocusCompletion> {
+    pub(super) fn focus_completion(
+        &self,
+        key: &str,
+        now: Duration,
+        outcome: &Outcome,
+        cost: ReadCost,
+    ) -> Result<FocusCompletion> {
         let mut pending = self.focused.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         match outcome {
             Outcome::FocusedComplete { result } if result.is_valid() => {
@@ -324,16 +332,15 @@ impl Scheduler {
         family.due = pending.due;
         let resource = self.resource_completion(
             &pending.job.resource,
-            ScheduleClass::Background,
             now,
             kind,
-            RESOURCE_GAP,
+            cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost),
             native_reservation(&pending.job.budget),
         )?;
         Ok(FocusCompletion { pending, resource, family })
     }
-    pub(super) fn finish_focus(&mut self, key: &str, now: Duration, outcome: &Outcome) -> Result<()> {
-        let completion = self.focus_completion(key, now, outcome)?;
+    pub(super) fn finish_focus(&mut self, key: &str, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<()> {
+        let completion = self.focus_completion(key, now, outcome, cost)?;
         self.resources.insert(completion.pending.job.resource.clone(), completion.resource);
         self.focused_families.insert(completion.pending.job.family.clone(), completion.family);
         self.focused.insert(key.into(), completion.pending);

@@ -78,8 +78,8 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
     .await
     .unwrap();
     assert_eq!(retry.event.status, CollectionStatus::Complete);
-    assert!(matches!(retry.outcome, scheduler::Outcome::Settled { charge, continue_batch: false }
-        if !charge.is_zero()));
+    assert!(matches!(retry.outcome, scheduler::Outcome::Complete));
+    assert!(retry.cost.statements > 0);
     assert_eq!(retry.event.native_coverage, Some(culprit_model::SourceState::Collected));
     let checkpoint = journal.load(&job.key).await.unwrap();
     assert!(checkpoint.pending.is_none());
