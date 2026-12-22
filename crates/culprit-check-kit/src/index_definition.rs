@@ -177,7 +177,7 @@ fn sorted_includes(index: &IndexDefinition<'_>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::profile::engine;
+    use crate::test_support::profile::engine;
 
     fn sample_def<'a>(columns: &'a [String], include: &'a [String]) -> IndexDefinition<'a> {
         IndexDefinition {

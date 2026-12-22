@@ -454,7 +454,7 @@ impl AnalysisPolicies {
 mod tests {
     use super::*;
     use crate::plan_rule_labels::InsightRole;
-    use crate::tests::profile::engine as fixture_engine;
+    use crate::test_support::profile::engine as fixture_engine;
     use culprit_model::{PortablePlanRule, Roster, catalog_key, finding::FindingCause};
 
     static SEVENTH_ID: EngineId = EngineId::from_static("seventh");

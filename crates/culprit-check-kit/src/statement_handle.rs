@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn unqualified_monitoring_relations_do_not_require_a_hardcoded_prefix() {
-        let grammar = crate::tests::profile::engine().grammar();
+        let grammar = crate::test_support::profile::engine().grammar();
         let custom = culprit_model::MonitoringProfile {
             relations: &["catalog_runtime_view"],
             ..culprit_model::MonitoringProfile::EMPTY
@@ -629,8 +629,8 @@ mod tests {
     fn table_target_resolves_quoted_case_and_duplicate_schemas_independently_of_order() {
         use culprit_model::{PlanRelationName, SqlIdent};
 
-        let sqlite_grammar = crate::tests::profile::sqlite_grammar();
-        let pg_grammar = crate::tests::profile::case_sensitive_grammar();
+        let sqlite_grammar = crate::test_support::profile::sqlite_grammar();
+        let pg_grammar = crate::test_support::profile::case_sensitive_grammar();
 
         let rel = |schema: Option<&str>, name: &str| PlanRelationName {
             catalog: None,

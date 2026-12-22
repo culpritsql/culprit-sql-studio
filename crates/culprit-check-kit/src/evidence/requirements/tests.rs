@@ -22,7 +22,7 @@ use super::{
     ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_in,
     index_catalog_with,
 };
-use crate::tests::profile;
+use crate::test_support::profile;
 
 fn fields() -> SnapshotBaseFields {
     SnapshotBaseFields {

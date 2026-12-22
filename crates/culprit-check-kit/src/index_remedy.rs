@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn a_matching_index_blocks_unneeded_work_and_a_refused_widen_uses_only_the_create_path() {
-        let grammar = crate::tests::profile::engine().grammar();
+        let grammar = crate::test_support::profile::engine().grammar();
         let columns = ["tenant", "owner", "status"];
         let existing = test_index("existing", &columns, None);
         let filtered = test_index("filtered", &columns, Some("archived = 0"));
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn exact_and_overlapping_index_changes_consume_one_assessment_and_retain_its_cost() {
-        let grammar = crate::tests::profile::engine().grammar();
+        let grammar = crate::test_support::profile::engine().grammar();
         let index = test_index("ix_invoice", &["tenant", "owner"], None);
         let indexes = [CatalogIndex::from_observation(8, &index, true, grammar, &[])];
         for (columns, requested) in

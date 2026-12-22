@@ -1,4 +1,4 @@
-//! Synthetic roster fixture for identity and lexical tests. No production profile is installed.
+//! A synthetic engine that supports every shared check. No production profile is installed.
 
 use culprit_model::{
     CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId,
@@ -16,21 +16,21 @@ use culprit_model::{
     },
 };
 
-pub(crate) const ID: EngineId = EngineId::from_static("fixture-owner");
+pub const ID: EngineId = EngineId::from_static("fixture-owner");
 const SHARDED_ID: EngineId = EngineId::from_static("fixture-sharded");
 const PER_NODE_ID: EngineId = EngineId::from_static("fixture-per-node");
 const KEY_TEXT: &str = "core.engines.refusal.cant";
 const FIXTURE_KEY: CatalogKey<'static> = catalog_key!("core.engines.refusal.cant");
 
-pub(crate) fn engine() -> Engine {
+pub fn engine() -> Engine {
     Roster::new([&PROFILE], &[]).unwrap().require(&ID).unwrap()
 }
 
-pub(crate) fn sharded_engine() -> Engine {
+pub fn sharded_engine() -> Engine {
     Roster::new([&SHARDED_PROFILE], &[]).unwrap().require(&SHARDED_ID).unwrap()
 }
 
-pub(crate) fn per_node_reset_engine() -> Engine {
+pub fn per_node_reset_engine() -> Engine {
     Roster::new([&PER_NODE_PROFILE], &[]).unwrap().require(&PER_NODE_ID).unwrap()
 }
 
@@ -262,29 +262,29 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         refusals: &[],
         refusal_fallback: RefusalKeys { message: FIXTURE_KEY, hint: None },
         check_support: CheckSupport {
-            deadlocks: false,
-            over_indexed: false,
-            index_usage: false,
-            filtered_scan: false,
-            scan_heavy: false,
-            duplicate_index: false,
-            unindexed_foreign_key: false,
-            plan_insights: false,
-            repeated_request: false,
-            stale_stats: false,
-            config: false,
-            server_posture: false,
-            network_posture: false,
-            backup_posture: false,
-            operational_signals: false,
-            chatty_query: false,
-            plan_warnings: false,
-            regression: false,
-            big_result: false,
-            failing_query: false,
-            large_rows: false,
-            log_volume: false,
-            planning_time: false,
+            deadlocks: true,
+            over_indexed: true,
+            index_usage: true,
+            filtered_scan: true,
+            scan_heavy: true,
+            duplicate_index: true,
+            unindexed_foreign_key: true,
+            plan_insights: true,
+            repeated_request: true,
+            stale_stats: true,
+            config: true,
+            server_posture: true,
+            network_posture: true,
+            backup_posture: true,
+            operational_signals: true,
+            chatty_query: true,
+            plan_warnings: true,
+            regression: true,
+            big_result: true,
+            failing_query: true,
+            large_rows: true,
+            log_volume: true,
+            planning_time: true,
         },
         preserves_generated_index_name_case: false,
         requires_sharding_for_index_catalog,
@@ -339,7 +339,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
             retained_interval_incomplete: culprit_model::profile::no_retained_interval_incomplete,
             retained_interval_plan_switch: culprit_model::profile::no_retained_interval_plan_switch,
         }),
-        page_size_kb: None,
+        page_size_kb: Some(8),
         limitation_keys: &[],
         wait_not_per_statement: |_, _| unreachable!(),
         workload_window_start_is_exact_reset: false,
@@ -385,7 +385,7 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
     }
 }
 
-pub(crate) fn sqlite_grammar() -> GrammarProfile {
+pub fn sqlite_grammar() -> GrammarProfile {
     GrammarProfile {
         accept_bracket_identifiers: true,
         accept_backtick_identifiers: true,
@@ -396,7 +396,7 @@ pub(crate) fn sqlite_grammar() -> GrammarProfile {
     }
 }
 
-pub(crate) fn case_sensitive_grammar() -> GrammarProfile {
+pub fn case_sensitive_grammar() -> GrammarProfile {
     GrammarProfile {
         lowercase_bare_catalog_identifiers: true,
         catalog_identifier_case_may_be_ambiguous: false,

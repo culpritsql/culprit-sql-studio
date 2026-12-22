@@ -1,10 +1,9 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, Environment, JobEntryRow, LocalizedText, Metric,
-    SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
-    SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceState, Unit, UtcInstant,
-    catalog_key,
+    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, JobEntryRow, LocalizedText, Metric, SectionBody,
+    SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable, SectionValue, Source,
+    SourceId, SourceState, Unit, UtcInstant, catalog_key,
     finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingRole},
 };
 
@@ -12,99 +11,44 @@ use crate::{
     Check, CheckDecl, ConfigCase, Contributed, Contributions, Scan,
     evidence::{self, RateBasis, requirements::Requirement},
     sections::{SectionDecl, generic, jobs},
+    test_support::{ScanFixture, profile},
 };
-
-pub(crate) mod profile;
 
 const SOURCE: Source =
     Source { name: "fixture statistics", reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] };
 const SIDE_SOURCE: Source = Source { name: "fixture supplement", ..SOURCE };
-const TIME: &str = "2026-03-01T10:00:00Z";
-const SCAN_ID: &str = "00000000-0000-0000-0000-000000000001";
 
-fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
-    SnapshotBase::assemble(
-        SnapshotBaseFields {
-            id: SCAN_ID.into(),
-            connection: "fixture".into(),
-            environment: Environment::Development,
-            taken_at: UtcInstant::parse(TIME).unwrap(),
-            duration_ms: 10.0,
-            server: ServerInfo {
-                engine,
-                product: "fixture".into(),
-                version: "1.0".into(),
-                edition: None,
-                cloud: None,
-                platform: None,
-                database: "orders".into(),
-                database_size_bytes: None,
-                started_at: None,
-                read_only_session: true,
-                capabilities: Vec::new(),
-                missing: Vec::new(),
-            },
-            identity: None,
-            runtime_populations: None,
-            workload: None,
-            query_families: Vec::new(),
-            tables: Vec::new(),
-            indexes: Vec::new(),
-            columns: Vec::new(),
-            foreign_keys: Vec::new(),
-            missing_indexes: Vec::new(),
-            statistics: Vec::new(),
-            constraints: Vec::new(),
-            histograms: None,
-            settings: Vec::new(),
-            waits: Vec::new(),
-            resources: Vec::new(),
-            pressure: None,
-            deadlocks: None,
-            evictions_before: None,
-            sizes_before: None,
-            scan_request: None,
-            notes: Vec::new(),
-            sources: Vec::new(),
-        },
-        coverage,
-    )
-    .unwrap()
-}
-
+/// Every section of these tests describes the same scan.
 fn provenance() -> SectionProvenance {
-    SectionProvenance {
-        engine: profile::ID,
-        scan_id: Some(SCAN_ID.into()),
-        database: None,
-        taken_at: UtcInstant::parse(TIME).unwrap(),
-    }
+    ScanFixture::healthy().admit().origin()
 }
 
 #[test]
 fn scan_refuses_a_handle_for_another_engine() {
-    let foreign = base(EngineId::from_static("other-owner"), Coverage::default());
+    let foreign =
+        ScanFixture::healthy().with(|fields| fields.server.engine = EngineId::from_static("other-owner")).admit();
     let contributions = Contributions::default();
-    let result = Scan::open(&foreign, profile::engine(), &contributions);
+    let result = Scan::open(foreign.base(), profile::engine(), &contributions);
     assert_eq!(result.err().unwrap().code, culprit_model::Error::from(EngineRefusal::InvalidSource).code);
 }
 
 #[test]
 fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
-    let base = base(profile::ID, Coverage::default());
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
     let engine = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(&base, engine, &empty).unwrap();
+    let scan = Scan::open(base, engine, &empty).unwrap();
     assert!(scan.config_cases().is_none());
     assert!(scan.dashboard_signals().is_none());
     assert!(scan.jobs().is_none());
     assert!(scan.sections().is_empty());
 
     let mut origin = provenance();
-    origin.taken_at = UtcInstant::parse("2026-03-01T11:00:00+01:00").unwrap();
+    origin.taken_at = UtcInstant::parse("2026-10-11T13:00:00+01:00").unwrap();
     let slot = Some(Contributed::new(origin.clone(), vec![ConfigCase::WorkloadCaptureOff]));
     let slots = Contributions { config_cases: slot, ..Default::default() };
-    let scan = Scan::open(&base, engine, &slots).unwrap();
+    let scan = Scan::open(base, engine, &slots).unwrap();
     assert_eq!(scan.config_cases(), Some([ConfigCase::WorkloadCaptureOff].as_slice()));
 
     let malformed = Contributions {
@@ -114,7 +58,7 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
         )),
         ..Default::default()
     };
-    assert!(Scan::open(&base, engine, &malformed).is_err());
+    assert!(Scan::open(base, engine, &malformed).is_err());
 
     for wrong in [
         SectionProvenance { scan_id: Some("another".into()), ..origin.clone() },
@@ -122,20 +66,21 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
             database: Some(DatabaseIdentity::server(profile::ID, "another", "fixture.invalid", 1000, None)),
             ..origin.clone()
         },
-        SectionProvenance { taken_at: UtcInstant::parse("2026-03-01T10:01:00Z").unwrap(), ..origin.clone() },
+        SectionProvenance { taken_at: UtcInstant::parse("2026-10-11T12:01:00Z").unwrap(), ..origin.clone() },
         SectionProvenance { engine: EngineId::from_static("other-owner"), ..origin },
     ] {
         let slots = Contributions { config_cases: Some(Contributed::new(wrong, Vec::new())), ..Default::default() };
-        assert!(Scan::open(&base, engine, &slots).is_err());
+        assert!(Scan::open(base, engine, &slots).is_err());
     }
 }
 
 #[test]
 fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
-    let base = base(profile::ID, Coverage::default());
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
     let owner = profile::engine();
     let empty = Contributions::default();
-    let scan = Scan::open(&base, owner, &empty).unwrap();
+    let scan = Scan::open(base, owner, &empty).unwrap();
     assert_eq!(scan.automatic_plan_correction(), None);
     assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
     let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
@@ -146,12 +91,12 @@ fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from
             automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
             ..Default::default()
         };
-        assert_eq!(Scan::open(&base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
+        assert_eq!(Scan::open(base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
     }
     let contributions =
         Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
-    assert!(Scan::check_origins(&base, &contributions).is_err());
-    assert!(Scan::open(&base, owner, &contributions).is_err());
+    assert!(Scan::check_origins(base, &contributions).is_err());
+    assert!(Scan::open(base, owner, &contributions).is_err());
 }
 
 #[test]
@@ -264,9 +209,10 @@ mod external_consumer {
 
 #[test]
 fn external_check_preserves_decision_verdict_and_wording_order() {
-    let base = base(profile::ID, Coverage::default());
+    let fixture = ScanFixture::healthy().admit();
+    let base = fixture.base();
     let slots = Contributions::default();
-    let scan = Scan::open(&base, profile::engine(), &slots).unwrap();
+    let scan = Scan::open(base, profile::engine(), &slots).unwrap();
     let mut declaration = CheckDecl::new(
         CheckId::parse("external-example").unwrap(),
         Category::Queries,
@@ -429,4 +375,29 @@ fn jobs_publish_only_observed_sources_and_permitted_metrics() {
     );
     assert_eq!(empty.header.observed_rows, Some(0));
     assert!(empty.rows.is_empty());
+}
+
+#[test]
+fn a_healthy_fixture_was_read_in_full_until_a_test_says_otherwise() {
+    use culprit_model::{check_evidence::CheckEvidence, coverage::sources, engine_access::EngineAccess};
+
+    let assess = |fixture: ScanFixture, requirement| {
+        let fixture = fixture.admit();
+        evidence::requirements::assess_in(
+            &[requirement],
+            fixture.scan().base(),
+            EngineAccess::admitted(profile::engine()),
+        )
+    };
+    let empty = ScanFixture::healthy();
+    let filled = empty.clone().table("invoices", |_| {}).query("q", "SELECT 1", |_| {});
+    for fixture in [empty, filled.clone()] {
+        assert!(matches!(assess(fixture, Requirement::IndexCatalog), CheckEvidence::Available));
+    }
+    let work = Requirement::Query(evidence::requirements::QueryMeasure::Work);
+    assert!(matches!(assess(filled.clone(), work), CheckEvidence::Available));
+    let failed = filled.clone().source(sources::TABLES, SourceState::Unavailable);
+    assert!(matches!(assess(failed, Requirement::IndexCatalog), CheckEvidence::Unavailable(_)));
+    let partial = filled.source(sources::WORKLOAD, SourceState::Partial);
+    assert!(matches!(assess(partial, work), CheckEvidence::Insufficient(_)));
 }

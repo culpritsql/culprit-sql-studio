@@ -1,0 +1,445 @@
+use std::collections::BTreeMap;
+
+use culprit_model::{
+    Capability, Coverage, Engine, Environment, Error, ErrorCode, Roster, SectionProvenance, ServerInfo, SnapshotBase,
+    SnapshotBaseFields, Source, SourceState, UtcInstant,
+    catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
+    catalog_key,
+    coverage::sources,
+    engine_access::CheckPlans,
+    resources::Pressure,
+    workload::{QueryStat, Workload},
+};
+
+use super::profile;
+use crate::{Contributed, Contributions, Scan, engine_policy::AnalysisPolicies};
+
+/// Where every table lives unless a test says otherwise.
+const SCHEMA: &str = "app";
+const DATABASE: &str = "orders";
+
+/// Describe a scan, then [`admit`](Self::admit) it the way production does.
+#[derive(Clone)]
+pub struct ScanFixture {
+    engine: Engine,
+    fields: SnapshotBaseFields,
+    outcomes: BTreeMap<&'static str, SourceState>,
+}
+
+impl ScanFixture {
+    pub const TAKEN_AT: &'static str = "2026-10-11T12:00:00Z";
+    pub const WINDOW_START: &'static str = "2026-10-01T12:00:00Z";
+    pub const WINDOW_HOURS: f64 = 240.0;
+
+    /// An empty scan of an engine that supports every shared check.
+    pub fn healthy() -> Self {
+        Self::on(profile::engine())
+    }
+
+    /// The same empty scan of an owner's own engine.
+    pub fn on(engine: Engine) -> Self {
+        let fields = SnapshotBaseFields {
+            id: "00000000-0000-0000-0000-000000000001".into(),
+            connection: "fixture".into(),
+            environment: Environment::Development,
+            taken_at: UtcInstant::parse(Self::TAKEN_AT).unwrap(),
+            duration_ms: 10.0,
+            server: ServerInfo {
+                engine: engine.id(),
+                product: "fixture".into(),
+                version: "20.0".into(),
+                edition: None,
+                cloud: None,
+                platform: None,
+                database: DATABASE.into(),
+                database_size_bytes: None,
+                started_at: Some(Self::WINDOW_START.into()),
+                read_only_session: true,
+                capabilities: Vec::new(),
+                missing: Vec::new(),
+            },
+            identity: None,
+            runtime_populations: None,
+            workload: Some(workload()),
+            query_families: Vec::new(),
+            tables: Vec::new(),
+            indexes: Vec::new(),
+            columns: Vec::new(),
+            foreign_keys: Vec::new(),
+            missing_indexes: Vec::new(),
+            statistics: Vec::new(),
+            constraints: Vec::new(),
+            histograms: None,
+            settings: Vec::new(),
+            waits: Vec::new(),
+            resources: Vec::new(),
+            pressure: Some(Pressure {
+                uptime_hours: Some(Self::WINDOW_HOURS),
+                signals: Vec::new(),
+                oldest_transaction: None,
+                files: Vec::new(),
+                replicas: Vec::new(),
+                cpus: None,
+                numa_nodes: None,
+            }),
+            deadlocks: None,
+            evictions_before: None,
+            sizes_before: None,
+            scan_request: None,
+            notes: Vec::new(),
+            sources: Vec::new(),
+        };
+        Self { engine, fields, outcomes: BTreeMap::new() }
+    }
+
+    /// Change anything the shorter methods don't cover.
+    pub fn with(mut self, change: impl FnOnce(&mut SnapshotBaseFields)) -> Self {
+        change(&mut self.fields);
+        self
+    }
+
+    pub fn workload(self, change: impl FnOnce(&mut Workload)) -> Self {
+        self.with(|fields| change(fields.workload.get_or_insert_with(workload)))
+    }
+
+    /// A small table with a primary key and quiet counters.
+    pub fn table(self, name: &str, change: impl FnOnce(&mut TableStat)) -> Self {
+        let mut row = table(name);
+        change(&mut row);
+        self.with(|fields| fields.tables.push(row))
+    }
+
+    /// A small index that the workload uses.
+    pub fn index(self, table: &str, name: &str, columns: &[&str], change: impl FnOnce(&mut IndexStat)) -> Self {
+        let mut row = index(table, name, columns);
+        change(&mut row);
+        self.with(|fields| fields.indexes.push(row))
+    }
+
+    pub fn column(self, table: &str, name: &str, data_type: &str) -> Self {
+        self.with(|fields| {
+            fields.columns.push(ColumnInfo {
+                schema: SCHEMA.into(),
+                table: table.into(),
+                name: name.into(),
+                data_type: data_type.into(),
+                nullable: false,
+                default: None,
+                generated: false,
+                ordinal: fields.columns.len() as u32 + 1,
+            });
+        })
+    }
+
+    /// `child.column` references `parent.id`.
+    pub fn foreign_key(self, child: &str, column: &str, parent: &str, change: impl FnOnce(&mut ForeignKey)) -> Self {
+        let mut key = ForeignKey {
+            name: format!("fk_{child}_{column}"),
+            schema: SCHEMA.into(),
+            table: child.into(),
+            columns: vec![column.into()],
+            ref_schema: SCHEMA.into(),
+            ref_table: parent.into(),
+            ref_columns: vec!["id".into()],
+            delete_rule: None,
+        };
+        change(&mut key);
+        self.with(|fields| fields.foreign_keys.push(key))
+    }
+
+    /// A statement that ran 1,000 times for 1 ms each. What it adds up to after the change is added to the workload's
+    /// totals, so statements share the database time that [`other_work`](Self::other_work) leaves.
+    pub fn query(self, id: &str, text: &str, change: impl FnOnce(&mut QueryStat)) -> Self {
+        let mut row = query(id, text);
+        change(&mut row);
+        self.workload(|workload| {
+            workload.total_time_ms += row.total_time_ms;
+            workload.total_executions += row.executions;
+            workload.query_count += 1.0;
+            workload.queries.push(row);
+        })
+    }
+
+    /// Database time spent by statements the scan doesn't list.
+    pub fn other_work(self, total_time_ms: f64) -> Self {
+        self.workload(|workload| workload.total_time_ms += total_time_ms)
+    }
+
+    pub fn setting(self, name: &str, value: &str) -> Self {
+        self.with(|fields| {
+            fields.settings.push(Setting {
+                name: name.into(),
+                value: value.into(),
+                default_value: None,
+                scope: "server".into(),
+            });
+        })
+    }
+
+    pub fn pressure(self, change: impl FnOnce(&mut Pressure)) -> Self {
+        self.with(|fields| change(fields.pressure.as_mut().expect("a fixture has pressure")))
+    }
+
+    /// What reading a source gave, instead of a complete read. The rows a test already added stay: a failed read
+    /// with rows is a test's own mistake, except where that is the case it checks.
+    pub fn source(mut self, name: &'static str, state: SourceState) -> Self {
+        self.outcomes.insert(name, state);
+        self
+    }
+
+    /// Settle the coverage and assemble the scan with Model's own constructor.
+    pub fn admit(mut self) -> FixtureScan {
+        let mut coverage = Coverage::with(CAPABILITIES.to_vec(), Vec::new());
+        for (name, rows) in read_rows(&self.fields) {
+            if !self.outcomes.contains_key(name) {
+                coverage.completed(&source(name), rows);
+            }
+        }
+        for (name, state) in std::mem::take(&mut self.outcomes) {
+            match state {
+                SourceState::Unavailable => coverage
+                    .source_failed(&source(name), &Error::new(ErrorCode::PermissionDenied, format!("{name} denied"))),
+                state => coverage.recorded(&source(name), state, Some(format!("{name}: {state:?}").into())),
+            }
+        }
+        FixtureScan {
+            base: SnapshotBase::assemble(self.fields, coverage).unwrap(),
+            engine: self.engine,
+            roster: Roster::new([self.engine.spec()], &[]).unwrap(),
+            policies: AnalysisPolicies::default(),
+            contributions: Contributions::default(),
+        }
+    }
+}
+
+/// The parts a composition lends to a check: the assembled scan, its roster and its owner's policies.
+pub struct FixtureScan {
+    base: SnapshotBase,
+    engine: Engine,
+    roster: Roster,
+    policies: AnalysisPolicies,
+    contributions: Contributions,
+}
+
+impl FixtureScan {
+    pub fn with_policies(mut self, policies: AnalysisPolicies) -> Self {
+        self.policies = policies;
+        self
+    }
+
+    pub fn base(&self) -> &SnapshotBase {
+        &self.base
+    }
+
+    pub fn engine(&self) -> Engine {
+        self.engine
+    }
+
+    pub fn roster(&self) -> &Roster {
+        &self.roster
+    }
+
+    pub fn policies(&self) -> &AnalysisPolicies {
+        &self.policies
+    }
+
+    pub fn contributions(&self) -> &Contributions {
+        &self.contributions
+    }
+
+    pub fn plans(&self) -> CheckPlans<'_> {
+        CheckPlans::new(&self.roster)
+    }
+
+    /// Open the scan through the same admission a check gets in production.
+    pub fn scan(&self) -> Scan<'_> {
+        self.roster.admit_value(&self.base).unwrap();
+        Scan::open(&self.base, self.engine, &self.contributions).unwrap().with_analysis_policies(&self.policies)
+    }
+
+    pub fn origin(&self) -> SectionProvenance {
+        let fields = self.base.fields();
+        SectionProvenance {
+            engine: self.engine.id(),
+            scan_id: Some(fields.id.clone()),
+            database: fields.identity.clone(),
+            taken_at: fields.taken_at.clone(),
+        }
+    }
+
+    /// Evidence an owner measured in this very scan.
+    pub fn contributed<T>(&self, value: T) -> Contributed<T> {
+        Contributed::new(self.origin(), value)
+    }
+}
+
+const CAPABILITIES: &[Capability] = &[
+    Capability::IntervalHistory,
+    Capability::StatementStats,
+    Capability::QueryPlans,
+    Capability::TableStats,
+    Capability::IndexUsage,
+    Capability::MissingIndexes,
+    Capability::Statistics,
+    Capability::WaitStats,
+    Capability::ResourceUsage,
+    Capability::Sessions,
+    Capability::EstimatedPlans,
+];
+
+/// The shared sources with the rows each one filled, so an empty read and a read with rows are told apart.
+fn read_rows(fields: &SnapshotBaseFields) -> [(&'static str, usize); 14] {
+    let queries = fields.workload.as_ref().map_or(0, |workload| workload.queries.len());
+    let pressure = fields.pressure.as_ref();
+    [
+        (sources::WORKLOAD, queries),
+        (sources::QUERY_WAITS, queries),
+        (sources::QUERY_COSTS, queries),
+        (sources::QUERY_ERRORS, queries),
+        (sources::TABLES, fields.tables.len()),
+        (sources::TABLE_STORAGE, fields.tables.len()),
+        (sources::INDEXES, fields.indexes.len()),
+        (sources::COLUMNS, fields.columns.len()),
+        (sources::FOREIGN_KEYS, fields.foreign_keys.len()),
+        (sources::STATISTICS, fields.statistics.len()),
+        (sources::CONSTRAINTS, fields.constraints.len()),
+        (sources::SETTINGS, fields.settings.len()),
+        (sources::FILE_LATENCY, pressure.map_or(0, |pressure| pressure.files.len())),
+        (sources::REPLICATION, pressure.map_or(0, |pressure| pressure.replicas.len())),
+    ]
+}
+
+fn source(name: &'static str) -> Source {
+    Source { name, reads: catalog_key!("engine.query_log.source.reads"), delivers: &[] }
+}
+
+fn workload() -> Workload {
+    Workload {
+        population: None,
+        population_catalog: None,
+        source: "fixture-workload".into(),
+        kind: None,
+        windowed: true,
+        log: None,
+        window_start: Some(ScanFixture::WINDOW_START.into()),
+        window_end: Some(ScanFixture::TAKEN_AT.into()),
+        window_hours: Some(ScanFixture::WINDOW_HOURS),
+        total_time_ms: 0.0,
+        total_cpu_ms: None,
+        total_executions: 0.0,
+        query_count: 0.0,
+        queries: Vec::new(),
+        timeline: None,
+        untracked_time_ms: None,
+        hourly_time_ms: None,
+        min_logged_ms: None,
+        history_inputs: Vec::new(),
+        counter_set: None,
+        eviction_rounds: None,
+        source_label: None,
+    }
+}
+
+fn query(id: &str, text: &str) -> QueryStat {
+    QueryStat {
+        recompile_on_execution: None,
+        native_identity: None,
+        native_plan_identity: None,
+        requests: None,
+        resolved_write_target: None,
+        id: id.into(),
+        query_hash: None,
+        text: text.into(),
+        parameters: None,
+        object_name: None,
+        executions: 1_000.0,
+        total_time_ms: 1_000.0,
+        mean_time_ms: 1.0,
+        max_time_ms: None,
+        stddev_time_ms: None,
+        cpu_time_ms: None,
+        rows: None,
+        logical_reads: None,
+        physical_reads: None,
+        temporary_work: None,
+        first_seen: None,
+        last_seen: None,
+        plans: Vec::new(),
+        variant_family: None,
+        plan: None,
+        waits: Vec::new(),
+        waits_coverage: None,
+        trend: None,
+        spread: None,
+        costs: None,
+        rows_affected: None,
+        plan_id: None,
+        plan_history: None,
+    }
+}
+
+fn table(name: &str) -> TableStat {
+    TableStat {
+        schema: SCHEMA.into(),
+        name: name.into(),
+        rows: Some(1_000.0),
+        total_bytes: Some(96.0 * 1024.0),
+        data_bytes: Some(64.0 * 1024.0),
+        index_bytes: Some(32.0 * 1024.0),
+        has_primary_key: true,
+        is_heap: Some(false),
+        seq_scans: Some(0.0),
+        seq_rows_read: Some(0.0),
+        index_scans: Some(1_000.0),
+        inserts: Some(0.0),
+        updates: Some(0.0),
+        deletes: Some(0.0),
+        dead_rows: Some(0.0),
+        modifications_since_analyze: Some(0.0),
+        last_vacuum: None,
+        last_analyze: None,
+        forwarded_records: None,
+        xid_age: None,
+        forwarded_fetches: None,
+        storage: None,
+        in_row_bytes: None,
+        lob_bytes: Some(0.0),
+        overflow_bytes: None,
+        partition_of: None,
+        counters_since: None,
+        kind: None,
+        definition: None,
+    }
+}
+
+fn index(table: &str, name: &str, columns: &[&str]) -> IndexStat {
+    IndexStat {
+        schema: SCHEMA.into(),
+        table: table.into(),
+        name: name.into(),
+        kind: "btree".into(),
+        columns: columns.iter().map(|&column| column.into()).collect(),
+        include: Vec::new(),
+        filter: None,
+        is_unique: false,
+        is_primary_key: false,
+        is_clustered: false,
+        is_disabled: false,
+        state: None,
+        maintained: None,
+        has_statistics: None,
+        size_bytes: Some(32.0 * 1024.0),
+        reads: Some(1_000.0),
+        writes: Some(0.0),
+        seeks: Some(1_000.0),
+        scans: Some(0.0),
+        lookups: Some(0.0),
+        last_read: None,
+        definition: None,
+        created_at_latest: None,
+        partition_of: None,
+        opclasses: None,
+        counters_since: None,
+        filter_facts: None,
+    }
+}

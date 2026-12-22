@@ -9,6 +9,10 @@ publish.workspace = true
 [lib]
 doctest = true
 
+[features]
+# A small scan and a synthetic engine, for a rule's tests in the package that owns it.
+test-support = ["culprit-model/native-profile"]
+
 [dependencies]
 serde.workspace = true
 ts-rs.workspace = true
