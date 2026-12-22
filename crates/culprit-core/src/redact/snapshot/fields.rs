@@ -138,6 +138,16 @@ impl SnapshotShare<'_, '_> {
             schemas.push(schema);
         }
         redact_catalog_schema_names(grammar, self.lookup, schemas);
+        if let Some(SizeBaseline { taken_at, tables: sizes, reference }) = sizes_before {
+            public(taken_at);
+            self.reference(reference.as_mut());
+            // Each key leads with the schema. The size of a table that is gone has no reader.
+            if grammar.two_part_relation_leads_with_database {
+                let key = |table: &TableStat| format!("{}.{}", table.schema, table.name).to_ascii_lowercase();
+                let named = self.original.tables.iter().map(key).zip(tables.iter().map(key));
+                *sizes = named.filter_map(|(original, shared)| Some((shared, sizes.remove(&original)?))).collect();
+            }
+        }
         redact_catalog_settings(settings, profile, |scope, name| {
             self.vocabulary.recognizes_public_setting(scope, name)
         });
@@ -182,10 +192,6 @@ impl SnapshotShare<'_, '_> {
             public((count, restarted));
             self.reference(Some(reference));
             redact_measurement_with(measurement, self.lookup);
-        }
-        if let Some(SizeBaseline { taken_at, tables, reference }) = sizes_before {
-            public((taken_at, tables));
-            self.reference(reference.as_mut());
         }
     }
 

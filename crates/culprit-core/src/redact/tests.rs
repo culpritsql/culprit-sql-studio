@@ -999,6 +999,35 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
 }
 
 #[test]
+fn a_shared_scan_keeps_its_earlier_sizes_without_the_database_that_names_each_table() {
+    let mut snapshot: SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    snapshot.bind_identity(culprit_model::identity::DatabaseIdentity::server(
+        culprit_portable_roster::engine_ids::MYSQL,
+        &snapshot.server.database,
+        "private-endpoint-canary",
+        3306,
+        None,
+    ));
+    for table in &mut snapshot.tables {
+        table.schema = "Private_Db_Canary".into();
+    }
+    let name = snapshot.tables[0].name.clone();
+    let earlier = culprit_model::resources::SizeBaseline {
+        taken_at: snapshot.taken_at.to_string(),
+        tables: [(name.as_str(), 731204.0), ("dropped", 1.0)]
+            .map(|(table, bytes)| (format!("private_db_canary.{table}"), bytes))
+            .into(),
+        reference: None,
+    };
+    snapshot.sizes_before = Some(earlier);
+    let shared = share_with_private_endpoint(&snapshot);
+    assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("private_db_canary"));
+    let table = format!("{}.{name}", shared.tables[0].schema);
+    assert_eq!(shared.sizes_before.unwrap().bytes(&table), Some(731204.0));
+}
+
+#[test]
 fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
