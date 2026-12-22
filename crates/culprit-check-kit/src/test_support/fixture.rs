@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use culprit_model::{
-    Capability, Coverage, Engine, Environment, Error, ErrorCode, Roster, SectionProvenance, ServerInfo, SnapshotBase,
-    SnapshotBaseFields, Source, SourceState, UtcInstant,
+    Capability, Coverage, Engine, Environment, Error, ErrorCode, RedactionStamps, Roster, SectionProvenance,
+    ServerInfo, SignalScope, SnapshotBase, SnapshotBaseFields, Source, SourceState, UtcInstant,
     catalog::{ColumnInfo, ForeignKey, IndexStat, Setting, TableStat},
     catalog_key,
     coverage::sources,
     engine_access::CheckPlans,
-    resources::Pressure,
+    resources::{Pressure, Signal, SignalUnit, StorageIdentities},
     workload::{QueryStat, Workload},
 };
 
@@ -180,6 +180,10 @@ impl ScanFixture {
         self.with(|fields| change(fields.pressure.as_mut().expect("a fixture has pressure")))
     }
 
+    pub fn signal(self, key: &str, value: f64, unit: SignalUnit) -> Self {
+        self.pressure(|pressure| pressure.signals.push(Signal::new(key, "", value, unit, SignalScope::Now)))
+    }
+
     /// What reading a source gave, instead of a complete read. The rows a test already added stay: a failed read
     /// with rows is a test's own mistake, except where that is the case it checks.
     pub fn source(mut self, name: &'static str, state: SourceState) -> Self {
@@ -202,7 +206,9 @@ impl ScanFixture {
                 state => coverage.recorded(&source(name), state, Some(format!("{name}: {state:?}").into())),
             }
         }
+        let files = self.fields.pressure.as_ref().map_or(&[][..], |pressure| &pressure.files);
         FixtureScan {
+            file_stamps: StorageIdentities::fixture_stamps(&self.fields.server.database, files),
             base: SnapshotBase::assemble(self.fields, coverage).unwrap(),
             engine: self.engine,
             roster: Roster::new([self.engine.spec()], &[]).unwrap(),
@@ -219,6 +225,7 @@ pub struct FixtureScan {
     roster: Roster,
     policies: AnalysisPolicies,
     contributions: Contributions,
+    file_stamps: RedactionStamps,
 }
 
 impl FixtureScan {
@@ -247,6 +254,11 @@ impl FixtureScan {
         &self.contributions
     }
 
+    /// What tells one file from another without its path.
+    pub fn file_stamps(&self) -> &RedactionStamps {
+        &self.file_stamps
+    }
+
     pub fn plans(&self) -> CheckPlans<'_> {
         CheckPlans::new(&self.roster)
     }
@@ -254,7 +266,10 @@ impl FixtureScan {
     /// Open the scan through the same admission a check gets in production.
     pub fn scan(&self) -> Scan<'_> {
         self.roster.admit_value(&self.base).unwrap();
-        Scan::open(&self.base, self.engine, &self.contributions).unwrap().with_analysis_policies(&self.policies)
+        Scan::open(&self.base, self.engine, &self.contributions)
+            .unwrap()
+            .with_analysis_policies(&self.policies)
+            .with_file_stamps(Some(&self.file_stamps))
     }
 
     pub fn origin(&self) -> SectionProvenance {

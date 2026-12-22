@@ -11,7 +11,7 @@ doctest = true
 
 [features]
 # A small scan and a synthetic engine, for a rule's tests in the package that owns it.
-test-support = ["culprit-model/native-profile"]
+test-support = ["culprit-model/native-profile", "culprit-model/test-support"]
 
 [dependencies]
 serde.workspace = true
@@ -19,5 +19,5 @@ ts-rs.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
 
 [dev-dependencies]
-culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
+culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile", "test-support"] }
 serde_json.workspace = true

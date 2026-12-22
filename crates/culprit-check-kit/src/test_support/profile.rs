@@ -1,10 +1,11 @@
 //! A synthetic engine that supports every shared check. No production profile is installed.
 
 use culprit_model::{
-    CheckSupport, CleanupEvidence, ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId,
-    IndexState, IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor, Profile,
-    ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness, StorageFileGrouping,
-    StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
+    CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    ConstraintValidation, CounterResetBasis, Dialect, Engine, EngineAbilities, EngineId, IndexState,
+    IndexWriteAccounting, MeasurementScope, PartitionTail, PlanningStep, ProductDescriptor, Profile,
+    QueryFamilyGrouping, ReadUnit, ReferencedKeyLockKind, ReplicaLagKind, Roster, SessionIdFormat, StatisticsFreshness,
+    StorageFileGrouping, StorageWaitComparison, TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DoubleQuote, GrammarProfile, IdentifierQuote, MaintenanceGrammar, PredicateCase,
         PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
@@ -40,8 +41,8 @@ impl Dialect for FixtureDialect {
     fn quote(&self, ident: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         GRAMMAR.quote_strict(ident)
     }
-    fn drop_index(&self, _: &str, _: &str, _: &str) -> String {
-        unreachable!()
+    fn drop_index(&self, schema: &str, _: &str, index: &str) -> String {
+        format!("DROP INDEX {schema}.{index};")
     }
     fn refresh_statistics(&self, _: &str) -> Option<String> {
         None
@@ -203,7 +204,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     tables_dataset_proves_statistics_coverage: false,
     inactive_index_state: |_| IndexState::Active,
     hide_index: |_, _, _, _| None,
-    unused_index_advice: |_, _| unreachable!(),
+    unused_index_advice: |_, _| String::new(),
     change_setting: |_, _, _| unreachable!(),
     public_setting_states: &[],
     default_setting_values: &[],
@@ -241,9 +242,9 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         },
         partition_tail: PartitionTail::Unsupported,
         constraint_validation: ConstraintValidation::Unsupported,
-        cleanup_evidence: CleanupEvidence::FileLock,
+        cleanup_evidence: CleanupEvidence::LoggedAndVersionedTransactions,
         abilities: EngineAbilities {
-            sessions: false,
+            sessions: true,
             wait_sample: false,
             deadlocks: false,
             measures_runs: false,
@@ -290,7 +291,7 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         requires_sharding_for_index_catalog,
         counts_per_index_writes: false,
         foreign_keys_opt_in_per_connection: true,
-        enforces_integer_column_bounds: false,
+        enforces_integer_column_bounds: true,
         tracks_heap_hot_updates: false,
         compresses_large_values_out_of_line: false,
         character_types_share_fk_text_family: false,
@@ -302,7 +303,7 @@ static REPORTING: ReportingProfile = reporting(false);
 const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
     ReportingProfile {
         unavailable_wait_categories: None,
-        query_family_grouping: None,
+        query_family_grouping: Some(QueryFamilyGrouping::CachedStatements),
         lock_history: |_| unreachable!(),
         integrity_history_note: None,
         statement_metrics: StatementMetricValues {
@@ -361,11 +362,20 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
             can_log_slow_waits: false,
             storage_comparison: StorageWaitComparison::LogAndStorage,
         },
-        connection_churn_spec: |_| None,
+        connection_churn_spec: |_| {
+            Some(ConnectionChurnSpec {
+                min_per_second: 10.0,
+                check_long_session_length: true,
+                check_high_pooled_reuse: true,
+                check_thread_cache: false,
+                detail: ConnectionChurnDetail::None,
+                fix: ConnectionChurnFix::Static(KEY_TEXT),
+            })
+        },
         replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
         replica_table_write_counters_unavailable: false,
         storage_file_grouping: StorageFileGrouping::NamedFiles,
-        connection_slot_uses_processes: None,
+        connection_slot_uses_processes: Some(false),
         session_wait_reports_lock_type: true,
         idle_in_transaction_prevention_advice: TextSpec { key: FIXTURE_KEY, args: &[] },
         reader_lock_rcsi_advice: None,
