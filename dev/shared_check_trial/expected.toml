@@ -1,0 +1,19 @@
+# What the shared check trial finds today. It fails when a gap opens, and also when one closes: then name the guard that
+# notices it, so the gap can't come back. Raise the number of hand edits only if a check really has to take one more.
+hand_edits = 13
+
+# The first guard that fails when a step is left out, in the order of FULL in shared_check_trial.py.
+[noticed_by]
+"own tests" = "UNNOTICED"
+"abandoned halfway" = "UNNOTICED"
+rule = "message keys"
+module = "compiler"
+registration = "compiler"
+core-module = "compiler"
+core-list = "compiler"
+label-impact = "UNNOTICED"
+label-keyed = "UNNOTICED"
+label-unkeyed = "UNNOTICED"
+message-owner = "generator"
+english = "message keys"
+generate = "catalog ownership"

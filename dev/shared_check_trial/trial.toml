@@ -1,0 +1,95 @@
+# A shared check, from an empty file to a finding in every front door. Each step is one hand edit.
+# When a step no longer fits the code, move it. When adding a check needs one more edit, add a step.
+# Recorded output isn't a step, because a command rewrites it: the demo reports and the CLI's texts.
+owner = "crates/culprit-checks/"
+# What exists when the work stops halfway: the rule and its wording, with nothing in Core.
+halfway = ["rule", "module", "message-owner", "english"]
+# Rebuilds the generated message files. Forgetting it is a step too, but not a hand edit.
+generate = ["dev/catalog.py", "bundle", "--write"]
+
+[[step]]
+name = "rule"
+file = "crates/culprit-checks/src/trial_often_run.rs"
+new = "rule.rs"
+
+[[step]]
+name = "module"
+file = "crates/culprit-checks/src/lib.rs"
+after = "mod test_grammar;"
+insert = "pub mod trial_often_run;"
+
+[[step]]
+name = "registration"
+file = "crates/culprit-core/src/analysis/checks/signals/trial_often_run.rs"
+new = "registration.rs"
+
+[[step]]
+name = "core-module"
+file = "crates/culprit-core/src/analysis/checks/signals/mod.rs"
+after = "mod tests;"
+insert = "pub(crate) mod trial_often_run;"
+
+[[step]]
+name = "core-list"
+file = "crates/culprit-core/src/analysis/checks/signals/mod.rs"
+after = "    &UntrustedConstraintCheck,"
+insert = "    &trial_often_run::TrialOftenRunCheck,"
+
+[[step]]
+name = "label-impact"
+file = "crates/culprit-checks/src/finding_names.rs"
+within = "const PRODUCT_IMPACT_LABEL_CHECKS: &[&str] = &["
+after = '    "tier-limit",'
+insert = '    "trial-often-run",'
+
+[[step]]
+name = "label-keyed"
+file = "crates/culprit-checks/src/finding_names.rs"
+within = "const PRODUCT_KEYED_METRIC_LABEL_CHECKS: &[&str] = &["
+after = '    "tier-limit",'
+insert = '    "trial-often-run",'
+
+[[step]]
+name = "label-unkeyed"
+file = "crates/culprit-checks/src/finding_names.rs"
+within = "const PRODUCT_UNKEYED_METRIC_LABEL_CHECKS: &[&str] = &["
+after = '    "tier-limit",'
+insert = '    "trial-often-run",'
+
+# Any new check changes these digests, and their tests print the new ones to paste. They count as edits. Leaving one out
+# isn't tried, because that takes all of Core's tests.
+[[step]]
+name = "catalog-digest"
+file = "crates/culprit-core/src/analysis/checks/signals/tests.rs"
+after = "        culprit_model::plan::digest(catalog.as_bytes()),"
+pinned = "Core's builtin_check_catalog_keeps_the_full_roster_applicability"
+
+[[step]]
+name = "report-digest"
+file = "crates/culprit-core/src/analysis/pipeline/owner_output_tests.rs"
+after = "        culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),"
+pinned = "Core's admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines"
+
+[[step]]
+name = "advice-digest"
+file = "crates/culprit-core/src/analysis/pipeline/owner_output_tests.rs"
+after = "        culprit_model::plan::digest(presented.as_bytes()),"
+pinned = "Core's admitted_replay_of_retained_input_matches_saved_serialization_with_all_engines"
+
+[[step]]
+name = "message-owner"
+file = "dev/catalog-owners.toml"
+after = '  "check.temporary_work.",'
+insert = '  "check.trial_often_run.",'
+
+[[step]]
+name = "english"
+file = "crates/culprit-checks/locales/checks/en.json"
+[step.messages]
+"check.trial_often_run.impact" = "Runs very often"
+"check.trial_often_run.info.description" = "Statements that ran at least a million times in the recorded period."
+"check.trial_often_run.info.title" = "Statements that run very often"
+"check.trial_often_run.metric.runs" = "Runs"
+"check.trial_often_run.summary" = "This statement ran at least a million times."
+"check.trial_often_run.title" = "{query} runs very often"
+"check.trial_often_run.verify" = "Re-scan: the statement should run less often."

@@ -1,0 +1,157 @@
+"""The trial runs on a tiny repository whose only guard compares its rules with its list."""
+import contextlib
+import io
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import shared_check_trial as trial
+
+LISTED = """
+import pathlib, sys
+rules = {path.stem for path in pathlib.Path("rules").glob("*.rs")}
+missing = rules - set(pathlib.Path(sys.argv[1]).read_text().split())
+sys.exit(f"not listed: {missing}" if missing else 0)
+"""
+STEPS = """
+owner = "rules/"
+halfway = ["rule"]
+generate = ["generate.py"]
+
+[[step]]
+name = "rule"
+file = "rules/often.rs"
+new = "rule.rs"
+
+[[step]]
+name = "list"
+file = "list.txt"
+after = "early"
+insert = "often"
+
+[[step]]
+name = "label"
+file = "labels.txt"
+within = "second = ["
+after = "early"
+insert = "often"
+"""
+EXPECTED = """
+hand_edits = 3
+
+[noticed_by]
+"own tests" = "UNNOTICED"
+"abandoned halfway" = "listed"
+rule = "UNNOTICED"
+list = "listed"
+label = "UNNOTICED"
+generate = "UNNOTICED"
+"""
+
+
+class SharedCheckTrial(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root, self.scratch = Path(temporary.name) / "checkout", Path(temporary.name) / "scratch"
+        self.scratch.mkdir()
+        self.trial = self.root / "trial"
+        for name, text in {
+            "rules/early.rs": "", "list.txt": "early\n", "labels.txt": "first = [\nearly\n]\nsecond = [\nearly\n]\n",
+            "listed.py": LISTED, "generate.py": "", "trial/trial.toml": STEPS, "trial/expected.toml": EXPECTED,
+            "trial/rule.rs": "fn often() {}\n\n#[cfg(test)]\nmod tests {}\n",
+        }.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text, encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.guards(listed="list.txt")
+
+    def guards(self, **files):
+        fast = {name: (sys.executable, "listed.py", file) for name, file in files.items()}
+        patch = mock.patch.multiple(trial, ROOT=self.root, TRIAL=self.trial, FAST=fast)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def edit(self, name, old, new):
+        path = self.root / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def run_trial(self):
+        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                return trial.trial_run(self.scratch, full=False), output.getvalue()
+        finally:
+            self.assertEqual(list(self.scratch.iterdir()), [], "the scratch copy is left behind")
+            self.assertEqual({path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}, before)
+
+    def test_a_forgotten_step_is_reported_with_the_guard_that_notices_it(self):
+        problems, output = self.run_trial()
+        self.assertEqual(problems, [])
+        self.assertIn("3 hand edits in 3 files. Outside rules/:\n  list.txt\n  labels.txt\n", output)
+        self.assertRegex(output, r"(?m)^list +listed: not listed: \{'often'\}$")
+        self.assertRegex(output, r"(?m)^label +UNNOTICED$")
+
+    def test_a_guard_that_stops_working_fails(self):
+        self.edit("listed.py", "sys.exit(", "print(")
+        self.assertEqual(sorted(self.run_trial()[0]), [
+            "abandoned halfway: listed used to notice this, now nothing does",
+            "list: listed used to notice this, now nothing does",
+        ])
+
+    def test_a_closed_gap_has_to_leave_the_list(self):
+        self.edit("trial/expected.toml", 'list = "listed"', 'list = "UNNOTICED"')
+        self.assertEqual(self.run_trial()[0], ["list: listed notices this now, but the list says UNNOTICED"])
+
+    def test_one_more_necessary_edit_fails_until_it_is_a_step_and_then_until_it_is_allowed(self):
+        (self.root / "extra.txt").write_text("early\n", encoding="utf-8")
+        self.guards(listed="list.txt", extra="extra.txt")
+        with self.assertRaisesRegex(trial.TrialError, "with every step in place, extra still fails.*add the edit"):
+            self.run_trial()
+
+        with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
+            steps.write('\n[[step]]\nname = "extra"\nfile = "extra.txt"\nafter = "early"\ninsert = "often"\n')
+        self.assertEqual(sorted(self.run_trial()[0]), [
+            "a shared check takes 4 hand edits, but the list says 3",
+            "extra: only in the trial",
+        ])
+
+    def test_a_pinned_digest_counts_as_an_edit_and_has_to_stay_below_its_anchor(self):
+        (self.root / "pin.rs").write_text(f'digest(checks),\n    "{"0" * 64}"\n', encoding="utf-8")
+        with (self.trial / "trial.toml").open("a", encoding="utf-8") as steps:
+            steps.write('\n[[step]]\nname = "pin"\nfile = "pin.rs"\nafter = "digest(checks),"\npinned = "pin test"\n')
+        problems, output = self.run_trial()
+        self.assertEqual(problems, ["a shared check takes 4 hand edits, but the list says 3"])
+        self.assertRegex(output, r"(?m)^pin +not tried: pin test fails$")
+        self.edit("pin.rs", "0" * 64, "gone")
+        with self.assertRaisesRegex(trial.TrialError, r"step pin: expected the line 'digest\(checks\),' once in pin.rs, "
+                                                      "followed by a digest"):
+            self.run_trial()
+
+    def test_an_anchor_that_moved_names_the_step_and_the_file(self):
+        self.edit("labels.txt", "second = [\nearly\n]", "second = [\n]")
+        with self.assertRaisesRegex(trial.TrialError, "step label: expected the line 'early' once in labels.txt "
+                                                      "inside its list, found it 0 times.*trial.toml"):
+            self.run_trial()
+
+    def test_a_guard_only_the_full_run_has_is_left_to_it(self):
+        expected = {"hand_edits": 1, "noticed_by": {"rule": "compiler"}}
+        self.assertEqual(trial.differences(expected, 1, {"rule": trial.UNNOTICED}, full=False), [])
+        self.assertEqual(trial.differences(expected, 1, {"rule": trial.UNNOTICED}, full=True),
+                         ["rule: compiler used to notice this, now nothing does"])
+
+    def test_the_reason_is_the_error_and_not_the_last_line(self):
+        self.assertEqual(trial.reason("   Compiling a\nerror: no module `often`\n\nerror: aborting"),
+                         "error: no module `often`")
+        self.assertEqual(trial.reason("thread 'a' panicked at lib.rs:3:5:\nkeys not in English\nnote: run with"),
+                         "keys not in English")
+        self.assertEqual(trial.reason("loading\nnot listed"), "not listed")
+
+
+if __name__ == "__main__":
+    unittest.main()

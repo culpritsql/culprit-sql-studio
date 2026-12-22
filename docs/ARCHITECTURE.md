@@ -1425,7 +1425,7 @@ decides typed cases from the evidence, determines the verdict, then words each f
 
 Engine knowledge declares which sources and fields a section may publish. Check Kit applies that declaration to live or retained observations. The resulting `GenericSection` or `JobsSection<JobEntryRow>` carries its source status, limitations and qualified rows. CLI and MCP share Model’s public section projection, which withholds the original database address. Desktop Health reads the same typed sections and renders each source’s coverage alongside the observations.
 
-All 73 built-in checks register one typed set of requirements. For example, a scan without settings
+Every built-in check registers one typed set of requirements. For example, a scan without settings
 cannot establish that configuration is healthy. Native callbacks supply the observations which the
 declaration needs. The shared evaluator applies the same requirements during detection and when a
 saved scan is assessed again.
