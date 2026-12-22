@@ -161,7 +161,7 @@ async fn runtime_distribution_source_preserves_real_native_populations_without_b
     for point in &points {
         assert_eq!(point.scope, MeasurementScope::Database);
         assert_eq!(point.identity.qualifiers.get("schema").map(String::as_str), Some("culprit_smoke"));
-        assert!(bounds.contains(&point.observed_at));
+        assert!(bounds.contains(point.observed_at.as_str()));
         assert_eq!(point.reset, culprit_model::ResetMarker::Unknown);
     }
     let summary =

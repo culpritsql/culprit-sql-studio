@@ -23,7 +23,7 @@ pub fn verify_session_memory(
 }
 
 fn in_database_window(bounds: &ObservationBounds, point: &StatementRuntimeDistribution) -> bool {
-    point.scope == MeasurementScope::Database && bounds.contains(&point.observed_at)
+    point.scope == MeasurementScope::Database && bounds.contains(point.observed_at.as_str())
 }
 
 /// Only a database read can publish a runtime distribution, on the same clock used during replay.

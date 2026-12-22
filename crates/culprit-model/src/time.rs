@@ -321,7 +321,7 @@ impl MeasurementContext {
 }
 
 pub fn canonical_time(value: &str) -> Result<String> {
-    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+    UtcInstant::parse(value).map(|time| time.canonical())
 }
 
 /// True iff `value` is the single canonical microsecond UTC RFC 3339 instant

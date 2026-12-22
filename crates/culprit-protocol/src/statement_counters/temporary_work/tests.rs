@@ -53,7 +53,7 @@ fn mixed_native_families_preserve_exact_counts_without_using_an_engine_or_native
         ]
     );
     assert_eq!(original.reset, culprit_model::time::ResetMarker::Unknown);
-    assert_eq!(original.observed_at, "2020-01-01T12:00:00.123456789Z");
+    assert_eq!(original.observed_at.as_str(), "2020-01-01T12:00:00.123456789Z");
 }
 
 #[test]

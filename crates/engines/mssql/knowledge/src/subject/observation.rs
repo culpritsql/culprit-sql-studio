@@ -40,13 +40,15 @@ pub struct ObservedDatabase {
 impl ObservedDatabase {
     async fn verify<R: SqlServerSession>(&self, reader: &mut R, host: &str, port: u16) -> Result<bool> {
         let after = self.owner.recheck(reader, host, port).await?;
-        if !self.owner.confirmed_by(&after, &self.window.observed_until) {
+        if !self.owner.confirmed_by(&after, self.window.observed_until.as_str()) {
             return Ok(false);
         }
         if let Some(guard) = reader.read_binding() {
             let context = match (&self.owner, &after) {
                 (Identity::CatalogDatabase(before), Identity::CatalogDatabase(after)) => before.completed(after)?,
-                _ => self.owner.read_context(&self.window.observed_from, &self.window.observed_until)?,
+                _ => {
+                    self.owner.read_context(self.window.observed_from.as_str(), self.window.observed_until.as_str())?
+                }
             };
             guard.verify_final(&context, reader.connection_generation())?;
         }

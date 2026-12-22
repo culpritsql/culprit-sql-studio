@@ -63,7 +63,8 @@ pub fn first_observation_evidence(
         let mut next = previous.episode.clone();
         next.analysis = DiagnosticAnalysisStatus::Deferred;
         next.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
-        let next = DiagnosticRevision::between(Some(&previous.episode), next, &previous.analyzed_at).unwrap().unwrap();
+        let next =
+            DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
         assert_eq!(next.episode.lifecycle, DiagnosticLifecycle::Active);
         row.key = next.id.clone();
         let episode = next.episode.clone();

@@ -102,7 +102,7 @@ async fn exact_native_counts_clocks_and_reset_qualification_survive_without_an_i
     let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     let first = result.report.entries.iter().find(|entry| entry.identity.query_id == "native-query-0").unwrap();
     assert_eq!(first.reset, ResetMarker::Unknown);
-    assert_eq!(first.observed_at, "2020-01-01T12:00:00.100000000Z");
+    assert_eq!(first.observed_at.as_str(), "2020-01-01T12:00:00.100000000Z");
     let metrics = &first.work[0].metrics;
     assert!(metrics.iter().any(|metric| metric.text.as_deref() == Some("18446744073709551615")));
     assert!(metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));

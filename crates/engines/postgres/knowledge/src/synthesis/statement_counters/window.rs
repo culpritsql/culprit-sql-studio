@@ -112,7 +112,7 @@ impl<'a> CounterPoint<'a> {
         let mut owner = None;
         for row in rows {
             let identity = guarded_sample_owner(row.sample).ok()?;
-            if !bounds.contains(&row.sample.observed_at) || owner.is_some_and(|current| current != identity) {
+            if !bounds.contains(row.sample.observed_at.as_str()) || owner.is_some_and(|current| current != identity) {
                 return None;
             }
             owner = Some(identity);

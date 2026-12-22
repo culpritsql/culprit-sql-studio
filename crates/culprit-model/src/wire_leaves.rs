@@ -18,107 +18,105 @@ pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
         return Err(Error::invalid(t!("collection.invalid_source")));
     }
     DateTime::parse_from_rfc3339(value)
+        .ok()
         .map(|time| time.with_timezone(&Utc))
-        .map_err(|_| Error::invalid(t!("collection.invalid_source")))
+        // Chrono keeps second 60 as extra nanoseconds, which no engine sends and which sorts oddly.
+        .filter(|time| time.timestamp_subsec_nanos() < 1_000_000_000)
+        .ok_or_else(|| Error::invalid(t!("collection.invalid_source")))
 }
 
-/// RFC 3339 at supported precision. Preserve the observed spelling on the wire.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+/// A UTC moment. It is equal, sorted and hashed as the moment, whatever its text looks like. The text stays as the
+/// source sent it, so the text and its digest can differ between two equal moments. An identity needs [`Self::canonical`].
+#[derive(Clone, Debug, Deserialize, TS, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 #[serde(try_from = "String")]
 #[ts(type = "string")]
-pub struct UtcInstant(String);
+pub struct UtcInstant {
+    moment: DateTime<Utc>,
+    text: String,
+}
 
 impl UtcInstant {
     pub fn parse(value: &str) -> Result<Self> {
-        parse_utc_instant(value)?;
-        Ok(Self(value.to_owned()))
+        value.to_owned().try_into()
     }
 
     pub fn from_datetime(time: DateTime<Utc>) -> Result<Self> {
-        Self::parse(&time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+        time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true).try_into()
     }
 
     pub fn datetime(&self) -> DateTime<Utc> {
-        parse_utc_instant(&self.0).expect("UtcInstant invariant")
+        self.moment
     }
 
     pub fn epoch_seconds(&self) -> f64 {
-        let dt = self.datetime();
-        dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0
+        self.moment.timestamp() as f64 + f64::from(self.moment.timestamp_subsec_nanos()) / 1_000_000_000.0
     }
 
+    /// The one spelling every source's text for this moment shares, with all nine decimals.
+    pub fn canonical(&self) -> String {
+        self.moment.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+    }
+
+    /// The source's own spelling. Compare the moments, not this.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 
     pub fn into_string(self) -> String {
-        self.0
+        self.text
     }
 }
 
-impl std::ops::Deref for UtcInstant {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        self.as_str()
+impl PartialEq for UtcInstant {
+    fn eq(&self, other: &Self) -> bool {
+        self.moment == other.moment
     }
 }
 
-impl AsRef<str> for UtcInstant {
-    fn as_ref(&self) -> &str {
-        self.as_str()
+impl Eq for UtcInstant {}
+
+impl PartialOrd for UtcInstant {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
-impl std::borrow::Borrow<str> for UtcInstant {
-    fn borrow(&self) -> &str {
-        self.as_str()
+impl Ord for UtcInstant {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.moment.cmp(&other.moment)
     }
 }
 
-impl PartialEq<&str> for UtcInstant {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
+impl std::hash::Hash for UtcInstant {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.moment.hash(state);
     }
 }
 
-impl PartialEq<str> for UtcInstant {
-    fn eq(&self, other: &str) -> bool {
-        self.as_str() == other
-    }
-}
-
-impl PartialEq<String> for UtcInstant {
-    fn eq(&self, other: &String) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl PartialEq<UtcInstant> for String {
-    fn eq(&self, other: &UtcInstant) -> bool {
-        self.as_str() == other.as_str()
+impl Serialize for UtcInstant {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
     }
 }
 
 impl std::fmt::Display for UtcInstant {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(&self.text)
     }
 }
 
 impl TryFrom<String> for UtcInstant {
     type Error = Error;
 
-    fn try_from(value: String) -> Result<Self> {
-        parse_utc_instant(&value)?;
-        Ok(Self(value))
+    fn try_from(text: String) -> Result<Self> {
+        Ok(Self { moment: parse_utc_instant(&text)?, text })
     }
 }
 
 impl From<UtcInstant> for String {
     fn from(value: UtcInstant) -> Self {
-        value.0
+        value.text
     }
 }
 
@@ -338,24 +336,61 @@ mod counter_tests {
     }
 
     #[test]
-    fn utc_instants_preserve_wire_spelling_and_reject_invalid_or_overprecise_inputs() {
+    fn utc_instants_keep_the_wire_spelling_and_reject_invalid_or_overprecise_text() {
         let instant = UtcInstant::parse("2026-01-02T03:04:05.000000001+02:00").unwrap();
         assert_eq!(instant.as_str(), "2026-01-02T03:04:05.000000001+02:00");
+        assert_eq!(instant.canonical(), "2026-01-02T01:04:05.000000001Z");
         assert_eq!(instant.datetime(), parse_utc_instant("2026-01-02T01:04:05.000000001Z").unwrap());
         let json = serde_json::to_string(&instant).unwrap();
-        assert_eq!(serde_json::from_str::<UtcInstant>(&json).unwrap(), instant);
-        let round = UtcInstant::from_datetime(instant.datetime()).unwrap();
-        assert_eq!(round.datetime(), instant.datetime());
+        assert_eq!(json, r#""2026-01-02T03:04:05.000000001+02:00""#);
+        assert_eq!(serde_json::from_str::<UtcInstant>(&json).unwrap().as_str(), instant.as_str());
         for bad in [
             "",
             "2026-02-31T00:00:00Z",
             "2026-01-02T01:04:05",
             "2026-01-02T01:04:05.0000000001Z",
+            "2026-06-30T23:59:60Z",
             &format!("2026-01-02T01:04:05.{}Z", "0".repeat(50)),
         ] {
             assert!(UtcInstant::parse(bad).is_err(), "{bad}");
             assert!(serde_json::from_value::<UtcInstant>(serde_json::json!(bad)).is_err(), "{bad}");
         }
+    }
+
+    /// The spellings are what the engines send: no fraction or six digits from MySQL and PostgreSQL, seven from SQL
+    /// Server, three from SQLite, and nine from our own clocks.
+    #[test]
+    fn utc_instants_compare_sort_and_hash_as_moments_not_as_text() {
+        let at = |text| UtcInstant::parse(text).unwrap();
+        let spellings = [
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.000Z",
+            "2026-01-02T03:04:05.000000Z",
+            "2026-01-02T03:04:05.0000000Z",
+            "2026-01-02T03:04:05+00:00",
+            "2026-01-02T05:04:05+02:00",
+            "2026-01-01T21:34:05-05:30",
+        ];
+        for text in spellings {
+            assert_eq!(at(text), at(spellings[0]), "{text}");
+            assert_eq!(at(text).canonical(), "2026-01-02T03:04:05.000000000Z", "{text}");
+        }
+        assert_eq!(spellings.map(at).into_iter().collect::<std::collections::HashSet<_>>().len(), 1);
+        assert_eq!(spellings.map(at).into_iter().collect::<std::collections::BTreeSet<_>>().len(), 1);
+
+        // Later and later moments whose text sorts exactly the other way round.
+        let rising = [
+            "2026-01-02T05:04:04.9+02:00",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1234567Z",
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-01T21:34:05.5-05:30",
+        ];
+        assert!(rising.is_sorted_by(|earlier, later| earlier > later), "the text order is wrong on purpose");
+        let mut sorted = rising.map(at);
+        sorted.reverse();
+        sorted.sort();
+        assert_eq!(sorted.each_ref().map(UtcInstant::as_str), rising);
     }
 
     #[test]

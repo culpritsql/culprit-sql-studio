@@ -94,8 +94,8 @@ impl IncidentHistoryEntry {
             && valid_digest(&self.target_id)
             && valid_digest(&self.scope_id)
             && self.previous_revision == self.revision.previous()
-            && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
-            && valid_derived_utc(&self.recorded_at)
+            && self.first_seen_at <= self.last_seen_at
+            && valid_derived_utc(self.recorded_at.as_str())
             && self.original.as_ref().is_none_or(|original| original == reference)
             && self.evidence.iter().all(IncidentHistoryEvidence::is_valid)
     }

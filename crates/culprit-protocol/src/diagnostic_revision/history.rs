@@ -11,7 +11,7 @@ use crate::{
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
 use culprit_model::UtcInstant;
-use culprit_model::{ObservationBounds, valid_digest};
+use culprit_model::valid_digest;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -136,7 +136,7 @@ fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
     pub fn observe(&mut self, at: &UtcInstant, reference: &DiagnosticEvidenceRef) -> culprit_model::Result<()> {
         if self.lifecycle == DiagnosticLifecycle::Resolved
-            || self.last_seen_at.datetime() > at.datetime()
+            || self.last_seen_at > *at
             || self.latest == *reference && self.last_seen_at != *at
         {
             return Err(culprit_model::locate_error!(crate::invalid_page()));
@@ -188,7 +188,7 @@ impl<Source: DiagnosticSource, Signal: Serialize, Report, Stages> EpisodeHistory
         valid_digest(&self.id)
             && self.signal.original_span().is_none_or(|span| span.accepts(self))
             && self.investigation_event.as_deref().is_none_or(valid_digest)
-            && self.first_seen_at.datetime() <= self.last_seen_at.datetime()
+            && self.first_seen_at <= self.last_seen_at
             && (self.first != self.latest || self.first_seen_at == self.last_seen_at)
             && self.scope.receipt_scope_id().is_ok_and(|id| id == origin.source_scope_id)
             && self.expected_id().is_ok_and(|expected| expected == self.id)
@@ -246,8 +246,7 @@ impl<Source, Signal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stag
         &self.first == evidence
             && &self.latest == evidence
             && self.peak.is_none()
-            && self.first_seen_at == at
-            && self.last_seen_at == at
+            && UtcInstant::parse(at).is_ok_and(|at| self.first_seen_at == at && self.last_seen_at == at)
             && self.lifecycle == DiagnosticLifecycle::Uncertain
             && self.recovery.is_none()
     }
@@ -276,17 +275,11 @@ impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Sign
             (
                 RecoveryBasis::Subject(subject),
                 DiagnosticRecoveryProof::ObservedHealthySubject { observation, observed_at, .. },
-            ) => {
-                subject == &observation.native_key && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-            }
+            ) => subject == &observation.native_key && self.last_seen_at <= *observed_at,
             (
                 RecoveryBasis::Replication(trigger),
                 DiagnosticRecoveryProof::ReplicationGaugeReturned { point, observed_at, .. },
-            ) => {
-                has_epoch
-                    && ObservationBounds::new(&self.last_seen_at, observed_at).is_some()
-                    && trigger.accepts_recovery(point)
-            }
+            ) => has_epoch && self.last_seen_at <= *observed_at && trigger.accepts_recovery(point),
             (RecoveryBasis::Population | RecoveryBasis::Participant, DiagnosticRecoveryProof::CompleteScope { .. })
             | (RecoveryBasis::Participant, DiagnosticRecoveryProof::FocusedParticipantGone { .. }) => has_epoch,
             _ => false,
@@ -317,8 +310,7 @@ impl<Source: PartialEq, Signal: PartialEq, Report, Stages> EpisodeHistory<Source
 
     fn check_successor(&self, next: &Self) -> Result<(), TransitionViolation> {
         self.check_origin(next)?;
-        if self.last_seen_at.datetime() > next.last_seen_at.datetime()
-            || self.latest == next.latest && self.last_seen_at != next.last_seen_at
+        if self.last_seen_at > next.last_seen_at || self.latest == next.latest && self.last_seen_at != next.last_seen_at
         {
             return Err(TransitionViolation::LastSeen);
         }

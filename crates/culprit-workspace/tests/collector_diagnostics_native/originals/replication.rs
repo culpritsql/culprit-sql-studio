@@ -332,7 +332,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
                 panic!("missing recovery receipt")
             };
             assert_eq!((point.value.get(), &point.reference.capture), (4, capture));
-            assert_eq!(observed_at, "2020-01-01T12:00:13Z");
+            assert_eq!(observed_at.as_str(), "2020-01-01T12:00:13Z");
             assert!(revision.inputs.contains(&point.reference));
             assert_eq!(revision.episode.lifecycle, DiagnosticLifecycle::Resolved);
             assert!(revision.is_valid());

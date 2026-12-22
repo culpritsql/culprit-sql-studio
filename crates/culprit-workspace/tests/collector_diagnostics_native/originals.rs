@@ -393,7 +393,7 @@ fn a_reopened_group_preserves_its_source_positions_when_fragments_arrive_in_reve
     let evidence = DiagnosticOriginalEvidence::new(&source, &input, &reversed).unwrap();
     assert!(evidence.starts_episode(&revision.episode).unwrap());
     assert!(evidence.matches_episode(&revision.episode));
-    let reopened = evidence.observe(None, &[], &revision.analyzed_at).unwrap();
+    let reopened = evidence.observe(None, &[], revision.analyzed_at.as_str()).unwrap();
     assert_eq!(reopened.revisions, expected.revisions);
     assert_eq!(reopened.checkpoint, expected.checkpoint);
 }

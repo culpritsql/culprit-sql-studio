@@ -117,7 +117,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
             let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
                 panic!("no SQL or synthetic runtime")
             };
-            assert!(bounds.contains(&sample.observed_at));
+            assert!(bounds.contains(sample.observed_at.as_str()));
             assert!(matches!(sample.reset, culprit_model::time::ResetMarker::At(_)));
             assert!(
                 sample.identity.qualifiers.contains_key("userid")

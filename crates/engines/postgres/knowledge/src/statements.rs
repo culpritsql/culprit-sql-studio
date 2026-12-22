@@ -316,12 +316,12 @@ pub fn validate_guarded_sample(sample: &StatementCounterSample, meta: &Metadata)
 
 /// Native collection and retained interpretation admit the same reset and extrema evidence.
 pub(crate) fn guarded_sample_owner(sample: &StatementCounterSample) -> Result<StatementOwner<'_>> {
-    let owner = guarded_entry(&sample.identity, &sample.observed_at)?;
+    let owner = guarded_entry(&sample.identity, sample.observed_at.as_str())?;
     if sample.member.is_some()
         || sample.scope != MeasurementScope::Database
         || !matches!(&sample.reset, ResetMarker::At(at) if sample.identity.qualifiers.get("stats_since") == Some(at))
         || sample.distributions.iter().any(|distribution| match &distribution.extrema_reset {
-            ResetMarker::At(at) => ObservationBounds::new(at, &sample.observed_at).is_none(),
+            ResetMarker::At(at) => ObservationBounds::new(at, sample.observed_at.as_str()).is_none(),
             ResetMarker::Unknown | ResetMarker::Generation(_) => true,
         })
     {

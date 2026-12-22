@@ -75,7 +75,7 @@ impl DigestWork {
             Some((a, b)) => delta(a, b).map(Some),
             None => Some(None),
         };
-        let clocks = ObservationBounds::new(&start.observed_at, &end.observed_at)?;
+        let clocks = ObservationBounds::new(start.observed_at.as_str(), end.observed_at.as_str())?;
         (clocks.has_positive_duration()
             && clocks.duration_at_most(culprit_protocol::MAX_COUNTER_HISTORY_SPAN)
             && start.reference.source_scope_id == end.reference.source_scope_id

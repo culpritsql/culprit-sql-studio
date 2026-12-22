@@ -42,7 +42,7 @@ fn parallel_task_incident_retains_both_receipts_while_its_coordinator_waits_on_s
     assert!(episode.recovery.is_none());
     assert_eq!(episode.first, scenario.page_ref);
     assert_eq!(episode.latest, scenario.page_ref);
-    assert_eq!(episode.first_seen_at, scenario.page.task_wait.as_ref().unwrap().observed_at);
+    assert_eq!(episode.first_seen_at.as_str(), scenario.page.task_wait.as_ref().unwrap().observed_at);
     assert_eq!(episode.last_seen_at, episode.first_seen_at);
     assert_eq!(episode.scope.source, scenario.source.source);
     assert_eq!(update.revisions[0].inputs, [scenario.page_ref.clone(), scenario.refs[0].clone()]);

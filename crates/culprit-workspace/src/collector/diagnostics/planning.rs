@@ -209,7 +209,7 @@ pub(super) fn rebuild_revisions(input: &DiagnosticInput, update: &mut Diagnostic
         if let Some(revision) = DiagnosticRevision::with_inputs(
             input.previous_episode(&episode.id),
             episode.clone(),
-            &update.analyzed_at,
+            update.analyzed_at.as_str(),
             &originals,
         )? {
             *episode = revision.episode.clone();

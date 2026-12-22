@@ -153,14 +153,14 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
-                    && ObservationBounds::new(&self.last_seen_at, &snapshot.at).is_some()
+                    && ObservationBounds::new(self.last_seen_at.as_str(), &snapshot.at).is_some()
                     && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
                     && self.scope.can_resolve_activity(&snapshot.coverage)
             }),
             DiagnosticRecoveryProof::FocusedParticipantGone { parent, .. } => {
                 source.focused_page_wait().is_some_and(|result| {
                     result.is_valid()
-                        && result.confirms_disappearance(parent, &self.last_seen_at)
+                        && result.confirms_disappearance(parent, self.last_seen_at.as_str())
                         && self.matches_page_wait_focus(&result.focus)
                 })
             }
@@ -179,7 +179,7 @@ impl DiagnosticEpisode {
             && intent.matches_result_source(source)
             && source
                 .focused_page_wait()
-                .is_some_and(|result| result.confirms_disappearance(parent, &self.last_seen_at))
+                .is_some_and(|result| result.confirms_disappearance(parent, self.last_seen_at.as_str()))
     }
 }
 

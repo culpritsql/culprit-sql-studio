@@ -117,10 +117,10 @@ pub fn checksum_failures(row: &impl NativeRow, database: &str) -> Result<Operati
         .and_then(Counter::exact_count)
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
     Ok(database_counter(
-        timestamp(row, "since")?.as_deref(),
+        timestamp(row, "since")?.as_ref().map(UtcInstant::as_str),
         Kind::ChecksumFailures,
         database,
         count as f64,
-        timestamp(row, "last_at")?.as_deref(),
+        timestamp(row, "last_at")?.as_ref().map(UtcInstant::as_str),
     ))
 }

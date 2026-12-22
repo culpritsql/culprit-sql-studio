@@ -164,7 +164,7 @@ async fn bounded(
                         return Ok(prepared);
                     }
                     let Some(binding) = bindings.get(&target.id).filter(|binding| {
-                        binding.matches_episode(&episode.scope) && binding.observed_after(&episode.last_seen_at)
+                        binding.matches_episode(&episode.scope) && binding.observed_after(episode.last_seen_at.as_str())
                     }) else {
                         continue;
                     };

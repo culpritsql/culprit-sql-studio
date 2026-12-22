@@ -70,7 +70,7 @@ fn qualified_recovery_before_analysis_does_not_erase_the_owed_original_question(
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Pending);
     let focus = ready(episode, &baseline);
     assert_eq!(focus, observed.focuses[0].1.page_wait().unwrap().clone());
-    assert_eq!(focus.participant().original_observed_at, episode.first_seen_at);
+    assert_eq!(focus.participant().original_observed_at, episode.first_seen_at.as_str());
     assert_eq!(restored, recovered.checkpoint, "the first recovery proof remains unchanged");
 }
 

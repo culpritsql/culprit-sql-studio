@@ -1006,7 +1006,7 @@ fn latest_statistics(snapshot: &HistorySnapshot<'_>, used: &BTreeMap<String, BTr
             return;
         }
         let Ok(at) = UtcInstant::parse(at) else { return };
-        if latest.get(&key).is_none_or(|(_, previous)| previous.datetime() < at.datetime()) {
+        if latest.get(&key).is_none_or(|(_, previous)| *previous < at) {
             latest.insert(key, (table, at));
         }
     };

@@ -2,9 +2,7 @@
 
 use super::RuntimeDistribution;
 use crate::{
-    MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant,
-    error_detail::CollectionStop,
-    time::{canonical_time, valid_reset},
+    MeasurementScope, NativeIdentity, ResetMarker, Result, UtcInstant, error_detail::CollectionStop, time::valid_reset,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,7 +29,7 @@ impl StatementRuntimeDistribution {
         crate::Digest::json(&(
             &self.identity,
             self.scope,
-            canonical_time(&self.observed_at)?,
+            self.observed_at.canonical(),
             &self.distribution.source,
             self.distribution.origin,
         ))

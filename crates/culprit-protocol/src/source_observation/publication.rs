@@ -104,7 +104,7 @@ impl<Scope> DiagnosticCaptureDescription<Scope> {
             controller_version: self.controller_version,
             parent: &self.parent,
             step_id: &self.step_id,
-            analyzed_at: &self.analyzed_at,
+            analyzed_at: self.analyzed_at.as_str(),
             records: self.records,
             checkpoint_records: self.checkpoint_records,
             scope_keys: self.scope_bindings.keys().map(String::as_str).collect(),

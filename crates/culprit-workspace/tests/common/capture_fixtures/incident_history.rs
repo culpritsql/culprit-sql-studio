@@ -76,7 +76,7 @@ pub fn incident_history_evidence(case: IncidentHistoryCase) -> (CollectionDescri
             DiagnosticAnalysisIssue::CostUnqualified
         });
         let revision =
-            DiagnosticRevision::between(Some(&previous.episode), next, &previous.analyzed_at).unwrap().unwrap();
+            DiagnosticRevision::between(Some(&previous.episode), next, previous.analyzed_at.as_str()).unwrap().unwrap();
         revisions.push(revision);
     }
     if matches!(case, IncidentHistoryCase::Ongoing) {

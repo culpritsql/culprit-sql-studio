@@ -1629,7 +1629,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(checkpoint.episodes[0].id, original.id);
     assert_eq!(checkpoint.episodes[0].first, original.first);
     assert_eq!(checkpoint.episodes[0].latest.capture, next.capture);
-    assert_eq!(checkpoint.episodes[0].last_seen_at, "2020-01-01T06:02:00Z");
+    assert_eq!(checkpoint.episodes[0].last_seen_at.as_str(), "2020-01-01T06:02:00Z");
     let unchanged =
         ws.collect_into_outbox("pilot", activity_request(), &mut outbox, &CancellationToken::new()).await.unwrap();
     let unchanged_checkpoint = analyze_activity_checkpoint(&mut outbox).await;
