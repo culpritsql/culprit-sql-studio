@@ -72,3 +72,18 @@ fn a_statement_is_new_when_its_source_first_saw_it_in_the_recent_period() {
     assert!(late(2, Some("2026-10-11T10:59:59Z")).recent.is_none());
     assert!(!untracked(2, Some("2026-10-11T11:30:00Z")));
 }
+
+/// Running totals fall only when entries were lost. Half a millisecond less is the same sum added in another order.
+#[test]
+fn a_step_whose_totals_fell_is_unknown() {
+    let kind = |time_ms: f64, runs: f64| {
+        let (before, mut after) = (scan(0, &[], None), scan(1, &[], None));
+        after.total_time_ms = before.total_time_ms + time_ms;
+        after.total_executions = before.total_executions + runs;
+        trends::step_kind(&before, &after)
+    };
+    assert_eq!(kind(0.0, 0.0), StepKind::Growth);
+    assert_eq!(kind(-0.5, 0.0), StepKind::Growth);
+    assert_eq!(kind(-0.6, 0.0), StepKind::Unknown);
+    assert_eq!(kind(1.0, -1.0), StepKind::Unknown);
+}

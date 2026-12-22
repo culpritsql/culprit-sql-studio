@@ -85,7 +85,11 @@ fn integer_key(rows: f64) -> Vec<Finding> {
 
 /// Reads of this database's data file since the fixture's counters started, ten days ago.
 fn reads(count: f64, average_ms: f64) -> Vec<Finding> {
-    let file = FileIo {
+    reads_of(count, average_ms, |_| {})
+}
+
+fn reads_of(count: f64, average_ms: f64, change: impl FnOnce(&mut FileIo)) -> Vec<Finding> {
+    let mut file = FileIo {
         name: "data".into(),
         // Without a token the check can't tell which file it is, so it says nothing.
         name_token: RedactionToken::parse(&format!("redacted-{:064x}", 7)).ok(),
@@ -106,6 +110,7 @@ fn reads(count: f64, average_ms: f64) -> Vec<Finding> {
         stats_reset: Some(ScanFixture::WINDOW_START.into()),
         write_operation: None,
     };
+    change(&mut file);
     let fixture = ScanFixture::healthy().pressure(|pressure| pressure.files.push(file)).admit();
     findings(&fixture, &SlowStorageDiagnosis)
 }
@@ -224,6 +229,11 @@ fn server_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(reads(1_000.0, 20.0)), Some(Low));
     assert_eq!(severity(reads(29_999.0, 20.0)), Some(Low));
     assert_eq!(severity(reads(30_000.0, 20.0)), Some(Medium));
+    // Backups read 64 KB at a time and are slow for it. Another database's file isn't this one's problem.
+    let read_bytes = |bytes: f64| reads_of(30_000.0, 20.0, |file| file.read_bytes = Some(30_000.0 * bytes));
+    assert_eq!(severity(read_bytes(65_535.0)), Some(Medium));
+    assert_eq!(severity(read_bytes(65_536.0)), Some(Low));
+    assert_eq!(severity(reads_of(30_000.0, 20.0, |file| file.database = Some("other".into()))), Some(Low));
 
     assert_eq!(severity(connection_limit(84.9, 99.9)), None);
     assert_eq!(severity(connection_limit(85.0, 85.0)), Some(Low));

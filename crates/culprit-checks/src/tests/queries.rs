@@ -1,22 +1,26 @@
-use std::collections::BTreeMap;
-
 use culprit_check_kit::{
     engine_policy::PlanAnalysisPolicy,
     lock_advice::LockHolder,
-    recorded_waits::IntervalHistoryPolicy,
+    recorded_waits::{IntervalHistoryPolicy, WaitSource},
     test_support::{ScanFixture, assert_reports, findings, severity},
     workload_family::FamilyPolicy,
 };
 use culprit_model::{
-    Severity,
+    Counter, Severity,
     finding::Finding,
+    key,
+    plan::{NodeKind, PortablePlan},
+    statement_metrics::ReadUnit,
     waits::{WaitClass, WaitStat},
-    workload::{PlanVariant, QueryFamily, RequestEvidence},
+    workload::{
+        PlanVariant, QueryFamily, QueryTrend, RequestEvidence, RuntimeDistribution, RuntimeDuration,
+        RuntimeHistogramBucket, Spread, Timeline, TimelineSource,
+    },
 };
 
-use super::admitted_catalog;
+use super::{admitted_catalog, one_step_plan};
 use crate::{
-    heavy_query::{HeavyDiagnosis, Observations, StatementPlan},
+    heavy_query::{HeavyDiagnosis, Observations, StatementPlan, idle_time},
     large_rows::LargeRowsDiagnosis,
     network_wait::NetworkWaitDiagnosis,
     query_family::QueryFamilyDiagnosis,
@@ -48,9 +52,14 @@ impl Observations for CountersOnly {
 
 /// A statement that ran for `a_day` milliseconds a day, which is `share` of the database's time.
 fn heavy(a_day: f64, share: f64) -> Vec<Finding> {
+    heavy_runs(100.0, a_day, share)
+}
+
+fn heavy_runs(runs_a_day: f64, a_day: f64, share: f64) -> Vec<Finding> {
     let total = a_day * 10.0;
     let fixture = ScanFixture::healthy()
         .query("orders", "SELECT id, total FROM app.orders WHERE customer_id = 7", |query| {
+            query.executions = runs_a_day * 10.0;
             query.total_time_ms = total;
             query.mean_time_ms = total / query.executions;
         })
@@ -60,8 +69,8 @@ fn heavy(a_day: f64, share: f64) -> Vec<Finding> {
     findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history))
 }
 
-/// A statement that waited `wait` of its `total` milliseconds a day for its client.
-fn network(total: f64, wait: f64) -> Vec<Finding> {
+/// A statement that waited `wait` of its `total` milliseconds a day for its client, with `share` of the database's time.
+fn network(total: f64, wait: f64, share: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .query("export", "SELECT id, body FROM app.documents", |query| {
             query.total_time_ms = total * 10.0;
@@ -73,13 +82,13 @@ fn network(total: f64, wait: f64) -> Vec<Finding> {
                 tasks: None,
             }];
         })
+        .other_work((total / share - total) * 10.0)
         .admit();
     findings(&fixture, &NetworkWaitDiagnosis)
 }
 
-/// A statement whose two plans average 1 ms and `slow_ms`, the slow one for `slow_runs` of 1,000 runs.
-fn two_plans(slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
-    let plan = |id: &str, executions: f64, mean_time_ms: f64| PlanVariant {
+pub(crate) fn plan(id: &str, executions: f64, mean_time_ms: f64) -> PlanVariant {
+    PlanVariant {
         native_identity: None,
         id: id.into(),
         executions,
@@ -95,12 +104,37 @@ fn two_plans(slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
         cpu_time_ms: None,
         logical_reads: None,
         page_server_reads: None,
-    };
+    }
+}
+
+/// A statement whose two plans average 1 ms and `slow_ms`, the slow one for `slow_runs` of 1,000 runs.
+fn two_plans(slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
+    two_plans_in(1_000.0, slow_ms, slow_runs)
+}
+
+fn two_plans_in(runs: f64, slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .query("search", "SELECT id FROM app.orders WHERE region = @region", |query| {
-            query.plans = vec![plan("fast", 1_000.0 - slow_runs, 1.0), plan("slow", slow_runs, slow_ms)];
+            query.executions = runs;
+            query.plans = vec![plan("fast", runs - slow_runs, 1.0), plan("slow", slow_runs, slow_ms)];
             query.total_time_ms = query.plans.iter().map(|plan| plan.total_time_ms).sum();
             query.mean_time_ms = query.total_time_ms / query.executions;
+        })
+        .admit();
+    findings(&fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
+}
+
+/// Runs of one statement, counted by how long they took: from so many milliseconds, to so many, how many runs.
+fn run_times(buckets: &[(f64, f64, u64)]) -> Vec<Finding> {
+    let buckets = buckets.iter().map(|&(from, to, runs)| RuntimeHistogramBucket {
+        lower: RuntimeDuration::Milliseconds { value: from },
+        upper: RuntimeDuration::Milliseconds { value: to },
+        samples: Counter::new(runs),
+    });
+    let distribution = RuntimeDistribution::native_histogram("fixture.run_times", buckets.collect());
+    let fixture = ScanFixture::healthy()
+        .query("search", "SELECT id FROM app.orders WHERE region = @region", |query| {
+            query.spread = Some(Spread { distributions: vec![distribution], ..Default::default() });
         })
         .admit();
     findings(&fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
@@ -144,9 +178,16 @@ fn repeated(requests: u32, calls: u32) -> Vec<Finding> {
 
 /// 100,000 runs of 1 ms, of which `slow` took two seconds.
 fn slow_runs(slow: f64) -> Vec<Finding> {
+    slow_runs_of("SELECT total FROM app.orders WHERE id = 7", None, slow)
+}
+
+fn slow_runs_of(text: &str, plan: Option<PortablePlan>, slow: f64) -> Vec<Finding> {
     let (runs, slow_ms) = (100_000.0, 2_000.0);
+    let owners = plan.iter().map(|plan| (0, plan.engine.clone())).collect();
     let fixture = ScanFixture::healthy()
-        .query("report", "SELECT total FROM app.orders WHERE id = 7", |query| {
+        .table("orders", |_| {})
+        .query("report", text, |query| {
+            query.plan = plan;
             query.executions = runs;
             query.total_time_ms = (runs - slow) + slow * slow_ms;
             query.mean_time_ms = query.total_time_ms / runs;
@@ -156,11 +197,17 @@ fn slow_runs(slow: f64) -> Vec<Finding> {
             query.stddev_time_ms = Some((squares / runs).sqrt());
         })
         .admit();
+    // The source kept what each interval waited for, so slow runs too rare to catch can be looked up.
+    let history = IntervalHistoryPolicy {
+        prefers_interval_waits_fix: true,
+        unstable_waits_fix_key: Some(key!("check.unstable_query.fix.watch")),
+        ..IntervalHistoryPolicy::NONE
+    };
     let check = UnstableDiagnosis::bind(
-        fixture.contributed(BTreeMap::new()),
+        fixture.contributed(owners),
         |_, _, _, _| LockHolder { lead: String::new(), sql: None },
         None,
-        IntervalHistoryPolicy::NONE,
+        history,
     );
     findings(&fixture, &check)
 }
@@ -180,7 +227,7 @@ fn documents() -> Vec<Finding> {
 fn query_checks_report() {
     assert_reports("heavy-query:orders", Severity::High, heavy(10.0 * MINUTE, 0.2));
     assert_reports("large-rows:app.documents", Severity::Low, documents());
-    assert_reports("network-wait:export", Severity::High, network(10.0 * MINUTE, 10.0 * MINUTE));
+    assert_reports("network-wait:export", Severity::High, network(10.0 * MINUTE, 10.0 * MINUTE, 1.0));
     assert_reports("parameter-sensitive:search", Severity::Low, two_plans(100.0, 100.0));
     assert_reports("query-family:orders-by-id", Severity::Medium, copies(1_000.0));
     assert_reports("repeated-request:item", Severity::Low, repeated(3, 10));
@@ -199,16 +246,31 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(heavy(9.9 * MINUTE, 1.0)), Some(Medium));
     assert_eq!(severity(heavy(0.9 * MINUTE, 1.0)), Some(Low));
 
-    assert_eq!(severity(network(10.0 * MINUTE, 2.4 * MINUTE)), None);
-    assert_eq!(severity(network(10.0 * MINUTE, 2.5 * MINUTE)), Some(Medium));
-    assert_eq!(severity(network(10.0 * MINUTE, 9.9 * MINUTE)), Some(Medium));
-    assert_eq!(severity(network(10.0 * MINUTE, 10.0 * MINUTE)), Some(High));
-    assert_eq!(severity(network(MINUTE, 0.9 * MINUTE)), Some(Low));
+    assert_eq!(severity(network(10.0 * MINUTE, 2.4 * MINUTE, 1.0)), None);
+    assert_eq!(severity(network(10.0 * MINUTE, 2.5 * MINUTE, 1.0)), Some(Medium));
+    assert_eq!(severity(network(10.0 * MINUTE, 9.9 * MINUTE, 1.0)), Some(Medium));
+    assert_eq!(severity(network(10.0 * MINUTE, 10.0 * MINUTE, 1.0)), Some(High));
+    assert_eq!(severity(network(MINUTE, 0.9 * MINUTE, 1.0)), Some(Low));
+    assert_eq!(severity(network(10.0 * MINUTE, 10.0 * MINUTE, 0.0099)), None);
+    assert_eq!(severity(network(10.0 * MINUTE, 10.0 * MINUTE, 0.0101)), Some(Low));
 
     assert_eq!(severity(two_plans(5.9, 100.0)), None);
     assert_eq!(severity(two_plans(6.0, 100.0)), Some(Low));
     assert_eq!(severity(two_plans(6.0, 9.0)), None);
     assert_eq!(severity(two_plans(6.0, 10.0)), Some(Low));
+    assert_eq!(severity(two_plans_in(49.0, 6.0, 10.0)), None);
+    assert_eq!(severity(two_plans_in(50.0, 6.0, 10.0)), Some(Low));
+
+    // The slowest runs take ten times a typical one and a fifth of a second, and there are three of them in fifty.
+    assert_eq!(severity(run_times(&[(0.0, 1.0, 46), (200.0, 300.0, 3)])), None);
+    assert_eq!(severity(run_times(&[(0.0, 1.0, 47), (200.0, 300.0, 3)])), Some(Low));
+    assert_eq!(severity(run_times(&[(0.0, 1.0, 48), (200.0, 300.0, 2)])), None);
+    assert_eq!(severity(run_times(&[(0.0, 1.0, 47), (199.0, 300.0, 3)])), None);
+    assert_eq!(severity(run_times(&[(0.0, 20.0, 47), (200.0, 300.0, 3)])), Some(Low));
+    assert_eq!(severity(run_times(&[(0.0, 21.0, 47), (200.0, 300.0, 3)])), None);
+    // Beside runs too short to time, half a millisecond is already slow.
+    assert_eq!(severity(run_times(&[(0.0, 0.01, 47), (0.5, 0.6, 2), (200.0, 300.0, 1)])), Some(Low));
+    assert_eq!(severity(run_times(&[(0.0, 0.01, 47), (0.4, 0.5, 2), (200.0, 300.0, 1)])), None);
 
     assert_eq!(severity(copies(19.0)), None);
     assert_eq!(severity(copies(20.0)), Some(Low));
@@ -222,4 +284,103 @@ fn query_checks_change_their_mind_at_the_stated_values() {
     // Two slow runs may be one incident; three are how the statement runs.
     assert_eq!(severity(slow_runs(2.0)), None);
     assert_eq!(severity(slow_runs(20.0)), Some(Low));
+}
+
+/// Fast runs cost by their number from 100,000 a day. Fewer or slower ones cost by what each does.
+#[test]
+fn a_statement_is_told_to_run_less_only_when_its_runs_are_many_and_fast() {
+    let fix = |runs_a_day: f64, mean_ms: f64| {
+        let found = heavy_runs(runs_a_day, runs_a_day * mean_ms, 1.0);
+        let [finding] = found.as_slice() else { panic!("{} findings", found.len()) };
+        finding.fix.as_ref().unwrap().summary.contains("needs every run")
+    };
+    assert!(fix(100_000.0, 4.9));
+    assert!(!fix(99_999.0, 4.9));
+    assert!(!fix(100_000.0, 5.0));
+}
+
+/// The ten days have 240 hours: with fewer slow runs than that, watching for an hour is likely to show none.
+#[test]
+fn slow_runs_are_watched_for_only_when_they_come_every_hour() {
+    let too_few = |slow: f64| {
+        let insert = one_step_plan("orders", NodeKind::Modify, |_| {});
+        let found = slow_runs_of("INSERT INTO app.orders (total) VALUES (@total)", Some(insert), slow);
+        found[0].fix.as_ref().unwrap().summary.contains("too few to count on catching one")
+    };
+    assert!(too_few(239.0));
+    assert!(!too_few(240.0));
+}
+
+/// A statement the source began to count days ago has a small share of a long window. What the last scans measured is
+/// said first where half its runs came in them and they show more of it.
+#[test]
+fn a_recent_statement_is_told_by_what_the_scans_measured() {
+    let recent = |runs: f64, others: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("orders", "SELECT id, total FROM app.orders WHERE customer_id = 7", |query| {
+                query.executions = 1_000.0;
+                query.mean_time_ms = 1_000.0;
+                query.total_time_ms = 1_000_000.0;
+                query.trend = Some(QueryTrend { time_ms: vec![Some(runs * 1_000.0)], executions: vec![Some(runs)] });
+            })
+            .other_work(9_000_000.0)
+            .workload(|workload| {
+                workload.windowed = false;
+                workload.timeline = Some(Timeline {
+                    source: TimelineSource::Scans,
+                    starts: vec!["2026-10-10T12:00:00Z".into()],
+                    end: ScanFixture::TAKEN_AT.into(),
+                    time_ms: vec![Some(runs * 1_000.0 + others)],
+                    executions: vec![Some(runs + 1.0)],
+                    unknown: None,
+                });
+            })
+            .admit();
+        let (catalog, history) = (admitted_catalog(&fixture, 10.0), IntervalHistoryPolicy::NONE);
+        let found =
+            findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history));
+        found[0].summary.starts_with("Its entry in ")
+    };
+    assert!(recent(500.0, 500_000.0));
+    assert!(!recent(499.0, 500_000.0));
+    // A tenth of the scans' time is no more than its tenth of the whole window.
+    assert!(!recent(500.0, 4_500_000.0));
+}
+
+/// Half of a statement's time in lock waits explains it. Under that, its other counters have to.
+#[test]
+fn lock_waits_explain_a_statement_from_half_its_time() {
+    let explained = |share: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("orders", "SELECT id, total FROM app.orders WHERE customer_id = 7", |query| {
+                query.total_time_ms = query.executions * 1_000.0;
+                query.mean_time_ms = 1_000.0;
+                query.spread = Some(Spread { lock_ms: Some(query.total_time_ms * share), ..Default::default() });
+            })
+            .admit();
+        let query = &fixture.base().fields().workload.as_ref().unwrap().queries[0];
+        idle_time(WaitSource::Engine, query, ReadUnit::RowsRead).is_some()
+    };
+    assert!(explained(0.5));
+    assert!(!explained(0.49));
+}
+
+/// A thousand rows read for each one returned is what the title says. Below that it says what the statement costs.
+#[test]
+fn a_title_names_the_reads_from_a_thousand_a_row() {
+    let title = |reads: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("orders", "SELECT id, total FROM app.orders WHERE customer_id = 7", |query| {
+                query.total_time_ms = 10.0 * MINUTE;
+                query.rows = Some(query.executions * 10.0);
+                query.logical_reads = Some(query.executions * 10.0 * reads);
+            })
+            .admit();
+        let (catalog, history) = (admitted_catalog(&fixture, 10.0), IntervalHistoryPolicy::NONE);
+        let found =
+            findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history));
+        found[0].title.clone()
+    };
+    assert!(title(1_000.0).contains("for every row it returns"), "{}", title(1_000.0));
+    assert!(!title(999.0).contains("for every row it returns"), "{}", title(999.0));
 }

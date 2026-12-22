@@ -271,8 +271,9 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::views::database_time::tests::workload;
+    use super::{super::evidence::Statement, *};
+    use crate::{tests::queries::plan, views::database_time::tests::workload};
+    use culprit_check_kit::test_support::ScanFixture;
 
     #[test]
     fn trend_spans_add_up_to_the_window() {
@@ -301,5 +302,23 @@ mod tests {
         assert_eq!(tile.status, TileStatus::Bad);
         assert!(tile.takeaway.contains("the last 2 hours"), "{}", tile.takeaway);
         assert!(tile.takeaway.contains("only the measured intervals"), "{}", tile.takeaway);
+    }
+    #[test]
+    fn a_new_plan_is_named_from_two_percent_of_the_database_time() {
+        let fixture = ScanFixture::healthy()
+            .query("orders", "SELECT total FROM app.orders WHERE id = 7", |query| {
+                query.plans = [("old", "2026-10-02T00:00:00Z"), ("new", "2026-10-10T00:00:00Z")]
+                    .map(|(id, seen)| PlanVariant { first_seen: Some(seen.into()), ..plan(id, 10.0, 1.0) })
+                    .to_vec();
+            })
+            .admit();
+        let workload = fixture.base().fields().workload.as_ref().unwrap();
+        let named = |share: f64| {
+            let rows = vec![Statement { query: &workload.queries[0], is_history: false, share }];
+            let changes = plan_changes(workload, &DashboardQueries { workload: Some(workload), rows });
+            changes.first().map(|change| change.plan.to_owned())
+        };
+        assert_eq!(named(0.02).as_deref(), Some("new"));
+        assert_eq!(named(0.0199), None);
     }
 }

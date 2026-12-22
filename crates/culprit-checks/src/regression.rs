@@ -570,7 +570,7 @@ fn capitalize(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{QueryTrend, measured_time, shift, short_when, times, when_phrase};
+    use super::{QueryTrend, hours_phrase_message, measured_time, shift, short_when, times, when_phrase};
 
     fn trend(means: &[f64], runs: f64) -> QueryTrend {
         QueryTrend {
@@ -601,6 +601,24 @@ mod tests {
         assert!(shift(&trend(&[10.0, 10.0, 10.0, 30.0, 30.0], 2.0), 5).is_none(), "too few runs to tell");
     }
 
+    /// Two measured buckets on each side, with 20 runs before the step and 10 after it.
+    #[test]
+    fn a_step_needs_enough_runs_on_both_sides() {
+        let found = |buckets: &[Option<(f64, f64)>]| {
+            let trend = QueryTrend {
+                time_ms: buckets.iter().map(|bucket| bucket.map(|(runs, average)| runs * average)).collect(),
+                executions: buckets.iter().map(|bucket| bucket.map(|(runs, _)| runs)).collect(),
+            };
+            shift(&trend, buckets.len()).map(|shift| shift.start)
+        };
+        let (fast, slow) = (|runs| Some((runs, 10.0)), |runs| Some((runs, 60.0)));
+        assert_eq!(found(&[fast(10.0), fast(10.0), slow(5.0), slow(5.0)]), Some(2));
+        assert_eq!(found(&[fast(10.0), fast(9.0), slow(5.0), slow(5.0)]), None);
+        assert_eq!(found(&[fast(10.0), fast(10.0), slow(5.0), slow(4.0)]), None);
+        assert_eq!(found(&[None, fast(100.0), slow(100.0), slow(100.0)]), None);
+        assert_eq!(found(&[fast(100.0), fast(100.0), slow(100.0), None]), None);
+    }
+
     #[test]
     fn unknown_buckets_are_skipped() {
         let mut t = trend(&[10.0, 10.0, 10.0, 30.0, 30.0, 30.0], 20.0);
@@ -614,5 +632,7 @@ mod tests {
         assert_eq!(short_when("2026-10-09T14:00:00Z"), "Oct 9, 14:00 UTC");
         assert_eq!(when_phrase("2026-10-09T14:00:00Z"), "on Oct 9 at 14:00 UTC");
         assert_eq!((times(3.42), times(2.0), times(12.4)), ("3.4×".into(), "2×".into(), "12×".into()));
+        assert_eq!(hours_phrase_message(1.4).render(), "84 minutes");
+        assert_eq!(hours_phrase_message(1.5).render(), "2 hours");
     }
 }

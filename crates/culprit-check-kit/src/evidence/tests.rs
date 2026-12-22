@@ -1,11 +1,13 @@
 use culprit_model::{
     Severity::{High, Low, Medium},
+    format::{epoch_seconds, iso_from_epoch},
     workload::Workload,
 };
 use serde_json::json;
 
 use super::*;
 use crate::{
+    counter_period::CounterPeriod,
     test_support::{FixtureScan, ScanFixture},
     workload_finding::{at_least_per_day, runs_phrase, workload_at_least},
 };
@@ -122,4 +124,40 @@ fn an_index_has_to_keep_a_small_share_of_the_rows() {
     let kept = |share| selective_enough_for_index(Some(share));
     assert!(kept(0.0) && kept(INDEX_KEEPS_AT_MOST));
     assert!(!kept(INDEX_KEEPS_AT_MOST + 0.001) && !kept(-0.001) && !selective_enough_for_index(None));
+}
+
+/// A nightly job is quiet all day. Only work that was seen for most of the window has stopped after one day.
+#[test]
+fn a_statement_has_stopped_once_a_nightly_run_is_overdue() {
+    let taken_at = epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
+    // It first ran so many hours before its last run, or before anybody counted, and has been silent for so many.
+    let stopped = |ran_for: Option<f64>, silent: f64| {
+        let last = taken_at - silent * SECONDS_PER_HOUR;
+        let scan = ScanFixture::healthy()
+            .query("orders", "SELECT total FROM app.orders WHERE id = 7", |query| {
+                query.first_seen = ran_for.map(|hours| iso_from_epoch(last - hours * SECONDS_PER_HOUR));
+                query.last_seen = Some(iso_from_epoch(last));
+            })
+            .admit();
+        let workload = scan.base().fields().workload.as_ref().unwrap();
+        query_stopped(workload, &workload.queries[0], true).is_some()
+    };
+    assert!(!stopped(Some(1.0), 25.9));
+    assert!(stopped(Some(1.0), 26.0));
+    // Half of the ten days it was watched.
+    assert!(!stopped(Some(119.0), 21.0));
+    assert!(stopped(Some(120.0), 21.0));
+    assert!(stopped(None, 20.0));
+    assert!(!stopped(None, 19.9));
+}
+
+#[test]
+fn a_counted_period_is_said_in_the_unit_that_fits() {
+    let said = |hours: f64| {
+        CounterPeriod { start: culprit_model::key!("support.since.restart"), days: Some(hours / HOURS_PER_DAY) }.say()
+    };
+    assert_eq!(said(0.99), "in the 59 minutes since the server last restarted");
+    assert_eq!(said(1.0), "in the hour since the server last restarted");
+    assert_eq!(said(47.0), "in the 47 hours since the server last restarted");
+    assert_eq!(said(48.0), "in the 2 days since the server last restarted");
 }

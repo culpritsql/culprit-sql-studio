@@ -74,6 +74,19 @@ fn a_slowdown_has_to_last() {
     assert_eq!(days([n, n, n, n, n, n, n, n, n, y]).len(), 0);
 }
 
+/// Under twenty hours since the change, the extra time is said as counted, never as so much a day.
+#[test]
+fn a_slowdown_is_said_per_day_only_after_most_of_one() {
+    let said_per_day = |bucket_hours: f64| {
+        let averages: [f64; 10] = std::array::from_fn(|bucket| if bucket < 5 { 1_000.0 } else { 6_000.0 });
+        let found = slowed(bucket_hours, averages, 0.0, None);
+        let key = "common.metric.extra_time_per_day";
+        found[0].metrics.iter().any(|metric| metric.key == key)
+    };
+    assert!(!said_per_day(3.9));
+    assert!(said_per_day(4.0));
+}
+
 /// A restarted server reads from disk again, so its first slow hours prove nothing.
 #[test]
 fn a_slowdown_right_after_a_restart_is_only_watched() {

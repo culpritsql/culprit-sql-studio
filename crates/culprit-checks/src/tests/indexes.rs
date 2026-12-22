@@ -1,7 +1,15 @@
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
-use culprit_model::{Severity, finding::Finding};
+use culprit_check_kit::{
+    settings::parse_epoch_seconds,
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+};
+use culprit_model::{
+    Severity,
+    finding::{Confidence, Finding},
+    format::iso_from_epoch,
+    plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
+};
 
-use super::admitted_catalog;
+use super::{admitted_catalog, one_step_plan};
 use crate::indexes::{
     CatalogCheck, CatalogRule, filter_groups::PreparedScans, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck,
 };
@@ -28,14 +36,17 @@ fn foreign_key(rows: f64, deletes: f64, delete_rule: Option<&str>) -> Vec<Findin
     foreign_key_with(rows, deletes, delete_rule, true)
 }
 
-fn foreign_key_with(rows: f64, deletes: f64, delete_rule: Option<&str>, indexes_read: bool) -> Vec<Finding> {
-    let fixture = ScanFixture::healthy()
+fn customer_orders(rows: f64, deletes: f64, delete_rule: Option<&str>) -> ScanFixture {
+    ScanFixture::healthy()
         .table("customers", |table| table.deletes = Some(deletes * 10.0))
         .table("orders", |table| table.rows = Some(rows))
         .column("customers", "id", "int")
         .column("orders", "customer_id", "int")
         .foreign_key("orders", "customer_id", "customers", |key| key.delete_rule = delete_rule.map(Into::into))
-        .admit();
+}
+
+fn foreign_key_with(rows: f64, deletes: f64, delete_rule: Option<&str>, indexes_read: bool) -> Vec<Finding> {
+    let fixture = customer_orders(rows, deletes, delete_rule).admit();
     let catalog = admitted_catalog(&fixture, 10.0);
     findings(&fixture, &ForeignKeyCheck::bind(catalog, |_| indexes_read, fixture.plans(), fixture.policies()))
 }
@@ -49,9 +60,13 @@ fn full_scans(scans: f64, rows_read: f64) -> Vec<Finding> {
             table.seq_rows_read = Some(rows_read * 10.0);
         })
         .admit();
+    full_scans_of(&fixture)
+}
+
+fn full_scans_of(fixture: &FixtureScan) -> Vec<Finding> {
     let scan = fixture.scan();
-    let scans = PreparedScans::admit(admitted_catalog(&fixture, 10.0), &scan, fixture.roster(), |_, _| true).unwrap();
-    findings(&fixture, &ScanHeavyCheck::bind(&scans))
+    let scans = PreparedScans::admit(admitted_catalog(fixture, 10.0), &scan, fixture.roster(), |_, _| true).unwrap();
+    findings(fixture, &ScanHeavyCheck::bind(&scans))
 }
 
 fn unread(size_bytes: f64) -> ScanFixture {
@@ -94,6 +109,72 @@ fn an_index_is_unused_only_after_a_week_of_counting() {
     assert_eq!(unread(100.0 * MB, 7.0), Some(Severity::Low));
     assert_eq!(unread(1023.0 * MB, 7.0), Some(Severity::Low));
     assert_eq!(unread(1024.0 * MB, 7.0), Some(Severity::Medium));
+}
+
+/// The plan of a statement that reads `app.orders` in full and keeps `kept` of its rows for `customer_id`.
+fn full_read(kept: f64) -> PortablePlan {
+    one_step_plan("orders", NodeKind::Scan, |scan| {
+        scan.predicate = Some("customer_id = 7".into());
+        scan.est_rows = 100_000.0 * kept;
+        scan.table_rows = Some(100_000.0);
+    })
+}
+
+/// The statements behind the full reads are said to cost something from half a percent of the database's time.
+#[test]
+fn full_scans_are_weighed_by_the_statements_behind_them() {
+    let share = |of_all: f64| {
+        let fixture = ScanFixture::healthy()
+            .table("orders", |table| {
+                table.rows = Some(100_000.0);
+                table.seq_scans = Some(1_000_000.0);
+                table.seq_rows_read = Some(1.0e11);
+            })
+            .query("orders", "SELECT id FROM app.orders WHERE customer_id = 7", |query| {
+                query.plan = Some(one_step_plan("orders", NodeKind::Scan, |_| {}));
+                query.total_time_ms = 1_000.0 * of_all;
+            })
+            .other_work(1_000.0 - 1_000.0 * of_all)
+            .admit();
+        full_scans_of(&fixture)[0].impact.db_time_share
+    };
+    assert_eq!(share(0.005), Some(0.005));
+    assert_eq!(share(0.0049), None);
+}
+
+/// An index on the key would leave a statement as slow as it is when most rows match.
+#[test]
+fn a_foreign_key_slows_only_statements_an_index_would_help() {
+    let slowed = |kept: f64| {
+        let fixture = customer_orders(100_000.0, 0.0, None)
+            .query("orders", "SELECT id FROM app.orders WHERE customer_id = 7", |query| {
+                query.plan = Some(full_read(kept));
+            })
+            .admit();
+        let catalog = admitted_catalog(&fixture, 10.0);
+        let check = ForeignKeyCheck::bind(catalog, |_| true, fixture.plans(), fixture.policies());
+        findings(&fixture, &check)[0].queries.len()
+    };
+    assert_eq!(slowed(INDEX_KEEPS_AT_MOST), 1);
+    assert_eq!(slowed(INDEX_KEEPS_AT_MOST + 0.01), 0);
+}
+
+/// Unread for a month says more than for a week, and an index can't go unread for longer than it exists.
+#[test]
+fn an_unread_index_is_judged_by_how_long_it_was_watched() {
+    let confidence = |watched_days: f64, age_days: Option<f64>| {
+        let taken_at = parse_epoch_seconds(ScanFixture::TAKEN_AT).unwrap();
+        let created = age_days.map(|days| iso_from_epoch(taken_at - days * 86_400.0));
+        let fixture = unread(100.0 * MB).with(|fields| fields.indexes[0].created_at_latest = created);
+        let found = catalog(fixture, CatalogRule::Unused, watched_days);
+        found.first().map(|finding| finding.confidence)
+    };
+    assert_eq!(confidence(29.9, None), Some(Confidence::Medium));
+    assert_eq!(confidence(30.0, None), Some(Confidence::High));
+    assert_eq!(confidence(60.0, Some(6.9)), None);
+    assert_eq!(confidence(60.0, Some(7.0)), Some(Confidence::Medium));
+    assert_eq!(confidence(60.0, Some(30.0)), Some(Confidence::High));
+    assert_eq!(confidence(29.9, Some(90.0)), Some(Confidence::Medium));
 }
 
 #[test]

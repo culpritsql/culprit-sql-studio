@@ -144,3 +144,28 @@ pub fn latest_creation(
         .max_by(|a, b| epoch(a.at).unwrap_or(0.0).total_cmp(&epoch(b.at).unwrap_or(0.0)))
         .map(|e| e.at.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The database dates a table's last change. A change after the first scan can't be an index it saw no index for.
+    #[test]
+    fn a_table_change_dates_an_index_only_up_to_the_first_scan() {
+        let table = EventTable::new("app", "orders");
+        let dated = |after_first_scan: f64| {
+            let change = Evidence {
+                kind: EventKind::Table,
+                source: EventSource::Database,
+                action: Some(EventAction::Changed),
+                table: Some(&table),
+                object: None,
+                at: "2026-10-01T00:00:00Z",
+                start: 1_000.0 + after_first_scan,
+            };
+            latest_creation(("app", "orders"), "ix_customer", &[change], Some(1_000.0)).is_some()
+        };
+        assert!(dated(SAME_TIME) && dated(-60.0));
+        assert!(!dated(120.1));
+    }
+}

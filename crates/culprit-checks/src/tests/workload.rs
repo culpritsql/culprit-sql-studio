@@ -13,7 +13,7 @@ use culprit_model::{
     Counter, Fix, Severity,
     finding::Finding,
     resources::{Replica, ReplicaCondition, ReplicaRole},
-    workload::{QueryCosts, StatementTemporaryWork},
+    workload::{QueryCosts, StatementTemporaryWork, assessment::StatementMetric},
 };
 
 use super::admitted_catalog;
@@ -25,6 +25,7 @@ use crate::{
     planning_time::PlanningTimeDiagnosis,
     replica_lag::{NativeAdvice, ReplicaLagDiagnosis},
     stale_statistics::StaleStatsDiagnosis,
+    summary::{runs_said, workload::assess},
     temporary_work::TemporaryWorkDiagnosis,
 };
 
@@ -107,7 +108,7 @@ fn log_volume(gigabytes: f64, row_bytes: f64, share: f64) -> Vec<Finding> {
 }
 
 /// A statement with `share` of the database time that wrote one block to a temporary file.
-fn spill(share: f64) -> Vec<Finding> {
+pub(super) fn spill(share: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .query("report", LOOKUP, |query| {
             query.temporary_work = Some(StatementTemporaryWork::BlockIo {
@@ -253,4 +254,53 @@ fn workload_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(stale_statistics(499.0, 60_000.0)), Some(Low));
     assert_eq!(severity(stale_statistics(500.0, 59_999.0)), Some(Low));
     assert_eq!(severity(stale_statistics(500.0, 60_000.0)), Some(Medium));
+}
+
+/// Runs in under twenty hours are never said as so many a day.
+#[test]
+fn runs_are_counted_until_the_window_supports_a_day() {
+    let export = |hours: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("export", "SELECT /*!40001 SQL_NO_CACHE */ id, total FROM app.orders", |query| {
+                query.executions = 100.0;
+                query.rows = Some(100.0 * 100_000.0);
+            })
+            .workload(|workload| workload.window_hours = Some(hours))
+            .admit();
+        let found = findings(&fixture, &BigResultDiagnosis::bind(fixture.contributed(BTreeMap::new())));
+        found[0].summary.clone()
+    };
+    assert!(export(20.0).contains("about 120 times a day"), "{}", export(20.0));
+    assert!(export(19.0).contains("100 times in 19 hours"), "{}", export(19.0));
+
+    // Five runs in ten days are said as they came. Under a day no rate is said that this has to replace.
+    let said = |hours: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("report", LOOKUP, |query| query.executions = 5.0)
+            .workload(|workload| workload.window_hours = Some(hours))
+            .admit();
+        runs_said(fixture.base().fields().workload.as_ref()).len()
+    };
+    assert_eq!((said(240.0), said(10.0)), (1, 0));
+}
+
+#[test]
+fn compilation_leads_a_statement_from_half_its_time() {
+    let dominates = |jit_ms: f64| {
+        let fixture = ScanFixture::healthy()
+            .query("report", LOOKUP, |query| {
+                query.total_time_ms = 1_000.0;
+                query.costs = Some(QueryCosts { jit_ms: Some(jit_ms), ..Default::default() });
+            })
+            .admit();
+        let workload = fixture.base().fields().workload.as_ref().unwrap();
+        let assessed = assess(workload, [].iter(), |facts| facts, fixture.engine().spec(), &[]);
+        let jit = assessed.statements[0].signals.iter().find_map(|signal| match signal.detail {
+            StatementMetric::Jit { dominates, .. } => Some(dominates),
+            _ => None,
+        });
+        jit.unwrap()
+    };
+    assert!(dominates(500.0));
+    assert!(!dominates(499.0));
 }
