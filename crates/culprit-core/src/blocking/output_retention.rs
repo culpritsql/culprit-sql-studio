@@ -45,7 +45,7 @@ fn output_blocking_for_owner(
 ) -> Result<OutputBlockingEvidence> {
     let result = frame.source().activity_blocking_result().ok_or_else(invalid_output)?;
     let rules = crate::engines::native_spec_for_id(&id).wait_rules();
-    frame.blocking_frame().output_blocking(&result.focus.original.key, rules)
+    culprit_checks::blocking::output_blocking(&frame.blocking_frame(), &result.focus.original.key, rules)
 }
 
 fn invalid_output() -> culprit_model::error::Error {
