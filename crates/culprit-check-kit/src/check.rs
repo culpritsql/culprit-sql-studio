@@ -404,7 +404,43 @@ macro_rules! diagnose {
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::{SourceState, coverage::sources};
+
     use super::*;
+    use crate::{
+        evidence::requirements::{QueryMeasure, Requirement},
+        test_support::ScanFixture,
+    };
+
+    /// "Nothing found" is a claim about the whole database, so anything unread leaves the check not assessed.
+    #[test]
+    fn a_check_is_assessed_only_when_all_it_needs_was_read() {
+        let mut declaration = CheckDecl::new(
+            CheckId::parse("example").unwrap(),
+            Category::Queries,
+            &[Requirement::Query(QueryMeasure::Work), Requirement::Settings],
+            || CheckText { title: String::new(), description: String::new() },
+        );
+        let healthy = || ScanFixture::healthy().query("orders", "SELECT 1", |_| {}).setting("fsync", "on");
+        let assessed = |declaration: &CheckDecl, fixture: ScanFixture| {
+            let fixture = fixture.admit();
+            declaration.can_assess_absence(&fixture.scan())
+        };
+        assert!(assessed(&declaration, healthy()));
+        for name in [sources::WORKLOAD, sources::SETTINGS] {
+            for state in [SourceState::Unavailable, SourceState::Partial] {
+                assert!(!assessed(&declaration, healthy().source(name, state)), "{name} {state:?}");
+            }
+        }
+
+        declaration.capabilities = &[Capability::StatementStats];
+        assert!(assessed(&declaration, healthy()));
+        declaration.capabilities = &[Capability::StatementStats, Capability::PlanCache];
+        assert!(!assessed(&declaration, healthy()));
+        declaration.capabilities = &[];
+        declaration.applicability = Applicability::Where(|_| false);
+        assert!(!assessed(&declaration, healthy()));
+    }
 
     #[test]
     fn ranking_preserves_finite_explicit_scores_and_refuses_nonfinite_scores() {

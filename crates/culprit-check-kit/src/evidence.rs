@@ -14,6 +14,8 @@ pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
 
 mod history;
 pub mod requirements;
+#[cfg(test)]
+mod tests;
 
 pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 pub use history::{
@@ -188,28 +190,4 @@ pub fn complete_workload<P, C, V, W>(
     sources: &[culprit_model::SourceOutcome],
 ) -> bool {
     workload_gap(workload, sources).is_none()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use culprit_model::workload::Workload;
-    use serde_json::json;
-
-    #[test]
-    fn an_unknown_period_never_grades_an_amount_above_low() {
-        const AN_HOUR_MS: f64 = 3_600_000.0;
-        let graded = |window_hours: Option<f64>| {
-            let workload: Workload = serde_json::from_value(json!({
-                "source": "fixture", "kind": "query-store", "windowed": true, "window_hours": window_hours,
-                "query_count": 1.0, "total_time_ms": AN_HOUR_MS, "total_executions": 1.0, "queries": [],
-            }))
-            .unwrap();
-            severity_for_workload_time(Some(&workload), workload.rate_per_day(AN_HOUR_MS), AN_HOUR_MS, 1.0)
-        };
-        assert_eq!(graded(Some(24.0)), Severity::High);
-        assert_eq!(graded(Some(24.0 * 30.0)), Severity::Medium);
-        assert_eq!(graded(Some(0.5)), Severity::High, "under an hour, the time counts as it came");
-        assert_eq!(graded(None), Severity::Low);
-    }
 }
