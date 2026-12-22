@@ -1821,8 +1821,6 @@ keys = [
 [owners."feature.core"]
 fragment = "crates/culprit-core/locales/core"
 prefixes = [
-  "core.blocking.headline.",
-  "core.blocking.lock.",
   "core.changes.counts.",
   "core.changes.coverage.",
   "core.changes.headline.",
@@ -1866,16 +1864,6 @@ prefixes = [
   "model.window_of.",
 ]
 keys = [
-  "core.blocking.advice.idle",
-  "core.blocking.advice.idle_in_transaction",
-  "core.blocking.advice.native_session",
-  "core.blocking.advice.running",
-  "core.blocking.advice.transaction",
-  "core.blocking.advice.unknown",
-  "core.blocking.behind",
-  "core.blocking.behind_on",
-  "core.blocking.statement",
-  "core.blocking.statement_verb",
   "core.changes.much",
   "core.changes.per_run",
   "core.changes.switch.captured",
@@ -2232,6 +2220,8 @@ keys = [
 [owners."feature.reports"]
 fragment = "crates/culprit-checks/locales/reports"
 prefixes = [
+  "core.blocking.headline.",
+  "core.blocking.lock.",
   "engine.cached_plans.",
   "view.advisor.cleanup.",
   "view.advisor.engine_built.",
@@ -2322,6 +2312,16 @@ prefixes = [
   "view.waits.detail.",
 ]
 keys = [
+  "core.blocking.advice.idle",
+  "core.blocking.advice.idle_in_transaction",
+  "core.blocking.advice.native_session",
+  "core.blocking.advice.running",
+  "core.blocking.advice.transaction",
+  "core.blocking.advice.unknown",
+  "core.blocking.behind",
+  "core.blocking.behind_on",
+  "core.blocking.statement",
+  "core.blocking.statement_verb",
   "model.absence.capability_missing",
   "model.absence.check_not_run",
   "model.absence.combined",

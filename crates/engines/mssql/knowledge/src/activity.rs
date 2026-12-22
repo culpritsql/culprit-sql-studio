@@ -319,43 +319,31 @@ mod tests {
     }
 
     #[test]
-    fn mssql_lock_names_and_waits_read_as_words() {
-        use culprit_protocol::activity::LockWait;
-        use culprit_protocol::blocking::{lock_kind_in, lock_phrase_in};
+    fn a_lock_wait_names_the_lock_it_waits_for() {
+        use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind as Kind, LockScope as Scope};
 
-        let profile = &culprit_mssql_portable::PROFILE;
-        assert_eq!(lock_phrase_in::<(), _>(profile, Some("LCK_M_SCH_M"), None).unwrap(), "a schema-change lock");
-        assert_eq!(lock_phrase_in::<(), _>(profile, Some("PAGEIOLATCH_SH"), None).unwrap(), "PAGEIOLATCH_SH");
-
-        let mut out = Vec::new();
-        for mode in ["S", "U", "X", "IS", "IU", "IX", "SIX", "SCH_S", "SCH_M", "BU", "RangeS_S", "Z"] {
-            let wait = format!("LCK_M_{mode}");
-            out.push(format!("{wait}: {}", lock_kind_in::<(), _>(profile, Some(&wait), None).unwrap()));
-        }
-        let on: LockWait<()> = LockWait {
-            session: "1".into(),
-            mode: None,
-            resource: None,
-            object: Some("shop.orders".into()),
-            index: None,
-            native: None,
+        let classify = |wait: Option<&str>, mode: Option<&str>, resource: Option<&str>| {
+            culprit_mssql_portable::PROFILE.classify_lock(wait, mode, resource)
         };
-        out.push(format!("object only: {}", lock_phrase_in(profile, None, Some(&on)).unwrap()));
-        assert_eq!(
-            out.join("\n"),
-            r#"LCK_M_S: a shared lock
-LCK_M_U: an update lock
-LCK_M_X: an exclusive lock
-LCK_M_IS: an intent-shared lock
-LCK_M_IU: an intent-update lock
-LCK_M_IX: an intent-exclusive lock
-LCK_M_SIX: a shared-and-intent lock
-LCK_M_SCH_S: a schema-stability lock
-LCK_M_SCH_M: a schema-change lock
-LCK_M_BU: a bulk-load lock
-LCK_M_RangeS_S: a key-range lock
-LCK_M_Z: a lock
-object only: a lock on shop.orders"#
-        );
+        for (mode, kind) in [
+            ("S", Kind::Shared(Scope::None)),
+            ("U", Kind::Update(Scope::None)),
+            ("X", Kind::Exclusive(Scope::None)),
+            ("IS", Kind::IntentShared(Scope::None)),
+            ("IU", Kind::IntentUpdate),
+            ("IX", Kind::IntentExclusive(Scope::None)),
+            ("SIX", Kind::SharedAndIntent),
+            ("SCH_S", Kind::SchemaStability),
+            ("SCH_M", Kind::SchemaChange),
+            ("BU", Kind::BulkLoad),
+            ("RangeS_S", Kind::KeyRange),
+            ("Z", Kind::Any),
+        ] {
+            assert_eq!(classify(Some(&format!("LCK_M_{mode}")), None, None), Some(kind), "{mode}");
+        }
+        assert_eq!(classify(Some("PAGEIOLATCH_SH"), None, None), None, "not a lock wait");
+        assert_eq!(classify(None, None, None), None);
+        assert_eq!(classify(None, Some("X"), Some("OBJECT")), Some(Kind::Exclusive(Scope::Table)));
+        assert_eq!(classify(None, Some("X"), Some("KEY")), Some(Kind::Exclusive(Scope::None)));
     }
 }

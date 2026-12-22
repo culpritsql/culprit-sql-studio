@@ -1,0 +1,641 @@
+//! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
+use super::wording::{advice, lock_phrase, session_headline};
+use culprit_model::{format, t};
+use culprit_protocol::{
+    ActivityWaitOwner, Session, TransactionWaitOwner,
+    activity::LockWait,
+    blocking::{BlockNode, Blocking, BlockingChain, BlockingClassifier, HeadKind},
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
+    sessions: &[Session],
+    locks: &[LockWait<Native>],
+    unqualified_owner_ids: &[String],
+) -> Option<Blocking<Native>> {
+    let mut contexts = unique_by_session(sessions.iter().map(|row| (row.id.as_str(), row)));
+    for id in unqualified_owner_ids {
+        contexts.remove(id.as_str());
+    }
+    // A lock is independent evidence. Ambiguous resources lose only the object
+    // and lock details, never the observed wait edges or a qualified session.
+    let lock_of = unique_by_session(locks.iter().map(|lock| (lock.session.as_str(), lock)));
+    let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for s in sessions {
+        if let Some(blocker) = s.blocked_by.as_deref().filter(|b| *b != s.id) {
+            children.entry(blocker).or_default().insert(&s.id);
+        }
+    }
+    Graph { children, contexts, lock_of, owners: HashMap::new() }.render(classifier)
+}
+
+pub(super) struct Graph<'a, Native> {
+    pub(super) children: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub(super) contexts: HashMap<&'a str, &'a Session>,
+    pub(super) lock_of: HashMap<&'a str, &'a LockWait<Native>>,
+    pub(super) owners: HashMap<&'a str, &'a ActivityWaitOwner>,
+}
+
+impl<'a, Native: Clone> Graph<'a, Native> {
+    pub(super) fn render<C: BlockingClassifier + ?Sized>(&self, classifier: &C) -> Option<Blocking<Native>> {
+        let children = &self.children;
+        let has_parent = children.values().flat_map(|children| children.iter().copied()).collect::<BTreeSet<_>>();
+        if children.is_empty() {
+            return None;
+        }
+
+        // Heads hold locks and wait on nobody. A cycle (a deadlock being resolved right now) has no such session, so the
+        // smallest id in it stands in as the head.
+        let mut heads: Vec<&str> = children.keys().copied().filter(|id| !has_parent.contains(id)).collect();
+        let mut placed: BTreeSet<&str> = BTreeSet::new();
+        for head in &heads {
+            collect(head, children, &mut placed);
+        }
+        for id in children.keys() {
+            if !placed.contains(id) {
+                heads.push(id);
+                collect(id, children, &mut placed);
+            }
+        }
+
+        let mut chains: Vec<BlockingChain<Native>> = heads
+            .into_iter()
+            .map(|head| {
+                let mut seen = BTreeSet::new();
+                let mut ancestors = BTreeSet::new();
+                let tree = self.node(classifier, head, &mut seen, &mut ancestors);
+                build_chain_in(classifier, tree)
+            })
+            .filter(|c| c.waiters > 0)
+            .collect();
+        chains.sort_by(|a, b| b.waiters.cmp(&a.waiters).then_with(|| a.tree.key.cmp(&b.tree.key)));
+        let waiting = chains
+            .iter()
+            .flat_map(|chain| descendants(&chain.tree))
+            .map(|node| node.key.as_str())
+            .collect::<BTreeSet<_>>()
+            .len() as u32;
+        Some(Blocking { chains, waiting })
+    }
+
+    fn node<C: BlockingClassifier + ?Sized>(
+        &self,
+        classifier: &C,
+        id: &'a str,
+        seen: &mut BTreeSet<&'a str>,
+        ancestors: &mut BTreeSet<&'a str>,
+    ) -> BlockNode<Native> {
+        let head = ancestors.is_empty();
+        let children_nodes = if seen.insert(id) {
+            ancestors.insert(id);
+            let kids = self
+                .children
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter(|c| !ancestors.contains(**c))
+                .copied()
+                .collect::<Vec<_>>();
+            let nodes = kids.into_iter().map(|c| self.node(classifier, c, seen, ancestors)).collect();
+            ancestors.remove(id);
+            nodes
+        } else {
+            Vec::new()
+        };
+        let context = self.contexts.get(id).map(|session| (*session).clone());
+        let lock = if head { None } else { self.lock_of.get(id).map(|l| (*l).clone()) };
+        let waits_for = if head {
+            None
+        } else {
+            let wait_type = if classifier.session_wait_reports_lock_type() {
+                context.as_ref().and_then(|s| s.wait.as_deref())
+            } else {
+                None
+            };
+            lock_phrase(classifier, wait_type, lock.as_ref())
+        };
+        let owner = self.owners.get(id).copied();
+        let session = match owner {
+            Some(ActivityWaitOwner::Session { id, .. }) => id.as_str(),
+            Some(ActivityWaitOwner::Transaction { native_id, .. } | ActivityWaitOwner::Unknown { native_id, .. }) => {
+                native_id.as_str()
+            }
+            None => id,
+        };
+        BlockNode {
+            key: id.to_string(),
+            session: session.to_owned(),
+            owner: owner.cloned(),
+            context,
+            lock,
+            waits_for,
+            children: children_nodes,
+        }
+    }
+}
+
+fn unique_by_session<'a, Row>(rows: impl Iterator<Item = (&'a str, &'a Row)>) -> HashMap<&'a str, &'a Row> {
+    let mut unique = HashMap::new();
+    for (id, row) in rows {
+        unique.entry(id).and_modify(|entry| *entry = None).or_insert(Some(row));
+    }
+    unique.into_iter().filter_map(|(id, row)| row.map(|value| (id, value))).collect()
+}
+
+fn collect<'a>(id: &'a str, children: &BTreeMap<&'a str, BTreeSet<&'a str>>, placed: &mut BTreeSet<&'a str>) {
+    if !placed.insert(id) {
+        return;
+    }
+    for child in children.get(id).into_iter().flatten() {
+        collect(child, children, placed);
+    }
+}
+
+fn descendants<Native>(node: &BlockNode<Native>) -> Vec<&BlockNode<Native>> {
+    let mut out = Vec::new();
+    for child in &node.children {
+        out.push(child);
+        out.extend(descendants(child));
+    }
+    out
+}
+
+fn most_common<T: Ord>(items: impl Iterator<Item = T>) -> Option<T> {
+    let mut counts: BTreeMap<T, usize> = BTreeMap::new();
+    for item in items {
+        *counts.entry(item).or_default() += 1;
+    }
+    counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(k, _)| k)
+}
+
+fn head_kind<C: BlockingClassifier + ?Sized>(classifier: &C, session: Option<&Session>) -> HeadKind {
+    session.map_or(HeadKind::Unknown, |s| classifier.classify_head_state(&s.state, s.transaction_ms.is_some()))
+}
+
+/// Link the most common resource to its recorded waiter. The most common wait
+/// is an independent aggregate and may describe another child entirely.
+fn lock_witness<Native>(direct: &[BlockNode<Native>]) -> Option<&BlockNode<Native>> {
+    let (object, mode, resource) = most_common(
+        direct.iter().filter_map(|node| node.lock.as_ref()).map(|lock| (&lock.object, &lock.mode, &lock.resource)),
+    )?;
+    direct.iter().find(|node| {
+        node.lock.as_ref().is_some_and(|lock| (&lock.object, &lock.mode, &lock.resource) == (object, mode, resource))
+    })
+}
+
+fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
+    classifier: &C,
+    tree: BlockNode<Native>,
+) -> BlockingChain<Native> {
+    let head = tree.session.as_str();
+    let session = tree.context.as_ref();
+    let kind = head_kind(classifier, session);
+    let all = descendants(&tree);
+    let waiters = all.iter().map(|node| node.key.as_str()).collect::<BTreeSet<_>>().len() as u32;
+    let longest_wait_ms = all
+        .iter()
+        .filter_map(|n| n.context.as_ref().and_then(|s| s.wait_ms.or(s.elapsed_ms)))
+        .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))));
+    let wait_type = if !classifier.session_wait_reports_lock_type() {
+        None
+    } else {
+        most_common(tree.children.iter().filter_map(|n| n.context.as_ref().and_then(|s| s.wait.clone())))
+    };
+    let witness = lock_witness(&tree.children);
+    let lock = witness.and_then(|node| node.lock.clone());
+    let lock_wait = match witness {
+        Some(node) if classifier.session_wait_reports_lock_type() => {
+            node.context.as_ref().and_then(|session| session.wait.as_deref())
+        }
+        Some(_) => None,
+        None => wait_type.as_deref(),
+    };
+    let head_ms = session.and_then(|s| s.elapsed_ms);
+    let transaction_ms = session.and_then(|s| s.transaction_ms);
+    let behind = match lock_phrase(classifier, lock_wait, lock.as_ref()) {
+        Some(lock) => t!("core.blocking.behind_on", n = waiters, count = waiters.to_string(), lock = lock),
+        None => t!("core.blocking.behind", n = waiters, count = waiters.to_string()),
+    };
+    let wait_type = wait_type.filter(|w| classifier.is_lock_wait_type(w));
+    let (headline, advice) = if let Some(ActivityWaitOwner::Transaction { owner, .. }) = &tree.owner {
+        let headline = if *owner == TransactionWaitOwner::Prepared {
+            t!("core.blocking.headline.prepared", n = waiters, count = format::digits(waiters.to_string()))
+        } else {
+            t!("core.blocking.headline.transaction", n = waiters, count = format::digits(waiters.to_string()))
+        };
+        (headline, t!("core.blocking.advice.transaction"))
+    } else {
+        let headline = session_headline(kind, head, session, &behind);
+        let advice = if tree.owner.is_some() && session.is_some() {
+            t!("core.blocking.advice.native_session")
+        } else {
+            advice(classifier, kind, head, wait_type.as_deref())
+        };
+        (headline, advice)
+    };
+    BlockingChain {
+        head: head.to_string(),
+        head_kind: kind,
+        head_ms,
+        transaction_ms,
+        waiters,
+        longest_wait_ms,
+        wait_type,
+        lock,
+        headline,
+        advice,
+        tree,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analyze_graph_in;
+    use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
+    use culprit_model::dialect::MaintenanceKind;
+    use culprit_protocol::{
+        Session,
+        activity::LockWait,
+        blocking::{Blocking, HeadKind},
+    };
+
+    fn session(id: &str, state: &str, blocked_by: Option<&str>, wait: Option<&str>) -> Session {
+        Session {
+            resource_usage: None,
+            progress_eligible: None,
+            sql_context: None,
+            activity_key: None,
+            action_target: None,
+            id: id.into(),
+            user: Some("app".into()),
+            application: None,
+            host: None,
+            database: Some("shop".into()),
+            state: state.into(),
+            command: None,
+            wait: wait.map(str::to_string),
+            waiting_on_lock: Some(blocked_by.is_some()),
+            wait_resources: None,
+            wait_ms: blocked_by.map(|_| 5_000.0),
+            blocked_by: blocked_by.map(str::to_string),
+            elapsed_ms: Some(12_000.0),
+            transaction_ms: Some(15_000.0),
+            cpu_ms: None,
+            reads: None,
+            sql: None,
+            maintenance: None,
+        }
+    }
+
+    fn running(id: &str) -> Session {
+        session(id, "busy", None, None)
+    }
+
+    fn waiter(id: &str, blocker: &str) -> Session {
+        session(id, "waiting", Some(blocker), Some("CUSTOM_READ_LOCK"))
+    }
+
+    fn analyze(sessions: &[Session], locks: &[LockWait<()>], unqualified: &[String]) -> Option<Blocking<()>> {
+        analyze_graph_in(&ENGINE, sessions, locks, unqualified)
+    }
+
+    fn table_lock(waiter: &str, object: &str) -> LockWait<()> {
+        LockWait {
+            session: waiter.into(),
+            mode: Some("CUSTOM_WRITE".into()),
+            resource: Some("TABLE".into()),
+            object: Some(object.into()),
+            index: None,
+            native: None,
+        }
+    }
+
+    #[test]
+    fn ambiguous_waiter_locks_cannot_choose_an_object_by_input_order() {
+        let sessions = [session("1", "busy", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))];
+        let mut locks = [table_lock("2", "shop.orders"), table_lock("2", "shop.users")];
+        let expected = analyze_graph_in::<(), _>(&ENGINE, &sessions, &[], &[]).unwrap();
+        for _ in 0..2 {
+            let graph = analyze_graph_in(&ENGINE, &sessions, &locks, &[]).unwrap();
+            assert_eq!(graph, expected);
+            locks.reverse();
+        }
+        let one = analyze_graph_in(&ENGINE, &sessions, &locks[..1], &["2".into()]).unwrap();
+        assert_eq!(one.chains[0].lock.as_ref(), Some(&locks[0]));
+        assert!(one.chains[0].tree.children[0].context.is_none());
+    }
+
+    #[test]
+    fn the_blocking_headline_pairs_an_object_only_with_its_own_waiter() {
+        let sessions = [
+            session("1", "busy", None, None),
+            session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("3", "waiting", Some("1"), Some("CUSTOM_READ_LOCK")),
+            session("4", "waiting", Some("1"), Some("OTHER_WAIT")),
+        ];
+        let graph = analyze_graph_in(&ENGINE, &sessions, &[table_lock("4", "shop.orders")], &[]).unwrap();
+        let chain = &graph.chains[0];
+        assert_eq!(chain.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"));
+        assert_eq!(chain.lock.as_ref().unwrap().session, "4");
+        assert!(chain.headline.contains("an exclusive table lock on shop.orders"), "{}", chain.headline);
+        assert!(chain.advice.contains("Enable snapshot readers on the custom engine."));
+    }
+
+    #[test]
+    fn the_engine_decides_what_the_head_is_doing_and_what_prevents_it() {
+        let lock: LockWait<()> = LockWait {
+            session: "2".into(),
+            mode: Some("CUSTOM_WRITE".into()),
+            resource: Some("TABLE".into()),
+            object: Some("shop.orders".into()),
+            index: None,
+            native: None,
+        };
+        let idle_graph = analyze_graph_in(
+            &ENGINE,
+            &[session("1", "parked", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))],
+            std::slice::from_ref(&lock),
+            &[],
+        )
+        .unwrap();
+        let chain = &idle_graph.chains[0];
+        assert_eq!(chain.head_kind, HeadKind::IdleInTransaction);
+        assert_eq!(chain.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"));
+        assert!(chain.advice.contains("Configure custom_idle_tx_timeout."));
+
+        let running_graph = analyze_graph_in(
+            &ENGINE,
+            &[session("1", "busy", None, None), session("2", "waiting", Some("1"), Some("CUSTOM_READ_LOCK"))],
+            std::slice::from_ref(&lock),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(running_graph.chains[0].head_kind, HeadKind::Running);
+        assert!(running_graph.chains[0].advice.contains("Enable snapshot readers on the custom engine."));
+    }
+
+    #[test]
+    fn a_running_head_is_named_by_its_statement() {
+        let headline = |command: Option<&str>, sql: Option<&str>, maintenance| {
+            let mut head = running("114");
+            head.command = command.map(str::to_string);
+            head.sql = sql.map(str::to_string);
+            head.maintenance = maintenance;
+            analyze(&[head, waiter("115", "114")], &[], &[]).unwrap().chains.remove(0).headline
+        };
+        for (command, sql, statement) in [
+            // Some engines report one command for every statement; its first keyword says what it is.
+            (Some("Query"), Some("select sleep(40)"), "a SELECT statement"),
+            (Some("UPDATE"), None, "an UPDATE statement"),
+            (None, Some("(SELECT 1) UNION (SELECT 2)"), "a SELECT statement"),
+            (None, Some("WITH recent AS (SELECT 1) SELECT * FROM recent"), "a SELECT statement"),
+            (None, Some("VACUUM orders"), "a statement"),
+        ] {
+            let headline = headline(command, sql, None);
+            assert!(headline.contains(&format!("running {statement} for")), "{headline}");
+        }
+        let kind = MaintenanceKind::IndexRebuild;
+        let headline = headline(Some("ALTER"), None, Some(kind));
+        assert!(headline.contains(&kind.label()) && !headline.contains("an ALTER statement"), "{headline}");
+    }
+
+    #[test]
+    fn nobody_waiting_is_no_blocking() {
+        assert!(analyze(&[running("51")], &[], &[]).is_none());
+        assert!(analyze(&[waiter("51", "51")], &[], &[]).is_none(), "a session doesn't block itself");
+    }
+
+    #[test]
+    fn an_idle_head_with_a_tree_of_waiters() {
+        let sessions = [
+            session("57", "parked", None, None),
+            waiter("61", "57"),
+            waiter("64", "61"),
+            waiter("70", "57"),
+            running("80"),
+        ];
+        let locks = [table_lock("61", "shop.orders"), table_lock("70", "shop.orders")];
+        let b = analyze(&sessions, &locks, &[]).unwrap();
+        assert_eq!(b.chains.len(), 1);
+        let c = &b.chains[0];
+        assert_eq!((c.head.as_str(), c.head_kind, c.waiters), ("57", HeadKind::IdleInTransaction, 3));
+        assert_eq!(b.waiting, 3);
+        assert_eq!(c.tree.children.len(), 2);
+        assert_eq!(
+            c.headline,
+            "Session 57 has been idle in an open transaction for 12.0 s; 3 sessions wait behind it (a shared row lock on shop.orders)."
+        );
+        assert!(c.advice.contains("Configure custom_idle_tx_timeout."));
+    }
+
+    #[test]
+    fn the_biggest_chain_comes_first_and_equal_chains_keep_the_order_of_their_keys() {
+        let sessions = [
+            running("30"),
+            running("40"),
+            running("50"),
+            waiter("31", "30"),
+            waiter("41", "40"),
+            waiter("51", "50"),
+            waiter("52", "50"),
+        ];
+        let heads = |sessions: &[Session]| {
+            analyze(sessions, &[], &[]).unwrap().chains.into_iter().map(|chain| chain.head).collect::<Vec<_>>()
+        };
+        assert_eq!(heads(&sessions), ["50", "30", "40"]);
+        let mut reversed = sessions;
+        reversed.reverse();
+        assert_eq!(heads(&reversed), ["50", "30", "40"]);
+    }
+
+    #[test]
+    fn a_waiter_without_a_recorded_wait_counts_the_time_its_request_has_run() {
+        let mut unknown = waiter("61", "57");
+        unknown.wait_ms = None;
+        let sessions = [running("57"), waiter("60", "57"), unknown];
+        assert_eq!(analyze(&sessions, &[], &[]).unwrap().chains[0].longest_wait_ms, Some(12_000.0));
+    }
+
+    #[test]
+    fn a_blocker_this_login_cannot_see() {
+        let b = analyze(&[waiter("61", "99")], &[], &[]).unwrap();
+        assert_eq!(b.chains[0].head_kind, HeadKind::Unknown);
+        assert!(b.chains[0].tree.context.is_none());
+        assert_eq!(b.chains[0].tree.children[0].context.as_ref().unwrap().id, "61");
+    }
+
+    #[test]
+    fn a_cycle_still_gets_a_head() {
+        let b = analyze(&[waiter("61", "62"), waiter("62", "61")], &[], &[]).unwrap();
+        assert_eq!(b.chains.len(), 1);
+        assert_eq!(b.chains[0].waiters, 1);
+    }
+
+    #[test]
+    fn an_unqualified_owner_who_is_also_waiting_keeps_every_topology_edge() {
+        let mut intermediate = waiter("20", "30");
+        intermediate.command = Some("DELETE".into());
+        intermediate.sql = Some("DELETE FROM private_old_request".into());
+        intermediate.application = Some("old-owner-program".into());
+        intermediate.wait_ms = Some(900_000.0);
+        let sessions = [waiter("10", "20"), intermediate, session("30", "parked", None, None)];
+        let locks = [table_lock("10", "shop.orders"), table_lock("20", "shop.orders")];
+        let known = analyze(&sessions, &locks, &[]).unwrap();
+        let qualified = analyze(&sessions, &locks, &["20".into()]).unwrap();
+        assert_eq!(qualified.waiting, 2);
+        assert_eq!(qualified.chains.len(), 1);
+        let chain = &qualified.chains[0];
+        let middle = &chain.tree.children[0];
+        assert_eq!(chain.tree.context.as_ref(), Some(&sessions[2]));
+        assert_eq!(middle.session, "20");
+        assert!(middle.context.is_none());
+        assert_eq!(middle.lock, known.chains[0].tree.children[0].lock, "keep the independently observed lock");
+        assert_eq!(middle.children[0].session, "10");
+        assert_eq!(middle.children[0].context.as_ref(), Some(&sessions[0]));
+        assert_eq!(known.chains[0].longest_wait_ms, Some(900_000.0));
+        assert_eq!(
+            chain.longest_wait_ms,
+            Some(5_000.0),
+            "an unqualified owner's old duration cannot explain this chain"
+        );
+        assert!(chain.wait_type.is_none());
+        assert_eq!(
+            sessions[1].sql.as_deref(),
+            Some("DELETE FROM private_old_request"),
+            "retain the independent original row"
+        );
+    }
+
+    #[test]
+    fn an_unqualified_cycle_head_keeps_topology_but_cannot_supply_old_sql_or_timing_context() {
+        let mut old = waiter("10", "20");
+        old.command = Some("DELETE".into());
+        old.sql = Some("DELETE FROM private_old_request".into());
+        let sessions = [old, waiter("20", "10")];
+        let locks = [table_lock("10", "shop.orders"), table_lock("20", "shop.orders")];
+        let known = analyze(&sessions, &locks, &[]).unwrap();
+        let qualified = analyze(&sessions, &locks, &["10".into()]).unwrap();
+        assert_eq!(qualified.waiting, known.waiting);
+        assert_eq!(qualified.chains.len(), known.chains.len());
+        let chain = &qualified.chains[0];
+        assert_eq!(chain.tree.session, known.chains[0].tree.session);
+        assert_eq!(chain.tree.children[0], known.chains[0].tree.children[0]);
+        assert!(chain.tree.context.is_none());
+        assert_eq!(chain.longest_wait_ms, known.chains[0].longest_wait_ms, "waiter observations survive");
+        assert_eq!(chain.head_kind, HeadKind::Unknown);
+        assert!(chain.head_ms.is_none() && chain.transaction_ms.is_none());
+        assert!(!chain.headline.contains("DELETE") && !chain.headline.contains("private_old_request"));
+        assert_ne!(chain.headline, known.chains[0].headline);
+    }
+
+    #[test]
+    fn qualified_nodes_carry_the_exact_original_session_without_a_later_lookup() {
+        let mut head = running("20");
+        head.sql = Some("SELECT qualified_original".into());
+        head.application = Some("qualified-program".into());
+        head.host = Some("qualified-host".into());
+        let waiter = waiter("10", "20");
+        let mut sessions = [head.clone(), waiter.clone()];
+        let blocking = analyze(&sessions, &[table_lock("10", "shop.orders")], &[]).unwrap();
+        sessions[0].sql = Some("DELETE FROM replacement_request".into());
+        let tree = &blocking.chains[0].tree;
+        assert_eq!(tree.context.as_ref(), Some(&head));
+        assert_eq!(tree.children[0].context.as_ref(), Some(&waiter));
+        assert_eq!(tree.context.as_ref().unwrap().id, tree.session);
+        assert_eq!(tree.children[0].context.as_ref().unwrap().id, tree.children[0].session);
+    }
+
+    #[test]
+    fn repeated_session_ids_never_choose_a_context_or_double_count_a_waiter() {
+        let mut head = running("20");
+        head.sql = Some("SELECT first_request".into());
+        let mut replacement = head.clone();
+        replacement.sql = Some("DELETE FROM replacement_request".into());
+        let waiter = waiter("10", "20");
+        for repeated in [head.clone(), replacement] {
+            let sessions = [head.clone(), repeated, waiter.clone(), waiter.clone()];
+            let blocking = analyze(&sessions, &[], &[]).unwrap();
+            let chain = &blocking.chains[0];
+            assert_eq!(blocking.waiting, 1);
+            assert_eq!(chain.head_kind, HeadKind::Unknown);
+            assert!(chain.tree.context.is_none());
+            assert_eq!(chain.tree.children.len(), 1);
+            assert!(chain.tree.children[0].context.is_none());
+            assert!(chain.longest_wait_ms.is_none());
+        }
+    }
+
+    #[test]
+    fn conflicting_parent_rows_preserve_each_edge_without_counting_one_waiter_twice() {
+        let sessions = [running("30"), waiter("10", "30"), waiter("20", "10"), waiter("20", "30")];
+        let blocking = analyze(&sessions, &[], &[]).unwrap();
+        let chain = &blocking.chains[0];
+        assert_eq!(blocking.waiting, 2);
+        assert_eq!(chain.waiters, 2);
+        let children = &chain.tree.children;
+        assert_eq!(children[0].session, "10");
+        assert_eq!(children[0].children[0].session, "20");
+        assert!(children[0].children[0].context.is_none());
+        assert_eq!(children[1].session, "20");
+        assert!(children[1].context.is_none());
+        assert!(children[1].children.is_empty(), "a repeated identity cannot expand the graph again");
+    }
+
+    #[test]
+    fn a_repeated_waiter_under_separate_heads_is_counted_once_across_chains() {
+        let sessions = [running("30"), running("40"), waiter("20", "30"), waiter("20", "40")];
+        let blocking = analyze(&sessions, &[], &[]).unwrap();
+        assert_eq!(blocking.chains.len(), 2);
+        assert_eq!(blocking.waiting, 1);
+        for chain in &blocking.chains {
+            assert_eq!(chain.waiters, 1);
+            assert_eq!(chain.tree.children[0].session, "20");
+            assert!(chain.tree.children[0].context.is_none());
+        }
+    }
+
+    #[test]
+    fn a_session_that_waits_for_two_others_lists_its_own_waiters_once() {
+        let sessions = [running("30"), waiter("10", "30"), waiter("20", "10"), waiter("20", "30"), waiter("25", "20")];
+        let blocking = analyze(&sessions, &[], &[]).unwrap();
+        let chain = &blocking.chains[0];
+        assert_eq!(chain.waiters, 3);
+        let children = &chain.tree.children;
+        assert_eq!(children[0].children[0].children[0].session, "25");
+        assert_eq!(children[1].session, "20");
+        assert!(children[1].children.is_empty());
+    }
+
+    #[test]
+    fn a_chain_reports_its_most_common_wait_only_when_it_is_a_lock_wait() {
+        let chain = |waits: &[&str]| {
+            let mut sessions = vec![running("1")];
+            sessions.extend(
+                waits.iter().enumerate().map(|(n, wait)| session(&format!("2{n}"), "waiting", Some("1"), Some(wait))),
+            );
+            analyze(&sessions, &[], &[]).unwrap().chains.remove(0)
+        };
+        let tied = chain(&["CUSTOM_WRITE_LOCK", "CUSTOM_READ_LOCK"]);
+        assert_eq!(tied.wait_type.as_deref(), Some("CUSTOM_READ_LOCK"), "a tie takes the first name");
+        let other = chain(&["OTHER_WAIT", "OTHER_WAIT", "CUSTOM_READ_LOCK"]);
+        assert_eq!(other.wait_type, None);
+        assert!(other.headline.ends_with("3 sessions wait behind it (OTHER_WAIT)."), "{}", other.headline);
+    }
+
+    #[test]
+    fn a_wait_that_does_not_name_a_lock_leaves_the_words_to_the_recorded_lock() {
+        let sessions = [running("1"), waiter("2", "1")];
+        let locks = [table_lock("2", "shop.orders")];
+        for (waits_name_locks, wait_type, lock) in [
+            (true, Some("CUSTOM_READ_LOCK"), "a shared row lock on shop.orders"),
+            (false, None, "an exclusive table lock on shop.orders"),
+        ] {
+            let graph = analyze_graph_in(&MadeUpEngine { waits_name_locks }, &sessions, &locks, &[]).unwrap();
+            let chain = &graph.chains[0];
+            assert_eq!(chain.wait_type.as_deref(), wait_type);
+            assert_eq!(chain.tree.children[0].waits_for.as_deref(), Some(lock));
+            assert!(chain.headline.contains(lock), "{}", chain.headline);
+        }
+    }
+}

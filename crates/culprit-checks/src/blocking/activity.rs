@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 
+use super::graph::Graph;
 use culprit_model::{Digest, Result, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_protocol::{
     NativeReadContext, Session, SessionStatementContext,
     activity::{ActivityIndex, ActivityLock, ActivityPoint, ActivitySession, ActivityWaitOwner},
-    blocking::{Blocking, BlockingClassifier, Graph},
+    blocking::{Blocking, BlockingClassifier},
 };
 
 /// Classify one already validated frame. The binding selects the classifier for its owner.
@@ -108,7 +109,7 @@ fn session<S: ActivitySession, L: ActivityLock>(row: &ActivityPoint<S, L>) -> Se
 mod tests {
     use super::from_activity;
     use crate::blocking::made_up_engine::{
-        MadeUpEngine, Point, context, idle_session, index, request, session_owner, waits_on,
+        ENGINE, Point, context, idle_session, index, request, session_owner, waits_on,
     };
     use culprit_model::{StatementMaintenance, dialect::MaintenanceKind};
     use culprit_protocol::{
@@ -123,7 +124,7 @@ mod tests {
     }
 
     fn graph_in(index: &ActivityIndex<'_, Point>, context: &NativeReadContext) -> Blocking<Infallible> {
-        from_activity(index, context, &MadeUpEngine).unwrap().unwrap()
+        from_activity(index, context, &ENGINE).unwrap().unwrap()
     }
 
     /// Request 42 waits for session 43 on one table.
@@ -188,7 +189,7 @@ mod tests {
 
         let own = session_owner(&rows[0]);
         rows[0].wait.as_mut().unwrap().owners = vec![own];
-        assert!(from_activity(&index(&rows), &context(), &MadeUpEngine).unwrap().is_none());
+        assert!(from_activity(&index(&rows), &context(), &ENGINE).unwrap().is_none());
     }
 
     #[test]
@@ -213,5 +214,29 @@ mod tests {
             assert_eq!((head.maintenance, head.sql_context), (kind, current));
             assert_eq!((head.elapsed_ms, head.sql.as_deref()), (Some(4000.0), Some("SELECT 43")));
         }
+    }
+
+    #[test]
+    fn a_saved_owner_is_described_by_what_the_engine_recorded_about_it() {
+        let headline = |owner| {
+            let mut rows = waiting();
+            rows[0].wait.as_mut().unwrap().owners = vec![owner];
+            let chain = graph(&rows).chains.remove(0);
+            (chain.headline, chain.advice)
+        };
+        let transaction = |owner| headline(ActivityWaitOwner::Transaction { native_id: "43".into(), owner });
+        let (prepared, advice) = transaction(TransactionWaitOwner::Prepared);
+        assert_eq!(
+            prepared,
+            "Prepared-transaction ownership is reported for 1 blocked session; individual transactions remain unresolved."
+        );
+        assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
+        let (active, advice) = transaction(TransactionWaitOwner::Active);
+        assert_eq!(active, "A transaction is reported as blocking 1 session.");
+        assert!(advice.starts_with("Inspect the database’s transaction inventory"), "{advice}");
+
+        let (session, advice) = headline(session_owner(&waiting()[1]));
+        assert!(session.starts_with("Session 43 has been running a SELECT statement for 4.0 s"), "{session}");
+        assert!(advice.starts_with("Inspect transaction boundaries"), "the saved SQL may not hold the lock: {advice}");
     }
 }

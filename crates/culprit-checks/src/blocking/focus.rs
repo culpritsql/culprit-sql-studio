@@ -80,7 +80,7 @@ mod tests {
     use super::focused_root;
     use crate::blocking::from_activity;
     use crate::blocking::made_up_engine::{
-        MadeUpEngine, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
+        ENGINE, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
     };
     use culprit_model::error::ErrorCode;
     use culprit_protocol::{
@@ -90,7 +90,7 @@ mod tests {
     };
 
     fn graph(rows: &[Point]) -> Blocking<Infallible> {
-        from_activity(&index(rows), &context(), &MadeUpEngine).unwrap().unwrap()
+        from_activity(&index(rows), &context(), &ENGINE).unwrap().unwrap()
     }
 
     /// Request 42 waits for a session that is idle in a transaction.

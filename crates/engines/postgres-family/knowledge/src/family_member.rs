@@ -67,21 +67,12 @@ mod tests {
 
     #[test]
     fn yugabyte_blocking_classifier_uses_postgres_family_lock_spellings() {
-        use culprit_protocol::activity::LockWait;
-        use culprit_protocol::blocking::lock_phrase_in;
+        use culprit_protocol::blocking::{BlockingClassifier, ClassifiedLockKind};
 
-        let profile = &culprit_yugabyte_portable::PROFILE;
-        let row: LockWait<()> = LockWait {
-            session: "9".into(),
-            mode: Some("ShareLock".into()),
-            resource: Some("transactionid".into()),
-            object: Some("public.orders".into()),
-            index: None,
-            native: None,
+        let classify = |mode, resource| {
+            culprit_yugabyte_portable::PROFILE.classify_lock(Some("Lock: transactionid"), Some(mode), Some(resource))
         };
-        assert_eq!(
-            lock_phrase_in(profile, Some("Lock: transactionid"), Some(&row)).unwrap(),
-            "a row lock on public.orders"
-        );
+        assert_eq!(classify("ShareLock", "transactionid"), Some(ClassifiedLockKind::Row));
+        assert_eq!(classify("AccessExclusiveLock", "relation"), Some(ClassifiedLockKind::TableWideExclusive));
     }
 }

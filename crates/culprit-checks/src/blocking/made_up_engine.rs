@@ -19,11 +19,16 @@ use culprit_protocol::{
     blocking::{BlockingClassifier, ClassifiedLockKind, HeadKind, LockScope},
 };
 
-pub(super) struct MadeUpEngine;
+pub(super) struct MadeUpEngine {
+    /// Whether the wait a session reports names the lock it waits for.
+    pub waits_name_locks: bool,
+}
+
+pub(super) const ENGINE: MadeUpEngine = MadeUpEngine { waits_name_locks: true };
 
 impl BlockingClassifier for MadeUpEngine {
     fn session_wait_reports_lock_type(&self) -> bool {
-        true
+        self.waits_name_locks
     }
 
     fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
@@ -149,18 +154,18 @@ pub(super) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'
 
 fn member() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: ENGINE,
+        engine: ENGINE_ID,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("lineage"),
         native: NativeIdentity::new("member"),
     }
 }
 
-const ENGINE: EngineId = EngineId::from_static("made-up");
+const ENGINE_ID: EngineId = EngineId::from_static("made-up");
 
 pub(super) fn context() -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(ENGINE, "shop", "made-up.invalid", 1, None).into(),
+        target: DatabaseIdentity::server(ENGINE_ID, "shop", "made-up.invalid", 1, None).into(),
         partition: SourcePartition::InstanceLocal { member: Some(member()), epoch: Some("started".into()) },
         observed_from: "2026-11-13T11:00:00Z".into(),
         observed_until: "2026-11-13T11:00:00.2Z".into(),

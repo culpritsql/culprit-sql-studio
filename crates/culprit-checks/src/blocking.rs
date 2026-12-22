@@ -2,13 +2,16 @@
 
 mod activity;
 mod focus;
+mod graph;
 #[cfg(test)]
 mod made_up_engine;
 mod output;
 mod participants;
 mod queue;
+mod wording;
 pub use activity::from_activity;
 pub(crate) use focus::focused_root;
+pub use graph::analyze_graph_in;
 pub use output::output_blocking;
 pub(crate) use participants::with_blocking_roles;
 pub use queue::metadata_queue;
