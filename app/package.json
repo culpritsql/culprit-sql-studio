@@ -2,7 +2,7 @@
   "name": "culprit-app",
   "private": true,
   "workspaces": ["../packages/culprit-plan-viewer"],
-  "version": "0.6.5",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -935,7 +935,7 @@
     "analyzer": {
       "component": "culprit-checks",
       "revision": null,
-      "version": "0.6.5"
+      "version": "0.7.0"
     },
     "baselines": [],
     "collection": null,
@@ -1057,7 +1057,11 @@
         "identical complete caveats are shown once"
       ]
     },
-    "previous_analyzer": null
+    "previous_analyzer": {
+      "component": "culprit-checks",
+      "revision": null,
+      "version": "0.6.5"
+    }
   },
   "refinement": [
     {

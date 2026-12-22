@@ -211,6 +211,8 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     let assessment = admitted.summary.workload_assessment.as_ref().expect("assessed workload");
     assert_eq!(assessment.statements.len(), 19);
     assert!(assessment.per_day.is_none(), "a short observation cannot establish daily rates");
+    // Both build fields are checked above. Keep the content digests stable across releases.
+    analyzer.version = Some("test-version".into());
     analyzer.revision = None;
     // The old joined display key could not distinguish periods inside identifiers.
     // These five accesses must retain catalog spelling, query order and operators on replay.
@@ -230,13 +232,13 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     }
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "2b0d94126cb1c6f8c928082deeb7e2cc7f899227d5dc703ae40b1071bff18ead"
+        "d1bd31ca974849b08c057c33d9b8886979374aa7d9b16d7807233462926c1b8b"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "956222d412b9130f944bd261a3ef5534435aaa0064f24d2329de675c784d3039"
+        "a49e203710d1e6a78432a55a539015913f58a425c2b55dd979ca3ff23f1a043e"
     );
 }
