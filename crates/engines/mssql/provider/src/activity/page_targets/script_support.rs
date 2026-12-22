@@ -2,10 +2,10 @@
 use super::{fields, rows::PageAddress, task_waits};
 use crate::{
     activity::{database_context, fixture_metadata::metadata as activity_metadata},
-    read::{ReadError, scripted_input::replace as replace_native},
+    read::ReadError,
     value::Val,
 };
-use culprit_mssql_knowledge::row::NativeRow;
+use culprit_mssql_knowledge::row::{NativeRow, replace as replace_native};
 use std::collections::BTreeSet;
 
 pub type Reply = std::result::Result<Vec<NativeRow>, ReadError>;

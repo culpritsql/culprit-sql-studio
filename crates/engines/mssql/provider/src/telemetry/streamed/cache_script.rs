@@ -1,6 +1,7 @@
 //! Native cache frames and physical calls used by the installed SQL Server binding's conformance tests.
 use super::fixture_stream;
-use crate::{local_source::Context, read::scripted_input::FakeRead};
+use crate::local_source::Context;
+use culprit_mssql_knowledge::session::scripted::FakeRead;
 use culprit_mssql_knowledge::{
     plan_capture::cache::CacheRead,
     row::{NativeRow, Val},

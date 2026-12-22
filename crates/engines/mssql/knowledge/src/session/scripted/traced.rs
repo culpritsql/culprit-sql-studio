@@ -1,9 +1,11 @@
+//! The scripted session for a test that hands its reader away: what was sent and what happens next go through a shared
+//! trace.
 use super::{Call, FakeRead};
 use crate::{
-    read::{NativeRead, Parameter, ReadResult},
-    value::Rec,
+    row::NativeRow,
+    session::{ReadResult, SqlServerSession},
+    sql_parameter::SqlParameter,
 };
-use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
@@ -12,25 +14,22 @@ use std::sync::{
 
 #[derive(Default)]
 pub struct ReadTrace {
-    #[cfg(feature = "native-test-support")]
     streams: AtomicU32,
-    pub(crate) retire_after: AtomicU32,
-    pub(crate) pause_at: AtomicUsize,
-    pub(crate) unconfirmed: AtomicBool,
-    pub(crate) retired: std::sync::atomic::AtomicBool,
-    pub(crate) calls: std::sync::Mutex<Vec<Call>>,
-    pub(crate) closed: std::sync::atomic::AtomicU32,
+    pub retire_after: AtomicU32,
+    pub pause_at: AtomicUsize,
+    pub unconfirmed: AtomicBool,
+    pub retired: std::sync::atomic::AtomicBool,
+    pub calls: std::sync::Mutex<Vec<Call>>,
+    pub closed: std::sync::atomic::AtomicU32,
 }
 impl ReadTrace {
-    pub(crate) fn record(&self, sql: &str, parameters: &[Parameter], limit: usize) {
+    pub fn record(&self, sql: &str, parameters: &[SqlParameter], limit: usize) {
         self.calls.lock().unwrap().push(Call { sql: sql.to_owned(), parameters: parameters.to_vec(), limit });
     }
-    #[cfg(all(feature = "native-test-support", debug_assertions))]
-    pub(crate) fn begin_stream(&self, sql: &str, parameters: &[Parameter], limit: usize) {
+    pub fn begin_stream(&self, sql: &str, parameters: &[SqlParameter], limit: usize) {
         self.streams.fetch_add(1, Ordering::SeqCst);
         self.record(sql, parameters, limit);
     }
-    #[cfg(feature = "native-test-support")]
     pub fn stream_count(&self) -> u32 {
         self.streams.load(Ordering::SeqCst)
     }
@@ -52,7 +51,7 @@ impl ReadTrace {
         self.unconfirmed.store(true, Ordering::SeqCst);
     }
 }
-pub(crate) struct TracedRead {
+pub struct TracedRead {
     inner: FakeRead,
     trace: std::sync::Arc<ReadTrace>,
 }
@@ -61,7 +60,7 @@ impl SqlServerSession for TracedRead {
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.trace.record(sql, &parameters, limit);
         let pause = self.trace.pause_at.load(Ordering::SeqCst);
         if pause > 0 {
@@ -86,9 +85,8 @@ impl SqlServerSession for TracedRead {
     }
 }
 
-impl NativeRead for TracedRead {}
 impl FakeRead {
-    pub(crate) fn traced(self) -> (TracedRead, Arc<ReadTrace>) {
+    pub fn traced(self) -> (TracedRead, Arc<ReadTrace>) {
         let trace = Arc::new(ReadTrace::default());
         (TracedRead { inner: self, trace: trace.clone() }, trace)
     }

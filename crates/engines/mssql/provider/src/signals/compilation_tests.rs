@@ -277,28 +277,6 @@ fn assert_compilation_withheld(query: &QueryStat) {
     );
 }
 
-// Borrow the existing native fixture so this owner can inspect exact query and closure accounting afterward.
-#[async_trait::async_trait]
-impl SqlServerSession for &mut FakeRead {
-    fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
-    }
-    async fn query(
-        &mut self,
-        sql: &str,
-        parameters: Vec<crate::read::Parameter>,
-        limit: usize,
-    ) -> crate::read::ReadResult<Vec<crate::value::Rec>> {
-        <FakeRead as SqlServerSession>::query(self, sql, parameters, limit).await
-    }
-    fn queries(&self) -> u32 {
-        <FakeRead as SqlServerSession>::queries(self)
-    }
-    async fn close(&mut self) -> SourceShutdown {
-        <FakeRead as SqlServerSession>::close(self).await
-    }
-}
-
 impl NativeRead for &mut FakeRead {}
 
 #[tokio::test]

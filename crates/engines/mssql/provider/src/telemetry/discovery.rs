@@ -96,7 +96,7 @@ mod tests {
             );
             let mut reader = replies(5, vec![], "2026-11-10T08:01:00Z", authority(5))
                 .with_generation(1)
-                .with_profile(approval.guard().clone());
+                .with_binding(approval.guard().clone());
             let result = read(&mut reader, host, 1433, &request()).await;
             if active {
                 assert!(result.unwrap().intervals.is_empty());

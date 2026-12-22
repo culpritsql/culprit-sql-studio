@@ -9,6 +9,9 @@ use crate::{
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::CollectionStop;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scripted;
+
 /// Maximum records a single point family may buffer on one session.
 pub const MAX_BUFFERED_FAMILY_ROWS: usize = 10_000;
 

@@ -107,7 +107,7 @@ async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_reti
         let io = StreamingRead {
             native: FakeRead::new(azure_replies(CatalogRead::Statistics))
                 .with_generation(1)
-                .with_profile(approval.guard().clone()),
+                .with_binding(approval.guard().clone()),
             batches: vec![batch(crate::statistics::fixture::row(), true)].into(),
             starts: 0,
             pause_batches: false,

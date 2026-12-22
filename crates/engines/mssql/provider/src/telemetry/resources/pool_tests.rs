@@ -34,7 +34,7 @@ fn scheduled_pool(io: FakeRead, active: impl Fn() -> bool + Send + Sync + 'stati
         active,
     );
     let selection = ResourceHistorySelection::new(subject(), fixtures::bounds(), CollectionBudget::default()).unwrap();
-    ResourceReader::new(io.with_generation(1).with_profile(approval.guard().clone()), selection, PoolScope)
+    ResourceReader::new(io.with_generation(1).with_binding(approval.guard().clone()), selection, PoolScope)
 }
 
 fn pressure(cpu: f64) -> Rec {

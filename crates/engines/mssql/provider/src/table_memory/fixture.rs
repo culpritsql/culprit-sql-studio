@@ -1,7 +1,6 @@
 //! Native script inputs shared by the decoder and installed SQL Server capture.
 
-use crate::read::scripted_input::replace;
-use culprit_mssql_knowledge::row::{NativeRow, Val};
+use culprit_mssql_knowledge::row::{NativeRow, Val, replace};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 pub fn selection() -> MssqlObjectIdentity {
     MssqlObjectIdentity { database_id: 7, object_id: 100, created_without_offset: "2020-01-01T00:00:00.0000000".into() }

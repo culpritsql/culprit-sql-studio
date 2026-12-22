@@ -3,7 +3,7 @@ use super::{
     catalog,
     fixture_stream::{self, script::StreamScript},
 };
-use crate::read::scripted_input::traced::ReadTrace;
+use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
 use culprit_mssql_knowledge::{catalog::capture::CatalogRead, row::NativeRow};
 use culprit_protocol::CollectionBudget;
 use std::sync::Arc;

@@ -1,13 +1,12 @@
 //! Supply one held native reader to a test provider. Only its query results cross this boundary.
 use super::{NativeRead, NativeStreamRead, Output, Parameter, ReadError, ReadOutcome, ReadResult, ReadSession};
-use crate::{
-    MssqlProvider,
-    read::scripted_input::{FakeRead, traced::ReadTrace},
-    value::Rec,
-};
+use crate::{MssqlProvider, value::Rec};
 use culprit_model::{Environment, Result};
 use culprit_mssql_knowledge::row::NativeRow;
-use culprit_mssql_knowledge::session::SqlServerSession;
+use culprit_mssql_knowledge::session::{
+    SqlServerSession,
+    scripted::{FakeRead, traced::ReadTrace},
+};
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 

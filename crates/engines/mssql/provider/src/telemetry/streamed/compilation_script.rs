@@ -1,12 +1,10 @@
 //! Native Query Store rows and stream controls for host binding tests.
 use super::{compilation_fixture as original, fixture_stream::observed::ObservedStream, *};
-use crate::{
-    read::scripted_input::{FakeRead, traced::ReadTrace},
-    value::Rec,
-};
+use crate::value::Rec;
 use culprit_mssql_knowledge::{
     activity::MssqlActivityPoint,
     row::{NativeRow, Val},
+    session::scripted::{FakeRead, traced::ReadTrace},
 };
 use culprit_protocol::NativeReadContext;
 

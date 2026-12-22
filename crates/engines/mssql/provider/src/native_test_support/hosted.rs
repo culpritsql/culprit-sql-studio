@@ -9,11 +9,11 @@ pub mod scripted {
     pub use crate::activity::page_targets::script_support as page_targets;
     pub use crate::columnstore_rowgroups::fixture as columnstore;
     pub use crate::full_text_populations::fixture as full_text;
-    pub use crate::read::scripted_input::replace;
     pub use crate::table_memory::fixture as table_memory;
     pub use crate::telemetry::compilation_script as compilation;
     pub use crate::telemetry::{StreamReply, StreamScript, cache_script as cache, catalog_script as catalog};
     use culprit_mssql_knowledge::row::NativeRow;
+    pub use culprit_mssql_knowledge::row::replace;
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row()
     }
@@ -83,8 +83,8 @@ pub mod scripted {
     }
 
     pub use crate::read::scripted::{ScanHandler, provider, provider_in_environment, scan_provider};
-    pub use crate::read::scripted_input::{Call, traced::ReadTrace};
     pub use culprit_mssql_knowledge::session::ReadError as ScriptError;
+    pub use culprit_mssql_knowledge::session::scripted::{Call, traced::ReadTrace};
 }
 
 pub use crate::activity::page_targets::native_tests::ag_redo_blocking::{

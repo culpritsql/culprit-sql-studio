@@ -1,14 +1,12 @@
 //! One budgeted native reader for scripted row and batch replies, keeping the physical dispatch and close trace.
 use super::{StreamingRead, observed::ObservedStream};
 use crate::{
-    read::{
-        ReadError, ReadSession,
-        scripted_input::{FakeRead, traced::ReadTrace},
-    },
+    read::{ReadError, ReadSession},
     telemetry::streamed::{LogicalCapture, LogicalReader, SnapshotPurpose},
 };
 use culprit_mssql_knowledge::{
     row::NativeRow,
+    session::scripted::{FakeRead, traced::ReadTrace},
     source_read::logical::{LogicalFocus, LogicalRead},
 };
 use culprit_protocol::{CollectionBudget, SourceShutdown};

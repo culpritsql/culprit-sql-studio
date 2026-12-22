@@ -75,7 +75,7 @@ pub(super) fn batch(row: Rec, complete: bool) -> ReadResult<ReadBatch> {
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(super) mod observed {
     use super::*;
-    use crate::read::scripted_input::traced::ReadTrace;
+    use culprit_mssql_knowledge::session::scripted::traced::ReadTrace;
     use std::sync::atomic::Ordering;
 
     pub(in crate::telemetry::streamed) struct ObservedStream {

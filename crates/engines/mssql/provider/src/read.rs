@@ -113,7 +113,9 @@ pub(crate) trait NativeStreamRead: NativeRead {
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) mod scripted;
 #[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod scripted_input;
+impl NativeRead for culprit_mssql_knowledge::session::scripted::FakeRead {}
+#[cfg(any(test, feature = "native-test-support"))]
+impl NativeRead for culprit_mssql_knowledge::session::scripted::traced::TracedRead {}
 
 pub(crate) struct ReadSession {
     #[cfg(all(feature = "native-test-support", debug_assertions))]

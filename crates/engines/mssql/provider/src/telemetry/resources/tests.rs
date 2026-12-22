@@ -58,7 +58,7 @@ async fn builtin_hyperscale_history_checks_database_pressure_and_rechecks_native
             ResourceHistorySelection::new(CollectionSubject::Database, fixtures::bounds(), CollectionBudget::default())
                 .unwrap();
         let mut reader = ResourceReader::new(
-            io.with_profile(approval.guard().clone()),
+            io.with_binding(approval.guard().clone()),
             selection,
             DatabaseScope::new("fixture.invalid".into(), 1433),
         );
