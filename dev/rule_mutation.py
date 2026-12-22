@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 # The packages that decide rules. Everything else carries or shows them.
-OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/engines/*/knowledge")
+OWNERS = ("crates/culprit-checks", "crates/culprit-check-kit", "crates/culprit-plans", "crates/engines/*/knowledge")
 FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" == ", " != "), (" != ", " == "),
          (" && ", " || "), (" || ", " && "), (".is_some()", ".is_none()"), (".is_none()", ".is_some()"))
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
@@ -119,7 +119,8 @@ def copy_checkout(destination):
 
 def run_tests(tree, package, seconds):
     """What the owner's tests say: passed, noticed or didn't compile."""
-    command = ["cargo", "test", "--locked", "-p", package, "--lib"]
+    # A rule behind a feature that is off isn't compiled, so no test could notice it.
+    command = ["cargo", "test", "--locked", "-p", package, "--lib", "--all-features"]
     environment = {**os.environ, "CARGO_TARGET_DIR": str(tree.parent / "target"), "CARGO_TERM_COLOR": "never"}
     try:
         done = subprocess.run(command, cwd=tree, env=environment, capture_output=True, encoding="utf-8",
