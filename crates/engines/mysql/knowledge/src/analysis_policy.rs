@@ -34,4 +34,5 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     settings_sources: &[crate::reads::sources::SERVER_VARIABLES.name, crate::reads::sources::GLOBAL_STATUS.name],
     operational_sources: &[crate::reads::sources::REDO_PRESSURE.name],
     per_node_index_usage_source: None,
+    counts_cancelled_runs: false,
 };

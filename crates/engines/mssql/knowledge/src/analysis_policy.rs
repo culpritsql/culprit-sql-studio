@@ -47,4 +47,5 @@ pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
     ],
     operational_sources: &[],
     per_node_index_usage_source: None,
+    counts_cancelled_runs: true,
 };

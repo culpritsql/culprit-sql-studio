@@ -699,6 +699,34 @@ fn round_trips_need_a_period_and_the_rows_of_every_statement_that_ran() {
 }
 
 #[test]
+fn a_run_that_failed_and_one_that_was_cancelled_are_known_apart() {
+    struct Engine {
+        counts_cancelled_runs: bool,
+    }
+    impl EvidenceContribution<SnapshotBase> for Engine {
+        fn policy(&self) -> EvidencePolicy {
+            EvidencePolicy { counts_cancelled_runs: self.counts_cancelled_runs, ..Default::default() }
+        }
+    }
+    let measured = |counts_cancelled_runs, failed, aborted| {
+        let costs = QueryCosts { failed, aborted, ..Default::default() };
+        let mut f = fields();
+        f.workload = Some(workload(vec![QueryStat { costs: Some(costs), ..query("q1") }]));
+        let requirement = [Requirement::Query(QueryMeasure::Failures)];
+        let access = EngineAccess::admitted(profile::engine());
+        matches!(
+            assess_with(&requirement, &assemble(f), access, &Engine { counts_cancelled_runs }, None),
+            CheckEvidence::Queries { reason: None, .. }
+        )
+    };
+    let (none, some) = (None, Some(0.0));
+    assert!(measured(true, some, some));
+    assert!(!measured(true, some, none));
+    assert!(!measured(true, none, some));
+    assert!(measured(false, some, none), "an engine without the second count has nothing else to know");
+}
+
+#[test]
 fn filtered_scans_fail_closed_until_a_composition_reads_the_plan_and_its_table_sizes() {
     let access = EngineAccess::admitted(profile::engine());
     let mut f = fields();
@@ -757,11 +785,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     struct SettingsContribution;
     impl EvidenceContribution<SnapshotBase> for SettingsContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy {
-                operational_sources: &[],
-                settings_sources: &["engine-extra-settings"],
-                per_node_index_usage_source: None,
-            }
+            EvidencePolicy { settings_sources: &["engine-extra-settings"], ..Default::default() }
         }
         fn configuration_applicability_problem(&self, _source: &SnapshotBase) -> Option<String> {
             Some("role qualification missing".into())
@@ -886,11 +910,7 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     struct PerNodeContribution;
     impl EvidenceContribution<ScopedSource> for PerNodeContribution {
         fn policy(&self) -> EvidencePolicy {
-            EvidencePolicy {
-                operational_sources: &[],
-                settings_sources: &[],
-                per_node_index_usage_source: Some("cluster-index-usage"),
-            }
+            EvidencePolicy { per_node_index_usage_source: Some("cluster-index-usage"), ..Default::default() }
         }
     }
     assert!(matches!(

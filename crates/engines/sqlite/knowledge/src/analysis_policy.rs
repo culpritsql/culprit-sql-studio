@@ -25,5 +25,9 @@ pub static ANALYSIS_POLICY: EngineAnalysisPolicy = EngineAnalysisPolicy {
     dead_explains_bloat: None,
 };
 
-pub const EVIDENCE_POLICY: EvidencePolicy =
-    EvidencePolicy { settings_sources: &[], operational_sources: &[], per_node_index_usage_source: None };
+pub const EVIDENCE_POLICY: EvidencePolicy = EvidencePolicy {
+    settings_sources: &[],
+    operational_sources: &[],
+    per_node_index_usage_source: None,
+    counts_cancelled_runs: false,
+};

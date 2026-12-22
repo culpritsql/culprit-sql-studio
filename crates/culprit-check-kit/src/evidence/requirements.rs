@@ -16,7 +16,7 @@ use culprit_model::{Profile, ServerInfo, SnapshotBase, SourceOutcome, SourceStat
 
 use crate::storage::{StorageCoverage, timing_coverage};
 
-/// Engine-declared source identifiers used by portable evidence rules.
+/// What an engine declares about its own evidence for the portable rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvidencePolicy {
     /// Engine-specific source IDs whose failure makes `Requirement::Settings` incomplete.
@@ -26,6 +26,9 @@ pub struct EvidencePolicy {
     /// Engine-specific source ID that bounds per-node index-usage resets when
     /// `Profile::per_node_index_usage_resets()` is true.
     pub per_node_index_usage_source: Option<&'static str>,
+    /// Statements count the runs a client cancelled apart from the ones that failed. Either count can then be missing
+    /// alone, and the other doesn't say that every run finished.
+    pub counts_cancelled_runs: bool,
 }
 
 /// Optional engine-owned evidence checks that inspect engine-native metadata or qualification
@@ -513,7 +516,9 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 QueryMeasure::ParameterSpread => {
                     q.workload_plans().len() >= 2 || parameter_spread_is_measured(q.spread.as_ref())
                 }
-                QueryMeasure::Failures => costs.is_some_and(|costs| costs.unfinished().is_some()),
+                QueryMeasure::Failures => costs.is_some_and(|costs| {
+                    costs.failed.is_some() && (costs.aborted.is_some() || !contribution.policy().counts_cancelled_runs)
+                }),
                 QueryMeasure::Planning => costs.is_some_and(|costs| costs.plan_ms.is_some()),
                 QueryMeasure::Jit => costs.is_some_and(|costs| costs.jit_ms.is_some()),
                 QueryMeasure::LogBytes => costs.is_some_and(|costs| costs.log_bytes.is_some()),
