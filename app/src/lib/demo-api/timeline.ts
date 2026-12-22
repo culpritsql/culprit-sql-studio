@@ -58,12 +58,12 @@ function throttleEvents(cloud: CloudSignals | null): ChangeEvent[] {
 export function demoTimeline({ reportName, savedConnection }: Pick<DemoWorkspace, "reportName" | "savedConnection">): TimelineApi {
   const demoMarks = new Map<string, Mark[]>();
   return {
-    changes: async (name) => {
+    changes: async ({ name }) => {
       await delay(350);
       const sample = (await changesSample())?.[reportName(name)];
       return sample ?? unsupported();
     },
-    events: async (name, request) => {
+    events: async ({ name }, request) => {
       const { start, end } = timeRange(request, 168);
       if (request.cloud) await delay(700);
       const fixture = (await eventsSample())?.[reportName(name)] ?? [];
@@ -74,7 +74,7 @@ export function demoTimeline({ reportName, savedConnection }: Pick<DemoWorkspace
         .sort((a, b) => Date.parse(a.after ?? a.at) - Date.parse(b.after ?? b.at));
       return { connection: name, start: new Date(start).toISOString(), end: new Date(end).toISOString(), events, notes: [] };
     },
-    cloud: async (name, request) => {
+    cloud: async ({ name }, request) => {
       await delay(500);
       const { start, end } = timeRange(request, 24);
       return demoCloud(reportName(name), start, end) ?? Promise.reject({ code: "unsupported", message: t("ui.demo_api.not_cloud"), hint: null });

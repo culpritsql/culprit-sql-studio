@@ -21,6 +21,7 @@ import type { ReactNode } from "react";
 import { AroundThen, PeriodStrip } from "./ChangeTimeline";
 import { EventIcon, eventTone } from "./EventIcon";
 import { MarkButton } from "./MarkButton";
+import { shownConnection } from "../lib/store";
 import { rangeLabel, when } from "./TimeChart";
 
 type State = { status: "loading" } | { status: "ready"; changes: Changes } | { status: "error"; error: ApiError };
@@ -150,7 +151,7 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
     setOpen(null);
     setCursor(0);
     api()
-      .then((client) => client.changes(connection, asked))
+      .then((client) => client.changes(shownConnection(connection), asked))
       .then((changes) => {
         if (cancelled) return;
         if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {

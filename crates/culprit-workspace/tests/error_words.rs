@@ -154,7 +154,11 @@ async fn refusals_say_what_they_said() {
     ));
     out.push(said(dir, "index advice", ws.reports().index_advice("dev", Default::default())));
     out.push(said(dir, "waits", ws.reports().waits("dev", Default::default())));
-    out.push(said(dir, "drift", ws.reports().drift("dev", "prod")));
+    out.push(said(
+        dir,
+        "drift",
+        ws.drift(&ws.connections().select("dev").unwrap(), &ws.connections().select("prod").unwrap()),
+    ));
     out.push(said(
         dir,
         "report at",

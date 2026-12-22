@@ -21,7 +21,7 @@ export async function showLiveActions(page: Page, live: LiveState): Promise<void
     const client = await (await import(apiPath)).api() as Api;
     const probe: ActionProbe = { frames: { "pg-demo": live }, calls: [], reads: [], heldConnections: [], pendingReads: [] };
     (window as ActionWindow).liveActionProbe = probe;
-    client.live = async (connection) => {
+    client.live = async ({ name: connection }) => {
       probe.reads.push(connection);
       const frame = probe.frames[connection];
       if (!frame) throw new Error("The test has no native frame for this route");

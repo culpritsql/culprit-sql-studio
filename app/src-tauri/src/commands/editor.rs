@@ -178,11 +178,11 @@ pub(crate) fn check_statement(
 pub(crate) async fn lint_sql(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     sql: String,
 ) -> Result<culprit_model::PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        let Some((owner, findings)) = ws.lint_sql(&name, &sql)? else {
+        let Some((owner, findings)) = ws.lint_sql(&target.select(&ws.connections())?, &sql)? else {
             return super::presentation::granted(ws.roster(), &[] as &[culprit_core::Finding]);
         };
         ws.roster().admit_value(&findings)?;

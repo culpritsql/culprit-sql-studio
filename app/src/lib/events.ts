@@ -7,6 +7,7 @@ import type { EventsRequest } from "../gen/EventsRequest";
 import { api, type ApiError } from "./api";
 import { dateLocale } from "./format";
 import { t, useLanguage } from "./i18n";
+import { shownConnection } from "./store";
 import { useResource, type ResourceState } from "./use-resource";
 
 /** What each kind of change is called in a legend or a chip, read in the app's language each time it is shown. */
@@ -120,7 +121,7 @@ export function eventRange(connection: string | null, from: number, to: number):
 
 async function eventLog(range: EventRange, cloud: boolean, signal: AbortSignal) {
   const { connection, start, end } = range;
-  return (await api(signal)).events(connection, eventsRequest({ start, end, cloud }));
+  return (await api(signal)).events(shownConnection(connection), eventsRequest({ start, end, cloud }));
 }
 
 /** Show fast local results while cloud metrics load. Preserve those results alongside
@@ -154,7 +155,7 @@ export function useCloud(connection: string, hours: number, refresh: number): Cl
   const language = useLanguage();
   const request = useMemo(() => ({ connection, hours, refresh, language }), [connection, hours, refresh, language]);
   const cloud = useResource(request, async (key, signal) =>
-    (await api(signal)).cloud(key.connection, eventsRequest({ hours: key.hours, refresh: key.refresh > 0 })));
+    (await api(signal)).cloud(shownConnection(key.connection), eventsRequest({ hours: key.hours, refresh: key.refresh > 0 })));
   switch (cloud.status) {
     case "ready": return { status: "ready", signals: cloud.value };
     case "error": return cloud.error.code === "unsupported" ? { status: "none" } : cloud;

@@ -80,11 +80,9 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn report(&self) -> Result<Option<Report>> {
-        let connections = self.workspace.connections();
-        connections.require_current_route(&self.route)?;
-        let result = self.workspace.reports().report_on(&self.route, None, None, None);
-        connections.require_current_route(&self.route)?;
-        result
+        self.workspace
+            .connections()
+            .while_current(&self.route, || self.workspace.reports().report_on(&self.route, None, None, None))
     }
 
     pub fn require_current(&self) -> Result<()> {
@@ -121,11 +119,9 @@ impl LocalSavedReport<'_> {
     }
 
     pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
-        let connections = self.workspace.connections();
-        connections.require_current_route(&self.route)?;
-        let result = self.workspace.reports().select_from_route(&self.route, None, None, select);
-        connections.require_current_route(&self.route)?;
-        result
+        self.workspace
+            .connections()
+            .while_current(&self.route, || self.workspace.reports().select_from_route(&self.route, None, None, select))
     }
 }
 
@@ -163,6 +159,26 @@ impl crate::Workspace {
 
     pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
         self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
+    }
+
+    /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
+    pub fn drift(
+        &self,
+        a: &crate::connection::SelectedConnection<'_>,
+        b: &crate::connection::SelectedConnection<'_>,
+    ) -> Result<Drift> {
+        let load = |route: &crate::connection::SavedRoute| -> Result<Report> {
+            let saved =
+                self.connections().while_current(route, || self.reports().report_on(route, None, None, None))?;
+            let mut report = saved.ok_or_else(|| no_saved_report(&route.name))?;
+            report.snapshot.connection = route.name.clone();
+            Ok(report)
+        };
+        let (a, b) = (load(&a.route()?)?, load(&b.route()?)?);
+        let (a_engine, _) = self.reports().view_scope(&a)?;
+        let (b_engine, _) = self.reports().view_scope(&b)?;
+        require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
+        Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
     /// Capture an exact saved alias before deciding whether the input is a local report file.
@@ -303,10 +319,6 @@ impl Reports<'_> {
             return Ok((self.paths.reports_dir(&row.id), Some(row.clone())));
         }
         Ok((self.unclaimed_reports_dir(name, &saved)?, None))
-    }
-
-    pub(crate) fn standalone_reports_dir(&self, name: &str) -> Result<std::path::PathBuf> {
-        self.unclaimed_reports_dir(name, &self.store.list()?)
     }
 
     fn unclaimed_reports_dir(
@@ -793,20 +805,6 @@ impl Reports<'_> {
             ReportTarget::Latest(options) => self.latest(name, options),
             ReportTarget::Exact(id) => self.at(name, id).map(Some),
         }
-    }
-
-    /// What differs between the latest scans of two connections: tables, columns, indexes, settings, version.
-    pub fn drift(&self, a: &str, b: &str) -> Result<Drift> {
-        let load = |name: &str| -> Result<Report> {
-            let mut report = self.latest(name, ReportOptions::default())?.ok_or_else(|| no_saved_report(name))?;
-            report.snapshot.connection = name.to_string();
-            Ok(report)
-        };
-        let (a, b) = (load(a)?, load(b)?);
-        let (a_engine, _) = self.view_scope(&a)?;
-        let (b_engine, _) = self.view_scope(&b)?;
-        require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
-        Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
     pub(crate) fn plan_report_on(

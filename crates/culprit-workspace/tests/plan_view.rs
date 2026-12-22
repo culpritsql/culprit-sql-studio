@@ -356,7 +356,13 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         .unwrap();
     assert!(explained.view.is_some());
     assert!(explained.view.as_ref().unwrap().query.is_none());
-    let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();
+    let progress = ws
+        .execution()
+        .query_progress(&ws.connections().select("replayed").unwrap(), "52", true)
+        .await
+        .unwrap()
+        .plan
+        .unwrap();
     let view = progress.view.as_ref().unwrap();
     assert_eq!(view.kind, culprit_model::plan::PlanKind::Estimated);
     assert!(view.actual.is_none());

@@ -9,12 +9,13 @@ use culprit_model::error::Result;
 pub(crate) async fn changes(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     request: culprit_workspace::changes::ChangeRequest,
 ) -> Result<culprit_core::Changes> {
     lang.current()
         .run_async(async {
-            let changes = ws.timeline().changes(&name, &request).await?;
+            let connections = ws.connections();
+            let changes = ws.timeline().changes(&target.select(&connections)?, &request).await?;
             ws.roster().require(&changes.engine)?;
             Ok(changes)
         })
@@ -25,20 +26,20 @@ pub(crate) async fn changes(
 pub(crate) async fn events(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     request: culprit_workspace::EventsRequest,
 ) -> Result<culprit_workspace::EventLog> {
-    lang.current().run_async(ws.timeline().events(&name, &request)).await
+    lang.current().run_async(async { ws.timeline().events(&target.select(&ws.connections())?, &request).await }).await
 }
 /// What the cloud measured for a connection's server and when it held the server back (through `aws` / `az`).
 #[tauri::command]
 pub(crate) async fn cloud(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     request: culprit_workspace::EventsRequest,
 ) -> Result<culprit_model::cloud::CloudSignals> {
-    lang.current().run_async(ws.timeline().cloud(&name, &request)).await
+    lang.current().run_async(async { ws.timeline().cloud(&target.select(&ws.connections())?, &request).await }).await
 }
 /// Put a moment (a deploy, a migration) on a connection's timeline.
 #[tauri::command]

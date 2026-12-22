@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { LiveState } from "../gen/LiveState";
 import { api, errorMessage, operationError } from "./api";
 import { liveSessionPresentation } from "./live-census";
+import { shownConnection } from "./store";
 import { usePollClock } from "./use-poll-clock";
 import { pollResource } from "./use-resource";
 
@@ -53,7 +54,7 @@ export function useLiveSessions(connection: string, active: boolean) {
     if (stopped) return;
     return pollResource({
       intervalMs: LIVE_REFRESH_MS,
-      load: async (first, signal) => (await api(signal)).live(connection, first && askedFor),
+      load: async (first, signal) => (await api(signal)).live(shownConnection(connection), first && askedFor),
       classify: (reason, first) => liveFailure(reason, first && askedFor),
       publish: (result) => {
         if (result.status === "error") {

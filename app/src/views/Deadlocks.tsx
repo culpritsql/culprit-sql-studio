@@ -13,7 +13,7 @@ import { api, errorMessage, operationError, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
 import { t } from "../lib/i18n";
 import "../lib/clipboard";
-import { currentReport, toast, useStore } from "../lib/store";
+import { currentReport, shownConnection, toast, useStore } from "../lib/store";
 import { openFinding } from "../lib/navigation";
 import { keys } from "../lib/keys";
 import { count, when } from "../lib/format";
@@ -80,7 +80,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
         const opened = takeOpenRequest();
         askedFor = opened || requestedRange.current === hours;
         requestedRange.current = null;
-        return client.deadlocks(connection, hours, askedFor);
+        return client.deadlocks(shownConnection(connection), hours, askedFor);
       })
       .then((r) => { if (!cancelled && r) setLoad({ status: "ready", report: r }); })
       .catch((e) => {

@@ -195,9 +195,16 @@ pub(crate) async fn verify_findings(
         .map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
-pub(crate) async fn drift(ws: Ws<'_>, lang: AppLang<'_>, a: String, b: String) -> Result<PresentedJson> {
+pub(crate) async fn drift(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    a: SavedConnectionTarget,
+    b: SavedConnectionTarget,
+) -> Result<PresentedJson> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        presentation::granted(ws.roster(), &ws.reports().drift(&a, &b)?)
+        let connections = ws.connections();
+        let drift = ws.drift(&a.select(&connections)?, &b.select(&connections)?)?;
+        presentation::granted(ws.roster(), &drift)
     })
     .await
 }

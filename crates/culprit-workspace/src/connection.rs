@@ -1156,6 +1156,14 @@ impl Connections<'_> {
         self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| route.changed_error())
     }
 
+    /// Read what is saved for a connection. Refused if the connection changed before or during the read.
+    pub(crate) fn while_current<T>(&self, route: &SavedRoute, read: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.require_current_route(route)?;
+        let result = read();
+        self.require_current_route(route)?;
+        result
+    }
+
     pub(crate) fn current_route_row_locked(&self, route: &SavedRoute) -> Result<Option<StoredConnection>> {
         let current = match route.required_access {
             Some(access) => self.store.find_granted_by_id_locked(&route.name, &route.stored.id, access)?,

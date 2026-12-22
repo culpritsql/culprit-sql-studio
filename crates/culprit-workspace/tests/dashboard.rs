@@ -260,7 +260,7 @@ async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
         ..Default::default()
     };
     let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_portable_roster::builtin_roster());
-    let error = f.ws.execution().live("replayed").await.unwrap_err();
+    let error = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
@@ -271,7 +271,7 @@ async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_t
     let f = fixture("production-blocking", Ok(live.clone()));
     f.ws.connections().set_environment("replayed", culprit_model::Environment::Production).unwrap();
     nested_session(&mut live).action_target = None;
-    let reply = f.ws.execution().live("replayed").await.unwrap().into_live();
+    let reply = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap().into_live();
     assert_eq!(reply.blocking, live.blocking);
 }
 
@@ -446,7 +446,7 @@ async fn the_blocking_summary_and_dashboard_count_the_same_live_sessions() {
     }
     live.blocking = None;
     let f = fixture("activity-count", Ok(live));
-    let prepared = f.ws.execution().live("replayed").await.unwrap();
+    let prepared = f.ws.execution().live(&f.ws.connections().select("replayed").unwrap()).await.unwrap();
     let tile = culprit_core::analysis::dashboard::now(prepared.engine().spec(), prepared.view());
     assert_eq!(prepared.active_session_count(), 1);
     assert_eq!(tile.metric("active").unwrap().value, Some(prepared.active_session_count() as f64));

@@ -524,30 +524,14 @@ impl Workspace {
     }
 
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
-    /// Keep the admitted snapshot owner with lint results, including standalone reports with no saved connection.
+    /// Lint SQL against the connection's latest report, with the engine that owns it. `None` before the first scan.
     pub fn lint_sql(
         &self,
-        name: &str,
+        connection: &connection::SelectedConnection<'_>,
         sql: &str,
     ) -> Result<Option<(culprit_model::Engine, Vec<culprit_core::Finding>)>> {
         let connections = self.connections();
-        let Some(route) = connections.optional_saved_route(name)? else {
-            let reports = self.reports();
-            let directory = reports.standalone_reports_dir(name)?;
-            let Some(summary) = self::reports::latest_summary(&directory, None) else {
-                return Ok(None);
-            };
-            let mut snapshot = self::reports::decode_snapshot_in(
-                &self::reports::report_path(&directory, &summary.id)?,
-                Some(self.roster()),
-            )?;
-            reporting::resolve_snapshot(&snapshot, self.roster())?;
-            snapshot.render_recorded_messages();
-            let admitted = reporting::resolve_snapshot(&snapshot, self.roster())?;
-            let findings = lint_sql_in(&admitted, sql)?;
-            reports.standalone_reports_dir(name)?;
-            return Ok(Some((admitted.engine(), findings)));
-        };
+        let route = connection.route()?;
         let directory = self.paths.reports_dir(&route.stored.id);
         connections.require_current_route(&route)?;
         let Some(summary) = self::reports::latest_summary(&directory, None) else {

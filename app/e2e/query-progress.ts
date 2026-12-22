@@ -24,7 +24,7 @@ export async function showProgress(page: Page, point: QueryProgress, connection 
     const probe: ProgressProbe = { frames: { [connection]: point }, live, calls: [], heldConnections: [], pending: [] };
     (window as ProgressWindow).queryProgressProbe = probe;
     client.live = async () => structuredClone(probe.live);
-    client.queryProgress = async (connection, session, withPlan) => {
+    client.queryProgress = async ({ name: connection }, session, withPlan) => {
       const frame = probe.frames[connection];
       if (!frame) throw new Error("The progress test has no native point for this route");
       probe.calls.push({ connection, session, withPlan, requestKey: frame.request_key });

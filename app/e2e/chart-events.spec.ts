@@ -14,7 +14,7 @@ test("clustered database changes fit the window and can be read from first to la
     const timeline = report.status === "ready" && report.report.snapshot.workload?.timeline;
     if (!timeline) throw new Error("Missing database time history");
     const at = timeline.starts.at(-1)!;
-    (await api()).events = async (connection, req) => ({
+    (await api()).events = async ({ name: connection }, req) => ({
       connection, start: req.start!, end: req.end!, notes: [],
       events: Array.from({ length: 32 }, (_, index) => ({
         id: `index-${index}`, kind: "index", source: "database", action: null, at, after: null, until: null,

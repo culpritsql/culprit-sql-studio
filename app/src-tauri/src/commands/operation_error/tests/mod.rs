@@ -14,10 +14,7 @@ const MARKER: &str = "desktop_sample_orders";
 const SERVER_SENTENCE: &str = "relation \"desktop_sample_orders\" does not exist";
 
 fn displayed_shop(ws: &Workspace) -> SavedConnectionTarget {
-    serde_json::from_value(serde_json::json!({
-        "name": "shop", "preference_scope": ws.connections().get("shop").unwrap().preference_scope,
-    }))
-    .unwrap()
+    SavedConnectionTarget::shown(ws, "shop")
 }
 
 fn database_failure() -> Error {
@@ -89,7 +86,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     assert_eq!(wire["recovery_route"]["name"], "shop");
     assert!(wire["recovery_route"]["revision"].as_str().is_some_and(|revision| !revision.is_empty()));
     for asked_for in [None, Some(false)] {
-        let error = read_live(&workspace, "shop", asked_for).await.err().unwrap();
+        let error = read_live(&workspace, &displayed_shop(&workspace), asked_for).await.err().unwrap();
         let background = tauri::ipc::InvokeError::from(error).0;
         assert_eq!(background, public);
         assert!(!background.to_string().contains(MARKER));
@@ -102,7 +99,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         assert!(background.get("native_detail").is_none());
         assert!(!background.to_string().contains(MARKER));
     }
-    let live = read_live(&workspace, "shop", Some(true)).await.err().unwrap();
+    let live = read_live(&workspace, &displayed_shop(&workspace), Some(true)).await.err().unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(live).0), public);
     assert!(workspace.reports().latest("shop", Default::default()).unwrap().is_none());
     assert_disk_excludes_detail(&directory);

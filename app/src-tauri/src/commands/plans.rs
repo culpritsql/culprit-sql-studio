@@ -108,13 +108,14 @@ fn present_query_plan(
 pub(crate) async fn query_progress(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     session: String,
     with_plan: bool,
 ) -> Result<PresentedJson> {
     lang.current()
         .run_async(async {
-            let progress = ws.execution().query_progress(&name, &session, with_plan).await?;
+            let connections = ws.connections();
+            let progress = ws.execution().query_progress(&target.select(&connections)?, &session, with_plan).await?;
             granted(ws.roster(), &progress)
         })
         .await

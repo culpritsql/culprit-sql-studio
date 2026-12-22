@@ -256,9 +256,8 @@ impl Execution<'_> {
             dashboard.connection = name.into();
             return Ok((dashboard, None));
         };
-        self.connections.require_current_route(&route)?;
-        let dashboard = saved_dashboard(&self.reports, &route, target)?.dashboard;
-        self.connections.require_current_route(&route)?;
+        let dashboard =
+            self.connections.while_current(&route, || saved_dashboard(&self.reports, &route, target))?.dashboard;
         let binding = self.dashboard_bindings.issue(&route, &dashboard)?;
         Ok((dashboard, Some(binding)))
     }
@@ -500,12 +499,11 @@ impl Execution<'_> {
     /// elapsed time and command/stage progress on Postgres and MySQL, with native read limits and scope qualifications.
     pub async fn query_progress(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         session: &str,
         with_plan: bool,
     ) -> Result<culprit_core::QueryProgress> {
-        let route = self.connections.saved_route(name)?;
-        self.query_progress_on(route, session, with_plan).await
+        self.query_progress_on(connection.route()?, session, with_plan).await
     }
 
     pub(crate) async fn query_progress_on(
@@ -744,10 +742,13 @@ impl Execution<'_> {
     }
 
     /// What the server waits on right now: a sample `seconds` long (`1..=60`). Reads statistics views only.
-    pub async fn wait_sample(&self, name: &str, seconds: u32) -> Result<culprit_core::WaitSample> {
+    pub async fn wait_sample(
+        &self,
+        connection: &SelectedConnection<'_>,
+        seconds: u32,
+    ) -> Result<culprit_core::WaitSample> {
         let duration = crate::window::WaitSampleDuration::local(seconds)?;
-        let route = self.connections.saved_route(name)?;
-        self.wait_sample_on(&route, duration).await
+        self.wait_sample_on(&connection.route()?, duration).await
     }
 
     pub(crate) async fn wait_sample_on(
@@ -773,9 +774,8 @@ impl Execution<'_> {
     }
 
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
-    pub async fn live(&self, name: &str) -> Result<PreparedLive> {
-        let route = self.connections.saved_route(name)?;
-        self.live_on(&route).await
+    pub async fn live(&self, connection: &SelectedConnection<'_>) -> Result<PreparedLive> {
+        self.live_on(&connection.route()?).await
     }
 
     pub(crate) async fn live_on(&self, route: &SavedRoute) -> Result<PreparedLive> {
@@ -886,10 +886,9 @@ impl Execution<'_> {
         })
     }
 
-    /// Recent deadlocks on `name` (newest first, explained), with fixes linked to the latest report's findings.
-    pub async fn deadlocks(&self, name: &str, since_hours: f64) -> Result<DeadlockReport> {
-        let route = self.connections.saved_route(name)?;
-        self.deadlocks_on(&route, since_hours).await
+    /// Recent deadlocks on the connection (newest first, explained), with fixes linked to the latest report's findings.
+    pub async fn deadlocks(&self, connection: &SelectedConnection<'_>, since_hours: f64) -> Result<DeadlockReport> {
+        self.deadlocks_on(&connection.route()?, since_hours).await
     }
 
     pub(crate) async fn deadlocks_on(&self, route: &SavedRoute, since_hours: f64) -> Result<DeadlockReport> {

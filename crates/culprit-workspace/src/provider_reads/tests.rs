@@ -362,7 +362,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         Some(Box::new(culprit_core::analysis::current_request_work::explain(&work, true).unwrap()));
     assert_ne!(progress.current_work_report.as_ref().unwrap().context.target.engine(), progress.engine);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.current_work_report.is_none());
@@ -380,7 +380,7 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         .unwrap();
     progress.plan = Some(excluded);
     *state.progress.lock().unwrap() = Some(progress.clone());
-    let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+    let direct = ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
     let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
     assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
     assert!(agent.plan.is_none());
@@ -405,7 +405,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
         culprit_portable_roster::builtin_roster(),
     ] {
         ws.roster = Arc::new(roster);
-        let direct = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+        let direct =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
         let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
         assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
         assert_eq!(agent.message, culprit_model::t!("collection.invalid_source"));
@@ -416,7 +417,8 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
     progress.plan = None;
     progress.session = "43".into();
     *state.progress.lock().unwrap() = Some(progress);
-    let error = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+    let error =
+        ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
 
@@ -457,14 +459,16 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         progress.plan = Some(simple.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
         assert!(reply.plan.unwrap().view.is_some());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 1);
 
         progress.plan = Some(shallow_foreign.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap();
         assert!(reply.plan.is_none(), "installing both engines cannot make a foreign plan part of this request");
         assert!(reply.nodes.is_empty() && reply.request_key.is_none());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
@@ -475,7 +479,11 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
             progress.plan = Some(invalid.clone());
             *state.progress.lock().unwrap() = Some(progress.clone());
             PLAN_PRESENTATIONS.with(|count| count.set(0));
-            let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+            let reply = ws
+                .execution()
+                .query_progress(&ws.connections().select("pilot").unwrap(), "42", true)
+                .await
+                .unwrap_err();
             assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
             assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
         }
@@ -505,7 +513,8 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         assert!(progress.session_context.as_ref().unwrap().is_valid());
         *state.progress.lock().unwrap() = Some(progress.clone());
         PLAN_PRESENTATIONS.with(|count| count.set(0));
-        let reply = ws.execution().query_progress("pilot", "42", true).await.unwrap_err();
+        let reply =
+            ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", true).await.unwrap_err();
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
         assert_eq!(
             serde_json::to_value(reply).unwrap(),
@@ -548,7 +557,7 @@ async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
     ] {
         ws.roster = Arc::new(roster);
         CENSUS_PRESENTATIONS.with(|count| count.set(0));
-        let error = ws.execution().live("pilot").await.unwrap_err();
+        let error = ws.execution().live(&ws.connections().select("pilot").unwrap()).await.unwrap_err();
         assert_eq!(serde_json::to_value(error).unwrap(), structural);
         assert_eq!(CENSUS_PRESENTATIONS.with(std::cell::Cell::get), 0);
     }
@@ -622,8 +631,9 @@ async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
         state.release_progress.notify_one();
         result.unwrap();
     };
-    let execution = ws.execution();
-    let (result, ()) = tokio::join!(execution.query_progress("pilot", "42", false), replace);
+    let (connections, execution) = (ws.connections(), ws.execution());
+    let shown = connections.select("pilot").unwrap();
+    let (result, ()) = tokio::join!(execution.query_progress(&shown, "42", false), replace);
     let expected = culprit_protocol::SessionActionTarget::changed();
     assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
@@ -925,7 +935,7 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap(),
         ] {
             ws.roster = Arc::new(roster);
-            let reply = ws.execution().live("pilot").await;
+            let reply = ws.execution().live(&ws.connections().select("pilot").unwrap()).await;
             if admitted {
                 let context = reply.unwrap().into_live().session_census.unwrap().context;
                 assert_eq!(context.target.database().unwrap().database, "Orders");

@@ -101,8 +101,8 @@ test("fixture fallbacks cannot grant commands the connection owner refuses", asy
   const connection = workspace.connections()[0]!;
   const activity = demoActivity(workspace, "postgres");
   const plans = demoPlans(workspace, "mssql");
-  await expect(activity.live(connection.name)).rejects.toEqual(refusal(connection.engine, "sessions"));
-  await expect(activity.deadlocks(connection.name, 1)).rejects.toEqual(refusal(connection.engine, "deadlocks"));
+  await expect(activity.live(connection)).rejects.toEqual(refusal(connection.engine, "sessions"));
+  await expect(activity.deadlocks(connection, 1)).rejects.toEqual(refusal(connection.engine, "deadlocks"));
   await expect(plans.lastActualPlan(connection.name, "1", null, connection.last_report!.id)).rejects.toEqual(refusal(connection.engine, "last_actual_plan"));
   await expect(demoConnections(workspace).validatePasswordTarget(connection)).rejects.toMatchObject({ code: "invalid_input" });
 });
@@ -119,10 +119,10 @@ test("a demo keeps its timeline marks to itself and marks only the connection on
   await expect(first.mark(former, "deploy", request.start)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
   const mark = await first.mark(target, "  deploy  ", request.start);
   await expect(first.unmark(former, mark.id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
-  expect((await first.events(target.name, request)).events).toMatchObject([{ mark_id: mark.id, title: { text: "deploy" } }]);
-  expect((await second.events(target.name, request)).events).toEqual([]);
+  expect((await first.events(target, request)).events).toMatchObject([{ mark_id: mark.id, title: { text: "deploy" } }]);
+  expect((await second.events(target, request)).events).toEqual([]);
   await first.unmark(target, mark.id);
-  expect((await first.events(target.name, request)).events).toEqual([]);
+  expect((await first.events(target, request)).events).toEqual([]);
 });
 
 test("the browser host leaves unsupported commands disabled", async () => {

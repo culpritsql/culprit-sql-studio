@@ -90,17 +90,21 @@ async fn live_native_workspace_session_progress_and_cancel() {
     let observed = async {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
         let progress = loop {
-            let progress = ws.execution().query_progress("native-session-test", &id, false).await?;
+            let progress = ws
+                .execution()
+                .query_progress(&ws.connections().select("native-session-test").unwrap(), &id, false)
+                .await?;
             if progress.running == Some(true) || tokio::time::Instant::now() >= deadline {
                 break progress;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         };
-        let original = ws.execution().live("native-session-test").await?.view().action_request_in(
-            &id,
-            SessionAction::Cancel,
-            crate::fixture_admission::fixture_roster(),
-        )?;
+        let original = ws
+            .execution()
+            .live(&ws.connections().select("native-session-test").unwrap())
+            .await?
+            .view()
+            .action_request_in(&id, SessionAction::Cancel, crate::fixture_admission::fixture_roster())?;
         assert_eq!(
             ws.execution().interrupt_session(&original).await?,
             culprit_protocol::SessionActionOutcome::SignalSent
@@ -257,12 +261,12 @@ async fn period_comparisons_preserve_exact_source_population_and_reject_substitu
     add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("7")), cloud: Some(false), ..Default::default() };
-    let result = ws.timeline().changes("shop", &request).await.unwrap();
+    let result = ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap();
     assert_eq!(result.population, request.workload_population);
     assert_eq!(provider.calls.lock().unwrap().len(), 1);
     for actual in [None, Some(NativeIdentity::new("1")), Some(NativeIdentity::new(""))] {
         *provider.period_population.lock().unwrap() = Some(actual);
-        let error = ws.timeline().changes("shop", &request).await.unwrap_err();
+        let error = ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -273,9 +277,13 @@ async fn invalid_period_population_is_rejected_before_connection_or_provider_wor
     use culprit_model::identity::NativeIdentity;
     use culprit_workspace::changes::ChangeRequest;
     let (ws, provider, dir) = workspace("invalid-period-population", &["SELECT"], false);
+    add(&ws, "shop", None);
     let request =
         ChangeRequest { workload_population: Some(NativeIdentity::new("bad\nidentity")), ..Default::default() };
-    assert_eq!(ws.timeline().changes("not-configured", &request).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(
+        ws.timeline().changes(&ws.connections().select("shop").unwrap(), &request).await.unwrap_err().code,
+        ErrorCode::InvalidInput
+    );
     assert!(provider.calls.lock().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -393,7 +401,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
             let out = ws
                 .timeline()
                 .changes(
-                    "first",
+                    &ws.connections().select("first").unwrap(),
                     &culprit_workspace::changes::ChangeRequest { cloud: Some(false), ..Default::default() },
                 )
                 .await
@@ -403,7 +411,7 @@ async fn session_and_optional_event_authentication_failures_invalidate_only_the_
         } else {
             let request = ws
                 .execution()
-                .live("first")
+                .live(&ws.connections().select("first").unwrap())
                 .await
                 .unwrap()
                 .view()
@@ -477,8 +485,8 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
     let mark_b =
         b.timeline().mark(&b.connections().select("shop").unwrap(), "Deployment B", Some(&at_b), "test").unwrap();
     let request = EventsRequest { cloud: Some(false), ..Default::default() };
-    let events_a = a.timeline().events("shop", &request).await.unwrap().events;
-    let events_b = b.timeline().events("shop", &request).await.unwrap().events;
+    let events_a = a.timeline().events(&a.connections().select("shop").unwrap(), &request).await.unwrap().events;
+    let events_b = b.timeline().events(&b.connections().select("shop").unwrap(), &request).await.unwrap().events;
     assert!(events_a.iter().any(|e| e.id == mark_a.event().id));
     assert!(!events_a.iter().any(|e| e.id == mark_b.event().id));
     assert!(events_b.iter().any(|e| e.id == mark_b.event().id));

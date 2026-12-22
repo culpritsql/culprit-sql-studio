@@ -164,7 +164,7 @@ fn add(workspace: &Workspace, environment: Environment, auth: AuthKind) {
 async fn request(workspace: &Workspace, action: SessionAction) -> SessionActionRequest {
     workspace
         .execution()
-        .live("pilot")
+        .live(&workspace.connections().select("pilot").unwrap())
         .await
         .unwrap()
         .view()

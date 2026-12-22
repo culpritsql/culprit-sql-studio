@@ -22,7 +22,7 @@ export interface EditorApi {
   run(connection: SavedConnectionTarget, sql: string, limit: number, askedFor?: boolean): Promise<ResultSet>;
   runApproved(connection: SavedConnectionTarget, sql: string, limit: number, approval: string, askedFor?: boolean): Promise<[ResultSet, string | null]>;
   checkStatement(engine: Engine, sql: string): Promise<StatementCheck>;
-  lintSql(name: string, sql: string): Promise<Finding[]>;
+  lintSql(connection: SavedConnectionTarget, sql: string): Promise<Finding[]>;
   checks(): Promise<CheckInfo[]>;
   catalog(connection: SavedConnectionTarget): Promise<Catalog>;
   savedQueries(): Promise<SavedQuery[]>;
@@ -44,7 +44,7 @@ export function desktopEditor(invoke: Invoke): EditorApi {
     run: async (connection, sql, limit, askedFor) => (await run(connection, sql, limit, null, askedFor))[0],
     runApproved: run,
     checkStatement: (engine, sql) => invoke("check_statement", { engine, sql }),
-    lintSql: (name, sql) => invoke("lint_sql", { name, sql }),
+    lintSql: (connection, sql) => invoke("lint_sql", { target: savedConnectionTarget(connection), sql }),
     checks: () => invoke("checks"),
     catalog: (connection) => invoke("catalog", { target: savedConnectionTarget(connection) }),
     savedQueries: () => invoke("saved_queries"),

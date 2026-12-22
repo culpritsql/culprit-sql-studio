@@ -7,7 +7,7 @@ import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { allLintFixes, lintFix } from "../../lib/lint-fixes";
 import { remember, rememberedAs } from "../../lib/prefs";
-import { toast } from "../../lib/store";
+import { shownConnection, toast } from "../../lib/store";
 import { setLintEffect } from "./codemirror";
 
 /** The text a new tab starts with, in the app's language: never run, saved or linted. */
@@ -34,7 +34,7 @@ export function useLiveLint(connection: string, tab: { id: string; sql: string }
     const owner = new AbortController();
     const timer = window.setTimeout(() => {
       void api(owner.signal)
-        .then((client) => owner.signal.aborted ? [] : client.lintSql(connection, source))
+        .then((client) => owner.signal.aborted ? [] : client.lintSql(shownConnection(connection), source))
         .then((findings) => {
           if (owner.signal.aborted) return;
           setResult({ connection, tabId: tab.id, source, findings });

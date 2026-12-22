@@ -113,7 +113,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
 }
 
 pub async fn events(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
-    let log = ws.timeline().events(&args.connection, &args.request()).await?;
+    let log = ws.timeline().events(&ws.connections().select(&args.connection)?, &args.request()).await?;
     if out.format() == Format::Json {
         out.value(&json!(log));
         return Ok(0);

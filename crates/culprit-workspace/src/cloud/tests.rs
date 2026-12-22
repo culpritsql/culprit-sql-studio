@@ -80,7 +80,7 @@ async fn timeline_refresh_and_exact_range_selection_reach_the_metrics_reader() {
             refresh,
             ..Default::default()
         };
-        let result = ws.timeline().events("orders", &request).await.unwrap();
+        let result = ws.timeline().events(&ws.connections().select("orders").unwrap(), &request).await.unwrap();
         assert!(result.notes.is_empty());
         assert_eq!(result.events.len(), event_count);
         assert_eq!(measurements.0.lock().unwrap().len(), reads);

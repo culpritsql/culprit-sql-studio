@@ -9,7 +9,8 @@ import { api, errorMessage, type ApiError } from "../lib/api";
 import { ago } from "../lib/format";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { useStore } from "../lib/store";
+import type { SavedConnectionTarget } from "../lib/saved-target";
+import { shownConnection, useStore } from "../lib/store";
 import { Sql } from "@culpritsql/plan-viewer";
 import { serverName } from "../lib/engines";
 import { copyAndTell } from "../lib/clipboard";
@@ -39,9 +40,9 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
   const active = useStore((s) => s.active) ?? report.snapshot.connection;
   const connections = useStore((s) => s.connections);
   const others = connections.filter((c) => c.engine === report.snapshot.server.engine && c.name !== active);
-  const [other, setOther] = useState<string | null>(() => {
+  const [other, setOther] = useState<SavedConnectionTarget | null>(() => {
     const last = remembered(pickKey(active));
-    return others.find((c) => c.name === last)?.name ?? others[0]?.name ?? null;
+    return others.find((c) => c.name === last) ?? others[0] ?? null;
   });
   const [state, setDrift] = useState<DriftState>({ status: "idle" });
 
@@ -50,7 +51,7 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
     let cancelled = false;
     setDrift({ status: "loading" });
     api()
-      .then((client) => client.drift(active, other))
+      .then((client) => client.drift(shownConnection(active), other))
       .then((drift) => !cancelled && setDrift({ status: "ready", drift }))
       .catch((e) => !cancelled && setDrift({ status: "error", error: errorMessage(e) }));
     return () => {
@@ -58,9 +59,9 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
     };
   }, [active, other]);
 
-  const choose = (name: string) => {
-    setOther(name);
-    remember(pickKey(active), name);
+  const choose = (connection: SavedConnectionTarget) => {
+    setOther(connection);
+    remember(pickKey(active), connection.name);
   };
 
   return (
@@ -73,7 +74,7 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
           {tx("ui.drift_panel.compare", {}, { connection: <b>{active}</b> })}
         </span>
         {others.map((c) => (
-          <button type="button" key={c.name} className={`chip ${other === c.name ? "on" : ""}`} onClick={() => choose(c.name)}>
+          <button type="button" key={c.name} className={`chip ${other?.name === c.name ? "on" : ""}`} onClick={() => choose(c)}>
             <span className={`env-dot env-${c.environment}`} style={{ width: 6, height: 6, boxShadow: "none" }} /> {c.name}
           </button>
         ))}

@@ -17,3 +17,6 @@ pub(crate) mod updates;
 pub(crate) mod workspace;
 
 pub(crate) mod warehouses;
+
+#[cfg(test)]
+mod tests;

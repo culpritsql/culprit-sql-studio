@@ -14,7 +14,7 @@ import type { DemoWorkspace } from "./workspace";
 type PlanAccess = Pick<DemoWorkspace, "knownConnection" | "reportName" | "displayedReport">;
 
 function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEngine: Engine): PlansApi["queryProgress"] {
-  return async (name, session, withPlan) => {
+  return async ({ name }, session, withPlan) => {
     const engine = knownConnection(name)?.engine ?? fallbackEngine;
     if (!can(engine, "sessions")) return Promise.reject(refusal(engine, "sessions"));
     const frames = (await actualSample())?.progress[engine] ?? [];

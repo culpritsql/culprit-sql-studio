@@ -58,7 +58,7 @@ async function confirmation(api: RunApi, batch: Batch): Promise<PendingRun | nul
   const check = confirmationCheck(checks, true);
   if (!check) return null;
   // The lint is context for the question, not a condition for asking it.
-  const lint = await api.lintSql(batch.connection.name, batch.sql).catch(() => []);
+  const lint = await api.lintSql(batch.connection, batch.sql).catch(() => []);
   return { kind: "run", sql: batch.sql, check, approval, lint };
 }
 

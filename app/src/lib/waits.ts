@@ -5,6 +5,9 @@ import type { WaitSample } from "./api/activity";
 import { api, operationError, type ApiError } from "./api";
 import { bytes, count, duration, percentValue } from "./format";
 import { t } from "./i18n";
+import { displayedConnection } from "./report-requests";
+import { connectionDraftKey } from "./saved-target";
+import { shownConnection, useStore } from "./store";
 
 /** The shared wait categories, in the same order and words as the Rust side (culprit_core::waits), read in the app's
  * language each time they are shown. */
@@ -204,6 +207,7 @@ export type SampleState =
   | { status: "done"; sample: WaitSample }
   | { status: "error"; error: ApiError };
 
+/** By the connection as shown: a sample never appears under a name that has moved to another server. */
 const samples = new Map<string, SampleState>();
 const listeners = new Set<() => void>();
 
@@ -219,19 +223,25 @@ function subscribe(listener: () => void) {
 const IDLE: SampleState = { status: "idle" };
 
 export function useSample(connection: string): SampleState {
-  return useSyncExternalStore(subscribe, () => samples.get(connection) ?? IDLE);
+  const key = useStore((state) => {
+    const shown = displayedConnection(state, connection);
+    return shown && connectionDraftKey(shown);
+  });
+  return useSyncExternalStore(subscribe, () => (key ? samples.get(key) : undefined) ?? IDLE);
 }
 
 export async function startSample(connection: string, seconds: number, present?: (failure: { error: ApiError; nativeDetail: string }) => void): Promise<void> {
-  if (samples.get(connection)?.status === "running") return;
-  samples.set(connection, { status: "running", seconds, startedAt: Date.now() });
+  const target = shownConnection(connection);
+  const key = connectionDraftKey(target);
+  if (samples.get(key)?.status === "running") return;
+  samples.set(key, { status: "running", seconds, startedAt: Date.now() });
   emit();
   try {
-    const sample = await (await api()).waitSample(connection, seconds, true);
-    samples.set(connection, { status: "done", sample });
+    const sample = await (await api()).waitSample(target, seconds, true);
+    samples.set(key, { status: "done", sample });
   } catch (e) {
     const { error, nativeDetail } = operationError(e);
-    samples.set(connection, { status: "error", error });
+    samples.set(key, { status: "error", error });
     if (nativeDetail !== undefined) present?.({ error, nativeDetail });
   }
   emit();

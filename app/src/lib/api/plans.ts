@@ -15,7 +15,7 @@ export interface PlansApi {
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
   lastActualPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** How far along a session's running statement is; `withPlan` asks for the plan too. */
-  queryProgress(name: string, session: string, withPlan: boolean): Promise<QueryProgress>;
+  queryProgress(connection: SavedConnectionTarget, session: string, withPlan: boolean): Promise<QueryProgress>;
   parsePlan(text: string): Promise<Plan>;
   /** Each side can supply the report and query that recorded it for statistics-backed scenarios. */
   diffPlans(a: Plan, b: Plan, nameA: string, nameB: string, sources?: [PlanSource | null, PlanSource | null] | null, signal?: AbortSignal): Promise<PlanDiff>;
@@ -30,7 +30,7 @@ export function desktopPlans(invoke: Invoke): PlansApi {
     explain: (connection, sql, mode, confirmed, askedFor) => invoke("explain", { target: savedConnectionTarget(connection), sql, mode, confirmed, askedFor }),
     queryPlan: (name, queryId, planId, reportId, askedFor) => invoke("query_plan", { name, queryId, planId, reportId, askedFor }),
     lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
-    queryProgress: (name, session, withPlan) => invoke("query_progress", { name, session, withPlan }),
+    queryProgress: (connection, session, withPlan) => invoke("query_progress", { target: savedConnectionTarget(connection), session, withPlan }),
     parsePlan: (text) => invoke("parse_plan", { text }),
     diffPlans: async (a, b, nameA, nameB, sources, signal) => {
       signal?.throwIfAborted();

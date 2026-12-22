@@ -267,6 +267,12 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
     }
 }
 
+fn save_a_report(ws: &Workspace, name: &str) {
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let directory = ws.paths().reports_dir(&ws.connections().id(name).unwrap());
+    crate::reports::save(&directory, &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
+}
+
 /// The person chose a connection, then its name was given to another server before the call arrived.
 #[tokio::test]
 async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
@@ -294,6 +300,11 @@ async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
     };
     let execution = ws.execution();
     let statements = [write.to_string()];
+    let connections = ws.connections();
+    let replacement = connections.select("pilot").unwrap();
+    save_a_report(&ws, "pilot");
+    let changes = crate::changes::ChangeRequest { cloud: Some(false), ..Default::default() };
+    let events = crate::EventsRequest { cloud: Some(false), ..Default::default() };
     let refused = [
         ("read", execution.run_editor_statement(&chosen, "SELECT 1", 1, None).await.err()),
         ("write", execution.run_editor_statement(&chosen, write, 1, None).await.err()),
@@ -302,6 +313,16 @@ async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
         ("explain analyze", execution.explain(&chosen, "SELECT 1", ExplainMode::Analyze, true).await.err()),
         ("catalog", execution.catalog(&chosen).await.err()),
         ("preview", execution.preview_table(&chosen, &options).await.err()),
+        ("live", execution.live(&chosen).await.err()),
+        ("waits", execution.wait_sample(&chosen, 1).await.err()),
+        ("progress", execution.query_progress(&chosen, "7", false).await.err()),
+        ("deadlocks", execution.deadlocks(&chosen, 1.0).await.err()),
+        ("lint", ws.lint_sql(&chosen, "DROP TABLE orders").err()),
+        ("drift", ws.drift(&chosen, &replacement).err()),
+        ("drift the other way", ws.drift(&replacement, &chosen).err()),
+        ("changes", ws.timeline().changes(&chosen, &changes).await.err()),
+        ("events", ws.timeline().events(&chosen, &events).await.err()),
+        ("cloud", ws.timeline().cloud(&chosen, &events).await.err()),
         ("mark", ws.timeline().mark(&chosen, "deploy", None, "test").err()),
         ("unmark", ws.timeline().unmark(&chosen, "deploy").err()),
     ];
@@ -372,10 +393,10 @@ async fn an_answer_is_withheld_when_its_connection_changed_while_settling() {
             "catalog" => execution.catalog(&shown).await.err(),
             "preview" => execution.preview_table(&shown, &preview).await.err(),
             "read" => execution.run_editor_statement(&shown, "SELECT 1", 1, None).await.err(),
-            "live" => execution.live("pilot").await.err(),
-            "waits" => execution.wait_sample("pilot", 1).await.err(),
-            "progress" => execution.query_progress("pilot", "7", false).await.err(),
-            "deadlocks" => execution.deadlocks("pilot", 1.0).await.err(),
+            "live" => execution.live(&shown).await.err(),
+            "waits" => execution.wait_sample(&shown, 1).await.err(),
+            "progress" => execution.query_progress(&shown, "7", false).await.err(),
+            "deadlocks" => execution.deadlocks(&shown, 1.0).await.err(),
             _ => ws.discover_resources("pilot", &resources).await.err(),
         };
         assert!(state.while_settling.lock().unwrap().is_none(), "{call} never reached the server");
@@ -673,7 +694,11 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     add_pilot(&workspace);
     let progress = |engine| culprit_core::QueryProgress::unobserved("42", engine, "2026-01-01T00:00:00Z".into());
     *state.progress.lock().unwrap() = Some(progress(engine_ids::MYSQL));
-    let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
+    let error = workspace
+        .execution()
+        .query_progress(&workspace.connections().select("pilot").unwrap(), "42", true)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 
@@ -687,11 +712,16 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
     reply.plan = Some(foreign);
     reply.request_key = Some("foreign-request".into());
     *state.progress.lock().unwrap() = Some(reply.clone());
-    let shown = workspace.execution().query_progress("pilot", "42", true).await.unwrap();
+    let shown = workspace
+        .execution()
+        .query_progress(&workspace.connections().select("pilot").unwrap(), "42", true)
+        .await
+        .unwrap();
     assert!(shown.plan.is_none() && shown.request_key.is_none());
     assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
     let full = workspace_with_roster(home.path(), &state, culprit_portable_roster::builtin_roster());
-    let shown = full.execution().query_progress("pilot", "42", true).await.unwrap();
+    let shown =
+        full.execution().query_progress(&full.connections().select("pilot").unwrap(), "42", true).await.unwrap();
     assert!(
         shown.plan.is_none() && shown.request_key.is_none(),
         "membership in the roster does not confer request ownership"
@@ -700,7 +730,17 @@ async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() 
 
     reply.plan = Some(plan);
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(workspace.execution().query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
+    assert!(
+        workspace
+            .execution()
+            .query_progress(&workspace.connections().select("pilot").unwrap(), "42", true)
+            .await
+            .unwrap()
+            .plan
+            .unwrap()
+            .view
+            .is_some()
+    );
 }
 
 #[tokio::test]
@@ -743,18 +783,31 @@ async fn progress_validates_the_original_shape_and_the_requested_session() {
     reply.plan = Some(crate::fixture_admission::plan_with_owner(&plan, engine_ids::MYSQL));
     *state.progress.lock().unwrap() = Some(reply.clone());
     for workspace in [&full, &narrow] {
-        let error = workspace.execution().query_progress("pilot", "42", true).await.unwrap_err();
+        let error = workspace
+            .execution()
+            .query_progress(&workspace.connections().select("pilot").unwrap(), "42", true)
+            .await
+            .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     }
 
     reply.session_context = None;
     *state.progress.lock().unwrap() = Some(reply);
-    assert!(narrow.execution().query_progress("pilot", "42", true).await.unwrap().plan.is_none());
+    assert!(
+        narrow
+            .execution()
+            .query_progress(&narrow.connections().select("pilot").unwrap(), "42", true)
+            .await
+            .unwrap()
+            .plan
+            .is_none()
+    );
 
     *state.progress.lock().unwrap() =
         Some(culprit_core::QueryProgress::unobserved("43", engine_ids::POSTGRES, at.into()));
-    let error = full.execution().query_progress("pilot", "42", false).await.unwrap_err();
+    let error =
+        full.execution().query_progress(&full.connections().select("pilot").unwrap(), "42", false).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
 }
@@ -765,11 +818,15 @@ async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster
     let state = Arc::new(State::default());
     let workspace = configured(home.path(), &state);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::MSSQL);
-    let error = workspace.execution().wait_sample("pilot", 1).await.unwrap_err();
+    let error =
+        workspace.execution().wait_sample(&workspace.connections().select("pilot").unwrap(), 1).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput);
     assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(workspace.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        workspace.execution().wait_sample(&workspace.connections().select("pilot").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
 }
 
 #[tokio::test]
@@ -1191,7 +1248,7 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
         .await
         .is_err()
     );
-    assert!(ws.execution().live("pilot").await.is_err());
+    assert!(ws.execution().live(&ws.connections().select("pilot").unwrap()).await.is_err());
     assert!(
         crate::tests::observe_provider(&ws, ProviderReadKind::Probe, async |operation| ws
             .connections()
@@ -1200,8 +1257,8 @@ async fn unsettled_scan_also_blocks_automatic_live_probe_and_progress_before_pro
         .await
         .is_err()
     );
-    assert!(ws.execution().query_progress("pilot", "42", false).await.is_err());
-    assert!(ws.execution().wait_sample("pilot", 1).await.is_err());
+    assert!(ws.execution().query_progress(&ws.connections().select("pilot").unwrap(), "42", false).await.is_err());
+    assert!(ws.execution().wait_sample(&ws.connections().select("pilot").unwrap(), 1).await.is_err());
     assert_eq!(state.factories.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
@@ -1210,7 +1267,7 @@ async fn an_untyped_observation_timeout_cannot_clear_native_ownership() {
     let state = Arc::new(State::default());
     state.live_timeout.store(true, Ordering::Relaxed);
     let ws = configured(home.path(), &state);
-    let error = ws.execution().live("pilot").await.unwrap_err();
+    let error = ws.execution().live(&ws.connections().select("pilot").unwrap()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert!(ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(
@@ -1465,13 +1522,15 @@ fn lint_cache_does_not_hide_disputed_report_ownership() {
     let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
-    ws.lint_sql("pilot", "SELECT 1").unwrap();
+    ws.lint_sql(&ws.connections().select("pilot").unwrap(), "SELECT 1").unwrap();
+    let connections = ws.connections();
+    let chosen = connections.select("pilot").unwrap();
     let file = ws.paths().connections_file();
     let original = std::fs::read_to_string(&file).unwrap();
     let row = original.split("[connections.pilot]\n").nth(1).unwrap();
     std::fs::write(&file, format!("{original}\n[connections.duplicate]\n{row}")).unwrap();
 
-    let result = ws.lint_sql("pilot", "SELECT 1");
+    let result = ws.lint_sql(&chosen, "SELECT 1");
     assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
 }
 
@@ -1490,7 +1549,7 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     foreign["snapshot"]["server"]["engine"] = serde_json::json!("mysql");
     std::fs::write(&path, serde_json::to_vec(&foreign).unwrap()).unwrap();
 
-    let lint = || ws.lint_sql("pilot", "ALTER TABLE orders DROP COLUMN status");
+    let lint = || ws.lint_sql(&ws.connections().select("pilot").unwrap(), "ALTER TABLE orders DROP COLUMN status");
     assert!(lint().is_err());
     assert!(ws.lint_cache.lock().unwrap().is_none());
     std::fs::write(&path, &bytes).unwrap();
@@ -2067,40 +2126,6 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
 }
 
 #[test]
-fn standalone_saved_report_lint_keeps_findings_and_empty_answers() {
-    let home = tempfile::tempdir().unwrap();
-    let state = Arc::new(State::default());
-    let full = workspace(home.path(), &state);
-    let narrow = workspace_with_roster(
-        home.path(),
-        &state,
-        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
-    );
-    let sql = "DROP TABLE public.orders";
-    assert!(full.lint_sql("offline", sql).unwrap().is_none());
-    assert!(narrow.lint_sql("offline", sql).unwrap().is_none());
-    add_pilot(&full);
-    assert!(narrow.lint_sql("pilot", sql).unwrap().is_none());
-
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-    query.text = "SELECT * FROM public.orders".into();
-    query.last_seen = None;
-    query.executions = query.executions.max(2.0);
-    let report = crate::fixture_admission::analyze_fixture(snapshot);
-    let directory = full.paths().reports_dir("offline");
-    crate::reports::save(&directory, &report).unwrap();
-    let saved = crate::reports::load_snapshot(&directory.join(format!("{}.json", report.snapshot.id))).unwrap();
-    let expected = crate::lint_sql_in(&crate::fixture_admission::admit_snapshot(&saved), sql).unwrap();
-    assert!(!expected.is_empty());
-    let (owner, actual) = full.lint_sql("offline", sql).unwrap().unwrap();
-    assert_eq!(owner.id(), engine_ids::POSTGRES);
-    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
-    assert_eq!(narrow.lint_sql("offline", sql).unwrap_err().hint.as_deref(), Some("postgres"));
-    assert!(full.lint_cache.lock().unwrap().is_none());
-}
-
-#[test]
 fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
@@ -2114,7 +2139,7 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     crate::reports::save(&ws.paths().reports_dir(&id), &crate::fixture_admission::analyze_fixture(snapshot)).unwrap();
 
-    ws.lint_sql("pilot", "SELECT 1").unwrap();
+    ws.lint_sql(&ws.connections().select("pilot").unwrap(), "SELECT 1").unwrap();
     ws.store.update("pilot", |row| row.engine = engine_ids::MYSQL).unwrap();
     for ws in [
         ws,
@@ -2124,7 +2149,10 @@ fn lint_checks_the_saved_owner_even_after_warming_the_cache() {
             culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap(),
         ),
     ] {
-        assert_eq!(ws.lint_sql("pilot", "SELECT 1").unwrap_err().hint.as_deref(), Some("mysql"));
+        assert_eq!(
+            ws.lint_sql(&ws.connections().select("pilot").unwrap(), "SELECT 1").unwrap_err().hint.as_deref(),
+            Some("mysql")
+        );
         assert_eq!(state.factories.load(Ordering::Acquire), 0);
     }
 }
@@ -2147,7 +2175,7 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     })));
     assert_same_refusal(
-        ws.lint_sql("pilot", "SELECT 1").unwrap_err(),
+        ws.lint_sql(&ws.connections().select("pilot").unwrap(), "SELECT 1").unwrap_err(),
         &culprit_protocol::SessionActionTarget::changed(),
         "lint",
     );
@@ -2192,7 +2220,11 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
         culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap(),
     );
     for workspace in [ws, excluding] {
-        assert_same_refusal(workspace.lint_sql("pilot", "SELECT 1").err().unwrap(), &expected, "lint");
+        assert_same_refusal(
+            workspace.lint_sql(&workspace.connections().select("pilot").unwrap(), "SELECT 1").err().unwrap(),
+            &expected,
+            "lint",
+        );
         assert!(workspace.lint_cache.lock().unwrap().is_none());
     }
 }
@@ -2355,7 +2387,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     tokio::time::timeout(std::time::Duration::from_secs(60), state.entered.notified()).await.unwrap();
 
     let peer = workspace(home.path(), &state);
-    let busy = peer.execution().wait_sample("pilot", 1).await.unwrap_err();
+    let busy = peer.execution().wait_sample(&peer.connections().select("pilot").unwrap(), 1).await.unwrap_err();
     assert_eq!(busy.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
     let busy_preview = peer
         .execution()
@@ -2372,7 +2404,10 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
         .await
         .unwrap_err();
     assert_eq!(busy_preview.detail, Some(culprit_model::error::ErrorDetail::SourceAdmissionBusy));
-    assert_eq!(peer.execution().wait_sample("other", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        peer.execution().wait_sample(&peer.connections().select("other").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
     let observation = ws.collection_admission_status().await.unwrap().observation_id.unwrap();
     assert!(peer.acknowledge_collection_quiescence(&observation).await.is_err());
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
@@ -2380,7 +2415,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     assert!(task.await.unwrap_err().is_cancelled());
 
     ws.connections().set_environment("pilot", culprit_model::Environment::Staging).unwrap();
-    let edited = ws.execution().wait_sample("pilot", 1).await.unwrap_err();
+    let edited = ws.execution().wait_sample(&ws.connections().select("pilot").unwrap(), 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&edited), CollectionStop::CancellationUnconfirmed);
     ws.connections().rename("pilot", "moved").unwrap();
     assert_eq!(ws.store.get("moved").unwrap().id, original.id);
@@ -2389,14 +2424,21 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     drop(ws);
     drop(peer);
     let restarted = workspace(home.path(), &state);
-    let fenced = restarted.execution().wait_sample("moved", 1).await.unwrap_err();
+    let fenced =
+        restarted.execution().wait_sample(&restarted.connections().select("moved").unwrap(), 1).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&fenced), CollectionStop::CancellationUnconfirmed);
-    assert_eq!(restarted.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        restarted.execution().wait_sample(&restarted.connections().select("pilot").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
     let pending = restarted.collection_admission_status().await.unwrap();
     assert_eq!(pending.observation_id.as_deref(), Some(observation.as_str()));
     assert_eq!(pending.route.as_ref().and_then(SourceAdmissionRoute::saved_connection), Some("pilot"));
     restarted.acknowledge_collection_quiescence(&observation).await.unwrap();
-    assert_eq!(restarted.execution().wait_sample("moved", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        restarted.execution().wait_sample(&restarted.connections().select("moved").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
     assert!(!restarted.collection_admission_status().await.unwrap().source_quiescence_required);
 }
 
@@ -2488,7 +2530,10 @@ async fn scan_recovery_selects_its_own_debt_and_refuses_retry_after_alias_reuse(
     }
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
-    assert_eq!(ws.execution().wait_sample("orders", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        ws.execution().wait_sample(&ws.connections().select("orders").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
     assert_eq!(ws.collection_admission_summary().await.unwrap().len(), 1);
     ws.acknowledge_scan_quiescence(&first_start, &first_id).await.unwrap();
     assert!(ws.collection_admission_summary().await.unwrap().is_empty());
@@ -2781,7 +2826,10 @@ async fn draft_probes_share_a_fence_without_blocking_a_saved_read() {
         ws.connections().probe(crate::ProbeRequest::Draft(&draft), next.operation().unwrap()).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
-    assert_eq!(ws.execution().wait_sample("pilot", 1).await.unwrap().engine, engine_ids::POSTGRES);
+    assert_eq!(
+        ws.execution().wait_sample(&ws.connections().select("pilot").unwrap(), 1).await.unwrap().engine,
+        engine_ids::POSTGRES
+    );
 }
 
 #[tokio::test]

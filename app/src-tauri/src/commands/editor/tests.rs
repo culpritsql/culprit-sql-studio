@@ -142,10 +142,10 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     assert_eq!(tauri::ipc::InvokeError::from(error).0["code"], "permission_denied");
 }
 
-/// Every editor command that reaches a server, with the window still showing the server its name used to mean.
+/// Every command that acts on the open connection, with the window still showing the server its name used to mean.
 #[tokio::test]
 async fn a_window_showing_the_former_server_never_reaches_the_one_that_took_its_name() {
-    use crate::commands::{localization::AppLanguage, plans, timeline};
+    use crate::commands::{activity, localization::AppLanguage, plans, reports, timeline};
     use tauri::Manager;
 
     let home = Home(std::env::temp_dir().join(format!("culprit-editor-former-{}", std::process::id())));
@@ -171,7 +171,19 @@ async fn a_window_showing_the_former_server_never_reaches_the_one_that_took_its_
     let wire = |error: DesktopError| serde_json::to_value(tauri::ipc::InvokeError::from(error).0).unwrap();
     let plain = |error: Error| serde_json::to_value(error).unwrap();
     let (ws, lang) = (|| app.state::<Arc<Workspace>>(), || app.state::<AppLanguage>());
+    let replacement = || SavedConnectionTarget::shown(&workspace, &former.name);
+    let events = || culprit_workspace::EventsRequest { cloud: Some(false), ..Default::default() };
     let refused = [
+        ("live", activity::live(ws(), lang(), target(), None).await.err().map(wire)),
+        ("waits", activity::wait_sample(ws(), lang(), target(), 1, None).await.err().map(wire)),
+        ("deadlocks", activity::deadlocks(ws(), lang(), target(), 1.0, None).await.err().map(wire)),
+        ("progress", plans::query_progress(ws(), lang(), target(), "7".into(), false).await.err().map(plain)),
+        ("lint", lint_sql(ws(), lang(), target(), "DROP TABLE orders".into()).await.err().map(plain)),
+        ("drift", reports::drift(ws(), lang(), target(), replacement()).await.err().map(plain)),
+        ("drift the other way", reports::drift(ws(), lang(), replacement(), target()).await.err().map(plain)),
+        ("changes", timeline::changes(ws(), lang(), target(), Default::default()).await.err().map(plain)),
+        ("events", timeline::events(ws(), lang(), target(), events()).await.err().map(plain)),
+        ("cloud", timeline::cloud(ws(), lang(), target(), events()).await.err().map(plain)),
         ("run", run_sql(ws(), lang(), run(None)).await.err().map(wire)),
         ("approved run", run_sql(ws(), lang(), run(Some("token".into()))).await.err().map(wire)),
         ("approval", prepare_run_approval(ws(), lang(), target(), vec![sql.clone()]).await.err().map(plain)),
@@ -234,11 +246,13 @@ async fn offline_lint_uses_the_saved_snapshot_owner_to_render_copyable_sql() {
     let app = tauri::test::mock_app();
     assert!(app.manage(crate::commands::localization::AppLanguage::default()));
     assert!(app.manage(workspace.clone()));
+    workspace.connections().add(production("offline.example.test")).unwrap();
+    let saved = shown(&workspace);
     let lint = || {
         lint_sql(
             app.state(),
             app.state(),
-            "offline".into(),
+            SavedConnectionTarget::shown(&workspace, &saved.name),
             "CREATE INDEX idx_orders_created ON orders (created_at);".into(),
         )
     };
@@ -246,7 +260,7 @@ async fn offline_lint_uses_the_saved_snapshot_owner_to_render_copyable_sql() {
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
     let report = culprit_workspace::reading::open_in(&path, workspace.roster()).unwrap();
-    culprit_workspace::reports::save(&workspace.reports().directory("offline").unwrap(), &report).unwrap();
+    culprit_workspace::reports::save(&workspace.reports().directory(&saved.name).unwrap(), &report).unwrap();
     let findings = lint().await.unwrap().0;
     assert!(
         findings
