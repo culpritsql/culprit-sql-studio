@@ -46,8 +46,8 @@ impl<D: RangeDomain> RangeManifest<D> {
         if let Some(investigation) = &self.investigation {
             D::validate_investigation(&self.source, investigation)?;
         }
-        if chrono::DateTime::parse_from_rfc3339(&self.collected_from).is_err()
-            || chrono::DateTime::parse_from_rfc3339(&self.collected_until).is_err()
+        if culprit_model::parse_utc_instant(&self.collected_from).is_err()
+            || culprit_model::parse_utc_instant(&self.collected_until).is_err()
         {
             return Err(locate_error!(
                 DeliveryProblem::Integrity.error(),

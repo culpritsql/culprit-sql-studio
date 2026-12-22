@@ -203,7 +203,9 @@ pub use time::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
     ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
 };
-pub use wire_leaves::{Counter, Digest, UtcInstant, parse_utc_instant, valid_digest};
+pub use wire_leaves::{
+    Counter, Digest, MAX_INSTANT_BYTES, UtcInstant, parse_utc_instant, parse_zero_offset, valid_digest,
+};
 
 /// The exact string used by a wire-tagged enum in saved data and generated facts.
 pub fn wire_name<T: serde::Serialize>(value: &T) -> String {

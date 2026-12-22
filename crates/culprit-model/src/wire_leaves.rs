@@ -1,14 +1,29 @@
 //! Bounded wire leaves used by saved evidence.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{Error, Result, t};
 
-/// Parse a bounded RFC 3339 instant without losing subsecond precision.
+/// The longest text read as a moment.
+pub const MAX_INSTANT_BYTES: usize = 64;
+
+/// The moment an RFC 3339 text with any offset names, to the nanosecond. This file is the only one that reads the format.
 pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
-    const MAX_INSTANT_BYTES: usize = 64;
+    parse_instant(value).map(|time| time.with_timezone(&Utc))
+}
+
+/// The same for a record that promises UTC: another offset is an error in the record, not something to convert.
+pub fn parse_zero_offset(value: &str) -> Result<DateTime<Utc>> {
+    let time = parse_instant(value)?;
+    if time.offset().local_minus_utc() != 0 {
+        return Err(Error::invalid(t!("collection.invalid_source")));
+    }
+    Ok(time.with_timezone(&Utc))
+}
+
+fn parse_instant(value: &str) -> Result<DateTime<FixedOffset>> {
     const NANOSECOND_DIGITS: usize = 9;
     if value.len() > MAX_INSTANT_BYTES
         || value.split_once('.').is_some_and(|(_, fraction)| {
@@ -19,7 +34,6 @@ pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
     }
     DateTime::parse_from_rfc3339(value)
         .ok()
-        .map(|time| time.with_timezone(&Utc))
         // Chrono keeps second 60 as extra nanoseconds, which no engine sends and which sorts oddly.
         .filter(|time| time.timestamp_subsec_nanos() < 1_000_000_000)
         .ok_or_else(|| Error::invalid(t!("collection.invalid_source")))
@@ -391,6 +405,18 @@ mod counter_tests {
         sorted.reverse();
         sorted.sort();
         assert_eq!(sorted.each_ref().map(UtcInstant::as_str), rising);
+    }
+
+    #[test]
+    fn a_record_that_promises_utc_cannot_carry_another_offset() {
+        let moment = parse_utc_instant("2026-01-02T03:04:05.25Z").unwrap();
+        for utc in ["2026-01-02T03:04:05.25Z", "2026-01-02T03:04:05.250+00:00"] {
+            assert_eq!(parse_zero_offset(utc).unwrap(), moment, "{utc}");
+        }
+        assert_eq!(parse_utc_instant("2026-01-02T05:04:05.25+02:00").unwrap(), moment);
+        for other in ["2026-01-02T05:04:05.25+02:00", "2026-01-02T03:04:05.25", "2026-01-02T03:04:60Z"] {
+            assert!(parse_zero_offset(other).is_err(), "{other}");
+        }
     }
 
     #[test]

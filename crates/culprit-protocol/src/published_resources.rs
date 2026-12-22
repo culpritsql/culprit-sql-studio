@@ -22,7 +22,7 @@ impl PublishedResourceWindow {
     }
 
     /// The published query window is half-open and must have explicit UTC bounds.
-    pub fn bounds(&self) -> Option<std::ops::Range<chrono::DateTime<chrono::FixedOffset>>> {
+    pub fn bounds(&self) -> Option<std::ops::Range<chrono::DateTime<chrono::Utc>>> {
         let from = utc(&self.from)?;
         let until = utc(&self.until)?;
         (from < until).then_some(from..until)
@@ -196,9 +196,6 @@ pub struct PublishedResources<Collection> {
     pub recovery_metadata_reads: u32,
 }
 
-fn utc(value: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    if value.len() > 64 {
-        return None;
-    }
-    chrono::DateTime::parse_from_rfc3339(value).ok().filter(|at| at.offset().local_minus_utc() == 0)
+fn utc(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_zero_offset(value).ok()
 }

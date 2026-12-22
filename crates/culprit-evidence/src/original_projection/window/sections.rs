@@ -6,7 +6,7 @@ use super::{
     history::{HistoryPlan, HistoryPopulation},
     invalid, time,
 };
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::{Engine, Result, derived_diagnosis::CollectedQueryPopulation, locate_error};
 use culprit_protocol::{
     CollectedWindowGap, CollectedWindowInput, CollectedWindowSupersession, PublishedResourceWindow, TelemetryStream,
@@ -28,8 +28,8 @@ pub struct WindowCatalog<C> {
 struct WindowSource<'a, D: HistoryDomain, C> {
     history: QueryHistory<'a, D>,
     catalog: WindowCatalog<C>,
-    from: DateTime<FixedOffset>,
-    until: DateTime<FixedOffset>,
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
 }
 
 struct WindowPart<'a, D: HistoryDomain, C> {

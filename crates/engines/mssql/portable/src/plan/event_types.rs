@@ -1,5 +1,4 @@
 //! Extended Events fields describe the supplied native event, never current request or database authority.
-use chrono::DateTime;
 use culprit_model::{
     Result,
     deadlock::Deadlock,
@@ -90,9 +89,7 @@ impl culprit_model::native_failures::NativeFailureEvent for MssqlExtendedEventOb
 
 impl MssqlExtendedEventObservation {
     pub fn qualified_timestamp(value: &str) -> Option<String> {
-        canonical_time(value)
-            .ok()
-            .filter(|at| DateTime::parse_from_rfc3339(at).is_ok_and(|at| at.timestamp_subsec_nanos() < 1_000_000_000))
+        canonical_time(value).ok()
     }
     pub fn key(&self) -> Result<String> {
         position_key("mssql-extended-event-position-v1", self.position)

@@ -723,9 +723,8 @@ pub fn session_target(session: &str) -> culprit_model::Result<(String, i32, Stri
     if parts.next().is_some()
         || node.len() != 32
         || !node.bytes().all(|b| b.is_ascii_hexdigit())
-        || chrono::DateTime::parse_from_rfc3339(started)
-            .or_else(|_| chrono::DateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S%.f%#z"))
-            .is_err()
+        || culprit_model::parse_utc_instant(started).is_err()
+            && chrono::DateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S%.f%#z").is_err()
     {
         return Err(invalid());
     }

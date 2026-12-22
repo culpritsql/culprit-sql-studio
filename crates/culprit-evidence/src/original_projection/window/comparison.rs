@@ -1,7 +1,7 @@
 //! Compare whole, contiguous native intervals using the original measurement populations.
 //! Only a reconstructed native chain can establish both denominators. A missing population is never zero.
 use super::{Population, PreparedPopulation, Query, invalid, time};
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::{
     Result,
     changes::{self, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods},
@@ -112,9 +112,9 @@ impl PeriodSelection {
 /// Comparison requires one whole continuous chain. A missing interval is not zero workload.
 fn native_boundaries<'a>(
     inputs: impl ExactSizeIterator<Item = &'a CollectedWindowInput>,
-    mut expected: DateTime<FixedOffset>,
-    end: DateTime<FixedOffset>,
-) -> Result<Vec<DateTime<FixedOffset>>> {
+    mut expected: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<DateTime<Utc>>> {
     let mut starts = Vec::with_capacity(inputs.len());
     for input in inputs {
         let start = time(&input.interval.from)?;
@@ -132,7 +132,7 @@ fn native_boundaries<'a>(
 }
 
 // Native clocks can distinguish adjacent nanoseconds. Only an exact tie favors the earlier input.
-fn nearest(boundaries: &[DateTime<FixedOffset>], choices: std::ops::Range<usize>, requested: &str) -> Result<usize> {
+fn nearest(boundaries: &[DateTime<Utc>], choices: std::ops::Range<usize>, requested: &str) -> Result<usize> {
     let requested = time(requested)?;
     choices
         .min_by_key(|&index| (boundaries[index].signed_duration_since(requested).abs(), index))

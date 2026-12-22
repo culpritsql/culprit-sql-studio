@@ -1,7 +1,7 @@
 //! Exact intervals from one outbox can supersede each other. Arrival order has no authority.
 use super::history::index::HistorySource;
 use super::{NativeInterval, invalid};
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::{Counter, Result, TelemetryInterval, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{CollectedWindowGap, CollectedWindowSupersession, DiagnosticCaptureRef, TelemetryRange};
 use std::{
@@ -64,7 +64,7 @@ impl<'a> Candidates<'a> {
         original: &'a DiagnosticCaptureRef,
         complete: bool,
         native: Option<NativeInterval>,
-        bounds: &Range<DateTime<FixedOffset>>,
+        bounds: &Range<DateTime<Utc>>,
     ) -> Result<()> {
         if self.seen.insert(&original.capture.observation_id, original).is_some_and(|prior| prior != original) {
             return Err(DeliveryProblem::Conflict.error());

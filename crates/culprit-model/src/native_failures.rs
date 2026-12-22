@@ -7,7 +7,6 @@ use crate::{
     EngineId, EngineOwners, Result, SharedResourceIdentity, SharedResourceKind, ids::valid_evidence_key,
     plan::MAX_NATIVE_FAILURE_OBSERVATIONS,
 };
-use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -85,10 +84,7 @@ impl<Event: NativeFailureEvent> NativeFailureBatch<Event> {
     }
 
     fn has_utc_bounds(&self) -> bool {
-        const MAX_CLOCK_BYTES: usize = 64;
-        self.observed_from.len() <= MAX_CLOCK_BYTES
-            && self.observed_until.len() <= MAX_CLOCK_BYTES
-            && matches!((DateTime::parse_from_rfc3339(&self.observed_from), DateTime::parse_from_rfc3339(&self.observed_until)),
-                (Ok(from), Ok(until)) if from <= until && from.offset().local_minus_utc() == 0 && until.offset().local_minus_utc() == 0)
+        crate::parse_zero_offset(&self.observed_from)
+            .is_ok_and(|from| crate::parse_zero_offset(&self.observed_until).is_ok_and(|until| from <= until))
     }
 }

@@ -33,8 +33,8 @@ impl IncidentCandidateSelection {
                 if !utc(from) || !utc(until) {
                     return Err(locate_error!(invalid()));
                 }
-                let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| locate_error!(invalid()))?;
-                let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| locate_error!(invalid()))?;
+                let from = culprit_model::parse_utc_instant(from).map_err(|_| locate_error!(invalid()))?;
+                let until = culprit_model::parse_utc_instant(until).map_err(|_| locate_error!(invalid()))?;
                 let duration = until.signed_duration_since(from);
                 if duration <= chrono::Duration::zero()
                     || duration > chrono::Duration::seconds(MAX_INCIDENT_WINDOW_SECONDS)
@@ -295,7 +295,7 @@ impl IncidentDiscoveryRequest {
         recorded_at: &str,
         interval: Option<&TelemetryInterval>,
     ) -> Result<bool> {
-        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).map_err(|_| locate_error!(invalid()));
+        let at = |value: &str| culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(invalid()));
         if !utc(observed_from)
             || !utc(observed_until)
             || !utc(recorded_at)
@@ -322,6 +322,5 @@ impl IncidentDiscoveryRequest {
 mod tests;
 
 fn utc(value: &str) -> bool {
-    ObservationBounds::new(value, value).is_some()
-        && chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|at| at.offset().local_minus_utc() == 0)
+    culprit_model::parse_zero_offset(value).is_ok()
 }

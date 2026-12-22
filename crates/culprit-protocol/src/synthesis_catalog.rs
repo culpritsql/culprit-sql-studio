@@ -2,14 +2,14 @@
 //! qualification comes from the source owner and never follows from the clock alone.
 pub mod coverage;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Utc};
 use culprit_model::{
     Result,
     catalog::{ColumnInfo, ConstraintIssue, ForeignKey, IndexStat, StatisticsInfo, TableStat},
     derived_diagnosis::DerivedContextIssue as Issue,
     error_detail::DeliveryProblem,
     finding::CatalogObjectRef,
-    locate_error,
+    locate_error, parse_utc_instant,
     resources::SequenceCapacity,
 };
 
@@ -17,7 +17,7 @@ use culprit_model::{
 /// A primary catalog can also supply its own last measured endpoint.
 #[derive(Clone, Copy)]
 pub struct CatalogCutoff {
-    at: DateTime<FixedOffset>,
+    at: DateTime<Utc>,
 }
 
 #[derive(Clone, Copy)]
@@ -28,13 +28,11 @@ pub enum CatalogRole {
 
 impl CatalogCutoff {
     pub fn at(clock: &str) -> Result<Self> {
-        DateTime::parse_from_rfc3339(clock)
-            .map(|at| Self { at })
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
+        parse_utc_instant(clock).map(|at| Self { at }).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
-    pub fn admit(self, until: &str, role: CatalogRole) -> std::result::Result<DateTime<FixedOffset>, Issue> {
-        let until = DateTime::parse_from_rfc3339(until).map_err(|_| Issue::UnknownCatalogClock)?;
+    pub fn admit(self, until: &str, role: CatalogRole) -> std::result::Result<DateTime<Utc>, Issue> {
+        let until = parse_utc_instant(until).map_err(|_| Issue::UnknownCatalogClock)?;
         if matches!(role, CatalogRole::Companion) && until > self.at {
             return Err(Issue::CatalogNotRetainedAsOf);
         }
@@ -46,7 +44,7 @@ pub struct CatalogCandidate<'a, Original: ?Sized, Dataset> {
     pub dataset: Dataset,
     pub original: &'a Original,
     pub input: u16,
-    pub until: DateTime<FixedOffset>,
+    pub until: DateTime<Utc>,
 }
 
 pub struct CatalogHeads<'a, Original: ?Sized, Dataset> {

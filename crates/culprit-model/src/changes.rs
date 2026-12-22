@@ -101,15 +101,15 @@ where
 /// Native observations retain their full clock until the requested whole seconds are known.
 /// The selected native boundaries themselves keep the exact timestamps of their owners.
 pub fn resolve_native_default(
-    first: chrono::DateTime<chrono::FixedOffset>,
-    end: chrono::DateTime<chrono::FixedOffset>,
+    first: chrono::DateTime<chrono::Utc>,
+    end: chrono::DateTime<chrono::Utc>,
 ) -> Result<(Period, Period)> {
     if first >= end {
         return Err(Error::invalid(t!("engine.changes.recent_empty")));
     }
     const NANOS: i128 = 1_000_000_000;
     // i128 covers the full calendar. Euclidean division also floors dates before 1970 correctly.
-    let ticks = |at: chrono::DateTime<chrono::FixedOffset>| {
+    let ticks = |at: chrono::DateTime<chrono::Utc>| {
         i128::from(at.timestamp()) * NANOS + i128::from(at.timestamp_subsec_nanos())
     };
     let (baseline, recent) = default_starts(ticks(first), ticks(end), NANOS);
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn native_and_interactive_defaults_share_the_same_period_limits() {
         let until = "2020-01-03T12:00:00Z";
-        let time = |text| chrono::DateTime::parse_from_rfc3339(text).unwrap();
+        let time = |text| crate::parse_utc_instant(text).unwrap();
         for from in [
             "2020-01-03T11:50:00Z",
             "2020-01-03T11:30:00Z",

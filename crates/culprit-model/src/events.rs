@@ -110,8 +110,8 @@ pub struct EventLink {
 
 /// "14:05 UTC".
 pub fn clock(iso: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(iso)
-        .map(|t| t!("core.events.clock", time = t.with_timezone(&chrono::Utc).format("%H:%M").to_string()))
+    crate::parse_utc_instant(iso)
+        .map(|t| t!("core.events.clock", time = t.format("%H:%M").to_string()))
         .unwrap_or_else(|_| iso.to_string())
 }
 

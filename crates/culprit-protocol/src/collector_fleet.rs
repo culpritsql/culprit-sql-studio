@@ -1,8 +1,8 @@
 //! Fleet request and schedule contracts over portable values.
 use chrono::{DateTime, Utc};
 use culprit_model::{
-    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key, t,
-    time::canonical_time, valid_digest,
+    CaptureIdentity, DatabaseIdentity, Error, ErrorCode, Result, TelemetryInterval, ids::valid_evidence_key,
+    parse_utc_instant, t, time::canonical_time, valid_digest,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -113,11 +113,10 @@ impl IntervalDiscoveryPage {
             return false;
         }
         let Ok((from, until)) = request.bounds() else { return false };
-        let Ok(observed) = DateTime::parse_from_rfc3339(&self.observed_at) else { return false };
+        let Ok(observed) = parse_utc_instant(&self.observed_at) else { return false };
         let mut ids = std::collections::BTreeSet::new();
         let mut preceding = None;
         valid_evidence_key(&self.source)
-            && self.observed_at.len() <= 64
             && self.intervals.len() <= request.limit as usize
             && self.metadata_from.as_deref().is_none_or(|at| canonical_time(at).is_ok())
             && self.next_cursor.as_ref().is_none_or(|cursor| {
@@ -125,16 +124,12 @@ impl IntervalDiscoveryPage {
             })
             && (self.next_cursor.is_none() || self.intervals.len() == request.limit as usize)
             && self.intervals.iter().all(|interval| {
-                let times = DateTime::parse_from_rfc3339(&interval.from)
-                    .ok()
-                    .zip(DateTime::parse_from_rfc3339(&interval.until).ok());
+                let times = parse_utc_instant(&interval.from).ok().zip(parse_utc_instant(&interval.until).ok());
                 let Some((start, end)) = times else { return false };
                 let ordered = preceding.is_none_or(|previous| previous <= (end, start));
                 preceding = Some((end, start));
                 valid_evidence_key(&interval.native_id)
                     && ids.insert(&interval.native_id)
-                    && interval.from.len() <= 64
-                    && interval.until.len() <= 64
                     && start < end
                     && end > from
                     && start < until

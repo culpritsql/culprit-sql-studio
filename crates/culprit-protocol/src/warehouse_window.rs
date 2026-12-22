@@ -169,12 +169,8 @@ impl WindowNativeClock {
             Self::Interval { from, until } | Self::Observation { from, until } => (from, until),
             Self::Unknown => return Ok(None),
         };
-        let parse = |value: &str| {
-            chrono::DateTime::parse_from_rfc3339(value)
-                .ok()
-                .filter(|value| value.offset().local_minus_utc() == 0)
-                .ok_or_else(|| DeliveryProblem::Integrity.error())
-        };
+        let parse =
+            |value: &str| culprit_model::parse_zero_offset(value).map_err(|_| DeliveryProblem::Integrity.error());
         let (from, until, start, end) = (parse(from)?, parse(until)?, parse(&window.from)?, parse(&window.until)?);
         if from > until || start >= end {
             return Err(DeliveryProblem::Integrity.error());

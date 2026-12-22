@@ -40,8 +40,7 @@ pub const MAX_DERIVED_CHECK_STATES: usize = 512;
 pub const DERIVED_DIAGNOSIS_SOURCE: &str = "culprit.derived-diagnosis";
 
 fn derived_instant(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    let instant = culprit_model::parse_utc_instant(value).ok()?;
-    (chrono::DateTime::parse_from_rfc3339(value).ok()?.offset().local_minus_utc() == 0).then_some(instant)
+    culprit_model::parse_zero_offset(value).ok()
 }
 
 pub fn valid_derived_utc(value: &str) -> bool {

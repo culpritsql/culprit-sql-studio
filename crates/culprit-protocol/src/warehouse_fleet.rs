@@ -268,11 +268,8 @@ fn valid_filter_label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
 }
 
-fn utc(value: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    if value.len() > 64 {
-        return None;
-    }
-    chrono::DateTime::parse_from_rfc3339(value).ok().filter(|at| at.offset().local_minus_utc() == 0)
+fn utc(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_zero_offset(value).ok()
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

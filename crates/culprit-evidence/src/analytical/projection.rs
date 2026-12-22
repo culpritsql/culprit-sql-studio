@@ -1,6 +1,6 @@
 //! Typed projection checks compare every returned value with its expected projection, not an opaque source hash.
 //! Digests are computed in Rust on both sides, independently of a query dialect's JSON or numeric formatting.
-use chrono::{Datelike, SecondsFormat, Timelike};
+use chrono::{Datelike, SecondsFormat};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -103,10 +103,9 @@ impl ScalarType {
 }
 fn timestamp(value: &Value) -> Result<Value> {
     let value = value.as_str().ok_or_else(|| locate_error!(invalid(), "evidence.scalar_projection.timestamp_text"))?;
-    let date = chrono::DateTime::parse_from_rfc3339(value)
-        .map_err(|_| locate_error!(invalid(), "evidence.scalar_projection.timestamp_parse"))?
-        .with_timezone(&chrono::Utc);
-    if !(1..=9999).contains(&date.year()) || date.nanosecond() >= 1_000_000_000 {
+    let date = culprit_model::parse_utc_instant(value)
+        .map_err(|_| locate_error!(invalid(), "evidence.scalar_projection.timestamp_parse"))?;
+    if !(1..=9999).contains(&date.year()) {
         return Err(locate_error!(invalid(), "evidence.scalar_projection.timestamp_range"));
     }
     Ok(Value::String(date.to_rfc3339_opts(SecondsFormat::Nanos, true)))

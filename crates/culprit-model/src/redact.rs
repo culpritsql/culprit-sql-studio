@@ -726,7 +726,7 @@ fn public_replication_property(name: &str, value: &str) -> Option<bool> {
         | "last_msg_send_time"
         | "last_msg_receipt_time"
         | "latest_end_time"
-        | "observed_at" => chrono::DateTime::parse_from_rfc3339(value).is_ok(),
+        | "observed_at" => crate::parse_utc_instant(value).is_ok(),
         "io_error_at_without_offset"
         | "sql_error_at_without_offset"
         | "source_last_event_at_without_offset"

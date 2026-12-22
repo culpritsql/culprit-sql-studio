@@ -324,33 +324,10 @@ pub fn canonical_time(value: &str) -> Result<String> {
     UtcInstant::parse(value).map(|time| time.canonical())
 }
 
-/// True iff `value` is the single canonical microsecond UTC RFC 3339 instant
-/// `YYYY-MM-DDTHH:MM:SS.ffffffZ`: always six fractional digits, uppercase `T` and `Z`,
-/// and seconds `00` to `59`. Rejects omitted or differently sized fractions, leap second `:60`,
-/// non-UTC offsets (`+02:00`, `-05:00`, `+00:00`, `-00:00`), missing offsets, lowercase `t`/`z`,
-/// and space separators.
+/// Whether `value` is exactly how PostgreSQL's reads write a moment: UTC as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, always
+/// with six digits. A session's generation and the plan redactor need that one spelling, not only the moment.
 pub fn is_canonical_utc_instant(value: &str) -> bool {
-    use chrono::Timelike as _;
-    let bytes = value.as_bytes();
-    if bytes.len() != 27 {
-        return false;
-    }
-    let valid_syntax = bytes[0..4].iter().all(u8::is_ascii_digit)
-        && bytes[4] == b'-'
-        && bytes[5..7].iter().all(u8::is_ascii_digit)
-        && bytes[7] == b'-'
-        && bytes[8..10].iter().all(u8::is_ascii_digit)
-        && bytes[10] == b'T'
-        && bytes[11..13].iter().all(u8::is_ascii_digit)
-        && bytes[13] == b':'
-        && bytes[14..16].iter().all(u8::is_ascii_digit)
-        && bytes[16] == b':'
-        && bytes[17..19].iter().all(u8::is_ascii_digit)
-        && &bytes[17..19] != b"60"
-        && bytes[19] == b'.'
-        && bytes[20..26].iter().all(u8::is_ascii_digit)
-        && bytes[26] == b'Z';
-    valid_syntax && parse_utc_instant(value).is_ok_and(|dt| dt.nanosecond() < 1_000_000_000)
+    parse_utc_instant(value).is_ok_and(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true) == value)
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.

@@ -354,7 +354,7 @@ impl<Identity> EventSelection<Identity> {
     fn consider(&mut self, event: ChangeEvent<Identity>) {
         let (Some(before), Some(after)) = (&self.event.job_execution, &event.job_execution) else { return };
         let clock = |job: &JobExecutionEvent<Identity>| {
-            chrono::DateTime::parse_from_rfc3339(&job.reference.acquisition.observed_until).ok()
+            crate::parse_utc_instant(&job.reference.acquisition.observed_until).ok()
         };
         match clock(before).zip(clock(after)).map(|(a, b)| a.cmp(&b)) {
             Some(std::cmp::Ordering::Less) => {
