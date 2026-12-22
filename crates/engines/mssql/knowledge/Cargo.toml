@@ -29,3 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 ts-rs.workspace = true
 uuid = { version = "1", default-features = false }
+
+[dev-dependencies]
+# The provider turns this on in a full build. Without it, this crate's own tests don't compile or are left out.
+culprit-mssql = { path = ".", features = ["native-reads"] }

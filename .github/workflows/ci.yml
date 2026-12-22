@@ -78,6 +78,34 @@ jobs:
         working-directory: app
         run: bun run check
 
+  # Checking the whole workspace together turns on every feature, which hides a package whose tests need one it
+  # doesn't ask for. Rules are tested in their owner's package, so each must compile alone. The `app` job covers the app.
+  alone:
+    name: Each package's tests compile alone
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Check each package
+        run: |
+          packages=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name | select(. != "culprit-app")')
+          failed=()
+          for package in $packages; do
+            echo "::group::$package"
+            cargo check --locked -p "$package" --all-targets || failed+=("$package")
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "::error::Tests that don't compile when their package is built alone: ${failed[*]}"
+            exit 1
+          fi
+
   wasm:
     permissions:
       contents: read

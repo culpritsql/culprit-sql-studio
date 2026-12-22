@@ -1389,6 +1389,7 @@ dependencies = [
  "chrono",
  "culprit-check-kit",
  "culprit-model",
+ "culprit-mssql",
  "culprit-mssql-portable",
  "culprit-plans",
  "culprit-protocol",
