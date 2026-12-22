@@ -215,14 +215,22 @@ fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profi
                 .map(|n| n.message.to_string())
         })
     });
-    portable::projected_deadlocks(
+    let mut digest = portable::projected_deadlocks(
         s.deadlocks.as_ref(),
         view.source.wire().snapshot.deadlocks.as_ref(),
+        s.cloud_deadlock_total.clone(),
         missing_note.flatten(),
         previous_at,
         top,
         |statement| portable::one_line(statement, profile.grammar()),
-    )
+    );
+    if let Some(reason) = s.source_problem(&[culprit_model::coverage::sources::CLOUD_DEADLOCKS]) {
+        digest.note = Some(match digest.note {
+            Some(note) => format!("{note} {reason}"),
+            None => reason,
+        });
+    }
+    digest
 }
 
 #[cfg(test)]
@@ -1040,10 +1048,50 @@ mod tests {
             deadlock.objects = vec!["….orders".into()];
         }
         let result =
-            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
+            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, None, 10, str::to_owned);
         assert_eq!(result.count, Some(3));
         assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
         assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
+    }
+
+    #[test]
+    fn saved_deadlock_total_is_independent_of_graph_coverage() {
+        use culprit_model::{CloudProvider, ObservationWindow, UtcInstant, deadlock::CloudDeadlockTotal};
+
+        let total = CloudDeadlockTotal {
+            provider: CloudProvider::Azure,
+            window: ObservationWindow {
+                observed_from: UtcInstant::parse("2026-10-09T12:00:00Z").unwrap(),
+                observed_until: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap(),
+            },
+            count: 62,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        for retained in [false, true] {
+            let mut r = with_deadlocks(vec![]);
+            r.snapshot.cloud_deadlock_total = Some(total.clone());
+            let graphs = r.snapshot.deadlocks.as_mut().unwrap();
+            graphs.recent_only = true;
+            if retained {
+                graphs.deadlocks.push(deadlock("2026-10-11T11:00:00Z", "opposite-order", &["shop.orders"]));
+            } else {
+                graphs.scope = None;
+                graphs.note = Some("No event session.".into());
+            }
+            let saved = serde_json::to_vec(&r).unwrap();
+            let restored: Report = serde_json::from_slice(&saved).unwrap();
+            let source = crate::ResolvedReport::resolve(&restored, &roster).unwrap();
+            let digest = crate::analysis::digest_in(&source, None, 5, 5).unwrap().deadlocks.unwrap();
+            let shared = super::DigestView::for_publication(&source, |_| {}).unwrap();
+            assert_eq!(shared.digest(None, 5, 5).unwrap().deadlocks.unwrap().cloud_total, Some(total.clone()));
+            assert_eq!(digest.cloud_total.as_ref(), Some(&total));
+            assert_eq!(digest.count, retained.then_some(1));
+            assert_eq!(digest.patterns.len(), usize::from(retained));
+            assert_eq!((digest.counted, digest.new_since), (None, None));
+            if !retained {
+                assert_eq!(digest.note.as_deref(), Some("No event session."));
+            }
+        }
     }
 
     #[test]

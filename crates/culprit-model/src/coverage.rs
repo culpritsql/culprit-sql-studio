@@ -26,6 +26,7 @@ pub mod sources {
     pub const SETTINGS: &str = "settings";
     pub const FILE_LATENCY: &str = "file latency";
     pub const DEADLOCKS: &str = "deadlocks";
+    pub const CLOUD_DEADLOCKS: &str = "cloud-deadlocks";
     pub const SIZES: &str = "sizes";
     pub const CONSTRAINTS: &str = "constraints";
     pub const WAITS: &str = "waits";

@@ -430,6 +430,15 @@ impl Serialize for Deadlock {
     }
 }
 
+/// A database metric over a fixed window, independent of how many graphs the engine retained.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CloudDeadlockTotal {
+    pub provider: crate::CloudProvider,
+    pub window: crate::ObservationWindow,
+    pub count: u32,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct DeadlockReport {

@@ -71,6 +71,16 @@ pub trait MetricsProvider: Send + Sync {
     fn recognizes(&self, connection: &CloudConnection) -> bool;
     async fn resolve(&self, connection: &CloudConnection) -> Result<Value>;
     async fn read(&self, metadata: &Value, start: f64, end: f64) -> Result<culprit_model::cloud::CloudSignals>;
+    /// An independent database count. Native deadlock graphs can cover only part of the scan.
+    async fn deadlock_total(
+        &self,
+        _connection: &CloudConnection,
+        _server: &culprit_model::ServerInfo,
+        _taken_at: &str,
+        _minutes: u32,
+    ) -> Result<Option<culprit_model::deadlock::CloudDeadlockTotal>> {
+        Ok(None)
+    }
 }
 #[async_trait]
 pub trait PostureProvider: Send + Sync {
@@ -187,8 +197,21 @@ impl CloudServices {
             .discover(request, scope)
             .await
     }
+    fn metrics_for(&self, connection: &CloudConnection) -> Option<&dyn MetricsProvider> {
+        self.metrics.iter().find(|p| p.recognizes(connection)).map(AsRef::as_ref)
+    }
+    pub async fn deadlock_total(
+        &self,
+        connection: &CloudConnection,
+        server: &culprit_model::ServerInfo,
+        taken_at: &str,
+        minutes: u32,
+    ) -> Result<Option<culprit_model::deadlock::CloudDeadlockTotal>> {
+        let Some(provider) = self.metrics_for(connection) else { return Ok(None) };
+        metrics::timed(provider.deadlock_total(connection, server, taken_at, minutes)).await
+    }
     pub fn recognizes(&self, connection: &CloudConnection) -> bool {
-        self.metrics.iter().any(|provider| provider.recognizes(connection))
+        self.metrics_for(connection).is_some()
     }
     pub fn recognizes_posture(&self, connection: &CloudConnection) -> bool {
         self.posture.iter().any(|provider| provider.recognizes(connection))
@@ -210,11 +233,11 @@ impl CloudServices {
         connection: &CloudConnection,
         request: MetricsRequest,
     ) -> Result<culprit_model::cloud::CloudSignals> {
-        let provider = self.metrics.iter().find(|provider| provider.recognizes(connection)).ok_or_else(|| {
+        let provider = self.metrics_for(connection).ok_or_else(|| {
             Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))
                 .with_hint(t!("engine.cloud.not_cloud_hint"))
         })?;
-        metrics::signals(provider.as_ref(), cache, connection, request).await
+        metrics::signals(provider, cache, connection, request).await
     }
 }
 

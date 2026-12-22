@@ -62,6 +62,24 @@ impl MetricsProvider for AzureCloud {
         }
         metrics::azure::azure_signals(self, &target, &resource, start, end).await
     }
+
+    async fn deadlock_total(
+        &self,
+        connection: &CloudConnection,
+        server: &culprit_model::ServerInfo,
+        taken_at: &str,
+        minutes: u32,
+    ) -> Result<Option<culprit_model::deadlock::CloudDeadlockTotal>> {
+        let Some(metrics::Target::AzureSql { server: host, database }) = metrics::target(connection) else {
+            return Ok(None);
+        };
+        if !server.platform.is_some_and(culprit_model::Platform::is_azure_sql_database)
+            || !server.database.eq_ignore_ascii_case(&database)
+        {
+            return Ok(None);
+        }
+        metrics::azure::deadlock_total(self, &host, &database, taken_at, minutes).await.map(Some)
+    }
 }
 #[async_trait]
 impl MetricsProvider for AwsCloud {

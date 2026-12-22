@@ -128,6 +128,14 @@ limits a body, the corresponding definition retains that reason.
 
 ### Azure SQL deadlock events
 
+For Azure SQL Database, a live scan also requests the database's [deadlock metric](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-sql-servers-databases-metrics)
+from Azure Monitor through the signed-in Azure CLI. The identity needs access to find the database in Resource Graph
+and read its metrics. The scan uses the deadlock history window (one to 30 days), ending at the last full minute.
+The saved report records `snapshot.cloud_deadlock_total`. The offline digest exposes its count, provider and
+UTC window in `deadlocks.cloud_total`. A complete series can establish zero. A failed read or a missing bucket
+leaves the total absent. Shared digests redact diagnostic details. The digest's `deadlocks.count` counts retained graphs,
+which can cover the same events. Never add the two counts.
+
 For **offline event analysis**—with zero database credentials or server changes—open binary `.xel` or exported XML files directly in **Studio** (**Plans → Open events XML**), drag-and-drop into **[explain.culpritsql.com](https://explain.culpritsql.com)**, run `culprit logs ./events.xel --input-format mssql-xe-xel`, or invoke MCP's `analyze_event_xel` / `analyze_event_xml` tools. Binary `.xel` framing, QPC-derived UTC timestamps, attention/timeout events, errors and multi-victim deadlock graphs are decoded locally in Rust/Wasm.
 
 For **live Azure SQL Database scans**, Culprit **never** reads Azure SQL's internal `dl` session ([Microsoft advises against reading it](https://learn.microsoft.com/en-us/azure/azure-sql/database/xevent-db-diff-from-svr#best-practices) due to availability impact). Instead, an administrator can optionally create this bounded database-scoped ring buffer; Culprit only reads it if it already exists with these exact caps (`<= 1024` KiB, `<= 256` events):

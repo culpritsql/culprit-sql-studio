@@ -277,6 +277,7 @@ fn load_or_empty_snapshot(
         plan_cache: None,
         tuning: None,
         deadlocks: None,
+        cloud_deadlock_total: None,
         constraints: Vec::new(),
         histograms: None,
         escalations_before: None,

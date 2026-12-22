@@ -260,6 +260,7 @@ fn snapshot(server: ServerInfo, workload: culprit_mssql::scan_workload::Workload
         plan_cache: None,
         tuning: None,
         deadlocks: None,
+        cloud_deadlock_total: None,
         constraints: vec![],
         histograms: None,
         escalations_before: None,

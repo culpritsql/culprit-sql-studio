@@ -67,6 +67,11 @@ struct SharedEvidence {
     collection: culprit_model::analysis_provenance::CollectionProvenance,
 }
 
+fn deadlock_minutes(options: &SnapshotOptions) -> u32 {
+    const DAY: u32 = 24 * 60;
+    options.window_in_minutes().clamp(DAY, 30 * DAY)
+}
+
 impl<'a> Scan<'a> {
     /// Start the clock before authentication, as the public scan operation always has.
     pub fn begin(
@@ -123,7 +128,7 @@ impl<'a> Scan<'a> {
             .unwrap_or_else(|| (self.taken_at - chrono::Duration::days(HISTORY_DAYS as i64)).to_rfc3339());
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.
-        let deadlock_hours = (f64::from(options.window_in_minutes()) / 60.0).clamp(24.0, 24.0 * 30.0);
+        let deadlock_hours = f64::from(deadlock_minutes(options)) / 60.0;
         authorize()?;
         let (deadlocks, recorded) = tokio::join!(
             crate::operation::within(
@@ -237,13 +242,30 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(
+    pub(crate) async fn attach_cloud(
         &mut self,
-        result: Result<culprit_model::posture::PostureSnapshot>,
+        cloud: &culprit_cloud::CloudServices,
+        connection: &culprit_cloud::CloudConnection,
+        options: &SnapshotOptions,
     ) -> Result<()> {
-        apply_cloud_posture(&mut self.requested.snapshot, &result)?;
-        for population in &mut self.populations {
-            apply_cloud_posture(&mut population.snapshot, &result)?;
+        use crate::operation::within;
+        use culprit_model::limits::OBSERVE_TIMEOUT;
+
+        let posture = async {
+            if !cloud.recognizes_posture(connection) {
+                return None;
+            }
+            Some(within(OBSERVE_TIMEOUT, cloud.posture(connection)).await)
+        };
+        let snapshot = &self.requested.snapshot;
+        let total = cloud.deadlock_total(connection, &snapshot.server, &snapshot.taken_at, deadlock_minutes(options));
+        let (posture, total) = tokio::join!(posture, total);
+        for scan in std::iter::once(&mut self.requested).chain(&mut self.populations) {
+            let snapshot = &mut scan.snapshot;
+            if let Some(result) = &posture {
+                apply_cloud_posture(snapshot, result)?;
+            }
+            apply_cloud_deadlocks(snapshot, &total);
         }
         Ok(())
     }
@@ -321,6 +343,27 @@ fn record_unreported_optional_sources_in(
             reason: Some(culprit_model::LocalizedText::new(reason)),
         });
     }
+}
+
+fn apply_cloud_deadlocks(
+    snapshot: &mut Snapshot,
+    result: &Result<Option<culprit_model::deadlock::CloudDeadlockTotal>>,
+) {
+    use culprit_model::coverage::{SourceOutcome, SourceState, sources::CLOUD_DEADLOCKS};
+    let (state, reason) = match result {
+        Ok(Some(total)) => {
+            snapshot.cloud_deadlock_total = Some(total.clone());
+            (SourceState::Collected, None)
+        }
+        Ok(None) => return,
+        Err(error) if error.code == ErrorCode::Unsupported => return,
+        Err(error) => (SourceState::Unavailable, Some(crate::cloud::unavailable(error).into())),
+    };
+    snapshot.sources.push(SourceOutcome {
+        source: culprit_model::SourceId::parse(CLOUD_DEADLOCKS).expect("a valid source identifier"),
+        state,
+        reason,
+    });
 }
 
 fn apply_cloud_posture(
@@ -467,6 +510,44 @@ mod tests {
             _ => unreachable!("the fixture matrix asks about a server"),
         };
         serde_json::from_str(wire).unwrap()
+    }
+
+    #[test]
+    fn cloud_deadlock_total_and_graph_failure_are_independent_in_saved_digests() {
+        use culprit_model::{CloudProvider, Error, ObservationWindow, UtcInstant, deadlock::CloudDeadlockTotal};
+
+        let total = CloudDeadlockTotal {
+            provider: CloudProvider::Azure,
+            window: ObservationWindow {
+                observed_from: UtcInstant::parse("2026-10-09T12:00:00Z").unwrap(),
+                observed_until: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap(),
+            },
+            count: 0,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        let denied = Error::new(ErrorCode::PermissionDenied, "private diagnostic");
+        for result in [Ok(Some(total.clone())), Ok(None), Err(denied)] {
+            let mut report: Report =
+                serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+            let s = &mut report.snapshot;
+            s.deadlocks = None;
+            s.notes.push(CollectorNote {
+                collector: "deadlocks".into(),
+                message: culprit_model::LocalizedText::raw("Graph read failed."),
+                table: None,
+            });
+            apply_cloud_deadlocks(s, &result);
+            assert!(s.deadlocks.is_none());
+            let saved = serde_json::to_vec(&report).unwrap();
+            let restored: Report = serde_json::from_slice(&saved).unwrap();
+            let source = culprit_core::ResolvedReport::resolve(&restored, &roster).unwrap();
+            let d = culprit_core::analysis::digest_in(&source, None, 5, 5).unwrap().deadlocks.unwrap();
+            assert_eq!(d.cloud_total, result.as_ref().ok().cloned().flatten());
+            let note = d.note.unwrap();
+            assert!(note.starts_with("Graph read failed."));
+            assert_eq!(note.contains("Cloud metrics unavailable"), result.is_err());
+            assert!(!note.contains("private diagnostic"));
+        }
     }
 
     #[test]

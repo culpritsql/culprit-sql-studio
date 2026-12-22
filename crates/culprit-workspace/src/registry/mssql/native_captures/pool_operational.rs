@@ -205,6 +205,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         plan_cache: None,
         tuning: None,
         deadlocks: None,
+        cloud_deadlock_total: None,
         constraints: vec![],
         histograms: None,
         escalations_before: None,

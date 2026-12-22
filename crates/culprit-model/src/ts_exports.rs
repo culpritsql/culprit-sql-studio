@@ -342,6 +342,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     crate::plan::deadlock::DeadlockGroup::export(&config)?;
     crate::plan::DeadlockProcess::export(&config)?;
     crate::plan::DeadlockReport::export(&config)?;
+    crate::deadlock::CloudDeadlockTotal::export(&config)?;
     crate::plan::DeadlockResource::export(&config)?;
     crate::plan::LockHolder::export(&config)?;
     crate::plan::ExportFile::export(&config)?;

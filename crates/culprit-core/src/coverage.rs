@@ -359,6 +359,7 @@ pub mod source_id {
         CLUSTER_HEALTH,
         WAL_FILE,
         DEADLOCKS,
+        culprit_model::coverage::sources::CLOUD_DEADLOCKS,
         culprit_model::posture::POSTURE_SOURCE,
         culprit_mssql::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE,
         MSSQL_AVAILABILITY_GROUP_STATE,
