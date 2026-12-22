@@ -203,7 +203,7 @@ culprit collect outbox init ./outbox
 culprit collect once shop --collection activity --outbox ./outbox
 
 # Или сгенерировать DDL таблиц и вспомогательных представлений хранилища напрямую из контейнерного образа
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.0 \
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
   collect schema --store clickhouse --format sql > clickhouse-schema.sql
 ```
 
@@ -214,7 +214,7 @@ docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.0 \
 ```sh
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace db-monitoring \
   --create-namespace \
   -f values.yaml

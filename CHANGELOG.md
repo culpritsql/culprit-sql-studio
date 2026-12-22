@@ -2,6 +2,13 @@
 
 Each release's notes are its section below: the release workflow publishes them on GitHub, and the desktop app shows them when it offers the update. A release without a section here isn't drafted.
 
+## 0.7.1
+
+### Collector
+
+- **SQL Server access.** Databases with monitoring grants keep collecting activity, deadlocks and Query Store data when a neighboring database rejects the login or lacks read permissions. The collector reports and retries each refused read independently. Pool pressure and unconfirmed shutdowns still block shared work.
+- **Local storage.** After archiving a failed SQL Server access check, the collector frees its local slot once it confirms the check ended without collecting data. Partial captures stay available for recovery.
+
 ## 0.7.0
 
 ### Collector

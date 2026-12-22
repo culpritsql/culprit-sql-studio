@@ -199,9 +199,11 @@ allocation survive restart without regenerating the attempt's clocks or body. Mi
 an unknown original-proof state. A remotely acknowledged control can retire only a positively empty preidentity
 original whose work is confirmed quiescent/not started and which has no independent pin. Partial/described or
 unknown-work originals retain their existing owner, and control delivery never clears native cancellation debt.
-For Azure-only SQL Server sources, that proof may include the one registered edition check when the engine
-reports an unsupported edition or denies the check. The sealed receipt must show exactly that statement,
-no native session measurement and no saved rows. A different statement, missing receipt or unexplained
+SQL Server recognizes the edition check and the statements it uses to establish database identity.
+Azure SQL may deny the identity read or return no visible row for the current database. The collector
+records a missing row separately from an explicit denial. Neither is evidence of an idle database.
+To retire an empty attempt, its sealed receipt must match a known sequence of checks with no native
+session measurement and no saved rows. An unexpected statement, missing receipt or unexplained
 query failure keeps the original on disk.
 
 Both deployment generators include the table, mapping and the same publication/membership-checked `Eligible`
@@ -1330,8 +1332,10 @@ Unavailable and truncated sources must remain distinguishable from complete empt
 Collection admits one native operation at a time per workspace. Give every database sharing a physical pool
 the same `admission_group` and assign that group to one shard owner. Each database keeps its own checkpoints
 and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
-cooldown, with a two-second floor. A settled permission or capability failure backs off that read
-and records the gap. Other jobs in the pool still pay for the work spent on it. Pressure, timeouts
+cooldown, with a two-second floor. A rejected login, an inaccessible database or a missing grant
+leaves a visible gap. Once the source confirms that the read stopped, the collector backs off that
+read independently. Other databases in the same pool can keep polling and publishing Query Store
+data after the measured cooldown. An unsupported feature follows the same rule. Pressure, timeouts
 after dispatch and uncertain failures keep the longer pool delay. When the collector can prove a
 timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
 existing pool timers unchanged. A zero query count alone cannot establish that proof.
@@ -2122,9 +2126,10 @@ verify the connection and the exact archived capture before a follow-up. If the 
 recovery can restore the evidence, but it cannot grant permission to run that follow-up. The service
 reports unavailable evidence for that question and continues monitoring other databases.
 
-Incomplete captures remain local for inspection, do not advance native coverage and consume bounded quota. They are
-not silently promoted to complete warehouse data. Inspect repeated failures and retained captures before restarting
-an exhausted source. Unconfirmed source work is never evicted to free space.
+Incomplete captures do not advance native coverage. When a login or a recognized access check fails before
+collection, the outbox can retire the empty attempt after its exact failure receipt is archived. This requires
+confirmed settlement and proof that the attempt contains no native evidence. Partial captures and uncertain
+work remain local and count toward the quota. Inspect retained captures before restarting an exhausted source.
 
 Inspect recorded client work for one local attempt with
 `culprit collect outbox overhead /path/to/outbox <observation-id>` (`--json` returns the same typed report).
@@ -2454,7 +2459,7 @@ on release tags). The image runs `/usr/local/bin/culprit` directly, so operators
 without installing a local CLI:
 
 ```sh
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.0 collect schema --store adx --format json
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 collect schema --store adx --format json
 ```
 
 The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector`, source in
@@ -2463,7 +2468,7 @@ The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector
 one replica with `ReadWriteOncePod` and `OnDelete` updates, rejects inline secrets in `connections`, and requires
 explicit `activation.sourceQuiescent=true` or `activation.deliveryOnly=true` before `replicaCount=1` renders.
 
-Version 0.7.0 uses outbox journal version 41 and scheduler journal version 26. Before moving from an
+Version 0.7.1 uses outbox journal version 41 and scheduler journal version 26. Before moving from an
 older format, drain delivery, stop the old owner and verify that its source work has stopped. Follow
 the [chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused
 `persistence.generation` and a fresh recovery prefix. Keep both values unchanged on subsequent

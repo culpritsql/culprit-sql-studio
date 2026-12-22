@@ -732,7 +732,7 @@ $ culprit --format sarif drift <repo>/fixtures/mssql-demo.report.json <repo>/fix
               }
             }
           ],
-          "version": "0.7.0"
+          "version": "0.7.1"
         }
       }
     }

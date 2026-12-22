@@ -203,7 +203,7 @@ culprit collect outbox init ./outbox
 culprit collect once shop --collection activity --outbox ./outbox
 
 # Oder DDL für Warehouse-Tabellen und Hilfssichten direkt aus dem Container-Image erzeugen
-docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.0 \
+docker run --rm ghcr.io/culpritsql/culprit-collector:v0.7.1 \
   collect schema --store clickhouse --format sql > clickhouse-schema.sql
 ```
 
@@ -214,7 +214,7 @@ Multi-Arch-Images (`linux/amd64` und `linux/arm64`) werden unter `ghcr.io/culpri
 ```sh
 helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
-  --version 0.7.0 \
+  --version 0.7.1 \
   --namespace db-monitoring \
   --create-namespace \
   -f values.yaml
