@@ -1,5 +1,7 @@
 //! An engine that doesn't exist, so the blocking rules are tested without any real engine's words.
 
+use std::convert::Infallible;
+
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, EngineId, MeasurementScope,
     NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
@@ -11,7 +13,7 @@ use culprit_protocol::{
     NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream,
     activity::{
         ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
-        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, LockWait, NativeSessionDetails, RequestPoint,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, NativeSessionDetails, RequestPoint,
     },
     batch_id,
     blocking::{BlockingClassifier, ClassifiedLockKind, HeadKind, LockScope},
@@ -76,19 +78,11 @@ impl NativeSessionDetails for Details {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(super) struct Lock;
-
-impl ActivityLock for Lock {
-    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
-        true
-    }
-}
-
-pub(super) type Point = RequestPoint<Details, Lock>;
+/// A captured session. Its lock has no native detail unless a test supplies its own kind of lock.
+pub(super) type Point<Lock = Infallible> = RequestPoint<Details, Lock>;
 
 /// A session running one statement.
-pub(super) fn request(id: &str) -> Point {
+pub(super) fn request<Lock>(id: &str) -> Point<Lock> {
     Point {
         session_context: None,
         blocking_status: ActivityBlockingStatus::Known,
@@ -119,7 +113,7 @@ pub(super) fn request(id: &str) -> Point {
 }
 
 /// A connected session that isn't running anything.
-pub(super) fn idle_session(id: &str) -> Point {
+pub(super) fn idle_session<Lock>(id: &str) -> Point<Lock> {
     let mut point = request(id);
     point.key.request = None;
     point.idle = true;
@@ -131,12 +125,12 @@ pub(super) fn idle_session(id: &str) -> Point {
     point
 }
 
-pub(super) fn session_owner(point: &Point) -> ActivityWaitOwner {
+pub(super) fn session_owner<Lock>(point: &Point<Lock>) -> ActivityWaitOwner {
     let session = &point.key.session;
     ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
 }
 
-pub(super) fn waits_on(point: &mut Point, owners: Vec<ActivityWaitOwner>) {
+pub(super) fn waits_on<Lock>(point: &mut Point<Lock>, owners: Vec<ActivityWaitOwner>) {
     point.waiting_on_lock = Some(true);
     point.wait = Some(ActivityWait {
         class: None,
@@ -149,7 +143,7 @@ pub(super) fn waits_on(point: &mut Point, owners: Vec<ActivityWaitOwner>) {
 }
 
 /// Every session's generation is established. A test that needs a refusal builds its own index.
-pub(super) fn index(rows: &[Point]) -> ActivityIndex<'_, Point> {
+pub(super) fn index<Lock: ActivityLock>(rows: &[Point<Lock>]) -> ActivityIndex<'_, Point<Lock>> {
     ActivityIndex::with_authority(rows, |_| true).unwrap()
 }
 
@@ -203,7 +197,7 @@ pub(super) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
         record_id: digest(point.key.session.id.as_bytes()),
         payload_sha256: digest(b"payload"),
         representation_version: REPRESENTATION_VERSION,
-        row_ordinal: 0,
+        row_ordinal: point.key.session.id.parse().unwrap(),
     }
 }
 

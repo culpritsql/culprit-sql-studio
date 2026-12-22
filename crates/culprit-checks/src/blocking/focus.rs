@@ -75,9 +75,11 @@ impl<'a, L> FocusedRoot<'a, L> {
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+
     use super::focused_root;
     use crate::blocking::made_up_engine::{
-        Lock, MadeUpEngine, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
+        MadeUpEngine, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
     };
     use culprit_model::error::ErrorCode;
     use culprit_protocol::{
@@ -86,7 +88,7 @@ mod tests {
         blocking::{Blocking, HeadKind, from_activity},
     };
 
-    fn graph(rows: &[Point]) -> Blocking<Lock> {
+    fn graph(rows: &[Point]) -> Blocking<Infallible> {
         from_activity(&index(rows), &context(), &MadeUpEngine).unwrap().unwrap()
     }
 

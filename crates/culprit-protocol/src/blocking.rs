@@ -12,7 +12,6 @@ use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 
 mod activity;
 pub mod output;
-mod participants;
 pub mod queue;
 pub use activity::from_activity;
 

@@ -1,7 +1,7 @@
 //! Choose the most specific wording justified by the original waiter. The owner
 //! interprets a lock only when a single direct edge connects that waiter and head.
 use super::FocusedClosure;
-use crate::blocking::focused_root;
+use crate::blocking::{focused_root, with_blocking_roles};
 use culprit_model::{
     ActivityKey, Profile, Result,
     i18n::{Message, MessageValue},
@@ -70,7 +70,8 @@ impl<S: NativeSessionDetails + Clone + serde::Serialize, L: ActivityLock, Source
         explanation.add_limits(report.limitations);
         explanation.add_limits(report.metadata_queue.limitations);
         explanation.add_limits(report.output_retention.limitations);
-        explanation.with_blocking_roles(self.frame, self.result, &report.relationships, &report.metadata_queue.evidence)
+        let queue = &report.metadata_queue.evidence;
+        with_blocking_roles(explanation, self.frame.into(), self.result, &report.relationships, queue)
     }
 }
 
