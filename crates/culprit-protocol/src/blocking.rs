@@ -10,10 +10,8 @@ use ts_rs::TS;
 use crate::Session;
 use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 
-mod activity;
 pub mod output;
 pub mod queue;
-pub use activity::from_activity;
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.
@@ -254,15 +252,15 @@ pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     Graph { children, contexts, lock_of, owners: HashMap::new() }.render(classifier)
 }
 
-struct Graph<'a, Native> {
-    children: BTreeMap<&'a str, BTreeSet<&'a str>>,
-    contexts: HashMap<&'a str, &'a Session>,
-    lock_of: HashMap<&'a str, &'a LockWait<Native>>,
-    owners: HashMap<&'a str, &'a ActivityWaitOwner>,
+pub struct Graph<'a, Native> {
+    pub children: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    pub contexts: HashMap<&'a str, &'a Session>,
+    pub lock_of: HashMap<&'a str, &'a LockWait<Native>>,
+    pub owners: HashMap<&'a str, &'a ActivityWaitOwner>,
 }
 
 impl<'a, Native: Clone> Graph<'a, Native> {
-    fn render<C: BlockingClassifier + ?Sized>(&self, classifier: &C) -> Option<Blocking<Native>> {
+    pub fn render<C: BlockingClassifier + ?Sized>(&self, classifier: &C) -> Option<Blocking<Native>> {
         let children = &self.children;
         let has_parent = children.values().flat_map(|children| children.iter().copied()).collect::<BTreeSet<_>>();
         if children.is_empty() {

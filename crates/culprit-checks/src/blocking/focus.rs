@@ -78,6 +78,7 @@ mod tests {
     use std::convert::Infallible;
 
     use super::focused_root;
+    use crate::blocking::from_activity;
     use crate::blocking::made_up_engine::{
         MadeUpEngine, Point, context, focus_on, idle_session, index, request, session_owner, snapshot, waits_on,
     };
@@ -85,7 +86,7 @@ mod tests {
     use culprit_protocol::{
         ActivityWaitOwner, TransactionWaitOwner,
         activity::LockWait,
-        blocking::{Blocking, HeadKind, from_activity},
+        blocking::{Blocking, HeadKind},
     };
 
     fn graph(rows: &[Point]) -> Blocking<Infallible> {
