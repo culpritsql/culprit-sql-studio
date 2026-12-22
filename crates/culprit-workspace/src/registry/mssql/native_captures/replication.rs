@@ -18,7 +18,6 @@ fn selected_recipe() -> RecipeDescriptor {
         .into_iter()
         .find(|recipe| recipe.id == "mssql.replication")
         .expect("selected installed replication recipe");
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     let installed = crate::registry::registration(culprit_portable_roster::engine_ids::MSSQL)
         .expect("installed SQL Server registration")
         .telemetry_recipes()
@@ -131,7 +130,9 @@ impl ReplicationQualificationHost for WorkspaceReplicationHost {
     }
 
     fn verify_recipe_admission(&self) {
-        assert_eq!(selected_recipe().admission, RecipeAdmission::Unqualified);
+        let recipe = selected_recipe();
+        assert!(recipe.is_valid());
+        assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     }
 
     async fn verify_archive(
@@ -209,7 +210,7 @@ async fn owned_replication_profile_measures_the_actual_reader_scope_limits_and_s
 }
 
 #[test]
-fn installed_replication_recipe_matches_driver_bounds_and_remains_unqualified() {
+fn installed_replication_recipe_uses_builtin_safety_and_matches_driver_bounds() {
     let recipe = selected_recipe();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -217,6 +218,6 @@ fn installed_replication_recipe_matches_driver_bounds_and_remains_unqualified() 
         budget: CollectionBudget::default(),
     };
     assert!(recipe.accepts(&request));
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    WorkspaceReplicationHost.verify_recipe_admission();
     assert_eq!(recipe.budget, culprit_mssql_provider::capture_budgets::replication(&CollectionBudget::upper_limits()));
 }

@@ -6893,6 +6893,7 @@ class SemanticBoundaryTests(unittest.TestCase):
         workspace = "crates/culprit-workspace/src/registry/"
         binding = "crates/culprit-core/src/facts/mssql/catalog_capture.rs"
         declaration = "crates/engines/mssql/knowledge/src/catalog/capture.rs"
+        native_recipes = "crates/engines/mssql/knowledge/src/capture_recipes.rs"
         def datasets():
             return BOUNDARIES.installed_streamed_datasets(root, "mssql", rust, "catalog")
 
@@ -6900,7 +6901,10 @@ class SemanticBoundaryTests(unittest.TestCase):
         for relative, old, new in (
             (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
              "UNINSTALLED.iter().map(Registration::descriptor)"),
-            (workspace + "mssql/recipes.rs", "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (workspace + "mssql/recipes.rs", "native::CHECK_CONSTRAINTS", "native::OTHER"),
+            (workspace + "mssql/recipes.rs", "native.guard else", "other.guard else"),
+            (native_recipes, "CatalogRead::CheckConstraints", "CatalogRead::Other"),
+            (native_recipes, "GuardedRead::Catalog(read)", "GuardedRead::Catalog(other)"),
             (binding, "catalog::capture::", "catalog::other::"),
             (binding, "read.dataset(", "read.obsolete_dataset("),
             (binding, "plain_snapshot(catalog_dataset(read))", "plain_snapshot(other(read))"),
@@ -6909,6 +6913,10 @@ class SemanticBoundaryTests(unittest.TestCase):
             (declaration, "Self::CheckConstraints => DatasetFields::CheckConstraints",
              "Self::CheckConstraints => DatasetFields::ForeignKeys"),
             (telemetry + "streamed/catalog.rs", "reader!(check_constraints::CheckConstraints)", "reader!(unused::Other)"),
+            (telemetry + "streamed/catalog.rs", "read_budget(read, budget)", "read_budget(other, budget)"),
+            (telemetry + "streamed/catalog.rs", "bounded.clone(), profile", "budget.clone(), profile"),
+            (telemetry + "streamed/catalog.rs", "from_reader(io, read, bounded", "from_reader(other, read, bounded"),
+            (telemetry + "streamed/catalog.rs", "from_reader(io, read, bounded", "from_reader(io, read, budget"),
             (telemetry + "streamed/catalog.rs", "CatalogDeclaration::new($recipe", "CatalogDeclaration::new(other"),
             (telemetry + "streamed/catalog.rs", "StreamReader::bind(io,", "StreamReader::bind(other,"),
             (telemetry + "streamed/catalog.rs", "CatalogCapture as CatalogDeclaration", "Other as CatalogDeclaration"),
@@ -7039,6 +7047,10 @@ class SemanticBoundaryTests(unittest.TestCase):
         native = "crates/engines/mssql/knowledge/src/replication/reads/capture.rs"
         projection = "crates/culprit-core/src/facts/mssql/replication_capture.rs"
         self.assert_frozen_dataset_route("Replication", (
+            ("crates/culprit-workspace/src/registry/mssql.rs", "mod catalog;", "mod retired;"),
+            ("crates/culprit-workspace/src/registry/mssql/catalog.rs",
+             "self.0.open_replication(&request.budget", "self.0.open_retired(&request.budget"),
+            (reader, "ReadSession::bounded_collection(pool,", "ReadSession::bounded_collection(other,"),
             (reader, "FrozenReader::bind(io, Capture::new", "FrozenReader::bind(other, Capture::new"),
             (reader, "Capture::new(limit", "Other::new(limit"),
             (native, "type Frame = ReplicationFrame", "type Frame = OtherFrame"),

@@ -6,13 +6,14 @@ use culprit_protocol::WarehouseAzureProfile;
 mod api;
 mod disclosure;
 mod request_policy;
+mod runtime;
 pub use request_policy::{PublicOrigin, RequestRefusal};
+pub use runtime::{EvidenceRuntime, evidence_runtime};
 
 use api::{ApiFailure, ApiRequest, ApiResult};
 use culprit_core::warehouse_projection::BuiltinWarehouseReplies;
 use culprit_evidence::reader_contract::{WarehouseFleetReader, WarehouseIncidentReader};
 
-type BuiltinWarehouseReplay = culprit_warehouse::replay::ArchiveReplay<culprit_core::evidence::NativeRange>;
 use culprit_core::WarehouseIncidentView;
 use culprit_evidence::reader_contract::FleetReadFailure;
 #[cfg(test)]
@@ -40,18 +41,8 @@ use culprit_protocol::{
     WarehouseConnectionInfo, WarehouseConnectionRef, WarehouseConnectionSettings, WarehouseEndpoint, WarehouseRecovery,
 };
 pub use culprit_warehouse::evidence::EvidenceConfig;
-use tokio_util::sync::CancellationToken;
-pub type EvidenceRuntime = culprit_warehouse::evidence::EvidenceRuntime<BuiltinWarehouseReplay>;
-
-/// Install only the read-only adapters shipped by this archive process.
-pub fn evidence_runtime(roster: Arc<culprit_model::Roster>) -> EvidenceRuntime {
-    EvidenceRuntime::new(
-        roster,
-        BuiltinWarehouseReplay::default(),
-        culprit_store_registry::builtin_store_registry(),
-        culprit_store_registry::builtin_recovery_registry(),
-    )
-}
+#[cfg(test)]
+use runtime::BuiltinWarehouseReplay;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -59,6 +50,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
+use tokio_util::sync::CancellationToken;
 
 pub const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 pub const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;

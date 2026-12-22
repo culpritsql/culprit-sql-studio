@@ -1,9 +1,7 @@
 mod server;
 
 use clap::Parser;
-use culprit_archive_web::{
-    ArchiveApi, ArchiveWebApp, ArchiveWebOptions, EvidenceConfig, EvidenceRuntime, evidence_runtime,
-};
+use culprit_archive_web::{ArchiveApi, ArchiveWebApp, ArchiveWebOptions, EvidenceConfig, evidence_runtime};
 use culprit_model::{
     error::{Error, Result},
     t,
@@ -74,7 +72,7 @@ async fn start(cli: Cli) -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let runtime = configure_runtime(evidence_runtime(roster.clone()));
+    let runtime = evidence_runtime(roster.clone());
     let connection = ArchiveApi::connection_info_from_config(&options.connection_name, &config, &runtime)?;
     let mut service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;
@@ -82,19 +80,6 @@ async fn start(cli: Cli) -> Result<()> {
     let app = Arc::new(ArchiveWebApp::new(api, options));
     // Exclusive ownership prevents new dispatch while both transports report their native worker state.
     server::serve(listener, app, move || Arc::get_mut(&mut service).is_some_and(EvidenceService::can_retire)).await
-}
-
-fn configure_runtime(runtime: EvidenceRuntime) -> EvidenceRuntime {
-    #[cfg(feature = "auth-aws")]
-    let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> =
-        Some(Arc::new(culprit_process::ProgramRunner::with_builder(|| {
-            let home =
-                std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
-            culprit_process::program::Cli::Aws.command(home.as_deref(), &[])
-        })));
-    #[cfg(not(feature = "auth-aws"))]
-    let aws_runner: Option<Arc<dyn culprit_auth::CommandRunner>> = None;
-    runtime.with_credential_providers(culprit_store_registry::builtin_credential_registry(aws_runner))
 }
 
 #[cfg(test)]

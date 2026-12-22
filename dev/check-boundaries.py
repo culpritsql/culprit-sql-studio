@@ -1635,6 +1635,34 @@ def streamed_dataset_bindings(engine, family, host, native_imports, syntax, know
     return {selectors[0]: {shared[1]}} if shared and len(selectors) == 1 else {}
 
 
+def registered_catalog_reads(engine, registrations, recipes, provider, declarations):
+    """Resolve each installed native recipe through the guard that selects its catalog read."""
+    if (dict(module_imports(recipes)).get("native") != (f"culprit_{engine}_provider", "capture_recipes")
+            or dict(module_imports(provider)).get("capture_recipes") != (f"culprit_{engine}_knowledge", "capture_recipes")):
+        return set()
+    if not re.search(r"\bGuardedRead::Catalog\(read\)\)\s*=\s*native\.guard\b", rust_function_body(recipes, "catalog")):
+        return set()
+    if not re.search(r"\.guarded\(GuardedRead::Catalog\(read\)\)", rust_function_body(declarations, "catalog")):
+        return set()
+    installed = set(re.findall(r"\bRegistration::catalog\(native::(\w+)\)", registrations))
+    return {read for recipe, read in re.findall(
+        r"\bconst (\w+)\s*:\s*NativeRecipe\s*=[^;]*?\.catalog\(CatalogRead::(\w+)\)\s*;", declarations,
+    ) if recipe in installed}
+
+
+def opens_streamed_reader(native, family):
+    """Keep the original session and its read limit together through the paged constructor."""
+    opening = rust_function_body(native, "open")
+    if family == "catalog":
+        return re.search(
+            r"\blet (?P<bound>\w+)\s*=\s*read_budget\(read,\s*budget\);\s*"
+            r"let (?P<io>\w+)\s*=\s*ReadSession::bounded_collection\("
+            r"pool,\s*budget,\s*(?P=bound)\.clone\(\),\s*profile\)\?;\s*"
+            r"Ok\(from_reader\((?P=io),\s*read,\s*(?P=bound),", opening,
+        )
+    return re.search(r"\bOk\(from_reader\(io,\s*read,\s*budget,", opening)
+
+
 def installed_streamed_datasets(root, engine, rust, family):
     """Trace installed paged selectors to each native reader and its original dataset binding."""
     routes = root / "crates/engines" / engine / "provider/src/telemetry"
@@ -1652,8 +1680,13 @@ def installed_streamed_datasets(root, engine, rust, family):
     if not table:
         return set()
     end = after_balanced(recipes, table.end(), BRACKETS, "[")
-    registered = set(re.findall(rf"\bRegistration::{family}\s*\([^,()]*,\s*{kind}Read::(\w+)\s*\)",
-                                recipes[table.end():end]))
+    registrations = recipes[table.end():end]
+    provider = syntax(routes.parent / "lib.rs")
+    knowledge = routes.parents[2] / "knowledge/src"
+    if family == "catalog":
+        registered = registered_catalog_reads(engine, registrations, recipes, provider, syntax(knowledge / "capture_recipes.rs"))
+    else:
+        registered = set(re.findall(rf"\bRegistration::{family}\s*\([^,()]*,\s*{kind}Read::(\w+)\s*\)", registrations))
     if not registered:
         return set()
 
@@ -1666,13 +1699,12 @@ def installed_streamed_datasets(root, engine, rust, family):
         (adapter, r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{"),
         (adapter, rf"\b\w+::{kind}\(read,\s*request\)\s*=>\s*self\.{family}_source\(read,\s*&request\b"),
         (delegate, rf"self\.0\.open_{family}\(read,\s*&request\.budget\b"),
-        (syntax(routes.parent / "lib.rs"), rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
+        (provider, rf"\btelemetry::open_{family}\(\s*self\.pool\.clone\(\),\s*read,"),
         (syntax(routes / "mod.rs"), rf"\buse streamed::{family}::open as open_{family}\s*;"),
-        (rust_function_body(native, "open"), r"\bOk\(from_reader\(io,\s*read,\s*budget,"),
         (rust_function_body(native, "from_reader"),
          rf"\bStreamReader::bind\(io,\s*{kind}Declaration::new\(\$recipe,\s*budget\b"),
     )
-    if any(not re.search(pattern, source) for source, pattern in route):
+    if not opens_streamed_reader(native, family) or any(not re.search(pattern, source) for source, pattern in route):
         return set()
     if family == "catalog":
         admitted = re.search(
@@ -1703,7 +1735,6 @@ def installed_streamed_datasets(root, engine, rust, family):
     if not declaration or declaration[0] != f"culprit_{engine}_knowledge" or declaration[-1] != f"{kind}Capture":
         return set()
     owner = declaration[:-1]
-    knowledge = routes.parents[2] / "knowledge/src"
     capture = knowledge.joinpath(*owner[1:])
     bindings = streamed_dataset_bindings(engine, family, syntax(host), imports, syntax, knowledge)
     datasets = set()
@@ -1746,6 +1777,13 @@ def frozen_route_body(adapter, dispatch, route):
     return branch if braced else ""
 
 
+def acquired_collection_session(opening):
+    acquire = re.search(
+        r"\blet (?:mut )?(\w+)\s*=\s*ReadSession::(?:bounded_)?collection\(\s*pool,", opening,
+    )
+    return acquire[1] if acquire else None
+
+
 def constructs_frozen_reader(module, concrete):
     opening = rust_function_body(module, "open")
     boxed = rf"Box::new\(\s*{concrete}\s*\{{"
@@ -1755,18 +1793,16 @@ def constructs_frozen_reader(module, concrete):
     if not delegated:
         return False
     constructor, io = delegated.groups()
-    session = rf"\blet (?:mut )?{io}\s*=\s*ReadSession::collection\(\s*pool,"
-    return (re.search(session, opening)
+    return (io == acquired_collection_session(opening)
             and re.fullmatch(rf"\s*{boxed}\s*{io},[^;]*\}}\s*\)\s*", rust_function_body(module, constructor)))
 
 
 def bound_frozen_declaration(reader):
     """Follow a single acquired session through a direct or delegated constructor."""
     opening = rust_function_body(reader, "open")
-    acquire = re.search(r"\blet (?:mut )?(\w+)\s*=\s*ReadSession::collection\(\s*pool,", opening)
-    if not acquire:
+    io = acquired_collection_session(opening)
+    if not io:
         return None
-    io = acquire[1]
     delegated = re.search(rf"\bOk\(\s*(\w+)\(\s*{io},[^;]*\)\s*\)\s*$", opening)
     constructor = rust_function_body(reader, delegated[1]) if delegated else opening
     inline = re.search(
@@ -2107,6 +2143,8 @@ def installed_frozen_datasets(root, engine, rust):
     dispatch = rust_function_body(adapter, route[2])
     if not re.search(r"\bmatch (?:\w+::)*plan_collection\(request\)\?\s*\{", dispatch):
         return set()
+    if re.search(r"\bmod catalog\s*;", adapter):
+        adapter += "\n" + syntax(workspace / engine / "catalog.rs")
     projections = [syntax(path) for path in owners.glob("*_capture.rs")]
     found = set()
     for entry in re.finditer(r"\bRegistration::new\(", declarations):
