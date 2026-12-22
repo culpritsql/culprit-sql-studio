@@ -667,8 +667,8 @@ fn finish(
 }
 
 pub fn chronological(instants: &[&str]) -> bool {
-    // All values came through canonical_time, so lexical order preserves their exact native UTC instants.
-    instants.windows(2).all(|pair| pair[0] <= pair[1])
+    let moments: Result<Vec<_>> = instants.iter().map(|at| culprit_model::parse_utc_instant(at)).collect();
+    moments.is_ok_and(|moments| moments.is_sorted())
 }
 
 pub fn mapped_target(context: &context::LookupContext, record: &HeaderRecord) -> Result<MappedPageTarget> {

@@ -13,10 +13,8 @@ pub const GROWTH_MIN_HOURS: f64 = culprit_model::workload::PER_DAY_MIN_HOURS;
 pub const GROWTH_CANDIDATES: usize = 5;
 
 pub fn predates(before: &str, after: &str) -> bool {
-    culprit_model::time::canonical_time(before)
-        .ok()
-        .zip(culprit_model::time::canonical_time(after).ok())
-        .is_some_and(|(before, after)| before < after)
+    culprit_model::parse_utc_instant(before)
+        .is_ok_and(|before| culprit_model::parse_utc_instant(after).is_ok_and(|after| before < after))
 }
 
 pub fn growth_cutoff(taken_at: &str) -> Option<f64> {

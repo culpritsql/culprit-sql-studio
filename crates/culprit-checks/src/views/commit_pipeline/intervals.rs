@@ -1,10 +1,10 @@
 //! Compare complete nearest captures before admitting any counter delta.
 use super::{CommitPipelineReport, MAX_COMMIT_PIPELINE_FACTS};
 use culprit_model::{
+    UtcInstant,
     coverage::StateSourceCoverage,
     error::Result,
     native_counters::{NativeCounterSample, NativeCounterSet},
-    time::canonical_time,
 };
 use culprit_protocol::reports::commit_pipeline::{
     CommitPipelineCounterKind, CommitPipelineIntervalGap, CommitPipelineIntervalIssue,
@@ -82,8 +82,8 @@ impl CounterFrames<'_> {
     }
 }
 
-fn instant(value: &str) -> Option<String> {
-    canonical_time(value).ok()
+fn instant(value: &str) -> Option<UtcInstant> {
+    UtcInstant::parse(value).ok()
 }
 fn gap(
     report: &mut CommitPipelineReport<impl Sized>,
