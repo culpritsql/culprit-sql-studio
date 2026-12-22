@@ -150,7 +150,6 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::editor::render_preview_sql,
             commands::editor::check_statement,
             commands::editor::lint_sql,
-            commands::editor::checks,
             commands::editor::catalog,
             commands::editor::saved_queries,
             commands::editor::save_query,

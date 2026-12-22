@@ -158,11 +158,6 @@ fn render_preview_in(
     culprit_model::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
 }
 
-/// Every check Culprit can run, so the app can say what it looked at and found fine.
-#[tauri::command]
-pub(crate) fn checks(ws: Ws<'_>, lang: AppLang<'_>) -> Vec<culprit_model::finding::CheckInfo> {
-    lang.current().run(|| ws.checks())
-}
 /// What a statement does, for the question asked before it changes data on production. Pure; no connection.
 #[tauri::command]
 pub(crate) fn check_statement(

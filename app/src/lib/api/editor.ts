@@ -1,7 +1,6 @@
 import type { PreparedEditorSql } from "../../gen/PreparedEditorSql";
 import type { CapturedEditorQuery } from "../../gen/CapturedEditorQuery";
 import type { Catalog } from "../../gen/Catalog";
-import type { CheckInfo } from "../../gen/CheckInfo";
 import type { Finding } from "../../gen/Finding";
 import type { ResultSet } from "../../gen/ResultSet";
 import type { TablePreview } from "../../gen/TablePreview";
@@ -23,7 +22,6 @@ export interface EditorApi {
   runApproved(connection: SavedConnectionTarget, sql: string, limit: number, approval: string, askedFor?: boolean): Promise<[ResultSet, string | null]>;
   checkStatement(engine: Engine, sql: string): Promise<StatementCheck>;
   lintSql(connection: SavedConnectionTarget, sql: string): Promise<Finding[]>;
-  checks(): Promise<CheckInfo[]>;
   catalog(connection: SavedConnectionTarget): Promise<Catalog>;
   savedQueries(): Promise<SavedQuery[]>;
   saveQuery(query: SaveQuery): Promise<SavedQuery>;
@@ -45,7 +43,6 @@ export function desktopEditor(invoke: Invoke): EditorApi {
     runApproved: run,
     checkStatement: (engine, sql) => invoke("check_statement", { engine, sql }),
     lintSql: (connection, sql) => invoke("lint_sql", { target: savedConnectionTarget(connection), sql }),
-    checks: () => invoke("checks"),
     catalog: (connection) => invoke("catalog", { target: savedConnectionTarget(connection) }),
     savedQueries: () => invoke("saved_queries"),
     saveQuery: (query) => invoke("save_query", { query }),

@@ -1,5 +1,4 @@
 import { test } from "bun:test";
-import { discoveryRequests as cloudRequests } from "./discovery-requests";
 import { ownedRequests } from "./owned-requests";
 
 test("Owned desktop requests: discovery and previews, ordered registration, overlapping work, abort races and retry", async () => {
@@ -18,14 +17,13 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
 
   for (const resource of ["discovery", "preview"]) {
   const begin = `begin_${resource}`, cancel = `cancel_${resource}`;
-  const discoveryRequests = resource === "discovery" ? cloudRequests
-    : (invoke: Parameters<typeof ownedRequests>[0]) => ownedRequests(invoke, begin, cancel);
+  const requests = (invoke: Parameters<typeof ownedRequests>[0]) => ownedRequests(invoke, begin, cancel);
 
   // Cancellation during registration must be delivered after it completes, with no database search dispatched.
   {
     const registration = deferred<void>();
     const calls: Call[] = [];
-    const run = discoveryRequests(async <T>(command: string, args?: Record<string, unknown>) => {
+    const run = requests(async <T>(command: string, args?: Record<string, unknown>) => {
       calls.push({ command, id: String(args?.requestId) });
       if (command === begin && calls.length === 1) await registration.promise;
       return "next result" as T;
@@ -45,7 +43,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
     const registration = deferred<void>();
     const oldResult = deferred<string>();
     const calls: Call[] = [];
-    const run = discoveryRequests(async <T>(command: string, args?: Record<string, unknown>) => {
+    const run = requests(async <T>(command: string, args?: Record<string, unknown>) => {
       calls.push({ command, id: String(args?.requestId) });
       if (command === begin && calls.length === 1) await registration.promise;
       if (command === "discover_azure") return await oldResult.promise as T;
@@ -69,7 +67,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
   {
     const result = deferred<void>();
     const calls: Call[] = [];
-    const run = discoveryRequests(async <T>(command: string, args?: Record<string, unknown>) => {
+    const run = requests(async <T>(command: string, args?: Record<string, unknown>) => {
       calls.push({ command, id: String(args?.requestId) });
       if (command === "discover_azure") await result.promise;
       if (command === cancel) result.reject(new Error("canceled"));
@@ -93,7 +91,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
   // A failed acknowledgment can follow a successful native registration; retire that owner too.
   {
     const calls: string[] = [];
-    const run = discoveryRequests(async <T>(command: string) => {
+    const run = requests(async <T>(command: string) => {
       calls.push(command);
       if (command === begin && calls.length === 1) throw new Error("Lost acknowledgment");
       return 42 as T;
@@ -107,7 +105,7 @@ test("Owned desktop requests: discovery and previews, ordered registration, over
   {
     const result = deferred<number>();
     let dispatched = false;
-    const run = discoveryRequests(async <T>(command: string) => {
+    const run = requests(async <T>(command: string) => {
       if (command === "preview_table") { dispatched = true; return await result.promise as T; }
       return undefined as T;
     });

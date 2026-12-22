@@ -14,7 +14,6 @@ import type { PlanDiff } from "../../gen/PlanDiff";
 import type { QueryProgress } from "../query-progress";
 import { queryLookup } from "../report-workload";
 import type { Report } from "../../gen/Report";
-import type { CheckInfo } from "../../gen/CheckInfo";
 import type { WaitSample } from "../api/activity";
 import type { WaitsReport } from "../../gen/WaitsReport";
 import { fromRust } from "../rust-json";
@@ -122,10 +121,6 @@ export async function loadReports(): Promise<Report[]> {
     return report;
   });
 }
-
-export const checksSample: () => Promise<CheckInfo[]> = import.meta.env.DEV
-  ? () => import("../../../../fixtures/checks.sample.json").then((m) => fromRust<CheckInfo[]>(m.default))
-  : async () => [];
 
 export const incidentSample: () => Promise<IncidentHistoryReport | null> = import.meta.env.DEV
   ? () => import("../../../../fixtures/incident-history.sample.json").then((m) => fromRust<IncidentHistoryReport>(m.default.exact))

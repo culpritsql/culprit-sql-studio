@@ -3,7 +3,6 @@ import { demoEditor } from "../demo/editor";
 import { t } from "../i18n";
 import type { EditorApi } from "../api/editor";
 import { desktopOnly, unsupported } from "./availability";
-import { checksSample } from "./fixtures";
 import type { DemoWorkspace } from "./workspace";
 
 const SAVED_QUERIES = "culprit.demo.saved";
@@ -74,6 +73,5 @@ export function demoEditorApi({ byConnection, savedConnection }: Pick<DemoWorksp
       }));
       return { databases: [], tables, truncated: false };
     },
-    checks: checksSample,
   };
 }

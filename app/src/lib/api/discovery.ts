@@ -1,8 +1,7 @@
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { DiscoveryResult } from "../../gen/DiscoveryResult";
 import type { ImportSelection } from "../../gen/ImportSelection";
-import type { Invoke } from "../owned-requests";
-import { discoveryRequests } from "../discovery-requests";
+import { ownedRequests, type Invoke } from "../owned-requests";
 
 export interface DiscoveryApi {
   discoverAzure(terms: string[], signal?: AbortSignal): Promise<DiscoveryResult>;
@@ -11,7 +10,7 @@ export interface DiscoveryApi {
 }
 
 export function desktopDiscovery(invoke: Invoke): DiscoveryApi {
-  const discover = discoveryRequests(invoke);
+  const discover = ownedRequests(invoke, "begin_discovery", "cancel_discovery");
   return {
     discoverAzure: (terms, signal) => discover("discover_azure", { terms }, signal),
     discoverAws: (terms, regions, signal) => discover("discover_aws", { terms, regions }, signal),
