@@ -4,7 +4,7 @@ use super::*;
 use crate::collector::outbox::repository::{CaptureTx, JournalRead};
 use crate::collector::synthesis::MAX_SYNTHESIS_RETAINED_VERSIONS;
 use culprit_model::locate_error;
-use culprit_model::time::{ObservationBounds, canonical_time};
+use culprit_model::time::ObservationBounds;
 use culprit_protocol::DiagnosticCaptureRef;
 
 fn dataset(source: &CollectionDescription) -> Option<SnapshotDataset> {
@@ -64,8 +64,7 @@ pub(super) fn retain(
 /// then checks these exact native scope and acquisition bounds before providing it to the pure analyzer.
 pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Result<CatalogSelection> {
     let Some(scope_key) = scope(primary.source())? else { return Ok(CatalogSelection::UnknownScope) };
-    let as_of = canonical_time(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
-    let as_of = chrono::DateTime::parse_from_rfc3339(&as_of).map_err(|_| locate_error!(integrity()))?;
+    let as_of = culprit_model::parse_utc_instant(primary.collected_from()).map_err(|_| locate_error!(integrity()))?;
     let candidates = heads::select(conn, &scope_key)?;
     let mut selected = Vec::new();
     let mut families = std::collections::BTreeMap::<String, u32>::new();
@@ -79,7 +78,7 @@ pub(super) fn select(conn: &JournalRead<'_>, primary: &SynthesisCapture) -> Resu
         {
             return Err(locate_error!(integrity()));
         }
-        let until_time = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| locate_error!(integrity()))?;
+        let until_time = culprit_model::parse_utc_instant(&until).map_err(|_| locate_error!(integrity()))?;
         if until_time > as_of || capture.capture == primary.original().capture {
             continue;
         }
@@ -106,8 +105,8 @@ pub(super) fn matches_anchor(catalog: &SynthesisCapture, anchor: &SynthesisCaptu
     }
     let (Ok(Some(left)), Ok(Some(right))) = (scope(catalog.source()), scope(anchor.source())) else { return false };
     let (Ok(until), Ok(as_of)) = (
-        chrono::DateTime::parse_from_rfc3339(catalog.collected_until()),
-        chrono::DateTime::parse_from_rfc3339(anchor.collected_from()),
+        culprit_model::parse_utc_instant(catalog.collected_until()),
+        culprit_model::parse_utc_instant(anchor.collected_from()),
     ) else {
         return false;
     };

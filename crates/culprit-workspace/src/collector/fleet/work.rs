@@ -244,7 +244,7 @@ fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceW
         )
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value).map(|at| at.with_timezone(&Utc)).map_err(|_| locate_error!(state_failed()))
+    culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(state_failed()))
 }
 
 #[cfg(test)]

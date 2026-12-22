@@ -138,10 +138,10 @@ fn preceding_counters(hints: Vec<heads::Hint>, anchor: &Anchor, selected: &mut V
 
 struct Choice {
     index: usize,
-    time: chrono::DateTime<chrono::FixedOffset>,
+    time: chrono::DateTime<chrono::Utc>,
     ambiguous: bool,
 }
-fn update(choice: &mut Option<Choice>, index: usize, time: chrono::DateTime<chrono::FixedOffset>, latest: bool) {
+fn update(choice: &mut Option<Choice>, index: usize, time: chrono::DateTime<chrono::Utc>, latest: bool) {
     match choice {
         Some(current) if time == current.time => current.ambiguous = true,
         Some(current) if (latest && time > current.time) || (!latest && time < current.time) => {

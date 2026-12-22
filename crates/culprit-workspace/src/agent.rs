@@ -244,7 +244,7 @@ fn rfc3339(t: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 fn expired(expires_at: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(expires_at).map(|t| t < now()).unwrap_or(true)
+    culprit_model::parse_utc_instant(expires_at).map(|t| t < now()).unwrap_or(true)
 }
 
 fn older_than(path: &Path, age: Duration) -> bool {
@@ -1174,7 +1174,7 @@ impl Workspace {
     fn serialize_bounded_audit(&self, entry: &AuditEntry, statement: AuditStatement) -> Result<Vec<u8>> {
         if statement.destination != self.audit_file()
             || entry.ts.len() > MAX_AUDIT_TIMESTAMP_BYTES
-            || chrono::DateTime::parse_from_rfc3339(&entry.ts).is_err()
+            || culprit_model::parse_utc_instant(&entry.ts).is_err()
         {
             return Err(culprit_model::EngineRefusal::InvalidSource.into());
         }

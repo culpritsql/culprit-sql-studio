@@ -322,7 +322,7 @@ fn three_hour_managed_instance_window_is_rejected_by_installed_route() {
 
 #[tokio::test]
 async fn two_hour_native_history_spans_delivery_pages_with_one_paid_native_query() {
-    let start = chrono::DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap();
+    let start = culprit_model::parse_utc_instant("2020-01-01T06:00:00Z").unwrap();
     let rows: Vec<_> = (0..480)
         .map(|index| {
             let end = start + chrono::Duration::seconds(index * 15);

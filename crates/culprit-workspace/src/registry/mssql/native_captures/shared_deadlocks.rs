@@ -39,7 +39,7 @@ struct Capture {
 
 async fn capture(fixture: &SystemHealthFixture, case: Case) -> Result<Capture> {
     let (provider, instance, until) = fixture.shared_history_origin().await?;
-    let end = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_source())?;
+    let end = culprit_model::parse_utc_instant(&until).map_err(|_| invalid_source())?;
     let requested = CollectionRequest {
         subject: CollectionSubject::Shared { resource: instance },
         selection: CollectionSelection::DeadlockHistory {

@@ -219,7 +219,7 @@ impl Purpose {
 }
 struct Anchor {
     context: NativeReadContext,
-    at: chrono::DateTime<chrono::FixedOffset>,
+    at: chrono::DateTime<chrono::Utc>,
     purpose: Purpose,
     capture: DiagnosticCaptureRef,
 }
@@ -396,9 +396,8 @@ pub(super) fn select(
         .collect::<Result<Vec<_>>>()?;
     Ok(FrozenPointSelection { hints, issues: chosen.issues })
 }
-fn instant(value: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    ObservationBounds::new(value, value)?;
-    chrono::DateTime::parse_from_rfc3339(value).ok()
+fn instant(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_utc_instant(value).ok()
 }
 fn owner_matches(point: &NativeReadContext, anchor: &NativeReadContext) -> bool {
     if !point.has_qualified_local_owner() || !anchor.has_qualified_local_owner() || point.partition != anchor.partition
