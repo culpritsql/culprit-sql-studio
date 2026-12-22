@@ -11,13 +11,14 @@ import type { PortableFindingFacts } from "./PortableFindingFacts";
 import type { QueryRef } from "./QueryRef";
 import type { Severity } from "./Severity";
 import type { Subject } from "./Subject";
+import type { UtcInstant } from "./UtcInstant";
 import type { VerificationBasis } from "./VerificationBasis";
 
 export type PortableFinding<Facts = PortableFindingFacts> = { id: FindingId, check: CheckId, category: Category, severity: Severity, actionability: Actionability, confidence: Confidence, title: string, summary: string, subject: Subject, impact: Impact, metrics: Array<Metric>, queries: Array<QueryRef>, fix: Fix | null, verify: Array<string>, verification_basis: VerificationBasis, caveats: Array<string>, 
 /**
  * When the affected queries last ran, for query findings.
  */
-last_seen: string | null, 
+last_seen: UtcInstant | null, 
 /**
  * The affected queries stopped running well before the end of the window: a deploy may have fixed or replaced them.
  */

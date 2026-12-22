@@ -1177,10 +1177,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn oversized_create_statement_cannot_establish_a_creation() {
+    fn query_finding() -> Finding<FindingFacts> {
         let check_id = CheckId::parse("sample-check").unwrap();
-        let finding = Finding {
+        Finding {
             id: FindingId::new(&check_id, "s").unwrap(),
             check: check_id,
             category: Category::Indexes,
@@ -1193,6 +1192,31 @@ mod tests {
             impact: Default::default(),
             metrics: Vec::new(),
             queries: vec![QueryRef { id: "q1".into(), plan_node: None, note: None }],
+            fix: None,
+            verify: Vec::new(),
+            verification_basis: Default::default(),
+            caveats: Vec::new(),
+            last_seen: None,
+            inactive: true,
+            facts: FindingFacts::default(),
+        }
+    }
+
+    #[test]
+    fn a_merged_finding_keeps_the_later_run_however_the_two_times_are_spelled() {
+        let (server, _, workload) = statement_fixture();
+        let snapshot: RefineSnapshot = RefineSnapshot::new(&server, &[], &[], None, "", Some(&workload), &[]);
+        let [earlier, later] = ["2026-10-11T10:00:05Z", "2026-10-11T10:00:05.250Z"]
+            .map(|at| Finding { last_seen: Some(culprit_model::UtcInstant::parse(at).unwrap()), ..query_finding() });
+        for mut findings in [[earlier.clone(), later.clone()], [later, earlier]] {
+            super::merge::Absorption::decide(&snapshot, &findings, 0, 1).apply_state(&mut findings);
+            assert_eq!(findings[0].last_seen.as_ref().unwrap().as_str(), "2026-10-11T10:00:05.250Z");
+        }
+    }
+
+    #[test]
+    fn oversized_create_statement_cannot_establish_a_creation() {
+        let finding = Finding {
             fix: Some(Fix {
                 summary: String::new(),
                 sql: Some(culprit_model::SuggestedSql::user_statement(format!(
@@ -1201,12 +1225,7 @@ mod tests {
                 ))),
                 cost: None,
             }),
-            verify: Vec::new(),
-            verification_basis: Default::default(),
-            caveats: Vec::new(),
-            last_seen: None,
-            inactive: true,
-            facts: FindingFacts::default(),
+            ..query_finding()
         };
         assert!(!super::creates_something_for(&finding, &DOUBLE_GRAMMAR));
     }

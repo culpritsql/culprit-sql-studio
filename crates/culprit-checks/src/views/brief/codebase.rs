@@ -105,9 +105,9 @@ fn word_codebase<P, C, V, W, Facts: PortableFacts>(
         // long before it, and the deploy that changed them may be an earlier one.
         let by_first_scan = finding
             .last_seen
-            .as_deref()
+            .as_ref()
             .zip(workload)
-            .is_some_and(|(last, w)| culprit_check_kit::evidence::last_ran_by_first_scan(w, last));
+            .is_some_and(|(last, w)| culprit_check_kit::evidence::last_ran_by_first_scan(w, last.as_str()));
         said.push(format!(
             "{} Before changing anything, find the code that sends them today: if it no longer does, or no longer has \
              the problem, there is nothing to do.",

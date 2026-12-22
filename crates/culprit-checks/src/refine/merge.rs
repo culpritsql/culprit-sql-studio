@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use culprit_check_kit::index_findings::score_for_share;
 use culprit_model::finding::{Actionability, Impact, QueryRef, SubjectKind};
 use culprit_model::refinement::{RefinementDecision, RefinementOutcome};
-use culprit_model::{Severity, format, key};
+use culprit_model::{Severity, UtcInstant, format, key};
 
 use super::{RefinableFinding, RefinePlan, RefineSnapshot, RefineTable};
 
@@ -28,7 +28,7 @@ pub struct Absorption<F> {
     impact: Impact,
     queries: Vec<QueryRef>,
     severity: Severity,
-    last_seen: Option<String>,
+    last_seen: Option<UtcInstant>,
     listed_share: Option<f64>,
 }
 

@@ -10,7 +10,7 @@ use culprit_model::finding::{Actionability, FindingRole, FixActionKind, NothingT
 use culprit_model::refinement::{FixWithholdingBasis, HistoryBasis, RefinementDecision, RefinementOutcome};
 use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 use culprit_model::workload::QueryStat;
-use culprit_model::{Fix, Severity, format, t};
+use culprit_model::{Fix, Severity, UtcInstant, format, t};
 
 use super::{
     MAX_REFINE_SQL_BYTES, PortableFacts, RefinableFinding, RefineContext, RefineLimitation, RefinePlan, RefineSnapshot,
@@ -320,7 +320,7 @@ impl Decision {
         let outcome = match &self.change {
             SourceHistory => RefinementOutcome::Historical {
                 basis: HistoryBasis::SourceMarked,
-                last_seen: finding.last_seen.clone(),
+                last_seen: finding.last_seen.as_ref().map(ToString::to_string),
                 quiet_seconds: None,
             },
             LastSeen(last_seen) => RefinementOutcome::LastExecution { last_seen: last_seen.clone() },
@@ -335,12 +335,12 @@ impl Decision {
             },
             Once { slow_log, .. } => RefinementOutcome::Historical {
                 basis: if *slow_log { HistoryBasis::SingleLoggedExecution } else { HistoryBasis::SingleExecution },
-                last_seen: finding.last_seen.clone(),
+                last_seen: finding.last_seen.as_ref().map(ToString::to_string),
                 quiet_seconds: None,
             },
             Gone => RefinementOutcome::Historical {
                 basis: HistoryBasis::TablesAbsent,
-                last_seen: finding.last_seen.clone(),
+                last_seen: finding.last_seen.as_ref().map(ToString::to_string),
                 quiet_seconds: None,
             },
             Creation { .. } => RefinementOutcome::FixWithheld { basis: FixWithholdingBasis::StatementsStopped },
@@ -360,7 +360,7 @@ impl Decision {
         let f = f.finding_mut();
         match &self.change {
             Change::SourceHistory => f.severity = Severity::Low,
-            Change::LastSeen(last) => f.last_seen = last.clone(),
+            Change::LastSeen(last) => f.last_seen = last.as_deref().and_then(|at| UtcInstant::parse(at).ok()),
             Change::Stopped { .. } => {
                 f.inactive = true;
                 f.severity = Severity::Low;

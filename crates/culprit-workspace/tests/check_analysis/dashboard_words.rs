@@ -381,7 +381,7 @@ fn findings_say_what_they_said() {
             let mut r = base.clone();
             for &k in actionable.iter().take(stopped) {
                 r.findings[k].inactive = true;
-                r.findings[k].last_seen = Some(last_seen.clone());
+                r.findings[k].last_seen = Some(culprit_model::UtcInstant::parse(&last_seen).unwrap());
             }
             out.push(board(&r));
         }

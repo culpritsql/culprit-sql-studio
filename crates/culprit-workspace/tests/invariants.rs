@@ -801,11 +801,11 @@ fn history_holds(name: &str, report: &Report, problems: &mut Vec<String>) {
             }
             continue;
         }
-        let Some(last) = f.last_seen.as_deref() else {
+        let Some(last) = &f.last_seen else {
             problem("stopped, with no last run".into());
             continue;
         };
-        let silence = epoch(&end).zip(epoch(last)).map(|(e, l)| (e - l) / 3600.0);
+        let silence = epoch(&end).zip(epoch(last.as_str())).map(|(e, l)| (e - l) / 3600.0);
         if !silence.is_some_and(|h| h >= culprit_model::workload::PER_DAY_MIN_HOURS) {
             problem(format!("called stopped after {silence:?} hours of silence"));
         }

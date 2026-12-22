@@ -170,7 +170,7 @@ pub struct Finding<Facts = FindingFacts> {
     pub verification_basis: VerificationBasis,
     pub caveats: Vec<String>,
     /// When the affected queries last ran, for query findings.
-    pub last_seen: Option<String>,
+    pub last_seen: Option<crate::UtcInstant>,
     /// The affected queries stopped running well before the end of the window: a deploy may have fixed or replaced them.
     pub inactive: bool,
     #[serde(default, skip_serializing_if = "empty_facts")]
@@ -196,7 +196,7 @@ struct FindingWire<Facts> {
     verify: Vec<String>,
     verification_basis: VerificationBasis,
     caveats: Vec<String>,
-    last_seen: Option<String>,
+    last_seen: Option<crate::UtcInstant>,
     inactive: bool,
     #[serde(default)]
     facts: Facts,

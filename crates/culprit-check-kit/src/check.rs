@@ -358,7 +358,7 @@ fn build_finding<Case>(
         verify: words.verify,
         verification_basis: evidence.verification_basis,
         caveats: words.caveats,
-        last_seen: evidence.last_seen.map(|time| time.as_str().to_owned()),
+        last_seen: evidence.last_seen,
         inactive: evidence.inactive,
         facts,
     })
