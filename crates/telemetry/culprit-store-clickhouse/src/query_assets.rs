@@ -31,7 +31,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
             literal(binding.policy.analyzer.revision.as_deref().unwrap_or_default())
         )
     };
-    let history = chrono::DateTime::parse_from_rfc3339(&binding.policy.history_from)
+    let history = culprit_model::parse_utc_instant(&binding.policy.history_from)
         .ok()
         .and_then(|at| at.timestamp_nanos_opt())
         .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;

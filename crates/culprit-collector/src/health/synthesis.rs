@@ -42,8 +42,7 @@ impl CollectorHealth {
             .oldest_pending
             .as_ref()
             .map(|oldest| {
-                chrono::DateTime::parse_from_rfc3339(&oldest.queued_at)
-                    .map(|at| at.with_timezone(&chrono::Utc))
+                culprit_model::parse_utc_instant(&oldest.queued_at)
                     .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))
             })
             .transpose()?;
@@ -103,9 +102,9 @@ impl SynthesisHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(latest) = &self.failure_watermark.latest {
-            let at = chrono::DateTime::parse_from_rfc3339(&latest.failed_at)
+            let at = culprit_model::parse_utc_instant(&latest.failed_at)
                 .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-            let elapsed = (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds();
+            let elapsed = (chrono::Utc::now() - at).num_seconds();
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_clock_ahead {}", u8::from(elapsed < 0))
                 .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_age_seconds {}", elapsed.max(0))

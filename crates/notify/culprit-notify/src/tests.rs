@@ -791,7 +791,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     let max_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(43));
     let long_stamp = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
     let batch = AlertBatchInput {
-        evaluated_at: long_stamp.clone(),
+        evaluated_at: max_stamp.clone(),
         incidents: vec![sample_incident("1", "active", &max_stamp, &max_stamp)],
         ..Default::default()
     };
@@ -811,7 +811,7 @@ async fn enqueue_refuses_an_invalid_queue_time_before_changing_a_pending_deliver
     assert_eq!(state.pending_deliveries[0].queued_at, max_stamp);
     let before = state.clone();
     let other_route = [NotificationRoute { name: "new-ops".into(), ..route.clone() }];
-    for rejected in [batch.evaluated_at.as_str(), "2026-11-25T12:00:00−01:00"] {
+    for rejected in [long_stamp.as_str(), "2026-11-25T12:00:00−01:00"] {
         let error = notifier.enqueue_events(&events, &other_route, rejected, &mut state).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(state, before);

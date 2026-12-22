@@ -14,6 +14,6 @@ guard-lines = 9515
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 38
 # Production Rust files that parse RFC 3339 themselves. The goal is 1.
-timestamp-files = 51
+timestamp-files = 37
 
 [loosened]

@@ -176,6 +176,15 @@ impl AnalyticalReadStore for ClickHouseReadStore {
 fn range_parameter(range: &dyn RangeProof) -> BTreeMap<String, String> {
     BTreeMap::from([("range".into(), range.range_id().to_owned())])
 }
+/// The nanoseconds since 1970 that `fromUnixTimestamp64Nano` takes.
+fn nanos(value: &str) -> Result<String> {
+    culprit_model::parse_utc_instant(value)
+        .ok()
+        .and_then(|at| at.timestamp_nanos_opt())
+        .map(|value| value.to_string())
+        .ok_or_else(invalid)
+}
+
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

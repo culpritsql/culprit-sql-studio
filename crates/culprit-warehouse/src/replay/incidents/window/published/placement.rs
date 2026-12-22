@@ -77,7 +77,7 @@ pub(super) fn change(
     };
     let from = after.as_ref().unwrap_or(&at);
     let end = until.as_ref().unwrap_or(&at);
-    let parse = |value: &str| chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid());
+    let parse = |value: &str| culprit_model::parse_utc_instant(value).map_err(|_| invalid());
     if parse(from)? > parse(&at)? || parse(end)? < parse(&at)? {
         return Err(invalid());
     }
@@ -91,8 +91,8 @@ pub(super) fn change(
     })
 }
 fn utc(value: &str) -> Option<String> {
-    let value = chrono::DateTime::parse_from_rfc3339(value).ok()?;
-    (value.offset().local_minus_utc() == 0).then(|| value.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+    let value = culprit_model::parse_zero_offset(value).ok()?;
+    Some(value.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
 }
 fn optional_utc(value: Option<&str>) -> Option<Option<String>> {
     match value {

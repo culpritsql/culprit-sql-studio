@@ -104,9 +104,8 @@ where
     let mut inputs = Vec::with_capacity(originals.len());
     for original in originals {
         let start =
-            chrono::DateTime::parse_from_rfc3339(original.collected_from()).map_err(|_| locate_error!(invalid()))?;
-        let end =
-            chrono::DateTime::parse_from_rfc3339(original.collected_until()).map_err(|_| locate_error!(invalid()))?;
+            culprit_model::parse_utc_instant(original.collected_from()).map_err(|_| locate_error!(invalid()))?;
+        let end = culprit_model::parse_utc_instant(original.collected_until()).map_err(|_| locate_error!(invalid()))?;
         if start > end {
             return Err(locate_error!(invalid()));
         }

@@ -17,8 +17,8 @@ use culprit_evidence::{
     },
 };
 use culprit_model::{
-    DatabaseIdentity, Error, ErrorDetail, ObservationBounds, Result, derived_diagnosis::DerivedInputRole,
-    error_detail::DeliveryProblem, plan::digest, t,
+    DatabaseIdentity, Error, ErrorDetail, Result, derived_diagnosis::DerivedInputRole, error_detail::DeliveryProblem,
+    plan::digest, t,
 };
 use culprit_protocol::{
     DiagnosticAncestryReference, DiagnosticAncestryRole, DiagnosticAncestryTarget, DiagnosticCaptureRef,
@@ -128,10 +128,7 @@ impl<D: ArchiveDomain> EvidenceService<D> {
 }
 
 fn around_clock(at: &str) -> Result<chrono::DateTime<chrono::Utc>> {
-    if at.len() > 64 || ObservationBounds::new(at, at).is_none() {
-        return Err(invalid());
-    }
-    chrono::DateTime::parse_from_rfc3339(at).map(|at| at.with_timezone(&chrono::Utc)).map_err(|_| invalid())
+    culprit_model::parse_utc_instant(at).map_err(|_| invalid())
 }
 
 async fn complete_resource<'a, D: ArchiveDomain>(

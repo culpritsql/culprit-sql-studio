@@ -399,8 +399,7 @@ fn availability_event(
 }
 
 pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
+    culprit_model::parse_utc_instant(value)
         .map_err(|_| culprit_model::Error::invalid(t!("notify.config.invalid_timestamp")))
 }
 

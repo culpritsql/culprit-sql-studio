@@ -1,5 +1,5 @@
 //! Candidate lookup shares native projection and limits with ordinary authenticated reads.
-use super::{ClickHouseReadStore, invalid};
+use super::{ClickHouseReadStore, nanos};
 use crate::{client::QueryRequest, schema::quote};
 use culprit_evidence::analytical::{
     evidence::{IncidentCandidateSelection, IncidentDiscoveryRequest},
@@ -69,11 +69,4 @@ pub(super) async fn read(
         })
         .await?;
     Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })
-}
-fn nanos(value: &str) -> Result<String> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .and_then(|at| at.timestamp_nanos_opt())
-        .map(|value| value.to_string())
-        .ok_or_else(invalid)
 }

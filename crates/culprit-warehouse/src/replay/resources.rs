@@ -213,7 +213,5 @@ fn native_time<D: ArchiveDomain>(source: &D::Source) -> PublishedResourceTime {
 }
 fn utc_bounds(from: &str, until: &str) -> bool {
     ObservationBounds::new(from, until).is_some()
-        && [from, until]
-            .into_iter()
-            .all(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|at| at.offset().local_minus_utc() == 0))
+        && [from, until].into_iter().all(|value| culprit_model::parse_zero_offset(value).is_ok())
 }

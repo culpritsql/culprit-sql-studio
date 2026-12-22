@@ -284,7 +284,7 @@ impl Journal {
                 manifest.range_id,
                 directory,
                 encode(initial)?,
-                chrono::DateTime::parse_from_rfc3339(&manifest.collected_until)
+                culprit_model::parse_utc_instant(&manifest.collected_until)
                     .map_err(|_| locate_error!(integrity()))?
                     .timestamp_millis()
             ],
@@ -728,11 +728,7 @@ mod health_tests {
         assert_eq!(journal.recent_pending(1).unwrap(), expected);
         assert_eq!(
             backlog.oldest_pending_collection_ms,
-            Some(
-                chrono::DateTime::parse_from_rfc3339(&captures[2].manifest().collected_until)
-                    .unwrap()
-                    .timestamp_millis()
-            )
+            Some(culprit_model::parse_utc_instant(&captures[2].manifest().collected_until).unwrap().timestamp_millis())
         );
         let mut statement = journal.connection.prepare(&format!("EXPLAIN QUERY PLAN {BACKLOG_QUERY}")).unwrap();
         let plan = statement

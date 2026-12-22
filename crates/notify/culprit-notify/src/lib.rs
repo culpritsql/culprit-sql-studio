@@ -36,13 +36,11 @@ pub use transport::{
 
 pub const MAX_ALERT_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_ROUTE_NAME_BYTES: usize = 128;
-const MAX_QUEUE_TIMESTAMP_BYTES: usize = 64;
 
 fn valid_queue_timestamp(value: &str) -> bool {
-    value.len() <= MAX_QUEUE_TIMESTAMP_BYTES
-        && value.is_ascii()
+    value.is_ascii()
         && matches!(value.as_bytes().get(10), Some(b'T' | b't'))
-        && chrono::DateTime::parse_from_rfc3339(value).is_ok()
+        && culprit_model::parse_utc_instant(value).is_ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -448,7 +446,7 @@ impl Notifier {
         if !valid_queue_timestamp(queued_at) {
             return Err(Error::invalid(t!(
                 "notify.config.invalid_queue_timestamp",
-                limit = format::bytes(MAX_QUEUE_TIMESTAMP_BYTES as f64)
+                limit = format::bytes(culprit_model::MAX_INSTANT_BYTES as f64)
             )));
         }
         let active_routes: BTreeSet<&str> = routes.iter().map(|r| r.name.as_str()).collect();
