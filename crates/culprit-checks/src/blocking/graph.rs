@@ -1,4 +1,5 @@
 //! Who holds the locks everyone else waits for: a tree for each session at the head of a queue.
+use super::status::blocking_status;
 use super::wording::{advice, lock_phrase, session_headline};
 use culprit_model::{format, t};
 use culprit_protocol::{
@@ -241,6 +242,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
         transaction_ms,
         waiters,
         longest_wait_ms,
+        status: blocking_status(waiters, longest_wait_ms),
         wait_type,
         lock,
         headline,
@@ -253,7 +255,7 @@ fn build_chain_in<Native: Clone, C: BlockingClassifier + ?Sized>(
 mod tests {
     use super::analyze_graph_in;
     use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
-    use culprit_model::dialect::MaintenanceKind;
+    use culprit_model::{dialect::MaintenanceKind, reports::dashboard::TileStatus};
     use culprit_protocol::{
         Session,
         activity::LockWait,
@@ -455,6 +457,17 @@ mod tests {
         unknown.wait_ms = None;
         let sessions = [running("57"), waiter("60", "57"), unknown];
         assert_eq!(analyze(&sessions, &[], &[]).unwrap().chains[0].longest_wait_ms, Some(12_000.0));
+    }
+
+    #[test]
+    fn a_chain_is_as_urgent_as_its_longest_wait() {
+        let status = |wait_ms| {
+            let mut last = waiter("61", "60");
+            last.wait_ms = Some(wait_ms);
+            analyze(&[running("57"), waiter("60", "57"), last], &[], &[]).unwrap().chains[0].status
+        };
+        assert_eq!(status(45_000.0), TileStatus::Bad);
+        assert_eq!(status(100.0), TileStatus::Watch, "the first waiter has waited five seconds");
     }
 
     #[test]

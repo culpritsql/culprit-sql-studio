@@ -1,5 +1,6 @@
 //! Portable right-now (live sessions) dashboard tile.
 
+use crate::blocking::blocking_status;
 use culprit_check_kit::statement_handle::statement_handle;
 use culprit_model::{Profile, catalog_key, changes::short_time, format, profile::SessionActivity, t};
 
@@ -120,11 +121,10 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     let chains = live.chains;
 
     let (status, takeaway) = if let Some(chain) = chains.first() {
-        let status = blocking_status(chain.waiters as usize, chain.longest_wait_ms);
-        (status, chain.headline.clone())
+        (chain.status, chain.headline.clone())
     } else if blocked > 0 {
         (
-            blocking_status(blocked, activity.longest_wait_ms),
+            blocking_status(blocked as u32, activity.longest_wait_ms),
             t!("view.dashboard.now.blocked", n = blocked, count = blocked.to_string()),
         )
     } else if let Some((id, ms)) = activity.oldest_idle.filter(|(_, ms)| *ms >= LONG_IDLE_MS) {
@@ -182,7 +182,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         .map(|c| {
             let mut item = TileItem::new(ItemKind::Session, &c.head, &c.headline);
             item.value = Some(t!("view.dashboard.now.waiting", count = c.waiters.to_string()));
-            item.status = Some(blocking_status(c.waiters as usize, c.longest_wait_ms));
+            item.status = Some(c.status);
             item
         })
         .collect();
@@ -200,19 +200,6 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     let read = t!("view.dashboard.now.read_at", time = short_time(live.taken_at));
     tile.detail = Some(format!("{read} {}", live.notes.join(" ")));
     tile
-}
-
-fn blocking_status(waiters: usize, ms: Option<f64>) -> TileStatus {
-    const BLOCKING_BAD_MS: f64 = 30_000.0;
-    const BLOCKING_WATCH_MS: f64 = 1_000.0;
-    const BLOCKING_WATCH_COUNT: usize = 5;
-    if ms.is_some_and(|ms| ms >= BLOCKING_BAD_MS) {
-        TileStatus::Bad
-    } else if waiters >= BLOCKING_WATCH_COUNT || ms.is_some_and(|ms| ms >= BLOCKING_WATCH_MS) {
-        TileStatus::Watch
-    } else {
-        TileStatus::Info
-    }
 }
 
 /// Re-rank attention whenever the live result replaces the selected dashboard's previous reading.

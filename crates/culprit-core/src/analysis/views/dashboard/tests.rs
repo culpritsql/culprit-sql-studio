@@ -30,6 +30,25 @@ fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
 }
 
 #[test]
+fn a_blocked_chain_has_the_same_status_on_the_tile_as_in_live() {
+    let owner = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
+    let profile = roster.require(&owner).unwrap().spec();
+    for (wait_ms, status) in [(900, TileStatus::Info), (2_000, TileStatus::Watch), (45_000, TileStatus::Bad)] {
+        let mut live: crate::LiveState = serde_json::from_value(serde_json::json!({
+            "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
+            "session_actions_note": null, "blocking": null,
+            "sessions": [{"id": "1", "state": "active"}, {"id": "2", "state": "active", "blocked_by": "1", "wait_ms": wait_ms}]
+        }))
+        .unwrap();
+        live.blocking = crate::blocking::analyze_in(profile, &live.sessions, &[], &[]);
+        assert_eq!(live.blocking.as_ref().unwrap().chains[0].status, status);
+        let tile = super::now(profile, &live);
+        assert_eq!((tile.status, tile.items[0].status), (status, Some(status)), "{wait_ms} ms");
+    }
+}
+
+#[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     use culprit_model::deadlock::{Deadlock, DeadlockPattern, DeadlockReport};
     use culprit_model::i18n;

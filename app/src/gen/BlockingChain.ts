@@ -2,6 +2,7 @@
 import type { BlockNode } from "./BlockNode";
 import type { HeadKind } from "./HeadKind";
 import type { LockWait } from "./LockWait";
+import type { TileStatus } from "./TileStatus";
 
 /**
  * Everyone waiting, directly or through others, on one head blocker.
@@ -19,6 +20,10 @@ transaction_ms: number | null,
  * Distinct session identities waiting behind the head, directly or through others.
  */
 waiters: number, longest_wait_ms: number | null, 
+/**
+ * How urgent this chain is: `info`, `watch` or `bad`.
+ */
+status: TileStatus, 
 /**
  * The wait most of the head's direct waiters report, e.g. `LCK_M_X` or `Lock: transactionid`.
  */

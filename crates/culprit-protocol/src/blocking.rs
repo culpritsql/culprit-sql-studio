@@ -1,7 +1,7 @@
 //! What a read of blocked sessions holds, and what an engine declares about its own locks.
 
-use culprit_model::Profile;
 use culprit_model::profile::blocking_codes;
+use culprit_model::{Profile, reports::dashboard::TileStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -208,6 +208,8 @@ pub struct BlockingChain<Native> {
     /// Distinct session identities waiting behind the head, directly or through others.
     pub waiters: u32,
     pub longest_wait_ms: Option<f64>,
+    /// How urgent this chain is: `info`, `watch` or `bad`.
+    pub status: TileStatus,
     /// The wait most of the head's direct waiters report, e.g. `LCK_M_X` or `Lock: transactionid`.
     pub wait_type: Option<String>,
     /// The lock most of the head's direct waiters want.

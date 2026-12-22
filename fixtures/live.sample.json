@@ -79,6 +79,7 @@
      "transaction_ms": 22410.0,
      "waiters": 2,
      "longest_wait_ms": 20909.0,
+     "status": "watch",
      "wait_type": "LCK_M_U",
      "lock": {
       "session": "76",
@@ -261,6 +262,7 @@
      "transaction_ms": 23541.73,
      "waiters": 2,
      "longest_wait_ms": 21000.0,
+     "status": "watch",
      "wait_type": null,
      "lock": {
       "session": "658",
@@ -449,6 +451,7 @@
      "transaction_ms": 22550.222,
      "waiters": 2,
      "longest_wait_ms": 21053.995,
+     "status": "watch",
      "wait_type": "Lock: transactionid",
      "lock": {
       "session": "3439",

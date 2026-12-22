@@ -52,6 +52,7 @@ export function blockingEvidence(): LiveState {
         transaction_ms: 15000,
         waiters: 2,
         longest_wait_ms: 5000,
+        status: "watch",
         wait_type: "Lock: transactionid",
         lock: null,
         headline: "Native blocking chain",

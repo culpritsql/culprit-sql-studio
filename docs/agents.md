@@ -274,7 +274,7 @@ MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`conn
 ## Blocking and deadlocks
 
 ```sh
-culprit blocking prod --json             # chains under each head blocker: headline, advice, the tree with what each waits for
+culprit blocking prod --json             # chains under each head blocker: status (info, watch or bad), headline, advice, the tree with what each waits for
 culprit deadlocks prod --since 24h --json   # recent deadlocks, explained: pattern, both statements, who was rolled back, fixes
 culprit deadlocks --file deadlock.xdl --json  # explain a saved one: SQL Server .xdl, InnoDB status text, Postgres log lines (- for stdin)
 ```
