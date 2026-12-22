@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use culprit_core::evidence::NativeRange;
 use culprit_core::evidence::{RangeManifest, RecoveryPage};
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::originals::OriginalGroupHeads;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 
@@ -113,17 +114,18 @@ impl RecoveryStore<NativeRange> for ObjectRecoveryStore {
                 "delivery.object_store.retire.store_matches"
             ));
         }
-        let (mut root, etag) = self.root().await?;
-        root.require_owner(fence)?;
+        let mut update = self.begin_update().await?;
+        update.root.require_owner(fence)?;
         let index = self
-            .committed_index(&receipt.range_id, &root)
+            .committed_index(&receipt.range_id, &update.root)
             .await?
             .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.retire.index_exists"))?;
         if index.manifest_digest != receipt.manifest_digest {
             return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
         }
-        root.pending.retire(&receipt.range_id);
-        self.replace_root(&root, &etag).await
+        update.root.pending.retire(&receipt.range_id);
+        update.save().await?;
+        Ok(())
     }
     async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
         if limit == 0 || limit > MAX_RECOVERY_PAGE {
@@ -229,7 +231,7 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Objec
                 "delivery.object_store.commit.contract_matches"
             ));
         }
-        let (mut root, etag) = self.root().await?;
+        let (root, _) = self.root().await?;
         root.require_owner(fence)?;
         let manifest_digest = manifest.digest()?;
         if let Some(existing) = self.committed_index(&manifest.range_id, &root).await? {
@@ -240,71 +242,97 @@ impl culprit_evidence::delivery::mutations::RecoveryWrite<NativeRange> for Objec
             // A root CAS may have succeeded although its HTTP acknowledgement was lost.
             return Ok(self.receipt(&existing));
         }
-        if root.head_id() != expected_head {
-            return Err(locate_error!(DeliveryProblem::Conflict.error()));
-        }
+        require_head(&root, expected_head)?;
         self.verify_staged(manifest, staged).await?;
-        let original_heads = super::super::diagnostic_recovery::validate_staged(self, manifest).await?;
-        for pointer in original_heads {
-            let hash = root.original_groups.observe(&pointer)?;
-            self.immutable(&format!("diagnostic-originals/{hash}.json"), pointer.bytes()?).await?;
-        }
-        root.diagnostic_heads.observe(
-            manifest,
-            &manifest_digest,
-            culprit_core::evidence::diagnostic_completion(&manifest.source),
-        )?;
         self.repair_indexes(&root).await?;
-        for advance in &manifest.advances {
-            if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
-                return Err(locate_error!(DeliveryProblem::Conflict.error()));
-            }
-            root.checkpoints.insert(advance.stream_key.clone(), advance.next.clone());
-        }
-        let sequence = manifest
-            .capture
-            .revision
-            .as_ref()
-            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.revision_exists"))?
-            .sequence
-            .parse::<u64>()
-            .map_err(|_| locate_error!(integrity(), "delivery.object_store.commit.revision_sequence_unsigned"))?;
-        let order = root.head.as_ref().map_or(Ok(1), |head| {
-            head.order
-                .checked_add(1)
-                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.order_fits"))
-        })?;
-        root.pending.observe(
-            order,
-            manifest,
-            culprit_core::telemetry::diagnostic_custody::eligible_manifest(
-                &manifest.source,
-                manifest.investigation.as_ref(),
-                &manifest.reference_coverage,
-            )?,
-            culprit_core::evidence::settled_diagnostic_parent(&manifest.source),
-        )?;
-        let index = CommitIndex {
-            store_id: self.reader.id().to_owned(),
-            order,
-            range_id: manifest.range_id.clone(),
-            manifest_digest,
-            high_sequence: root.high_sequence.max(sequence),
-            previous: root.head_id().map(str::to_owned),
-        };
+        let index = next_index(&root, manifest, manifest_digest)?;
+        let originals = self.stage_originals(root.original_groups, manifest).await?;
         self.immutable(&index.manifest_key(), encode(manifest, MAX_MANIFEST_BYTES)?).await?;
-        root.indexed_order = order - 1;
-        root.high_sequence = root.high_sequence.max(sequence);
-        root.head = Some(index.clone());
-        // This CAS is the sole commit point, including the stream checkpoint advances.
-        self.replace_root(&root, &etag).await?;
+
+        // Retirements can change the pending set while payloads are being read.
+        // Only a new commit can change the diagnostic history or advance a stream.
+        let mut update = self.begin_update().await?;
+        update.root.require_owner(fence)?;
+        require_head(&update.root, index.previous.as_deref())?;
+        update.root.original_groups = originals;
+        append(&mut update.root, manifest, &index)?;
+        let root = update.save().await?;
         // The root already authorizes recovery even if either index write is interrupted.
         self.repair_indexes(&root).await?;
         Ok(self.receipt(&index))
     }
 }
 
+fn require_head(root: &Root, expected: Option<&str>) -> Result<()> {
+    if root.head_id() != expected {
+        return Err(locate_error!(DeliveryProblem::Conflict.error()));
+    }
+    Ok(())
+}
+
+fn next_index(root: &Root, manifest: &RangeManifest, manifest_digest: String) -> Result<CommitIndex> {
+    let sequence = manifest
+        .capture
+        .revision
+        .as_ref()
+        .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.revision_exists"))?
+        .sequence
+        .parse::<u64>()
+        .map_err(|_| locate_error!(integrity(), "delivery.object_store.commit.revision_sequence_unsigned"))?;
+    let order = root.head.as_ref().map_or(Ok(1), |head| {
+        head.order.checked_add(1).ok_or_else(|| locate_error!(integrity(), "delivery.object_store.commit.order_fits"))
+    })?;
+    Ok(CommitIndex {
+        store_id: root.store_id.clone(),
+        order,
+        range_id: manifest.range_id.clone(),
+        manifest_digest,
+        high_sequence: root.high_sequence.max(sequence),
+        previous: root.head_id().map(str::to_owned),
+    })
+}
+
+fn append(root: &mut Root, manifest: &RangeManifest, index: &CommitIndex) -> Result<()> {
+    root.diagnostic_heads.observe(
+        manifest,
+        &index.manifest_digest,
+        culprit_core::evidence::diagnostic_completion(&manifest.source),
+    )?;
+    for advance in &manifest.advances {
+        if root.checkpoints.get(&advance.stream_key) != advance.previous.as_ref() {
+            return Err(locate_error!(DeliveryProblem::Conflict.error()));
+        }
+        root.checkpoints.insert(advance.stream_key.clone(), advance.next.clone());
+    }
+    root.pending.observe(
+        index.order,
+        manifest,
+        culprit_core::telemetry::diagnostic_custody::eligible_manifest(
+            &manifest.source,
+            manifest.investigation.as_ref(),
+            &manifest.reference_coverage,
+        )?,
+        culprit_core::evidence::settled_diagnostic_parent(&manifest.source),
+    )?;
+    root.indexed_order = index.order - 1;
+    root.high_sequence = index.high_sequence;
+    root.head = Some(index.clone());
+    Ok(())
+}
+
 impl ObjectRecoveryStore {
+    async fn stage_originals(
+        &self,
+        mut originals: OriginalGroupHeads,
+        manifest: &RangeManifest,
+    ) -> Result<OriginalGroupHeads> {
+        for pointer in super::super::diagnostic_recovery::validate_staged(self, manifest).await? {
+            let hash = originals.observe(&pointer)?;
+            self.immutable(&format!("diagnostic-originals/{hash}.json"), pointer.bytes()?).await?;
+        }
+        Ok(originals)
+    }
+
     fn receipt(&self, index: &CommitIndex) -> CommitReceipt {
         CommitReceipt {
             store_id: self.reader.id().to_owned(),

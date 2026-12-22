@@ -32,6 +32,27 @@ fn transport_error() -> culprit_model::Error {
 pub struct ObjectRecoveryStore {
     reader: ObjectRecoveryReader,
     transport: Arc<dyn ObjectTransport>,
+    root_writer: tokio::sync::Mutex<()>,
+}
+
+/// One local writer owns the read, change and conditional write. The remote ETag
+/// and owner fence still protect us from another process replacing this owner.
+struct RootUpdate<'a> {
+    store: &'a ObjectRecoveryStore,
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    root: Root,
+    etag: String,
+}
+
+impl RootUpdate<'_> {
+    async fn save(self) -> Result<Root> {
+        self.root.validate(self.store.reader.contract())?;
+        let bytes = encode(&self.root, MAX_ROOT_BYTES)?;
+        match self.store.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(&self.etag)).await? {
+            ObjectWrite::Written => Ok(self.root),
+            ObjectWrite::ConditionNotMet => Err(locate_error!(DeliveryProblem::Conflict.error())),
+        }
+    }
 }
 impl std::ops::Deref for ObjectRecoveryStore {
     type Target = ObjectRecoveryReader;
@@ -47,27 +68,26 @@ impl ObjectRecoveryStore {
         if !matches!(transport.put(ROOT_KEY, bytes, WriteCondition::Absent).await?, ObjectWrite::Written) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
-        Ok(Self {
-            reader: ObjectRecoveryReader::from_namespace(transport.clone(), contract, root.store_id)?,
-            transport,
-        })
+        let reader = ObjectRecoveryReader::from_namespace(transport.clone(), contract, root.store_id)?;
+        Ok(Self::new(reader, transport))
     }
 
-    async fn replace_root(&self, root: &Root, etag: &str) -> Result<()> {
-        root.validate(self.reader.contract())?;
-        let bytes = encode(root, MAX_ROOT_BYTES)?;
-        match self.transport.put(ROOT_KEY, bytes, WriteCondition::Matches(etag)).await? {
-            ObjectWrite::Written => Ok(()),
-            ObjectWrite::ConditionNotMet => Err(locate_error!(DeliveryProblem::Conflict.error())),
-        }
+    fn new(reader: ObjectRecoveryReader, transport: Arc<dyn ObjectTransport>) -> Self {
+        Self { reader, transport, root_writer: tokio::sync::Mutex::new(()) }
+    }
+
+    async fn begin_update(&self) -> Result<RootUpdate<'_>> {
+        let guard = self.root_writer.lock().await;
+        let (root, etag) = self.root().await?;
+        Ok(RootUpdate { store: self, _guard: guard, root, etag })
     }
     /// Call once during explicit owner startup. There is no lease-expiry takeover or automatic reacquisition.
     pub async fn acquire(&self) -> Result<Fence> {
-        let (mut root, etag) = self.root().await?;
-        root.epoch = root.epoch.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
+        let mut update = self.begin_update().await?;
+        update.root.epoch = update.root.epoch.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
         let token = crate::collector::durable_fs::random_id()?;
-        root.token = Some(token.clone());
-        self.replace_root(&root, &etag).await?;
+        update.root.token = Some(token.clone());
+        let root = update.save().await?;
         Fence::issued(root.epoch, token, self.reader.id().to_owned())
     }
     pub async fn checkpoint(&self, key: &str) -> Result<Option<String>> {
@@ -153,7 +173,7 @@ impl ObjectRecoveryStore {
 
     pub async fn open(transport: Arc<dyn ObjectTransport>, contract: Contract) -> Result<Self> {
         let reader = ObjectRecoveryReader::open(transport.clone(), contract).await?;
-        Ok(Self { reader, transport })
+        Ok(Self::new(reader, transport))
     }
 }
 

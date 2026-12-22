@@ -5,9 +5,59 @@ use super::*;
 use culprit_core::telemetry::DIAGNOSTIC_CONTROLLER_VERSION;
 use culprit_model::{error_detail::DeliveryProblem, plan::digest};
 
+async fn publish(
+    directory: &Path,
+    store: Arc<ObjectRecoveryStore>,
+    range: &culprit_core::evidence::CommittedRange,
+) -> super::super::sink::PublishedRange {
+    use crate::collector::delivery::{file_sink::FileTelemetrySink, sink::*};
+    let sink = FileTelemetrySink::create(&directory.join("warehouse"), contract(), store).unwrap();
+    let attempt = DeliveryAttempt::new(1).unwrap();
+    dispatch_range(&sink, range, &attempt).await.unwrap();
+    let verified = verify(&sink, range, VerificationBudget::default()).await.unwrap();
+    sink.publish(&verified, &attempt).await.unwrap();
+    read_publication(&sink, range).await.unwrap()
+}
+
+#[tokio::test]
+async fn publication_retirement_waits_for_the_local_commit_and_preserves_its_new_pending_range() {
+    let directory = tempfile::tempdir().unwrap();
+    let (blobs, store, fence) = fixture().await;
+    let store = Arc::new(store);
+    let first = prepared(directory.path(), 1);
+    let range = stage_and_commit(&*store, &fence, None, &first).await.unwrap();
+    let publication = publish(directory.path(), store.clone(), &range).await;
+    let second = prepared(directory.path(), 2);
+    let pause = Arc::new(Pause::default());
+    *blobs.1.lock().unwrap() = Some(pause.clone());
+    let append = stage_and_commit(&*store, &fence, Some(&range.manifest().range_id), &second);
+    let acknowledge = async {
+        pause.entered.notified().await;
+        // The commit is paused inside the conditional write. Ordinary readers
+        // can still see the previous head, but retirement must use the new one.
+        assert_eq!(store.checkpoint_head().await.unwrap().as_ref(), Some(&range.manifest().range_id));
+        let reads = blobs.root_reads();
+        let mut retire = std::pin::pin!(store.retire(&fence, &publication));
+        tokio::select! {
+            biased;
+            _ = &mut retire => panic!("retirement raced a local commit"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(blobs.root_reads(), reads);
+        pause.release.notify_one();
+        retire.await.unwrap();
+    };
+    let (committed, ()) = tokio::join!(append, acknowledge);
+    committed.unwrap();
+
+    let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
+    let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
+    assert_eq!(pending.ranges, [second.manifest().clone()]);
+    assert_eq!(reopened.recover(None, 128).await.unwrap().ranges.len(), 2);
+}
+
 #[tokio::test]
 async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledgement_without_erasing_history() {
-    use crate::collector::delivery::{file_sink::FileTelemetrySink, sink::*};
     let root = tempfile::tempdir().unwrap();
     let blobs = Arc::new(MemoryBlobs::default());
     let store = Arc::new(ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap());
@@ -18,12 +68,7 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     stage_and_commit(&*store, &stale, Some(&range.manifest().range_id), &second).await.unwrap();
     let before = store.pending_ranges(None, 1, RecoveryOrder::OldestFirst).await.unwrap();
     assert!(before.next_cursor.is_some());
-    let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
-    let attempt = DeliveryAttempt::new(1).unwrap();
-    dispatch_range(&sink, &range, &attempt).await.unwrap();
-    let verified = verify(&sink, &range, VerificationBudget::default()).await.unwrap();
-    sink.publish(&verified, &attempt).await.unwrap();
-    let publication = read_publication(&sink, &range).await.unwrap();
+    let publication = publish(root.path(), store.clone(), &range).await;
     let fence = store.acquire().await.unwrap();
     assert_eq!(problem(store.retire(&stale, &publication).await.err().unwrap()), DeliveryProblem::Fenced);
     blobs.fail(ROOT_KEY, false);
@@ -272,13 +317,14 @@ async fn namespace_creation_and_contract_identity_are_explicit() {
 async fn a_late_commit_from_a_replaced_owner_loses_the_checkpoint_compare_and_swap() {
     let temp = tempfile::TempDir::new().unwrap();
     let (blobs, store, stale) = fixture().await;
+    let replacement = ObjectRecoveryStore::open(blobs.clone(), contract()).await.unwrap();
     let first = prepared(temp.path(), 1);
     let pause = Arc::new(Pause::default());
     *blobs.1.lock().unwrap() = Some(pause.clone());
     let delayed = async { stage_and_commit(&store, &stale, None, &first).await };
     let replace_owner = async {
         pause.entered.notified().await;
-        let current = store.acquire().await.unwrap();
+        let current = replacement.acquire().await.unwrap();
         pause.release.notify_one();
         current
     };
