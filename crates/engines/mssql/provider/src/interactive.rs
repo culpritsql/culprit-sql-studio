@@ -3,7 +3,7 @@ use crate::{
     conn::{MsClient, Pool, SessionKind},
     read::{CANCELLATION_DRAIN_GRACE, STREAMING_DRAIN_GRACE, stop_confirmed},
 };
-use culprit_model::{Result, i18n::LanguageContext};
+use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use futures_util::future::BoxFuture;
 use std::{
@@ -14,9 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
-
-/// SQL Server's confirmation comes after every row it had already sent, which can be several megabytes.
-const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How far a statement has come, and whether to go on with it.
 #[derive(Default)]
@@ -112,7 +109,8 @@ async fn settle<T: Send>(
         }
     };
     // An error can arrive while the rest of a batch still runs. Only the acknowledgement proves that nothing does.
-    if result.is_ok() || stop_confirmed(&mut client, CONFIRMATION_TIMEOUT).await {
+    // It comes after every row SQL Server had already sent, which can be several megabytes.
+    if result.is_ok() || stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await {
         (result, SourceShutdown::Quiescent)
     } else {
         (Err(CollectionStop::CancellationUnconfirmed.error()), SourceShutdown::Unconfirmed)

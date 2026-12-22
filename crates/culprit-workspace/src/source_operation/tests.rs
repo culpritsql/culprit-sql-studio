@@ -9,6 +9,7 @@ use culprit_model::{
     AuthKind, EngineId, ServerInfo,
     error::{Error, ErrorCode},
     interactive::{ExplainMode, ResultSet},
+    limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
@@ -48,6 +49,8 @@ struct State {
     poison_snapshot: AtomicBool,
     poison_enrichment: AtomicBool,
     changes_denied: AtomicBool,
+    /// Statements run past their limit. The server then takes a few seconds to confirm that they stopped.
+    outlasts_limit: AtomicBool,
     live_timeout: AtomicBool,
     malformed_discovery: AtomicBool,
     discovery_denied: AtomicBool,
@@ -56,6 +59,15 @@ struct State {
     entered: tokio::sync::Notify,
 }
 struct FixtureProvider(Arc<State>);
+impl FixtureProvider {
+    async fn work(&self, limit: std::time::Duration) -> Result<()> {
+        if self.0.outlasts_limit.load(Ordering::Acquire) {
+            tokio::time::sleep(limit + std::time::Duration::from_millis(5_750)).await;
+            return Err(CollectionStop::TimedOut.error());
+        }
+        Ok(())
+    }
+}
 #[async_trait]
 impl TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
@@ -166,8 +178,9 @@ impl Provider for FixtureProvider {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
-    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+    async fn explain(&self, _: &str, mode: ExplainMode) -> Result<Plan> {
         self.0.explains.fetch_add(1, Ordering::Relaxed);
+        self.work(if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT }).await?;
         self.0.plan.lock().unwrap().clone().ok_or_else(unused)
     }
     async fn explain_hypothetical(&self, _: &str, _: &[String]) -> Result<Plan> {
@@ -190,12 +203,19 @@ impl Provider for FixtureProvider {
         }
         Ok(None)
     }
+    async fn preview(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.reads.fetch_add(1, Ordering::Relaxed);
+        self.work(PREVIEW_TIMEOUT).await?;
+        Err(unused())
+    }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.reads.fetch_add(1, Ordering::Relaxed);
+        self.work(QUERY_TIMEOUT).await?;
         Err(unused())
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.writes.fetch_add(1, Ordering::Relaxed);
+        self.work(QUERY_TIMEOUT).await?;
         if self.0.pause_write.load(Ordering::Acquire) {
             self.0.write_entered.notify_one();
             self.0.write_release.notified().await;
@@ -208,6 +228,37 @@ impl Provider for FixtureProvider {
             });
         }
         Err(unused())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_statement_stopped_at_its_limit_leaves_the_connection_usable() {
+    let sql = "SELECT 1";
+    for call in ["read", "preview", "change", "estimated plan", "measured plan"] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        let ws = configured(home.path(), &state);
+        let connections = ws.connections();
+        let pilot = connections.select("pilot").unwrap();
+        let execution = ws.execution();
+        state.outlasts_limit.store(true, Ordering::Release);
+        let error = match call {
+            "read" => execution.run_read("pilot", sql, 10).await.map(drop),
+            "preview" => execution.read_on("pilot", None, sql, 10, true).await.map(drop),
+            "change" => execution.run("pilot", "UPDATE orders SET status = 1", 10, true).await.map(drop),
+            "estimated plan" => execution.explain(&pilot, sql, ExplainMode::Estimated, true).await.map(drop),
+            _ => execution.explain(&pilot, sql, ExplainMode::Analyze, true).await.map(drop),
+        }
+        .unwrap_err();
+        assert_eq!(
+            error.detail,
+            Some(culprit_model::error::ErrorDetail::CollectionStopped(CollectionStop::TimedOut)),
+            "{call}: the provider's confirmation arrived"
+        );
+        state.outlasts_limit.store(false, Ordering::Release);
+        let reads = state.reads.load(Ordering::Relaxed);
+        assert_eq!(execution.run_read("pilot", sql, 10).await.unwrap_err().code, unused().code, "{call}");
+        assert_eq!(state.reads.load(Ordering::Relaxed), reads + 1, "{call}: the next read was refused");
     }
 }
 

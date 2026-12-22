@@ -11,7 +11,7 @@ use std::{
 
 pub(crate) use culprit_mysql_knowledge::reads::session::VERSION_SQL as VERSION;
 pub(crate) const AUTOCOMMIT: &str = "SET SESSION autocommit = 1";
-pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = culprit_model::limits::STOP_CONFIRMATION_TIMEOUT;
 /// How long after the server's own limit Culprit cancels a statement itself.
 pub(super) const STATEMENT_GRACE: Duration = Duration::from_millis(250);
 const READ_ONLY: &str = "START TRANSACTION READ ONLY";

@@ -3,7 +3,7 @@
 
 use culprit_model::{
     error::Result,
-    limits::{QUERY_TIMEOUT, timeout_error},
+    limits::{QUERY_TIMEOUT, SETTLEMENT_ALLOWANCE, timeout_error},
 };
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
@@ -68,8 +68,9 @@ async fn run_blocking<T: Send + 'static>(
     .map_err(|_| culprit_model::error::Error::internal(culprit_model::t!("engine.operation.stopped")))?
 }
 
-pub(crate) async fn run<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    within(QUERY_TIMEOUT, future).await
+/// A statement whose provider stops it at `limit`. The provider is dropped only when its proof of that is overdue.
+pub(crate) async fn statement<T>(limit: Duration, future: impl Future<Output = Result<T>>) -> Result<T> {
+    within(limit + SETTLEMENT_ALLOWANCE, future).await
 }
 
 pub(crate) async fn within<T>(timeout: Duration, future: impl Future<Output = Result<T>>) -> Result<T> {
@@ -105,7 +106,9 @@ mod tests {
         assert_eq!(error.code, culprit_model::error::ErrorCode::Timeout);
         assert!(dropped.load(Ordering::Acquire));
         let error =
-            run(async { Err::<(), _>(culprit_model::error::Error::invalid("bad statement")) }).await.unwrap_err();
+            statement(QUERY_TIMEOUT, async { Err::<(), _>(culprit_model::error::Error::invalid("bad statement")) })
+                .await
+                .unwrap_err();
         assert_eq!(error.code, culprit_model::error::ErrorCode::InvalidInput);
     }
 
@@ -114,7 +117,7 @@ mod tests {
         let dropped = Arc::new(AtomicBool::new(false));
         let owned = Dropped(dropped.clone());
         let (started, ready) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(run(async move {
+        let task = tokio::spawn(statement(QUERY_TIMEOUT, async move {
             let _owned = owned;
             let _ = started.send(());
             std::future::pending::<Result<()>>().await

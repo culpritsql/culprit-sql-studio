@@ -317,7 +317,7 @@ impl Execution<'_> {
         guard_execution_in(&info, sql, mode == ExplainMode::Analyze, engine)?;
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(
+        let result = crate::operation::statement(
             if mode == ExplainMode::Analyze {
                 culprit_model::limits::QUERY_TIMEOUT
             } else {
@@ -1054,7 +1054,7 @@ impl Execution<'_> {
         let provider = observed.provider();
         let result = self.connections.forget_rejected(
             route,
-            crate::operation::run(async {
+            crate::operation::statement(culprit_model::limits::QUERY_TIMEOUT, async {
                 *dispatched = true;
                 provider.execute(sql, limit).await
             })
@@ -1100,7 +1100,7 @@ impl Execution<'_> {
         let statement = culprit_model::sql::read_only_statement_for_grammar(sql, engine)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = crate::operation::within(
+        let result = crate::operation::statement(
             if preview { culprit_model::limits::PREVIEW_TIMEOUT } else { culprit_model::limits::QUERY_TIMEOUT },
             async {
                 // The server's own parser has the last word where it can give one (SQL Server compiles the text under SHOWPLAN):

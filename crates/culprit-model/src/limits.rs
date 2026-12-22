@@ -73,6 +73,11 @@ pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 /// A table preview, enforced by the engine itself where it can (statement or session timeout, SQLite's progress
 /// handler, SQL Server's Attention).
 pub const PREVIEW_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a provider waits for the server to confirm that a statement it stopped no longer runs.
+pub const STOP_CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How much longer than a statement's limit its caller waits for the provider, which stops the statement and gets the
+/// confirmation in that time. A caller that leaves at the limit itself can never know whether the statement stopped.
+pub const SETTLEMENT_ALLOWANCE: Duration = STOP_CONFIRMATION_TIMEOUT.saturating_add(Duration::from_secs(3));
 
 /// Retained display rows, independent of the driver's buffering. A rejected row ends retention, never execution:
 /// network drivers must still drain completion and errors before a write can be reported as successful.
