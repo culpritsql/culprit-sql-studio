@@ -46,7 +46,7 @@ impl QueueLock for super::NativeLockEvidence {
 pub fn metadata_queue(frame: &ActivityFrameEvidence<'_>) -> Result<MetadataQueueEvidence> {
     let point = frame.blocking_frame();
     let Some((_, _, header)) = frame.source().metadata_lock_context() else {
-        return point.metadata_queue();
+        return culprit_checks::blocking::metadata_queue(&point);
     };
     if !header.accepts_frame(frame) {
         return Err(culprit_model::error_detail::CollectionStop::InvalidPage.error());
