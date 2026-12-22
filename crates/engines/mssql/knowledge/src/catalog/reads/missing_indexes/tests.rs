@@ -26,6 +26,14 @@ async fn no_recommendations_require_no_query_association_read() {
     assert!(read.indexes.is_empty() && read.query_link_failure.is_none());
     assert_eq!(reader.calls.len(), 1);
 }
+/// The server is asked for one request more than fits, so an answer that was cut short is never taken for all of them.
+#[tokio::test]
+async fn one_request_over_the_limit_refuses_the_list() {
+    let mut reader = FakeRead::new(vec![Ok(vec![row(), replace(&row(), &[("group_handle", Val::Int(9))])])]);
+    let error = read(&mut reader, 1).await.err().unwrap();
+    assert_eq!(error.detail, CollectionStop::RowLimit.error().detail);
+    assert!(matches!(reader.calls[0].parameters.as_slice(), [SqlParameter::Integer(2)]));
+}
 #[tokio::test]
 async fn native_links_are_database_scoped_deduplicated_and_attached_to_known_groups() {
     let hash = "0x0123456789ABCDEF";
