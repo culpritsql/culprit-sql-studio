@@ -25,8 +25,12 @@ fn fixture_owner_nonce(owner: &str) -> bool {
 use culprit_mysql_knowledge::reads::acquire::pressure;
 mod preview;
 use culprit_mysql_knowledge::reads::acquire::probe;
+#[cfg(test)]
+mod interactive_tests;
 mod progress;
 mod read;
+#[cfg(test)]
+mod scripted_server;
 use culprit_mysql_knowledge::reads::acquire::recorded;
 mod rows;
 #[cfg(test)]
@@ -37,7 +41,6 @@ pub mod sources;
 mod telemetry;
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::rows::Value;
 use culprit_model::{
@@ -48,16 +51,16 @@ use culprit_model::{
     t,
 };
 use culprit_protocol::connection::ConnectionSpec;
-use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
+use culprit_protocol::{CollectionStop, SessionActionOutcome, SessionActionTarget};
 use mysql_async::Conn;
 use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use serde_json::Value as Json;
 
-use connect::{Connector, Flavor, Scope, map_error};
+use connect::{Connector, Flavor, Scope};
 pub use native::locks::LiveLockWait;
 pub use native_plan::MysqlPlan;
-use rows::{explain_one, tagged, value_text};
+use rows::value_text;
 
 /// The host measures the published scan envelope while the native read still owns settlement.
 pub use collect::ScanEventWireValidation;
@@ -110,20 +113,6 @@ impl MysqlProvider {
         Ok(Self { connector: Arc::new(connector), environment: spec.environment })
     }
 
-    async fn read(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
-        let mut conn = self.connector.connect(Scope::Database).await?;
-        let started = Instant::now();
-        conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
-        let result = run_in_transaction(&mut conn, statement, limit, false).await;
-        let rollback = conn.query_drop(tagged("ROLLBACK")).await;
-        let mut result = result?;
-        rollback.map_err(map_error)?;
-        let _ = conn.disconnect().await;
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        Ok(result)
-    }
-
     /// The plan, tagged with the server's version so its notes can say what this version can and can't measure.
     fn versioned(&self, mut plan: MysqlPlan) -> Result<MysqlPlan> {
         if let Some(version) = self.connector.version() {
@@ -141,23 +130,16 @@ impl MysqlProvider {
     async fn explain_statement(&self, sql: &str, mode: ExplainMode) -> Result<MysqlPlan> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
         let schema = self.connector.database.as_deref();
-        let mut conn = self.connector.connect(Scope::Database).await?;
-        let flavor = self.connector.flavor();
         match mode {
             ExplainMode::Estimated => {
                 let verb = leading_verb(statement);
-                if !EXPLAINABLE.contains(&verb.as_str()) {
-                    return Err(cant_explain(flavor, &verb));
-                }
-                if flavor == Flavor::Mysql {
-                    let _ = conn.query_drop(tagged("SET SESSION explain_json_format_version = 1")).await;
-                }
-                let row = match explain_one(
-                    &mut read::Borrowed(&mut conn),
-                    &culprit_mysql_knowledge::workload::explain_estimated_sql(statement),
-                )
-                .await
-                {
+                let request = culprit_mysql_knowledge::workload::explain_estimated_sql(statement);
+                let explainable = EXPLAINABLE.contains(&verb.as_str());
+                let refused = verb.clone();
+                let request = move |connector: &Connector| {
+                    if explainable { Ok(request) } else { Err(cant_explain(connector.flavor(), &refused)) }
+                };
+                let row = match read::explain(self.connector.clone(), request, false).await {
                     // Culprit's sessions are read-only (EXPLAIN can evaluate stored functions), and the server refuses
                     // to plan a write inside one. Nothing would have been written: say what happened instead.
                     Err(e)
@@ -168,7 +150,7 @@ impl MysqlProvider {
                                 )
                             }) =>
                     {
-                        return Err(no_plan_for_write(flavor, &verb, lower_starts_values(statement)));
+                        return Err(no_plan_for_write(self.connector.flavor(), &verb, lower_starts_values(statement)));
                     }
                     result => result?.ok_or_else(|| no_plan(PlanCommand::Explain))?,
                 };
@@ -183,19 +165,20 @@ impl MysqlProvider {
                 .and_then(|plan| self.versioned(plan))
             }
             ExplainMode::Analyze => {
-                if !self.connector.measures_runs() {
-                    return Err(cant_measure(self.connector.version().unwrap_or_default()));
-                }
-                if !culprit_model::sql::reads_only_for_grammar(statement, self.connector.owner) {
-                    return Err(analyze_reads_only());
-                }
-                let sql = culprit_mysql_knowledge::workload::explain_analyze_sql(flavor, statement);
-                conn.query_drop(tagged("START TRANSACTION READ ONLY")).await.map_err(map_error)?;
-                let result = explain_one(&mut read::Borrowed(&mut conn), &sql).await;
-                let rollback = conn.query_drop(tagged("ROLLBACK")).await;
-                let row = result?.ok_or_else(|| no_plan(PlanCommand::Analyze))?;
-                rollback.map_err(map_error)?;
-                match flavor {
+                let measured = statement.to_owned();
+                let request = move |connector: &Connector| {
+                    if !connector.measures_runs() {
+                        return Err(cant_measure(connector.version().unwrap_or_default()));
+                    }
+                    if !culprit_model::sql::reads_only_for_grammar(&measured, connector.owner) {
+                        return Err(analyze_reads_only());
+                    }
+                    Ok(culprit_mysql_knowledge::workload::explain_analyze_sql(connector.flavor(), &measured))
+                };
+                let row = read::explain(self.connector.clone(), request, true)
+                    .await?
+                    .ok_or_else(|| no_plan(PlanCommand::Analyze))?;
+                match self.connector.flavor() {
                     Flavor::Mysql => {
                         let tree = row.text("explain").ok_or_else(|| no_plan(PlanCommand::ExplainAnalyze))?;
                         crate::native_plan::parse_tree(&tree, Some(statement), schema)
@@ -288,6 +271,7 @@ impl MysqlProvider {
         self.explain(&text, ExplainMode::Estimated).await.map_err(|e| {
             if !fingerprint::has_placeholders(&text)
                 || !matches!(e.code, ErrorCode::QueryFailed | ErrorCode::InvalidInput)
+                || CollectionStop::from_error(&e) == CollectionStop::CancellationUnconfirmed
             {
                 return e;
             }
@@ -380,7 +364,8 @@ impl MysqlProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        self.read(sql, limit).await
+        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.connector.owner)?;
+        read::statement(self.connector.clone(), statement.to_owned(), limit, read::StatementKind::Read).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
@@ -390,22 +375,7 @@ impl MysqlProvider {
 
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner.grammar())?;
-        let mut conn = self.connector.connect(Scope::Database).await?;
-        let started = Instant::now();
-        // Sessions open read-only; a write the person chose to run gets a read-write session and commits (autocommit).
-        let result = async {
-            conn.query_drop(tagged("SET SESSION TRANSACTION READ WRITE")).await.map_err(map_error)?;
-            // MySQL's timeout only stops SELECTs; MariaDB's stops anything, so it is lifted for a change the person ran.
-            if let Some(lift) = connect::lift_session_timeout_sql(self.connector.flavor()) {
-                conn.query_drop(tagged(lift)).await.map_err(map_error)?;
-            }
-            run_in_transaction(&mut conn, statement, limit, true).await
-        }
-        .await;
-        let _ = conn.disconnect().await;
-        let mut result = result?;
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        Ok(result)
+        read::statement(self.connector.clone(), statement.to_owned(), limit, read::StatementKind::Change).await
     }
 }
 
@@ -491,19 +461,6 @@ fn result_messages(count: u64, notice: Option<String>, columns: bool, committed:
 /// The driver enables multi-statements. Culprit checks the boundary under both backslash modes and refuses
 /// executable comments before sending SQL.
 /// `committed`: a change the person ran, which commits as it finishes (autocommit).
-async fn run_in_transaction(conn: &mut Conn, statement: &str, limit: usize, committed: bool) -> Result<ResultSet> {
-    read_result(conn, &tagged(statement), limit, committed).await.map_err(map_error)
-}
-
-async fn read_result(
-    conn: &mut Conn,
-    tagged_statement: &str,
-    limit: usize,
-    committed: bool,
-) -> mysql_async::Result<ResultSet> {
-    read_result_tracked(conn, tagged_statement, limit, committed, &culprit_read::ReadProgress::default()).await
-}
-
 async fn read_result_tracked(
     conn: &mut Conn,
     tagged_statement: &str,

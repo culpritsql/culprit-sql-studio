@@ -12,7 +12,11 @@ use std::{
 pub(crate) use culprit_mysql_knowledge::reads::session::VERSION_SQL as VERSION;
 pub(crate) const AUTOCOMMIT: &str = "SET SESSION autocommit = 1";
 pub(super) const ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(5);
-pub(super) const PREVIEW_EXECUTION_GRACE: Duration = Duration::from_millis(250);
+/// How long after the server's own limit Culprit cancels a statement itself.
+pub(super) const STATEMENT_GRACE: Duration = Duration::from_millis(250);
+const READ_ONLY: &str = "START TRANSACTION READ ONLY";
+/// The server can't prepare this statement (some versions can't prepare every EXPLAIN).
+const CANNOT_PREPARE: u32 = 1295;
 
 pub(super) struct Request {
     pub sql: String,
@@ -29,10 +33,11 @@ pub(super) struct Task<O> {
     pub accounting: Accounting,
 }
 #[async_trait::async_trait]
-pub(super) trait Operation: Send {
+pub(super) trait Operation: Send + Sync {
     type Output: Send;
-    fn requires_server_timeout(&self) -> bool {
-        true
+    /// A person's statement runs on servers that refuse the optional session settings, and can return large values.
+    fn person_started(&self) -> bool {
+        false
     }
     async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output>;
 }
@@ -82,14 +87,8 @@ impl<O: Operation> Task<O> {
         };
         let result = async {
             if !peer.initialized {
-                initialize(
-                    &mut peer.client,
-                    &self.connector,
-                    self.scope,
-                    self.operation.requires_server_timeout(),
-                    &mut phase,
-                )
-                .await?;
+                initialize(&mut peer.client, &self.connector, self.scope, self.operation.person_started(), &mut phase)
+                    .await?;
                 peer.initialized = true;
             }
             self.operation.execute(&mut peer.client, &mut phase, &self.connector).await
@@ -117,8 +116,10 @@ impl<O: Operation> Task<O> {
         self.accounting.publish();
         let result = if control {
             self.connector.connect_for_cancellation().await
-        } else {
+        } else if !self.operation.person_started() {
             self.connector.connect_unconfigured().await
+        } else {
+            self.connector.connect_for_person().await
         };
         if result.is_ok() {
             self.accounting.acquired(attempt.as_ref());
@@ -190,6 +191,19 @@ pub(super) struct Phase<'a> {
     profile: Option<&'a culprit_read::NativeProfileGuard>,
 }
 impl Phase<'_> {
+    /// The same connection and shutdown state under another time limit.
+    fn with_accounting<'b>(&'b mut self, accounting: &'b Accounting) -> Phase<'b> {
+        Phase {
+            control: self.control,
+            cancellation: self.cancellation,
+            marker: self.marker,
+            connection_id: self.connection_id,
+            accounting,
+            shutdown: self.shutdown,
+            interrupted: self.interrupted,
+            profile: self.profile,
+        }
+    }
     async fn optional_setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
         match self.setup(client, sql).await {
             Err(error)
@@ -269,15 +283,67 @@ impl Phase<'_> {
         self.accounting.publish();
         result
     }
-    async fn rows(&mut self, client: &mut Conn, request: &Request, output: RowOutput<Rec>) -> Result<Vec<Rec>> {
-        let retention = output.retention_control();
-        let sql = format!(
+    async fn explain(&mut self, client: &mut Conn, sql: String) -> Result<Option<Rec>> {
+        let mut request = Request {
+            sql,
+            parameters: vec![],
+            row_limit: 1,
+            byte_limit: culprit_model::limits::MAX_RESULT_BYTES,
+            prepared: true,
+        };
+        let statement = match self.prepare(client, &request).await {
+            Ok(statement) => statement,
+            Err(error)
+                if error.diagnostic().and_then(|detail| detail.native_code())
+                    == Some(culprit_model::error::DatabaseCode::Number(CANNOT_PREPARE)) =>
+            {
+                request.prepared = false;
+                return Ok(self.rows(client, &request, RowOutput::buffered()).await?.pop());
+            }
+            Err(error) => return Err(error),
+        };
+        if statement.num_params() > 0 {
+            let missing =
+                mysql_async::DriverError::StmtParamsMismatch { required: statement.num_params(), supplied: 0 };
+            return Err(crate::connect::map_explain_error(missing.into()));
+        }
+        Ok(self.prepared_rows(client, &statement, &request, RowOutput::buffered()).await?.pop())
+    }
+    fn tagged(&self, request: &Request) -> String {
+        format!(
             "{} /* culprit:monitor */ /* culprit:template:{} */ {}",
             self.marker,
             culprit_model::plan::digest(request.sql.as_bytes()),
             request.sql
-        );
+        )
+    }
+    async fn prepare(&mut self, client: &mut Conn, request: &Request) -> Result<mysql_async::Statement> {
+        let sql = self.tagged(request);
+        let progress = ReadProgress::default();
+        let (_, receiver) = mpsc::channel(1);
+        let retention = culprit_driver_stream::RetentionControl::default();
+        self.run(&request.sql, async { client.prep(sql).await.map(Ok) }, receiver, &progress, retention).await
+    }
+    async fn prepared_rows(
+        &mut self,
+        client: &mut Conn,
+        statement: &mysql_async::Statement,
+        request: &Request,
+        output: RowOutput<Rec>,
+    ) -> Result<Vec<Rec>> {
+        let retention = output.retention_control();
+        let progress = ReadProgress::default();
+        let (limits, receiver) = mpsc::channel(1);
+        let work = async {
+            let result = client.exec_iter(statement, crate::rows::wire_parameters(&request.parameters)).await?;
+            drain(result, request, &progress, limits, output).await
+        };
+        self.run(&request.sql, work, receiver, &progress, retention).await
+    }
+    async fn rows(&mut self, client: &mut Conn, request: &Request, output: RowOutput<Rec>) -> Result<Vec<Rec>> {
         if request.parameters.is_empty() && !request.prepared {
+            let retention = output.retention_control();
+            let sql = self.tagged(request);
             let progress = ReadProgress::default();
             let (limits, receiver) = mpsc::channel(1);
             let work = async {
@@ -288,18 +354,8 @@ impl Phase<'_> {
         } else {
             // Preparation and execution are separate phases: cancellation cannot finish PREPARE and then dispatch
             // a fresh EXECUTE while consuming the original response for shutdown confirmation.
-            let progress = ReadProgress::default();
-            let (_, receiver) = mpsc::channel(1);
-            let statement = self
-                .run(&request.sql, async { client.prep(sql).await.map(Ok) }, receiver, &progress, retention.clone())
-                .await?;
-            let progress = ReadProgress::default();
-            let (limits, receiver) = mpsc::channel(1);
-            let work = async {
-                let result = client.exec_iter(&statement, crate::rows::wire_parameters(&request.parameters)).await?;
-                drain(result, request, &progress, limits, output).await
-            };
-            self.run(&request.sql, work, receiver, &progress, retention).await
+            let statement = self.prepare(client, request).await?;
+            self.prepared_rows(client, &statement, request, output).await
         }
     }
     async fn setup(&mut self, client: &mut Conn, sql: String) -> Result<()> {
@@ -319,53 +375,103 @@ impl Phase<'_> {
     }
 }
 
-pub(super) struct Preview {
+/// A statement a person started, and what it may do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatementKind {
+    /// A table preview: a read with a short limit of its own.
+    Preview,
+    Read,
+    /// A change the person confirmed. It commits as it finishes.
+    Change,
+}
+pub(super) struct Statement {
     pub sql: String,
     pub limit: usize,
+    pub kind: StatementKind,
+    /// Replaces the preview's server-side limit in tests.
     pub setting: Option<String>,
 }
 #[async_trait::async_trait]
-impl Operation for Preview {
+impl Operation for Statement {
     type Output = culprit_model::interactive::ResultSet;
-    fn requires_server_timeout(&self) -> bool {
-        false
+    fn person_started(&self) -> bool {
+        true
     }
     async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output> {
-        let setting = self.setting.unwrap_or_else(|| {
-            crate::connect::session_timeout_sql(connector.flavor(), culprit_model::limits::PREVIEW_TIMEOUT)
-        });
-        phase.optional_setup(client, setting).await?;
-        phase.setup(client, "START TRANSACTION READ ONLY".into()).await?;
+        let started = std::time::Instant::now();
+        let accounting = match self.kind {
+            StatementKind::Preview => {
+                let setting = self.setting.unwrap_or_else(|| {
+                    crate::connect::session_timeout_sql(connector.flavor(), culprit_model::limits::PREVIEW_TIMEOUT)
+                });
+                phase.optional_setup(client, setting).await?;
+                phase.setup(client, READ_ONLY.into()).await?;
+                // Setup has its own allowance. The short preview limit starts once setup is done.
+                phase.accounting.with_statement_timeout(culprit_model::limits::PREVIEW_TIMEOUT + STATEMENT_GRACE)
+            }
+            StatementKind::Read => {
+                phase.setup(client, READ_ONLY.into()).await?;
+                phase.accounting.with_statement_timeout(crate::connect::DEFAULT_STATEMENT_TIMEOUT + STATEMENT_GRACE)
+            }
+            StatementKind::Change => {
+                // Sessions open read-only. A change the person chose to run gets a session that can write.
+                phase.setup(client, "SET SESSION TRANSACTION READ WRITE".into()).await?;
+                // MySQL's own limit only stops SELECTs. MariaDB's stops anything, so it is lifted for a change.
+                if let Some(lift) = crate::connect::lift_session_timeout_sql(connector.flavor()) {
+                    phase.setup(client, lift.into()).await?;
+                }
+                phase.accounting.with_statement_timeout(culprit_model::limits::QUERY_TIMEOUT)
+            }
+        };
+        let committed = self.kind == StatementKind::Change;
         let progress = ReadProgress::default();
         let (_, limits) = mpsc::channel(1);
         let sql = format!("{} {}", phase.marker, self.sql);
-        // Setup has its own allowance; this phase starts the short preview execution budget after setup settles.
-        let budget = culprit_model::limits::PREVIEW_TIMEOUT + PREVIEW_EXECUTION_GRACE;
-        let accounting = phase.accounting;
-        let result = {
-            let preview_accounting = accounting.with_statement_timeout(budget.as_millis() as u32);
-            let mut query_phase = Phase {
-                control: phase.control,
-                cancellation: phase.cancellation,
-                marker: phase.marker,
-                connection_id: phase.connection_id,
-                accounting: &preview_accounting,
-                shutdown: phase.shutdown,
-                interrupted: phase.interrupted,
-                profile: phase.profile,
-            };
-            query_phase
-                .run(
-                    &self.sql,
-                    async { crate::read_result_tracked(client, &sql, self.limit, false, &progress).await.map(Ok) },
-                    limits,
-                    &progress,
-                    culprit_driver_stream::RetentionControl::default(),
-                )
-                .await?
-        };
-        phase.setup(client, "ROLLBACK".into()).await?;
+        let mut result = phase
+            .with_accounting(&accounting)
+            .run(
+                &self.sql,
+                async { crate::read_result_tracked(client, &sql, self.limit, committed, &progress).await.map(Ok) },
+                limits,
+                &progress,
+                culprit_driver_stream::RetentionControl::default(),
+            )
+            .await?;
+        if !committed {
+            phase.setup(client, "ROLLBACK".into()).await?;
+        }
+        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
         Ok(result)
+    }
+}
+
+/// `EXPLAIN` as the server answers it: one row.
+pub(super) struct Explain<F> {
+    /// The request, once the open session has told which server this is.
+    pub request: F,
+    /// It runs the statement to measure it, inside a read-only transaction.
+    pub measured: bool,
+}
+#[async_trait::async_trait]
+impl<F: FnOnce(&Connector) -> Result<String> + Send + Sync> Operation for Explain<F> {
+    type Output = Option<Rec>;
+    fn person_started(&self) -> bool {
+        true
+    }
+    async fn execute(self, client: &mut Conn, phase: &mut Phase<'_>, connector: &Connector) -> Result<Self::Output> {
+        let sql = (self.request)(connector)?;
+        if self.measured {
+            phase.setup(client, READ_ONLY.into()).await?;
+        } else if connector.flavor() == Flavor::Mysql {
+            phase.optional_setup(client, "SET SESSION explain_json_format_version = 1".into()).await?;
+        }
+        let accounting =
+            phase.accounting.with_statement_timeout(crate::connect::DEFAULT_STATEMENT_TIMEOUT + STATEMENT_GRACE);
+        let row = phase.with_accounting(&accounting).explain(client, sql).await?;
+        if self.measured {
+            phase.setup(client, "ROLLBACK".into()).await?;
+        }
+        Ok(row)
     }
 }
 
@@ -373,7 +479,7 @@ async fn initialize(
     client: &mut Conn,
     connector: &Connector,
     scope: Scope,
-    require_timeout: bool,
+    person_started: bool,
     phase: &mut Phase<'_>,
 ) -> Result<()> {
     let rows = phase
@@ -391,17 +497,21 @@ async fn initialize(
     connector.record_version(version);
     // Do not inherit a server/application default that could retain metadata locks across polls.
     phase.setup(client, AUTOCOMMIT.into()).await?;
-    for (statement, _) in SESSION_SETUP {
-        phase.setup(client, statement.into()).await?;
+    for (statement, required) in SESSION_SETUP {
+        if required || !person_started {
+            phase.setup(client, statement.into()).await?;
+        } else {
+            phase.optional_setup(client, statement.into()).await?;
+        }
     }
     let setting = crate::connect::session_timeout_sql(
         flavor,
         Duration::from_millis(phase.accounting.budget.statement_timeout_ms.into()),
     );
-    if require_timeout {
-        phase.setup(client, setting).await?;
-    } else {
+    if person_started {
         phase.optional_setup(client, setting).await?;
+    } else {
+        phase.setup(client, setting).await?;
     }
     if let (Scope::Database, Some(database)) = (scope, &connector.database)
         && let Ok(quoted) = culprit_mysql_portable::PROFILE.grammar().quote_strict(database)

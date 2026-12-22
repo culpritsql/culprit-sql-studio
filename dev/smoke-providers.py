@@ -667,6 +667,7 @@ SELECT 1;"""
             self.test("culprit-mysql-provider", "telemetry::native_tests::")
             self.test("culprit-mysql-provider", "read::native_tests::")
             self.test("culprit-mysql-provider", "preview::tests::live_")
+            self.test("culprit-mysql-provider", "interactive_tests::live::")
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
             self.test("culprit-mssql-provider", "memory_clerks::tests::live_")

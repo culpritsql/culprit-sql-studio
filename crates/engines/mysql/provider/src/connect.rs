@@ -17,32 +17,38 @@ use culprit_protocol::{
         resolve_raw_mode, transport_error, validate_certificate_options,
     },
 };
-use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
 
 /// Marks Culprit's own statements so workload collection leaves them out of the application's history.
 use crate::native_profile::NativeProfile;
-use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
 
 pub use culprit_mysql_knowledge::reads::session::TAG;
-const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const NATIVE_PACKET_BYTES: usize = 16 * 1024 * 1024;
+/// The protocol's own ceiling, so the server decides which of a person's values are too large.
+const LARGEST_PACKET_BYTES: usize = 1024 * 1024 * 1024;
 const NATIVE_CLIENT_IDLE_SECONDS: usize = 60;
 
 #[derive(Clone, Copy)]
 enum Bootstrap {
+    #[cfg(test)]
     DriverManaged,
     Owned,
+    PersonStarted,
 }
 impl Bootstrap {
     fn options(self, base: OptsBuilder) -> OptsBuilder {
         match self {
+            #[cfg(test)]
             Self::DriverManaged => base,
             // mysql_async otherwise sends untagged SELECTs from Conn::new. These are client-side limits, not
             // changes to server variables; the owned reader performs its own bounded, accounted SQL setup.
             Self::Owned => {
                 base.max_allowed_packet(Some(NATIVE_PACKET_BYTES)).wait_timeout(Some(NATIVE_CLIENT_IDLE_SECONDS))
+            }
+            Self::PersonStarted => {
+                base.max_allowed_packet(Some(LARGEST_PACKET_BYTES)).wait_timeout(Some(NATIVE_CLIENT_IDLE_SECONDS))
             }
         }
     }
@@ -328,9 +334,11 @@ impl Connector {
         }
     }
 
-    /// Open a session in `scope`, prepared with the read-only settings. The session is set up before it enters the
-    /// application's database, so the setup statements are never counted as the application's workload.
+    /// Open a test's own session in `scope`, prepared with the read-only settings.
+    #[cfg(test)]
     pub async fn connect(&self, scope: Scope) -> Result<Conn> {
+        use culprit_mysql_knowledge::reads::session::{VERSION_SQL, require_version};
+        use mysql_async::prelude::Queryable;
         if let Some(observer) = &self.observation {
             observer.untracked_enrichment();
         }
@@ -362,6 +370,12 @@ impl Connector {
     pub(crate) async fn connect_unconfigured(&self) -> Result<Conn> {
         self.fence.ensure_available()?;
         self.open_connection(Bootstrap::Owned, self.profile()).await
+    }
+
+    /// Like `connect_unconfigured`, for a statement a person started: its values can be as large as the server allows.
+    pub(crate) async fn connect_for_person(&self) -> Result<Conn> {
+        self.fence.ensure_available()?;
+        self.open_connection(Bootstrap::PersonStarted, self.profile()).await
     }
 
     /// Retirement must still be able to stop already admitted work after its caller closes the shared fence.

@@ -598,19 +598,7 @@ mod mysql_progress_peer {
     async fn serve_one(listener: std::sync::Arc<TcpListener>, expect_plan: bool) {
         let (mut socket, _) = listener.accept().await.unwrap();
         login(&mut socket).await;
-        let control_listener = listener.clone();
-        let control = tokio::spawn(async move {
-            let (mut control, _) = control_listener.accept().await.unwrap();
-            login(&mut control).await;
-            while let Ok((sequence, payload)) = packet(&mut control).await {
-                assert_eq!(sequence, 0);
-                if payload[0] == 1 {
-                    break;
-                }
-                assert_eq!(payload[0], 3, "the control connection issues no observation statements");
-                reply(&mut control, 1, OK).await;
-            }
-        });
+        let control = mysql_wire::control(&listener).await;
         let mut prepared = std::collections::BTreeMap::new();
         let mut next = 1u32;
         let mut sent = false;

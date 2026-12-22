@@ -5,7 +5,7 @@ pub(crate) mod native_acceptance;
 #[cfg(test)]
 mod native_tests;
 mod owned;
-pub(crate) use owned::{AUTOCOMMIT, VERSION};
+pub(crate) use owned::{AUTOCOMMIT, StatementKind, VERSION};
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod test_support;
 use accounting::Accounting;
@@ -54,9 +54,11 @@ pub(crate) async fn confirmed_result<R: OwnedRead, T>(reader: &mut R, result: Re
     confirm_shutdown(reader.close().await, result)
 }
 
-/// Borrowed reads share layouts/decoders without claiming ownership of an interactive caller's connection.
+/// Test reads share layouts and decoders on a connection the test owns.
+#[cfg(test)]
 pub(crate) struct Borrowed<'a>(pub(crate) &'a mut Conn);
 
+#[cfg(test)]
 impl QueryRead for Borrowed<'_> {
     async fn explain(&mut self, sql: &str) -> Result<Option<Rec>> {
         match self.0.exec_first::<mysql_async::Row, _, _>(crate::rows::tagged(sql), ()).await {
@@ -306,9 +308,28 @@ impl Peer {
 pub(crate) fn preview_lifecycle_timeout(setup: Duration) -> Duration {
     setup
         + culprit_model::limits::PREVIEW_TIMEOUT
-        + owned::PREVIEW_EXECUTION_GRACE
+        + owned::STATEMENT_GRACE
         + owned::ACKNOWLEDGEMENT_TIMEOUT
         + Peer::DISCONNECT_TIMEOUT
+}
+
+/// Run a statement a person started.
+pub(crate) async fn statement(
+    connector: Arc<Connector>,
+    sql: String,
+    limit: usize,
+    kind: owned::StatementKind,
+) -> Result<culprit_model::interactive::ResultSet> {
+    until_settled(connector, owned::Statement { sql, limit, kind, setting: None }, None).await
+}
+
+/// The server's one-row answer to an `EXPLAIN`. `measured`: it runs the statement, in a read-only transaction.
+pub(crate) async fn explain(
+    connector: Arc<Connector>,
+    request: impl FnOnce(&Connector) -> Result<String> + Send + Sync + 'static,
+    measured: bool,
+) -> Result<Option<Rec>> {
+    until_settled(connector, owned::Explain { request, measured }, None).await
 }
 
 pub(crate) async fn preview(
@@ -317,61 +338,64 @@ pub(crate) async fn preview(
     limit: usize,
     permit: tokio::sync::SemaphorePermit<'static>,
 ) -> Result<culprit_model::interactive::ResultSet> {
+    let preview = owned::Statement { sql, limit, kind: owned::StatementKind::Preview, setting: None };
+    until_settled(connector, preview, Some(permit)).await.map_err(preview_error)
+}
+
+/// Run an operation in a task that keeps its connections until the server answers or confirms that it stopped.
+/// Dropping the caller cancels the work on the server. Nobody waits for the proof then, so this provider stays closed.
+async fn until_settled<O: owned::Operation + 'static>(
+    connector: Arc<Connector>,
+    operation: O,
+    permit: Option<tokio::sync::SemaphorePermit<'static>>,
+) -> Result<O::Output> {
+    if let Some(observer) = &connector.observation {
+        observer.untracked_enrichment();
+    }
     let caller = connector.fence.start_work()?;
     let (owner, cancellation) = oneshot::channel();
+    let language = culprit_model::i18n::LanguageContext::current();
     let task = tokio::spawn(async move {
         let _permit = permit;
-        preview_work(connector, None, sql, limit, None, cancellation).await
+        language.run_async(settled_work(connector, None, operation, cancellation)).await
     });
-    let reply = task.await.map_err(|_| {
-        culprit_model::Error::internal(culprit_model::t!("provider.mysql.preview.worker_stopped"))
-            .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
-    })?;
+    let reply = task.await.map_err(|_| CollectionStop::CancellationUnconfirmed.error())?;
     drop(owner);
     caller.complete(reply.shutdown);
     reply.result
 }
-async fn preview_work(
+
+async fn settled_work<O: owned::Operation>(
     connector: Arc<Connector>,
     peer: Option<Peer>,
-    sql: String,
-    limit: usize,
-    setting: Option<String>,
+    operation: O,
     cancellation: oneshot::Receiver<()>,
-) -> Reply<culprit_model::interactive::ResultSet> {
+) -> Reply<O::Output> {
     let budget = CollectionBudget {
         statement_timeout_ms: culprit_model::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let started = std::time::Instant::now();
-    let mut reply = owned::Task {
-        connector,
-        peer,
-        scope: Scope::Database,
-        operation: owned::Preview { sql, limit, setting },
-        accounting: Accounting::new(budget),
-    }
-    .run(cancellation)
-    .await;
+    let accounting = Accounting::new(budget);
+    let task = owned::Task { connector, peer, scope: Scope::Database, operation, accounting };
+    let mut reply = task.run(cancellation).await;
     if let Some(peer) = reply.peer.take() {
         peer.close().await;
     }
-    reply.result = reply.result.map_err(|error| match CollectionStop::from_error(&error) {
-        CollectionStop::Cancelled if reply.shutdown == SourceShutdown::Quiescent => {
-            culprit_model::limits::timeout_error()
-        }
+    reply
+}
+
+fn preview_error(error: culprit_model::Error) -> culprit_model::Error {
+    match CollectionStop::from_error(&error) {
+        CollectionStop::Cancelled => culprit_model::limits::timeout_error(),
         CollectionStop::CancellationUnconfirmed => culprit_model::Error::new(
             culprit_model::ErrorCode::Timeout,
             culprit_model::t!("provider.mysql.preview.cancel_unconfirmed"),
         )
         .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed)),
         _ => error,
-    });
-    if let Ok(result) = &mut reply.result {
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     }
-    reply
 }
+
 #[cfg(test)]
 pub(crate) async fn preview_with_clients(
     connector: Arc<Connector>,
@@ -382,16 +406,10 @@ pub(crate) async fn preview_with_clients(
     setting: &str,
     cancellation: oneshot::Receiver<()>,
 ) -> Result<culprit_model::interactive::ResultSet> {
-    preview_work(
-        connector,
-        Some(Peer { client, control, initialized: true }),
-        sql.into(),
-        limit,
-        Some(setting.into()),
-        cancellation,
-    )
-    .await
-    .result
+    let kind = owned::StatementKind::Preview;
+    let preview = owned::Statement { sql: sql.into(), limit, kind, setting: Some(setting.into()) };
+    let peer = Peer { client, control, initialized: true };
+    settled_work(connector, Some(peer), preview, cancellation).await.result.map_err(preview_error)
 }
 
 #[cfg(test)]
