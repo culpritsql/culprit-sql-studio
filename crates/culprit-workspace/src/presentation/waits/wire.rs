@@ -16,7 +16,7 @@ use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{
     format,
     resources::{FileIo, Signal},
-    waits::WaitsReport,
+    waits::{WaitSampleCategory, WaitsReport},
 };
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -791,8 +791,17 @@ impl<'a> LiveSample<'a> {
         Ok(Self { original: sample, shared: Self::project(sample, owner), owner })
     }
 
-    pub fn categories(&self) -> impl Iterator<Item = culprit_model::wait_categories::WaitSampleCategory<'_>> {
-        self.shared.categories_in(self.owner.spec())
+    pub fn categories(&self) -> Vec<WaitSampleCategory> {
+        self.classes(&self.shared.categories)
+    }
+
+    /// The sample as it was read, for the person who asked for it on this machine.
+    pub fn as_read(&self) -> culprit_model::waits::WaitSample<WaitSampleCategory> {
+        self.original.clone().with_categories(|rows| self.classes(&rows))
+    }
+
+    fn classes(&self, rows: &[culprit_core::WaitStat]) -> Vec<WaitSampleCategory> {
+        culprit_checks::waits::sample_categories(rows, self.owner.spec())
     }
 
     pub fn shared_sample(&self) -> &WaitSample {
@@ -835,10 +844,10 @@ impl<'a> LiveSample<'a> {
             "taken_at": s.taken_at,
             "seconds": s.seconds.round(),
             "method": s.method,
-            "categories": s.categories_in(self.owner.spec()).map(|category| json!({
+            "categories": self.classes(&s.categories).into_iter().map(|category| json!({
                 "category": category.label,
                 "share": category.share.map(format::percent),
-                "time": category.duration_ms.map(format::duration),
+                "time": category.wait_ms.map(format::duration),
                 "top_wait": category.top_wait,
             })).collect::<Vec<_>>(),
             // An empty sum is -0.0; a count of sessions is never negative.

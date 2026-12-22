@@ -1,12 +1,13 @@
 import { ChevronRight } from "lucide-react";
-import { useMemo, type KeyboardEvent } from "react";
+import type { KeyboardEvent } from "react";
 import type { Report } from "../gen/Report";
 import type { Signal } from "../gen/Signal";
+import type { WaitsReport } from "../gen/WaitsReport";
 import { percent } from "../lib/format";
-import { foldActivity, foldWaits, signalValue, waitColor } from "../lib/waits";
+import type { ResourceState } from "../lib/use-resource";
+import { signalValue, useWaits, waitColor } from "../lib/waits";
 import { can, waitHistoryExplanation } from "../lib/engines";
-import { t, useLanguage } from "../lib/i18n";
-import type { ActivityHistory } from "../gen/ActivityHistory";
+import { t } from "../lib/i18n";
 
 /** Which part of the waits panel to open. */
 export type WaitsTab = "waits" | "now" | "health";
@@ -30,7 +31,6 @@ const SHORT: Record<string, () => string> = {
 /** A category's short name, or its full one where it has none. */
 const short = (key: string, label: string) => SHORT[key]?.() ?? label;
 
-
 function activate(e: KeyboardEvent, run: () => void) {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
@@ -38,29 +38,42 @@ function activate(e: KeyboardEvent, run: () => void) {
   }
 }
 
+/** The Overview's "Where time goes" card, over the same report as the panel it opens. */
+export function WaitsVital({ report, onOpen }: { report: Report; onOpen: OpenWaits }) {
+  return <WaitsCard server={report.snapshot.server} waits={useWaits(report)} onOpen={onOpen} />;
+}
+
 /**
- * The Overview's "Where time goes" card: the biggest category, a bar you can click by segment, and a legend. It keeps its
- * place on every engine; when the scan recorded no waits it offers a live sample instead.
+ * The biggest category, a bar you can click by segment, and a legend. It keeps its place on every engine; when the scan
+ * recorded no waits it offers a live sample instead.
  */
-export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpen: OpenWaits; activity?: ActivityHistory | null }) {
-  // Folding labels the activity in the app's language, so a new language folds it again.
-  const language = useLanguage();
-  const sampled = useMemo(() => {
-    void language;
-    return activity ? foldActivity(activity) : [];
-  }, [activity, language]);
+export function WaitsCard({ server: { engine, product }, waits, onOpen }: {
+  server: Report["snapshot"]["server"]; waits: ResourceState<WaitsReport | null>; onOpen: OpenWaits;
+}) {
+  if (waits.status !== "ready") {
+    return (
+      <div className="vital waits-vital" aria-busy={waits.status === "loading"}>
+        <div className="label">{t("ui.waits.where_time_goes")}</div>
+        <div className="value muted">—</div>
+        {waits.status === "error" ? <div className="hint">{waits.error.message}</div> : (
+          <><div className="waits-bar" aria-hidden /><div className="waits-legend">{"\u00a0"}</div></>
+        )}
+      </div>
+    );
+  }
+  const activity = waits.value?.activity;
   if (activity) {
-    const categories = sampled;
+    const { categories, period } = activity;
     const top = categories[0];
     return <div className="vital waits-vital" role="button" tabIndex={0} onClick={() => onOpen("waits", top?.key)} onKeyDown={(e) => activate(e, () => onOpen("waits", top?.key))} title={t("ui.waits.activity_title")}>
       <div className="label">{t("ui.waits.recorded_activity")}</div><div className="value waits-value">{top?.label ?? t("ui.waits.no_samples")}</div>
-      <div className="waits-bar" aria-hidden>{categories.map((c) => <span key={c.key} style={{ flexGrow: c.weight, background: waitColor(c.key) }} />)}</div>
-      <div className="hint">{top ? t("ui.waits.sample_weight", { share: percent(top.share) }) : t("ui.waits.sampling_may_miss")}{activity.period.partial && ` · ${t("ui.waits.partial_read")}`}</div>
+      <div className="waits-bar" aria-hidden>{categories.map((c) => <span key={c.key} style={{ flexGrow: c.share, background: waitColor(c.key) }} />)}</div>
+      <div className="hint">{top ? t("ui.waits.sample_weight", { share: percent(top.share) }) : t("ui.waits.sampling_may_miss")}{period.partial && ` · ${t("ui.waits.partial_read")}`}</div>
     </div>;
   }
-  const waits = foldWaits(report.snapshot.waits);
-  if (waits.length === 0 && !can(report.snapshot.server.engine, "wait_sample")) {
-    const { engine, product } = report.snapshot.server;
+  const categories = waits.value?.categories ?? [];
+  const top = categories[0];
+  if (!top && !can(engine, "wait_sample")) {
     const explanation = waitHistoryExplanation(engine, product);
     return (
       <div className="vital waits-vital" title={explanation}>
@@ -70,7 +83,7 @@ export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpe
       </div>
     );
   }
-  if (waits.length === 0) {
+  if (!top) {
     return (
       <div className="vital waits-vital" role="button" tabIndex={0} onClick={() => onOpen("now")} onKeyDown={(e) => activate(e, () => onOpen("now"))} title={t("ui.waits.sample_title")}>
         <div className="label">{t("ui.waits.where_time_goes")}</div>
@@ -81,7 +94,6 @@ export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpe
       </div>
     );
   }
-  const top = waits[0]!;
   return (
     <div className="vital waits-vital" role="button" tabIndex={0} onClick={() => onOpen("waits", top.key)} onKeyDown={(e) => activate(e, () => onOpen("waits", top.key))} title={t("ui.waits.see_title")}>
       <div className="label">{t("ui.waits.where_time_goes")}</div>
@@ -90,12 +102,12 @@ export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpe
         <span className="short">{short(top.key, top.label)}</span>
       </div>
       <div className="waits-bar" aria-hidden>
-        {waits.map((w) => (
+        {categories.map((w) => (
           // biome-ignore lint/a11y/useKeyWithClickEvents: a pointer shortcut in an aria-hidden bar; the card opens the same view from the keyboard
           <span
             key={w.key}
             title={`${w.label} · ${percent(w.share)}`}
-            style={{ flexGrow: w.ms, background: waitColor(w.key) }}
+            style={{ flexGrow: w.share, background: waitColor(w.key) }}
             onClick={(e) => {
               e.stopPropagation();
               onOpen("waits", w.key);
@@ -104,7 +116,7 @@ export function WaitsVital({ report, onOpen, activity }: { report: Report; onOpe
         ))}
       </div>
       <div className="waits-legend">
-        {waits.slice(0, 3).map((w) => (
+        {categories.slice(0, 3).map((w) => (
           <span key={w.key}>
             <i style={{ background: waitColor(w.key) }} />
             {short(w.key, w.label)} {percent(w.share)}

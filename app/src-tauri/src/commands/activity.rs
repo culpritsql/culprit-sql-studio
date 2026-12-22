@@ -6,8 +6,10 @@ use super::presentation::granted;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_core::LiveState;
 use culprit_model::error::Result;
+use culprit_model::waits::{WaitSample, WaitSampleCategory};
 use culprit_protocol::SessionActionOutcome;
 use culprit_protocol::SessionActionRequest;
+use culprit_workspace::presentation::waits::wire::LiveSample;
 
 #[tauri::command]
 pub(crate) async fn live(
@@ -73,15 +75,15 @@ pub(crate) async fn wait_sample(
     target: SavedConnectionTarget,
     seconds: u32,
     asked_for: Option<bool>,
-) -> DesktopResult<culprit_core::WaitSample> {
+) -> DesktopResult<WaitSample<WaitSampleCategory>> {
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
             let connections = ws.connections();
             let connection = target.select(&connections).map_err(reject)?;
             let sample = ws.execution().wait_sample(&connection, seconds).await.map_err(reject)?;
-            ws.roster().require(&sample.engine).map_err(reject)?;
-            Ok(sample)
+            let engine = ws.roster().require(&sample.engine).map_err(reject)?;
+            Ok(LiveSample::new(&sample, engine).map_err(reject)?.as_read())
         })
         .await
 }

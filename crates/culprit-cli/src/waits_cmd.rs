@@ -283,8 +283,8 @@ fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
             category.share.map(format::percent).unwrap_or_else(|| t!("cli.unknown")),
             category.share.map(bar).unwrap_or_default(),
             category.label,
-            category.duration_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
-            category.top_wait.unwrap_or("")
+            category.wait_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
+            category.top_wait.unwrap_or_default()
         );
     }
     if let Some(a) = s.active_sessions {

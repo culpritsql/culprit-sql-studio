@@ -3,7 +3,10 @@
 //! later scan can show, …). A new rule adds a test here that iterates over [`demo_reports`].
 
 use culprit_core::{Report, ResolvedSnapshot};
-use culprit_model::{CheckEngines, Counter, workload::StatementTemporaryWork};
+use culprit_model::{
+    CheckEngines, Counter, wait_categories::category_info_in, waits::WaitSampleCategory,
+    workload::StatementTemporaryWork,
+};
 use culprit_portable_roster::engine_ids;
 use culprit_workspace::resolve_report;
 
@@ -186,6 +189,16 @@ fn browser_demo_outputs_match_current_analysis() {
         }
     }
     assert!(activity_seen > 0, "exercise the retained activity projection in the browser demo");
+    // The recorded samples hold what the desktop sends, so their words and shares follow from the class and the time.
+    for (name, sample) in waits["samples"].as_object().unwrap() {
+        let engine = serde_json::from_value(sample["engine"].clone()).unwrap();
+        let profile = roster.require(&engine).unwrap().spec();
+        let total = sample["total_ms"].as_f64().unwrap();
+        for row in serde_json::from_value::<Vec<WaitSampleCategory>>(sample["categories"].clone()).unwrap() {
+            assert_eq!(row.label, category_info_in(row.key, profile).0, "{name}");
+            assert!((row.share.unwrap() - row.wait_ms.unwrap() / total).abs() < 1e-12, "{name}: {}", row.label);
+        }
+    }
 }
 
 /// Ignore only floating-point round-trip noise; report the first different field instead of pages of JSON.

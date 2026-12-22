@@ -1,6 +1,6 @@
 import { sectionBody } from "../lib/report-sections";
 import { extractNativeJobs } from "./job-evidence";
-import { extractNativeActivityHistory, resolveNativeNodeHealthSummary } from "./health-evidence";
+import { resolveNativeNodeHealthSummary } from "./health-evidence";
 import { JobComparisonContext } from "./report-evidence";
 import { GitCompareArrows, Search } from "lucide-react";
 import { WaitsPanel, WhatChanged } from "./deferred-panels";
@@ -249,7 +249,7 @@ function Header({
               : emptyHistory?.kind === "choose-group" ? emptyHistory.detail : t("ui.overview.no_workload")}
           </div>
         </div>
-        <WaitsVital report={report} onOpen={onOpenWaits} activity={extractNativeActivityHistory(report.snapshot)} />
+        <WaitsVital report={report} onOpen={onOpenWaits} />
         <div className="vital">
           <div className="label">{t("common.metric.size")}</div>
           <div className="value">{bytes(snapshot.server.database_size_bytes)}</div>

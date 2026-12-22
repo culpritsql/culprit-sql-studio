@@ -3200,34 +3200,39 @@
    "active_sessions": null,
    "categories": [
     {
-     "category": "Parallelism",
-     "tasks": 22187.0,
-     "wait_ms": 8253.0,
-     "wait_type": "HTREPARTITION"
+     "key": "parallelism",
+     "label": "Parallel queries",
+     "share": 0.8039941548952753,
+     "top_wait": "HTREPARTITION",
+     "wait_ms": 8253.0
     },
     {
-     "category": "Other",
-     "tasks": 17343.0,
-     "wait_ms": 1595.0,
-     "wait_type": "PREEMPTIVE_OS_AUTHENTICATIONOPS"
+     "key": "other",
+     "label": "Everything else",
+     "share": 0.15538236726741353,
+     "top_wait": "PREEMPTIVE_OS_AUTHENTICATIONOPS",
+     "wait_ms": 1595.0
     },
     {
-     "category": "Latch",
-     "tasks": 897.0,
-     "wait_ms": 393.0,
-     "wait_type": "LATCH_SH"
+     "key": "latch",
+     "label": "In-memory contention",
+     "share": 0.03828543594739406,
+     "top_wait": "LATCH_SH",
+     "wait_ms": 393.0
     },
     {
-     "category": "Memory",
-     "tasks": 190.0,
-     "wait_ms": 23.0,
-     "wait_type": "CMEMTHREAD"
+     "key": "memory",
+     "label": "Memory",
+     "share": 0.002240623477837311,
+     "top_wait": "CMEMTHREAD",
+     "wait_ms": 23.0
     },
     {
-     "category": "CPU",
-     "tasks": 13.0,
-     "wait_ms": 1.0,
-     "wait_type": "SOS_SCHEDULER_YIELD"
+     "key": "cpu",
+     "label": "CPU",
+     "share": 9.74184120798831e-05,
+     "top_wait": "SOS_SCHEDULER_YIELD",
+     "wait_ms": 1.0
     }
    ],
    "engine": "mssql",
@@ -3279,16 +3284,18 @@
    "active_sessions": 0.6333333333333333,
    "categories": [
     {
-     "category": "CPU",
-     "tasks": 18.0,
-     "wait_ms": 18000.0,
-     "wait_type": "Running"
+     "key": "cpu",
+     "label": "CPU",
+     "share": 0.9473684210526315,
+     "top_wait": "Running",
+     "wait_ms": 18000.0
     },
     {
-     "category": "IO",
-     "tasks": 1.0,
-     "wait_ms": 1000.0,
-     "wait_type": "IO: AioIoCompletion"
+     "key": "io",
+     "label": "Disk reads",
+     "share": 0.05263157894736842,
+     "top_wait": "IO: AioIoCompletion",
+     "wait_ms": 1000.0
     }
    ],
    "engine": "postgres",
@@ -3313,16 +3320,18 @@
    "active_sessions": 2.0,
    "categories": [
     {
-     "category": "Table IO",
-     "tasks": 191500000.0,
-     "wait_ms": 13685.309994422016,
-     "wait_type": "wait/io/table/sql/handler"
+     "key": "rows",
+     "label": "Row access",
+     "share": 0.999973411398718,
+     "top_wait": "wait/io/table/sql/handler",
+     "wait_ms": 13685.309994422016
     },
     {
-     "category": "Lock",
-     "tasks": 384.0,
-     "wait_ms": 0.3638829259999996,
-     "wait_type": "wait/lock/table/sql/handler"
+     "key": "lock",
+     "label": "Locks",
+     "share": 2.6588601281978828e-05,
+     "top_wait": "wait/lock/table/sql/handler",
+     "wait_ms": 0.3638829259999996
     }
    ],
    "engine": "mysql",
@@ -3356,22 +3365,25 @@
    "active_sessions": 1.0,
    "categories": [
     {
-     "category": "Table IO",
-     "tasks": 15772169.0,
-     "wait_ms": 31506.93083917501,
-     "wait_type": "wait/io/table/sql/handler"
+     "key": "rows",
+     "label": "Row access",
+     "share": 0.9982812124463194,
+     "top_wait": "wait/io/table/sql/handler",
+     "wait_ms": 31506.93083917501
     },
     {
-     "category": "IO",
-     "tasks": 15488.0,
-     "wait_ms": 53.203919010000035,
-     "wait_type": "wait/io/file/aria/MAD"
+     "key": "io",
+     "label": "Disk reads",
+     "share": 0.001685739339299903,
+     "top_wait": "wait/io/file/aria/MAD",
+     "wait_ms": 53.203919010000035
     },
     {
-     "category": "Lock",
-     "tasks": 13779.0,
-     "wait_ms": 1.0430405699999987,
-     "wait_type": "wait/lock/table/sql/handler"
+     "key": "lock",
+     "label": "Locks",
+     "share": 3.304821438067953e-05,
+     "top_wait": "wait/lock/table/sql/handler",
+     "wait_ms": 1.0430405699999987
     }
    ],
    "engine": "mysql",

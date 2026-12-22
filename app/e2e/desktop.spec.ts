@@ -8,6 +8,7 @@ import type { Dashboard } from "../src/gen/Dashboard";
 import type { DashboardLive } from "../src/gen/DashboardLive";
 import type { Report } from "../src/gen/Report";
 import type { SignInEvent } from "../src/gen/SignInEvent";
+import type { WaitsReport } from "../src/gen/WaitsReport";
 
 type Call = { command: string; args: Record<string, unknown> };
 type Harness = { calls: Call[]; unexpected: string[]; approvals: ApprovalRequest[]; signIn: (event: SignInEvent) => number };
@@ -28,6 +29,7 @@ const { snapshot, summary } = report;
 const dashboard = fixture<Record<typeof name, Dashboard>>("dashboard.sample")[name];
 const live = fixture<Record<typeof name, { "[]": DashboardLive }>>("dashboard-live.sample")[name]["[]"];
 const changes = fixture<Record<typeof name, Changes>>("changes.sample")[name];
+const { reports: { [name]: waits } } = fixture<{ reports: Record<typeof name, WaitsReport> }>("waits.sample");
 const connection: ConnectionInfo = {
   name, engine: snapshot.server.engine, environment: snapshot.environment,
   host: "localhost", port: 1433, database: snapshot.server.database, user: null, auth: "password",
@@ -43,7 +45,7 @@ const connection: ConnectionInfo = {
 async function openDesktop(page: Page, options: { environment?: ConnectionInfo["environment"]; retryDialogs?: boolean } = {}) {
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(e.message));
-  await page.addInitScript(({ report, dashboard, live, changes, connection, retryDialogs }) => {
+  await page.addInitScript(({ report, dashboard, live, changes, waits, connection, retryDialogs }) => {
     const calls: Call[] = [];
     const unexpected: string[] = [];
     const approvals: ApprovalRequest[] = [];
@@ -89,6 +91,7 @@ async function openDesktop(page: Page, options: { environment?: ConnectionInfo["
         case "check_update": return null;
         case "latest_report": return report;
         case "scan": return { kind: "complete", report };
+        case "waits": return waits;
         case "dashboard": return [dashboard, "saved binding"];
         case "dashboard_live": return live;
         case "events": return { connection: connection.name, ...args.request as object, events: [], notes: [] };
@@ -134,7 +137,7 @@ async function openDesktop(page: Page, options: { environment?: ConnectionInfo["
         unregisterListener: (_event: string, id: number) => subscriptions.delete(id),
       },
     });
-  }, { report, dashboard, live, changes, connection: { ...connection, environment: options.environment ?? connection.environment }, retryDialogs: options.retryDialogs ?? false });
+  }, { report, dashboard, live, changes, waits, connection: { ...connection, environment: options.environment ?? connection.environment }, retryDialogs: options.retryDialogs ?? false });
   await page.goto("/");
   const sidebar = page.getByRole("complementary");
   await sidebar.getByRole("button", { name: /^mssql-demo \d+$/ }).click();

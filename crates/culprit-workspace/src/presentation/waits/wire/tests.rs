@@ -15,11 +15,11 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         seconds: 1.0,
         method: "fixture".into(),
         total_ms: 20.0,
-        categories: [None, Some(0.0), Some(20.0)]
+        categories: [("IO", None), ("Lock", Some(0.0)), ("Latch", Some(20.0))]
             .into_iter()
-            .map(|wait_ms| culprit_core::WaitStat {
+            .map(|(category, wait_ms)| culprit_core::WaitStat {
                 mechanism: None,
-                category: "IO".into(),
+                category: category.into(),
                 wait_type: None,
                 wait_ms,
                 tasks: Some(1.0),
@@ -40,12 +40,12 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
     assert_eq!(reply["taken_at"], sample.taken_at);
     let categories = reply["categories"].as_array().unwrap();
     assert_eq!(categories.len(), 3);
-    assert_eq!(categories[0].get("time"), Some(&Value::Null));
-    assert_eq!(categories[0].get("share"), Some(&Value::Null));
+    assert_eq!(categories[0]["time"], json!(format::duration(20.0)));
+    assert_eq!(categories[0]["share"], json!(format::percent(1.0)));
     assert_eq!(categories[1]["time"], json!(format::duration(0.0)));
     assert_eq!(categories[1]["share"], json!(format::percent(0.0)));
-    assert_eq!(categories[2]["time"], json!(format::duration(20.0)));
-    assert_eq!(categories[2]["share"], json!(format::percent(1.0)));
+    assert_eq!(categories[2].get("time"), Some(&Value::Null));
+    assert_eq!(categories[2].get("share"), Some(&Value::Null));
 }
 
 #[test]

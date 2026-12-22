@@ -1,20 +1,8 @@
-import type { ActivityHistory } from "../../gen/ActivityHistory";
 import type { NodeResources } from "../../gen/NodeResources";
 import type { Report } from "../../gen/Report";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { TerminationHistory } from "../../gen/TerminationHistory";
 import type { HealthReader } from "../health-evidence";
-
-type HasObservations = Pick<Snapshot, "observations">;
-
-function yugabyteActivityHistory(snapshot: HasObservations): ActivityHistory | null {
-  for (const obs of snapshot.observations ?? []) {
-    if (obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "activity-history") {
-      return obs.body.data.fact.data;
-    }
-  }
-  return null;
-}
 
 type WaitEvidenceSnapshot = Pick<Snapshot, "server" | "observations" | "sources">;
 
@@ -49,7 +37,6 @@ export const health = Object.freeze<HealthReader>({
     const { nodeIssue, terminationIssue } = clusterWaits(report.snapshot);
     return Boolean(nodeIssue || terminationIssue);
   },
-  extractActivityHistory: yugabyteActivityHistory,
   hasTerminationHistory: (snapshot) => Boolean(clusterWaits(snapshot).terminations),
   resolveNodeHealthSummary: (snapshot) => {
     const { resources, nodeIssue } = clusterWaits(snapshot);

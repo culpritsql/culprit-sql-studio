@@ -1,29 +1,7 @@
-//! Shared wait category keys, meanings, and live sample presentation.
+//! Shared wait category keys and meanings.
 
 use crate::waits::WaitClass;
 use crate::{Profile, t};
-
-/// A live category's label and measured share. An untimed row retains its native wait name.
-pub struct WaitSampleCategory<'a> {
-    pub label: String,
-    pub duration_ms: Option<f64>,
-    pub share: Option<f64>,
-    pub top_wait: Option<&'a str>,
-}
-
-impl crate::waits::WaitSample<crate::waits::NamedWait> {
-    pub fn categories_in<'a>(&'a self, profile: &'a Profile) -> impl Iterator<Item = WaitSampleCategory<'a>> {
-        self.categories.iter().map(move |category| {
-            let duration_ms = category.measured_wait_ms();
-            WaitSampleCategory {
-                label: category_info_in(WaitClass::classify(&category.category), profile).0,
-                duration_ms,
-                share: duration_ms.map(|duration| if self.total_ms > 0.0 { duration / self.total_ms } else { 0.0 }),
-                top_wait: category.wait_type.as_deref(),
-            }
-        })
-    }
-}
 
 pub fn category_info_in(class: WaitClass, profile: &Profile) -> (String, String) {
     let name = profile.label();

@@ -40,6 +40,7 @@
 
   /* Wait categories stay independent of severity colors. */
   --theme-dark-wait-cpu: #7aa3d6;
+  --theme-dark-wait-workers: #93a046;
   --theme-dark-wait-rpc: #ad94d3;
   --theme-dark-wait-storage: #7dc1c4;
   --theme-dark-wait-io: #6db8e3;
@@ -47,6 +48,7 @@
   --theme-dark-wait-lock: #cd9cc1;
   --theme-dark-wait-latch: #e6c661;
   --theme-dark-wait-log: #c09c86;
+  --theme-dark-wait-log-governance: #bf6583;
   --theme-dark-wait-network: #f5a7b8;
   --theme-dark-wait-parallelism: #f4a565;
   --theme-dark-wait-memory: #a9adec;

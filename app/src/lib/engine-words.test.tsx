@@ -8,7 +8,7 @@ import { assessFirstQuery } from "../test/statement-assessment";
 import { QueryCostsPanel } from "../components/QueryCostsPanel";
 import { TableSignalFacts } from "../views/report-evidence";
 import { PlanCatalog } from "../components/PlanCatalog";
-import { WaitsVital } from "../components/Waits";
+import { WaitsCard } from "../components/Waits";
 import { RuntimeSpread } from "../components/RuntimeSpread";
 import { engineLimitations, refusal } from "./engines";
 import { fromRust } from "../test/fixtures";
@@ -118,14 +118,10 @@ test("An unavailable wait sample uses the engine's own explanation on the dashbo
     ["clickhouse", "ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."],
     ["sqlite", "SQLite has no server"],
   ] as const) {
-    const report = fromRust<Report>(demo);
-    report.snapshot.server.engine = engine;
-    report.snapshot.server.product = engine;
-    report.snapshot.waits = [];
-    report.snapshot.observations = (report.snapshot.observations ?? []).filter(
-      (obs) => !(obs.body.kind === "engine" && obs.body.data.engine === "yugabyte" && obs.body.data.fact.kind === "activity-history"),
-    );
-    const html = renderToStaticMarkup(createElement(WaitsVital, { report, onOpen: () => {} }));
+    const { server } = fromRust<Report>(demo).snapshot;
+    const html = renderToStaticMarkup(createElement(WaitsCard, {
+      server: { ...server, engine, product: engine }, waits: { status: "ready", value: null }, onOpen: () => {},
+    }));
     check(html.includes(`title="${explanation}`) && html.includes(`class="hint">${explanation}`), html);
   }
 });

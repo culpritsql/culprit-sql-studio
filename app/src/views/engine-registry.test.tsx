@@ -23,7 +23,7 @@ import {
   NativeQueryWork, NativeSchemaIndexRows, NativeSchemaTableHeaderPanels, NativeSchemaTableTags,
 } from "./engine-panels";
 import {
-  extractNativeActivityHistory, extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
+  extractNativeCleanupReads, extractNativeSessionMemory, hasNativeHealthEvidence,
   hasNativeHealthReadIssue, hasNativeInstanceResourceOriginals, hasNativeOperationalHealth,
   hasNativeTerminationHistory, matchNativeCleanupFact, resolveNativeNodeHealthSummary,
 } from "./health-evidence";
@@ -64,7 +64,6 @@ test("shared registry readers skip an unregistered id and keep their empty resul
     jobEntry: [() => matchNativeJobEntry(partial<JobEntry>({}), { kind: "engine", data: { engine } as EngineFact }), false],
     jobTime: [() => renderNativeJobExecutionTime({ kind: "utc", started_at: "2026-01-01T00:00:00Z", reported_until: null }), null],
     failures: [() => extractNativeFailures(snapshot), null],
-    activity: [() => extractNativeActivityHistory(snapshot), null],
     memory: [() => extractNativeSessionMemory(snapshot), null],
     termination: [() => hasNativeTerminationHistory(snapshot), false],
     nodeHealth: [() => resolveNativeNodeHealthSummary(snapshot), null],

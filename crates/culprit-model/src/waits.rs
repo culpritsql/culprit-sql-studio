@@ -330,15 +330,33 @@ pub struct WaitSample<W = WaitStat> {
     pub notes: Vec<String>,
 }
 
+/// One class of waiting in a live sample, under the same key and label as in a scan's waits. A class seen only in rows
+/// without a duration has no time and no share.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct WaitSampleCategory {
+    pub key: WaitClass,
+    pub label: String,
+    pub wait_ms: Option<f64>,
+    /// Share of the sample's measured waiting.
+    pub share: Option<f64>,
+    /// The engine's own name for the longest wait in the class.
+    pub top_wait: Option<String>,
+}
+
 impl<W> WaitSample<W> {
     pub fn map_categories<T>(self, convert: impl FnMut(W) -> T) -> WaitSample<T> {
+        self.with_categories(|rows| rows.into_iter().map(convert).collect())
+    }
+
+    pub fn with_categories<T>(self, convert: impl FnOnce(Vec<W>) -> Vec<T>) -> WaitSample<T> {
         WaitSample {
             engine: self.engine,
             taken_at: self.taken_at,
             seconds: self.seconds,
             method: self.method,
             total_ms: self.total_ms,
-            categories: self.categories.into_iter().map(convert).collect(),
+            categories: convert(self.categories),
             signals: self.signals,
             active_sessions: self.active_sessions,
             notes: self.notes,
