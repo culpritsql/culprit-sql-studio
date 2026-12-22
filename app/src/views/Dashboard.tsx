@@ -14,6 +14,7 @@ import type { Tile } from "../gen/Tile";
 import type { TileKey } from "../gen/TileKey";
 import type { TileStatus } from "../gen/TileStatus";
 import { api } from "../lib/api";
+import { severityOf } from "../lib/dashboard";
 import { can, engineFacts, serverName } from "../lib/engines";
 import { useEvents } from "../lib/events";
 import { ResourceFailure } from "../components/ResourceFailure";
@@ -40,7 +41,6 @@ import {
   PlansTile,
   QueryHistoryFrame,
   queryLabel,
-  severityOf,
   SignalsTile,
   StatisticsTile,
 } from "./dashboard/Tiles";

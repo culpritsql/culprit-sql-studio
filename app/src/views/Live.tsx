@@ -89,12 +89,11 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const route = state?.session_action_route ?? null;
 
   const sessions = state?.sessions ?? [];
-  const blocked = sessions.filter((s) => s.blocked_by);
-  const heads = [...new Set(blocked.map((s) => s.blocked_by!))].filter((id) => !blocked.some((b) => b.id === id));
+  const chains = state?.blocking?.chains ?? [];
+  const heads = new Set(chains.map((chain) => chain.head));
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
-  const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.includes(s.id));
-  const chains = state?.blocking?.chains ?? [];
+  const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.has(s.id));
   const activeNow = census.active;
   const freshness = paused
     ? t("ui.live.paused")
@@ -119,7 +118,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           <span className="seg live-tabs" role="tablist" aria-label={t("ui.common.view.live")} onKeyDown={tabListKeys}>
             <button type="button" role="tab" aria-selected={activeTab === "sessions"} tabIndex={activeTab === "sessions" ? 0 : -1} className={activeTab === "sessions" ? "on" : ""} onClick={() => chooseTab("sessions")}>
               {t("ui.live.tab.sessions")}
-              {blocked.length > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: blocked.length, count: String(blocked.length) })}</span>}
+              {census.blocked > 0 && <span className="tab-count warn">{t("ui.live.waiting", { n: census.blocked, count: String(census.blocked) })}</span>}
             </button>
             <button type="button" role="tab" aria-selected={activeTab === DEADLOCK_GRAPHS_TAB} tabIndex={activeTab === DEADLOCK_GRAPHS_TAB ? 0 : -1} className={activeTab === DEADLOCK_GRAPHS_TAB ? "on" : ""} onClick={() => chooseTab(DEADLOCK_GRAPHS_TAB)}>
               {t("ui.live.tab.deadlocks")}
@@ -164,13 +163,6 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           onInterrupt={interrupt}
           onLocate={locate}
         />
-      ) : blocked.length > 0 ? (
-        <div className="live-calm">
-          <span className="sev medium" aria-hidden />{" "}
-          {heads.length === 1
-            ? t("ui.live.waits_on_session", { n: blocked.length, count: String(blocked.length), session: heads[0]! })
-            : t("ui.live.waits_on_sessions", { n: blocked.length, count: String(blocked.length), heads: String(heads.length) })}
-        </div>
       ) : (
         <div className="live-calm good">
           <span className="pulse" aria-hidden />{" "}
@@ -207,7 +199,7 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           </thead>
           <tbody>
             {visible.map((s) => (
-              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.includes(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={detail.selected === s} onOpen={() => detail.toggle(s)} />
+              <SessionRow key={sessionPresentationKey(s)} connection={connection} route={route} session={s} isHead={heads.has(s.id)} idleInTransaction={idleInTransaction.has(s.id)} located={located === s.id} actions={actions} onInterrupt={interrupt} progressAvailable={census.canInspect(s)} open={detail.selected === s} onOpen={() => detail.toggle(s)} />
             ))}
           </tbody>
         </table>

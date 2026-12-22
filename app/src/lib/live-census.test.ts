@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { LiveState } from "../gen/LiveState";
 import type { Session } from "../gen/Session";
+import { blockingEvidence } from "../test/blocking";
 import { sessionCensusLive } from "../test/session-census";
 import { partial } from "../test/fixtures";
 import { liveSessionPresentation, sessionPresentationKey } from "./live-census";
@@ -62,4 +63,12 @@ test("ambiguous session-only observations cannot open a detail request", () => {
   const census = liveSessionPresentation(partial<LiveState>({ sessions: [session, { ...session }] }));
   expect(census.canInspect(session)).toBe(false);
   expect(census.inspectable("42")).toBeNull();
+});
+
+test("the number of waiting sessions is the one the backend counted", () => {
+  const live = blockingEvidence();
+  live.blocking!.waiting = 7;
+  expect(liveSessionPresentation(live).blocked).toBe(7);
+  live.blocking = null;
+  expect(liveSessionPresentation(live).blocked).toBe(0);
 });

@@ -92,7 +92,6 @@ export function NowTile({ tile, live, sessions }: { tile: Tile; live: LiveNow; s
         : live.age <= 1
           ? t("ui.common.updated_just_now")
           : t("ui.common.updated_seconds_ago", { seconds: String(live.age) });
-  const blocking = tile.items.filter((i) => i.status === "bad");
   const foot = (
     <p className={`dash-live ${live.hidden || (live.error && !live.state) ? "paused" : ""}`} title={live.state ? t("ui.dashboard.now_tile.read_at", { time: when(live.state.taken_at).full }) : undefined}>
       <span className="live-dot" aria-hidden /> {t("ui.common.live_freshness", { freshness })}
@@ -126,7 +125,7 @@ export function NowTile({ tile, live, sessions }: { tile: Tile; live: LiveNow; s
   return (
     <Frame
       tile={tile}
-      action={blocking.length ? t("ui.dashboard.action.blocking") : t("ui.dashboard.action.sessions")}
+      action={live.state?.blocking ? t("ui.dashboard.action.blocking") : t("ui.dashboard.action.sessions")}
       onOpen={() => openLive("sessions")}
       foot={foot}
       hero={tile.status !== "unavailable" && (

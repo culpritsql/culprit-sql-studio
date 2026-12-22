@@ -102,3 +102,12 @@ test("a blocker whose maintenance SQL is redacted still displays its typed maint
   expect(html).toContain(t("view.maintenance.kind.vacuum"));
   expect(html).toContain('<span class="block-sql mono">…</span>');
 });
+
+test("a chain is marked with the status it carries, whatever its numbers say", () => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  Object.assign(chain, { status: "info", waiters: 50, longest_wait_ms: 3_600_000 });
+  expect(markup(live)).toContain('class="sev low"');
+  Object.assign(chain, { status: "bad", waiters: 1, longest_wait_ms: 1 });
+  expect(markup(live)).toContain('class="sev high"');
+});

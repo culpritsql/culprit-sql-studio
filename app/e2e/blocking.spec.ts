@@ -44,3 +44,14 @@ test("A qualified blocker renders its captured SQL and sends only its projected 
   await card.getByRole("button", { name: english["ui.blocking_chains.cancel.confirm"].replace("{session}", "30"), exact: true }).click();
   await expect.poll(() => actionCalls(page)).toEqual([{ route: live.session_action_route!, target: live.blocking!.chains[0]!.tree.context!.action_target!, action: "cancel" }]);
 });
+
+test("Live counts waiting sessions and marks the blocker from the chains, not from its own reading of the rows", async ({ page }) => {
+  const live = blockingEvidence();
+  live.blocking!.waiting = 7;
+  live.blocking!.chains[0]!.head = "20";
+  await showLiveActions(page, live);
+  await expect(page.locator(".tab-count.warn")).toHaveText("7 waiting");
+  const mark = english["ui.live.blocking"];
+  await expect(page.locator('tr[data-session="20"]')).toContainText(mark);
+  await expect(page.locator('tr[data-session="30"]')).not.toContainText(mark);
+});

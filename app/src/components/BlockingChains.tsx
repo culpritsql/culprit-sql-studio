@@ -6,6 +6,7 @@ import type { SessionAction } from "../gen/SessionAction";
 import type { SessionActionOutcome } from "../gen/SessionActionOutcome";
 import type { SessionActionRequest } from "../gen/SessionActionRequest";
 import type { SessionActionRoute } from "../gen/SessionActionRoute";
+import { severityOf } from "../lib/dashboard";
 import { duration, oneLine } from "../lib/format";
 import { t } from "../lib/i18n";
 import { SessionActionControls } from "./SessionActionControls";
@@ -58,7 +59,6 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
     if (el && !adviceOpen) setClamped(el.scrollHeight > el.clientHeight + 1);
   }, [chain.advice, adviceOpen]);
   const head = chain.tree.context;
-  const severity = chain.waiters >= 5 || (chain.longest_wait_ms ?? 0) > 60_000 ? "high" : "medium";
   const treeRef = useRef<HTMLDivElement>(null);
 
   const moveFocus = (e: React.KeyboardEvent) => {
@@ -75,7 +75,7 @@ function ChainCard({ chain, connection, route, actions, actionsNote, onInterrupt
   return (
     <section className={`block-card ${chain.head_kind}`} aria-label={chain.headline}>
       <header className="block-head">
-        <span className={`sev ${severity}`} aria-hidden />
+        <span className={`sev ${severityOf(chain.status)}`} aria-hidden />
         <h3>{chain.headline}</h3>
       </header>
       <div className="block-facts">

@@ -19,3 +19,8 @@ export const STATUS_LABEL: Record<TileStatus, string> = {
     return t("ui.dashboard.status.unavailable");
   },
 };
+
+/** The severity mark a status is drawn with. */
+export function severityOf(status: TileStatus | null): "high" | "medium" | "low" {
+  return status === "bad" ? "high" : status === "watch" ? "medium" : "low";
+}

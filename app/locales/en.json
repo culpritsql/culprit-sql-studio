@@ -1531,8 +1531,6 @@
   "ui.live.wait_resource.memory_page": "Memory page {id}",
   "ui.live.wait_resource.page_io": "Page I/O {id}",
   "ui.live.waiting": "{n, plural, other {{count} waiting}}",
-  "ui.live.waits_on_session": "{n, plural, one {{count} session waits on session {session}.} other {{count} sessions wait on session {session}.}}",
-  "ui.live.waits_on_sessions": "{n, plural, one {{count} session waits on {heads} sessions.} other {{count} sessions wait on {heads} sessions.}}",
   "ui.mark_button.explain": "A deploy, a migration, a setting you changed. Charts and What changed line queries up with it.",
   "ui.mark_button.hint": "Put a deploy or a change on the timeline",
   "ui.mark_button.mark": "Mark",

@@ -29,7 +29,6 @@ export function liveSessionPresentation(state: LiveState | null) {
   };
   const active = state?.session_census?.observed_active_sessions
     ?? new Set(state?.sessions.filter((row) => !isIdle(row)).map((row) => row.id)).size;
-  const blocked = state?.session_census?.observed_blocked_sessions
-    ?? new Set(state?.sessions.filter((row) => row.blocked_by).map((row) => row.id)).size;
+  const blocked = state?.blocking?.waiting ?? 0;
   return { isIdle, canInspect, inspectable, active, blocked };
 }
