@@ -65,7 +65,6 @@ pub async fn dispatch_range<D: RangeDomain>(
     let mut unknown = false;
     for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
         match sink.dispatch(range, attempt, &batch.batch_id).await? {
-            Submission::Rejected => return Ok(Submission::Rejected),
             Submission::Unknown => unknown = true,
             Submission::Accepted => (),
         }

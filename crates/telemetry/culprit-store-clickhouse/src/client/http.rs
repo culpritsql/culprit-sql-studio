@@ -5,6 +5,8 @@ use crate::response::{self, QueryTable};
 #[cfg(feature = "write")]
 use crate::schema::quote;
 #[cfg(feature = "write")]
+use culprit_model::error::{DatabaseCode, DatabaseFailure};
+#[cfg(feature = "write")]
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{
     Result,
@@ -126,7 +128,10 @@ pub(super) fn insert(
         Err(_) => return Ok(Submission::Unknown),
     };
     if response.status().as_u16() != 200 {
-        return Ok(Submission::Unknown);
+        return match refused_before_writing(response.headers(), id) {
+            Some(reason) => Err(locate_error!(transport()).with_class(reason)),
+            None => Ok(Submission::Unknown),
+        };
     }
     let reply = match response.body_mut().with_config().limit(MAX_ACKNOWLEDGEMENT_BYTES).read_to_vec() {
         Ok(reply) => reply,
@@ -134,6 +139,31 @@ pub(super) fn insert(
     };
     // Errors can arrive after HTTP 200. Any nonempty acknowledgement remains ambiguous and requires readback.
     Ok(if reply.iter().all(u8::is_ascii_whitespace) { Submission::Accepted } else { Submission::Unknown })
+}
+/// Why ClickHouse refused a write that it never began, or `None` when rows may have been stored. The status and the
+/// code alone can't tell: a bad row or a failing view gives the same ones after earlier rows went in. ClickHouse counts
+/// rows on their way to the table, so its own answer with both counters at zero proves that none did.
+/// The body isn't part of the reason, because it can quote the rows and the user's name.
+#[cfg(feature = "write")]
+fn refused_before_writing(headers: &ureq::http::HeaderMap, id: &str) -> Option<FailureClass> {
+    const UNKNOWN_STATUS_OF_INSERT: u32 = 319;
+    let header = |name: &str| headers.get(name).map(|value| value.to_str().unwrap_or_default());
+    let code = header("X-ClickHouse-Exception-Code")?.parse().ok()?;
+    let summary: serde_json::Value = serde_json::from_str(header("X-ClickHouse-Summary")?).ok()?;
+    if code == UNKNOWN_STATUS_OF_INSERT
+        || summary["read_rows"] != "0"
+        || summary["written_rows"] != "0"
+        // A failed sign-in is answered before the query gets its id.
+        || header("X-ClickHouse-Query-Id").is_some_and(|answered| answered != id)
+    {
+        return None;
+    }
+    let kind = match code {
+        164 | 192..=194 | 497 | 516 => DatabaseFailure::Permission,
+        60 | 81 => DatabaseFailure::MissingObject,
+        _ => DatabaseFailure::Other,
+    };
+    Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code)) })
 }
 fn escaped(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());

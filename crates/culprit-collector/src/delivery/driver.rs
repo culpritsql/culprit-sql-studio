@@ -122,25 +122,16 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
                     .ok_or_else(|| {
                         locate_error!(DeliveryProblem::Integrity.error(), "delivery.dispatch.batch_exists")
                     })?;
-                match self.sink.dispatch(&committed, attempt, &batch.batch_id).await? {
-                    Submission::Accepted | Submission::Unknown => {
-                        entry.state.dispatched_batches += 1;
-                        if entry.state.dispatched_batches
-                            < entry.manifest.batches.iter().filter(|batch| batch.delivery_required).count()
-                        {
-                            self.journal.save(entry).await?;
-                            return Ok(());
-                        }
-                        self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, completed_at(now, started))
-                            .await?
-                    }
-                    Submission::Rejected => {
-                        return Err(locate_error!(
-                            DeliveryProblem::Integrity.error(),
-                            "delivery.dispatch.submission_accepted"
-                        ));
-                    }
+                // Accepted or unknown, only reading the rows back tells whether they arrived.
+                self.sink.dispatch(&committed, attempt, &batch.batch_id).await?;
+                entry.state.dispatched_batches += 1;
+                if entry.state.dispatched_batches
+                    < entry.manifest.batches.iter().filter(|batch| batch.delivery_required).count()
+                {
+                    self.journal.save(entry).await?;
+                    return Ok(());
                 }
+                self.begin_visibility_wait(entry, DeliveryPhase::AwaitingData, completed_at(now, started)).await?
             }
             DeliveryPhase::AwaitingData => {
                 let committed = self.committed(entry).await?;

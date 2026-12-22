@@ -43,10 +43,7 @@ impl AnalyticalStore for ClickHouseStore {
     }
     async fn publish(&self, _: &dyn RangeProof, _: &DeliveryAttempt, _: &str, bytes: Vec<u8>) -> Result<()> {
         let catalog = self.read.catalog();
-        match self.ingestion.insert(catalog.publication().table(), InsertData::Control(bytes)).await? {
-            Submission::Accepted | Submission::Unknown => Ok(()),
-            Submission::Rejected => Err(DeliveryProblem::Transport.error()),
-        }
+        self.ingestion.insert(catalog.publication().table(), InsertData::Control(bytes)).await.map(|_| ())
     }
 }
 

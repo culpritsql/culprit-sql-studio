@@ -108,14 +108,24 @@ async fn quorum_writer_keeps_insert_policy_and_sequential_verification_out_of_re
 const RESPONSE_HEADER_MARKER: &str = "clickhouse-header-canary";
 
 fn server(body: Vec<u8>, status: u16) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+    server_answering(status, body, |_| String::new())
+}
+
+/// `headers` writes any further header lines, given the request.
+fn server_answering(
+    status: u16,
+    body: Vec<u8>,
+    headers: impl FnOnce(&str) -> String + Send + 'static,
+) -> (String, std::thread::JoinHandle<Vec<u8>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         let bytes = crate::http_fixture::request(&mut socket).unwrap();
+        let headers = headers(&String::from_utf8_lossy(&bytes));
         write!(
             socket,
-            "HTTP/1.1 {status} OK\r\nRetry-After: 23\r\nX-Failure-Fixture: {RESPONSE_HEADER_MARKER}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 {status} OK\r\nRetry-After: 23\r\nX-Failure-Fixture: {RESPONSE_HEADER_MARKER}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .unwrap();
@@ -168,6 +178,83 @@ async fn write_acks_are_hints_and_late_errors_are_ambiguous_without_leaking_bodi
         assert!(accepted || matches!(submission, Submission::Unknown));
         let request = String::from_utf8(worker.join().unwrap()).unwrap();
         assert!(request.contains("async_insert=0"));
+    }
+}
+
+/// The answers below were recorded from ClickHouse 23.8, 26.8 and 26.11.
+#[cfg(feature = "write")]
+async fn refusal(
+    status: u16,
+    code: &str,
+    query: Option<&'static str>,
+    summary: &str,
+) -> culprit_model::Result<Submission> {
+    let headers = format!("X-ClickHouse-Exception-Code: {code}\r\n{summary}");
+    let (endpoint, worker) = server_answering(status, b"Code: private-header-canary".to_vec(), move |request| {
+        let sent = request.split("query_id=").nth(1).unwrap().split(['&', ' ']).next().unwrap();
+        let answered = query.map(|other| if other.is_empty() { sent } else { other });
+        answered.map(|id| format!("X-ClickHouse-Query-Id: {id}\r\n")).unwrap_or_default() + &headers
+    });
+    let ingestion = ClickHouseIngestor::new(config(endpoint), credentials(), WritePolicy::default()).unwrap();
+    let submission = ingestion.insert("Fixture", InsertData::Control(b"{}\n".to_vec())).await;
+    worker.join().unwrap();
+    submission
+}
+
+#[cfg(feature = "write")]
+const NOTHING_WRITTEN: &str = "X-ClickHouse-Summary: {\"read_rows\":\"0\",\"read_bytes\":\"0\",\"written_rows\":\"0\",\"written_bytes\":\"0\"}\r\n";
+
+#[cfg(feature = "write")]
+#[tokio::test]
+async fn a_write_that_never_began_is_an_error_with_its_reason() {
+    use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
+
+    for (status, code, query, kind) in [
+        (403, 516, None, DatabaseFailure::Permission),
+        (403, 497, Some(""), DatabaseFailure::Permission),
+        (404, 60, Some(""), DatabaseFailure::MissingObject),
+        (404, 115, Some(""), DatabaseFailure::Other),
+        (400, 117, Some(""), DatabaseFailure::Other),
+    ] {
+        let error = refusal(status, &code.to_string(), query, NOTHING_WRITTEN).await.expect_err("nothing was written");
+        // Transport is retried with a growing wait, so a grant or a table that is added later is enough to go on.
+        assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)));
+        assert_eq!(
+            error.diagnostic().unwrap().class,
+            Some(FailureClass::Database { kind, code: Some(DatabaseCode::Number(code)) })
+        );
+        assert!(!format!("{error:?}{}", serde_json::to_string(&error).unwrap()).contains("canary"));
+    }
+}
+
+#[cfg(feature = "write")]
+#[tokio::test]
+async fn a_refusal_that_may_have_written_rows_stays_unknown() {
+    const SOME_WRITTEN: &str = "X-ClickHouse-Summary: {\"read_rows\":\"1000\",\"read_bytes\":\"9\",\"written_rows\":\"1000\",\"written_bytes\":\"9\"}\r\n";
+    for (case, status, code, query, summary) in [
+        ("rows had landed before the bad one", 400, "27", Some(""), SOME_WRITTEN),
+        ("the rows are in the table, a view failed", 404, "60", Some(""), SOME_WRITTEN),
+        (
+            "rows were read and none counted as written",
+            400,
+            "27",
+            Some(""),
+            "X-ClickHouse-Summary: {\"read_rows\":\"5\",\"written_rows\":\"0\"}\r\n",
+        ),
+        ("no counters", 403, "516", None, ""),
+        (
+            "counters that aren't numbers",
+            403,
+            "497",
+            None,
+            "X-ClickHouse-Summary: {\"read_rows\":\"\",\"written_rows\":null}\r\n",
+        ),
+        ("not ClickHouse's answer", 403, "", None, NOTHING_WRITTEN),
+        ("another query's answer", 403, "497", Some("culprit-other"), NOTHING_WRITTEN),
+        ("the server itself doesn't know", 500, "319", Some(""), NOTHING_WRITTEN),
+    ] {
+        let submission = refusal(status, code, query, summary).await;
+        assert!(matches!(submission, Ok(Submission::Unknown)), "{case}: {submission:?}");
     }
 }
 

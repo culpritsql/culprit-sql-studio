@@ -72,11 +72,12 @@ impl DeliveryAttempt {
         Ok(Self { id: culprit_admission::durable_fs::random_id()?, ordinal })
     }
 }
+/// What is known about a write that was sent. When the destination proves that it stored nothing, the write is an
+/// error with the destination's reason instead, and is sent again later.
 #[derive(Clone, Debug)]
 pub enum Submission {
     Accepted,
     Unknown,
-    Rejected,
 }
 /// A prepared batch whose owner keeps its file alive through transport.
 pub trait BatchUpload: Send + Sync {
