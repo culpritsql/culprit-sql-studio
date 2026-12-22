@@ -8,9 +8,9 @@ use culprit_model::{
 
 use crate::Scan;
 
-pub const HOURS_PER_DAY: f64 = 24.0;
+const HOURS_PER_DAY: f64 = 24.0;
 const SECONDS_PER_HOUR: f64 = 3600.0;
-pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
+const MIN_ABSENCE_DAYS: f64 = 7.0;
 
 mod history;
 pub mod requirements;
@@ -93,9 +93,10 @@ fn measured_total(total: Option<f64>) -> Option<f64> {
     total.filter(|total| total.is_finite() && *total >= 0.0)
 }
 
-/// Require a complete admitted population and a week of observed counters.
-pub fn absence_is_supported(complete: bool, counted_hours: Option<f64>) -> bool {
-    complete && counted_hours.is_some_and(|hours| hours.is_finite() && hours >= MIN_ABSENCE_HOURS)
+/// Nothing happened, as far as anybody can tell, once it was counted for a week: a weekly job has had its turn. Whether
+/// every server that may have done it was counted is the caller's question.
+pub fn absence_is_supported(counted_days: Option<f64>) -> bool {
+    counted_days.is_some_and(|days| days.is_finite() && days >= MIN_ABSENCE_DAYS)
 }
 
 pub fn silent_long_enough(seconds: f64) -> bool {

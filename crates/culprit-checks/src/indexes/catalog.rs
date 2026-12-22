@@ -1,4 +1,5 @@
 //! Catalog key comparisons over the recorded access shape and observation window.
+use culprit_check_kit::evidence::absence_is_supported;
 pub use culprit_check_kit::index_definition::KeyLayout;
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison, compare_index_definition};
 use culprit_check_kit::index_findings::links::{CatalogLinks, index_subject_key, invalid_subject_key};
@@ -6,9 +7,6 @@ use culprit_model::FindingId;
 use culprit_model::catalog::{ForeignKey, IndexStat};
 use culprit_model::{EngineOwners, Profile, format::epoch_seconds};
 use std::sync::OnceLock;
-
-/// Both an index and the counters watching it must have existed for a week before absence is evidence.
-const MIN_INDEX_DAYS: f64 = 7.0;
 
 /// A borrowed catalog row and its independently admitted layout. The row owns
 /// the predicate proof used for duplicate and redundant index comparisons.
@@ -131,8 +129,9 @@ pub(super) fn age_days(index: &IndexStat, taken_at: &str) -> Option<f64> {
     Some(((epoch_seconds(taken_at)? - created) / 86_400.0).max(0.0))
 }
 
+/// Nothing counted an index's reads before it existed.
 pub(super) fn too_new(index: &IndexStat, taken_at: &str) -> bool {
-    age_days(index, taken_at).is_some_and(|age| age < MIN_INDEX_DAYS)
+    age_days(index, taken_at).is_some_and(|age| !absence_is_supported(Some(age)))
 }
 
 /// Scope and age of the index counters, supplied by the admitted owner.
@@ -144,7 +143,7 @@ pub struct Usage {
 }
 impl Usage {
     pub fn covers_week(self) -> bool {
-        self.watched_days.is_some_and(|d| d >= MIN_INDEX_DAYS)
+        absence_is_supported(self.watched_days)
     }
 
     /// One week of complete observations and an old enough index are required for

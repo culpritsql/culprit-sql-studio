@@ -111,9 +111,6 @@ fn optional_rates_refuse_unknown_and_keep_measured_zero() {
     assert!(RateBasis::CounterHours(20.0).per_day_is_measured());
     assert!(!evidence::silent_long_enough(71_999.0));
     assert!(evidence::silent_long_enough(72_000.0));
-    assert!(!evidence::absence_is_supported(true, Some(167.0)));
-    assert!(!evidence::absence_is_supported(false, Some(168.0)));
-    assert!(evidence::absence_is_supported(true, Some(168.0)));
     assert!(!evidence::selective_enough_for_index(None));
     assert!(evidence::selective_enough_for_index(Some(0.0)));
     assert!(evidence::selective_enough_for_index(Some(evidence::INDEX_KEEPS_AT_MOST)));

@@ -79,10 +79,8 @@ fn a_short_window_supports_less() {
         assert_eq!(counter_rate_per_day(total, Some(24.0)), None);
     }
 
-    for (complete, hours, supported) in
-        [(true, Some(168.0), true), (true, Some(167.9), false), (false, Some(168.0), false), (true, None, false)]
-    {
-        assert_eq!(absence_is_supported(complete, hours), supported, "{complete} {hours:?}");
+    for (days, supported) in [(None, false), (Some(6.9), false), (Some(7.0), true), (Some(f64::INFINITY), false)] {
+        assert_eq!(absence_is_supported(days), supported, "counted for {days:?} days");
     }
 }
 

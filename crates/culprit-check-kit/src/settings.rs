@@ -286,7 +286,7 @@ pub fn watched_days<'a, P, C, V, W>(
     counter_days(uptime_hours)
 }
 
-/// Whether usage counters have watched for at least a week (`MIN_ABSENCE_HOURS / 24.0`).
+/// Whether the usage counters have counted long enough to say that nothing read or changed something.
 #[allow(clippy::too_many_arguments)]
 pub fn watched_long_enough<'a, P, C, V, W>(
     server: &ServerInfo,
@@ -298,8 +298,7 @@ pub fn watched_long_enough<'a, P, C, V, W>(
     index_read_counters_since: impl Iterator<Item = Option<&'a str>>,
     profile: &Profile,
 ) -> bool {
-    let min_days = crate::evidence::MIN_ABSENCE_HOURS / crate::evidence::HOURS_PER_DAY;
-    watched_days(
+    crate::evidence::absence_is_supported(watched_days(
         server,
         workload,
         uptime_hours,
@@ -308,8 +307,7 @@ pub fn watched_long_enough<'a, P, C, V, W>(
         per_node_index_usage_source,
         index_read_counters_since,
         profile,
-    )
-    .is_some_and(|d| d >= min_days)
+    ))
 }
 
 #[cfg(test)]

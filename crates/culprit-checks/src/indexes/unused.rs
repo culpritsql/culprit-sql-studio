@@ -247,11 +247,8 @@ pub(super) fn cases<'a>(
                 foreign_keys,
                 severity,
                 score: severity_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(10.0),
-                confidence: match days {
-                    Some(days) if days >= 30.0 => Confidence::High,
-                    Some(days) if days >= 7.0 => Confidence::Medium,
-                    _ => Confidence::Low,
-                },
+                // A week of counting is what makes them unread; a month also covers a monthly job.
+                confidence: if days.is_some_and(|days| days >= 30.0) { Confidence::High } else { Confidence::Medium },
             };
             unread_decision(&value).finish(value)
         })
