@@ -359,9 +359,14 @@ fn since_updated(s: &StaleStatistics) -> String {
         }
         [(name, _, at), rest @ ..] => match date(at) {
             Some(date) => {
-                t!("check.stale_stats.since.many_on", name = name, date = date, others = rest.len().to_string())
+                t!(
+                    "check.stale_stats.since.many_on",
+                    name = name,
+                    date = date,
+                    others = format::digits(rest.len().to_string())
+                )
             }
-            None => t!("check.stale_stats.since.many", name = name, others = rest.len().to_string()),
+            None => t!("check.stale_stats.since.many", name = name, others = format::digits(rest.len().to_string())),
         },
     }
 }

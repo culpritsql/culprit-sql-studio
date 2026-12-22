@@ -767,7 +767,12 @@ fn on_days(days: &[String]) -> String {
     match days {
         [] => String::new(),
         [first, .., last] if days.len() > 3 => {
-            t!("model.when.on_days_between", count = days.len().to_string(), first = day(first), last = day(last))
+            t!(
+                "model.when.on_days_between",
+                count = digits(days.len().to_string()),
+                first = day(first),
+                last = day(last)
+            )
         }
         _ => t!("model.when.on_days", days = format::list(&days.iter().map(|d| day(d)).collect::<Vec<_>>())),
     }

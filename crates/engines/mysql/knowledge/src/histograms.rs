@@ -434,15 +434,15 @@ fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.0}")
+            guess = format::digits(format!("{guess:.0}"))
         ),
         (HistogramStrategy::AnalyzePersistent, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mariadb_many",
-            count = count.to_string(),
+            count = format::digits(count.to_string()),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.0}")
+            guess = format::digits(format!("{guess:.0}"))
         ),
         (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::One(one)) => t!(
             "check.missing_histogram.summary.mysql_one",
@@ -450,15 +450,15 @@ fn words(wording: &Wording<'_>, case: &HistogramCase<'_>, engine: &str) -> Words
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.2}")
+            guess = format::digits(format!("{guess:.2}"))
         ),
         (HistogramStrategy::AnalyzeUpdateHistogram, AffectedStatements::Many(count)) => t!(
             "check.missing_histogram.summary.mysql_many",
-            count = count.to_string(),
+            count = format::digits(count.to_string()),
             table = table,
             columns = &list,
             engine = engine,
-            guess = format!("{guess:.2}")
+            guess = format::digits(format!("{guess:.2}"))
         ),
     };
     words.metric_labels =

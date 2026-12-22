@@ -4,7 +4,7 @@ use culprit_model::plan::{
     Claim, CodecRegistration, ContributionInput, MAX_PLAN_DEPTH, NativePlanFacts, PlanRegistration, PlanViewContext,
     PlanWire, Probe, WireDepth, WireShape,
 };
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, PlanPolicy, Result, message, t};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, Error, PlanPolicy, Result, format, message, t};
 use std::collections::BTreeMap;
 
 pub mod admission;
@@ -404,7 +404,7 @@ fn prepare<'a>(input: &'a str, cleaned: &'a str, original_input: bool) -> Result
 }
 
 fn too_large(bytes: usize) -> Error {
-    Error::invalid(t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string()))
+    Error::invalid(t!("engine.plans.too_large", size = format::digits((bytes / (1024 * 1024)).to_string())))
 }
 
 fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) -> Error {

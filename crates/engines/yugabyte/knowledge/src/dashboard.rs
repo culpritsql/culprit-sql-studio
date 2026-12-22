@@ -4,6 +4,7 @@ use crate::DocdbRead;
 use culprit_model::{
     SourceOutcome, catalog_key,
     coverage::source_problem,
+    format,
     reports::dashboard::{ItemKind, MetricFormat, Tile, TileItem, TileKey, TileMetric, TileStatus},
     t,
 };
@@ -21,7 +22,10 @@ pub fn nodes(resources: Option<&NodeResources>, sources: &[SourceOutcome]) -> Op
     };
     let available = resources.nodes.iter().filter(|node| node.available).count();
     let (status, headline) = if available > 0 {
-        (TileStatus::Info, t!("view.dashboard.health.nodes", n = available, count = available.to_string()))
+        (
+            TileStatus::Info,
+            t!("view.dashboard.health.nodes", n = available, count = format::digits(available.to_string())),
+        )
     } else {
         (TileStatus::Unavailable, t!("view.dashboard.health.no_nodes"))
     };
@@ -69,7 +73,7 @@ pub fn terminations(history: Option<&TerminationHistory>, sources: &[SourceOutco
     let headline = if count == 0 {
         t!("view.dashboard.failures.terminations_none")
     } else {
-        t!("view.dashboard.failures.terminations", n = count, count = count.to_string())
+        t!("view.dashboard.failures.terminations", n = count, count = format::digits(count.to_string()))
     };
     let mut detail = vec![t!(
         "view.dashboard.failures.terminations_period",

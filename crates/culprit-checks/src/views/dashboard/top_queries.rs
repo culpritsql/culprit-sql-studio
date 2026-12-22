@@ -39,7 +39,7 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         t!(
             "view.dashboard.top_queries.few",
             n = top.len(),
-            count = top.len().to_string(),
+            count = format::digits(top.len().to_string()),
             share = format::percent(five)
         )
     };
@@ -60,7 +60,7 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
     match stopped {
         0 => {}
         n if n == top.len() => detail.push(t!("view.dashboard.top_queries.all_stopped")),
-        n => detail.push(t!("view.dashboard.top_queries.some_stopped", n = n, count = n.to_string())),
+        n => detail.push(t!("view.dashboard.top_queries.some_stopped", n = n, count = format::digits(n.to_string()))),
     }
     tile.detail = Some(detail.join(" "));
     tile.metrics = vec![

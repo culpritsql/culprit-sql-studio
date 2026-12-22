@@ -559,7 +559,7 @@ fn too_small_words(
         table = &table_name,
         rows = format::count(small.rows),
         took = took,
-        n = linked.len().to_string(),
+        n = format::digits(linked.len().to_string()),
         time = format::duration(time_ms),
         window = window,
         keys = format::list(&c.keys()),
@@ -638,13 +638,17 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
             counted = if r.rows.is_some() { "yes" } else { "no" },
             rows = r.rows.map(format::count).unwrap_or_default()
         ),
-        t!("check.missing_index.summary.estimate", tense = tense, percent = format!("{:.0}", c.impact_pct)),
+        t!(
+            "check.missing_index.summary.estimate",
+            tense = tense,
+            percent = format::digits(format!("{:.0}", c.impact_pct))
+        ),
     ];
     match &r.impact {
         Some(impact) => {
             summary.push(t!(
                 "check.missing_index.summary.share",
-                n = linked.len().to_string(),
+                n = format::digits(linked.len().to_string()),
                 tense = tense,
                 share = format::percent(impact.share)
             ));
@@ -718,7 +722,7 @@ fn request_words(r: &Request<'_>, context: &RequestWords<'_>, native_fix: Option
                 f.caveats.push(large.note(&c.schema, &c.table));
             }
             if let Some(more) = wide {
-                f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
+                f.caveats.push(t!("check.missing_index.caveat.wide_include", count = format::digits(more.to_string())));
             }
             let IndexFix { fix, widens, .. } = native_fix.expect("the qualified host supplies index advice");
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.

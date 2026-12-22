@@ -43,11 +43,11 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
             "view.dashboard.findings.top_share",
             n = n,
             count = &count_str,
-            top = top.len().to_string(),
+            top = format::digits(top.len().to_string()),
             share = format::percent(touched)
         )
     } else if high > 0 {
-        t!("view.dashboard.findings.high", n = n, count = &count_str, high = high.to_string())
+        t!("view.dashboard.findings.high", n = n, count = &count_str, high = format::digits(high.to_string()))
     } else {
         t!("view.dashboard.findings.none_high", n = n, count = &count_str)
     };

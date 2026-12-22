@@ -226,11 +226,15 @@ fn words(
             }
         }
         ConnectionChurnDetail::PooledReuse { fallback } => summary.push(match churn.pooled_reuse {
-            Some(pct) => t!("check.connection_churn.detail.pooled_reuse", percent = format!("{pct:.0}")),
+            Some(pct) => {
+                t!("check.connection_churn.detail.pooled_reuse", percent = format::digits(format!("{pct:.0}")))
+            }
             None => culprit_model::i18n::t(fallback, &[]),
         }),
         ConnectionChurnDetail::ThreadCacheMisses { fallback } => summary.push(match churn.thread_cache_misses {
-            Some(pct) => t!("check.connection_churn.detail.thread_cache_misses", percent = format!("{pct:.0}")),
+            Some(pct) => {
+                t!("check.connection_churn.detail.thread_cache_misses", percent = format::digits(format!("{pct:.0}")))
+            }
             None => culprit_model::i18n::t(fallback, &[]),
         }),
     }

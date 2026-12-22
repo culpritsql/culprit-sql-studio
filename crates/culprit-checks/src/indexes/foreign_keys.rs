@@ -6,10 +6,10 @@ use culprit_check_kit::index_findings::enforced_foreign_keys;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::TableTarget;
 use culprit_check_kit::workload_finding::{QueryImpact, severity_for_impact};
-use culprit_model::CheckPlans;
 use culprit_model::catalog::{ColumnInfo, TableStat};
 use culprit_model::finding::{ElapsedTimeExplanation, FindingRole, IndexAdviceRole, QueryRef};
 use culprit_model::workload::QueryStat;
+use culprit_model::{CheckPlans, format};
 use wording::BetweenScans;
 
 use culprit_check_kit::engine_policy::{AnalysisPolicies, ForeignKeyWords};
@@ -1025,8 +1025,8 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
         })
         .collect::<Vec<_>>();
     let elsewhere = [
-        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = p.big.to_string())),
-        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = p.unknown.to_string())),
+        (p.big > 0).then(|| t!("check.unindexed_fk.pattern.big", n = format::digits(p.big.to_string()))),
+        (p.unknown > 0).then(|| t!("check.unindexed_fk.pattern.unknown", n = format::digits(p.unknown.to_string()))),
     ]
     .into_iter()
     .flatten()
@@ -1057,7 +1057,8 @@ fn word_pattern(p: &UnindexedPattern<'_>, wording: ForeignKeyWords) -> Words {
     match p.filtered.as_slice() {
         [] => {}
         [one] => summary.push(t!("check.unindexed_fk.summary.pattern_filtered_one", index = &one.name)),
-        many => summary.push(t!("check.unindexed_fk.summary.pattern_filtered", count = many.len().to_string())),
+        many => summary
+            .push(t!("check.unindexed_fk.summary.pattern_filtered", count = format::digits(many.len().to_string()))),
     }
     summary.push(t!("check.unindexed_fk.summary.pattern_habit"));
     words.summary = summary.join(" ");

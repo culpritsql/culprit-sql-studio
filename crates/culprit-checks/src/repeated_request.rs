@@ -8,7 +8,7 @@ use culprit_check_kit::{
     evidence::requirements::{Observation, Requirement},
 };
 use culprit_model::finding::{Category, Confidence, QueryRef, Subject, SubjectKind};
-use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, t};
+use culprit_model::{Capability, CheckId, FindingFacts, Fix, MetricKey, Result, Severity, Unit, format, t};
 
 const MIN_REPEATED_REQUESTS: u32 = 3;
 
@@ -135,8 +135,8 @@ fn words(case: &RepeatedRequest<'_>) -> Words {
     let mut summary = vec![
         t!(
             "check.repeated_request.summary.correlated",
-            requests = case.requests.to_string(),
-            calls = case.most_calls.to_string()
+            requests = format::digits(case.requests.to_string()),
+            calls = format::digits(case.most_calls.to_string())
         ),
         t!("check.repeated_request.summary.not_proof"),
     ];

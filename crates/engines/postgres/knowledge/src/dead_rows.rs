@@ -344,7 +344,7 @@ fn backlog_words(b: &Backlog<'_>) -> Words {
         Cause::Behind(tr) => t!(
             "check.dead_rows.summary.behind",
             trigger = format::count(tr),
-            times = format!("{:.1}", b.dead / tr.max(1.0))
+            times = format::digits(format!("{:.1}", b.dead / tr.max(1.0)))
         ),
         Cause::Off => t!("check.dead_rows.summary.off"),
     });

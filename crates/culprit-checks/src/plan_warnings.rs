@@ -444,7 +444,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
             t!(
                 "check.plan_warnings.title.shared_stops_seek",
                 column = column,
-                count = shared.queries.to_string(),
+                count = format::digits(shared.queries.to_string()),
                 tense = tense
             )
         } else {
@@ -456,7 +456,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
                 t!(
                     "check.plan_warnings.title.shared",
                     column = column,
-                    count = shared.queries.to_string(),
+                    count = format::digits(shared.queries.to_string()),
                     tense = tense
                 )
             })
@@ -465,7 +465,7 @@ fn words(wording: &Wording<'_>, case: &WarningCase<'_>) -> Words {
             f.summary,
             t!(
                 "check.plan_warnings.summary.shared",
-                count = shared.queries.to_string(),
+                count = format::digits(shared.queries.to_string()),
                 share = format::percent(shared.impact.share)
             ),
         ]

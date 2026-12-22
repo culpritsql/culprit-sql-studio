@@ -136,9 +136,16 @@ impl<'a> PlanSummary<'a> {
         let (status, takeaway) = match ranked.first() {
             None if observations > 0 => (
                 TileStatus::Info,
-                t!("view.dashboard.plans.observations", n = observations, count = observations.to_string()),
+                t!(
+                    "view.dashboard.plans.observations",
+                    n = observations,
+                    count = format::digits(observations.to_string())
+                ),
             ),
-            None => (TileStatus::Good, t!("view.dashboard.plans.clean", n = captured, count = captured.to_string())),
+            None => (
+                TileStatus::Good,
+                t!("view.dashboard.plans.clean", n = captured, count = format::digits(captured.to_string())),
+            ),
             Some((rule, g)) => {
                 let status = if (g.severity == Severity::High && g.share >= crate::plan_insights::MIN_SHARE)
                     || (g.severity == Severity::Medium && g.share >= MIN_MEDIUM_SHARE)
@@ -173,7 +180,7 @@ impl<'a> PlanSummary<'a> {
                         flagged = flagged_count,
                         captured = captured_count,
                         rule = what,
-                        count = g.plans.to_string(),
+                        count = format::digits(g.plans.to_string()),
                         share = share
                     )
                 };
@@ -182,10 +189,15 @@ impl<'a> PlanSummary<'a> {
         };
         let mut tile = Tile::new(TileKey::Plans, status, takeaway);
         let excluded = total - captured;
-        let mut coverage = t!("view.dashboard.plans.coverage", n = captured, captured = captured.to_string(),);
+        let mut coverage =
+            t!("view.dashboard.plans.coverage", n = captured, captured = format::digits(captured.to_string()),);
         if excluded > 0 {
             coverage.push(' ');
-            coverage.push_str(&t!("view.dashboard.plans.excluded", n = excluded, count = excluded.to_string()));
+            coverage.push_str(&t!(
+                "view.dashboard.plans.excluded",
+                n = excluded,
+                count = format::digits(excluded.to_string())
+            ));
         }
         tile.detail = Some(coverage);
         tile.metrics = vec![
@@ -211,7 +223,8 @@ impl<'a> PlanSummary<'a> {
                     rule.as_str().to_owned(),
                     short_rule(rule.as_str(), owner_short_rule_labels, LabelPosition::Initial),
                 );
-                item.value = Some(t!("view.dashboard.plans.count", n = g.plans, count = g.plans.to_string()));
+                item.value =
+                    Some(t!("view.dashboard.plans.count", n = g.plans, count = format::digits(g.plans.to_string())));
                 item.share = Some(g.share.min(1.0));
                 item.status = Some(severity_status(g.severity));
                 item.query_id = Some(g.top_query_id.to_string());
@@ -227,7 +240,7 @@ fn empty_tile(server: &ServerInfo, total: usize) -> Tile {
         let mut tile = Tile::new(
             TileKey::Plans,
             TileStatus::Info,
-            t!("view.dashboard.plans.all_history", count = total.to_string()),
+            t!("view.dashboard.plans.all_history", count = format::digits(total.to_string())),
         );
         tile.metrics = vec![
             TileMetric::measured(

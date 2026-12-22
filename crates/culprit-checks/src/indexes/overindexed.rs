@@ -1,7 +1,7 @@
 use super::*;
 use culprit_check_kit::evidence::requirements::{Requirement, TableMeasure};
-use culprit_model::IndexWriteAccounting;
 use culprit_model::catalog::TableStat;
+use culprit_model::{IndexWriteAccounting, format};
 
 const MANY_INDEXES: usize = 7;
 
@@ -129,7 +129,7 @@ pub(super) fn word_over_indexed(o: &OverIndexed<'_>, profile: &culprit_model::Pr
         [one] => t!("check.over_indexed.summary.one_idle", index = &one.name),
         many => t!(
             "check.over_indexed.summary.idle",
-            count = many.len().to_string(),
+            count = format::digits(many.len().to_string()),
             indexes = format::list(&many.iter().map(|i| i.name.clone()).collect::<Vec<_>>())
         ),
     };

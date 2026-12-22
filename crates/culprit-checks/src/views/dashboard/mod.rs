@@ -59,7 +59,7 @@ pub fn summarize(dashboard: &mut Dashboard) {
             let missing = tiles.iter().filter(|t| t.status == TileStatus::Unavailable).count();
             match missing {
                 0 => t!("view.dashboard.headline.nothing"),
-                n => t!("view.dashboard.headline.nothing_unavailable", n = n, count = n.to_string()),
+                n => t!("view.dashboard.headline.nothing_unavailable", n = n, count = format::digits(n.to_string())),
             }
         }
     };

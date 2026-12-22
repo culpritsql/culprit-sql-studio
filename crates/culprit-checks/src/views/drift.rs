@@ -159,9 +159,14 @@ fn tables(
         let indexes = s.catalog.indexes.iter().filter(|row| &key(&row.index.schema, &row.index.table) == k).count();
         Some(match t.rows {
             Some(rows) => {
-                t!("view.drift.table_shape", n = indexes, count = indexes.to_string(), rows = format::count(rows))
+                t!(
+                    "view.drift.table_shape",
+                    n = indexes,
+                    count = format::digits(indexes.to_string()),
+                    rows = format::count(rows)
+                )
             }
-            None => t!("view.drift.table_shape_unknown_rows", n = indexes, count = indexes.to_string()),
+            None => t!("view.drift.table_shape_unknown_rows", n = indexes, count = format::digits(indexes.to_string())),
         })
     };
     for (k, name) in ta.iter().filter(|(k, _)| !tb.contains_key(*k)) {
@@ -782,10 +787,15 @@ fn summarize(items: &[DriftItem]) -> String {
     let mut summary = vec![if real.is_empty() {
         t!("view.drift.none")
     } else {
-        t!("view.drift.differences", n = real.len(), count = real.len().to_string(), parts = format::list(&parts))
+        t!(
+            "view.drift.differences",
+            n = real.len(),
+            count = format::digits(real.len().to_string()),
+            parts = format::list(&parts)
+        )
     }];
     if renamed > 0 {
-        summary.push(t!("view.drift.renamed", n = renamed, count = renamed.to_string()));
+        summary.push(t!("view.drift.renamed", n = renamed, count = format::digits(renamed.to_string())));
     }
     summary.join(" ")
 }

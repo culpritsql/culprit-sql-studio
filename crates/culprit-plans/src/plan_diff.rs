@@ -741,7 +741,7 @@ fn branch_words(flat: &Flat, branch: &[usize], grammar: &culprit_model::GrammarP
         format::list(&names)
     } else {
         let below = names.len() - 1;
-        t!("core.plan_diff.branch", first = &names[0], n = below, count = below.to_string())
+        t!("core.plan_diff.branch", first = &names[0], n = below, count = digits(below.to_string()))
     }
 }
 

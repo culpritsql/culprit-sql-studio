@@ -9,7 +9,7 @@ use crate::index_widening::{
 use crate::workload_advice::QueryStorePolicy;
 use culprit_model::finding::{AdviceDisposition, IndexAdviceRole};
 use culprit_model::plan::MISESTIMATE_FACTOR;
-use culprit_model::{ResolvedServer, SqlIdent};
+use culprit_model::{ResolvedServer, SqlIdent, format};
 
 /// Azure's score below which it expects an index to save little next to what it costs every write.
 const LOW_SCORE: f64 = 10.0;
@@ -258,13 +258,17 @@ impl CreateIndex<'_> {
                 keys = keys
             ),
             n if n <= LISTED => {
-                t!("check.tuning_advice.create.summary.behind_listed", count = n.to_string(), keys = keys)
+                t!(
+                    "check.tuning_advice.create.summary.behind_listed",
+                    count = format::digits(n.to_string()),
+                    keys = keys
+                )
             }
             n => t!(
                 "check.tuning_advice.create.summary.behind_heaviest",
-                count = n.to_string(),
+                count = format::digits(n.to_string()),
                 keys = keys,
-                listed = LISTED.to_string()
+                listed = format::digits(LISTED.to_string())
             ),
         };
         [
@@ -294,14 +298,16 @@ impl CreateIndex<'_> {
         let rated = match (self.low, &self.heavy) {
             (Some(s), Some(h)) => Some(t!(
                 "check.tuning_advice.create.rated_but_heavy",
-                score = format!("{s:.0}"),
+                score = format::digits(format!("{s:.0}")),
                 statement = handle(h.query).words(),
                 query = &h.query.id,
                 share = format::percent(h.share),
                 pages = format::count(h.pages),
                 returns = returns(h.rows)
             )),
-            (Some(s), None) => Some(t!("check.tuning_advice.create.rated_low", score = format!("{s:.0}"))),
+            (Some(s), None) => {
+                Some(t!("check.tuning_advice.create.rated_low", score = format::digits(format!("{s:.0}"))))
+            }
             (None, _) => None,
         };
         match rated {
@@ -343,7 +349,7 @@ impl CreateIndex<'_> {
                 information(t!(
                     "check.tuning_advice.create.fix.fast",
                     n = filtering.len(),
-                    count = filtering.len().to_string(),
+                    count = format::digits(filtering.len().to_string()),
                     keys = keys,
                     average = average,
                     bits = match (*bits, ix.columns.len()) {
@@ -353,7 +359,7 @@ impl CreateIndex<'_> {
                     },
                     columns = columns,
                     copies = if ix.include.is_empty() { "no" } else { "yes" },
-                    included = ix.include.len().to_string()
+                    included = format::digits(ix.include.len().to_string())
                 ))
             }
             // The fix says what the existing index has and what the recommendation would add: no caveat repeats it.

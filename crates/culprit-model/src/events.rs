@@ -311,7 +311,9 @@ pub fn around_then<E: TimelineEvent>(events: &[E]) -> Option<String> {
     match marks.as_slice() {
         [] => {}
         [one] => parts.push(t!("core.events.around.mark", title = clip(one.title_text(), 60))),
-        many => parts.push(t!("core.events.around.marks", n = many.len(), count = many.len().to_string())),
+        many => {
+            parts.push(t!("core.events.around.marks", n = many.len(), count = format::digits(many.len().to_string())))
+        }
     }
     let mut push = |kind: EventKind, render: fn(usize, String) -> String| {
         let n = count_of(kind);

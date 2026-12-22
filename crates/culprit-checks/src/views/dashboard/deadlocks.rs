@@ -137,7 +137,8 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
                     t!("view.dashboard.deadlocks.item_on", pattern = pattern.leading_label(), objects = objects)
                 };
                 let mut item = TileItem::new(ItemKind::Deadlock, list[0].id.clone(), label);
-                item.value = Some(t!("view.dashboard.deadlocks.occurrences", count = list.len().to_string()));
+                item.value =
+                    Some(t!("view.dashboard.deadlocks.occurrences", count = format::digits(list.len().to_string())));
                 item.at = list.iter().max_by_key(|dl| dl.occurred_at()).and_then(|dl| dl.at.clone());
                 item.status = Some(TileStatus::Watch);
                 item.finding_id = finding_id.map(ToString::to_string);

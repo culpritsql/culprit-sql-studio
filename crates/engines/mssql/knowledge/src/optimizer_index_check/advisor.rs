@@ -182,13 +182,13 @@ impl Explanation {
             "view.advisor.optimizer.asked",
             lookups = format::count(candidate.lookups()),
             since = &evidence.since,
-            improvement = t!("common.percent", n = format!("{:.0}", candidate.impact_pct))
+            improvement = t!("common.percent", n = format::digits(format!("{:.0}", candidate.impact_pct)))
         )];
         if let Some(share) = share {
             reason.push(t!(
                 "view.advisor.optimizer.share",
                 n = linked,
-                count = linked.to_string(),
+                count = format::digits(linked.to_string()),
                 share = format::percent(share)
             ));
         }
@@ -263,7 +263,7 @@ impl Explanation {
             self.verify.push(large.note(&candidate.schema, &candidate.table));
         }
         if let Some(wide) = omissions.wide {
-            self.verify.push(t!("view.advisor.optimizer.too_many_includes", count = wide.to_string()));
+            self.verify.push(t!("view.advisor.optimizer.too_many_includes", count = format::digits(wide.to_string())));
         }
     }
 }

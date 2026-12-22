@@ -245,7 +245,7 @@ pub fn db_time<P, C, R, W>(queries: &DashboardQueries<'_, P, C, PlanVariant<R>, 
         )),
         Some(c) => Some(t!(
             "view.dashboard.db_time.plan_changes",
-            count = changes.len().to_string(),
+            count = format::digits(changes.len().to_string()),
             query = query_handle(c.query),
             share = format::percent(c.share)
         )),

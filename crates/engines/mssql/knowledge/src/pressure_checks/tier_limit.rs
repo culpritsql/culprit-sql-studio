@@ -171,7 +171,12 @@ fn words(l: &TierLimit) -> Words {
     f.title = t!("check.tier_limit.title", resource = name, share = &share, span = &span);
     f.summary = [
         caps,
-        t!("check.tier_limit.summary.samples", span = &span, share = &share, peak = format!("{:.0}", l.peak)),
+        t!(
+            "check.tier_limit.summary.samples",
+            span = &span,
+            share = &share,
+            peak = format::digits(format!("{:.0}", l.peak))
+        ),
         effect,
         // Throttled resources make requests wait; the worker limit refuses them.
         match l.resource {

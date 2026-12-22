@@ -364,7 +364,7 @@ fn detail<P, C, V, W>(
                     Some(t!(
                         "view.waits.detail.big_results",
                         n = n,
-                        count = n.to_string(),
+                        count = format::digits(n.to_string()),
                         rows = format::count(smallest)
                     ))
                 }

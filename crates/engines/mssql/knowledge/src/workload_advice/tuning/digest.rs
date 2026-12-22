@@ -6,6 +6,7 @@ use culprit_model::{
     FindingId,
     catalog::IndexStat,
     finding::Finding,
+    format,
     reports::digest::{DigestIndexCreate, DigestIndexDrop},
     t,
 };
@@ -27,7 +28,7 @@ impl TuningAdvice {
             let table = format!("{}.{}", index.schema, index.table);
             let score = recommendation
                 .score
-                .map(|score| t!("view.digest.azure_score", score = format!("{score:.0}")))
+                .map(|score| t!("view.digest.azure_score", score = format::digits(format!("{score:.0}"))))
                 .unwrap_or_default();
             match action {
                 IndexAction::Create => {

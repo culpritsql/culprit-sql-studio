@@ -250,7 +250,7 @@ fn words(input: &WorkerCase, server: &ServerInfo, policy: &WordsPolicy) -> Words
         let mut summary = vec![t!("check.worker_pressure.summary.connections")];
         match peak {
             Some(Peak::AboveLimit(p)) => {
-                summary.push(t!("check.worker_pressure.summary.lowered", percent = format!("{p:.0}")))
+                summary.push(t!("check.worker_pressure.summary.lowered", percent = format::digits(format!("{p:.0}"))))
             }
             Some(Peak::AtLimit) => {
                 summary.push(t!("check.worker_pressure.summary.busiest", engine = engine, percent = &percent))

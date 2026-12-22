@@ -1,5 +1,6 @@
 //! Operator projection of the native asynchronous channel.
 use culprit_model::{
+    format,
     native_counters::NativeCounterSet,
     resources::{Replica, ReplicaCondition, ReplicaRole},
     t,
@@ -40,7 +41,7 @@ fn error_name(code: u32) -> Option<String> {
 pub fn error_label(code: u32) -> String {
     match error_name(code) {
         Some(name) => format!("{code} {name}"),
-        None => t!("provider.mysql.error_name.unnamed", code = code.to_string()),
+        None => t!("provider.mysql.error_name.unnamed", code = format::digits(code.to_string())),
     }
 }
 

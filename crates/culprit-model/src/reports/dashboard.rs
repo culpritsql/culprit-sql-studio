@@ -277,7 +277,7 @@ pub enum MetricFormat {
 impl MetricFormat {
     fn render(self, value: Option<f64>, language: &LanguageContext) -> String {
         match (self, value) {
-            (Self::AtLeast(count), _) => t!("view.dashboard.now.at_least", count = count.to_string()),
+            (Self::AtLeast(count), _) => t!("view.dashboard.now.at_least", count = format::digits(count.to_string())),
             (Self::Integer | Self::IntegerOr(_), Some(v)) => v.to_string(),
             (Self::Count, Some(v)) => format::count(v),
             (Self::Duration, Some(v)) => format::duration(v),
@@ -315,18 +315,18 @@ pub fn last(hours: f64) -> String {
         return t!("view.dashboard.last.day");
     }
     match span_of(hours) {
-        Span::Days(n) => t!("view.dashboard.last.days", n = n, count = n.to_string()),
-        Span::Hours(n) => t!("view.dashboard.last.hours", n = n, count = n.to_string()),
-        Span::Minutes(n) => t!("view.dashboard.last.minutes", n = n, count = n.to_string()),
+        Span::Days(n) => t!("view.dashboard.last.days", n = n, count = format::digits(n.to_string())),
+        Span::Hours(n) => t!("view.dashboard.last.hours", n = n, count = format::digits(n.to_string())),
+        Span::Minutes(n) => t!("view.dashboard.last.minutes", n = n, count = format::digits(n.to_string())),
     }
 }
 
 /// "2 days", "7 hours", "1 minute".
 pub fn span(hours: f64) -> String {
     match span_of(hours) {
-        Span::Days(n) => t!("view.dashboard.span.days", n = n, count = n.to_string()),
-        Span::Hours(n) => t!("view.dashboard.span.hours", n = n, count = n.to_string()),
-        Span::Minutes(n) => t!("view.dashboard.span.minutes", n = n, count = n.to_string()),
+        Span::Days(n) => t!("view.dashboard.span.days", n = n, count = format::digits(n.to_string())),
+        Span::Hours(n) => t!("view.dashboard.span.hours", n = n, count = format::digits(n.to_string())),
+        Span::Minutes(n) => t!("view.dashboard.span.minutes", n = n, count = format::digits(n.to_string())),
     }
 }
 

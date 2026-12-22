@@ -189,7 +189,7 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
         {
             let reason = t!(
                 "view.advisor.table.over_indexed",
-                count = indexes.secondary.len().to_string(),
+                count = format::digits(indexes.secondary.len().to_string()),
                 how_many = reading.period.how_many(writes.total, writes.days, writes.unit(), reading.say_per_day)
             );
             advice.push(advice_for(

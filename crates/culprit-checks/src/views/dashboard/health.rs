@@ -97,8 +97,12 @@ impl DashboardReadings<'_> {
                 None => t!("view.dashboard.health.worst", signal = &worst.label, value = signal_value(worst)),
             },
             None if graded == 1 => t!("view.dashboard.health.one_healthy"),
-            None if graded > 0 => t!("view.dashboard.health.all_healthy", count = graded.to_string()),
-            None => t!("view.dashboard.health.ungraded", n = signals.len(), count = signals.len().to_string()),
+            None if graded > 0 => t!("view.dashboard.health.all_healthy", count = format::digits(graded.to_string())),
+            None => t!(
+                "view.dashboard.health.ungraded",
+                n = signals.len(),
+                count = format::digits(signals.len().to_string())
+            ),
         };
         let mut items: Vec<TileItem> = Vec::new();
         // An old open transaction holds back cleanup on every engine; it earns a row of its own.
@@ -130,7 +134,8 @@ impl DashboardReadings<'_> {
         let mut tile = Tile::new(TileKey::Health, status, takeaway);
         tile.scope = scope;
         let more = (bad + watch).saturating_sub(1);
-        tile.detail = (more > 0).then(|| t!("view.dashboard.health.more", n = more, count = more.to_string()));
+        tile.detail =
+            (more > 0).then(|| t!("view.dashboard.health.more", n = more, count = format::digits(more.to_string())));
         let healthy = graded - bad - watch;
         tile.metrics = vec![
             TileMetric::measured(

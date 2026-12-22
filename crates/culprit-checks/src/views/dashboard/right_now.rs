@@ -125,7 +125,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
     } else if blocked > 0 {
         (
             blocking_status(blocked as u32, activity.longest_wait_ms),
-            t!("view.dashboard.now.blocked", n = blocked, count = blocked.to_string()),
+            t!("view.dashboard.now.blocked", n = blocked, count = format::digits(blocked.to_string())),
         )
     } else if let Some((id, ms)) = activity.oldest_idle.filter(|(_, ms)| *ms >= LONG_IDLE_MS) {
         (TileStatus::Watch, t!("view.dashboard.now.idle_transaction", session = id, duration = format::duration(ms)))
@@ -181,7 +181,7 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         .take(VISIBLE_ROWS_PER_GROUP)
         .map(|c| {
             let mut item = TileItem::new(ItemKind::Session, &c.head, &c.headline);
-            item.value = Some(t!("view.dashboard.now.waiting", count = c.waiters.to_string()));
+            item.value = Some(t!("view.dashboard.now.waiting", count = format::digits(c.waiters.to_string())));
             item.status = Some(c.status);
             item
         })

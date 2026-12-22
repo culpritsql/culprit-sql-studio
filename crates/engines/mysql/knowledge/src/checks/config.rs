@@ -354,7 +354,7 @@ fn words(case: &Case, server: &ServerInfo, profile: &Profile, clock: CounterCloc
                 ],
             );
             let mut words = setting_words(
-                t!("check.config.digest_length.title", count = truncated.to_string()),
+                t!("check.config.digest_length.title", count = format::digits(truncated.to_string())),
                 t!("check.config.digest_length.summary"),
                 Fix {
                     summary: [t!("check.config.digest_length.fix"), change.how].join(" "),

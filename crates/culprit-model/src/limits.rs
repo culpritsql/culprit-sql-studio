@@ -4,7 +4,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use crate::{Error, ErrorCode, Result};
+use crate::{Error, ErrorCode, Result, format};
 
 pub fn timeout_error() -> Error {
     Error::new(ErrorCode::Timeout, crate::message!("model.limits.timeout"))
@@ -125,7 +125,7 @@ impl ResultBudget {
         if self.byte_limit {
             Some(crate::t!("model.limits.result_bytes"))
         } else if self.truncated {
-            Some(crate::t!("model.limits.result_rows", rows = self.rows.to_string()))
+            Some(crate::t!("model.limits.result_rows", rows = format::digits(self.rows.to_string())))
         } else {
             None
         }

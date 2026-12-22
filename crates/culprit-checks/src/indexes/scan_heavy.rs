@@ -6,11 +6,11 @@ use super::*;
 use culprit_check_kit::Tense;
 use culprit_check_kit::index_findings::write_cost::IndexWriteCost;
 use culprit_check_kit::statement_handle::{TableAccess, TableTarget, capitalize, first_verb, mentions_word};
-use culprit_model::ReadUnit;
 use culprit_model::catalog::TableStat;
 use culprit_model::finding::{AdviceDisposition, ElapsedTimeExplanation, FindingRole, QueryRef, WorkloadDependency};
 use culprit_model::plan::INDEX_KEEPS_AT_MOST;
 use culprit_model::workload::QueryStat;
+use culprit_model::{ReadUnit, format};
 use filter_groups::PreparedScans;
 use wording::BetweenScans;
 
@@ -136,9 +136,11 @@ fn on_purpose(whole: &[&QueryStat], wording: &Wording<'_>) -> Option<String> {
             let handle = capitalize(&wording.query_handle_of(one).words());
             Some(t!("check.scan_heavy.summary.whole_one", handle = handle, id = &ids[0]))
         }
-        many => {
-            Some(t!("check.scan_heavy.summary.whole_many", count = many.len().to_string(), ids = format::list(&ids)))
-        }
+        many => Some(t!(
+            "check.scan_heavy.summary.whole_many",
+            count = format::digits(many.len().to_string()),
+            ids = format::list(&ids)
+        )),
     }
 }
 
@@ -404,12 +406,13 @@ fn word_scan_heavy(s: &ScanHeavy<'_>, wording: &Wording<'_>) -> Words {
                 "check.scan_heavy.summary.proven_and_unplanned",
                 proven = proven,
                 shown = shown,
-                unplanned = s.unplanned.len().to_string()
+                unplanned = format::digits(s.unplanned.len().to_string())
             )
         });
         summary.extend(on_purpose);
     } else if !s.unplanned.is_empty() {
-        summary.push(t!("check.scan_heavy.summary.unplanned", unplanned = s.unplanned.len().to_string()));
+        summary
+            .push(t!("check.scan_heavy.summary.unplanned", unplanned = format::digits(s.unplanned.len().to_string())));
         summary.extend(on_purpose);
     } else if let Some(on_purpose) = on_purpose {
         summary.push(on_purpose);

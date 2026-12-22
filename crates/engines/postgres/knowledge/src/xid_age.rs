@@ -161,7 +161,7 @@ fn words(xid: &XidAge<'_>) -> Words {
         summary.push(t!(
             "check.xid_age.summary.freeze_max",
             freeze_max = format::count(m),
-            times = format!("{:.1}", age / m.max(1.0))
+            times = format::digits(format!("{:.1}", age / m.max(1.0)))
         ));
     }
     if let Some(holder) = &holder {

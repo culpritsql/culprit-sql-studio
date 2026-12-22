@@ -752,7 +752,8 @@ fn correction_not_running_words(plan: &AutomaticTuningOption, database: &str, au
 fn correction_off_words(waiting: usize, database: &str, authorized: bool) -> Words {
     let mut f = Words { impact_label: t!("common.impact.setting"), ..Words::default() };
     f.title = t!("check.tuning_advice.correction_off.title");
-    f.summary = t!("check.tuning_advice.correction_off.summary", n = waiting, count = waiting.to_string());
+    f.summary =
+        t!("check.tuning_advice.correction_off.summary", n = waiting, count = format::digits(waiting.to_string()));
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.correction_off.fix"),
         sql: authorized.then(|| database_action(database, sql::AUTO_FORCE_GOOD_PLAN)),

@@ -346,9 +346,21 @@ mod telemetry_cloud {
                     .sum();
                 let (what, time) = (&of_kind[0].said, crate::format::duration(total * 1000.0));
                 if of_kind.iter().any(|e| e.ongoing) {
-                    t!("core.cloud.summary.kind_ongoing", what = what, n = n, count = n.to_string(), time = time)
+                    t!(
+                        "core.cloud.summary.kind_ongoing",
+                        what = what,
+                        n = n,
+                        count = crate::format::digits(n.to_string()),
+                        time = time
+                    )
                 } else {
-                    t!("core.cloud.summary.kind", what = what, n = n, count = n.to_string(), time = time)
+                    t!(
+                        "core.cloud.summary.kind",
+                        what = what,
+                        n = n,
+                        count = crate::format::digits(n.to_string()),
+                        time = time
+                    )
                 }
             })
             .collect();

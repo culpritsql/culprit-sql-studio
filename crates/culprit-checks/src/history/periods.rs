@@ -5,7 +5,7 @@ use super::trends::{self, Counters, QueryMeta, StepKind};
 use culprit_model::changes::{
     ChangeRequest, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, iso, resolve,
 };
-use culprit_model::{Result, t, workload::TimelineSource};
+use culprit_model::{Result, format, t, workload::TimelineSource};
 
 /// The plan identity of a scan comparison is local to this query and pair of periods.
 /// No shape, identifier or unkeyed hash of the shape crosses the comparison boundary.
@@ -160,7 +160,7 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     if points.len() < 3 {
         let why = format!(
             "{} {}",
-            t!("engine.changes.too_few_scans", count = points.len().to_string()),
+            t!("engine.changes.too_few_scans", count = format::digits(points.len().to_string())),
             t!("engine.changes.scan_again")
         );
         data.notes.push(why.clone());
@@ -190,7 +190,7 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     data.periods_from_scans = Some(t!(
         "engine.changes.periods_follow_scans",
         n = scans,
-        count = scans.to_string(),
+        count = format::digits(scans.to_string()),
         from = culprit_model::changes::short_time(&iso(points[start].0)),
         to = culprit_model::changes::short_time(&iso(points[end].0))
     ));

@@ -252,7 +252,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             notes.push(t!(
                 "view.advisor.note.partition_copies",
                 n = partition_copies,
-                count = partition_copies.to_string()
+                count = format::digits(partition_copies.to_string())
             ));
         }
         if let Some(aggregate) = self.findings.iter().find(|f| {
@@ -262,13 +262,13 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             let small = small_foreign_keys;
             notes.push(t!(
                 "view.advisor.note.small_foreign_keys",
-                count = small.to_string(),
+                count = format::digits(small.to_string()),
                 rows = format::count(FK_OWN_FINDING_ROWS),
                 finding = aggregate.finding().title.as_str()
             ));
         }
         if skipped > 0 {
-            notes.push(t!("view.advisor.note.skipped", n = skipped, count = skipped.to_string()));
+            notes.push(t!("view.advisor.note.skipped", n = skipped, count = format::digits(skipped.to_string())));
         }
         notes
     }

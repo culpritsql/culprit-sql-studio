@@ -278,7 +278,9 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     let all = dated + undated;
     let who = match p.who {
         Participants::TwoQueries => t!("check.deadlocks.who.two_queries"),
-        Participants::Transactions(n) => t!("check.deadlocks.who.transactions", n = n, count = n.to_string()),
+        Participants::Transactions(n) => {
+            t!("check.deadlocks.who.transactions", n = n, count = format::digits(n.to_string()))
+        }
     };
     let tables = if objects.is_empty() { t!("check.deadlocks.tables.unknown") } else { format::list(objects) };
     let label = pattern.label();
@@ -301,9 +303,9 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
                 "check.deadlocks.title.dated_and_undated",
                 who = who,
                 n = dated,
-                count = dated.to_string(),
+                count = format::digits(dated.to_string()),
                 window = window,
-                undated = undated.to_string(),
+                undated = format::digits(undated.to_string()),
                 pattern = &label,
                 tables = &tables
             )
@@ -312,7 +314,7 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
                 "check.deadlocks.title.dated",
                 who = who,
                 n = dated,
-                count = dated.to_string(),
+                count = format::digits(dated.to_string()),
                 window = window,
                 pattern = &label,
                 tables = &tables
@@ -325,9 +327,9 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
     let mut words = Words { title, summary, ..Words::default() };
     // What InnoDB keeps is the latest one: a floor, as the title says ("at least once"), never a count.
     words.impact_label = if latest_only {
-        t!("check.deadlocks.impact_at_least", n = all, count = all.to_string())
+        t!("check.deadlocks.impact_at_least", n = all, count = format::digits(all.to_string()))
     } else {
-        t!("check.deadlocks.impact", n = all, count = all.to_string())
+        t!("check.deadlocks.impact", n = all, count = format::digits(all.to_string()))
     };
     if dated == 0 {
         words.caveats.push(t!("check.deadlocks.caveat.undated"));

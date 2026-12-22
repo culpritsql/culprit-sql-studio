@@ -570,9 +570,15 @@ fn statements_evicted_words<P, C, V, W>(
     let whose = if others.is_some() { "yes" } else { "no" };
     let fix = match raised_from {
         Some(d) if recent.is_some() => {
-            t!("check.config.statements_evicted.fix.raised_growing", default = format!("{d:.0}"), whose = whose)
+            t!(
+                "check.config.statements_evicted.fix.raised_growing",
+                default = format::digits(format!("{d:.0}")),
+                whose = whose
+            )
         }
-        Some(d) => t!("check.config.statements_evicted.fix.raised", default = format!("{d:.0}"), whose = whose),
+        Some(d) => {
+            t!("check.config.statements_evicted.fix.raised", default = format::digits(format!("{d:.0}")), whose = whose)
+        }
         None => t!("check.config.statements_evicted.fix.keep_more", whose = whose),
     };
     let title = match &recent {
@@ -640,7 +646,7 @@ fn statements_evicted_words<P, C, V, W>(
             cost: Some(t!(
                 "check.config.statements_evicted.fix_cost",
                 size = format::bytes(room * 512.0),
-                room = format!("{room:.0}")
+                room = format::digits(format!("{room:.0}"))
             )),
         },
     );
@@ -663,8 +669,8 @@ fn statements_evicted_words<P, C, V, W>(
     let mut verify = vec![t!(
         "check.config.statements_evicted.verify.rescan",
         span = span,
-        days = format!("{:.0}", quiet.ceil()),
-        rounds = exact_rounds.to_string()
+        days = format::digits(format!("{:.0}", quiet.ceil())),
+        rounds = format::digits(exact_rounds.to_string())
     )];
     match entries_per_day {
         _ if quiet <= 20.0 / 24.0 => {}
@@ -692,7 +698,7 @@ fn statements_evicted_words<P, C, V, W>(
         (Some(m), Some(_)) => words.caveats.push(t!(
             "check.config.statements_evicted.caveat.floor",
             per_round = format::count(per_round),
-            max = format!("{m:.0}"),
+            max = format::digits(format!("{m:.0}")),
             per_round_now = format::count(per_round_at(m))
         )),
         (Some(_), None) if default.is_none() => {

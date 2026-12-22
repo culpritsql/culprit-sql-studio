@@ -146,8 +146,11 @@ pub(crate) fn words(case: &ConfigCase<'_>) -> Words {
     use culprit_sqlite_portable::advice_fragments as frag;
     match *case {
         ConfigCase::NoStatistics { secondary, rows_known } => {
-            let mut summary =
-                vec![t!("check.config.sqlite_statistics.summary", n = secondary, count = secondary.to_string())];
+            let mut summary = vec![t!(
+                "check.config.sqlite_statistics.summary",
+                n = secondary,
+                count = format::digits(secondary.to_string())
+            )];
             if !rows_known {
                 summary.push(t!("check.config.sqlite_statistics.sizes_unknown"));
             }

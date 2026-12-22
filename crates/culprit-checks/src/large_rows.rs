@@ -490,7 +490,7 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
             average = &average_said,
             share = share_words(share),
             columns = names.join(", "),
-            more = (n - names.len()).to_string()
+            more = format::digits((n - names.len()).to_string())
         ),
         (names, _) => t!(
             "check.large_rows.summary.size_columns",

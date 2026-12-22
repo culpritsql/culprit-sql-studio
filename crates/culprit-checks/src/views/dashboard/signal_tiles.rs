@@ -440,7 +440,11 @@ pub(super) fn replication(
         Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
         None => (
             TileStatus::Info,
-            t!("view.dashboard.replication.recorded", n = replicas.len(), count = replicas.len().to_string()),
+            t!(
+                "view.dashboard.replication.recorded",
+                n = replicas.len(),
+                count = format::digits(replicas.len().to_string())
+            ),
         ),
     };
     let mut tile = Tile::new(TileKey::Replication, status, takeaway);
@@ -545,7 +549,12 @@ pub(super) fn failures<P, C: AsRef<culprit_model::workload::QueryCosts>, V, W>(
             let runs = total.round() as usize;
             (
                 TileStatus::Info,
-                t!("view.dashboard.failures.unfinished", n = runs, count = runs.to_string(), window = &window),
+                t!(
+                    "view.dashboard.failures.unfinished",
+                    n = runs,
+                    count = format::digits(runs.to_string()),
+                    window = &window
+                ),
             )
         }
     };
@@ -750,7 +759,7 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
         tile.detail = Some(t!(
             "view.dashboard.statistics.locked",
             n = locked,
-            count = locked.to_string(),
+            count = format::digits(locked.to_string()),
             checks = format::list(&input.locked.iter().map(|l| l.title.to_string()).take(3).collect::<Vec<_>>()),
             capabilities = format::list(&needs)
         ));

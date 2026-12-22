@@ -54,7 +54,8 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
                     "view.dashboard.indexes.add_queries",
                     n = n,
                     count = &a,
-                    queries = t!("view.dashboard.indexes.queries", n = queries, count = queries.to_string())
+                    queries =
+                        t!("view.dashboard.indexes.queries", n = queries, count = format::digits(queries.to_string()))
                 ),
                 None => t!("view.dashboard.indexes.add_worth", n = n, count = &a),
                 Some(can_go) if share >= 0.01 => t!(
@@ -68,7 +69,8 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
                     "view.dashboard.indexes.add_queries_cleanup",
                     n = n,
                     count = &a,
-                    queries = t!("view.dashboard.indexes.queries", n = queries, count = queries.to_string()),
+                    queries =
+                        t!("view.dashboard.indexes.queries", n = queries, count = format::digits(queries.to_string())),
                     cleanup = can_go
                 ),
                 Some(can_go) => t!("view.dashboard.indexes.add_worth_cleanup", n = n, count = &a, cleanup = can_go),

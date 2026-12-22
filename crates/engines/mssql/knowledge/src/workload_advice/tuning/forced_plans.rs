@@ -3,7 +3,7 @@
 
 use super::*;
 use culprit_model::plan::{INDEX_KEEPS_AT_MOST, SCAN_ROWS};
-use culprit_model::{AdviceSql, SuggestedSql};
+use culprit_model::{AdviceSql, SuggestedSql, format};
 
 /// A scan in a query's forced plan of a table an existing index could seek, the way the scan filters it.
 pub(super) struct SeekableScan<'a> {
@@ -308,7 +308,11 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         (_, a) if a == n => t!("check.tuning_advice.forced_plans.title.all_automatic", count = &count),
         (_, 0) => t!("check.tuning_advice.forced_plans.title.none_automatic", count = &count),
         (_, a) => {
-            t!("check.tuning_advice.forced_plans.title.some_automatic", count = &count, automatic = a.to_string())
+            t!(
+                "check.tuning_advice.forced_plans.title.some_automatic",
+                count = &count,
+                automatic = format::digits(a.to_string())
+            )
         }
     };
     let mut summary = vec![t!("check.tuning_advice.forced_plans.summary", n = n)];
@@ -317,7 +321,9 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         (1, _) => summary.push(t!("check.tuning_advice.forced_plans.automatic.it")),
         (_, a) if a == n => summary.push(t!("check.tuning_advice.forced_plans.automatic.all")),
         (_, 1) => summary.push(t!("check.tuning_advice.forced_plans.automatic.one_of")),
-        (_, a) => summary.push(t!("check.tuning_advice.forced_plans.automatic.some", count = a.to_string())),
+        (_, a) => {
+            summary.push(t!("check.tuning_advice.forced_plans.automatic.some", count = format::digits(a.to_string())))
+        }
     }
     // Automatic plan correction keeps checking the plans it forced and unforces one that turns out slower, while it is
     // on; a plan forced by hand (or once it's off) stays forced until someone unforces it.
@@ -326,7 +332,7 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         (0, _) => t!("check.tuning_advice.forced_plans.checked"),
         (_, 0) => t!("check.tuning_advice.forced_plans.unchecked"),
         (1, _) => t!("check.tuning_advice.forced_plans.checked_but_one"),
-        (rest, _) => t!("check.tuning_advice.forced_plans.checked_but_some", count = rest.to_string()),
+        (rest, _) => t!("check.tuning_advice.forced_plans.checked_but_some", count = format::digits(rest.to_string())),
     });
     f.summary = summary.join(" ");
     f.impact_label = t!("check.tuning_advice.forced_plans.impact", n = n, count = &count);
@@ -349,7 +355,8 @@ pub(super) fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: O
         })
         .collect();
     if n > FORCED_LISTED {
-        lines.push(t!("check.tuning_advice.forced_plans.more", count = (n - FORCED_LISTED).to_string()));
+        lines
+            .push(t!("check.tuning_advice.forced_plans.more", count = format::digits((n - FORCED_LISTED).to_string())));
     }
     f.caveats.push(t!("check.tuning_advice.forced_plans.caveat", plans = lines.join("\n")));
     f.query_notes = kept

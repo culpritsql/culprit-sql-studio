@@ -129,7 +129,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                 reason: t!(
                     "view.advisor.plan_scan.reason",
                     n = query_count,
-                    count = query_count.to_string(),
+                    count = format::digits(query_count.to_string()),
                     table = &table_name,
                     predicate = g.predicate.trim(),
                     keys = format::list(&g.keys),
@@ -187,7 +187,7 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
             let mut reason = vec![t!(
                 "view.advisor.engine_built.reason",
                 n = query_count,
-                count = query_count.to_string(),
+                count = format::digits(query_count.to_string()),
                 engine = self.catalog.profile.label(),
                 keys = format::list(&g.keys),
                 table = &table_name
@@ -262,14 +262,14 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
                         Some(share) => t!(
                             "view.advisor.foreign_key.also_share",
                             n = added,
-                            count = added.to_string(),
+                            count = format::digits(added.to_string()),
                             parent = &fk.ref_table,
                             share = format::percent(share)
                         ),
                         None => t!(
                             "view.advisor.foreign_key.also",
                             n = added,
-                            count = added.to_string(),
+                            count = format::digits(added.to_string()),
                             parent = &fk.ref_table
                         ),
                     };

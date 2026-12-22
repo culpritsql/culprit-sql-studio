@@ -10,7 +10,7 @@ use crate::{
     row_helpers::{invalid, number},
 };
 use culprit_model::{
-    Counter, Coverage, Result, Source, SourceState,
+    Counter, Coverage, Result, Source, SourceState, format,
     native_counters::{CounterNature, NativeCounterSet, counter_number},
     resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalThresholds, SignalUnit, signal_id},
     t,
@@ -361,7 +361,7 @@ pub fn assemble_wait_sample(
         engine: culprit_postgres_portable::ID,
         taken_at,
         seconds: elapsed,
-        method: t!("provider.postgres.sample.method", seconds = seconds.to_string()),
+        method: t!("provider.postgres.sample.method", seconds = format::digits(seconds.to_string())),
         total_ms: busy / samples * elapsed * 1000.0,
         categories,
         signals,

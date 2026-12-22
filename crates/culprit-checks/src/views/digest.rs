@@ -505,7 +505,7 @@ pub fn day_sentence(d: &DigestDay) -> String {
     }
     let ratio = d.last_ms / before;
     let change = if ratio >= 2.0 {
-        t!("view.digest.day.up_times", ratio = format!("{ratio:.1}"))
+        t!("view.digest.day.up_times", ratio = format::digits(format!("{ratio:.1}")))
     } else if ratio >= 1.1 {
         t!("view.digest.day.up_percent", percent = format::percent(ratio - 1.0))
     } else if ratio <= 0.9 {

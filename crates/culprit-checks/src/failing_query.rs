@@ -249,7 +249,7 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
                 tense = tense,
                 how_often = how_often,
                 share = &share,
-                seconds = format!("{s:.0}")
+                seconds = format::digits(format!("{s:.0}"))
             ),
             None => t!(
                 "check.failing_query.title.cancelled",
@@ -355,7 +355,9 @@ fn words(wording: &Wording<'_>, runs: &FailingRuns<'_>, diagnosis: &FailureDiagn
     f.fix = Some(match runs.fix {
         FailingFix::Timeout => Fix {
             summary: match runs.timeout {
-                Some(seconds) => t!("check.failing_query.fix.timeout_seen", seconds = format!("{seconds:.0}")),
+                Some(seconds) => {
+                    t!("check.failing_query.fix.timeout_seen", seconds = format::digits(format!("{seconds:.0}")))
+                }
                 None => t!("check.failing_query.fix.timeout"),
             },
             sql: None,

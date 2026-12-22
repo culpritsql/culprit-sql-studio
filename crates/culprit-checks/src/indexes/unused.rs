@@ -97,7 +97,7 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     let since = match u.youngest {
         Some((age, created)) => t!(
             "check.unused_index.since_created",
-            days = age.round().to_string(),
+            days = culprit_model::format::digits(age.round().to_string()),
             date = format::friendly_date(created, u.taken_at),
             n = n
         ),
@@ -105,7 +105,11 @@ pub(super) fn word_unread(u: &UnreadIndexes<'_>, profile: &culprit_model::Profil
     };
     words.title = match u.indexes.as_slice() {
         [one] => t!("check.unused_index.title.one", index = &one.name, table = table),
-        many => t!("check.unused_index.title.many", count = many.len().to_string(), table = table),
+        many => t!(
+            "check.unused_index.title.many",
+            count = culprit_model::format::digits(many.len().to_string()),
+            table = table
+        ),
     };
     let indexes = format::list(&u.indexes.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
     let size = format::bytes(u.size);

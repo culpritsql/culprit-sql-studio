@@ -376,7 +376,7 @@ fn words(case: &InsightGroup<'_>, handle: Handle, label: String) -> Words {
         if case.queries > 1 {
             summary.push(t!(
                 "check.plan_insights.summary.shared",
-                count = case.queries.to_string(),
+                count = format::digits(case.queries.to_string()),
                 share = format::percent(share)
             ));
         }

@@ -2,7 +2,7 @@
 use super::{global, probe};
 use crate::activity::wait_class;
 use culprit_model::{
-    Result, t,
+    Result, format, t,
     waits::{WaitClass, WaitSample, WaitStat},
 };
 use culprit_protocol::text_query::{NoticeRead, query};
@@ -111,9 +111,9 @@ impl WaitWindow {
             taken_at: p.now,
             seconds: elapsed,
             method: if p.global {
-                t!("provider.yugabyte.waits.method_cluster", seconds = seconds.to_string())
+                t!("provider.yugabyte.waits.method_cluster", seconds = format::digits(seconds.to_string()))
             } else {
-                t!("provider.yugabyte.waits.method_node", seconds = seconds.to_string())
+                t!("provider.yugabyte.waits.method_node", seconds = format::digits(seconds.to_string()))
             },
             total_ms: active * elapsed * 1000.0,
             categories,

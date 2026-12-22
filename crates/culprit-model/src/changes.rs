@@ -690,13 +690,13 @@ fn summarize(
     };
     let mut parts: Vec<String> = Vec::new();
     if slower > 0 {
-        parts.push(t!("core.changes.counts.slower", n = slower, count = slower.to_string()));
+        parts.push(t!("core.changes.counts.slower", n = slower, count = digits(slower.to_string())));
     }
     if new > 0 {
-        parts.push(t!("core.changes.counts.new", n = new, count = new.to_string()));
+        parts.push(t!("core.changes.counts.new", n = new, count = digits(new.to_string())));
     }
     if faster > 0 {
-        parts.push(t!("core.changes.counts.faster", n = faster, count = faster.to_string()));
+        parts.push(t!("core.changes.counts.faster", n = faster, count = digits(faster.to_string())));
     }
     let changed = if parts.is_empty() {
         t!("core.changes.counts.none")
@@ -755,7 +755,7 @@ pub fn dated_time(iso: &str) -> String {
                 "core.changes.time.dated",
                 weekday = weekday(&t),
                 month = month,
-                day = t.day().to_string(),
+                day = digits(t.day().to_string()),
                 time = t.format("%H:%M").to_string()
             )
         })

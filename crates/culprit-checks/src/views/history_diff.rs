@@ -322,7 +322,7 @@ fn columns<Identity>(
             message!(
                 "engine.history.columns.many",
                 n = changes.len(),
-                count = changes.len().to_string(),
+                count = culprit_model::i18n::MessageValue::Digits(changes.len().to_string()),
                 table = table.qualified()
             )
         };
@@ -753,7 +753,11 @@ pub fn setting_changes<'a, Identity>(
             ChangeEvent::settings_change(
                 None,
                 (after, at),
-                message!("engine.history.settings_changed", n = changed.len(), count = changed.len().to_string()),
+                message!(
+                    "engine.history.settings_changed",
+                    n = changed.len(),
+                    count = culprit_model::i18n::MessageValue::Digits(changed.len().to_string())
+                ),
             )
             .detail(format!("{}; …", detail.join("; "))),
         ];

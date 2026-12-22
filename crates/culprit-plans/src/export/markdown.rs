@@ -108,7 +108,7 @@ pub fn plan_markdown_in(
         engine = super::plan_engine_label_in(view),
         kind = kind_inline(plan.kind),
         n = count,
-        count = count.to_string(),
+        count = format::digits(count.to_string()),
         cost = estimated_cost(plan)
     );
     let _ = writeln!(out, "{line}\n");
@@ -168,7 +168,11 @@ fn plan_body_for(out: &mut String, view: crate::insights::PlanInput<'_>, notes: 
     }
     if rows.len() > MAX_STEPS {
         let more = rows.len() - MAX_STEPS;
-        let _ = writeln!(out, "\n_{}_", t!("engine.export.md.more_operators", n = more, count = more.to_string()));
+        let _ = writeln!(
+            out,
+            "\n_{}_",
+            t!("engine.export.md.more_operators", n = more, count = format::digits(more.to_string()))
+        );
     }
     let _ = writeln!(out);
     if let Some(note) = shares.note(None) {
@@ -348,7 +352,12 @@ pub(crate) fn diff_markdown_for(
     }
     for (name, view) in [(name_a, a), (name_b, b)] {
         let count = view.wire().nodes().len();
-        let summary = t!("engine.export.md.plan_operators", name = text(name), n = count, count = count.to_string());
+        let summary = t!(
+            "engine.export.md.plan_operators",
+            name = text(name),
+            n = count,
+            count = format::digits(count.to_string())
+        );
         let _ = writeln!(out, "<details><summary>{summary}</summary>\n");
         plan_body_for(&mut out, view, None);
         let _ = writeln!(out, "</details>\n");

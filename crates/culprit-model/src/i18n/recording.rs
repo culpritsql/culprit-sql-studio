@@ -113,9 +113,7 @@ pub(super) fn message_token(key: super::CatalogKey<'_>, arguments: &[(&str, supe
             },
         };
         let arguments: Vec<_> = arguments.iter().map(|(name, argument)| (*name, value(name, argument))).collect();
-        let mut message = Message::catalog(key, &arguments);
-        type_counts(&mut message);
-        message.into()
+        Message::catalog(key, &arguments).into()
     })
 }
 
@@ -129,7 +127,6 @@ fn settle(parts: &[MessageValue], mut message: Message) -> Message {
                 typed => typed,
             };
         }
-        type_counts(&mut message);
         return message;
     }
     match message {
@@ -142,23 +139,6 @@ fn settle(parts: &[MessageValue], mut message: Message) -> Message {
             separator,
         },
         catalog => catalog,
-    }
-}
-
-/// A plural message gets its count twice: the number that picks the form, and the digits to show. The digits are
-/// that number, not text from a database.
-fn type_counts(message: &mut Message) {
-    let Some((_, arguments)) = message.as_catalog_mut() else { return };
-    let numbers: Vec<_> = arguments
-        .values()
-        .filter_map(|value| if let MessageValue::Number(number) = value { Some(number.to_string()) } else { None })
-        .collect();
-    for value in arguments.values_mut() {
-        if let MessageValue::Text(text) = value
-            && numbers.contains(text)
-        {
-            *value = MessageValue::Digits(std::mem::take(text));
-        }
     }
 }
 
@@ -259,11 +239,17 @@ mod tests {
     }
 
     #[test]
-    fn the_digits_of_a_plural_count_are_a_number() {
-        let word = |count: &str| t!("cli.findings.locked", n = 3, count = count, names = "3 private");
-        let expected = |count: MessageValue| message!("cli.findings.locked", n = 3, count = count, names = "3 private");
-        assert_eq!(recipe(|| word("3")), Some(expected(MessageValue::Digits("3".into()))));
-        assert_eq!(recipe(|| word("4")), Some(expected("4".into())));
+    fn a_text_that_equals_a_number_beside_it_stays_text() {
+        let word = |count: String, names: &str| t!("cli.findings.locked", n = 3, count = count, names = names);
+        let count = MessageValue::Digits("3".into());
+        assert_eq!(
+            recipe(|| word(format::digits("3".into()), "3")),
+            Some(message!("cli.findings.locked", n = 3, count = count, names = "3"))
+        );
+        assert_eq!(
+            recipe(|| word("3".into(), "3")),
+            Some(message!("cli.findings.locked", n = 3, count = "3", names = "3"))
+        );
     }
 
     #[test]

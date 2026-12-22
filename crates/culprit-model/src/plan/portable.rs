@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{EngineId, PlanJoinKind, PlanNodeNames, PlanRelationName, PlanRuleId, Properties, Severity, SqlIdent};
+use crate::{
+    EngineId, PlanJoinKind, PlanNodeNames, PlanRelationName, PlanRuleId, Properties, Severity, SqlIdent, format,
+};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -478,7 +480,7 @@ pub const MAX_PLAN_DEPTH: usize = 56;
 
 /// A standalone import nested deeper than [`MAX_PLAN_DEPTH`].
 pub fn too_deep() -> crate::Error {
-    crate::Error::invalid(crate::t!("core.plan.too_deep", depth = MAX_PLAN_DEPTH.to_string()))
+    crate::Error::invalid(crate::t!("core.plan.too_deep", depth = format::digits(MAX_PLAN_DEPTH.to_string())))
 }
 
 impl PortablePlan {

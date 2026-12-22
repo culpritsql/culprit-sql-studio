@@ -13,7 +13,9 @@ use serde::{
 };
 use ts_rs::TS;
 
-use crate::{EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, ResolveResult, Result, Roster};
+use crate::{
+    EngineId, EngineOwners, Error, OwnerVisitor, OwnerWalkResult, PlanPolicy, ResolveResult, Result, Roster, format,
+};
 
 use super::{
     MAX_PLAN_DEPTH, NativePlanFacts, NodeKind, PlanFacts, PlanIndexHint, PlanKind, PlanNode, PlanWarning, PortablePlan,
@@ -654,7 +656,10 @@ fn validate_header(version: u32, engine: &EngineId, native: Option<&EngineId>) -
 
 fn check_wire_size(bytes: usize) -> Result<()> {
     if bytes > super::MAX_PLAN_BYTES {
-        return Err(Error::invalid(crate::t!("engine.plans.too_large", size = (bytes / (1024 * 1024)).to_string())));
+        return Err(Error::invalid(crate::t!(
+            "engine.plans.too_large",
+            size = format::digits((bytes / (1024 * 1024)).to_string())
+        )));
     }
     Ok(())
 }
