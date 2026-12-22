@@ -1,4 +1,4 @@
-//! A value the scan doesn't have never clears a problem, and never makes one look worse.
+//! What `missing_evidence` can't see by taking values out of a demo scan, about values that a scan doesn't have.
 use crate::{Report, SnapshotDraft as Snapshot};
 use culprit_model::{
     Severity,
@@ -7,7 +7,6 @@ use culprit_model::{
 
 const MYSQL: &str = include_str!("../../../../../fixtures/mysql-demo.report.json");
 const POSTGRES: &str = include_str!("../../../../../fixtures/pg-demo.report.json");
-const YUGABYTE: &str = include_str!("../../../../../fixtures/yugabyte-demo.report.json");
 
 fn demo(report: &str) -> Snapshot {
     serde_json::from_value(serde_json::from_str::<serde_json::Value>(report).unwrap()["snapshot"].take()).unwrap()
@@ -37,41 +36,13 @@ fn forget_scan_sizes(node: &mut culprit_model::plan::PlanNode) {
     node.children.iter_mut().for_each(forget_scan_sizes);
 }
 
-fn forget_rows_handled(snapshot: &mut Snapshot) {
-    for query in &mut snapshot.workload.as_mut().unwrap().queries {
-        query.rows = None;
-        query.rows_affected = None;
-    }
-}
-
-/// Each demo reports the problem. Losing one value the check needs may hide it, but never prove it gone.
+/// Counters that ran for less than an hour say nothing about a day.
 #[test]
-fn a_problem_that_can_no_longer_be_measured_is_not_assessed_as_absent() {
-    type Forget = fn(&mut Snapshot);
-    let cases: [(&str, &str, &str, Forget); 8] = [
-        ("chatty-query", "period", MYSQL, |s| s.workload.as_mut().unwrap().window_hours = None),
-        ("chatty-query", "rows a run handles", MYSQL, forget_rows_handled),
-        ("unindexed-fk", "table sizes", POSTGRES, forget_table_sizes),
-        ("unindexed-fk", "table sizes", YUGABYTE, forget_table_sizes),
-        ("filtered-scan", "table sizes", POSTGRES, forget_table_sizes),
-        ("filtered-scan", "table sizes", YUGABYTE, forget_table_sizes),
-        ("scan-heavy", "period", MYSQL, |s| s.pressure.as_mut().unwrap().uptime_hours = None),
-        ("scan-heavy", "under an hour of counters", MYSQL, |s| s.pressure.as_mut().unwrap().uptime_hours = Some(0.5)),
-    ];
-    let mut cleared = Vec::new();
-    for (check, value, report, forget) in cases {
-        let mut snapshot = demo(report);
-        if check == "filtered-scan" {
-            // A statement without a plan already keeps the check from saying it assessed everything.
-            snapshot.workload.as_mut().unwrap().queries.retain(|query| query.plan.is_some());
-        }
-        assert_eq!(status(&analyze(snapshot.clone()), check), CheckStatus::Findings, "{check}: {value}");
-        forget(&mut snapshot);
-        if status(&analyze(snapshot), check) == CheckStatus::Assessed {
-            cleared.push((check, value));
-        }
-    }
-    assert_eq!(cleared, []);
+fn less_than_an_hour_of_counters_does_not_clear_a_full_scan() {
+    let mut mysql = demo(MYSQL);
+    assert_eq!(status(&analyze(mysql.clone()), "scan-heavy"), CheckStatus::Findings);
+    mysql.pressure.as_mut().unwrap().uptime_hours = Some(0.5);
+    assert_eq!(status(&analyze(mysql), "scan-heavy"), CheckStatus::InsufficientEvidence);
 }
 
 /// An engine that never sizes some tables keeps its answer wherever the size can't change it.

@@ -1,0 +1,474 @@
+//! Missing evidence never raises a severity, clears a problem or creates a finding.
+//!
+//! Every demo scan is analyzed again without one thing it measured: first each number, time and yes-or-no, blanked in
+//! every row that has it, then each source, read in part and not at all. No list says what a check reads. A check that
+//! reads more than it declares gives itself away: it loses its finding and still says that it looked.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use culprit_clickhouse_knowledge::evidence::OBSERVATION_SOURCES;
+use culprit_model::{
+    CheckEngines,
+    check_evidence::CheckStatus,
+    refinement::{RefinementDecision, RefinementOutcome},
+};
+use serde_json::{Value, json};
+
+use crate::{Finding, Report, SnapshotDraft};
+
+/// Few, so the other tests of a run aren't slowed down.
+const THREADS: usize = 4;
+
+/// Checks that report nothing in any demo scan, so nothing here can tell whether they read more than they declare. Add a
+/// scan that one of them reports on and take it off.
+const NEVER_REPORT: [&str; 40] = [
+    "audit-disabled",
+    "backup-retention-short",
+    "checkpoint-pressure",
+    "cluster-health",
+    "compilation-policy",
+    "compile-pressure",
+    "compile-queue",
+    "connection-churn",
+    "heap-table",
+    "held-cleanup",
+    "integrity-check-overdue",
+    "internal-retries",
+    "large-rows",
+    "log-reuse-blocked",
+    "logged-errors",
+    "memory-grant",
+    "memory-queue",
+    "missing-histogram",
+    "multixact-age",
+    "network-wait",
+    "operational-errors",
+    "over-indexed",
+    "overlapping-index",
+    "parallel-worker-shortfall",
+    "parameter-sensitive",
+    "password-auth-enabled",
+    "public-endpoint",
+    "query-family",
+    "repeated-request",
+    "sequence-capacity",
+    "slow-storage",
+    "sqlite-wal",
+    "storage-capacity",
+    "sync-stats-refresh",
+    "tuning-advice",
+    "unencrypted-connections",
+    "unstable-query",
+    "unused-index",
+    "worker-pressure",
+    "xid-age",
+];
+
+/// A check that keeps quiet about what another finding already explains. It decides that before refinement, so no merge
+/// is recorded. Its own finding may appear when the other one goes.
+const LEAVES_IT_TO: [(&str, &str, &str); 2] = [
+    ("scan-heavy", "filtered-scan", "a plan already names the filter and the index to add"),
+    ("lock-time", "failing-query", "the runs that waited are the ones that timed out"),
+];
+
+/// What says that a failed insert, the flush that wrote it and its table's failures are one problem. `clickhouse-health`
+/// reports them apart without it.
+const JOINS_FAILED_INSERTS: [&str; 3] = [
+    ".observations[].body.data.fact.data.observation.flushed_us",
+    "system.asynchronous_insert_log",
+    "system.query_log.exceptions",
+];
+
+/// Values whose absence doesn't mean "not measured".
+const NOT_A_MEASUREMENT: [(&str, &str); 1] = [(
+    ".indexes[].contention",
+    "an index unused since the server loaded it has no counters, and their source says if they were read",
+)];
+
+/// A measurement kept in two places is lost in both.
+const KEPT_TWICE: [(&str, &str); 1] = [(".tables[].rows", ".workload.queries[].plan.root.table_rows")];
+
+/// Where a scan keeps what a source reads, besides its observations. `None` for a source nobody placed.
+fn rows_of(source: &str) -> Option<&'static [&'static str]> {
+    Some(match source {
+        "workload" | "query_store" | "query log" => &[".workload"],
+        "system.query_log.timeline" => &[".workload.timeline"],
+        "query costs" | "system.query_log.exceptions" => &[".workload.queries[].costs"],
+        "query_waits" => &[".workload.queries[].waits"],
+        "catalog" => &[".tables", ".indexes", ".columns", ".foreign_keys"],
+        "tables" => &[".tables"],
+        "table storage" => &[".tables[].storage"],
+        "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
+        "indexes" => &[".indexes"],
+        "index contention" => &[".indexes[].contention"],
+        "columns" => &[".columns"],
+        "foreign_keys" => &[".foreign_keys"],
+        "constraints" => &[".constraints"],
+        "statistics" => &[".statistics"],
+        "missing_indexes" => &[".missing_indexes"],
+        "histograms" => &[".histograms"],
+        "settings" | "advice settings" => &[".settings"],
+        "waits" => &[".waits"],
+        "resources" => &[".resources", ".pressure.signals"],
+        "file latency" => &[".pressure.files"],
+        "replication" => &[".pressure.replicas"],
+        "open transactions" => &[".pressure.oldest_transaction"],
+        "database statistics" | "checkpoints" => &[".pressure.signals"],
+        // Observations only, a part of other rows, or nothing in the demos: then only the outcome of the read is lost.
+        "archiver"
+        | "multixacts"
+        | "sequence_capacity"
+        | "standby_conflicts"
+        | "subscription_errors"
+        | "cleanup prepared"
+        | "cleanup slots"
+        | "memory grants per query"
+        | "sessions" => &[],
+        _ if source.starts_with("docdb-") || source.starts_with("timescale-") => &[],
+        _ if OBSERVATION_SOURCES.iter().any(|(_, name)| *name == source) => &[],
+        _ => return None,
+    })
+}
+
+/// An observation names its source, except an archiver's count and a ClickHouse row, which only say what they are.
+fn is_read_by(observation: &Value, source: &str) -> bool {
+    let data = &observation["body"]["data"];
+    observation["source"] == source
+        || (source == "archiver" && data["kind"] == "archive-failures")
+        || OBSERVATION_SOURCES.iter().any(|(kind, name)| *name == source && json!(kind) == data["fact"]["data"]["kind"])
+}
+
+/// `None` when the scan can't be read: the type of the missing value has no way to say "unknown".
+fn analyze(scan: Value) -> Option<Report> {
+    let snapshot: SnapshotDraft = serde_json::from_value(scan).ok()?;
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    Some(crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap())
+}
+
+/// Every place in the scan, by a path that is the same for all rows of a list and all operators of a plan.
+type Places = BTreeMap<String, Vec<String>>;
+
+fn find(value: &Value, at: &str, path: &str, places: &mut Places) {
+    match value {
+        Value::Null => return,
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                let at = format!("{at}/{}", name.replace('~', "~0").replace('/', "~1"));
+                find(value, &at, &format!("{path}.{name}"), places);
+            }
+        }
+        Value::Array(rows) => {
+            let path = path.strip_suffix(".children").map_or_else(|| format!("{path}[]"), str::to_owned);
+            for (index, row) in rows.iter().enumerate() {
+                find(row, &format!("{at}/{index}"), &path, places);
+            }
+        }
+        _ => {}
+    }
+    places.entry(path.to_owned()).or_default().push(at.to_owned());
+}
+
+fn is_measured(path: &str, value: &Value) -> bool {
+    let of_a_plan = path.contains(".plan.") || path.ends_with(".plan");
+    match value {
+        Value::Null => false,
+        Value::Number(_) | Value::Bool(_) => true,
+        Value::String(text) => text.len() >= 20 && text.as_bytes()[10] == b'T' && text.ends_with('Z'),
+        Value::Object(_) | Value::Array(_) => !path.is_empty() && !of_a_plan,
+    }
+}
+
+enum Loss {
+    Value(String),
+    /// Half of the rows are missing: the even ones or the odd ones.
+    Part(String, usize),
+    Source(String),
+}
+
+impl Loss {
+    fn name(&self) -> &str {
+        match self {
+            Self::Value(name) | Self::Part(name, _) | Self::Source(name) => name,
+        }
+    }
+}
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Value(path) => write!(f, "without {path}"),
+            Self::Part(source, _) => write!(f, "with half of what \"{source}\" reads"),
+            Self::Source(source) => write!(f, "without what \"{source}\" reads"),
+        }
+    }
+}
+
+struct Demo {
+    name: String,
+    scan: Value,
+    places: Places,
+    report: Report,
+}
+
+impl Demo {
+    /// Every demo scan in `fixtures/`, alone or in its report.
+    fn all() -> Vec<Self> {
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures")).unwrap();
+        let mut paths: Vec<_> = files.map(|file| file.unwrap().path()).collect();
+        paths.sort();
+        paths.iter().filter_map(|path| Self::open(path.file_name()?.to_str()?.strip_suffix(".json")?, path)).collect()
+    }
+
+    fn open(name: &str, path: &Path) -> Option<Self> {
+        if !name.contains("-demo") {
+            return None;
+        }
+        let mut scan: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        if let Some(snapshot) = scan.get_mut("snapshot") {
+            scan = snapshot.take();
+        }
+        let mut places = Places::new();
+        find(&scan, "", "", &mut places);
+        Some(Self { name: name.to_owned(), report: analyze(scan.clone()).unwrap(), scan, places })
+    }
+
+    fn losses(&self) -> Vec<Loss> {
+        let measured =
+            |(path, places): &(&String, &Vec<String>)| is_measured(path, self.scan.pointer(&places[0]).unwrap());
+        let values = self.places.iter().filter(measured).map(|(path, _)| Loss::Value(path.clone()));
+        let sources = self.sources().flat_map(|source| {
+            [Loss::Part(source.into(), 0), Loss::Part(source.into(), 1), Loss::Source(source.into())]
+        });
+        values.chain(sources).collect()
+    }
+
+    fn sources(&self) -> impl Iterator<Item = &str> {
+        self.scan["sources"].as_array().unwrap().iter().map(|source| source["source"].as_str().unwrap())
+    }
+
+    fn places(&self, path: &str) -> impl Iterator<Item = &String> {
+        self.places.get(path).into_iter().flatten()
+    }
+
+    fn without(&self, loss: &Loss) -> Value {
+        let mut scan = self.scan.clone();
+        match loss {
+            Loss::Value(path) => {
+                let copy = KEPT_TWICE.iter().find(|(kept, _)| kept == path).map_or("", |(_, copy)| *copy);
+                for place in self.places(path).chain(self.places(copy).filter(|_| !copy.is_empty())) {
+                    // What lies inside something that was already blanked is gone with it.
+                    if let Some(value) = scan.pointer_mut(place) {
+                        *value = Value::Null;
+                    }
+                }
+            }
+            Loss::Part(source, half) => {
+                let mut row = 0;
+                self.drop_rows(&mut scan, source, "partial", &mut |_| {
+                    row += 1;
+                    row % 2 == *half
+                });
+            }
+            Loss::Source(source) => self.drop_rows(&mut scan, source, "unavailable", &mut |_| false),
+        }
+        scan
+    }
+
+    fn drop_rows(&self, scan: &mut Value, source: &str, state: &str, keep: &mut dyn FnMut(&Value) -> bool) {
+        for outcome in scan["sources"].as_array_mut().unwrap() {
+            if outcome["source"] == source {
+                outcome["state"] = state.into();
+                outcome["reason"] = json!({ "text": "permission denied" });
+            }
+        }
+        let paths = rows_of(source).unwrap_or_default();
+        for place in paths.iter().flat_map(|path| self.places(path)) {
+            let rows = scan.pointer_mut(place).unwrap();
+            match rows {
+                Value::Array(rows) => rows.retain(&mut *keep),
+                // A source read in part still has a workload: fewer statements of it.
+                _ if state == "partial" && rows.get("queries").is_some() => {
+                    rows["queries"].as_array_mut().unwrap().retain(&mut *keep)
+                }
+                _ if keep(rows) => {}
+                _ => *rows = Value::Null,
+            }
+        }
+        if let Some(Value::Array(observations)) = scan.get_mut("observations") {
+            observations.retain(|row| !is_read_by(row, source) || keep(row));
+        }
+    }
+}
+
+/// The findings that `finding` was merged into, followed to the ones that are shown.
+fn merged_into<'a>(report: &'a Report, finding: &str, queries: &[&str]) -> Vec<&'a Finding> {
+    // A finding about a table is named after the statement instead when the catalog can't tell which table it is.
+    let kind = |id: &str| id.rsplit_once(':').map(|(kind, _)| kind.to_owned());
+    let is_this = |decision: &&RefinementDecision| {
+        decision.finding == finding
+            || (kind(&decision.finding) == kind(finding) && !queries.is_empty() && decision.queries == queries)
+    };
+    let mut shown = Vec::new();
+    for decision in report.refinement.iter().filter(is_this) {
+        let into = match &decision.outcome {
+            RefinementOutcome::Absorbed { into } => std::slice::from_ref(into),
+            RefinementOutcome::Covered { by } => by.as_slice(),
+            _ => continue,
+        };
+        for id in into {
+            match report.findings.iter().find(|finding| finding.id == id.as_str()) {
+                Some(finding) => shown.push(finding),
+                None => shown.extend(merged_into(report, id, &[])),
+            }
+        }
+    }
+    shown
+}
+
+fn left_to<'a>(
+    more: &'a Report,
+    loss: &Loss,
+    finding: &Finding,
+    used: &mut BTreeSet<&'static str>,
+) -> Vec<&'a Finding> {
+    if let Some(join) = JOINS_FAILED_INSERTS.iter().find(|join| **join == loss.name())
+        && finding.check == "clickhouse-health"
+    {
+        used.insert(join);
+        return more.findings.iter().filter(|other| other.check == finding.check).collect();
+    }
+    let Some((check, other, _)) = LEAVES_IT_TO.iter().find(|(check, ..)| finding.check == *check) else {
+        return Vec::new();
+    };
+    let shares = |other: &Finding| {
+        other.queries.iter().any(|query| finding.queries.iter().any(|own| own.id == query.id))
+            || finding.subject.name == other.subject.name
+    };
+    let found: Vec<_> = more.findings.iter().filter(|f| f.check == *other && shares(f)).collect();
+    if !found.is_empty() {
+        used.insert(check);
+    }
+    found
+}
+
+fn queries_of(finding: &Finding) -> Vec<&str> {
+    finding.queries.iter().map(|query| query.id.as_str()).collect()
+}
+
+/// What the report says with less evidence that it didn't say with more.
+fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'static str>) -> Vec<String> {
+    let mut problems = Vec::new();
+    for finding in &less.findings {
+        if let Some(before) = more.findings.iter().find(|before| before.id == finding.id) {
+            if finding.severity > before.severity {
+                problems.push(format!("{} goes from {:?} to {:?}", finding.id, before.severity, finding.severity));
+            }
+            continue;
+        }
+        let mut causes = merged_into(more, finding.id.as_str(), &queries_of(finding));
+        causes.extend(left_to(more, loss, finding, used));
+        if !causes.iter().any(|cause| finding.severity <= cause.severity) {
+            problems.push(format!("{} appears, {:?}", finding.id, finding.severity));
+        }
+    }
+    for finding in &more.findings {
+        let queries = queries_of(finding);
+        if !less.findings.iter().any(|now| now.id == finding.id)
+            && less.finding_absence_problem(finding.id.as_str(), finding.check.as_str(), &queries).is_none()
+        {
+            problems.push(format!("{} counts as fixed", finding.id));
+        }
+    }
+    for now in less.assessments.iter().filter(|now| now.status == CheckStatus::Assessed) {
+        let before = more.assessments.iter().find(|before| before.check == now.check);
+        if before.is_none_or(|b| matches!(b.status, CheckStatus::Unavailable | CheckStatus::InsufficientEvidence)) {
+            problems.push(format!("{} couldn't be assessed and now is", now.check));
+        }
+    }
+    problems
+}
+
+#[test]
+fn less_evidence_never_makes_a_report_say_more() {
+    let demos = Demo::all();
+    let cases: Vec<_> = demos.iter().flat_map(|demo| demo.losses().into_iter().map(move |loss| (demo, loss))).collect();
+    let (next, analyzed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (problems, used) = (Mutex::new(BTreeMap::<String, BTreeSet<&str>>::new()), Mutex::new(BTreeSet::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                while let Some((demo, loss)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let Some(report) = analyze(demo.without(loss)) else {
+                        assert!(matches!(loss, Loss::Value(_)), "{} can't be read {loss}", demo.name);
+                        continue;
+                    };
+                    analyzed.fetch_add(1, Ordering::Relaxed);
+                    let mut exceptions = BTreeSet::new();
+                    let found = unfounded(&demo.report, &report, loss, &mut exceptions);
+                    let listed =
+                        NOT_A_MEASUREMENT.iter().find(|(path, _)| matches!(loss, Loss::Value(lost) if lost == path));
+                    match listed {
+                        Some((path, _)) if !found.is_empty() => {
+                            used.lock().unwrap().insert(*path);
+                        }
+                        _ => {
+                            used.lock().unwrap().extend(exceptions);
+                            for problem in found {
+                                problems
+                                    .lock()
+                                    .unwrap()
+                                    .entry(format!("{problem} {loss}"))
+                                    .or_default()
+                                    .insert(demo.name.as_str());
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    eprintln!("{} of {} losses could be analyzed", analyzed.into_inner(), cases.len());
+    let problems = problems.into_inner().unwrap();
+    let problems: Vec<_> = problems.iter().map(|(problem, scans)| format!("{problem} {scans:?}")).collect();
+    assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+    let listed = LEAVES_IT_TO.iter().map(|(check, ..)| *check).chain(NOT_A_MEASUREMENT.iter().map(|(path, _)| *path));
+    let listed = listed.chain(JOINS_FAILED_INSERTS);
+    assert_eq!(listed.collect::<BTreeSet<_>>(), used.into_inner().unwrap(), "exceptions listed, and used");
+}
+
+#[test]
+fn every_source_a_demo_reads_has_its_rows_placed() {
+    let demos = Demo::all();
+    let sources: BTreeSet<_> = demos.iter().flat_map(Demo::sources).collect();
+    let is_placed = |source: &&&str| {
+        rows_of(source)
+            .is_some_and(|paths| paths.iter().all(|path| demos.iter().any(|demo| demo.places.contains_key(*path))))
+    };
+    let unplaced: Vec<_> = sources.iter().filter(|source| !is_placed(source)).collect();
+    assert!(unplaced.is_empty(), "no place in `rows_of`, or one that no demo has: {unplaced:?}");
+}
+
+#[test]
+fn the_checks_that_never_report_are_known() {
+    let roster = culprit_portable_roster::builtin_roster();
+    let mut silent: BTreeSet<String> = crate::analysis::all()
+        .iter()
+        .map(|check| check.info_in(CheckEngines::Admitted(&roster)).id.to_string())
+        .collect();
+    for demo in Demo::all() {
+        let merged = demo.report.refinement.iter().map(|decision| decision.finding.as_str());
+        for finding in demo.report.findings.iter().map(|finding| finding.id.as_str()).chain(merged) {
+            silent.remove(finding.split(':').next().unwrap());
+        }
+    }
+    eprintln!("{} checks never report: {silent:?}", silent.len());
+    assert_eq!(silent, NEVER_REPORT.map(str::to_owned).into());
+}

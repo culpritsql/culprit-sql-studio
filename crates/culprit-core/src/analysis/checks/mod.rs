@@ -45,6 +45,8 @@ pub(crate) mod deadlocks;
 pub(crate) mod index_health;
 pub(crate) mod indexes;
 pub(crate) mod maintenance;
+#[cfg(test)]
+mod missing_evidence;
 pub(crate) mod mssql;
 pub(crate) mod mysql;
 pub(crate) mod postgres;
