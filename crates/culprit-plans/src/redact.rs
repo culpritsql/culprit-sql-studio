@@ -247,7 +247,7 @@ fn redact_node_facts(n: &PlanNode, policy: PlanRedaction) -> culprit_model::plan
             .filter_map(|column| sanitize_scanner_identifier_keep(column, policy.grammar, 1, 1, false))
             .collect();
         if index.columns.len() != before {
-            index.on_catalog_table = false;
+            index.on_catalog_table = None;
         }
     }
     f.output_columns =
@@ -312,7 +312,7 @@ fn redact_node(n: &PlanNode, policy: PlanRedaction) -> PlanNode {
     if let Some(index) = &mut projected.facts.automatic_index
         && (projected.names.relation.is_none() || projected.names.relation != n.names.relation)
     {
-        index.on_catalog_table = false;
+        index.on_catalog_table = None;
     }
     projected
 }
@@ -1079,7 +1079,7 @@ mod tests {
                     hash_columns: Some(vec!["bad; CANARY_TBL_HASH".into()]),
                 }]),
                 automatic_index: Some(PlanAutomaticIndex {
-                    on_catalog_table: true,
+                    on_catalog_table: Some(true),
                     columns: vec!["bad; CANARY_AUTO_COL".into(), "bad; CANARY_AUTO_TBL".into()],
                 }),
                 ..Default::default()

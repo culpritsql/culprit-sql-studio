@@ -310,7 +310,7 @@ fn bind_node_catalog_names(
     use culprit_model::SqlIdent;
     use culprit_model::plan::is_valid_decoded_plan_ident;
 
-    let non_catalog_auto = node.facts.automatic_index.as_ref().is_some_and(|ai| !ai.on_catalog_table);
+    let non_catalog_auto = node.facts.automatic_index.as_ref().is_some_and(|ai| ai.on_catalog_table != Some(true));
     if !non_catalog_auto && let Some(rel) = node.names.relation.as_ref() {
         let is_temp = rel.schema.is_none() && temporary.contains(&rel.relation.as_str().to_ascii_lowercase());
         if rel.catalog.is_none() && !is_temp {

@@ -1071,7 +1071,7 @@ fn sqlite_says_when_it_builds_an_index_itself() {
     let mut auto = node(7, "Automatic Index", NodeKind::Other);
     auto.object = Some("visits".into());
     auto.facts_mut().automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
-        on_catalog_table: true,
+        on_catalog_table: Some(true),
         columns: vec!["event_id".into()],
     });
     let p = plan(ids::SQLITE, auto);
@@ -2626,7 +2626,7 @@ fn rarely_said() -> Vec<(&'static str, Plan)> {
         let mut n = node(1, "SCAN orders", NodeKind::Scan);
         n.object = Some("orders".into());
         n.facts_mut().automatic_index =
-            Some(culprit_model::plan::facts::PlanAutomaticIndex { on_catalog_table: true, columns });
+            Some(culprit_model::plan::facts::PlanAutomaticIndex { on_catalog_table: Some(true), columns });
         let mut p = plan(ids::SQLITE, n);
         crate::plan_boundary::fixture::edit(&mut p, |p| {
             p.statement = Some(statement.into());

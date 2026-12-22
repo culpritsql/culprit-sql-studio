@@ -283,7 +283,7 @@ fn bind_automatic_indexes(root: &mut PlanNode, temporary: Option<&HashSet<String
         {
             let name = relation.relation.as_str().to_ascii_lowercase();
             index.on_catalog_table =
-                !name.starts_with("sqlite_") && !(relation.schema.is_none() && temporary.contains(&name));
+                Some(!name.starts_with("sqlite_") && !(relation.schema.is_none() && temporary.contains(&name)));
         }
         pending.extend(&mut node.children);
     }
@@ -597,7 +597,7 @@ fn automatic_index(columns: Option<&str>, separator: &str, grammar: &GrammarProf
             break;
         }
     }
-    PlanAutomaticIndex { on_catalog_table: false, columns: keys }
+    PlanAutomaticIndex { on_catalog_table: Some(false), columns: keys }
 }
 
 /// `orders USING INDEX ix (customer_id=?)` → the table, the index and what it searches by.
@@ -742,7 +742,7 @@ mod tests {
                 Some((n.id, built.on_catalog_table, built.columns[0].as_str()))
             })
             .collect();
-        assert_eq!(observed, [(3, false, "tag"), (6, false, "owner"), (7, true, "region")]);
+        assert_eq!(observed, [(3, Some(false), "tag"), (6, Some(false), "owner"), (7, Some(true), "region")]);
     }
 
     #[test]

@@ -574,7 +574,9 @@ pub struct PlanIndexColumns {
 pub struct PlanAutomaticIndex {
     /// Only a catalog relation can benefit from a permanent replacement. The node's
     /// decoded relation supplies its identity, including any schema and catalog.
-    pub on_catalog_table: bool,
+    /// A shared copy that hides part of that identity leaves this unknown.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub on_catalog_table: Option<bool>,
     pub columns: Vec<String>,
 }
 

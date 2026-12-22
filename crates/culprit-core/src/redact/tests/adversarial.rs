@@ -1069,7 +1069,7 @@ fn portable_plan_redaction_strips_all_cross_engine_canaries_across_all_six_engin
                     }],
                     possible_index_names: vec!["good_idx".into(), "bad; CANARY_XENG_PIDX".into()],
                     automatic_index: Some(PlanAutomaticIndex {
-                        on_catalog_table: true,
+                        on_catalog_table: Some(true),
                         columns: vec!["customer_id".into(), "bad; CANARY_XENG_ACOL".into()],
                     }),
                     ..Default::default()
@@ -1337,7 +1337,7 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
                 props: culprit_model::Properties::new(),
                 facts: PlanNodeFacts {
                     automatic_index: Some(PlanAutomaticIndex {
-                        on_catalog_table: true,
+                        on_catalog_table: Some(true),
                         columns: vec!["customer_id".into(), "bad; CANARY_SQ_COL".into()],
                     }),
                     ..Default::default()
@@ -1361,7 +1361,10 @@ fn owner_scoped_plan_new_and_redact_plan_in_redacts_every_engine_native_fact_fie
         let relation = redacted.portable().root.names.relation.as_ref().unwrap();
         assert_eq!(relation.relation.as_str(), "orders");
         assert!(relation.schema.is_none());
-        assert!(!auto.on_catalog_table);
+        assert_eq!(
+            auto.on_catalog_table, None,
+            "a copy without the schema must not say the table is not a catalog one"
+        );
         assert!(redacted.portable().root.automatic_index_target().is_none());
         assert_eq!(auto.columns, vec!["customer_id".to_string()]);
     }

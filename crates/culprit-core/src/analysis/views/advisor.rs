@@ -635,7 +635,7 @@ mod tests {
         .unwrap();
         crate::analysis::plan_fixture::edit(&mut plan, |plan| {
             plan.root.facts.automatic_index = Some(culprit_model::plan::facts::PlanAutomaticIndex {
-                on_catalog_table: true,
+                on_catalog_table: Some(true),
                 columns: vec!["customer_id".into()],
             });
             plan.root.names.relation = Some(culprit_model::PlanRelationName {

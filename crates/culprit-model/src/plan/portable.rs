@@ -214,7 +214,7 @@ impl PlanNode {
     /// Use the native proof and the decoded identity together. An intermediate
     /// row set still has an index and keys, but no permanent replacement.
     pub fn automatic_index_target(&self) -> Option<(&crate::PlanRelationName, &[String])> {
-        let index = self.facts.automatic_index.as_ref().filter(|index| index.on_catalog_table)?;
+        let index = self.facts.automatic_index.as_ref().filter(|index| index.on_catalog_table == Some(true))?;
         let relation = self.names.relation.as_ref()?;
         if relation.catalog.is_some() && relation.schema.is_none() {
             return None;

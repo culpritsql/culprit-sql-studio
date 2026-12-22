@@ -169,6 +169,10 @@ impl Comparison {
                 }
             }
             (Value::Array(original), Value::Array(shared)) => self.compare_lists(path, original, shared),
+            // Hiding a fact is allowed on the lists. Stating a different one never is.
+            (Value::Bool(_) | Value::Number(_), Value::Bool(_) | Value::Number(_)) => {
+                self.found.push(format!("{path}: {original} became {shared}"));
+            }
             _ if planted(original) || self.allowed(path) => {}
             _ => self.found.push(format!("{path}: {original} became {shared}")),
         }
