@@ -5,14 +5,23 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "../../../tests/support/short_diff.rs"]
+mod short_diff;
+use short_diff::short_diff;
+
 const UPDATE: &str = "CULPRIT_UPDATE_GOLDEN";
 const ACCEPT: &str = "CULPRIT_UPDATE_GOLDEN=1 cargo test -p culprit-workspace --test all golden::";
 /// Raw demo snapshots; every saved demo report (`*.report.json`) is read too.
-const SNAPSHOTS: &[&str] =
-    &["mssql-demo.json", "postgres-demo.json", "mysql-demo.json", "sqlite-demo.json", "yugabyte-demo.json"];
-/// Changed lines shown on a mismatch, before "and N more".
-const SHOWN: usize = 40;
-const CONTEXT: usize = 3;
+const SNAPSHOTS: &[&str] = &[
+    "mssql-demo.json",
+    "postgres-demo.json",
+    "mysql-demo.json",
+    "sqlite-demo.json",
+    "yugabyte-demo.json",
+    "clickhouse-demo.json",
+];
+/// The line that starts each finding or plan of a reading.
+const SECTION: &str = "=== ";
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -67,7 +76,7 @@ fn what_users_read_matches_the_golden_files() {
         if texts[1] != *text {
             failures.push(format!(
                 "{name}: two readings of the same file differ, so the golden file can't hold it\n{}",
-                short_diff(text, &texts[1])
+                short_diff(text, &texts[1], SECTION)
             ));
             continue;
         }
@@ -87,7 +96,7 @@ fn what_users_read_matches_the_golden_files() {
                 format!(
                     "fixtures/golden/{name}.txt: what users read changed{}\n{}",
                     scale(&accepted, text),
-                    short_diff(&accepted, text)
+                    short_diff(&accepted, text, SECTION)
                 )
             }
             None => format!("fixtures/golden/{name}.txt doesn't exist yet"),
@@ -117,7 +126,7 @@ fn what_users_read_matches_the_golden_files() {
 fn sections(text: &str) -> Vec<(&str, Vec<&str>)> {
     let mut out: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in text.lines() {
-        match line.strip_prefix("=== ") {
+        match line.strip_prefix(SECTION) {
             Some(heading) => out.push((heading, Vec::new())),
             None => {
                 if let Some((_, lines)) = out.last_mut() {
@@ -178,120 +187,12 @@ fn ids(headings: &[&str]) -> String {
     if more > 0 { format!("{} and {more} more", shown.join(", ")) } else { shown.join(", ") }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Op {
-    Same(usize, usize),
-    Del(usize),
-    Ins(usize),
-}
-
-/// Lines of `a` and `b` matched up: the common start and end as they are, the middle by its longest common
-/// subsequence (or, when that would take too much memory, all of `a`'s middle out and `b`'s in).
-fn script(a: &[&str], b: &[&str]) -> Vec<Op> {
-    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
-    let (am, bm) = (&a[start..a.len() - end], &b[start..b.len() - end]);
-    let mut ops: Vec<Op> = (0..start).map(|i| Op::Same(i, i)).collect();
-    let (n, m) = (am.len(), bm.len());
-    if n * m <= 4_000_000 {
-        // lcs[i * (m + 1) + j]: the longest common subsequence of am[i..] and bm[j..].
-        let mut lcs = vec![0u32; (n + 1) * (m + 1)];
-        for i in (0..n).rev() {
-            for j in (0..m).rev() {
-                lcs[i * (m + 1) + j] = if am[i] == bm[j] {
-                    lcs[(i + 1) * (m + 1) + j + 1] + 1
-                } else {
-                    lcs[(i + 1) * (m + 1) + j].max(lcs[i * (m + 1) + j + 1])
-                };
-            }
-        }
-        let (mut i, mut j) = (0, 0);
-        while i < n || j < m {
-            if i < n && j < m && am[i] == bm[j] {
-                ops.push(Op::Same(start + i, start + j));
-                (i, j) = (i + 1, j + 1);
-            } else if j == m || (i < n && lcs[(i + 1) * (m + 1) + j] >= lcs[i * (m + 1) + j + 1]) {
-                ops.push(Op::Del(start + i));
-                i += 1;
-            } else {
-                ops.push(Op::Ins(start + j));
-                j += 1;
-            }
-        }
-    } else {
-        ops.extend((start..start + n).map(Op::Del));
-        ops.extend((start..start + m).map(Op::Ins));
-    }
-    ops.extend((0..end).map(|k| Op::Same(a.len() - end + k, b.len() - end + k)));
-    ops
-}
-
-/// The first changes from `old` (the golden file) to `new` (the reading now), unified-style: each hunk headed by the
-/// section it is in (`=== finding <id>`), `SHOWN` changed lines at most.
-fn short_diff(old: &str, new: &str) -> String {
-    let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let ops = script(&a, &b);
-    let changed: Vec<usize> = (0..ops.len()).filter(|&k| !matches!(ops[k], Op::Same(..))).collect();
-    let mut out = format!("--- accepted ({} lines)\n+++ now ({} lines)\n", a.len(), b.len());
-    let mut shown = 0;
-    let mut k = 0;
-    while k < changed.len() && shown < SHOWN {
-        // A hunk: this change, the ones within twice the context of it, and the context around them.
-        let first = changed[k];
-        let mut last = first;
-        while k + 1 < changed.len() && changed[k + 1] <= last + 2 * CONTEXT + 1 {
-            k += 1;
-            last = changed[k];
-        }
-        k += 1;
-        let (from, to) = (first.saturating_sub(CONTEXT), (last + CONTEXT + 1).min(ops.len()));
-        // Where the hunk starts in each file: the lines of each the ops before it went through.
-        let ai = ops[..from].iter().filter(|op| !matches!(op, Op::Ins(_))).count();
-        let bj = ops[..from].iter().filter(|op| !matches!(op, Op::Del(_))).count();
-        // The section the first change is in.
-        let section = match ops[first] {
-            Op::Del(i) => section_of(&a, i),
-            Op::Ins(j) => section_of(&b, j),
-            Op::Same(..) => None,
-        };
-        out.push_str(&format!("@@ -{} +{} @@", ai + 1, bj + 1));
-        if let Some(section) = section {
-            out.push_str(&format!(" {section}"));
-        }
-        out.push('\n');
-        for &op in &ops[from..to] {
-            let line = match op {
-                Op::Same(i, _) => format!(" {}", a[i]),
-                Op::Del(i) => format!("-{}", a[i]),
-                Op::Ins(j) => format!("+{}", b[j]),
-            };
-            if !line.starts_with(' ') {
-                if shown == SHOWN {
-                    break;
-                }
-                shown += 1;
-            }
-            out.push_str(&line);
-            out.push('\n');
-        }
-    }
-    if changed.len() > shown {
-        out.push_str(&format!("… and {} more changed lines\n", changed.len() - shown));
-    }
-    out
-}
-
-/// The `=== ` line that heads line `at`'s section.
-fn section_of<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
-    lines[..=at].iter().rev().find(|l| l.starts_with("=== ")).copied()
-}
-
 #[test]
 fn a_change_reads_as_a_short_diff() {
     let old = "=== finding a\ntitle: one\nsame\nsame\nsame\nsame\nsame\nsame\nsame\nsame\n=== finding b\ntitle: two\n";
     let new =
         "=== finding a\ntitle: uno\nsame\nsame\nsame\nsame\nsame\nsame\nsame\nsame\n=== finding b\ntitle: two\nmore\n";
-    let diff = short_diff(old, new);
+    let diff = short_diff(old, new, SECTION);
     assert!(diff.contains("@@ -1 +1 @@ === finding a\n === finding a\n-title: one\n+title: uno\n same\n"), "{diff}");
     assert!(diff.contains("@@ -10 +10 @@ === finding b\n same\n === finding b\n title: two\n+more\n"), "{diff}");
     assert!(!diff.contains("more changed lines"), "{diff}");

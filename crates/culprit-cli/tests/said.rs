@@ -2,7 +2,7 @@
 //! saved connections and queries, and the errors it reports, run as a person runs them (the built binary, a throwaway
 //! workspace, no colour). Its words come from the language catalog (locales/en.json); the pins in `tests/said/` hold
 //! the English to what it printed when its words were in code. To write a pin from the code as it is, run its test
-//! with `CULPRIT_PIN_RECORD=1`. Nothing here connects to a database.
+//! with `CULPRIT_PIN_RECORD=1`. `json_fields` records its JSON the same way. Nothing here connects to a database.
 
 use super::workspace::{Home, cli, home};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,8 @@ use std::process::Output;
 
 #[path = "../../../tests/support/paths.rs"]
 mod paths;
+#[path = "../../../tests/support/short_diff.rs"]
+mod short_diff;
 
 fn repo() -> PathBuf {
     std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
@@ -77,19 +79,11 @@ fn pin(name: &str, text: &str) {
     if text == pinned {
         return;
     }
-    let (said, was): (Vec<&str>, Vec<&str>) = (text.lines().collect(), pinned.lines().collect());
-    let at = said.iter().zip(&was).position(|(a, b)| a != b).unwrap_or(said.len().min(was.len()));
-    let command_start = said[..at.min(said.len())].iter().rposition(|line| line.starts_with("$ culprit ")).unwrap_or(0);
-    let command_end = said[at.min(said.len())..]
-        .iter()
-        .position(|line| line.starts_with("$ culprit "))
-        .map_or(said.len(), |offset| at + offset);
     panic!(
-        "{name}: line {} differs\n  said:   {:?}\n  pinned: {:?}\nActual command output:\n{}",
-        at + 1,
-        said.get(at).unwrap_or(&"<nothing>"),
-        was.get(at).unwrap_or(&"<nothing>"),
-        said[command_start..command_end].join("\n")
+        "tests/said/{name}.txt: what the CLI prints changed\n{}\n\
+         If every change above is intended, accept it with \
+         `CULPRIT_PIN_RECORD=1 cargo test -p culprit-cli --test all said::` and commit tests/said/ with the change.",
+        short_diff::short_diff(&pinned, text, "$ culprit ")
     );
 }
 
@@ -97,6 +91,7 @@ fn session(home: &Home, commands: &[&[&str]]) -> String {
     commands.iter().map(|args| run(home, args, None)).collect::<Vec<_>>().join("\n")
 }
 
+mod json_fields;
 mod plan_parity;
 
 #[test]
@@ -285,6 +280,8 @@ fn reports_read_from_files_say_what_they_said() {
         "mysql-demo.report.json",
         "sqlite-demo.report.json",
         "yugabyte-demo.report.json",
+        // ClickHouse has a saved snapshot and no saved report; the CLI reads both.
+        "clickhouse-demo.json",
     ] {
         let file = fixture(report);
         // Keep checkout-specific spaces and platform separators out of the quoted follow-ups.

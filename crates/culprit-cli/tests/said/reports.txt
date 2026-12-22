@@ -794,6 +794,84 @@ Shared node resources · [redacted] · observed 2026-10-24T06:52:49.406861Z to 2
   [redacted]
   [redacted]
   [redacted]
+$ culprit --format text findings x --report fixtures/clickhouse-demo.json
+…
+
+  1  ●  …  · 
+       clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036
+  2  ●  …  · …
+       heavy-query:18147323739976296011
+  3  ●  …  · …
+       heavy-query:795823348355037883
+
+Check coverage: 1 assessed without a finding; 6 limited by missing or incomplete evidence. JSON includes each check's reason.
+
+Next: culprit show fixtures/clickhouse-demo.json 'clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036'
+$ culprit --format text top x --report <repo>/fixtures/clickhouse-demo.json
+system.query_log · 7.0 days · share of DB time · runs/day · avg
+  52%         —     296 ms  18147323739976296011  INSERT INTO ….events VALUES  (4 runs on Nov 27 at 23:28 UTC)
+  44%         —     251 ms  795823348355037883  INSERT INTO ….events (n) …  (4 runs on Nov 27 at 23:28 UTC)
+   3%         —      67 ms  2034654177673777515  CREATE TABLE ….async_events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —     1.5 ms  15932743488019085955  SELECT sum(n) FROM ….events WHERE n > ?  (2 runs on Nov 27 at 23:28 UTC)
+  <1%         —       3 ms  16560390887444026237  CREATE TABLE ….events(n UInt64) …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  14629930463566873731  CREATE DATABASE …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  17089973298616597455  INSERT INTO ….async_events …  (1 run, on Nov 27 at 23:28 UTC)
+  <1%         —       1 ms  17424446655865833682  INSERT INTO ….async_events (n) …  (1 run, on Nov 27 at 23:28 UTC)
+$ culprit --format text indexes <repo>/fixtures/clickhouse-demo.json
+Index advisor · test  index usage counters unavailable
+
+Nothing to add or clean up.
+
+Check the original report for limits on the available index evidence.
+$ culprit --format text dashboard fixtures/clickhouse-demo.json
+test · ClickHouse · [redacted]
+7 days · development · scanned <age>
+
+Needs a look: Findings · High 0 · Medium 1 · Low 2
+
+○ Database time     Database time per day 323 ms · Runs per day 2.1 · Covers 7 days
+
+● Findings          High 0 · Medium 1 · Low 2
+                    → culprit findings fixtures/clickhouse-demo.json
+
+○ Top queries       Top query 52% · Top five 100% · Queries 8
+                    · id 18147323739976296011
+                    · id 795823348355037883
+                    · id 15932743488019085955
+                    → culprit top fixtures/clickhouse-demo.json
+
+○ Where time goes   Not available here
+                    → culprit waits --file fixtures/clickhouse-demo.json
+
+○ Right now         For context
+
+● Health            Worth a look
+                    → culprit waits --file fixtures/clickhouse-demo.json
+
+○ Deadlocks         Not available here
+
+● Indexes           To add 0 · To clean up 0 · Space back 0 B · Tables to look at 0
+                    → culprit indexes fixtures/clickhouse-demo.json
+
+○ Plans             Not available here
+
+○ Storage           Not available here
+                    → culprit waits --file fixtures/clickhouse-demo.json
+
+○ Connections       Not available here
+                    → culprit waits --file fixtures/clickhouse-demo.json
+
+○ Replication       For context
+                    → culprit waits --file fixtures/clickhouse-demo.json
+
+○ Failing queries   Statements 2 · Unfinished runs 2
+                    · id 18147323739976296011
+                    · id 795823348355037883
+                    → culprit findings fixtures/clickhouse-demo.json
+
+● Query statistics  Queries 8 · All queries with plans 0 · Covers 7 days · Locked checks 0
+$ culprit --format text waits --file <repo>/fixtures/clickhouse-demo.json
+test's latest scan recorded no waits.
 $ culprit --format text top x --report <repo>/fixtures/mssql-demo.report.json --by cpu
 Query Store · the last 5 hours · share of DB time · runs · avg
   27%         6     15.0 s  263       SELECT COUNT_BIG(*) FROM shop.order_items a JOIN shop.order_items b ON a.id % ? = b.id %…

@@ -1,0 +1,145 @@
+reading: ClickHouse · database orders · scanned 2026-11-27T23:28:12.841310Z
+headline: 3 opportunities. The top ones account for 2.2 s of database time over the last 7 days (97%).
+top share: 97%
+findings: 3
+
+=== finding clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036
+Needs attention · medium severity · high confidence · maintenance
+title: ClickHouse rejected an insert because of part count
+summary: Node redacted-4b4c7e0234772bc2ed7e492ecf1ed4d6d0bacb7cfe0b9ac06c4456408b4a47ec recorded TOO_MANY_PARTS for query redacted-349acd225f8ae51e27be09175eda0bc4d8a626339c2e26e377751a92399c2524 in orders. The execution took 0 ms and read 0 rows.
+impact:
+fix: Compare new parts and completed merges in the affected partition. Batch small inserts and check whether merges are keeping up.
+verify:
+  1. Read the same system table on redacted-4b4c7e0234772bc2ed7e492ecf1ed4d6d0bacb7cfe0b9ac06c4456408b4a47ec and verify that subsequent work completes successfully.
+queries:
+  - 795823348355037883: 44% of database time
+brief:
+    # ClickHouse rejected an insert because of part count
+
+    Database: **test** (ClickHouse, database `orders`, development environment). Finding `clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036`: Needs attention, medium impact, high confidence. Scanned 2026-11-27T23:28:12.841310Z.
+
+    ## What's happening
+
+    Node redacted-4b4c7e0234772bc2ed7e492ecf1ed4d6d0bacb7cfe0b9ac06c4456408b4a47ec recorded TOO_MANY_PARTS for query redacted-349acd225f8ae51e27be09175eda0bc4d8a626339c2e26e377751a92399c2524 in orders. The execution took 0 ms and read 0 rows.
+
+    ## Queries involved
+
+    Query `795823348355037883` — 44% of database time, 4 runs on Nov 27 at 23:28 UTC, 251 ms average:
+
+    ```sql
+    INSERT INTO orders.events (n) FORMAT Values
+    ```
+
+    ## Suggested fix
+
+    Compare new parts and completed merges in the affected partition. Batch small inserts and check whether merges are keeping up.
+
+    ## How to verify
+
+    - Read the same system table on redacted-4b4c7e0234772bc2ed7e492ecf1ed4d6d0bacb7cfe0b9ac06c4456408b4a47ec and verify that subsequent work completes successfully.
+
+    ## What to do in the codebase
+
+    Find where the application sends the statements above (search for their table and column names) and apply the fix in that calling code. Where it changes SQL, use the way this project ships query changes (an ORM change or a query rewrite). After any change is live, run `culprit scan test` and check `clickhouse-health:3d1f90108ca277bd16d35eb79cf27bdff24e67162a54f73f6c4e5525ec8ad036` the way *How to verify* says.
+
+=== finding heavy-query:18147323739976296011
+Optional improvement · low severity · high confidence · queries
+title: An insert into events takes 1.2 s of database time over the last 7 days (52%)
+summary: 1.2 s of database time over the last 7 days (52%). It ran 4 times at 296 ms on average, on Nov 27 at 23:28 UTC: 52% of all database time in the last 7 days.
+impact: 1.2 s of database time over the last 7 days (52%) · 52.3% of database time
+metrics:
+  - Share of database time: 52%
+  - Runs: 4
+  - Average duration: 296 ms
+  - Rows read per run: 0.8
+fix: Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
+verify:
+  1. After the change ships, re-scan: this query's rows examined and time per run should drop, and its share of database time with them.
+queries:
+  - 18147323739976296011: 52% of database time
+brief:
+    # An insert into events takes 1.2 s of database time over the last 7 days (52%)
+
+    Database: **test** (ClickHouse, database `orders`, development environment). Finding `heavy-query:18147323739976296011`: Optional improvement, low impact, high confidence. Scanned 2026-11-27T23:28:12.841310Z.
+
+    ## What's happening
+
+    1.2 s of database time over the last 7 days (52%). It ran 4 times at 296 ms on average, on Nov 27 at 23:28 UTC: 52% of all database time in the last 7 days.
+
+    ## Evidence
+
+    - Share of database time: 52%
+    - Runs: 4
+    - Average duration: 296 ms
+    - Rows read per run: 0.8
+
+    ## Queries involved
+
+    Query `18147323739976296011` — 52% of database time, 4 runs on Nov 27 at 23:28 UTC, 296 ms average:
+
+    ```sql
+    INSERT INTO orders.events VALUES
+    ```
+
+    ## Suggested fix
+
+    Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
+
+    ## How to verify
+
+    - After the change ships, re-scan: this query's rows examined and time per run should drop, and its share of database time with them.
+
+    ## What to do in the codebase
+
+    Find where the application sends the statements above (search for their table and column names) and apply the fix in that calling code. Where it changes SQL, use the way this project ships query changes (an ORM change or a query rewrite). After any change is live, run `culprit scan test` and check `heavy-query:18147323739976296011` the way *How to verify* says.
+
+=== finding heavy-query:795823348355037883
+Optional improvement · low severity · high confidence · queries
+title: An insert into events takes 1.0 s of database time over the last 7 days (44%)
+summary: 1.0 s of database time over the last 7 days (44%). It ran 4 times at 251 ms on average, on Nov 27 at 23:28 UTC: 44% of all database time in the last 7 days.
+impact: 1.0 s of database time over the last 7 days (44%) · 44.4% of database time
+metrics:
+  - Share of database time: 44%
+  - Runs: 4
+  - Average duration: 251 ms
+  - Rows read per run: 0.8
+fix: Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
+verify:
+  1. After the change ships, re-scan: this query's rows examined and time per run should drop, and its share of database time with them.
+queries:
+  - 795823348355037883: 44% of database time
+brief:
+    # An insert into events takes 1.0 s of database time over the last 7 days (44%)
+
+    Database: **test** (ClickHouse, database `orders`, development environment). Finding `heavy-query:795823348355037883`: Optional improvement, low impact, high confidence. Scanned 2026-11-27T23:28:12.841310Z.
+
+    ## What's happening
+
+    1.0 s of database time over the last 7 days (44%). It ran 4 times at 251 ms on average, on Nov 27 at 23:28 UTC: 44% of all database time in the last 7 days.
+
+    ## Evidence
+
+    - Share of database time: 44%
+    - Runs: 4
+    - Average duration: 251 ms
+    - Rows read per run: 0.8
+
+    ## Queries involved
+
+    Query `795823348355037883` — 44% of database time, 4 runs on Nov 27 at 23:28 UTC, 251 ms average:
+
+    ```sql
+    INSERT INTO orders.events (n) FORMAT Values
+    ```
+
+    ## Suggested fix
+
+    Find this statement in the application and check that it finds the rows it changes through an index, and changes no more rows per run than it needs (split large updates into batches).
+
+    ## How to verify
+
+    - After the change ships, re-scan: this query's rows examined and time per run should drop, and its share of database time with them.
+
+    ## What to do in the codebase
+
+    Find where the application sends the statements above (search for their table and column names) and apply the fix in that calling code. Where it changes SQL, use the way this project ships query changes (an ORM change or a query rewrite). After any change is live, run `culprit scan test` and check `heavy-query:795823348355037883` the way *How to verify* says.
