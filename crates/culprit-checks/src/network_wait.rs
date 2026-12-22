@@ -142,8 +142,7 @@ fn severity(workload: &Workload, recorded_ms: f64, share: f64) -> Severity {
         .map(|time| workload.total_time_ms + time)
         .filter(|total| *total > 0.0)
         .map_or(share, |total| share.min(recorded_ms / total));
-    let severity = severity_for_recent_time(24.0, rate, share);
-    if workload.window_unknown() { severity.min(Severity::Medium) } else { severity }
+    severity_for_recent_time(24.0, rate, share)
 }
 
 fn verdict(wait: &NetworkWait<'_>) -> Verdict {

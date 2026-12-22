@@ -130,16 +130,20 @@ pub fn severity_for_amount(a_day_ms: f64) -> Severity {
         Severity::Low
     }
 }
+
+/// `a_day` is `time_ms` a day where a period was measured. Under an hour of data it is unknown, and the time counts as
+/// it came. Over a period nobody knows, any amount could be small.
 pub fn severity_for_workload_time<P, C, V, W>(
     workload: Option<&culprit_model::workload::Workload<P, C, V, W>>,
     a_day: Option<f64>,
     time_ms: f64,
     share: f64,
 ) -> Severity {
-    let by_amount = match workload {
-        Some(w) if w.window_unknown() => Severity::Medium,
-        Some(_) => severity_for_amount(a_day.unwrap_or(time_ms)),
-        None => Severity::Low,
+    let by_amount = match (workload, a_day) {
+        (None, _) => Severity::Low,
+        (Some(_), Some(a_day)) => severity_for_amount(a_day),
+        (Some(w), None) if w.window_unknown() => Severity::Low,
+        (Some(_), None) => severity_for_amount(time_ms),
     };
     let share = match workload.and_then(|w| Some((w, w.untracked_time_ms?))) {
         Some((w, untracked)) if w.total_time_ms + untracked > 0.0 => share.min(time_ms / (w.total_time_ms + untracked)),
@@ -184,4 +188,28 @@ pub fn complete_workload<P, C, V, W>(
     sources: &[culprit_model::SourceOutcome],
 ) -> bool {
     workload_gap(workload, sources).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::workload::Workload;
+    use serde_json::json;
+
+    #[test]
+    fn an_unknown_period_never_grades_an_amount_above_low() {
+        const AN_HOUR_MS: f64 = 3_600_000.0;
+        let graded = |window_hours: Option<f64>| {
+            let workload: Workload = serde_json::from_value(json!({
+                "source": "fixture", "kind": "query-store", "windowed": true, "window_hours": window_hours,
+                "query_count": 1.0, "total_time_ms": AN_HOUR_MS, "total_executions": 1.0, "queries": [],
+            }))
+            .unwrap();
+            severity_for_workload_time(Some(&workload), workload.rate_per_day(AN_HOUR_MS), AN_HOUR_MS, 1.0)
+        };
+        assert_eq!(graded(Some(24.0)), Severity::High);
+        assert_eq!(graded(Some(24.0 * 30.0)), Severity::Medium);
+        assert_eq!(graded(Some(0.5)), Severity::High, "under an hour, the time counts as it came");
+        assert_eq!(graded(None), Severity::Low);
+    }
 }
