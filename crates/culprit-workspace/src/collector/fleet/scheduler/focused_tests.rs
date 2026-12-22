@@ -121,6 +121,100 @@ fn a_shared_history_delay_is_reported_once_and_a_healthy_schedule_is_not_a_retry
 }
 
 #[test]
+fn a_missed_start_preserves_the_failed_jobs_retry_without_charging_the_pools_next_poll() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let first = reserve(&mut scheduler, &mut state, 0);
+    let Work::Scheduled(first) = first else { panic!("expected scheduled poll") };
+    let charged = ReadCost { statements: 1, ..Default::default() };
+    assert!(scheduler.finish_with_cost(seconds(2), Outcome::NotStarted, charged).is_err());
+    finish(&mut scheduler, &mut state, 2, Outcome::NotStarted);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(2)).unwrap();
+    let retry = resumed.jobs.iter().find(|job| job.job.key == first.key).unwrap();
+    assert_eq!((retry.failures, retry.due), (1, seconds(60)));
+    let Work::Scheduled(peer) = resumed.take(Duration::ZERO).unwrap().unwrap() else { panic!("expected second poll") };
+    assert_eq!(peer.resource, first.resource);
+    assert_ne!(peer.target, first.target);
+}
+
+#[test]
+fn a_missed_focused_start_preserves_pressure_history_and_only_delays_its_own_family() {
+    let fleet = single_target(3600);
+    let (mut scheduler, mut state) = initialize(&fleet);
+    reserve(&mut scheduler, &mut state, 0);
+    finish(&mut scheduler, &mut state, 0, Outcome::Pressure);
+    let first = job(&fleet, "first", "page-target");
+    enqueue(&mut scheduler, &mut state, first.clone(), 0);
+    reserve(&mut scheduler, &mut state, 60);
+    let stopped = |source_work| Outcome::FocusedRetry { reason: FocusRetry::NotStarted, attempt: None, source_work };
+    for state in [SourceWorkState::Active, SourceWorkState::Quiescent, SourceWorkState::Unconfirmed] {
+        assert!(scheduler.finish(seconds(62), stopped(state)).is_err());
+    }
+    finish(&mut scheduler, &mut state, 62, stopped(SourceWorkState::NotStarted));
+    assert_eq!(state.resources[&first.resource].pressure_failures, 1);
+    assert_eq!(state.focused[&first.key].failures, 1);
+    assert_eq!(scheduler.wait(seconds(62)), seconds(u64::from(first.cooldown_seconds)));
+    let second = job(&fleet, "second", "another-target");
+    enqueue(&mut scheduler, &mut state, second.clone(), 62);
+    let Work::Focused(next) = reserve(&mut scheduler, &mut state, 62) else { panic!("expected second investigation") };
+    assert_eq!(next.key, second.key);
+}
+
+#[test]
+fn a_due_history_retry_competes_with_continuations_only_after_serving_its_full_backoff() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    for target in &mut fleet.targets {
+        target.schedules = vec![tests::pools::history()];
+    }
+    for (outcome, first_peer) in [(Outcome::NotStarted, 0), (Outcome::Failed, 60), (Outcome::Pressure, 60)] {
+        let (mut scheduler, mut state) = initialize(&fleet);
+        let first = reserve(&mut scheduler, &mut state, 0).key();
+        finish(&mut scheduler, &mut state, 0, outcome);
+        assert_eq!(scheduler.wait(Duration::ZERO), seconds(first_peer));
+        for at in (first_peer..120).step_by(30) {
+            assert_ne!(reserve(&mut scheduler, &mut state, at).key(), first);
+            finish(&mut scheduler, &mut state, at, Outcome::ContinueBatch);
+        }
+        let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+        resumed.restore(state, Duration::ZERO, wall(90)).unwrap();
+        assert_eq!(resumed.wait(Duration::ZERO), seconds(30));
+        assert!(resumed.take(seconds(29)).unwrap().is_none());
+        assert_eq!(resumed.take(seconds(30)).unwrap().unwrap().key(), first);
+    }
+}
+
+#[test]
+fn restored_schedules_get_a_first_turn_even_when_a_plan_queue_keeps_refilling() {
+    let mut fleet = single_target(300);
+    let operational = &mut fleet.targets[0].schedules[0];
+    operational.budget.total_timeout_ms = 15_000;
+    operational.collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
+    fleet.targets[0].schedules.push(tests::pools::history());
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let history = reserve(&mut scheduler, &mut state, 0).key();
+    finish(&mut scheduler, &mut state, 0, Outcome::ContinueBatch);
+    let baseline = reserve(&mut scheduler, &mut state, 2).key();
+    assert_ne!(baseline, history);
+    finish(&mut scheduler, &mut state, 2, Outcome::Complete);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state.clone(), seconds(2), wall(2)).unwrap();
+    for at in (30..600).step_by(30) {
+        let next = reserve(&mut resumed, &mut state, at).key();
+        if next == baseline {
+            assert!(at >= 302, "a cold start cannot shorten the interval");
+            finish(&mut resumed, &mut state, at, Outcome::Complete);
+            return;
+        }
+        assert_eq!(next, history);
+        finish(&mut resumed, &mut state, at, Outcome::ContinueBatch);
+    }
+    panic!("a full plan queue hid an operational check for two periods");
+}
+
+#[test]
 fn resuming_restores_the_cadence_only_for_a_committed_single_lane_batch() {
     let mut fleet = single_target(120);
     fleet.targets[0].schedules[0].collection =

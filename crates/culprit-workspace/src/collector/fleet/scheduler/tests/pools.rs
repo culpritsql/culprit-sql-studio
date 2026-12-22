@@ -11,7 +11,7 @@ fn poll() -> FleetSchedule {
     poll
 }
 
-fn history() -> FleetSchedule {
+pub(in crate::collector::fleet::scheduler) fn history() -> FleetSchedule {
     FleetSchedule {
         id: "history".into(),
         collection: ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 },
@@ -310,6 +310,8 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
             let times = starts
                 .get(&(target.id.clone(), schedule.id.clone()))
                 .unwrap_or_else(|| panic!("no turn for {} {}", target.id, schedule.id));
+            let first_window = seconds(u64::from(schedule.every_seconds) * 2);
+            assert!(times[0] <= first_window, "late first turn for {} {}: {times:?}", target.id, schedule.id);
             if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
                 assert!(times.len() >= 48);
                 assert!(times.windows(2).all(|p| p[1] - p[0] <= seconds(75)), "{times:?}");

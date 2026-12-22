@@ -101,7 +101,7 @@ pub(super) async fn execute(
     };
     let on_complete = progress.on_complete();
     journal.save_progress(&job.key, &progress.next, progress.durable_gaps).await?;
-    completed_for(job.into(), capture, progress.event_gap, on_complete)
+    completed_for(job.into(), capture, backend.source_work(), progress.event_gap, on_complete)
 }
 
 impl Checkpoint {
@@ -119,6 +119,7 @@ impl Checkpoint {
 pub(super) fn completed_for(
     identity: WorkIdentity<'_>,
     capture: CaptureResult,
+    source_work: SourceWorkState,
     gap: Option<TelemetryRange>,
     on_complete: Outcome,
 ) -> Result<WorkResult> {
@@ -129,7 +130,7 @@ pub(super) fn completed_for(
     let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
     let outcome = match manifest.status {
         CollectionStatus::Complete => on_complete,
-        CollectionStatus::Incomplete(stopped) => retry_outcome(stopped, error_code, Some(SourceWorkState::Quiescent)),
+        CollectionStatus::Incomplete(stopped) => retry_outcome(stopped, error_code, Some(source_work)),
     };
     let cost = recorded_cost(&manifest);
     let native_coverage = manifest
@@ -228,6 +229,9 @@ fn retry_outcome(stopped: CollectionStop, code: Option<ErrorCode>, source_work: 
     match stopped {
         CollectionStop::SourceNotReady => Outcome::NotReady,
         CollectionStop::Pressure | CollectionStop::PressureUnavailable => Outcome::Pressure,
+        CollectionStop::TimedOut | CollectionStop::Cancelled if source_work == Some(SourceWorkState::NotStarted) => {
+            Outcome::NotStarted
+        }
         CollectionStop::SourceUnavailable
             if matches!(code, Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied))
                 && matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) =>
@@ -287,6 +291,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
+        for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
+            assert!(matches!(retry_outcome(stop, None, Some(SourceWorkState::NotStarted)), Outcome::NotStarted));
+            for state in [Some(SourceWorkState::Quiescent), None] {
+                assert!(matches!(retry_outcome(stop, None, state), Outcome::Failed));
+            }
+        }
+        let before_start = Some(SourceWorkState::NotStarted);
+        assert!(matches!(retry_outcome(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
+        assert!(matches!(retry_outcome(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
+    }
+
+    #[test]
     fn a_timeout_can_retry_only_after_an_explicit_capture_owner_proves_its_settlement() {
         for source_work in [
             None,
@@ -304,7 +321,11 @@ mod tests {
             );
             if matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent)) {
                 let retry = result.unwrap();
-                assert!(matches!(retry.outcome, Outcome::Failed));
+                assert!(matches!(
+                    (source_work, retry.outcome),
+                    (Some(SourceWorkState::NotStarted), Outcome::NotStarted)
+                        | (Some(SourceWorkState::Quiescent), Outcome::Failed)
+                ));
                 assert_ne!(retry.event.status, CollectionStatus::Complete);
                 assert_eq!(retry.event.error_code, Some(ErrorCode::Timeout));
             } else {

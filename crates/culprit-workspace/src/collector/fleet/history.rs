@@ -137,7 +137,7 @@ pub(super) async fn step(
     scan.validate(job, checkpoint.target.as_ref(), &policy)?;
     if let Some(request) = scan.next_discovery() {
         if cancellation.is_cancelled() {
-            return work::failure(job, FleetWork::DiscoverIntervals, CollectionStop::Cancelled.error(), None);
+            return metadata_failure(backend, job, FleetWork::DiscoverIntervals, CollectionStop::Cancelled.error());
         }
         return discover(backend, journal, job, checkpoint, request).await;
     }
@@ -152,7 +152,7 @@ pub(super) async fn step(
         && pending.ready(policy.now)
     {
         if cancellation.is_cancelled() {
-            return work::failure(job, FleetWork::ReadDefinitions, CollectionStop::Cancelled.error(), None);
+            return metadata_failure(backend, job, FleetWork::ReadDefinitions, CollectionStop::Cancelled.error());
         }
         return definitions::step(backend, journal, job, checkpoint, interval.clone()).await;
     }
@@ -169,7 +169,7 @@ async fn discover(
 ) -> Result<WorkResult> {
     let page = match backend.discover(&job.connection, &request).await {
         Ok(page) => page,
-        Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, None),
+        Err(error) => return metadata_failure(backend, job, FleetWork::DiscoverIntervals, error),
     };
     let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
     if !scan.accepts(&page, &request) {
@@ -202,6 +202,15 @@ fn advance(checkpoint: &mut Checkpoint) -> Result<bool> {
     }
     Ok(more)
 }
+fn metadata_failure(
+    backend: &AdmittedBackend<'_>,
+    job: &Job,
+    work: FleetWork,
+    error: culprit_model::Error,
+) -> Result<WorkResult> {
+    work::failure_for(job.into(), work, error, None, backend.metadata_work())
+}
+
 fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
     WorkResult {
         cost: Default::default(),

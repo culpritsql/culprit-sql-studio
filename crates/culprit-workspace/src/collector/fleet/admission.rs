@@ -22,8 +22,8 @@ pub(super) struct AdmittedBackend<'a> {
     backend: &'a dyn FleetBackend<BuiltinCaptureFiles>,
     admitted_at: Instant,
     start_before: Instant,
-    dispatched: AtomicBool,
-    used_route: OnceLock<Option<String>>,
+    claimed: AtomicBool,
+    dispatch_route: OnceLock<Option<String>>,
     capture: Mutex<AdmittedCapture>,
 }
 struct AdmittedCapture {
@@ -36,8 +36,8 @@ impl<'a> AdmittedBackend<'a> {
             backend,
             admitted_at,
             start_before: admitted_at + ADMISSION_START_WINDOW,
-            dispatched: AtomicBool::new(false),
-            used_route: OnceLock::new(),
+            claimed: AtomicBool::new(false),
+            dispatch_route: OnceLock::new(),
             capture: Mutex::new(AdmittedCapture { source_work: SourceWorkState::NotStarted, attempt: None }),
         }
     }
@@ -45,7 +45,7 @@ impl<'a> AdmittedBackend<'a> {
         if Instant::now() >= self.start_before {
             return Err(locate_error!(CollectionStop::TimedOut.error()));
         }
-        if self.dispatched.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        if self.claimed.compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return Err(locate_error!(CollectionStop::QueryLimit.error()));
         }
         Ok(())
@@ -63,11 +63,18 @@ impl<'a> AdmittedBackend<'a> {
             return Err(locate_error!(CollectionStop::SourceChanged.error()));
         }
         window.check_start()?;
-        self.used_route.set(route_revision.clone()).map_err(|_| locate_error!(CollectionStop::QueryLimit.error()))?;
+        self.dispatch_route
+            .set(route_revision.clone())
+            .map_err(|_| locate_error!(CollectionStop::QueryLimit.error()))?;
         Ok(FleetSourceAdmission { window, route_revision, investigation: None, profile: None, definitions: None })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
-        self.used_route.get().and_then(|revision| revision.as_deref())
+        self.dispatch_route.get().and_then(|revision| revision.as_deref())
+    }
+    /// Discovery and definition reads have no capture lease. We can prove a local refusal
+    /// until handing the route to the backend, including a route without a revision.
+    pub fn metadata_work(&self) -> Option<SourceWorkState> {
+        self.dispatch_route.get().is_none().then_some(SourceWorkState::NotStarted)
     }
     pub fn source_work(&self) -> SourceWorkState {
         self.capture.lock().map_or(SourceWorkState::Unconfirmed, |state| state.source_work)
@@ -161,7 +168,8 @@ impl<'a> AdmittedBackend<'a> {
         self.record_capture(SourceWorkState::Active, None)?;
         let outcome = self.backend.capture(connection, request, outbox, cancellation, admission).await;
         let unconfirmed = matches!(outcome.source_work, SourceWorkState::Active | SourceWorkState::Unconfirmed)
-            || outcome.result.is_ok() && outcome.source_work != SourceWorkState::Quiescent
+            || outcome.source_work == SourceWorkState::NotStarted
+                && outcome.result.as_ref().is_ok_and(|manifest| !stopped_before_dispatch(manifest))
             || outcome.result.as_ref().is_err_and(|error| {
                 error.detail
                     == Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
@@ -214,11 +222,25 @@ impl<'a> AdmittedBackend<'a> {
                 return Err(locate_error!(DeliveryProblem::Integrity.error()));
             }
         }
-        if expected.is_some() && outcome.source_work == SourceWorkState::Quiescent && outcome.attempt.is_none() {
+        if expected.is_some()
+            && (outcome.source_work == SourceWorkState::Quiescent || outcome.result.is_ok())
+            && outcome.attempt.is_none()
+        {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         outcome.result.map(|manifest| CaptureResult { manifest, diagnostic: outcome.diagnostic })
     }
+}
+
+// A manifest may be sealed while waiting for admission or authentication. Never accept a
+// pre-dispatch receipt for a completed capture or one that carries native evidence.
+fn stopped_before_dispatch(manifest: &CollectionManifest) -> bool {
+    matches!(manifest.status, CollectionStatus::Incomplete(CollectionStop::TimedOut | CollectionStop::Cancelled))
+        && manifest.finished_at.is_some()
+        && manifest.description.is_none()
+        && manifest.source_queries == 0
+        && manifest.read_metrics.is_none()
+        && manifest.files.iter().all(|file| file.rows == 0 && file.pages == 0 && file.bytes == 0)
 }
 
 #[cfg(test)]

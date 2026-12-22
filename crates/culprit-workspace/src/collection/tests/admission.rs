@@ -549,11 +549,7 @@ async fn capture_controller_cancels_late_authentication_without_telemetry_or_nat
         tokio::time::pause();
         tokio::time::advance(crate::collector::capture::SOURCE_ADMISSION_START_WINDOW + Duration::from_millis(1)).await;
         let outcome = capture.await;
-        assert_eq!(
-            outcome.source_work,
-            SourceWorkState::Quiescent,
-            "the returning controller proved that no native source remained active"
-        );
+        assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
         assert!(
             outcome.attempt.as_ref().is_some_and(|receipt| receipt.is_valid() && receipt.manifest_sha256.is_some())
         );
@@ -629,7 +625,7 @@ async fn rejected_authentication_retains_allocated_manifest_before_native_descri
             &admitted(&workspace),
         )
         .await;
-    assert_eq!(outcome.source_work, SourceWorkState::Quiescent);
+    assert_eq!(outcome.source_work, SourceWorkState::NotStarted);
     assert_eq!(outcome.result.unwrap_err().code, ErrorCode::PermissionDenied);
     let receipt = outcome.attempt.unwrap();
     assert!(receipt.is_valid());

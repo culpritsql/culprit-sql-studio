@@ -10,8 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 struct Backend {
     source_work: SourceWorkState,
-    manifest_unconfirmed: bool,
-    error_unconfirmed: bool,
+    response: std::result::Result<(CollectionStatus, u32), CollectionStop>,
     calls: AtomicU32,
 }
 #[async_trait::async_trait]
@@ -36,27 +35,25 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
         _: FleetSourceAdmission,
     ) -> FleetCaptureOutcome<BuiltinCaptureFiles> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        let result = if self.manifest_unconfirmed {
-            Ok(CollectionManifest {
+        let result = self
+            .response
+            .clone()
+            .map(|(status, source_queries)| CollectionManifest {
                 investigation: None,
                 format_version: EXPORT_FORMAT_VERSION,
-                capture: CaptureIdentity { observation_id: "unconfirmed-fixture".into(), revision: None },
+                capture: CaptureIdentity { observation_id: "admission-fixture".into(), revision: None },
                 started_at: "2020-01-01T12:00:00Z".into(),
                 finished_at: Some("2020-01-01T12:00:01Z".into()),
                 request,
                 description: None,
-                status: CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed),
-                source_queries: 1,
+                status,
+                source_queries,
                 read_metrics: None,
                 directory_synced: true,
                 files: vec![],
                 references: ReferenceCoverage::default(),
             })
-        } else if self.error_unconfirmed {
-            Err(CollectionStop::CancellationUnconfirmed.error())
-        } else {
-            Err(CollectionStop::Pressure.error())
-        };
+            .map_err(|stop| stop.error());
         FleetCaptureOutcome { result, diagnostic: None, source_work: self.source_work, attempt: None }
     }
 }
@@ -80,8 +77,7 @@ async fn only_the_returned_owners_closure_proof_settles_a_failed_capture() {
     for source_work in
         [SourceWorkState::NotStarted, SourceWorkState::Quiescent, SourceWorkState::Active, SourceWorkState::Unconfirmed]
     {
-        let backend =
-            Backend { source_work, manifest_unconfirmed: false, error_unconfirmed: false, calls: AtomicU32::new(0) };
+        let backend = Backend { source_work, response: Err(CollectionStop::Pressure), calls: AtomicU32::new(0) };
         let admitted = AdmittedBackend::new(&backend, Instant::now());
         let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
         let (expected, stopped) = match source_work {
@@ -109,8 +105,7 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
     .unwrap();
     let backend = Backend {
         source_work: SourceWorkState::Quiescent,
-        manifest_unconfirmed: false,
-        error_unconfirmed: false,
+        response: Err(CollectionStop::Pressure),
         calls: AtomicU32::new(0),
     };
     let admitted = AdmittedBackend::new(&backend, Instant::now());
@@ -118,7 +113,22 @@ async fn expired_dispatch_has_explicit_never_started_ownership() {
     let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(admitted.source_work(), SourceWorkState::NotStarted);
+    assert_eq!(admitted.metadata_work(), Some(SourceWorkState::NotStarted));
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn handing_off_an_unversioned_route_ends_the_proof_that_metadata_work_never_started() {
+    let backend = Backend {
+        source_work: SourceWorkState::Quiescent,
+        response: Err(CollectionStop::Pressure),
+        calls: AtomicU32::new(0),
+    };
+    let admitted = AdmittedBackend::new(&backend, Instant::now());
+    assert_eq!(admitted.metadata_work(), Some(SourceWorkState::NotStarted));
+    admitted.context("source", &request().budget, None).unwrap();
+    assert!(admitted.used_route_revision().is_none());
+    assert_eq!(admitted.metadata_work(), None);
 }
 
 #[tokio::test]
@@ -130,16 +140,42 @@ async fn unconfirmed_native_evidence_cannot_be_overridden_by_a_claimed_quiet_rec
         Default::default(),
     )
     .unwrap();
-    for (manifest_unconfirmed, error_unconfirmed) in [(true, false), (false, true)] {
-        let backend = Backend {
-            source_work: SourceWorkState::Quiescent,
-            manifest_unconfirmed,
-            error_unconfirmed,
-            calls: AtomicU32::new(0),
-        };
+    let stop = CollectionStop::CancellationUnconfirmed;
+    for response in [Ok((CollectionStatus::Incomplete(stop), 1)), Err(stop)] {
+        let backend = Backend { source_work: SourceWorkState::Quiescent, response, calls: AtomicU32::new(0) };
         let admitted = AdmittedBackend::new(&backend, Instant::now());
         let error = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await.unwrap_err();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
         assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
+    }
+}
+
+#[tokio::test]
+async fn only_consistent_pre_dispatch_stops_release_the_pool() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut outbox = Outbox::create(
+        crate::collector::capture::test_capture_admission(),
+        &directory.path().join("outbox"),
+        Default::default(),
+    )
+    .unwrap();
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
+        for (status, queries, source_work) in [
+            (CollectionStatus::Incomplete(stop), 0, SourceWorkState::NotStarted),
+            (CollectionStatus::Incomplete(stop), 0, SourceWorkState::Quiescent),
+            (CollectionStatus::Incomplete(stop), 1, SourceWorkState::NotStarted),
+            (CollectionStatus::Complete, 0, SourceWorkState::NotStarted),
+        ] {
+            let backend = Backend { source_work, response: Ok((status.clone(), queries)), calls: AtomicU32::new(0) };
+            let admitted = AdmittedBackend::new(&backend, Instant::now());
+            let capture = admitted.capture("source", request(), &mut outbox, &CancellationToken::new()).await;
+            if queries > 0 || status == CollectionStatus::Complete {
+                assert_eq!(CollectionStop::from_error(&capture.unwrap_err()), CollectionStop::CancellationUnconfirmed);
+                assert_eq!(admitted.source_work(), SourceWorkState::Unconfirmed);
+                continue;
+            }
+            assert_eq!(capture.unwrap().manifest.status, status);
+            assert_eq!(admitted.source_work(), source_work);
+        }
     }
 }

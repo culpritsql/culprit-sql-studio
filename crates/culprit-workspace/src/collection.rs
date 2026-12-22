@@ -335,8 +335,7 @@ impl Workspace {
             .await;
             // Observe settlement while this same durable source owner is still held. A new workspace's open gate
             // cannot prove an older journal debt quiet, and another operation cannot race this receipt.
-            source_work =
-                if admission.gate.is_closed() { SourceWorkState::Unconfirmed } else { SourceWorkState::Quiescent };
+            source_work = if admission.gate.is_closed() { SourceWorkState::Unconfirmed } else { lease.source_work() };
             let settlement = self.settle_collection(&admission).await;
             let outcome = match &result {
                 Ok(_) => CollectorCaptureOutcome::Returned,

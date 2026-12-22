@@ -56,6 +56,8 @@ pub(super) enum HistoryLane {
 struct ScheduledJob {
     job: Job,
     due: Duration,
+    /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
+    awaiting_first_attempt: bool,
     continuation: bool,
     protected_deadline: Duration,
     attempts: u32,
@@ -71,6 +73,8 @@ pub(super) enum Outcome {
     ContinueBatch,
     /// A confirmed capability or permission failure belongs to this read, not the pool.
     ReadUnavailable,
+    /// Admission expired or was canceled before any native work. Only this job owes a retry.
+    NotStarted,
     Failed,
     Pressure,
     Skipped {
@@ -88,6 +92,7 @@ pub(super) enum Outcome {
 #[derive(Clone, Copy)]
 pub(super) enum FocusRetry {
     More,
+    NotStarted,
     Failed,
     Pressure,
 }
@@ -95,6 +100,7 @@ pub(super) enum FocusRetry {
 enum OutcomeKind {
     Complete,
     NotReady,
+    NotStarted,
     ReadUnavailable,
     Failed,
     Pressure,
@@ -103,7 +109,7 @@ enum OutcomeKind {
 impl OutcomeKind {
     fn failures_after(self, previous: u32) -> Result<u32> {
         match self {
-            Self::Failed | Self::ReadUnavailable | Self::Pressure => {
+            Self::Failed | Self::NotStarted | Self::ReadUnavailable | Self::Pressure => {
                 previous.checked_add(1).ok_or_else(|| locate_error!(state_failed()))
             }
             Self::NotReady => Ok(previous),
@@ -117,6 +123,7 @@ impl Outcome {
             Self::Complete | Self::More | Self::ContinueBatch | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
             Self::ReadUnavailable => OutcomeKind::ReadUnavailable,
+            Self::NotStarted | Self::FocusedRetry { reason: FocusRetry::NotStarted, .. } => OutcomeKind::NotStarted,
             Self::Failed | Self::FocusedRetry { reason: FocusRetry::Failed, .. } => OutcomeKind::Failed,
             Self::Pressure | Self::FocusedRetry { reason: FocusRetry::Pressure, .. } => OutcomeKind::Pressure,
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
@@ -214,6 +221,7 @@ impl Scheduler {
                         jobs.push(ScheduledJob {
                             job,
                             due,
+                            awaiting_first_attempt: true,
                             continuation: false,
                             protected_deadline,
                             attempts: 0,
@@ -306,6 +314,12 @@ impl Scheduler {
         self.finish_with_cost(now, outcome, ReadCost::default())
     }
     pub fn finish_with_cost(&mut self, now: Duration, outcome: Outcome, cost: ReadCost) -> Result<()> {
+        if matches!(outcome.kind(), OutcomeKind::NotStarted)
+            && (cost != ReadCost::default()
+                || matches!(outcome, Outcome::FocusedRetry { source_work, .. } if source_work != SourceWorkState::NotStarted))
+        {
+            return Err(locate_error!(state_failed()));
+        }
         let active = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?.key.clone();
         match &active {
             WorkKey::Scheduled { key } => {
@@ -334,9 +348,10 @@ impl Scheduler {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
+        pending.awaiting_first_attempt = false;
         let kind = outcome.kind();
         pending.failures = kind.failures_after(pending.failures)?;
-        pending.continuation = matches!(outcome, Outcome::ContinueBatch) && pending.supports_continuation()?;
+        pending.continuation = pending.continuation_after(outcome)?;
         let delay = pending.next_delay(outcome);
         pending.due = now.saturating_add(delay);
         if matches!(kind, OutcomeKind::Complete) {
@@ -408,7 +423,7 @@ impl Scheduler {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
         resource.max_reservation = resource.max_reservation.max(reservation);
-        if !matches!(outcome, OutcomeKind::Skipped { .. }) {
+        if !matches!(outcome, OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted) {
             let poll_delay = match outcome {
                 OutcomeKind::Pressure => {
                     resource.pressure_failures = resource.pressure_failures.saturating_add(1);
@@ -452,13 +467,21 @@ impl Scheduler {
 }
 
 impl ScheduledJob {
-    fn supports_continuation(&self) -> Result<bool> {
-        let ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds } = self.job.schedule.collection
-        else {
+    fn continuation_after(&self, outcome: &Outcome) -> Result<bool> {
+        if !matches!(outcome, Outcome::ContinueBatch) {
+            return Ok(false);
+        }
+        if !matches!(self.job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
             return Err(locate_error!(state_failed()));
-        };
+        }
+        Ok(self.supports_continuation())
+    }
+
+    fn supports_continuation(&self) -> bool {
         // A separate backfill lane shares the family timer and cannot borrow a continuation.
-        Ok(lookback_seconds == reconcile_seconds && ScheduleClass::short_batch(&self.job.schedule))
+        matches!(self.job.schedule.collection,
+            ScheduledCollection::QueryHistory { lookback_seconds, reconcile_seconds } if lookback_seconds == reconcile_seconds)
+            && ScheduleClass::short_batch(&self.job.schedule)
     }
 
     fn next_delay(&self, outcome: &Outcome) -> Duration {

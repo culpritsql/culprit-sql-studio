@@ -265,9 +265,9 @@ impl<'a> FleetRunner<'a> {
             self.save_admission(admitted_at).await?;
             if cancellation.is_cancelled() {
                 let outcome = match &job {
-                    scheduler::Work::Scheduled(_) => scheduler::Outcome::Failed,
+                    scheduler::Work::Scheduled(_) => scheduler::Outcome::NotStarted,
                     scheduler::Work::Focused(_) => scheduler::Outcome::FocusedRetry {
-                        reason: scheduler::FocusRetry::Failed,
+                        reason: scheduler::FocusRetry::NotStarted,
                         attempt: None,
                         source_work: SourceWorkState::NotStarted,
                     },

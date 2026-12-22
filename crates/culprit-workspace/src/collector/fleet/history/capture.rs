@@ -112,7 +112,7 @@ impl Interval {
             journal.save(&job.key, checkpoint).await?;
             Outcome::More
         };
-        work::completed_for(job.into(), capture, None, outcome)
+        work::completed_for(job.into(), capture, backend.source_work(), None, outcome)
     }
 
     async fn commit(

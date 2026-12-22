@@ -270,6 +270,36 @@ async fn an_incorrect_retention_gap_cannot_skip_an_unobserved_tail() {
 }
 
 #[tokio::test]
+async fn local_history_stops_preserve_discovery_without_charging_the_pool() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });
+    let job = job(&inventory);
+    let backend = Backend::new();
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let mut storage = CaptureStorage::local(&mut outbox);
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let expired = tokio::time::Instant::now() - scheduler::ADMISSION_START_WINDOW;
+    for (owner, token, reason) in [
+        (admitted(&backend), cancelled, CollectionStop::Cancelled),
+        (admission::AdmittedBackend::new(&backend, expired), CancellationToken::new(), CollectionStop::TimedOut),
+    ] {
+        let result = work::execute(&owner, &journal, &mut storage, &job, &token, now()).await.unwrap();
+        assert_eq!(result.event.work, FleetWork::DiscoverIntervals);
+        assert_eq!(result.event.status, CollectionStatus::Incomplete(reason));
+        assert!(matches!(result.outcome, scheduler::Outcome::NotStarted));
+        assert_eq!(*backend.discoveries.lock().unwrap(), 0);
+    }
+    let retry = work::execute(&admitted(&backend), &journal, &mut storage, &job, &CancellationToken::new(), now())
+        .await
+        .unwrap();
+    assert_eq!(retry.event.work, FleetWork::DiscoverIntervals);
+    assert_eq!(retry.event.status, CollectionStatus::Complete);
+    assert_eq!(*backend.discoveries.lock().unwrap(), 1);
+}
+
+#[tokio::test]
 async fn history_discovery_failed_captures_and_remaining_intervals_survive_restart_without_rediscovery() {
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });

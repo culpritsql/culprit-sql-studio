@@ -75,7 +75,7 @@ impl Scheduler {
             validate_turn(saved.turn, &state.clock, &mut turns)?;
             if saved.failures > saved.attempts
                 || (saved.continuation
-                    && (saved.attempts == 0 || saved.failures > 0 || !pending.supports_continuation()?))
+                    && (saved.attempts == 0 || saved.failures > 0 || !pending.supports_continuation()))
             {
                 return Err(locate_error!(state_failed()));
             }

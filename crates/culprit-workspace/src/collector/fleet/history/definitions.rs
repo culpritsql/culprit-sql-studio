@@ -2,7 +2,8 @@
 //! admission. A fresh capture must still prove every version before publication.
 use super::turn::Turn;
 use super::{
-    AdmittedBackend, Checkpoint, FleetJournal, FleetWork, Job, Outcome, WorkResult, metadata_result, state_failed, work,
+    AdmittedBackend, Checkpoint, FleetJournal, FleetWork, Job, Outcome, WorkResult, metadata_failure, metadata_result,
+    state_failed,
 };
 use chrono::{DateTime, Utc};
 use culprit_model::{Result, TelemetryInterval, locate_error};
@@ -146,7 +147,10 @@ pub(super) async fn step(
         Ok(results) => results,
         Err(error) => {
             // Validate settlement before mutating durable progress.
-            let failure = work::failure(job, FleetWork::ReadDefinitions, error, None)?;
+            let failure = metadata_failure(backend, job, FleetWork::ReadDefinitions, error)?;
+            if matches!(failure.outcome, Outcome::NotStarted) {
+                return Ok(failure);
+            }
             match failure.event.status {
                 culprit_protocol::CollectionStatus::Incomplete(CollectionStop::SourceChanged) => {
                     checkpoint.history = None;

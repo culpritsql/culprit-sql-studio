@@ -1332,8 +1332,11 @@ the same `admission_group` and assign that group to one shard owner. Each databa
 and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
 cooldown, with a two-second floor. A settled permission or capability failure backs off that read
 and records the gap. Other jobs in the pool still pay for the work spent on it. Pressure, timeouts
-and uncertain failures keep the longer pool delay. Inspect
-missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
+after dispatch and uncertain failures keep the longer pool delay. When the collector can prove a
+timeout or cancellation happened before dispatch, it backs off the affected schedule and leaves
+existing pool timers unchanged. A zero query count alone cannot establish that proof.
+
+Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
 periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
 for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
@@ -1344,6 +1347,11 @@ On a healthy pool, the next short background read waits for the largest charge f
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
 the same pool always start at least 60 seconds apart.
+
+After startup, a short job still waiting for its first attempt gets priority once it is half a period
+overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.
+This only orders eligible work. Every job must still fit before the next protected poll and respect
+its saved retry and pool delays.
 
 A longer investigation must fit before every protected deadline, including the resource cooldown.
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at
@@ -1362,6 +1370,11 @@ restart behavior; it does not replace the existing native shutdown fence or impl
 The collector discovers closed intervals separately from activity. The current lane reads the latest
 closed interval first. Backfill starts at the oldest eligible interval. Retention and Query Store capture
 policy limit what the database exposes. The collector does not change either setting.
+
+When lookback and reconciliation cover the same window and the total timeout is at most 30 seconds,
+a committed batch can continue after 30 seconds. Separate current and backfill lanes share their
+regular timer. A failed batch must wait for its full retry delay. A missed local start preserves
+the batch size and the next pending definition.
 
 1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
    batches of at most 250 IDs. The first capture can publish counters and definition identities while

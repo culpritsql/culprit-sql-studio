@@ -440,24 +440,30 @@ impl CaptureLease<'_> {
     pub fn directory(&self) -> &Path {
         &self.reservation.directory
     }
+    /// The last transition acknowledged by the journal for this reservation.
+    pub(crate) fn source_work(&self) -> SourceWorkState {
+        self.reservation.entry.source_work
+    }
     pub(crate) async fn source_started(&mut self) -> Result<()> {
-        self.source_work(SourceWorkState::Active).await
+        self.record_source_work(SourceWorkState::Active).await
     }
     pub(crate) async fn source_closed(&mut self, shutdown: SourceShutdown) -> Result<()> {
-        self.source_work(match shutdown {
+        self.record_source_work(match shutdown {
             SourceShutdown::Quiescent => SourceWorkState::Quiescent,
             SourceShutdown::Unconfirmed => SourceWorkState::Unconfirmed,
         })
         .await
     }
-    async fn source_work(&self, work: SourceWorkState) -> Result<()> {
+    async fn record_source_work(&mut self, work: SourceWorkState) -> Result<()> {
         self.outbox
             .files
             .run(|| {
                 let entry = self.reservation.entry.clone();
                 move |files| files.journal.source_work(&entry, work)
             })
-            .await
+            .await?;
+        self.reservation.entry.source_work = work;
+        Ok(())
     }
     /// Retain the real collector API result separately from actual SourceWorkState/finalization.
     pub async fn finish_observed(self, outcome: CollectorCaptureOutcome, elapsed_ms: f64) -> Result<()> {

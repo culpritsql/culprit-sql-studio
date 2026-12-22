@@ -8,9 +8,8 @@ use std::cmp::Ordering;
 
 /// Cap a healthy timer's adjustment at one tenth of the minimum poll interval.
 const MAX_POLL_ALIGNMENT: Duration = Duration::from_secs(6);
-// A six-hour catalog period is appropriate between reads, not for the first
-// increase in priority once a bounded read is already overdue.
-const MAX_BATCH_AGING_SECONDS: u64 = 300;
+// Age even six-hour catalogs every ten minutes. Shorter operational periods retain their own cadence.
+const MAX_BATCH_AGING_SECONDS: u64 = 600;
 // Discovery and capture each need a turn before the first counters are visible.
 const HISTORY_HEAD_START: u128 = 2;
 
@@ -74,23 +73,28 @@ impl PeriodicDeadlines<'_> {
 }
 
 impl ScheduledJob {
-    /// Compare fractions of an overdue period. Rounding down to whole periods
-    /// makes a backlog of simultaneous catalog jobs advance in lockstep.
-    fn priority(&self, now: Duration) -> u128 {
+    /// Reserve a turn for each source at startup and for the counters that precede plan batches.
+    /// Begin prioritizing these at half a period overdue, leaving room for other databases in the pool.
+    fn priority(&self, now: Duration) -> (Duration, u128) {
         let schedule = &self.job.schedule;
         let regular = u64::from(schedule.every_seconds);
-        let interval =
-            if ScheduleClass::short_batch(schedule) { regular.min(MAX_BATCH_AGING_SECONDS) } else { regular };
-        let cadence = if self.continuation { super::cadence::CONTINUATION_DELAY.as_secs() } else { interval };
-        // A committed batch belongs to an existing observation. Carry forward
-        // the unused part of its interval. This never changes the next admission.
+        let overdue = now.saturating_sub(self.due);
+        let history = matches!(schedule.collection, ScheduledCollection::QueryHistory { .. });
+        let short = ScheduleClass::short_batch(schedule);
+        let waiting = if short && (self.awaiting_first_attempt || (history && !self.continuation)) {
+            overdue.saturating_sub(Duration::from_secs(regular) / 2)
+        } else {
+            Duration::ZERO
+        };
+        let interval = if short { regular.min(MAX_BATCH_AGING_SECONDS) } else { regular };
+        // A retry has already served its full backoff before it can compete here.
+        // Give it the same turn as a continuing batch so queued plans cannot starve counters.
+        let resuming = self.continuation || (self.failures > 0 && self.supports_continuation());
+        let cadence = if resuming { super::cadence::CONTINUATION_DELAY.as_secs() } else { interval };
         let credit = Duration::from_secs(interval.saturating_sub(cadence));
-        let overdue = now.saturating_sub(self.due).saturating_add(credit);
-        let age = overdue.as_nanos() / u128::from(cadence);
-        match schedule.collection {
-            ScheduledCollection::QueryHistory { .. } => age + HISTORY_HEAD_START * Duration::from_secs(1).as_nanos(),
-            _ => age,
-        }
+        let age = overdue.saturating_add(credit).as_nanos() / u128::from(cadence);
+        let head_start = if history { HISTORY_HEAD_START * Duration::from_secs(1).as_nanos() } else { 0 };
+        (waiting, age + head_start)
     }
 }
 

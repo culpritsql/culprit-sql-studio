@@ -178,7 +178,7 @@ impl Investigations {
         } else {
             None
         };
-        let mut completed = work::completed_for(job.into(), capture, None, Outcome::Complete)?;
+        let mut completed = work::completed_for(job.into(), capture, admitted.source_work(), None, Outcome::Complete)?;
         completed.outcome = match result {
             Some(result) => {
                 if !matches!(intent.focus, DiagnosticFocus::SourceRead { .. }) {
@@ -410,6 +410,7 @@ fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: Source
     let reason = match outcome {
         Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
+        Outcome::NotStarted => FocusRetry::NotStarted,
         Outcome::Failed | Outcome::ReadUnavailable => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
     };
