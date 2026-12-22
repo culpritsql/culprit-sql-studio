@@ -1281,6 +1281,13 @@ fn bloat_needs_size_and_share() {
         crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].title,
         format!("{name} is about 60% empty space (≈ 2.4 GB)")
     );
+    let mut graded = |dead_rows, rows| {
+        (s.tables[0].dead_rows, s.tables[0].rows) = (dead_rows, rows);
+        crate::analysis::checks::test_kit_run(&TableBloatCheck, &s)[0].severity
+    };
+    assert_eq!(graded(Some(0.0), Some(1_000_000.0)), Severity::Medium);
+    assert_eq!(graded(Some(9_000_000.0), Some(1_000_000.0)), Severity::Low, "VACUUM clears dead rows");
+    assert_eq!(graded(None, Some(1_000_000.0)), Severity::Low, "nobody counted the dead rows");
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
     assert!(crate::analysis::checks::test_kit_run(&TableBloatCheck, &s).is_empty());
 }

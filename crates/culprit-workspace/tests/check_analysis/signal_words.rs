@@ -3265,7 +3265,7 @@ fn bloated_tables() {
     const GB: f64 = 1024.0 * MB;
     let mut s = fixture("postgres-demo");
     let events = s.tables.iter_mut().find(|t| t.name == "events").unwrap();
-    (events.data_bytes, events.dead_rows) = (Some(3.0 * GB), None);
+    (events.data_bytes, events.dead_rows) = (Some(3.0 * GB), Some(0.0));
     events.storage = Some(culprit_core::TableStorage {
         base: culprit_model::catalog::TableStorage { bloat_bytes: Some(1.5 * GB), ..Default::default() },
         ..Default::default()

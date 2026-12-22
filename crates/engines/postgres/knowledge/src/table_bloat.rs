@@ -154,7 +154,9 @@ fn cases<'s>(snapshot: &'s SnapshotBaseFields, partitions: &[ExpiringPartition])
             // The estimate counts every byte beyond the live rows, dead rows VACUUM hasn't cleared yet included. When
             // they account for it, VACUUM is the fix, not a rewrite.
             let dead = dead_share(table.dead_rows, table.rows).filter(|d| *d >= share * DEAD_EXPLAINS_BLOAT);
-            let severity = if bloat >= GB && dead.is_none() { Severity::Medium } else { Severity::Low };
+            // Uncounted dead rows could be all of it.
+            let rewrite = table.dead_rows.is_some() && dead.is_none();
+            let severity = if bloat >= GB && rewrite { Severity::Medium } else { Severity::Low };
             Bloated { table, bloat, size, share, dead, severity }
         })
         .collect();
