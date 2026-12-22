@@ -91,7 +91,18 @@ fn often(runs: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use culprit_check_kit::test_support::ScanFixture;
+
     use super::*;
+    use crate::test_scan::{assert_reports, findings};
+
+    #[test]
+    fn a_statement_that_ran_a_million_times_is_reported() {
+        let fixture = ScanFixture::healthy()
+            .query("poll", "SELECT state FROM app.jobs WHERE id = 7", |query| query.executions = OFTEN_RUNS)
+            .admit();
+        assert_reports("trial-often-run:poll", Severity::Low, findings(&fixture, &TrialOftenRunDiagnosis));
+    }
 
     #[test]
     fn the_threshold_is_inclusive_and_needs_a_measurement() {

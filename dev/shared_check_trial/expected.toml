@@ -4,7 +4,7 @@ hand_edits = 13
 
 # The first guard that fails when a step is left out, in the order of FULL in shared_check_trial.py.
 [noticed_by]
-"own tests" = "UNNOTICED"
+"own tests" = "owner's tests"
 "abandoned halfway" = "UNNOTICED"
 rule = "message keys"
 module = "compiler"
