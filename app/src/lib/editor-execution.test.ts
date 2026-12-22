@@ -68,8 +68,10 @@ function editor(client: () => Promise<ExecutionApi>) {
   return { execution, shown, asked, last };
 }
 
+const orders = { name: "orders", preference_scope: "shown" };
+
 function batch(statements: string[], production = false): Parameters<EditorExecution["run"]>[1] {
-  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), limit: 1000, production };
+  return { connection: orders, engine: "postgres", sql: statements.join(";\n"), limit: 1000, production };
 }
 
 test("A busy tab refuses a second run or a plan; the first one's result is what it shows", async () => {
@@ -78,7 +80,7 @@ test("A busy tab refuses a second run or a plan; the first one's result is what 
   const first = execution.run("t", batch(["SELECT 'a'"]));
   await settle();
   expect(await execution.run("t", batch(["SELECT 'b'"]))).toBe("busy");
-  expect(await execution.explain("t", "orders", "postgres", "SELECT 'b'", "estimated")).toBe("busy");
+  expect(await execution.explain("t", orders, "postgres", "SELECT 'b'", "estimated")).toBe("busy");
   expect(sent.map((s) => s.sql)).toEqual(["SELECT 'a'"]);
   running.get("SELECT 'a'")!.resolve(rows("a"));
   expect(await first).toBe("rows");
@@ -119,7 +121,7 @@ test("Closing a tab mid-batch sends nothing more, and its result never shows", a
 test("A plan that comes back after its tab closed is dropped", async () => {
   const { api, planning, settle } = controlledApi();
   const { execution, shown } = editor(async () => api);
-  const plan = execution.explain("t", "orders", "postgres", "SELECT 1", "estimated");
+  const plan = execution.explain("t", orders, "postgres", "SELECT 1", "estimated");
   await settle();
   const before = shown.length;
   expect(execution.retire("t")).toBe(true);
@@ -166,7 +168,7 @@ test("An API that fails to start is the tab's error, and the tab is free again",
   expect(await execution.run("t", batch(["SELECT 1"]))).toBe("error");
   expect(shown.at(-1)).toMatchObject({ tab: "t", output: { kind: "error", error: { message: "The desktop bridge is unavailable" } } });
   expect(execution.busy("t")).toBe(false);
-  expect(await execution.explain("t", "orders", "postgres", "SELECT 1", "estimated")).toBe("error");
+  expect(await execution.explain("t", orders, "postgres", "SELECT 1", "estimated")).toBe("error");
 });
 
 test("Leaving the connection retires every tab and counts those with a statement still running", async () => {
@@ -186,7 +188,7 @@ test("A tab closed while the API is still coming sends nothing: no plan, no Anal
   const { api, sent, checked, planning } = controlledApi();
   const ready = deferred<ExecutionApi>();
   const { execution, shown } = editor(() => ready.promise);
-  const analyze = execution.explain("plan", "orders", "postgres", "SELECT * FROM orders", "analyze");
+  const analyze = execution.explain("plan", orders, "postgres", "SELECT * FROM orders", "analyze");
   const change = execution.run("batch", batch(["UPDATE a SET x = 1"], true));
   // Nothing has been sent yet, so nothing is left running for either.
   expect(execution.retire("plan")).toBe(false);
@@ -212,7 +214,7 @@ test("split replies cannot start a batch or Explain after its tab closes", async
   const { execution } = editor(async () => api);
   const update = "UPDATE inventory SET price = 3";
   const run = execution.run("batch", batch([update], true));
-  const explain = execution.explain("plan", "orders", "postgres", "SELECT 2", "analyze");
+  const explain = execution.explain("plan", orders, "postgres", "SELECT 2", "analyze");
   await settle();
   expect(captured).toEqual([update, "SELECT 2"]);
   expect(execution.retireAll()).toBe(0);
@@ -233,7 +235,7 @@ test("Explain uses the last admitted statement and an empty script sends no nati
   };
   expect(await execution.run("empty", batch([]))).toBe("empty");
   expect(sent).toEqual([]);
-  const explain = execution.explain("plan", "orders", "postgres", "script", "estimated");
+  const explain = execution.explain("plan", orders, "postgres", "script", "estimated");
   await settle();
   expect([...planning.keys()]).toEqual(["SELECT 9"]);
   planning.get("SELECT 9")!.resolve({ plan_version: 1 } as Plan);

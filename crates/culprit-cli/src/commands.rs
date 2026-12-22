@@ -148,7 +148,7 @@ pub(super) async fn saved(ws: &Workspace, command: SavedCommand, out: &Out) -> R
 }
 
 pub(super) async fn catalog(ws: &Workspace, connection: &str, out: &Out) -> Result<u8> {
-    out.catalog(&ws.execution().catalog(connection).await?);
+    out.catalog(&ws.execution().catalog(&ws.connections().select(connection)?).await?);
     Ok(0)
 }
 
@@ -211,7 +211,9 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         ws.execution().explain_hypothetical(&args.connection, &sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        ws.execution().explain(&args.connection, &sql, mode, args.yes_execute_on_production).await?
+        ws.execution()
+            .explain(&ws.connections().select(&args.connection)?, &sql, mode, args.yes_execute_on_production)
+            .await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)

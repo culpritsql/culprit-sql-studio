@@ -4,6 +4,7 @@ import type { ResultSet } from "../gen/ResultSet";
 import type { StatementCheck } from "../gen/StatementCheck";
 import { type Api, type ApiError, operationError } from "./api";
 import { t } from "./i18n";
+import type { SavedConnectionTarget } from "./saved-target";
 
 /** What running a batch needs from the API. */
 export type RunApi = Pick<Api, "checkStatement" | "lintSql" | "prepareRunApproval" | "run" | "runApproved">;
@@ -25,7 +26,8 @@ export type BatchOutcome =
   | { kind: "stopped"; ran: number };
 
 export type Batch = {
-  connection: string;
+  /** The connection on screen when the person ran it. A confirmed batch keeps it. */
+  connection: SavedConnectionTarget;
   engine: Engine;
   /** The text as written, for the question and its lint. */
   sql: string;
@@ -56,7 +58,7 @@ async function confirmation(api: RunApi, batch: Batch): Promise<PendingRun | nul
   const check = confirmationCheck(checks, true);
   if (!check) return null;
   // The lint is context for the question, not a condition for asking it.
-  const lint = await api.lintSql(batch.connection, batch.sql).catch(() => []);
+  const lint = await api.lintSql(batch.connection.name, batch.sql).catch(() => []);
   return { kind: "run", sql: batch.sql, check, approval, lint };
 }
 

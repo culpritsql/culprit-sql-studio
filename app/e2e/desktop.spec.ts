@@ -161,7 +161,7 @@ test("Desktop startup loads the selected report and removes a mark through its o
   expect(first("scan")).toMatchObject({ target, windowMinutes: 10080 });
   expect(first("dashboard")).toEqual({ name, reportId: snapshot.id });
   expect(first("dashboard_live")).toEqual({ name, reportId: snapshot.id, binding: "saved binding" });
-  expect(first("unmark")).toEqual({ name, id: "Deploy:Blue" });
+  expect(first("unmark")).toEqual({ target, id: "Deploy:Blue" });
   await verifyDesktop();
 });
 
@@ -289,7 +289,7 @@ test("A desktop approval keeps focus on its enabled controls and Escape never ru
   await expect(dialog).toBeHidden();
   await expect(editor).toBeFocused();
   const calls = await page.evaluate(() => window.desktopTransport.calls);
-  expect(calls.find(({ command }) => command === "prepare_run_approval")?.args).toEqual({ name, statements: [sql] });
+  expect(calls.find(({ command }) => command === "prepare_run_approval")?.args).toEqual({ target: { name, preference_scope: connection.preference_scope }, statements: [sql] });
   expect(calls.some(({ command }) => command === "run_sql")).toBe(false);
   await verifyDesktop();
 });

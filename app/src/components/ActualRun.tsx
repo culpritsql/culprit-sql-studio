@@ -8,7 +8,7 @@ import { OpenQueryInEditor } from "./OpenQueryInEditor";
 import { evidencePresentation, serverName } from "../lib/engines";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { currentReport, useStore } from "../lib/store";
+import { currentReport, shownConnection, useStore } from "../lib/store";
 import { NativeErrorDetail } from "./NativeErrorDetail";
 import { takePlanRead } from "../lib/query-plan-reads";
 import { LatestRequest } from "../lib/requests";
@@ -82,7 +82,8 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
     const current = requests.start();
     setRun({ status: "measuring" });
     try {
-      const plan = await (await api()).explain(connection, query.text, "analyze", true, true);
+      const target = shownConnection(connection);
+      const plan = await (await api()).explain(target, query.text, "analyze", true, true);
       if (current()) setRun({ status: "ready", plan, measured: true });
     } catch (e) {
       if (!current()) return;

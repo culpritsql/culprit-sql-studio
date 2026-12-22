@@ -94,7 +94,7 @@ async fn table_previews_filter_and_order_a_million_rows_without_loading_the_tabl
         limit: 100,
     };
     for _ in 0..3 {
-        let preview = ws.execution().preview_table("large", &options).await.unwrap();
+        let preview = ws.execution().preview_table(&ws.connections().select("large").unwrap(), &options).await.unwrap();
         assert_eq!(preview.result.rows.len(), 100);
         assert_eq!(preview.result.rows[0][0], serde_json::json!(999_997));
         assert!(serde_json::to_vec(&preview.result).unwrap().len() < 64 * 1024);
@@ -144,7 +144,7 @@ async fn a_virtual_tables_logged_statements_belong_to_the_database() {
     assert!(report.snapshot.tables.iter().any(|t| t.name == "search" && t.is_virtual()));
     assert!(!report.snapshot.tables.iter().any(|t| t.name == "search_data"));
     assert!(!report.snapshot.notes.iter().any(|n| n.message.text().contains("log is shared with another database")));
-    let catalog = ws.execution().catalog("app").await.unwrap();
+    let catalog = ws.execution().catalog(&ws.connections().select("app").unwrap()).await.unwrap();
     let search = catalog.tables.iter().find(|t| t.name == "search").unwrap();
     assert_eq!(search.columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["title"]);
     assert!(!catalog.tables.iter().any(|t| t.name == "search_data"));

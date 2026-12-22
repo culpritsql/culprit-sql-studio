@@ -215,11 +215,17 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
         let ws = configured(home.path(), &state);
         ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
         let sql = "UPDATE orders SET status = 1";
-        let token = ws.execution().prepare_run_approval("pilot", &[sql.into(), "SELECT 1".into()]).unwrap().unwrap();
+        let token = ws
+            .execution()
+            .prepare_run_approval(&ws.connections().select("pilot").unwrap(), &[sql.into(), "SELECT 1".into()])
+            .unwrap()
+            .unwrap();
+        let connections = ws.connections();
+        let pilot = connections.select("pilot").unwrap();
         let execution = ws.execution();
         let mut run = Box::pin(tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            execution.run_editor_statement("pilot", sql, 100, Some(&token)),
+            execution.run_editor_statement(&pilot, sql, 100, Some(&token)),
         ));
         tokio::select! {
             _ = state.write_entered.notified() => {}
@@ -256,6 +262,62 @@ async fn settled_production_write_does_not_deliver_or_rotate_a_lost_route_approv
     }
 }
 
+/// The person chose a connection, then its name was given to another server before the call arrived.
+#[tokio::test]
+async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let connections = ws.connections();
+    let chosen = connections.select("pilot").unwrap();
+    let write = "UPDATE orders SET status = 1";
+    ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
+    let approval = ws
+        .execution()
+        .prepare_run_approval(&ws.connections().select("pilot").unwrap(), &[write.into()])
+        .unwrap()
+        .unwrap();
+
+    ws.connections().remove("pilot").unwrap().report_retirement.unwrap();
+    add_pilot(&ws);
+    let options = culprit_model::sql::TablePreviewOptions {
+        schema: "public".into(),
+        table: "orders".into(),
+        filter: None,
+        order: None,
+        limit: 1,
+    };
+    let execution = ws.execution();
+    let statements = [write.to_string()];
+    let refused = [
+        ("read", execution.run_editor_statement(&chosen, "SELECT 1", 1, None).await.err()),
+        ("write", execution.run_editor_statement(&chosen, write, 1, None).await.err()),
+        ("approved write", execution.run_editor_statement(&chosen, write, 1, Some(&approval)).await.err()),
+        ("explain", execution.explain(&chosen, "SELECT 1", ExplainMode::Estimated, false).await.err()),
+        ("explain analyze", execution.explain(&chosen, "SELECT 1", ExplainMode::Analyze, true).await.err()),
+        ("catalog", execution.catalog(&chosen).await.err()),
+        ("preview", execution.preview_table(&chosen, &options).await.err()),
+        ("mark", ws.timeline().mark(&chosen, "deploy", None, "test").err()),
+        ("unmark", ws.timeline().unmark(&chosen, "deploy").err()),
+    ];
+    // Any other error would mean the call got as far as the replacement.
+    for (call, error) in refused {
+        let expected = match call {
+            "approved write" => crate::execution::approval::refused(),
+            _ => culprit_protocol::SessionActionTarget::changed(),
+        };
+        assert_same_refusal(error.unwrap_or_else(|| panic!("{call} was accepted")), &expected, call);
+    }
+    // A question about a connection that is gone is refused, or its approval is good for nothing.
+    if let Ok(Some(late)) = execution.prepare_run_approval(&chosen, &statements) {
+        let now = ws.connections();
+        assert!(execution.run_editor_statement(&now.select("pilot").unwrap(), write, 1, Some(&late)).await.is_err());
+    }
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0, "the replacement was contacted");
+    assert_eq!(state.writes.load(Ordering::SeqCst), 0);
+    assert!(ws.timeline().marks("pilot").unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_sent() {
     let home = tempfile::tempdir().unwrap();
@@ -263,7 +325,13 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let ws = configured(home.path(), &state);
     ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
-    let token = ws.execution().prepare_run_approval("pilot", &[sql.into()]).unwrap().unwrap();
+    let token = ws
+        .execution()
+        .prepare_run_approval(&ws.connections().select("pilot").unwrap(), &[sql.into()])
+        .unwrap()
+        .unwrap();
+    let connections = ws.connections();
+    let pilot = connections.select("pilot").unwrap();
     let gate = ws.source_gate_for("pilot");
     let permit = gate.acquire().await.unwrap();
     let entered = Arc::new(tokio::sync::Notify::new());
@@ -271,7 +339,7 @@ async fn production_approval_refused_before_dispatch_does_not_claim_a_write_was_
     let execution = ws.execution();
     let mut run = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        execution.run_editor_statement("pilot", sql, 100, Some(&token)),
+        execution.run_editor_statement(&pilot, sql, 100, Some(&token)),
     ));
     tokio::select! {
         _ = entered.notified() => {}
@@ -1264,9 +1332,10 @@ async fn a_queued_saved_read_cannot_open_an_alias_replacement() {
     let entered = Arc::new(tokio::sync::Notify::new());
     BEFORE_SOURCE_GATE.set(Some(entered.clone()));
     let connections = ws.connections();
+    let saved = connections.saved_route("pilot").unwrap();
     let mut reading = Box::pin(tokio::time::timeout(
         std::time::Duration::from_secs(60),
-        connections.observed_provider_in("pilot", ws.roster()),
+        connections.observed_provider_at_route_in(&saved, ws.roster()),
     ));
     tokio::select! {
         _ = entered.notified() => {}
@@ -2064,10 +2133,10 @@ fn local_mark_cycle_works_when_agent_access_is_off() {
     let ws = configured(home.path(), &Arc::new(State::default()));
     let former = ws.agent_read("pilot").unwrap();
     ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
-    let mark = ws.timeline().mark("pilot", "fixture note", None, "owner").unwrap();
+    let mark = ws.timeline().mark(&ws.connections().select("pilot").unwrap(), "fixture note", None, "owner").unwrap();
     assert_eq!(ws.timeline().marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
     assert!(former.mark("an agent note", None, "agent").is_err());
-    assert_eq!(ws.timeline().unmark("pilot", &mark.id).unwrap().id, mark.id);
+    assert_eq!(ws.timeline().unmark(&ws.connections().select("pilot").unwrap(), &mark.id).unwrap().id, mark.id);
     assert!(ws.timeline().marks("pilot").unwrap().is_empty());
 }
 
@@ -2122,17 +2191,27 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     ws.connections().set_environment("pilot", culprit_model::Environment::Production).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string(), "DELETE FROM orders".into()];
-    let token = ws.execution().prepare_run_approval("pilot", &statements).unwrap().unwrap();
+    let token =
+        ws.execution().prepare_run_approval(&ws.connections().select("pilot").unwrap(), &statements).unwrap().unwrap();
     state.pause_write.store(true, Ordering::Release);
     state.write_release.notify_one();
     crate::execution::approval::FAIL_NEXT_APPROVAL.set(true);
-    let error = ws.execution().run_editor_statement("pilot", sql, 100, Some(&token)).await.unwrap_err();
+    let error = ws
+        .execution()
+        .run_editor_statement(&ws.connections().select("pilot").unwrap(), sql, 100, Some(&token))
+        .await
+        .unwrap_err();
     assert_eq!(
         error.message,
         "The statement completed, but approval for the remaining statements could not be issued, so check the database before running the batch again."
     );
     assert_ne!(error.message, crate::execution::approval::refused().message);
-    assert!(ws.execution().run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
+    assert!(
+        ws.execution()
+            .run_editor_statement(&ws.connections().select("pilot").unwrap(), &statements[1], 100, Some(&token))
+            .await
+            .is_err()
+    );
     assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }
 
@@ -2211,7 +2290,7 @@ async fn saved_route_debt_survives_rename_and_reopen_without_fencing_another_rou
     let busy_preview = peer
         .execution()
         .preview_table(
-            "pilot",
+            &peer.connections().select("pilot").unwrap(),
             &culprit_model::sql::TablePreviewOptions {
                 schema: "public".into(),
                 table: "orders".into(),

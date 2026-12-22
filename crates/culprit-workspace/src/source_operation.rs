@@ -234,11 +234,6 @@ impl<'a> Connections<'a> {
         Ok(observed)
     }
 
-    pub(crate) async fn observed_provider_in(&self, name: &str, roster: &Roster) -> Result<ObservedProvider<'a>> {
-        let route = self.saved_route(name)?;
-        self.observed_provider_at_route_in(&route, roster).await
-    }
-
     #[cfg(feature = "collector")]
     pub(crate) async fn observed_provider_admitted(
         &self,

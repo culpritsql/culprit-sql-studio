@@ -139,7 +139,9 @@ impl Workspace {
         request: &culprit_protocol::ResourceDiscoveryRequest,
     ) -> Result<Vec<culprit_core::telemetry::CollectionResource>> {
         request.budget.validate()?;
-        let observed = self.connections().observed_provider_in(name, self.roster()).await?;
+        let connections = self.connections();
+        let route = connections.saved_route(name)?;
+        let observed = connections.observed_provider_at_route_in(&route, self.roster()).await?;
         let result = match observed.provider().telemetry() {
             Ok(telemetry) => telemetry.telemetry_resources(request).await,
             Err(error) => Err(error),

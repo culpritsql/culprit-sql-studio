@@ -168,7 +168,7 @@ async fn completion_uses_the_registered_catalog_and_retains_columns_when_a_suppl
             ..Default::default()
         })
         .unwrap();
-    let catalog = workspace.execution().catalog("catalog").await.unwrap();
+    let catalog = workspace.execution().catalog(&workspace.connections().select("catalog").unwrap()).await.unwrap();
     assert_eq!(catalog.databases, ["replay-db"]);
     assert_eq!(catalog.tables.len(), 1);
     assert_eq!(catalog.tables[0].name, "replayed");
@@ -408,7 +408,12 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
         .expect("save connection");
     let plan = ws
         .execution()
-        .explain("wrapped", "SELECT * FROM events ORDER BY created_at DESC", ExplainMode::Estimated, true)
+        .explain(
+            &ws.connections().select("wrapped").unwrap(),
+            "SELECT * FROM events ORDER BY created_at DESC",
+            ExplainMode::Estimated,
+            true,
+        )
         .await
         .expect("explained");
     assert_eq!((plan.root.facts().sort_space_kb, plan.root.facts().sort_on_disk), (Some(20480.0), Some(true)));
@@ -923,14 +928,17 @@ async fn reads_run_freely_and_production_writes_need_confirmation() {
         limit: 100,
     };
     for name in ["prod", "dev"] {
-        let result = ws.execution().preview_table(name, &preview).await.unwrap();
+        let result = ws.execution().preview_table(&ws.connections().select(name).unwrap(), &preview).await.unwrap();
         assert_eq!(path(result.result), "read", "Table previews always use the read-only provider path");
         assert!(result.sql.ends_with("ORDER BY \"id\" DESC LIMIT 100"));
     }
     preview.filter = Some("1=1); DELETE FROM orders; --".into());
-    assert!(ws.execution().preview_table("dev", &preview).await.is_err());
+    assert!(ws.execution().preview_table(&ws.connections().select("dev").unwrap(), &preview).await.is_err());
     preview.filter = Some("pg_advisory_lock(1) IS NULL".into());
-    assert_eq!(ws.execution().preview_table("dev", &preview).await.unwrap_err().code, ErrorCode::PermissionDenied);
+    assert_eq!(
+        ws.execution().preview_table(&ws.connections().select("dev").unwrap(), &preview).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
     assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", 10, false).await.unwrap()), "read");
     assert_eq!(path(ws.execution().run("prod", "SELECT * FROM orders", usize::MAX, false).await.unwrap()), "read");
     assert_eq!(

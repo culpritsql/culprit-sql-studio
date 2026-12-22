@@ -49,10 +49,10 @@ const savedQueries: Pick<EditorApi, "savedQueries" | "saveQuery" | "deleteSavedQ
   savedQueryRan: async (name) => store(load().map((row) => sameName(row.name, name) ? { ...row, last_run_at: timestamp() } : row)),
 };
 
-export function demoEditorApi({ byConnection }: Pick<DemoWorkspace, "byConnection">): EditorApi {
+export function demoEditorApi({ byConnection, savedConnection }: Pick<DemoWorkspace, "byConnection" | "savedConnection">): EditorApi {
   return {
     ...savedQueries,
-    ...demoEditor(byConnection, unsupported, () => desktopOnly(t("ui.demo_api.quick_filters"))),
+    ...demoEditor((target) => byConnection(savedConnection(target).name), unsupported, () => desktopOnly(t("ui.demo_api.quick_filters"))),
     prepareRunApproval: async () => null,
     runApproved: unsupported,
     // Offline guidance only. The browser never runs SQL against a database.
@@ -63,8 +63,8 @@ export function demoEditorApi({ byConnection }: Pick<DemoWorkspace, "byConnectio
       return { reads_only, verb, warning: every ? t("ui.demo_api.no_where") : null, problem: null };
     },
     lintSql: async () => [],
-    catalog: async (name) => {
-      const snapshot = byConnection(name)?.snapshot;
+    catalog: async (target) => {
+      const snapshot = byConnection(savedConnection(target).name)?.snapshot;
       if (!snapshot) return { databases: [], tables: [], truncated: false };
       const tables = snapshot.tables.map((t) => ({
         schema: t.schema,

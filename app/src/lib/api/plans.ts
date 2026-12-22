@@ -1,3 +1,4 @@
+import { savedConnectionTarget, type SavedConnectionTarget } from "../saved-target";
 import type { ExplainMode } from "../../gen/ExplainMode";
 import type { ExportFile } from "../../gen/ExportFile";
 import type { ExportFormat } from "../../gen/ExportFormat";
@@ -9,7 +10,7 @@ import type { Invoke } from "../owned-requests";
 import type { PlanSource } from "../plans";
 
 export interface PlansApi {
-  explain(name: string, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
+  explain(connection: SavedConnectionTarget, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
   queryPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
   lastActualPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
@@ -26,7 +27,7 @@ export interface PlansApi {
 
 export function desktopPlans(invoke: Invoke): PlansApi {
   return {
-    explain: (name, sql, mode, confirmed, askedFor) => invoke("explain", { name, sql, mode, confirmed, askedFor }),
+    explain: (connection, sql, mode, confirmed, askedFor) => invoke("explain", { target: savedConnectionTarget(connection), sql, mode, confirmed, askedFor }),
     queryPlan: (name, queryId, planId, reportId, askedFor) => invoke("query_plan", { name, queryId, planId, reportId, askedFor }),
     lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
     queryProgress: (name, session, withPlan) => invoke("query_progress", { name, session, withPlan }),

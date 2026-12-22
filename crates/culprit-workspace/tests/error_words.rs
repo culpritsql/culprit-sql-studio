@@ -173,7 +173,9 @@ async fn refusals_say_what_they_said() {
     out.push(said(
         dir,
         "analyze a write on production",
-        ws.execution().explain("prod", "DELETE FROM orders", ExplainMode::Analyze, true).await,
+        ws.execution()
+            .explain(&ws.connections().select("prod").unwrap(), "DELETE FROM orders", ExplainMode::Analyze, true)
+            .await,
     ));
     out.push(said(
         dir,

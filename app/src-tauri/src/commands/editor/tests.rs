@@ -65,25 +65,53 @@ fn production(host: &str) -> NewConnection {
     }
 }
 
-fn ask(workspace: &Workspace, statements: &[String]) -> String {
-    ask_about_run(workspace, "orders", statements).unwrap().unwrap()
+/// The connection as the window shows it.
+fn shown(workspace: &Workspace) -> SavedConnectionTarget {
+    serde_json::from_value(serde_json::json!({
+        "name": "orders",
+        "preference_scope": workspace.connections().get("orders").unwrap().preference_scope,
+    }))
+    .unwrap()
 }
 
-async fn approve(workspace: &Workspace, sql: &str, approval: &str) -> DesktopResult<()> {
-    run_read_or_statement(workspace, "orders", sql, 100, Some(approval), None).await.map(|_| ())
+fn ask(workspace: &Workspace, statements: &[String]) -> String {
+    ask_about_run(workspace, &shown(workspace), statements).unwrap().unwrap()
+}
+
+async fn approve(
+    workspace: &Workspace,
+    target: &SavedConnectionTarget,
+    sql: &str,
+    approval: &str,
+) -> DesktopResult<()> {
+    run_read_or_statement(workspace, target, sql, 100, Some(approval), None).await.map(|_| ())
+}
+
+fn counting(factories: &Arc<AtomicUsize>, writes: &Arc<AtomicUsize>) -> ProviderRegistration {
+    let (factories, writes) = (factories.clone(), writes.clone());
+    ProviderRegistration::new(
+        culprit_portable_roster::engine_ids::POSTGRES,
+        Arc::new(move |_, _| {
+            factories.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Writer(writes.clone())))
+        }),
+        ProviderConstructionPolicy::DeferredNativeWork,
+        Vec::new(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn desktop_rejects_boolean_confirmation_payload() {
-    assert!(
-        serde_json::from_value::<EditorStatement>(serde_json::json!({
-            "name": "orders",
-            "sql": "UPDATE orders SET status = 1",
-            "limit": 100,
-            "confirmed": true,
-        }))
-        .is_err()
-    );
+    let statement = |extra: serde_json::Value| {
+        let mut payload = serde_json::json!({ "sql": "UPDATE orders SET status = 1", "limit": 100 });
+        payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value::<EditorStatement>(payload)
+    };
+    let target = serde_json::json!({ "name": "orders", "preference_scope": "shown" });
+    assert!(statement(serde_json::json!({ "target": target })).is_ok());
+    assert!(statement(serde_json::json!({ "target": target, "confirmed": true })).is_err());
+    assert!(statement(serde_json::json!({ "name": "orders" })).is_err(), "a bare name was accepted");
     let command = include_str!("../editor.rs");
     assert!(!command.contains("ws.run("));
     assert!(!command.contains("run_with_immediate_consent"));
@@ -95,38 +123,75 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let factories = Arc::new(AtomicUsize::new(0));
     let writes = Arc::new(AtomicUsize::new(0));
     let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_provider(
-            culprit_portable_roster::engine_ids::POSTGRES,
-            ProviderRegistration::new(
-                culprit_portable_roster::engine_ids::POSTGRES,
-                Arc::new({
-                    let (factories, writes) = (factories.clone(), writes.clone());
-                    move |_, _| {
-                        factories.fetch_add(1, Ordering::SeqCst);
-                        Ok(Box::new(Writer(writes.clone())))
-                    }
-                }),
-                ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        )
+        .with_provider(culprit_portable_roster::engine_ids::POSTGRES, counting(&factories, &writes))
         .unwrap();
     workspace.connections().add(production("original.example.test")).unwrap();
     let sql = "UPDATE orders SET status = 1";
     let statements = [sql.to_string()];
     let unchanged = ask(&workspace, &statements);
-    assert!(approve(&workspace, sql, &unchanged).await.is_ok());
+    assert!(approve(&workspace, &shown(&workspace), sql, &unchanged).await.is_ok());
     assert_eq!(factories.load(Ordering::SeqCst), 1);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
 
     let pending = ask(&workspace, &statements);
     workspace.connections().replace(production("replacement.example.test")).unwrap();
-    let result = approve(&workspace, sql, &pending).await;
+    let result = approve(&workspace, &shown(&workspace), sql, &pending).await;
     assert_eq!(factories.load(Ordering::SeqCst), 1, "replacement factory ran");
     assert_eq!(writes.load(Ordering::SeqCst), 1, "replacement received a write");
     let error = result.expect_err("approval for the replaced route was accepted");
     assert_eq!(tauri::ipc::InvokeError::from(error).0["code"], "permission_denied");
+}
+
+/// Every editor command that reaches a server, with the window still showing the server its name used to mean.
+#[tokio::test]
+async fn a_window_showing_the_former_server_never_reaches_the_one_that_took_its_name() {
+    use crate::commands::{localization::AppLanguage, plans, timeline};
+    use tauri::Manager;
+
+    let home = Home(std::env::temp_dir().join(format!("culprit-editor-former-{}", std::process::id())));
+    let factories = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let workspace = Arc::new(
+        Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_provider(culprit_portable_roster::engine_ids::POSTGRES, counting(&factories, &writes))
+            .unwrap(),
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(AppLanguage::default()));
+    assert!(app.manage(workspace.clone()));
+    let staging = |host| NewConnection { environment: Environment::Staging, ..production(host) };
+    workspace.connections().add(staging("former.example.test")).unwrap();
+    let former = shown(&workspace);
+    let target =
+        || SavedConnectionTarget { name: former.name.clone(), preference_scope: former.preference_scope.clone() };
+    workspace.connections().replace(staging("replacement.example.test")).unwrap();
+
+    let sql = "UPDATE orders SET status = 1".to_string();
+    let run = |approval| EditorStatement { target: target(), sql: sql.clone(), limit: 1, approval, asked_for: None };
+    let wire = |error: DesktopError| serde_json::to_value(tauri::ipc::InvokeError::from(error).0).unwrap();
+    let plain = |error: Error| serde_json::to_value(error).unwrap();
+    let (ws, lang) = (|| app.state::<Arc<Workspace>>(), || app.state::<AppLanguage>());
+    let refused = [
+        ("run", run_sql(ws(), lang(), run(None)).await.err().map(wire)),
+        ("approved run", run_sql(ws(), lang(), run(Some("token".into()))).await.err().map(wire)),
+        ("approval", prepare_run_approval(ws(), lang(), target(), vec![sql.clone()]).await.err().map(plain)),
+        ("catalog", catalog(ws(), lang(), target()).await.err().map(plain)),
+        (
+            "explain analyze",
+            plans::explain(ws(), lang(), target(), "SELECT 1".into(), ExplainMode::Analyze, true, None)
+                .await
+                .err()
+                .map(wire),
+        ),
+        ("mark", timeline::mark(ws(), lang(), target(), "deploy".into(), None).await.err().map(plain)),
+        ("unmark", timeline::unmark(ws(), lang(), target(), "deploy".into()).await.err().map(plain)),
+    ];
+    for (command, error) in refused {
+        let error = error.unwrap_or_else(|| panic!("{command} was accepted"));
+        assert_eq!(error["detail"]["collection-stopped"], "source-changed", "{command}: {error}");
+    }
+    assert_eq!(factories.load(Ordering::SeqCst), 0, "the replacement was contacted");
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
 }
 
 #[test]

@@ -730,7 +730,7 @@ impl Connections<'_> {
     /// Intentionally cleans up the keychain even when the connection's engine is no longer admitted by the roster
     /// or has no driver installed, so removing an orphaned connection never leaves stale secrets behind.
     pub fn remove(&self, name: &str) -> Result<ConnectionRemoval> {
-        self.named(name)?.remove()
+        self.select(name)?.remove()
     }
 
     /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock
@@ -850,7 +850,7 @@ impl Connections<'_> {
         name: &str,
         edits: impl IntoIterator<Item = ConnectionEdit<'a>>,
     ) -> Result<ConnectionInfo> {
-        self.named(name)?.apply_edits(edits)
+        self.select(name)?.apply_edits(edits)
     }
 
     fn stage_edit(&self, stored: &mut StoredConnection, edit: ConnectionEdit<'_>) -> Result<()> {
@@ -900,7 +900,7 @@ impl Connections<'_> {
     /// Rename (re-alias) a connection. Keychain secrets and report folders are keyed by the connection's immutable
     /// internal ID, so renaming is an atomic metadata update in `connections.toml` with no secret or directory moves.
     pub fn rename(&self, old: &str, new: &str) -> Result<ConnectionInfo> {
-        self.named(old)?.rename(new)
+        self.select(old)?.rename(new)
     }
 
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
@@ -1442,9 +1442,7 @@ impl Connections<'_> {
         operation.native_started();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, provider.probe()).await;
         let result = match &route {
-            crate::source_operation::OperationRoute::Saved { route, .. } => {
-                self.forget_rejected_on(&route.name, Some(route), result)
-            }
+            crate::source_operation::OperationRoute::Saved { route, .. } => self.forget_rejected(route, result),
             crate::source_operation::OperationRoute::Draft { .. } => result,
         };
         let call = operation.finish_call(result, provider.source_shutdown()).await;
@@ -1454,25 +1452,13 @@ impl Connections<'_> {
 
     /// A rejected password may have been changed elsewhere since this process read it: forget the copy so the next
     /// attempt reads the keychain again.
-    pub(crate) fn forget_rejected<T>(&self, name: &str, result: Result<T>) -> Result<T> {
-        if matches!(&result, Err(e) if e.code == ErrorCode::AuthFailed) {
-            if let Ok(Some(stored)) = self.store.get_optional(name)
-                && let Some(account) = stored.password_account.as_deref()
-            {
-                self.secrets.forget(account);
-            }
-            self.evict_cached_provider(name);
-        }
-        result
-    }
-
-    pub(crate) fn forget_rejected_on<T>(&self, name: &str, route: Option<&SavedRoute>, result: Result<T>) -> Result<T> {
-        let Some(route) = route else { return self.forget_rejected(name, result) };
+    /// Forget the password that was refused: the one of the connection that was used, not of whatever has its name now.
+    pub(crate) fn forget_rejected<T>(&self, route: &SavedRoute, result: Result<T>) -> Result<T> {
         if matches!(&result, Err(error) if error.code == ErrorCode::AuthFailed) {
             if let Some(account) = route.stored.password_account.as_deref() {
                 self.secrets.forget(account);
             }
-            evict_cached_revision(self.provider_pool, name, &route.revision);
+            evict_cached_revision(self.provider_pool, &route.name, &route.revision);
         }
         result
     }
@@ -2286,7 +2272,7 @@ mod tests {
         let replacement = connection.cached_provider("eus-db").await.unwrap();
         secrets.forgotten.lock().unwrap().clear();
         let refusal: Result<()> = Err(Error::new(ErrorCode::AuthFailed, "fixture credentials rejected"));
-        let error = connection.forget_rejected_on("eus-db", Some(&admitted), refusal).unwrap_err();
+        let error = connection.forget_rejected(&admitted, refusal).unwrap_err();
         assert_eq!(error.code, ErrorCode::AuthFailed);
         assert_eq!(
             secrets.forgotten.lock().unwrap().as_slice(),

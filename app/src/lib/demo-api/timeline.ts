@@ -55,7 +55,7 @@ function throttleEvents(cloud: CloudSignals | null): ChangeEvent[] {
   }));
 }
 
-export function demoTimeline({ reportName }: Pick<DemoWorkspace, "reportName">): TimelineApi {
+export function demoTimeline({ reportName, savedConnection }: Pick<DemoWorkspace, "reportName" | "savedConnection">): TimelineApi {
   const demoMarks = new Map<string, Mark[]>();
   return {
     changes: async (name) => {
@@ -79,12 +79,14 @@ export function demoTimeline({ reportName }: Pick<DemoWorkspace, "reportName">):
       const { start, end } = timeRange(request, 24);
       return demoCloud(reportName(name), start, end) ?? Promise.reject({ code: "unsupported", message: t("ui.demo_api.not_cloud"), hint: null });
     },
-    mark: async (name, text, at) => {
+    mark: async (target, text, at) => {
+      const { name } = savedConnection(target);
       const mark: Mark = { id: `m${Date.now()}`, at: at ?? new Date().toISOString().replace(/\.\d+Z$/, "Z"), text: text.trim(), by: "app", created_at: new Date().toISOString() };
       demoMarks.set(name, [...(demoMarks.get(name) ?? []), mark]);
       return mark;
     },
-    unmark: async (name, id) => {
+    unmark: async (target, id) => {
+      const { name } = savedConnection(target);
       const list = demoMarks.get(name) ?? [];
       const mark = list.find((m) => m.id === id);
       if (!mark) return Promise.reject({ code: "not_found", message: t("ui.demo_api.no_mark", { id }), hint: null });

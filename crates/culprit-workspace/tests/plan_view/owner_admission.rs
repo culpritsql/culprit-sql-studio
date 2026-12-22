@@ -168,8 +168,16 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
             PlanSource { first: plan.clone(), second: None },
             "postgres://reader@sample.invalid/postgres",
         );
-        let explained =
-            scoped.execution().explain("sample", "SELECT id FROM orders", ExplainMode::Estimated, false).await.unwrap();
+        let explained = scoped
+            .execution()
+            .explain(
+                &scoped.connections().select("sample").unwrap(),
+                "SELECT id FROM orders",
+                ExplainMode::Estimated,
+                false,
+            )
+            .await
+            .unwrap();
         assert_eq!(explained.depth(), depth);
         assert_eq!(
             serde_json::to_value(explained.view.as_ref().unwrap()).unwrap(),

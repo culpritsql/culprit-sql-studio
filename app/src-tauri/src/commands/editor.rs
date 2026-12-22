@@ -1,4 +1,5 @@
 //! Desktop editor capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::AppLang;
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{LocalizedWorkspace, Ws, blocking_workspace};
@@ -17,7 +18,7 @@ impl Default for PreviewRequests {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorStatement {
-    name: String,
+    target: SavedConnectionTarget,
     sql: String,
     limit: usize,
     approval: Option<String>,
@@ -28,18 +29,18 @@ pub(crate) struct EditorStatement {
 pub(crate) async fn prepare_run_approval(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     statements: Vec<String>,
 ) -> Result<Option<String>> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ask_about_run(ws, &name, &statements)).await
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ask_about_run(ws, &target, &statements)).await
 }
 
 pub(super) fn ask_about_run(
     ws: &culprit_workspace::Workspace,
-    name: &str,
+    target: &SavedConnectionTarget,
     statements: &[String],
 ) -> Result<Option<String>> {
-    ws.execution().prepare_run_approval(name, statements)
+    ws.execution().prepare_run_approval(&target.select(&ws.connections())?, statements)
 }
 
 #[tauri::command]
@@ -51,7 +52,7 @@ pub(crate) async fn run_sql(
     lang.current()
         .run_async(run_read_or_statement(
             &ws,
-            &statement.name,
+            &statement.target,
             &statement.sql,
             statement.limit,
             statement.approval.as_deref(),
@@ -62,16 +63,16 @@ pub(crate) async fn run_sql(
 
 pub(super) async fn run_read_or_statement(
     ws: &culprit_workspace::Workspace,
-    name: &str,
+    target: &SavedConnectionTarget,
     sql: &str,
     limit: usize,
     approval: Option<&str>,
     asked_for: Option<bool>,
 ) -> DesktopResult<(ResultSet, Option<String>)> {
-    ws.execution()
-        .run_editor_statement(name, sql, limit.min(10_000), approval)
-        .await
-        .map_err(DesktopError::for_call(asked_for))
+    let reject = DesktopError::for_call(asked_for);
+    let connections = ws.connections();
+    let connection = target.select(&connections).map_err(reject)?;
+    ws.execution().run_editor_statement(&connection, sql, limit.min(10_000), approval).await.map_err(reject)
 }
 #[tauri::command]
 pub(crate) fn begin_preview(
@@ -91,13 +92,14 @@ pub(crate) async fn preview_table(
     window: tauri::WebviewWindow,
     requests: State<'_, PreviewRequests>,
     request_id: String,
-    name: String,
+    target: SavedConnectionTarget,
     options: culprit_model::sql::TablePreviewOptions,
     asked_for: Option<bool>,
 ) -> DesktopResult<culprit_model::sql::TablePreview> {
     let LocalizedWorkspace { ws, language } = context;
+    let read = async { ws.execution().preview_table(&target.select(&ws.connections())?, &options).await };
     language
-        .run_async(requests.0.run(window.label(), &request_id, ws.execution().preview_table(&name, &options)))
+        .run_async(requests.0.run(window.label(), &request_id, read))
         .await
         .map_err(DesktopError::for_call(asked_for))
 }
@@ -193,9 +195,9 @@ pub(crate) async fn lint_sql(
 pub(crate) async fn catalog(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
 ) -> Result<culprit_workspace::catalog::Catalog> {
-    lang.current().run_async(ws.execution().catalog(&name)).await
+    lang.current().run_async(async { ws.execution().catalog(&target.select(&ws.connections())?).await }).await
 }
 #[tauri::command]
 pub(crate) async fn saved_queries(ws: Ws<'_>, lang: AppLang<'_>) -> Result<Vec<culprit_workspace::saved::SavedQuery>> {

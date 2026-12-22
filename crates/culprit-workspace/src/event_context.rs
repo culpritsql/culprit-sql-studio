@@ -3,7 +3,7 @@
 
 use crate::{
     EventLog, EventsRequest, changes, cloud,
-    connection::{Connections, SavedRoute},
+    connection::{Connections, SavedRoute, SelectedConnection},
     history, marks,
     reporting::Reports,
     reports,
@@ -95,9 +95,8 @@ impl Timeline<'_> {
             let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
             let provider = observed.provider();
             let compared = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-                if let Some(data) = self.connections.forget_rejected_on(
-                    name,
-                    Some(route),
+                if let Some(data) = self.connections.forget_rejected(
+                    route,
                     provider.period_stats(&baseline, &recent, request.workload_population.as_ref()).await,
                 )? {
                     if request
@@ -129,9 +128,8 @@ impl Timeline<'_> {
                     authorize()?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
-                    let live = match self.connections.forget_rejected_on(
-                        name,
-                        Some(route),
+                    let live = match self.connections.forget_rejected(
+                        route,
                         provider.recorded_changes_in(&last_scan, EngineAccess::admitted(engine)).await,
                     ) {
                         Ok(events) => events,
@@ -294,8 +292,14 @@ impl Timeline<'_> {
     }
 
     /// Put a moment on a connection's timeline so charts and What changed line queries up with it.
-    pub fn mark(&self, name: &str, text: &str, at: Option<&str>, by: &str) -> Result<marks::Mark> {
-        let route = self.connections.saved_route(name)?;
+    pub fn mark(
+        &self,
+        connection: &SelectedConnection<'_>,
+        text: &str,
+        at: Option<&str>,
+        by: &str,
+    ) -> Result<marks::Mark> {
+        let route = connection.route()?;
         self.edit_marks(&route, |directory| marks::add(directory, text, at, by))
     }
 
@@ -304,8 +308,8 @@ impl Timeline<'_> {
         self.edit_marks(&route, |directory| Ok(marks::list(directory)))
     }
 
-    pub fn unmark(&self, name: &str, id: &str) -> Result<marks::Mark> {
-        let route = self.connections.saved_route(name)?;
+    pub fn unmark(&self, connection: &SelectedConnection<'_>, id: &str) -> Result<marks::Mark> {
+        let route = connection.route()?;
         self.edit_marks(&route, |directory| marks::remove(directory, id))
     }
 
@@ -384,12 +388,14 @@ mod tests {
             })
             .unwrap();
         let timeline = workspace.timeline();
-        let deploy = timeline.mark("orders", "deploy", Some("2026-03-04T13:00:00.900+01:00"), "ci").unwrap();
-        timeline.mark("orders", "build", Some("2026-03-04T12:00:00.499Z"), "ci").unwrap();
+        let connections = workspace.connections();
+        let orders = connections.select("orders").unwrap();
+        let deploy = timeline.mark(&orders, "deploy", Some("2026-03-04T13:00:00.900+01:00"), "ci").unwrap();
+        timeline.mark(&orders, "build", Some("2026-03-04T12:00:00.499Z"), "ci").unwrap();
         let next = "2026-03-04T12:00:00.900000001Z";
         let after = "2026-03-04T12:00:00.900000002Z";
-        timeline.mark("orders", "verify", Some(next), "ci").unwrap();
-        timeline.mark("orders", "done", Some(after), "ci").unwrap();
+        timeline.mark(&orders, "verify", Some(next), "ci").unwrap();
+        timeline.mark(&orders, "done", Some(after), "ci").unwrap();
         let request = EventsRequest {
             start: Some("2026-03-04T14:00:00.500+02:00".into()),
             end: Some("2026-03-04T12:00:00.900Z".into()),
@@ -470,7 +476,10 @@ mod tests {
         let read = workspace.agent_read("orders").unwrap();
         workspace.connections().replace(new("postgres://reader@replacement.example.test/orders")).unwrap();
         let request = EventsRequest { cloud: Some(false), ..Default::default() };
-        workspace.timeline().mark("orders", "replacement", None, "test").unwrap();
+        workspace
+            .timeline()
+            .mark(&workspace.connections().select("orders").unwrap(), "replacement", None, "test")
+            .unwrap();
         assert_ne!(workspace.connections().id("orders").unwrap(), read.local_capture_route().id);
         let result = read.events(&request).await;
         assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);

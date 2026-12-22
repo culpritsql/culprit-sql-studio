@@ -66,6 +66,10 @@ async fn plugin_catalog_refusal_does_not_fall_back_to_the_built_in_engine_querie
         })
         .unwrap();
 
-    let error = workspace.execution().catalog("no-editor-catalog").await.expect_err("explicit plugin refusal");
+    let error = workspace
+        .execution()
+        .catalog(&workspace.connections().select("no-editor-catalog").unwrap())
+        .await
+        .expect_err("explicit plugin refusal");
     assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
 }

@@ -71,7 +71,7 @@ impl Workspace {
             .transpose()?;
         let observed = match admitted {
             Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await?,
-            None => connections.observed_provider_in(name, self.roster()).await?,
+            None => connections.observed_provider_at_route_in(&connections.saved_route(name)?, self.roster()).await?,
         };
         let result = async {
             let telemetry = observed.provider().telemetry()?;

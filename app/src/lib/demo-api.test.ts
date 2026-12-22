@@ -10,6 +10,7 @@ import { demoEditorApi } from "./demo-api/editor";
 import { demoApprovals } from "./demo-api/host";
 import { demoPlans } from "./demo-api/plans";
 import { demoReports } from "./demo-api/reports";
+import { demoTimeline } from "./demo-api/timeline";
 import { demoWorkspace } from "./demo-api/workspace";
 import { refusal } from "./engines";
 import { savedConnectionTarget } from "./saved-target";
@@ -35,8 +36,8 @@ test("rename keeps the same report, query plan, editor catalog and approval targ
   const query = report.snapshot.workload?.queries.find((entry) => entry.plan);
   if (!query?.plan) throw new Error("The demo needs a cached query plan for the rename test.");
   expect(await plans.queryPlan(target.name, query.id, null, report.snapshot.id)).toEqual(query.plan);
-  expect((await editor.catalog(target.name)).tables).toHaveLength(report.snapshot.tables.length);
-  expect((await editor.catalog(original.name)).tables).toHaveLength(0);
+  expect((await editor.catalog(target)).tables).toHaveLength(report.snapshot.tables.length);
+  await expect(editor.catalog(original)).rejects.toMatchObject({ code: "not_found" });
   await approvals.setAgentAccess(target, "off");
   expect((await connections.connections())[0]?.agent_access).toBe("off");
   const separate = demoWorkspace([fromRust<Report>(pg)]);
@@ -106,16 +107,28 @@ test("fixture fallbacks cannot grant commands the connection owner refuses", asy
   await expect(demoConnections(workspace).validatePasswordTarget(connection)).rejects.toMatchObject({ code: "invalid_input" });
 });
 
-test("the browser host keeps timeline marks private and leaves unsupported commands disabled", async () => {
-  const first = await demoApi();
-  const second = await demoApi();
+test("a demo keeps its timeline marks to itself and marks only the connection on screen", async () => {
+  const timeline = () => {
+    const workspace = demoWorkspace([fromRust<Report>(pg)]);
+    return { target: savedConnectionTarget(workspace.connections()[0]!), ...demoTimeline(workspace) };
+  };
+  const [first, second] = [timeline(), timeline()];
+  const { target } = first;
   const request = { start: "2026-01-01T10:00:00Z", end: "2026-01-01T11:00:00Z", hours: null, cloud: false, refresh: false };
-  const mark = await first.mark("local", "  deploy  ", request.start);
-  expect((await first.events("local", request)).events).toMatchObject([{ mark_id: mark.id, title: { text: "deploy" } }]);
-  expect((await second.events("local", request)).events).toEqual([]);
-  await first.unmark("local", mark.id);
-  expect((await first.events("local", request)).events).toEqual([]);
-  await expect(first.runApproved("local", "DELETE FROM example", 1, "token")).rejects.toMatchObject({ code: "unsupported" });
+  const former = { ...target, preference_scope: "former" };
+  await expect(first.mark(former, "deploy", request.start)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  const mark = await first.mark(target, "  deploy  ", request.start);
+  await expect(first.unmark(former, mark.id)).rejects.toMatchObject({ detail: { "collection-stopped": "source-changed" } });
+  expect((await first.events(target.name, request)).events).toMatchObject([{ mark_id: mark.id, title: { text: "deploy" } }]);
+  expect((await second.events(target.name, request)).events).toEqual([]);
+  await first.unmark(target, mark.id);
+  expect((await first.events(target.name, request)).events).toEqual([]);
+});
+
+test("the browser host leaves unsupported commands disabled", async () => {
+  const first = await demoApi();
+  const local = { name: "local", preference_scope: "shown" };
+  await expect(first.runApproved(local, "DELETE FROM example", 1, "token")).rejects.toMatchObject({ code: "unsupported" });
   expect((await first.checkStatement("postgres", "DELETE FROM example")).warning).toBeTruthy();
   expect((await first.checkStatement("postgres", "SELECT 1")).reads_only).toBe(true);
 });

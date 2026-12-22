@@ -705,11 +705,8 @@ impl Workspace {
             }
             operation.native_started();
             let result = async {
-                let acquisition = connections.forget_rejected_on(
-                    name,
-                    Some(route),
-                    provider.acquire_populations(name, options).await,
-                )?;
+                let acquisition =
+                    connections.forget_rejected(route, provider.acquire_populations(name, options).await)?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
                 let authorize = || connections.require_current_route(route);

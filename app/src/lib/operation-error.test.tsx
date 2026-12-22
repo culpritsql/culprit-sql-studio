@@ -36,8 +36,9 @@ test("an editor failure displays the native sentence once and retains a plain ta
     explain: async () => { throw failure; },
   }), (tab, output, detail) => { kept[tab] = output; visible = detail; }, () => {});
   const sql = "SELECT 1";
+  const shop = { name: "shop", preference_scope: "shown" };
   expect(await editor.run("query", {
-    connection: "shop", engine: "postgres", sql, limit: 10, production: false,
+    connection: shop, engine: "postgres", sql, limit: 10, production: false,
   })).toBe("error");
   const output = kept.query!;
   const html = renderOutput(output, visible);
@@ -47,7 +48,7 @@ test("an editor failure displays the native sentence once and retains a plain ta
   expect(JSON.stringify(kept)).not.toContain(marker);
   expect(renderOutput(output)).not.toContain(marker);
   expect(JSON.stringify(failure)).not.toContain(marker);
-  expect(await editor.explain("query", "shop", "postgres", sql, "estimated")).toBe("error");
+  expect(await editor.explain("query", shop, "postgres", sql, "estimated")).toBe("error");
   expect(renderOutput(kept.query!, visible)).toContain(marker);
   expect(JSON.stringify(kept)).not.toContain(marker);
 });

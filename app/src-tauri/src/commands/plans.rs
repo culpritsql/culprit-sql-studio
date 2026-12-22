@@ -1,4 +1,5 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::{AppLang, AppLanguage};
 use super::operation_error::{DesktopError, DesktopResult};
 use super::presentation::granted;
@@ -27,7 +28,7 @@ fn rebuild_pair(roster: &culprit_model::Roster, a: &RawValue, b: &RawValue) -> R
 pub(crate) async fn explain(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     sql: String,
     mode: ExplainMode,
     confirmed: bool,
@@ -36,7 +37,9 @@ pub(crate) async fn explain(
     lang.current()
         .run_async(async {
             let reject = DesktopError::for_call(asked_for);
-            let plan = ws.execution().explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+            let connections = ws.connections();
+            let connection = target.select(&connections).map_err(reject)?;
+            let plan = ws.execution().explain(&connection, &sql, mode, confirmed).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
             granted(ws.roster(), &plan).map_err(reject)
         })

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use crate::{
     ConnectionInfo, catalog,
-    connection::{Connections, SavedRoute},
+    connection::{Connections, SavedRoute, SelectedConnection},
     deadlocks,
     reporting::Reports,
 };
@@ -184,14 +184,20 @@ impl PreparedPlan {
 impl Execution<'_> {
     pub async fn preview_table(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         options: &culprit_model::sql::TablePreviewOptions,
     ) -> Result<culprit_model::sql::TablePreview> {
-        let route = self.connections.saved_route(name)?;
+        let route = connection.route()?;
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let sql = culprit_model::sql::table_preview_sql_for_grammar(engine.grammar(), options)?;
         let result = self
-            .read_on(name, Some(&route), &sql, options.limit.clamp(1, culprit_model::limits::MAX_RESULT_ROWS), true)
+            .read_on(
+                &route.name,
+                Some(&route),
+                &sql,
+                options.limit.clamp(1, culprit_model::limits::MAX_RESULT_ROWS),
+                true,
+            )
             .await
             .map_err(|error| {
                 if error.code == ErrorCode::Timeout {
@@ -287,8 +293,15 @@ impl Execution<'_> {
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
-    pub async fn explain(&self, name: &str, sql: &str, mode: ExplainMode, confirmed: bool) -> Result<Plan> {
-        self.explain_on(name, None, sql, mode, confirmed).await
+    pub async fn explain(
+        &self,
+        connection: &SelectedConnection<'_>,
+        sql: &str,
+        mode: ExplainMode,
+        confirmed: bool,
+    ) -> Result<Plan> {
+        let route = connection.route()?;
+        self.explain_on(&route.name, Some(&route), sql, mode, confirmed).await
     }
 
     pub(crate) async fn explain_on(
@@ -318,7 +331,7 @@ impl Execution<'_> {
                 // production, one read), or a second statement could end the transaction.
                 if mode == ExplainMode::Analyze
                     && let Some(types) =
-                        self.connections.forget_rejected_on(name, Some(&route), provider.statement_types(sql).await)?
+                        self.connections.forget_rejected(&route, provider.statement_types(sql).await)?
                 {
                     let seen = reads_as(&types);
                     if types.len() != 1 {
@@ -331,8 +344,7 @@ impl Execution<'_> {
                     }
                 }
                 self.connections.require_current_route(&route)?;
-                let plan =
-                    self.connections.forget_rejected_on(name, Some(&route), provider.explain(sql, mode).await)?;
+                let plan = self.connections.forget_rejected(&route, provider.explain(sql, mode).await)?;
                 let (mut plan, policy) = self.bind_plan(&route, plan)?;
                 present_explained_plan(&mut plan, policy)?;
                 Ok(plan)
@@ -366,11 +378,7 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-            let plan = self.connections.forget_rejected_on(
-                name,
-                Some(&route),
-                provider.explain_hypothetical(sql, indexes).await,
-            )?;
+            let plan = self.connections.forget_rejected(&route, provider.explain_hypothetical(sql, indexes).await)?;
             let (mut plan, policy) = self.bind_plan(&route, plan)?;
             present_explained_plan(&mut plan, policy)?;
             Ok(plan)
@@ -411,7 +419,6 @@ impl Execution<'_> {
     ) -> Result<PreparedPlan> {
         let QueryPlanRequest { query_id, plan_id, report_id } = request;
         self.connections.require_current_route(route)?;
-        let name = route.name.as_str();
         let engine = self.reports.roster.require(&route.stored.engine)?;
         if !engine.spec().abilities().has(culprit_model::Ability::LastActualPlan) {
             return Err(EngineAccess::admitted(engine).refused(culprit_model::Ability::LastActualPlan));
@@ -442,8 +449,7 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-            let retained =
-                self.connections.forget_rejected_on(name, Some(route), provider.last_actual_plan(&request).await)?;
+            let retained = self.connections.forget_rejected(route, provider.last_actual_plan(&request).await)?;
             if !retained.matches_request(&request) {
                 return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
             }
@@ -519,17 +525,13 @@ impl Execution<'_> {
         session: &str,
         with_plan: bool,
     ) -> Result<culprit_core::QueryProgress> {
-        let name = route.name.as_str();
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         engine.spec().validate_session_id(session)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-            let progress = self.connections.forget_rejected_on(
-                name,
-                Some(&route),
-                provider.query_progress(session, with_plan).await,
-            )?;
+            let progress =
+                self.connections.forget_rejected(&route, provider.query_progress(session, with_plan).await)?;
             self.connections.require_current_route(&route)?;
             crate::progress_presentation::present_in(progress, session, engine, self.reports.roster)
         })
@@ -585,7 +587,7 @@ impl Execution<'_> {
         }
         let result = self.query_plan_from(route, query_id, plan_id, saved).await;
         self.connections.require_current_route(route)?;
-        let mut selected = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
+        let mut selected = self.connections.forget_rejected(route, result)?;
         (selected.plan, selected.retained) = self.contextual_plan(selected.plan, selected.policy, saved, plan_id)?;
         self.connections.require_current_route(route)?;
         Ok(selected)
@@ -772,8 +774,7 @@ impl Execution<'_> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(std::time::Duration::from_secs(u64::from(seconds) + 15), async {
-            let mut sample =
-                self.connections.forget_rejected_on(&route.name, Some(route), provider.wait_sample(seconds).await)?;
+            let mut sample = self.connections.forget_rejected(route, provider.wait_sample(seconds).await)?;
             owner.require_owner(&sample.engine)?;
             for signal in &mut sample.signals {
                 signal.render_messages();
@@ -793,14 +794,12 @@ impl Execution<'_> {
     }
 
     pub(crate) async fn live_on(&self, route: &SavedRoute) -> Result<PreparedLive> {
-        let name = &route.name;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let owner = EngineAccess::admitted(engine);
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
-            let (mut live, database) =
-                self.connections.forget_rejected_on(name, Some(route), provider.live_with_database().await)?;
+            let (mut live, database) = self.connections.forget_rejected(route, provider.live_with_database().await)?;
             {
                 let frame = live.activity_census.as_deref().map(|read| read.live_frame()).transpose()?;
                 if let Some(read) = live.activity_census.as_deref() {
@@ -836,7 +835,7 @@ impl Execution<'_> {
             // Lock details are read only when someone waits, so a quiet server costs one query per refresh.
             if live.blocking.is_none() && live.sessions.iter().any(|s| s.blocked_by.is_some()) {
                 self.connections.require_current_route(route)?;
-                let locks = match self.connections.forget_rejected_on(name, Some(route), provider.lock_waits().await) {
+                let locks = match self.connections.forget_rejected(route, provider.lock_waits().await) {
                     Ok(locks) => locks,
                     Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
                         return Err(error);
@@ -915,9 +914,8 @@ impl Execution<'_> {
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let engine = self.reports.roster.require(&route.stored.engine)?;
-            let mut report = self.connections.forget_rejected_on(
-                &route.name,
-                Some(route),
+            let mut report = self.connections.forget_rejected(
+                route,
                 provider.deadlocks_in(since_hours, culprit_model::engine_access::EngineAccess::admitted(engine)).await,
             )?;
             self.connections.require_current_route(route)?;
@@ -975,7 +973,7 @@ impl Execution<'_> {
                 }));
             }
             self.connections.require_current_route(&route)?;
-            self.connections.forget_rejected(name, provider.interrupt_session(&request.target, action).await)
+            self.connections.forget_rejected(&route, provider.interrupt_session(&request.target, action).await)
         })
         .await;
         observed.finish(result).await
@@ -1072,9 +1070,8 @@ impl Execution<'_> {
     ) -> Result<ResultSet> {
         let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
-        let result = self.connections.forget_rejected_on(
-            &route.name,
-            Some(route),
+        let result = self.connections.forget_rejected(
+            route,
             crate::operation::run(async {
                 *dispatched = true;
                 provider.execute(sql, limit).await
@@ -1127,18 +1124,15 @@ impl Execution<'_> {
                 // The server's own parser has the last word where it can give one (SQL Server compiles the text under SHOWPLAN):
                 // exactly one statement, and a read.
                 let spec = engine.spec();
-                let server_checked = match self.connections.forget_rejected_on(
-                    name,
-                    Some(&route),
-                    provider.statement_types(statement).await,
-                )? {
-                    Some(types) if !(types.len() == 1 && types[0].reads_only) => {
-                        return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
-                            .with_hint(reads_as(&types)));
-                    }
-                    Some(_) => true,
-                    None => false,
-                };
+                let server_checked =
+                    match self.connections.forget_rejected(&route, provider.statement_types(statement).await)? {
+                        Some(types) if !(types.len() == 1 && types[0].reads_only) => {
+                            return Err(Error::new(ErrorCode::PermissionDenied, t!("engine.execution.reads_only"))
+                                .with_hint(reads_as(&types)));
+                        }
+                        Some(_) => true,
+                        None => false,
+                    };
                 self.connections.require_current_route(&route)?;
                 // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
                 crate::RequestOperation::begin_commit()?;
@@ -1150,7 +1144,7 @@ impl Execution<'_> {
                     provider.run(statement, limit).await
                 };
                 let read = crate::RequestOperation::record_result(read, crate::EffectReceipt::ApprovedReadCompleted);
-                let mut result = self.connections.forget_rejected_on(name, Some(&route), read)?;
+                let mut result = self.connections.forget_rejected(&route, read)?;
                 // Say so when the second opinion couldn't be asked for: the person (or the agent's approver) should know.
                 if !server_checked && spec.validates_statements_on_server() {
                     result.messages.push(t!("engine.execution.no_showplan"));
@@ -1172,15 +1166,16 @@ impl Execution<'_> {
     }
 
     /// Databases, tables, views and columns for editor completion, read live through the read-only run path.
-    pub async fn catalog(&self, name: &str) -> Result<catalog::Catalog> {
-        let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
+    pub async fn catalog(&self, connection: &SelectedConnection<'_>) -> Result<catalog::Catalog> {
+        let route = connection.route()?;
+        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, async {
             let queries = provider
                 .editor_catalog_queries()
                 .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
-            let columns = self.connections.forget_rejected(name, catalog::columns(provider, queries).await)?;
-            let databases = match self.connections.forget_rejected(name, provider.run(queries.databases, 500).await) {
+            let columns = self.connections.forget_rejected(&route, catalog::columns(provider, queries).await)?;
+            let databases = match self.connections.forget_rejected(&route, provider.run(queries.databases, 500).await) {
                 Ok(databases) => Some(databases),
                 Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
                     return Err(error);
@@ -1190,7 +1185,9 @@ impl Execution<'_> {
             Ok(catalog::fold(columns, databases))
         })
         .await;
-        observed.finish(result).await
+        let result = observed.finish(result).await;
+        self.connections.require_current_route(&route)?;
+        result
     }
 }
 
@@ -1306,9 +1303,13 @@ impl Execution<'_> {
         .await
     }
 
-    /// Capture the saved route and exact ordered statements before the editor asks for consent.
-    pub fn prepare_run_approval(&self, name: &str, statements: &[String]) -> Result<Option<String>> {
-        let route = self.connections.saved_route(name)?;
+    /// Capture the connection on screen and the exact ordered statements before the editor asks for consent.
+    pub fn prepare_run_approval(
+        &self,
+        connection: &SelectedConnection<'_>,
+        statements: &[String],
+    ) -> Result<Option<String>> {
+        let route = connection.route()?;
         let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let needs_approval = info.environment.is_production()
             && engine.spec().abilities().writes
@@ -1326,15 +1327,17 @@ impl Execution<'_> {
     /// Run one editor statement after consuming its approval. The next batch step gets a fresh token on success.
     pub async fn run_editor_statement(
         &self,
-        name: &str,
+        connection: &SelectedConnection<'_>,
         sql: &str,
         limit: usize,
         token: Option<&str>,
     ) -> Result<(ResultSet, Option<String>)> {
+        let route = connection.route()?;
         let Some(token) = token else {
-            return self.run_with_immediate_consent(name, sql, limit, false, |result| Ok((result, None))).await;
+            return self
+                .run_and_publish(&route, sql, limit, false, || route.changed_error(), |result| Ok((result, None)))
+                .await;
         };
-        let route = self.connections.saved_route(name).map_err(|_| approval::refused())?;
         let approved = self.run_approvals.consume(&route, token, sql)?;
         self.run_and_publish(&route, sql, limit, true, approval::refused, |result| {
             let next = self.run_approvals.next(approved).map_err(|_| approval::continuation_failed())?;

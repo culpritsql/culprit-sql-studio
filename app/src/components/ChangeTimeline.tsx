@@ -5,7 +5,7 @@ import type { ChangeEvent, Changes } from "../lib/report-events";
 import { api, errorMessage } from "../lib/api";
 import { eventSpan, eventTime, eventsChanged, KIND_LABEL } from "../lib/events";
 import { t } from "../lib/i18n";
-import { toast } from "../lib/store";
+import { shownConnection, toast } from "../lib/store";
 import { EventIcon, eventTone } from "./EventIcon";
 import type { ChartEvent } from "./TimeChart";
 import "./timeline.css";
@@ -64,7 +64,8 @@ export function AroundThen({ changes, onFocusQuery }: { changes: Changes; onFocu
   const shown = all ? events : events.slice(0, limit);
   const remove = async (id: string) => {
     try {
-      await (await api()).unmark(changes.connection, id);
+      const target = shownConnection(changes.connection);
+      await (await api()).unmark(target, id);
       eventsChanged();
       toast(t("ui.change_timeline.mark_removed"));
     } catch (err) {

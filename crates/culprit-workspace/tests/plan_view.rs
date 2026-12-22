@@ -349,7 +349,11 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
         let note = retained.view.as_ref().unwrap().cost_note.as_deref().unwrap_or_default();
         assert!(!note.contains("322 pages a run") && !note.contains("20 ms"));
     }
-    let explained = ws.execution().explain("replayed", "SELECT 1", ExplainMode::Estimated, false).await.unwrap();
+    let explained = ws
+        .execution()
+        .explain(&ws.connections().select("replayed").unwrap(), "SELECT 1", ExplainMode::Estimated, false)
+        .await
+        .unwrap();
     assert!(explained.view.is_some());
     assert!(explained.view.as_ref().unwrap().query.is_none());
     let progress = ws.execution().query_progress("replayed", "52", true).await.unwrap().plan.unwrap();

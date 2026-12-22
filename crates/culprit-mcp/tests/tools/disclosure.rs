@@ -2551,7 +2551,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     let recent_mark_at =
         (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     f.ws.timeline()
-        .mark(CANARY_CONN, &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"), Some(&recent_mark_at), LOGIN_CANARY)
+        .mark(
+            &f.ws.connections().select(CANARY_CONN).unwrap(),
+            &format!("Deploy {LOGIN_CANARY} on {DATABASE_CANARY}"),
+            Some(&recent_mark_at),
+            LOGIN_CANARY,
+        )
         .unwrap();
 
     let (capture_fixture, capture_reader) =

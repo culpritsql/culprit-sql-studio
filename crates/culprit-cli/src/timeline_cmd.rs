@@ -85,7 +85,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
         return Ok(0);
     }
     if let Some(id) = &args.remove {
-        let removed = ws.timeline().unmark(&args.connection, id)?;
+        let removed = ws.timeline().unmark(&ws.connections().select(&args.connection)?, id)?;
         if out.format() == Format::Json {
             out.value(&json!({ "removed": removed }));
         } else {
@@ -97,7 +97,7 @@ pub fn mark(ws: &Workspace, args: MarkArgs, out: &Out) -> Result<u8> {
     if text.trim().is_empty() {
         return Err(Error::invalid(t!("cli.mark.say_what")));
     }
-    let mark = ws.timeline().mark(&args.connection, &text, args.at.as_deref(), "cli")?;
+    let mark = ws.timeline().mark(&ws.connections().select(&args.connection)?, &text, args.at.as_deref(), "cli")?;
     if out.format() == Format::Json {
         out.value(&json!(mark));
     } else {

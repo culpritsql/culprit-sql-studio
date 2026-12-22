@@ -306,7 +306,11 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
             ErrorCode::PermissionDenied
         );
         assert_eq!(
-            ws.execution().explain("shop", "SELECT id FROM orders", ExplainMode::Analyze, true).await.unwrap_err().code,
+            ws.execution()
+                .explain(&ws.connections().select("shop").unwrap(), "SELECT id FROM orders", ExplainMode::Analyze, true)
+                .await
+                .unwrap_err()
+                .code,
             explain_error
         );
         assert!(provider.calls.lock().unwrap().is_empty());
@@ -468,8 +472,10 @@ async fn event_services_keep_identical_aliases_in_separate_workspace_stores() {
     add(&b, "shop", None);
     let at_a = (chrono::Utc::now() - chrono::Duration::minutes(2)).to_rfc3339();
     let at_b = (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
-    let mark_a = a.timeline().mark("shop", "Deployment A", Some(&at_a), "test").unwrap();
-    let mark_b = b.timeline().mark("shop", "Deployment B", Some(&at_b), "test").unwrap();
+    let mark_a =
+        a.timeline().mark(&a.connections().select("shop").unwrap(), "Deployment A", Some(&at_a), "test").unwrap();
+    let mark_b =
+        b.timeline().mark(&b.connections().select("shop").unwrap(), "Deployment B", Some(&at_b), "test").unwrap();
     let request = EventsRequest { cloud: Some(false), ..Default::default() };
     let events_a = a.timeline().events("shop", &request).await.unwrap().events;
     let events_b = b.timeline().events("shop", &request).await.unwrap().events;

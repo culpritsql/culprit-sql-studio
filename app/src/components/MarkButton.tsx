@@ -4,7 +4,7 @@ import { api, errorMessage } from "../lib/api";
 import { eventsChanged } from "../lib/events";
 import { useFocusTrap } from "../lib/focus";
 import { t } from "../lib/i18n";
-import { toast } from "../lib/store";
+import { shownConnection, toast } from "../lib/store";
 import "./timeline.css";
 
 function localInput(t: number): string {
@@ -44,10 +44,11 @@ export function MarkButton({ connection, label = t("ui.mark_button.mark") }: { c
     const time = Date.parse(at);
     setBusy(true);
     try {
+      const target = shownConnection(connection);
       const client = await api();
       // Within a minute of now means "now"; an earlier time is kept as entered.
       const when = Number.isFinite(time) && Date.now() - time > 60_000 ? new Date(time).toISOString() : null;
-      await client.mark(connection, text.trim(), when);
+      await client.mark(target, text.trim(), when);
       setText("");
       setOpen(false);
       eventsChanged();

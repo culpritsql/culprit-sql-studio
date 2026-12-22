@@ -7,6 +7,7 @@ import type { EditorTabs } from "../../lib/editor-tabs";
 import { measuresRuns } from "../../lib/engines";
 import { t } from "../../lib/i18n";
 import type { PendingRun } from "../../lib/run-batch";
+import { savedConnectionTarget } from "../../lib/saved-target";
 import { loadSaved, toast } from "../../lib/store";
 import { placeholder } from "./hooks";
 
@@ -55,11 +56,12 @@ export function useEditorRuns(connection: ConnectionInfo, active: string, readTa
     if (name) void api().then((client) => client.savedQueryRan(name)).then(() => loadSaved(), () => {});
   };
 
-  const { name, engine, environment } = connection;
+  const { engine, environment } = connection;
+  const shown = savedConnectionTarget(connection);
   const run = async (sql = target()) => {
     if (!sql || sql === placeholder().trim()) return;
     const tab = readTabs().active;
-    const batch = { connection: name, engine, sql, limit: ROW_LIMIT, production: environment === "production" };
+    const batch = { connection: shown, engine, sql, limit: ROW_LIMIT, production: environment === "production" };
     settle(tab, await execution.run(tab, batch));
   };
 
@@ -67,7 +69,7 @@ export function useEditorRuns(connection: ConnectionInfo, active: string, readTa
     const sql = target();
     if (!sql || sql === placeholder().trim() || (mode === "analyze" && !measuresRuns(engine))) return;
     const tab = readTabs().active;
-    settle(tab, await execution.explain(tab, name, engine, sql, mode));
+    settle(tab, await execution.explain(tab, shown, engine, sql, mode));
   };
 
   const confirm = async (tab: string) => settle(tab, await execution.confirm(tab));

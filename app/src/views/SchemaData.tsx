@@ -13,7 +13,7 @@ import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
 import { admitEngine } from "../lib/engines";
 import { nextColumnSort } from "../lib/schema-model";
-import { getState } from "../lib/store";
+import { getState, shownConnection } from "../lib/store";
 import { openEditor } from "../lib/navigation";
 import "./schema-data.css";
 
@@ -68,7 +68,8 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
     const options: TablePreviewOptions = { schema: table.schema, table: table.name, filter: nextFilter.trim() || null, order: nextOrder, limit: ROWS };
     setBusy(true); setError(null);
     try {
-      const result = await (await api()).previewTable(snapshot.connection, options, controller.signal, true);
+      const target = shownConnection(snapshot.connection);
+      const result = await (await api()).previewTable(target, options, controller.signal, true);
       if (owns() && getState().active === snapshot.connection) setPreview({ ...result, options });
     } catch (error) {
       if (owns() && getState().active === snapshot.connection) setError(operationError(error));

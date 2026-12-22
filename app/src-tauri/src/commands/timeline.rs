@@ -1,4 +1,5 @@
 //! Desktop timeline capability; native work remains with the existing Workspace owner.
+use super::connections::SavedConnectionTarget;
 use super::localization::AppLang;
 use super::workspace::{Ws, blocking_workspace};
 use culprit_model::error::Result;
@@ -44,16 +45,24 @@ pub(crate) async fn cloud(
 pub(crate) async fn mark(
     ws: Ws<'_>,
     lang: AppLang<'_>,
-    name: String,
+    target: SavedConnectionTarget,
     text: String,
     at: Option<String>,
 ) -> Result<culprit_workspace::Mark> {
     blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
-        ws.timeline().mark(&name, &text, at.as_deref(), "app")
+        ws.timeline().mark(&target.select(&ws.connections())?, &text, at.as_deref(), "app")
     })
     .await
 }
 #[tauri::command]
-pub(crate) async fn unmark(ws: Ws<'_>, lang: AppLang<'_>, name: String, id: String) -> Result<culprit_workspace::Mark> {
-    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| ws.timeline().unmark(&name, &id)).await
+pub(crate) async fn unmark(
+    ws: Ws<'_>,
+    lang: AppLang<'_>,
+    target: SavedConnectionTarget,
+    id: String,
+) -> Result<culprit_workspace::Mark> {
+    blocking_workspace(ws.inner().clone(), lang.current(), move |ws| {
+        ws.timeline().unmark(&target.select(&ws.connections())?, &id)
+    })
+    .await
 }

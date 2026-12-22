@@ -1,8 +1,8 @@
 //! Keep a displayed connection bound to the row that supplied its identity.
 //! No lock is held while a person answers a prompt or a candidate edit is validated.
 use super::{
-    ConnectionEdit, ConnectionInfo, ConnectionRemoval, Connections, EstablishedTarget, Store, StoredConnection, store,
-    with_password_cleanup_warning,
+    ConnectionEdit, ConnectionInfo, ConnectionRemoval, Connections, EstablishedTarget, SavedRoute, Store,
+    StoredConnection, store, with_password_cleanup_warning,
 };
 use culprit_model::{
     Secret,
@@ -10,6 +10,8 @@ use culprit_model::{
     t,
 };
 
+/// The connection a person chose: the saved row itself, not its name. Work done with it reaches that row or is refused,
+/// whatever the name means by then.
 pub struct SelectedConnection<'a> {
     connections: &'a Connections<'a>,
     name: &'a str,
@@ -17,26 +19,31 @@ pub struct SelectedConnection<'a> {
 }
 
 impl Connections<'_> {
-    pub(super) fn named<'a>(&'a self, name: &'a str) -> Result<SelectedConnection<'a>> {
+    /// The connection a name means now. A caller that only has a name, such as the CLI, resolves it once and keeps this.
+    pub fn select<'a>(&'a self, name: &'a str) -> Result<SelectedConnection<'a>> {
         Ok(SelectedConnection { connections: self, name, stored: self.store.get(name)? })
     }
 
     /// Check the identity displayed by the caller before admitting a saved edit, even for an orphaned engine.
     pub fn displayed<'a>(&'a self, name: &'a str, preference_scope: &str) -> Result<SelectedConnection<'a>> {
-        let selection = self.named(name)?;
+        let selection = self.select(name)?;
         selection.stored.require_scope(preference_scope)?;
         Ok(selection)
     }
 
     /// A caller prompting by alias must keep this receipt across the wait for input.
     pub fn password_prompt<'a>(&'a self, name: &'a str) -> Result<PasswordPrompt<'a>> {
-        self.named(name)?.password_prompt()
+        self.select(name)?.password_prompt()
     }
 }
 
 impl<'a> SelectedConnection<'a> {
     pub fn info(&self) -> Result<ConnectionInfo> {
         self.connections.info(self.name, &self.stored)
+    }
+
+    pub(crate) fn route(&self) -> Result<SavedRoute> {
+        self.connections.capture_saved_route(self.name, self.stored.clone())
     }
 
     pub fn password_prompt(self) -> Result<PasswordPrompt<'a>> {
