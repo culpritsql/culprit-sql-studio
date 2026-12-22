@@ -5,6 +5,8 @@
   "agent.triage.fail_on": "Minimum DDL hazard severity that fails the lint-sql safety gate",
   "agent.triage.invalid_sql_file": "The proposed SQL migration file could not be read.",
   "agent.triage.lint_blocked": "Blocked by culprit lint-sql: {count} migration DDL hazard(s) met or exceeded the threshold.",
+  "agent.triage.no_sql": "No SQL was checked. Pass a migration with --proposed-sql.",
+  "agent.triage.no_tables": "The SQL was not checked, because the tables of this database are not known. Pass a saved report that lists them with --report.",
   "agent.triage.nothing_needs_attention": "No archived database matched the requested warehouse triage filter.",
   "agent.triage.proposed_sql": "Optional proposed SQL migration file to validate with culprit lint-sql",
   "agent.triage.report": "Optional saved catalog report or snapshot JSON file for schema-aware DDL linting",

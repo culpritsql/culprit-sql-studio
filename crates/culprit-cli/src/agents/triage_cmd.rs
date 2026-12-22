@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 const EXIT_LINT_BLOCKED: u8 = 3;
+/// The command ran but could not give the answer it is for, as a partial collection does.
+const EXIT_NOT_CHECKED: u8 = 2;
 
 #[derive(Args)]
 pub struct TriageWarehouseArgs {
@@ -47,9 +49,19 @@ pub struct TriageFindingBrief {
     pub verify_command: String,
 }
 
+/// SQL passes only when it was checked. The reason says what was missing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", content = "reason", rename_all = "kebab-case")]
+pub enum TriageGateStatus {
+    Passed,
+    Blocked,
+    NotChecked(String),
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TriageLintGate {
-    pub passed: bool,
+    #[serde(flatten)]
+    pub status: TriageGateStatus,
     pub threshold: Severity,
     pub findings_count: usize,
     pub blocking_titles: Vec<String>,
@@ -142,18 +154,26 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         });
     }
 
+    // A file with only comments holds nothing to check.
+    let grammar = snapshot.engine().grammar();
+    sql_candidates.retain(|sql| !culprit_model::sql::statement_spans(sql, grammar).iter().all(Vec::is_empty));
     let mut lint_findings = Vec::new();
     for candidate in &sql_candidates {
         lint_findings.extend(culprit_workspace::lint_sql_in(&snapshot, candidate)?);
     }
     let blocking_titles: Vec<String> =
         lint_findings.iter().filter(|f| f.severity >= fail_on).map(|f| f.title.clone()).collect();
-    let lint_gate = TriageLintGate {
-        passed: blocking_titles.is_empty(),
-        threshold: fail_on,
-        findings_count: lint_findings.len(),
-        blocking_titles,
+    let status = if !blocking_titles.is_empty() {
+        TriageGateStatus::Blocked
+    } else if sql_candidates.is_empty() {
+        TriageGateStatus::NotChecked(t!("agent.triage.no_sql"))
+    } else if snapshot.wire().tables.is_empty() {
+        // The rules look each table up and say nothing about one they can't find.
+        TriageGateStatus::NotChecked(t!("agent.triage.no_tables"))
+    } else {
+        TriageGateStatus::Passed
     };
+    let lint_gate = TriageLintGate { status, threshold: fail_on, findings_count: lint_findings.len(), blocking_titles };
 
     let pr_markdown = render_pr_markdown(alias, database_name, engine, &window, &briefs, &lint_gate, proposed_sql);
 
@@ -189,7 +209,11 @@ fn render_pr_markdown(
         format!(
             "- **Migration `lint-sql` gate (`>= {:?}`):** {}",
             gate.threshold,
-            if gate.passed { "PASSED" } else { "BLOCKED" }
+            match &gate.status {
+                TriageGateStatus::Passed => "PASSED".to_string(),
+                TriageGateStatus::Blocked => "BLOCKED".to_string(),
+                TriageGateStatus::NotChecked(reason) => format!("NOT CHECKED. {reason}"),
+            }
         ),
         String::new(),
     ];
@@ -379,14 +403,22 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
         Format::Md | Format::Text => out.line(format_args!("{}", triage.pr_markdown)),
         Format::Sarif => return Err(Error::invalid(t!("cli.no_sarif"))),
     }
-    if !triage.lint_gate.passed {
-        eprintln!(
-            "{}",
-            t!("agent.triage.lint_blocked", count = format::count(triage.lint_gate.blocking_titles.len() as f64))
-        );
-        return Ok(EXIT_LINT_BLOCKED);
+    Ok(finish(&triage.lint_gate))
+}
+
+/// Say on stderr why the gate didn't pass, and answer with its exit code.
+fn finish(gate: &TriageLintGate) -> u8 {
+    match &gate.status {
+        TriageGateStatus::Passed => 0,
+        TriageGateStatus::Blocked => {
+            eprintln!("{}", t!("agent.triage.lint_blocked", count = format::count(gate.blocking_titles.len() as f64)));
+            EXIT_LINT_BLOCKED
+        }
+        TriageGateStatus::NotChecked(reason) => {
+            eprintln!("{reason}");
+            EXIT_NOT_CHECKED
+        }
     }
-    Ok(0)
 }
 
 #[cfg(test)]
@@ -456,7 +488,8 @@ mod tests {
             fail_on: Severity::High,
         })
         .unwrap();
-        assert!(!blocked.lint_gate.passed);
+        assert_eq!(finish(&blocked.lint_gate), 3);
+        assert!(blocked.pr_markdown.contains("BLOCKED"));
         assert_eq!((blocked.recent_changes, blocked.recent_regressions), (2, 1));
         assert!(!blocked.lint_gate.blocking_titles.is_empty());
         assert!(blocked.pr_markdown.contains("app/repositories/order_repo.rs:142"));
@@ -483,8 +516,50 @@ mod tests {
             fail_on: Severity::High,
         })
         .unwrap();
-        assert!(passed.lint_gate.passed);
+        assert_eq!(finish(&passed.lint_gate), 0);
+        assert!(passed.pr_markdown.contains("PASSED"));
+        assert_eq!(serde_json::to_value(&passed.lint_gate).unwrap()["status"], "passed");
         assert_eq!((passed.recent_changes, passed.recent_regressions), (1, 0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sql_that_was_not_checked_does_not_read_as_passed() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+        let postgres = culprit_portable_roster::engine_ids::POSTGRES;
+        let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
+        let unsafe_sql = "CREATE INDEX ix_unsafe ON orders (id);";
+        let comment = "-- nothing to migrate";
+        for (report, sql) in [
+            (None, Some(unsafe_sql)),
+            (Some(report.as_path()), None),
+            (Some(report.as_path()), Some(comment)),
+            (None, None),
+        ] {
+            let snapshot = load_or_empty_snapshot(&ws, report, &postgres, "shop", Format::Md).unwrap();
+            let brief = evaluate_triage_brief(TriageEvaluationInput {
+                alias: "orders-prod",
+                database_name: "orders",
+                engine: ws.roster().require(&postgres).unwrap(),
+                window: PublishedResourceWindow {
+                    from: "2026-11-25T11:00:00Z".into(),
+                    until: "2026-11-25T12:00:00Z".into(),
+                },
+                active_incidents: 0,
+                high_findings: 0,
+                recent_changes: 0,
+                recent_regressions: 0,
+                findings: vec![],
+                snapshot: culprit_workspace::resolve_snapshot(&snapshot, ws.roster()).unwrap(),
+                proposed_sql: sql,
+                fail_on: Severity::High,
+            })
+            .unwrap();
+            assert!(!brief.pr_markdown.contains("PASSED"), "report {report:?}, SQL {sql:?}:\n{}", brief.pr_markdown);
+            assert!(brief.pr_markdown.contains("NOT CHECKED. "));
+            assert_eq!(finish(&brief.lint_gate), 2);
+            assert_eq!(serde_json::to_value(&brief.lint_gate).unwrap()["status"], "not-checked");
+        }
     }
 }
