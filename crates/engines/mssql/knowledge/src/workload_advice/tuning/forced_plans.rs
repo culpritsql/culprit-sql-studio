@@ -128,21 +128,20 @@ pub struct ForcedScan<'s> {
     query: &'s QueryStat,
     how: Forcing<'s>,
     scan: SeekableScan<'s>,
-    /// The query's time in the window, where it has some.
-    impact: Option<QueryImpact>,
-    pub(super) severity: Severity,
+    /// The query's time in the window: it is one of the window's statements, or its plan couldn't have been read.
+    pub(super) impact: QueryImpact,
     /// When the index first showed, where something dates it as new and not to before the forcing.
     newer: Option<&'s str>,
 }
 
 impl<'s> ForcedScan<'s> {
     pub(super) fn of(
-        input: &ScanInput<'s, '_>,
         plan: &'s ForcedPlan,
         query: &'s QueryStat,
         how: Forcing<'s>,
         forced_at: Option<&str>,
         scan: SeekableScan<'s>,
+        impact: QueryImpact,
     ) -> ForcedScan<'s> {
         // "Forced before the index existed" only where something dates the index as new (a scan saw it appear, or
         // the database dated a change to its table), and not to before the forcing. SQL Server doesn't say which time
@@ -153,31 +152,24 @@ impl<'s> ForcedScan<'s> {
             (Some(created), Some(forced)) => created <= forced + ZONE_UNKNOWN_SECONDS,
             _ => false,
         };
-        let impact = input.impact(query);
         ForcedScan {
             plan,
             query,
             how,
             newer: scan.index.created_at_latest.as_deref().filter(|at| !before_forcing(at)),
             scan,
-            severity: match &impact {
-                Some(impact) => impact.severity,
-                None => Severity::Medium,
-            },
             impact,
         }
     }
 }
 
 pub(super) fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
-    let ForcedScan { plan, query, scan, .. } = forced;
+    let ForcedScan { plan, query, scan, impact, .. } = forced;
     let mut d = tuning_decision(format!("forced-scan:{}", plan.query_id), SubjectKind::Query, &plan.query_id);
     d.facts.cause = Some(FindingCause::ForcedPlanScan);
-    if let Some(impact) = &forced.impact {
-        d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
-        d.evidence.impact.db_time_share = Some(impact.share);
-        d.evidence.impact.time_ms_per_day = impact.per_day_ms;
-    }
+    d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
+    d.evidence.impact.db_time_share = Some(impact.share);
+    d.evidence.impact.time_ms_per_day = impact.per_day_ms;
     d.evidence.metrics = vec![
         text_metric(key!("check.tuning_advice.metric.forced_plan"), &plan.plan_id),
         text_metric(key!("check.tuning_advice.metric.index_that_could_seek"), &scan.index.name),
@@ -241,12 +233,8 @@ pub(super) fn forced_scan_words(
         ));
     }
     f.summary = summary.join(" ");
-    if let Some(impact) = &forced.impact {
-        f.impact_label = culprit_model::format::database_time_share(impact.share);
-        f.impact_label_key = key!("support.impact.share").into();
-    } else {
-        f.impact_label = t!("check.tuning_advice.forced_scan.impact");
-    }
+    f.impact_label = culprit_model::format::database_time_share(forced.impact.share);
+    f.impact_label_key = key!("support.impact.share").into();
     f.query_notes = vec![Some(t!("check.tuning_advice.forced_scan.note", table = &scan.table))];
     f.fix = Some(Fix {
         summary: t!("check.tuning_advice.forced_scan.fix", index = index),

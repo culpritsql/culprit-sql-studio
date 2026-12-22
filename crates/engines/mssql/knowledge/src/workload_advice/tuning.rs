@@ -401,10 +401,12 @@ fn tuning_cases<'s>(input: &ScanInput<'s, '_>) -> Vec<TuningCase<'s>> {
             false if p.forcing.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("MANUAL")) => Forcing::Hand,
             false => Forcing::Unknown,
         };
-        match indexed
-            .and_then(|(position, q)| forced_plans::seekable_scan(input, position, q, &p.plan_id).map(|scan| (q, scan)))
-        {
-            Some((q, scan)) => out.push(TuningFinding::ForcedScan(ForcedScan::of(input, p, q, how, forced_at, scan))),
+        let forced_scan = indexed.and_then(|(position, query)| {
+            let scan = forced_plans::seekable_scan(input, position, query, &p.plan_id)?;
+            Some(ForcedScan::of(p, query, how, forced_at, scan, input.impact(query)?))
+        });
+        match forced_scan {
+            Some(scan) => out.push(TuningFinding::ForcedScan(scan)),
             None => kept.push(Forced {
                 plan: p,
                 query: indexed.map(|(_, query)| query),
@@ -808,7 +810,7 @@ impl<'a> TuningCase<'a> {
             TuningFinding::DropIndex(drop) => index_advice::drop_index_verdict(drop),
             TuningFinding::ForcePlan(plan) => verdict(Category::Queries, plan.severity, Confidence::High),
             TuningFinding::ForcingFails(plan) => verdict(Category::Queries, plan.severity, Confidence::High),
-            TuningFinding::ForcedScan(plan) => verdict(Category::Queries, plan.severity, Confidence::Medium),
+            TuningFinding::ForcedScan(plan) => verdict(Category::Queries, plan.impact.severity, Confidence::Medium),
             TuningFinding::ForcedPlans(_) => Verdict {
                 actionability: Actionability::Information,
                 ..verdict(Category::Queries, Severity::Low, Confidence::High)

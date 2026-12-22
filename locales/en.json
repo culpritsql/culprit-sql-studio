@@ -2525,7 +2525,6 @@
   "check.tuning_advice.forced_plans.verify": "Re-scan after unforcing one: its query's average duration stays the same or drops.",
   "check.tuning_advice.forced_scan.columns_it_returns": "the columns it returns",
   "check.tuning_advice.forced_scan.fix": "Unforce it, so SQL Server compiles a plan that can seek {index}. If automatic plan correction is on and the new plan turns out slower, it forces a plan again, chosen among the plans it has seen since.",
-  "check.tuning_advice.forced_scan.impact": "Forced plan",
   "check.tuning_advice.forced_scan.lookups": "{index} doesn't hold {columns}, so a seek would look each row it finds up in the table: still far less than reading every row for the {kept} it keeps.",
   "check.tuning_advice.forced_scan.newer": "{index} may be new (Culprit dates it to {date} at the latest), so this plan was most likely forced before it existed.",
   "check.tuning_advice.forced_scan.note": "Scans {table} under the forced plan.",
