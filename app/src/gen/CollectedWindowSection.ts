@@ -5,6 +5,7 @@ import type { CollectedWindowComparison } from "./CollectedWindowComparison";
 import type { CollectedWindowInput } from "./CollectedWindowInput";
 import type { DerivedContextIssue } from "./DerivedContextIssue";
 import type { DerivedInputReference } from "./DerivedInputReference";
+import type { DiagnosticEvidenceRef } from "./DiagnosticEvidenceRef";
 import type { PublishedResourceWindow } from "./PublishedResourceWindow";
 
 export type CollectedWindowSection<Workload, Finding, Identity> = { analysis_id: string, scope_id: string, 
@@ -15,7 +16,12 @@ native_scope_qualified: boolean, population: CollectedQueryPopulation,
 /**
  * Whole native intervals; an edge is never prorated to the requested time.
  */
-observed: PublishedResourceWindow, inputs: Array<CollectedWindowInput>, catalog_inputs: Array<DerivedInputReference>, context_issues: Array<DerivedContextIssue>, analysis: CollectedQueryAnalysisResult<Workload, Finding>, 
+observed: PublishedResourceWindow, inputs: Array<CollectedWindowInput>, catalog_inputs: Array<DerivedInputReference>, context_issues: Array<DerivedContextIssue>, 
+/**
+ * Definition ID to the verified original row for a measured plan variant. Large windows
+ * can open these individually through the artifact reader without embedding every tree.
+ */
+plan_references: { [key in string]: DiagnosticEvidenceRef }, analysis: CollectedQueryAnalysisResult<Workload, Finding>, 
 /**
  * Whole, compatible native periods use the same original statistics and existing change rules.
  */

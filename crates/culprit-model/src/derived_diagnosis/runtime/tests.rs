@@ -1,5 +1,5 @@
 use super::{
-    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, MAX_EXACT_COUNT, MeasurementValue,
+    CapturedTotals, CollectedAnalysisLimit, CollectedRuntimeTimeTotal, MAX_EXACT_COUNT, MeasurementValue, ReadUnits,
     RuntimeMeasurement, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, RuntimeSummary, StatementOrigin,
     StatementReferences, TelemetryInterval,
 };
@@ -8,6 +8,8 @@ use crate::{
     runtime_measurement::{NativeDefinitionReference, NativeMeasurementKey},
 };
 use std::convert::Infallible;
+
+const READ_UNITS: ReadUnits = ReadUnits { page_bytes: Some(8192) };
 
 fn interval() -> TelemetryInterval {
     TelemetryInterval {
@@ -53,7 +55,8 @@ fn weight_only_measured_fragments_and_preserve_unprojected_spread() {
     second.last_execution_at = Some("2026-01-01T00:00:00.000000003Z".into());
     let mut limits = Vec::new();
     let rows = [(Some("a"), &first), (Some("b"), &second)];
-    let aggregate = RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), &mut limits).unwrap().unwrap();
+    let aggregate =
+        RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits).unwrap().unwrap();
     assert_eq!(aggregate.stats.known_runtime(), Some((5.0, 80.0, 16.0)));
     assert_eq!(aggregate.stats.min_ms, None);
     assert_eq!(aggregate.stats.max_ms, Some(22.0));
@@ -102,8 +105,54 @@ fn a_fragment_outside_its_native_window_never_becomes_a_workload() {
     assert!(CapturedTotals::from_measurements(&interval(), [&row], |_| Ok(None)).unwrap().is_none());
     let mut limits = Vec::new();
     let rows = [(Some("fragment"), &row)];
-    assert!(RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), &mut limits).unwrap().is_none());
+    assert!(
+        RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits).unwrap().is_none()
+    );
     assert_eq!(limits.len(), 1);
     assert_eq!(limits[0].record_id.as_deref(), Some("fragment"));
     assert_eq!(limits[0].reason, CollectedAnalysisLimit::RuntimeBounds);
+}
+
+#[test]
+fn read_counts_weight_each_population_once_and_retain_a_measured_zero() {
+    for unit in [RuntimeMetricUnit::Count, RuntimeMetricUnit::Pages { bytes_per_page: 8192 }] {
+        let mut first = fragment("first", 2, 10.0);
+        let mut second = fragment("second", 3, 5.0);
+        for (row, average) in [(&mut first, 3.5), (&mut second, 2.0)] {
+            row.metrics.push(RuntimeMetric::average(RuntimeMetricKey::LogicalReads, unit, average));
+            row.metrics.push(RuntimeMetric::average(RuntimeMetricKey::PhysicalReads, unit, 0.0));
+            assert!(row.is_valid());
+        }
+        let rows = [(Some("a"), &first), (Some("b"), &second)];
+        let mut limits = Vec::new();
+        let total = RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits)
+            .unwrap()
+            .unwrap();
+        assert_eq!((total.logical_reads, total.physical_reads), (Some(13.0), Some(0.0)));
+        assert!(limits.is_empty());
+    }
+}
+
+#[test]
+fn incompatible_or_absent_reads_do_not_create_partial_totals_or_hide_runtime() {
+    let mut first = fragment("first", 2, 10.0);
+    first.metrics.push(RuntimeMetric::average(RuntimeMetricKey::LogicalReads, RuntimeMetricUnit::Count, 5.0));
+    for unit in [None, Some(RuntimeMetricUnit::Bytes), Some(RuntimeMetricUnit::Pages { bytes_per_page: 4096 })] {
+        let mut second = fragment("second", 3, 5.0);
+        if let Some(unit) = unit {
+            second.metrics.push(RuntimeMetric::average(RuntimeMetricKey::LogicalReads, unit, 7.0));
+        }
+        assert!(second.is_valid());
+        let rows = [(Some("a"), &first), (Some("b"), &second)];
+        let mut limits = Vec::new();
+        let total = RuntimeSummary::aggregate(&interval(), "group", rows.into_iter(), READ_UNITS, &mut limits)
+            .unwrap()
+            .unwrap();
+        assert_eq!(total.stats.known_runtime(), Some((5.0, 35.0, 7.0)));
+        assert_eq!((total.logical_reads, total.physical_reads), (None, None));
+        if unit.is_some() {
+            assert_eq!(limits[0].reason, CollectedAnalysisLimit::MetricNotProjected);
+            assert_eq!(limits[0].record_id.as_deref(), Some("b"));
+        }
+    }
 }

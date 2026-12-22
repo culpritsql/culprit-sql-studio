@@ -147,10 +147,38 @@ impl PeriodAccumulator {
     }
 }
 
+/// Native read counts keep the engine's unit. A byte total is not a read count,
+/// and explicit pages must agree with the database owner's page size.
+#[derive(Clone, Copy)]
+pub struct ReadUnits {
+    page_bytes: Option<u32>,
+}
+
+impl ReadUnits {
+    pub fn for_engine(owner: crate::Engine) -> Self {
+        let profile = owner.spec();
+        let page_bytes = match profile.statement_metrics().reads {
+            crate::statement_metrics::ReadUnit::Pages => profile.page_size_kb().and_then(|kb| kb.checked_mul(1024)),
+            _ => None,
+        };
+        Self { page_bytes }
+    }
+
+    fn count(self, value: f64, unit: RuntimeMetricUnit) -> Option<f64> {
+        match unit {
+            RuntimeMetricUnit::Count => Some(value),
+            RuntimeMetricUnit::Pages { bytes_per_page } if self.page_bytes == Some(bytes_per_page) => Some(value),
+            _ => None,
+        }
+    }
+}
+
 pub struct RuntimeSummary {
     pub stats: PeriodStats,
     pub cpu: Option<f64>,
     pub rows: Option<f64>,
+    pub logical_reads: Option<f64>,
+    pub physical_reads: Option<f64>,
     pub first: Option<String>,
     pub last: Option<String>,
     pub stddev: Option<f64>,
@@ -182,10 +210,12 @@ impl RuntimeSummary {
         interval: &TelemetryInterval,
         id: &str,
         fragments: impl ExactSizeIterator<Item = (Option<&'a str>, &'a RuntimeMeasurement<P>)>,
+        reads: ReadUnits,
         limitations: &mut Vec<CollectedAnalysisLimitation>,
     ) -> Result<Option<Self>> {
         let mut period = PeriodAccumulator::empty();
         let (mut cpu, mut rows) = (Some(0.0), Some(0.0));
+        let (mut logical_reads, mut physical_reads) = (Some(0.0), Some(0.0));
         let (mut first, mut last) = (None, None);
         let (mut has_first, mut has_last) = (true, true);
         let multiple = fragments.len() > 1;
@@ -214,14 +244,9 @@ impl RuntimeSummary {
             rows = optional_total(rows, row.metric(&RuntimeMetricKey::Rows), n, |value, unit| {
                 (unit == RuntimeMetricUnit::Count).then_some(value)
             });
-            if (row.metric(&RuntimeMetricKey::CpuTime).is_some() && cpu.is_none())
-                || (row.metric(&RuntimeMetricKey::Rows).is_some() && rows.is_none())
-            {
-                limitations.push(CollectedAnalysisLimitation::new(
-                    record_id.map(str::to_owned),
-                    CollectedAnalysisLimit::MetricNotProjected,
-                ));
-            }
+            let count = |value, unit| reads.count(value, unit);
+            logical_reads = optional_total(logical_reads, row.metric(&RuntimeMetricKey::LogicalReads), n, count);
+            physical_reads = optional_total(physical_reads, row.metric(&RuntimeMetricKey::PhysicalReads), n, count);
             if let Some(value) = duration.standard_deviation {
                 stddev = duration.unit.milliseconds(value);
             }
@@ -229,14 +254,13 @@ impl RuntimeSummary {
             has_last &= row.last_execution_at.is_some();
             first = extreme(first, row.first_execution_at.as_deref(), true)?;
             last = extreme(last, row.last_execution_at.as_deref(), false)?;
-            if row.metrics.iter().any(|metric| {
-                !matches!(
-                    metric.key,
-                    RuntimeMetricKey::Duration
-                        | RuntimeMetricKey::CpuTime
-                        | RuntimeMetricKey::Rows
-                        | RuntimeMetricKey::TemporaryStorage
-                )
+            if row.metrics.iter().any(|metric| match metric.key {
+                RuntimeMetricKey::Duration | RuntimeMetricKey::TemporaryStorage => false,
+                RuntimeMetricKey::CpuTime => cpu.is_none(),
+                RuntimeMetricKey::Rows => rows.is_none(),
+                RuntimeMetricKey::LogicalReads => logical_reads.is_none(),
+                RuntimeMetricKey::PhysicalReads => physical_reads.is_none(),
+                _ => true,
             }) {
                 limitations.push(CollectedAnalysisLimitation::new(
                     record_id.map(str::to_owned),
@@ -262,6 +286,8 @@ impl RuntimeSummary {
             stats: period.finish(),
             cpu,
             rows,
+            logical_reads,
+            physical_reads,
             first: has_first.then_some(first).flatten(),
             last: has_last.then_some(last).flatten(),
             stddev,

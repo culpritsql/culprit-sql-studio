@@ -1,4 +1,5 @@
 //! Exact intervals from one outbox can supersede each other. Arrival order has no authority.
+use super::history::index::HistorySource;
 use super::{NativeInterval, invalid};
 use chrono::{DateTime, FixedOffset};
 use culprit_model::{Counter, Result, TelemetryInterval, error_detail::DeliveryProblem, locate_error};
@@ -13,6 +14,32 @@ pub(super) struct WindowSelection {
     pub selected: Vec<usize>,
     pub superseded: Vec<CollectedWindowSupersession>,
     pub gaps: Vec<CollectedWindowGap>,
+}
+
+/// Use authenticated publication metadata to avoid downloading every successive
+/// enrichment of an hour. Only the same comparable revisions that the full
+/// window resolver would discard may be skipped. Selected rows still require
+/// the usual membership, payload and interval proofs.
+pub fn history_supersessions<'a, D: HistorySource>(
+    requested: &culprit_protocol::PublishedResourceWindow,
+    originals: impl ExactSizeIterator<Item = (&'a DiagnosticCaptureRef, &'a D::Source)>,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<Vec<CollectedWindowSupersession>>
+where
+    D::Source: 'a,
+{
+    let bounds = requested.bounds().ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+    if originals.len() > culprit_protocol::MAX_COLLECTED_WINDOW_INPUTS {
+        return Err(DeliveryProblem::Capacity.error());
+    }
+    let mut candidates = Candidates::default();
+    for (index, (receipt, source)) in originals.enumerate() {
+        check()?;
+        let history = D::query_source(source)?.ok_or_else(|| locate_error!(invalid()))?;
+        let interval = NativeInterval { captured: D::captured_range(source)?, qualified: history.qualified() };
+        candidates.include(index, receipt, true, Some(interval), &bounds)?;
+    }
+    Ok(candidates.select(check)?.superseded)
 }
 
 #[derive(Default)]

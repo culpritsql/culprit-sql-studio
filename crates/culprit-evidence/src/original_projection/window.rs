@@ -23,6 +23,7 @@ mod revisions;
 pub mod scope;
 mod sections;
 use revisions::WindowSelection;
+pub use revisions::history_supersessions;
 pub use sections::{SelectedWindow, WindowCatalog};
 
 #[cfg(test)]

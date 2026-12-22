@@ -1,5 +1,8 @@
 //! Candidate filters never establish original native identity or incident causality.
-use super::AdxReadStore;
+use super::{
+    AdxReadStore,
+    cursor::{self, Key},
+};
 use crate::client::QueryRequest;
 use culprit_evidence::analytical::{
     evidence::{IncidentCandidatePosition, IncidentCandidateSelection, IncidentDiscoveryRequest},
@@ -50,7 +53,15 @@ pub(super) async fn read(
             "pAfterOrdinal:long",
         ]);
         cursor_parameters(&mut parameters, &cursor.position);
-        format!("| where {}\n", after_predicate())
+        cursor::after(&[
+            Key::Text("EpisodeId", "pAfterEpisode"),
+            Key::Number("ControllerVersion", "pAfterController"),
+            Key::Number("strlen(tostring(Revision))", "pAfterDigits"),
+            Key::Text("tostring(Revision)", "pAfterRevision"),
+            Key::Text("RangeId", "pAfterRange"),
+            Key::Text("BatchId", "pAfterBatch"),
+            Key::Number("RowOrdinal", "pAfterOrdinal"),
+        ])
     } else {
         String::new()
     };
@@ -87,28 +98,4 @@ fn cursor_parameters(parameters: &mut BTreeMap<String, Value>, position: &Incide
         ("pAfterBatch".into(), json!(position.batch_id)),
         ("pAfterOrdinal".into(), json!(position.row_ordinal)),
     ]);
-}
-fn after_predicate() -> String {
-    let components = [
-        ("EpisodeId", "pAfterEpisode"),
-        ("ControllerVersion", "pAfterController"),
-        ("strlen(tostring(Revision))", "pAfterDigits"),
-        ("tostring(Revision)", "pAfterRevision"),
-        ("RangeId", "pAfterRange"),
-        ("BatchId", "pAfterBatch"),
-        ("RowOrdinal", "pAfterOrdinal"),
-    ];
-    components
-        .iter()
-        .enumerate()
-        .map(|(index, (field, parameter))| {
-            let mut equal = components[..index]
-                .iter()
-                .map(|(field, parameter)| format!("{field} == {parameter}"))
-                .collect::<Vec<_>>();
-            equal.push(format!("{field} > {parameter}"));
-            format!("({})", equal.join(" and "))
-        })
-        .collect::<Vec<_>>()
-        .join(" or ")
 }

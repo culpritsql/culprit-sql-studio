@@ -19,6 +19,9 @@ pub enum WarehouseWindowView {
     PublishedAnswers,
     /// Full compatible native workload interpretation, within the SAME unchanged action limits.
     CompatibleWorkload,
+    /// Interpret only published query history intervals. Activity and other sources
+    /// are outside the requested population and must not consume this read's budget.
+    QueryHistory,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
@@ -40,7 +43,7 @@ impl WarehouseWindowQuery {
         self.resource.validate()?;
         if self.page_rows == 0
             || self.page_rows > MAX_WAREHOUSE_WINDOW_PAGE_ROWS
-            || self.view == WarehouseWindowView::CompatibleWorkload && self.after.is_some()
+            || self.view != WarehouseWindowView::PublishedAnswers && self.after.is_some()
         {
             return Err(DeliveryProblem::InvalidContract.error());
         }

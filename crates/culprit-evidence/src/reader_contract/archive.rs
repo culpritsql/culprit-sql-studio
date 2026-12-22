@@ -1,9 +1,6 @@
 //! Structural views of already authenticated native evidence for read-only replay.
 //! Bindings have no reader or credential access. Warehouse owns every selection and read budget.
-use crate::analytical::{
-    evidence::{EvidenceCapture, EvidenceDomain},
-    publication::PublishedSource,
-};
+use crate::analytical::{evidence::EvidenceCapture, publication::PublishedSource};
 use culprit_model::{
     Engine, EngineId, EngineOwners, Result, Roster, SharedResourceKind, TelemetryInterval,
     derived_diagnosis::DerivedCatalogProvenance, plan::DefinitionPayload,
@@ -221,7 +218,9 @@ pub type WindowReport<D> = culprit_protocol::WarehouseWindowReport<
 >;
 
 /// Native associations are fixed at composition. Only the authenticated read owner supplies these rows.
-pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self::Collection>> {
+pub trait ArchiveDomain:
+    crate::original_projection::window::history::index::HistorySource<Source: ArchiveSource<Collection = Self::Collection>>
+{
     type Collection: Serialize + Send + Sync;
     type Incident: ArchivedIncident;
     type Finding: ArchivedFinding;
@@ -264,6 +263,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
     fn workload(
         captures: &[&EvidenceCapture<Self>],
         window: &PublishedResourceWindow,
+        superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
         pipeline: &Self::Pipeline,
         roster: &Roster,
         check: &dyn Fn() -> Result<()>,
@@ -275,4 +275,7 @@ pub trait ArchiveDomain: EvidenceDomain<Source: ArchiveSource<Collection = Self:
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Option<Self::Telemetry>>;
     fn prepare_window(report: &mut WindowReport<Self>);
+
+    /// Keep a large window readable by leaving retrievable plan trees in the archive.
+    fn defer_window_plans(report: &mut WindowReport<Self>);
 }

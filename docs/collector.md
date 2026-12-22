@@ -1376,6 +1376,28 @@ policy limit what the database exposes. The collector does not change either set
    five minutes before the next expected close. Older intervals get up to 12 minutes per turn.
    A recompile can trigger one further pass within the original deadline.
 
+The workload view separates application queries from internal and monitoring statements. For each
+query and plan it weights average logical reads by the execution count of each fragment. Physical
+reads are available at query level. Missing values or incompatible units leave a gap in that total.
+SQL Server reports these reads in 8 KiB pages. Remote page-server reads remain a separate measure.
+
+For Top SQL, request the `query-history` window view. The archive limits discovery to query
+history, verifies the original source and native time bounds, then skips superseded revisions before
+loading their rows. Only an unambiguous later receipt from the same outbox and qualified interval
+can replace an earlier one. The reply retains the superseded receipts. A range crossing a native
+boundary includes the whole interval and reports the extra coverage.
+
+Each section maps measured variant IDs to exact plan records in `plan_references` when a definition
+is available. A large window can omit the inline parsed trees to stay within the 16 MiB response limit.
+Open a selected plan with the archive artifact reader using the same resource and its single reference.
+This needs no access to the monitored database. If the warehouse holds only a preview, an explicit
+recovery read still requires the retained object and permission to read it.
+
+The default 32 MiB input budget covers the whole request. For each read, the archive charges the
+larger of the response size and the size of the expanded compressed definitions. Opening more
+intervals does not renew the allowance. Narrow the window if it still exceeds the budget after
+revision selection.
+
 The 60-second poll target is independent of Query Store. Body batches yield to other databases and
 incident deadlines. Use the actual coverage, statement costs and lag to size a pool. An empty set of
 retained deadlock graphs cannot prove that no deadlock occurred.

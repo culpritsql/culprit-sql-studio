@@ -42,8 +42,8 @@ mod incidents;
 pub mod queries;
 
 // Advance this policy when retained interpretation changes, including builds sharing a package version.
-// Revision 29 binds findings and changes to their assessed originals and preserves native label recipes.
-pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-29");
+// Revision 30 admits measured logical and physical reads when replaying query history.
+pub const BUILTIN_RULES_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "/retained-diagnosis-30");
 
 pub struct ChecksSynthesizer {
     pipeline: Arc<culprit_core::analysis::Pipeline>,

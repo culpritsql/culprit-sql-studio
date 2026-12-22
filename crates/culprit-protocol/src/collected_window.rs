@@ -1,13 +1,14 @@
 //! Whole native intervals and their coverage travel unchanged through replay and comparison.
 use crate::{
-    DiagnosticCaptureRef, PublishedResourceWindow, collected_analysis::CollectedQueryAnalysisResult,
-    derived_diagnosis::DerivedInputReference,
+    DiagnosticCaptureRef, DiagnosticEvidenceRef, PublishedResourceWindow,
+    collected_analysis::CollectedQueryAnalysisResult, derived_diagnosis::DerivedInputReference,
 };
 use culprit_model::{
     derived_diagnosis::{CollectedQueryInput, CollectedQueryPopulation, DerivedContextIssue},
     time::TelemetryInterval,
 };
 use serde::Serialize;
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
@@ -99,6 +100,9 @@ pub struct CollectedWindowSection<Workload, Finding, Identity> {
     pub inputs: Vec<CollectedWindowInput>,
     pub catalog_inputs: Vec<DerivedInputReference>,
     pub context_issues: Vec<DerivedContextIssue>,
+    /// Definition ID to the verified original row for a measured plan variant. Large windows
+    /// can open these individually through the artifact reader without embedding every tree.
+    pub plan_references: BTreeMap<String, DiagnosticEvidenceRef>,
     pub analysis: CollectedQueryAnalysisResult<Workload, Finding>,
     /// Whole, compatible native periods use the same original statistics and existing change rules.
     pub comparison: CollectedWindowComparison<Identity>,
@@ -112,6 +116,21 @@ pub struct CollectedQueryWindowAnalysis<Workload, Finding, Identity> {
     pub sections: Vec<CollectedWindowSection<Workload, Finding, Identity>>,
     pub superseded: Vec<CollectedWindowSupersession>,
     pub gaps: Vec<CollectedWindowGap>,
+}
+
+impl<P, C, V, W, F, I> CollectedQueryWindowAnalysis<culprit_model::workload::Workload<P, C, V, W>, F, I> {
+    /// Once ranking and comparison are complete, a large response can leave the
+    /// parsed tree at its source. Preserve every variant and every measurement.
+    pub fn defer_referenced_plans(&mut self) {
+        for section in &mut self.sections {
+            let Some(workload) = &mut section.analysis.workload else { continue };
+            for query in &mut workload.queries {
+                if query.plan_id.as_ref().is_some_and(|id| section.plan_references.contains_key(id)) {
+                    query.plan = None;
+                }
+            }
+        }
+    }
 }
 
 impl CollectedComparisonGap {

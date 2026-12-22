@@ -573,6 +573,26 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
 }
 
 #[tokio::test]
+async fn query_history_only_admits_the_measured_window_and_excludes_adjacent_hours() {
+    let (service, manifest) = archive(culprit_portable_roster::engine_ids::MSSQL, Some(SHOWPLAN)).await;
+    let (_, mut request, _) = queries(&service, &manifest).await;
+    request.view = WarehouseWindowView::QueryHistory;
+    let token = CancellationToken::new();
+    let report = service.window(&request, EvidenceReadBudget::default(), &token).await.unwrap();
+    assert_eq!(report.originals.len(), 1);
+    assert!(report.telemetry.is_none());
+    let WindowWorkload::Evaluated { analysis } = report.workload else { panic!() };
+    assert!(!analysis.sections.is_empty());
+    for (from, until) in [(5, 6), (7, 8)] {
+        request.window = crate::capture_fixtures::window::window(from, until);
+        let report = service.window(&request, EvidenceReadBudget::default(), &token).await.unwrap();
+        assert!(report.originals.is_empty());
+        let WindowWorkload::Evaluated { analysis } = report.workload else { panic!() };
+        assert!(analysis.sections.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_interpretation() {
     let (service, manifest) = archive(culprit_portable_roster::engine_ids::POSTGRES, None).await;
     let (artifact, window, capture) = queries(&service, &manifest).await;

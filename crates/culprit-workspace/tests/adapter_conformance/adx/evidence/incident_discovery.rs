@@ -70,6 +70,9 @@ async fn exact_episode_cursor_does_not_narrow_unsigned_revisions_or_reuse_a_fore
     {
         let requests = query.requests.lock().unwrap();
         assert!(requests[0].text.contains("strlen(tostring(Revision))"));
+        assert!(requests[0].text.contains("strcmp(tostring(Revision), pAfterRevision) > 0"));
+        assert!(requests[0].text.contains("BatchId == pAfterBatch and RowOrdinal > pAfterOrdinal"));
+        assert!(requests[0].text.contains("ControllerVersion > pAfterController"));
         assert!(!requests[0].text.contains(&u64::MAX.to_string()));
     }
     request.recorded_before = "2020-01-01T15:00:00Z".into();

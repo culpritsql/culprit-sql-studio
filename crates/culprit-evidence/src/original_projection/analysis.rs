@@ -58,6 +58,19 @@ pub fn output_bytes(value: &impl Serialize, limit: usize) -> Result<usize> {
     json_size(value, limit).map_err(output_size_error)
 }
 
+/// Give a large report one chance to replace inline detail with its verified
+/// references. Every remaining field still pays the same exact byte budget.
+pub fn fit_output<T: Serialize>(value: &mut T, limit: usize, compact: impl FnOnce(&mut T)) -> Result<()> {
+    match json_size(value, limit) {
+        Ok(_) => Ok(()),
+        Err(JsonSizeError::LimitExceeded) => {
+            compact(value);
+            output_bytes(value, limit).map(|_| ())
+        }
+        Err(error) => Err(output_size_error(error)),
+    }
+}
+
 fn output_size_error(error: JsonSizeError) -> culprit_model::error::Error {
     match error {
         JsonSizeError::LimitExceeded => DeliveryProblem::Capacity

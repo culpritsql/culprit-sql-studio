@@ -1,5 +1,8 @@
 //! Bounded Kusto search of existing publication rows. Labels come from authenticated original metadata later.
-use super::AdxReadStore;
+use super::{
+    AdxReadStore,
+    cursor::{self, Key},
+};
 use crate::client::QueryRequest;
 use culprit_evidence::analytical::{
     evidence::{PublishedResourceClock, PublishedResourceQuery},
@@ -35,9 +38,9 @@ pub(super) async fn read(
     let content = if let Some(kind) = request.content.observation_kind() {
         declarations.push("pObservation:string");
         parameters.insert("pObservation".into(), json!(kind));
-        "| where tostring(SourceDescription.observation.kind) == pObservation\n"
+        format!("| where {} == pObservation\n", super::OBSERVATION_KIND)
     } else {
-        ""
+        String::new()
     };
     let window = if let Some(window) = &request.selection.window {
         declarations.extend(["pFrom:datetime", "pUntil:datetime"]);
@@ -58,9 +61,13 @@ pub(super) async fn read(
             ("pAfterSource".into(), json!(cursor.position.source_id)),
             ("pAfterRange".into(), json!(cursor.position.range_id)),
         ]);
-        "| where ResourceId > pAfterResource or (ResourceId == pAfterResource and SourceId > pAfterSource) or (ResourceId == pAfterResource and SourceId == pAfterSource and RangeId > pAfterRange)\n"
+        cursor::after(&[
+            Key::Text("ResourceId", "pAfterResource"),
+            Key::Text("SourceId", "pAfterSource"),
+            Key::Text("RangeId", "pAfterRange"),
+        ])
     } else {
-        ""
+        String::new()
     };
     let columns = schema.columns().iter().map(|column| column.name.as_str()).collect::<Vec<_>>().join(", ");
     let text = format!(

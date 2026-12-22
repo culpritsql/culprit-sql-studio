@@ -15,7 +15,7 @@ use culprit_protocol::{
     derived_diagnosis::DerivedInputReference,
 };
 
-pub const RULES_VERSION: &str = "native-window-3";
+pub const RULES_VERSION: &str = "native-window-4";
 
 pub struct SectionIdentity {
     pub scope_id: String,

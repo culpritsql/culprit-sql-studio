@@ -88,6 +88,66 @@ async fn versioned_sql_and_plans_read_back_complete_and_redacted_with_recovery_d
 }
 
 #[tokio::test]
+async fn a_workload_plan_link_reopens_just_its_verified_adx_definition_without_blob() {
+    use crate::capture_fixtures::window as history_fixture;
+    use culprit_portable_roster::engine_ids::MSSQL;
+    use culprit_protocol::{CollectionTarget, QueryHistoryDescription};
+
+    let (mut source, mut records) = history_fixture::case(6, Some("orders-generation"));
+    let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+    database.engine = MSSQL;
+    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
+    history
+        .native_properties
+        .insert(QueryHistoryDescription::DEFINITION_MODE.into(), QueryHistoryDescription::VERSIONED_DEFINITIONS.into());
+    let (_, definitions) = versioned_definitions(MSSQL);
+    let TelemetryRecord::PlanDefinition(definition) = &definitions[1] else { panic!() };
+    for row in &mut records {
+        if let TelemetryRecord::PlanDefinition(plan) = row {
+            plan.plan = definition.plan.clone();
+            plan.source_text_bytes.clone_from(&definition.source_text_bytes);
+        }
+    }
+    history_fixture::rebind(&source, &mut records);
+    let SourceObservation::QueryHistory(history) = &source.observation else { panic!() };
+    let window = culprit_protocol::PublishedResourceWindow {
+        from: history.interval.from.clone(),
+        until: history.interval.until.clone(),
+    };
+    let fixture = Fixture::new(source, records).await;
+    let opens = fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst);
+    fixture.reply_families(FAMILIES, budget().page_rows as usize);
+    let result = fixture.reader().read_capture(&fixture.range, FAMILIES, budget(), None).await.unwrap();
+    let mut analysis = culprit_core::retained_synthesis::collected_evidence::analyze_window_with_in(
+        &[&result],
+        &window,
+        &culprit_core::analysis::Pipeline::builtin(),
+        crate::fixture_admission::fixture_roster(),
+        &|| Ok(()),
+    )
+    .unwrap();
+    analysis.defer_referenced_plans();
+    let section = &analysis.sections[0];
+    let workload = section.analysis.workload.as_ref().unwrap();
+    let query = workload.queries.iter().find(|query| query.plan_id.is_some()).unwrap();
+    assert!(query.plan.is_none());
+    let reference = &section.plan_references[query.plan_id.as_ref().unwrap()];
+    let rows = fixture.rows_for(EvidenceFamily::PlanDefinitions);
+    fixture.replies(vec![vec![rows[reference.row_ordinal as usize].clone()]]);
+    let selected =
+        fixture.reader().read_records(&fixture.range, std::slice::from_ref(reference), budget(), None).await.unwrap();
+    assert!(selected.is_selection_complete());
+    assert_eq!(selected.metrics().returned_rows, 1);
+    let actual = selected.selected(reference).unwrap().unwrap().row();
+    let TelemetryRecord::PlanDefinition(plan) = &actual.record else { panic!() };
+    let DefinitionPayload::Available { text, .. } = &plan.plan else { panic!() };
+    assert!(text.contains("ShowPlanXML"));
+    assert!(!text.contains("private-archive-literal"));
+    assert_eq!(Some(&plan.identity), query.native_plan_identity.as_ref());
+    assert_eq!(fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst), opens);
+}
+
+#[tokio::test]
 async fn explicit_native_cohorts_preserve_every_definition_fragment_and_population_boundary() {
     for (case, source, records) in crate::capture_fixtures::query_cohorts::query_cohort_evidence_cases() {
         let fixture = Fixture::new(source.clone(), records.clone()).await;

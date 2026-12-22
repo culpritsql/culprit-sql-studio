@@ -98,33 +98,24 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
-pub struct ArchiveWebApp {
+/// Read-only archive operations for a host that has already authorized the caller.
+/// The host owns authentication, access to the selected resource and request concurrency.
+/// This service verifies the archive revision, validates evidence and redacts the reply.
+pub struct ArchiveApi {
     roster: Arc<culprit_model::Roster>,
     connection: WarehouseConnectionInfo,
     incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
     fleet: Arc<dyn WarehouseFleetReader>,
-    ui_dist: Option<PathBuf>,
-    require_auth_header: Option<String>,
-    public_origins: Vec<PublicOrigin>,
 }
 
-impl ArchiveWebApp {
+impl ArchiveApi {
     pub fn new(
         connection: WarehouseConnectionInfo,
         incidents: Arc<dyn WarehouseIncidentReader<BuiltinWarehouseReplies>>,
         fleet: Arc<dyn WarehouseFleetReader>,
-        options: ArchiveWebOptions,
         roster: Arc<culprit_model::Roster>,
     ) -> Self {
-        Self {
-            roster,
-            connection,
-            incidents,
-            fleet,
-            ui_dist: options.ui_dist,
-            require_auth_header: options.require_auth_header.map(|h| h.to_ascii_lowercase()),
-            public_origins: options.public_origins,
-        }
+        Self { roster, connection, incidents, fleet }
     }
 
     pub fn connection_info_from_config(
@@ -155,41 +146,20 @@ impl ArchiveWebApp {
 
     pub async fn dispatch(
         &self,
-        local: SocketAddr,
         method: &str,
-        target: &str,
-        headers: &BTreeMap<String, String>,
+        path: &str,
+        language: Option<&str>,
         body: &[u8],
         cancellation: &CancellationToken,
     ) -> HttpResponse {
-        let path = match request_policy::checked_request_path(local, &self.public_origins, method, target, headers) {
-            Ok(path) => path,
-            Err(refusal) => return refusal.response(),
-        };
-        if path == "/healthz" && method == "GET" {
-            return json_ok(&serde_json::json!({ "ok": true, "mode": "archive-web" }));
+        if body.len() > MAX_HTTP_BODY_BYTES {
+            return HttpResponse { status: 413, content_type: "text/plain; charset=utf-8", body: Vec::new() };
         }
-        if let Some(required) = &self.require_auth_header {
-            let authenticated = headers.get(required).is_some_and(|value| !value.trim().is_empty());
-            if !authenticated {
-                return json_error(401, &Error::new(ErrorCode::PermissionDenied, t!("archive_web.http.unauthorized")));
-            }
-        }
-        if path.starts_with("/api/") {
-            let request = ApiRequest::new(&self.connection.reference, headers, body, cancellation);
-            return culprit_model::i18n::scope_async(request.language, async {
-                self.dispatch_api(method, path, &request).await.unwrap_or_else(ApiFailure::response)
-            })
-            .await;
-        }
-        if method != "GET" && method != "HEAD" {
-            return HttpResponse {
-                status: 405,
-                content_type: "text/plain; charset=utf-8",
-                body: b"Method Not Allowed".to_vec(),
-            };
-        }
-        self.serve_static(path)
+        let request = ApiRequest::new(&self.connection.reference, language, body, cancellation);
+        culprit_model::i18n::scope_async(request.language, async {
+            self.dispatch_api(method, path, &request).await.unwrap_or_else(ApiFailure::response)
+        })
+        .await
     }
 
     async fn dispatch_api(&self, method: &str, path: &str, request: &ApiRequest<'_>) -> ApiResult<HttpResponse> {
@@ -275,6 +245,60 @@ impl ArchiveWebApp {
             culprit_model::AdviceDisclosure::Redacted,
             || json_ok(value),
         )
+    }
+}
+
+pub struct ArchiveWebApp {
+    api: ArchiveApi,
+    ui_dist: Option<PathBuf>,
+    require_auth_header: Option<String>,
+    public_origins: Vec<PublicOrigin>,
+}
+
+impl ArchiveWebApp {
+    pub fn new(api: ArchiveApi, options: ArchiveWebOptions) -> Self {
+        Self {
+            api,
+            ui_dist: options.ui_dist,
+            require_auth_header: options.require_auth_header.map(|h| h.to_ascii_lowercase()),
+            public_origins: options.public_origins,
+        }
+    }
+
+    pub async fn dispatch(
+        &self,
+        local: SocketAddr,
+        method: &str,
+        target: &str,
+        headers: &BTreeMap<String, String>,
+        body: &[u8],
+        cancellation: &CancellationToken,
+    ) -> HttpResponse {
+        let path = match request_policy::checked_request_path(local, &self.public_origins, method, target, headers) {
+            Ok(path) => path,
+            Err(refusal) => return refusal.response(),
+        };
+        if path == "/healthz" && method == "GET" {
+            return json_ok(&serde_json::json!({ "ok": true, "mode": "archive-web" }));
+        }
+        if let Some(required) = &self.require_auth_header {
+            let authenticated = headers.get(required).is_some_and(|value| !value.trim().is_empty());
+            if !authenticated {
+                return json_error(401, &Error::new(ErrorCode::PermissionDenied, t!("archive_web.http.unauthorized")));
+            }
+        }
+        if path.starts_with("/api/") {
+            let language = headers.get("x-culprit-lang").map(String::as_str);
+            return self.api.dispatch(method, path, language, body, cancellation).await;
+        }
+        if method != "GET" && method != "HEAD" {
+            return HttpResponse {
+                status: 405,
+                content_type: "text/plain; charset=utf-8",
+                body: b"Method Not Allowed".to_vec(),
+            };
+        }
+        self.serve_static(path)
     }
 
     fn serve_static(&self, path: &str) -> HttpResponse {
@@ -669,16 +693,17 @@ mod tests {
         }
     }
 
+    fn web_app<R>(reader: Arc<R>, options: ArchiveWebOptions, roster: Arc<culprit_model::Roster>) -> ArchiveWebApp
+    where
+        R: WarehouseIncidentReader<BuiltinWarehouseReplies> + WarehouseFleetReader + 'static,
+    {
+        ArchiveWebApp::new(ArchiveApi::new(test_connection(), reader.clone(), reader, roster), options)
+    }
+
     fn test_app(options: ArchiveWebOptions) -> ArchiveWebApp {
         options.validate().unwrap();
         let reader = Arc::new(StubReader::default());
-        ArchiveWebApp::new(
-            test_connection(),
-            reader.clone(),
-            reader,
-            options,
-            Arc::new(culprit_portable_roster::builtin_roster()),
-        )
+        web_app(reader, options, Arc::new(culprit_portable_roster::builtin_roster()))
     }
 
     #[test]
@@ -798,7 +823,7 @@ mod tests {
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
         let expected = culprit_model::i18n::scope("en", || roster.require(&ids::POSTGRES).unwrap_err());
         let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, roster);
+        let app = web_app(reader, options, roster);
         let headers = BTreeMap::from([
             ("host".into(), LOOPBACK.into()),
             ("content-type".into(), "application/json".into()),
@@ -869,7 +894,7 @@ mod tests {
         assert!(sql.contains("public.orders") && sql.contains("status"), "{sql}");
         assert!(parsed["raw"].is_null() && parsed["view"].is_null());
 
-        let scope = plan_scope(&app.roster);
+        let scope = plan_scope(&app.api.roster);
         let wire = serde_json::to_vec(&parsed).unwrap();
         let saved = WireShape::new(&wire, WireDepth::Saved).unwrap();
         assert!(saved.decode_in::<AnyNativePlan>(&scope, None).is_err(), "presented SQL is not saved advice");
@@ -932,16 +957,16 @@ mod tests {
             plan: Some(Box::new(plan)),
             limitations: vec![],
         }];
-        let mismatch = disclosure::artifact_plans(&mut artifacts, &ids::SQLITE, &app.roster).unwrap_err();
+        let mismatch = disclosure::artifact_plans(&mut artifacts, &ids::SQLITE, &app.api.roster).unwrap_err();
         let expected: Error = culprit_model::EngineRefusal::InvalidSource.into();
         assert_eq!(serde_json::to_value(mismatch).unwrap(), serde_json::to_value(expected).unwrap());
         let restricted = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
         let excluded = disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &restricted).unwrap_err();
         assert_eq!(excluded.hint.as_deref(), Some("postgres"));
-        disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &app.roster).unwrap();
+        disclosure::artifact_plans(&mut artifacts, &ids::POSTGRES, &app.api.roster).unwrap();
         let saved = serde_json::to_value(&artifacts).unwrap();
         assert!(scan_insight(&saved[0]["plan"])["fix_sql"]["parts"].is_array());
-        let response = app.respond_with_plans(&artifacts);
+        let response = app.api.respond_with_plans(&artifacts);
         assert_eq!(response.status, 200);
         let presented: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
         assert_eq!(saved[0]["payload"], presented[0]["payload"]);
@@ -1016,7 +1041,7 @@ mod tests {
     async fn plan_compare_and_export_refuse_an_excluded_reply_owner() {
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
         let reader = Arc::new(StubReader::default());
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let app = web_app(reader, test_options(), roster);
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let admitted = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let headers = BTreeMap::from([
@@ -1153,6 +1178,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn embedded_archive_checks_size_and_revision_before_reading_and_matches_http() {
+        let reader = Arc::new(StubReader::default());
+        let app = web_app(reader.clone(), test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
+        let api = &app.api;
+        let cancel = CancellationToken::new();
+        let path = "/api/archive/fleet";
+        let oversized = vec![0; MAX_HTTP_BODY_BYTES + 1];
+        assert_eq!(api.dispatch("POST", path, None, &oversized, &cancel).await.status, 413);
+        let body = fleet_request_body();
+        let mut stale: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        stale["connection"]["revision"] = "b".repeat(64).into();
+        let stale = serde_json::to_vec(&stale).unwrap();
+        assert_eq!(api.dispatch("POST", path, None, &stale, &cancel).await.status, 409);
+        assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 0);
+        let reply = api.dispatch("POST", path, None, &body, &cancel).await;
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, fleet_request(&app, &body).await.body);
+        assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn archive_envelopes_check_shape_then_revision_then_query() {
         use culprit_model::identity::DatabaseIdentity;
         use culprit_protocol::IncidentDatabaseSelector;
@@ -1161,7 +1207,7 @@ mod tests {
         let app = test_app(test_options());
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
-        let mut stale = app.connection.reference.clone();
+        let mut stale = app.api.connection.reference.clone();
         stale.revision = "b".repeat(64);
         let target = DatabaseIdentity::server(ids::MSSQL, "orders", "fixture.invalid", 14333, None);
         let invalid = PublishedResourceSelector {
@@ -1189,7 +1235,7 @@ mod tests {
             malformed["unexpected"] = json!(true);
             assert_eq!(post(serde_json::to_vec(&malformed).unwrap()).await, 400, "{path}");
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 409, "{path}");
-            body["connection"] = json!(app.connection.reference);
+            body["connection"] = json!(app.api.connection.reference);
             assert_eq!(post(serde_json::to_vec(&body).unwrap()).await, 400, "{path}");
         }
     }
@@ -1198,7 +1244,7 @@ mod tests {
     async fn archive_fleet_refuses_an_excluded_filter_after_validation_before_calling_the_reader() {
         let reader = Arc::new(StubReader::default());
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+        let app = web_app(reader.clone(), test_options(), roster);
         let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
         request.filter.engine = Some(ids::POSTGRES);
         let malformed = WarehouseFleetRequest { page_rows: 0, ..request.clone() };
@@ -1231,7 +1277,7 @@ mod tests {
             let reader = Arc::new(StubReader::default());
             let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
             let roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap());
-            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), options, roster);
+            let app = web_app(reader.clone(), options, roster);
             let mut headers =
                 BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
             let denied = app
@@ -1272,7 +1318,7 @@ mod tests {
         for failure in failures {
             let reader = Arc::new(StubReader { fleet_error: Some(failure), ..Default::default() });
             let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap());
-            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+            let app = web_app(reader.clone(), test_options(), roster);
             let reply = fleet_request(&app, &filtered_fleet_body()).await;
             assert_eq!(reply.status, 500);
             assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 1);
@@ -1282,9 +1328,7 @@ mod tests {
             fleet_error: Some(|| culprit_model::error_detail::CollectionStop::TimedOut.error()),
             ..Default::default()
         });
-        let app = ArchiveWebApp::new(
-            test_connection(),
-            reader.clone(),
+        let app = web_app(
             reader,
             test_options(),
             Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap()),
@@ -1365,7 +1409,7 @@ mod tests {
             },
         };
         let service = Arc::new(runtime.evidence(&config).unwrap());
-        let app = ArchiveWebApp::new(test_connection(), service.clone(), service, test_options(), roster);
+        let app = web_app(service, test_options(), roster);
         let mut request =
             WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), page_rows: 1, ..Default::default() };
         let body = |request: &WarehouseFleetRequest| {
@@ -1420,7 +1464,7 @@ mod tests {
         let request = fleet_request_body();
         for (engine, status) in [(ids::POSTGRES, 200), (ids::SQLITE, 500)] {
             let roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap());
-            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+            let app = web_app(reader.clone(), test_options(), roster);
             let reply = app
                 .dispatch(
                     LOOPBACK.parse().unwrap(),
@@ -1448,9 +1492,7 @@ mod tests {
 
         let full = test_app(test_options());
         let reader = Arc::new(StubReader::default());
-        let root_only = ArchiveWebApp::new(
-            test_connection(),
-            reader.clone(),
+        let root_only = web_app(
             reader,
             test_options(),
             Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap()),
@@ -1487,7 +1529,7 @@ mod tests {
     async fn archive_export_diff_rejects_bad_format_before_an_excluded_second_plan() {
         let reader = Arc::new(StubReader::default());
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let app = web_app(reader, test_options(), roster);
         let pg = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut sqlite = pg.clone();
         crate::plan_fixture::edit(&mut sqlite, |sqlite| sqlite.engine = ids::SQLITE);
@@ -1845,13 +1887,7 @@ mod tests {
             ..Default::default()
         });
         let sqlite_only = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
-        let unrostered_app = ArchiveWebApp::new(
-            test_connection(),
-            unrostered_reader.clone(),
-            unrostered_reader,
-            test_options(),
-            sqlite_only,
-        );
+        let unrostered_app = web_app(unrostered_reader, test_options(), sqlite_only);
         let unrostered_resp = unrostered_app
             .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
             .await;
@@ -1869,13 +1905,7 @@ mod tests {
                 incident_reply: Some(Arc::new(move || Ok(mismatched.clone()))),
                 ..Default::default()
             });
-            let app = ArchiveWebApp::new(
-                test_connection(),
-                reader.clone(),
-                reader,
-                test_options(),
-                Arc::new(culprit_portable_roster::builtin_roster()),
-            );
+            let app = web_app(reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
             let resp = app
                 .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
                 .await;
@@ -1890,13 +1920,7 @@ mod tests {
             incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
             ..Default::default()
         });
-        let ok_app = ArchiveWebApp::new(
-            test_connection(),
-            ok_reader.clone(),
-            ok_reader,
-            test_options(),
-            Arc::new(culprit_portable_roster::builtin_roster()),
-        );
+        let ok_app = web_app(ok_reader, test_options(), Arc::new(culprit_portable_roster::builtin_roster()));
         let ok_resp = ok_app
             .dispatch(peer, "POST", "/api/archive/incident", &headers, &envelope_bytes(&selector), &cancellation)
             .await;
@@ -2001,8 +2025,7 @@ mod tests {
         };
         let win_reader =
             Arc::new(StubReader { window_reply: Some(Arc::new(move || Ok(win_report.clone()))), ..Default::default() });
-        let window_app =
-            ArchiveWebApp::new(test_connection(), win_reader.clone(), win_reader, test_options(), Arc::new(roster));
+        let window_app = web_app(win_reader, test_options(), Arc::new(roster));
         let win_body = serde_json::to_vec(&json!({
             "connection": test_connection().reference,
             "request": win_query

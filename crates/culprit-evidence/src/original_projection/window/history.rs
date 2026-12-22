@@ -68,6 +68,11 @@ pub type RuntimeRow<'a, Row, Pages> = (&'a ExportedRecord<Row>, &'a RuntimeMeasu
 /// Bound by the admitted history owner once for all populations in a capture.
 pub type PageSummarizer<Row, Pages, R> = fn(&[RuntimeRow<'_, Row, Pages>], &mut Vec<Limitation>) -> Option<Box<R>>;
 
+struct ReadProjection<Row, Pages, R> {
+    units: culprit_model::derived_diagnosis::runtime::ReadUnits,
+    remote: PageSummarizer<Row, Pages, R>,
+}
+
 struct NativeGroup<'a, Row, Pages> {
     rows: Vec<RuntimeRow<'a, Row, Pages>>,
     query: &'a QueryDefinition,
@@ -97,10 +102,13 @@ impl<'a, D: index::HistoryDomain> index::QueryHistory<'a, D> {
         parse: impl Fn(&str) -> Result<Option<HistoryPlan<D>>>,
     ) -> Result<impl Iterator<Item = Result<HistoryPopulation<D>>>> {
         culprit_model::engine_access::EngineAccess::admitted(owner).require_owner(&self.database().engine)?;
-        let summarize = D::page_summarizer(owner);
+        let reads = ReadProjection {
+            units: culprit_model::derived_diagnosis::runtime::ReadUnits::for_engine(owner),
+            remote: D::page_summarizer(owner),
+        };
         Ok(self
             .populations()
-            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, summarize)))
+            .map(move |rows| rows.prepare(self.original(), |references| self.join(references), &parse, &reads)))
     }
 }
 
@@ -110,7 +118,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         capture: &OriginalProjection<'_, Row>,
         resolve: impl Fn(&StatementReferences) -> Result<BoundDefinitions<'a>>,
         parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-        remote: PageSummarizer<Row, Pages, R>,
+        reads: &ReadProjection<Row, Pages, R>,
     ) -> Result<Population<PlanWire<F>, C, R, W>>
     where
         Row: culprit_protocol::RetainedRecord,
@@ -155,7 +163,7 @@ impl<'a, Row, Pages: RuntimePageStatistics> NativeRows<'a, Row, Pages> {
         let mut runtime_plans = BTreeSet::new();
         for (id, plans) in groups {
             let groups = plans.values().collect::<Vec<_>>();
-            match query::project(source.name, &history.interval, &id, &groups, &parse, remote, limitations)? {
+            match query::project(source.name, &history.interval, &id, &groups, &parse, reads, limitations)? {
                 Some(query) => {
                     inputs.push(CollectedQueryInput {
                         query_id: id.clone(),

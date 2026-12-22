@@ -37,12 +37,25 @@ pub enum PublishedResourceClock {
 pub enum PublishedResourceContent {
     All,
     DerivedDiagnosis,
+    QueryHistory,
 }
 impl PublishedResourceContent {
     pub fn observation_kind(self) -> Option<&'static str> {
         match self {
             Self::All => None,
             Self::DerivedDiagnosis => Some("derived-diagnosis"),
+            Self::QueryHistory => Some("query-history"),
+        }
+    }
+    /// A filter on the publication is only a hint. Enforce it again against the
+    /// committed, typed source before admitting any evidence from the candidate.
+    pub fn accepts_source(self, source: &impl crate::analytical::publication::PublishedSource) -> bool {
+        use culprit_protocol::source_observation::SourceObservationEnvelope;
+
+        match self {
+            Self::All => true,
+            Self::DerivedDiagnosis => source.observation_envelope().diagnosis().is_some(),
+            Self::QueryHistory => matches!(source.observation_envelope(), SourceObservationEnvelope::QueryHistory(_)),
         }
     }
     pub fn accepts_observation_kind(self, kind: &str) -> bool {

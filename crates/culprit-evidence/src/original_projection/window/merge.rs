@@ -250,6 +250,8 @@ impl<'a, Pages: RuntimePageStatistics> WindowRuntime<'a, Pages> {
         query.spread = Some(Spread { min_ms: runtime.stats.min_ms, ..Default::default() });
         query.cpu_time_ms = runtime.cpu;
         query.rows = runtime.rows;
+        query.logical_reads = runtime.logical_reads;
+        query.physical_reads = runtime.physical_reads;
         query.first_seen = runtime.first;
         query.last_seen = runtime.last;
         query.stddev_time_ms = runtime.stddev;

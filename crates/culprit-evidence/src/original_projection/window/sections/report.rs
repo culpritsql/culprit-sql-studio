@@ -6,12 +6,12 @@ use super::super::{
     invalid,
 };
 use super::{HistoryDomain, QueryHistory, SelectedWindow, WindowCatalog, WindowPart};
-use crate::original_projection::analysis::output_bytes;
+use crate::original_projection::analysis::fit_output;
 use culprit_model::{
     Engine, Result, derived_diagnosis::DerivedContextIssue, engine_access::EngineAccess, locate_error,
 };
 use culprit_protocol::{
-    CollectedWindowGap, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow,
+    CollectedWindowGap, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES, PublishedResourceWindow,
     collected_analysis::CollectedQueryAnalysisResult,
     collected_window::{CollectedQueryWindowAnalysis, CollectedWindowSection},
 };
@@ -76,12 +76,26 @@ impl<'a, D: HistoryDomain> SelectedWindow<'a, D> {
             output.gaps.push(CollectedWindowGap::NoNativeIntervals);
         }
         check()?;
-        output_bytes(&output, MAX_DERIVED_OUTPUT_BYTES)?;
+        fit_output(&mut output, MAX_DERIVED_OUTPUT_BYTES, |window| window.defer_referenced_plans())?;
         Ok(output)
     }
 }
 
 impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
+    /// Only a plan with measurements in this exact input can provide its detail
+    /// receipt. Follow the same interval order as the workload merger.
+    fn link_plans(&self, references: &mut BTreeMap<String, DiagnosticEvidenceRef>) -> Result<()> {
+        let Some(workload) = &self.prepared.workload else { return Ok(()) };
+        for variant in workload.queries.iter().flat_map(|query| &query.plans) {
+            if !references.contains_key(&variant.id)
+                && let Some(reference) = self.source.history.plan_reference(variant)?
+            {
+                references.insert(variant.id.clone(), reference);
+            }
+        }
+        Ok(())
+    }
+
     fn section<Finding, Identity>(
         parts: Vec<Self>,
         requested: &PublishedResourceWindow,
@@ -99,9 +113,11 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
         let source = first.source.clone();
         let owner = EngineAccess::admitted(source.catalog.engine);
         let mut inputs = Vec::with_capacity(parts.len());
+        let mut plan_references = BTreeMap::new();
         for part in &parts {
             check()?;
             owner.require_owner(&part.source.history.database().engine)?;
+            part.link_plans(&mut plan_references)?;
             inputs.push(part.input());
         }
         let identity =
@@ -125,6 +141,7 @@ impl<'a, D: HistoryDomain, Context> WindowPart<'a, D, Context> {
             inputs,
             catalog_inputs: source.catalog.inputs.clone(),
             context_issues,
+            plan_references,
             analysis,
             comparison,
         })

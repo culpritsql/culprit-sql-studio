@@ -64,6 +64,8 @@ pub fn combine_disjoint<P, C, R: Clone, W>(
         stddev,
         cpu: optional_sum(queries.iter().map(|query| query.cpu_time_ms)),
         rows: optional_sum(queries.iter().map(|query| query.rows)),
+        logical_reads: optional_sum(queries.iter().map(|query| query.logical_reads)),
+        physical_reads: optional_sum(queries.iter().map(|query| query.physical_reads)),
         first: endpoint(queries.iter().map(|query| query.first_seen.as_deref()), Ordering::Less)?,
         last: endpoint(queries.iter().map(|query| query.last_seen.as_deref()), Ordering::Greater)?,
     };

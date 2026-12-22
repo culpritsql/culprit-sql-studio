@@ -1,5 +1,8 @@
 //! Bounded Kusto per-resource head discovery. Candidate hints are authenticated against committed manifests later.
-use super::AdxReadStore;
+use super::{
+    AdxReadStore,
+    cursor::{self, Key},
+};
 use crate::client::QueryRequest;
 use culprit_evidence::analytical::{evidence::FleetResourceQuery, read_store::AnalyticalReadPage};
 use culprit_evidence::delivery::contract::Contract;
@@ -32,14 +35,15 @@ pub(super) async fn read(
     let after = if let Some(cursor) = &request.selection.after {
         declarations.push("pAfterResource:string");
         parameters.insert("pAfterResource".into(), json!(cursor.resource_id));
-        "| where ResourceId > pAfterResource\n"
+        cursor::after(&[Key::Text("ResourceId", "pAfterResource")])
     } else {
-        ""
+        String::new()
     };
     let text = format!(
-        "declare query_parameters({});\n{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{window}{after}| extend CulpritIsDerived = iff(tostring(SourceDescription.observation.kind) == 'derived-diagnosis', 1, 0)\n| order by ResourceId asc, CulpritIsDerived desc, CollectedUntil desc, SourceId desc, RangeId desc\n| extend CulpritFleetRow = row_number()\n| extend CulpritFleetStart = CulpritFleetRow == 1 or ResourceId != prev(ResourceId)\n| extend CulpritFleetOrd = row_number(1, CulpritFleetStart)\n| where CulpritFleetOrd == 1\n| project {}\n| take {}",
+        "declare query_parameters({});\n{}\n| where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery and ResourceKind == 'database'\n| where CollectedUntil <= pAsOf\n{window}{after}| extend CulpritIsDerived = iff({} == 'derived-diagnosis', 1, 0)\n| order by ResourceId asc, CulpritIsDerived desc, CollectedUntil desc, SourceId desc, RangeId desc\n| extend CulpritFleetRow = row_number()\n| extend CulpritFleetStart = CulpritFleetRow == 1 or ResourceId != prev(ResourceId)\n| extend CulpritFleetOrd = row_number(1, CulpritFleetStart)\n| where CulpritFleetOrd == 1\n| project {}\n| take {}",
         declarations.join(","),
         schema.table(),
+        super::OBSERVATION_KIND,
         schema.verification_projection(),
         request.selection.page_rows + 1,
     );

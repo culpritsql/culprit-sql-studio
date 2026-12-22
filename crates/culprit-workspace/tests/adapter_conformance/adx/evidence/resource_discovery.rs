@@ -48,6 +48,10 @@ async fn published_resource_search_uses_existing_table_parameterized_namespace_w
         let requests = query.requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].row_limit, 3);
+        assert!(requests[0].text.contains("strcmp(ResourceId, pAfterResource) > 0"));
+        assert!(requests[0].text.contains(
+            "ResourceId == pAfterResource and SourceId == pAfterSource and strcmp(RangeId, pAfterRange) > 0"
+        ));
         assert_eq!(requests[0].byte_limit, budget().page_bytes as usize);
         assert!(
             requests[0].text.contains("CulpritPublishedRangesV1")
@@ -117,24 +121,60 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
 }
 
 #[tokio::test]
-async fn published_answer_headers_use_the_existing_kusto_query_with_bound_observation_kind() {
+async fn window_headers_use_the_existing_kusto_query_with_bound_observation_kind() {
+    use culprit_evidence::analytical::evidence::PublishedResourceContent;
+    for (content, expected) in [
+        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis"),
+        (PublishedResourceContent::QueryHistory, "query-history"),
+    ] {
+        let query = Arc::new(Queries::default());
+        let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
+        let contract = Contract::new(
+            "pipeline".into(),
+            "shard".into(),
+            store.destination().into(),
+            store.catalog().digest().into(),
+        )
+        .unwrap();
+        let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+        let mut request = request();
+        request.content = content;
+        query.replies.lock().unwrap().push_back(Reply::Rows(vec![]));
+        let page = reader.resource_candidates(&contract, &request, budget()).await.unwrap();
+        assert_eq!(page.metrics.queries, 1);
+        let calls = query.requests.lock().unwrap();
+        assert!(calls[0].text.contains("tostring(parse_json(SourceDescription).observation.kind) == pObservation"));
+        assert!(!calls[0].text.contains(expected));
+        assert_eq!(calls[0].parameters["pObservation"], json!(expected));
+        assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
+    }
+}
+#[tokio::test]
+async fn fleet_ranking_decodes_the_physical_json_string_without_changing_the_verified_column() {
     let query = Arc::new(Queries::default());
     let store = Arc::new(AdxReadStore::new(query.clone()).unwrap());
     let contract =
         Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
             .unwrap();
     let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
-    let mut request = request();
-    request.content = culprit_evidence::analytical::evidence::PublishedResourceContent::DerivedDiagnosis;
+    let mut request = FleetResourceQuery {
+        selection: culprit_protocol::WarehouseFleetRequest::default(),
+        recovery_store_id: request().recovery_store_id,
+    };
+    request.selection.after = Some(culprit_protocol::WarehouseFleetCursor {
+        selection_key: request.key(&contract).unwrap(),
+        resource_id: digest(b"previous database"),
+    });
     query.replies.lock().unwrap().push_back(Reply::Rows(vec![]));
-    let page = reader.resource_candidates(&contract, &request, budget()).await.unwrap();
+    let page = reader.fleet_candidates(&contract, &request, budget()).await.unwrap();
     assert_eq!(page.metrics.queries, 1);
     let calls = query.requests.lock().unwrap();
-    assert!(calls[0].text.contains("tostring(SourceDescription.observation.kind) == pObservation"));
-    assert!(!calls[0].text.contains("derived-diagnosis"));
-    assert_eq!(calls[0].parameters["pObservation"], json!("derived-diagnosis"));
-    assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
+    assert!(calls[0].text.contains("tostring(parse_json(SourceDescription).observation.kind) == 'derived-diagnosis'"));
+    assert!(calls[0].text.contains("strcmp(ResourceId, pAfterResource) > 0"));
+    let source = calls[0].columns.iter().find(|column| column.column_name == "SourceDescription").unwrap();
+    assert_eq!(source.column_type, "string");
 }
+
 #[tokio::test]
 async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {
     let (source, output) = crate::capture_fixtures::derived_diagnoses::empty_derived_diagnosis_output(true);

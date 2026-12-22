@@ -111,6 +111,7 @@ pub(in crate::replay) struct SelectedWindow<'a, D: ArchiveDomain> {
     discovery_complete: bool,
     next: Option<PublishedResourceCursor>,
     originals: Vec<WindowOriginal<D::Collection>>,
+    superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
     published: Vec<D::Publication>,
     relationships: Vec<EvidenceRelationship>,
     gaps: Vec<WarehouseWindowGap>,
@@ -128,6 +129,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
     assembly.session.validate_resource_selector(&request.resource).await?;
     let mut gaps = Vec::new();
     let (discovery_complete, next) = selection::discover(&mut assembly, request, &mut gaps).await?;
+    let superseded = selection::select_history_revisions(&mut assembly, request)?;
     let originals = selection::read_originals(&mut assembly, request, &mut gaps).await?;
     let published = published::read(&mut assembly, request, &mut gaps).await?;
     let incident_request = IncidentRequest {
@@ -153,6 +155,7 @@ pub(in crate::replay) async fn select<'a, D: ArchiveDomain>(
         discovery_complete,
         next,
         originals,
+        superseded,
         published,
         relationships,
         gaps,
@@ -190,7 +193,8 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
         self.assembly.admit_retained()?;
         service.roster.admit_value(&self.published)?;
         let (workload, telemetry) = match self.request.view {
-            WarehouseWindowView::CompatibleWorkload => {
+            WarehouseWindowView::CompatibleWorkload | WarehouseWindowView::QueryHistory => {
+                let include_telemetry = self.request.view == WarehouseWindowView::CompatibleWorkload;
                 let window = self.request.window.clone();
                 let roster = service.roster.clone();
                 let pipeline = service.pipeline.clone();
@@ -199,8 +203,13 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
                     .session
                     .analyze(move |fence| {
                         let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                        let analysis = D::workload(&captures, &window, &pipeline, &roster, &|| fence.check())?;
-                        let telemetry = D::telemetry(&captures, operational, &roster, &|| fence.check())?;
+                        let analysis =
+                            D::workload(&captures, &window, self.superseded, &pipeline, &roster, &|| fence.check())?;
+                        let telemetry = if include_telemetry {
+                            D::telemetry(&captures, operational, &roster, &|| fence.check())?
+                        } else {
+                            None
+                        };
                         Ok((analysis, telemetry))
                     })
                     .await?;
@@ -231,7 +240,11 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
             telemetry,
         };
         D::prepare_window(&mut report);
-        check_size(&report)?;
+        culprit_evidence::original_projection::analysis::fit_output(
+            &mut report,
+            MAX_DERIVED_OUTPUT_BYTES,
+            D::defer_window_plans,
+        )?;
         self.assembly.session.check()?;
         Ok(report)
     }

@@ -126,23 +126,35 @@ async fn selected_native_window_uses_the_same_publication_owner_and_preserves_la
 }
 
 #[tokio::test]
-async fn published_answer_headers_use_the_existing_clickhouse_query_with_bound_observation_kind() {
-    let query = Arc::new(Queries::default());
-    let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
-    let contract =
-        Contract::new("pipeline".into(), "shard".into(), store.destination().into(), store.catalog().digest().into())
-            .unwrap();
-    let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
-    let mut request = request();
-    request.content = culprit_evidence::analytical::evidence::PublishedResourceContent::DerivedDiagnosis;
-    query.replies.lock().unwrap().push_back(vec![]);
-    let page = reader.resource_candidates(&contract, &request, EvidenceReadBudget::default()).await.unwrap();
-    assert_eq!(page.metrics.queries, 1);
-    let calls = query.requests.lock().unwrap();
-    assert!(calls[0].text.contains("JSONExtractString(SourceDescription,'observation','kind')={observation:String}"));
-    assert!(!calls[0].text.contains("derived-diagnosis"));
-    assert_eq!(calls[0].parameters["observation"], "derived-diagnosis");
-    assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
+async fn window_headers_use_the_existing_clickhouse_query_with_bound_observation_kind() {
+    use culprit_evidence::analytical::evidence::PublishedResourceContent;
+    for (content, expected) in [
+        (PublishedResourceContent::DerivedDiagnosis, "derived-diagnosis"),
+        (PublishedResourceContent::QueryHistory, "query-history"),
+    ] {
+        let query = Arc::new(Queries::default());
+        let store = Arc::new(ClickHouseReadStore::new(query.clone()).unwrap());
+        let contract = Contract::new(
+            "pipeline".into(),
+            "shard".into(),
+            store.destination().into(),
+            store.catalog().digest().into(),
+        )
+        .unwrap();
+        let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(Arc::new(Blobs::default()))));
+        let mut request = request();
+        request.content = content;
+        query.replies.lock().unwrap().push_back(vec![]);
+        let page = reader.resource_candidates(&contract, &request, EvidenceReadBudget::default()).await.unwrap();
+        assert_eq!(page.metrics.queries, 1);
+        let calls = query.requests.lock().unwrap();
+        assert!(
+            calls[0].text.contains("JSONExtractString(SourceDescription,'observation','kind')={observation:String}")
+        );
+        assert!(!calls[0].text.contains(expected));
+        assert_eq!(calls[0].parameters["observation"], expected);
+        assert_eq!(calls[0].row_limit, request.selection.page_rows as usize + 1);
+    }
 }
 #[tokio::test]
 async fn actual_derived_publication_headers_survive_the_same_decoder_while_raw_hints_are_refused() {

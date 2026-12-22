@@ -21,20 +21,24 @@ use culprit_model::{
     runtime_measurement::{RuntimeMeasurement, RuntimePageStatistics, StatementReferences, WaitMeasurement},
 };
 use culprit_protocol::{
-    CollectionTarget,
+    CollectionTarget, DiagnosticEvidenceRef,
     derived_diagnosis::{DerivedIncidentQuery, DerivedQuery, DerivedQueryIdentity},
     query_definitions::{DefinitionSource, PlanDefinition, QueryDefinition, StatementReferencesExt},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub trait HistoryDomain: EvidenceDomain<Source: DefinitionSource + 'static, Row: 'static> {
+/// Identifying a native interval does not require opening its records.
+pub trait HistorySource: EvidenceDomain {
+    fn query_source(source: &Self::Source) -> Result<Option<QuerySource<'_>>>;
+}
+
+pub trait HistoryDomain: HistorySource<Source: DefinitionSource + 'static, Row: 'static> {
     type Pages: RuntimePageStatistics + 'static;
     type PlanFacts: culprit_model::plan::NativePlanFacts;
     type Costs: Clone + serde::Serialize;
     type PageSummary: Clone + serde::Serialize;
     type Wait: Clone + culprit_model::waits::RecordedWait + From<culprit_model::waits::WaitStat> + serde::Serialize;
     fn page_summarizer(owner: culprit_model::Engine) -> PageSummarizer<Self::Row, Self::Pages, Self::PageSummary>;
-    fn query_source(source: &Self::Source) -> Result<Option<QuerySource<'_>>>;
     fn history_row(row: &Self::Row) -> Option<HistoryRow<'_, Self::Pages>>;
 }
 
@@ -105,7 +109,7 @@ impl<'a, D: HistoryDomain> HistoryInput<'a, D> {
                     continue;
                 }
                 HistoryRow::Plan(definition) => {
-                    if plans.insert(definition.id.as_str(), definition).is_some() {
+                    if plans.insert(definition.id.as_str(), (position, definition)).is_some() {
                         return Err(locate_error!(invalid()));
                     }
                     continue;
@@ -129,7 +133,7 @@ pub struct QueryHistory<'a, D: HistoryDomain> {
     input: HistoryInput<'a, D>,
     populations: PopulationIndex<'a, <D as EvidenceDomain>::Row, D::Pages>,
     queries: BTreeMap<&'a str, (usize, &'a QueryDefinition)>,
-    plans: BTreeMap<&'a str, &'a PlanDefinition>,
+    plans: BTreeMap<&'a str, (usize, &'a PlanDefinition)>,
     measurements: Measurements<'a>,
 }
 
@@ -158,7 +162,7 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         let plans = self
             .plans
             .values()
-            .copied()
+            .map(|&(_, definition)| definition)
             .filter(|definition| definition.plan.is_available())
             .map(|definition| (DefinitionKey::Plan(&definition.id), DefinitionBody::Plan(definition)));
         queries.chain(plans)
@@ -168,11 +172,24 @@ impl<'a, D: HistoryDomain> QueryHistory<'a, D> {
         let query_id = references.query.as_ref().and_then(|reference| reference.definition_id.as_deref());
         let plan_id = references.plan.as_ref().and_then(|reference| reference.definition_id.as_deref());
         let query = query_id.and_then(|id| self.queries.get(id).map(|(_, definition)| *definition));
-        let plan = plan_id.and_then(|id| self.plans.get(id).copied());
+        let plan = plan_id.and_then(|id| self.plans.get(id).map(|(_, definition)| *definition));
         let source = self.original().source();
         let query = references.bind_query_definition(source, query).map_err(binding_error)?;
         let plan = references.bind_plan_definition(source, plan).map_err(binding_error)?;
         Ok(BoundDefinitions { query, plan: plan.map(Plan::from) })
+    }
+
+    /// The caller supplies a variant measured in this population. An unrelated cache
+    /// entry or an unavailable body cannot supply a link to a plan.
+    pub(in super::super) fn plan_reference<R>(
+        &self,
+        variant: &culprit_model::workload::PlanVariant<R>,
+    ) -> Result<Option<DiagnosticEvidenceRef>> {
+        let &(position, definition) = self.plans.get(variant.id.as_str()).ok_or_else(|| locate_error!(invalid()))?;
+        if variant.native_identity.as_ref() != Some(&definition.identity) {
+            return Err(locate_error!(invalid()));
+        }
+        definition.plan.is_available().then(|| self.original().reference(position)).transpose()
     }
 
     /// Only the runtime owns the measured identities. A selected definition may

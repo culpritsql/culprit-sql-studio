@@ -127,8 +127,7 @@ async fn discover<D: ArchiveDomain>(
             Err(error) => return Err(error),
         };
         if !culprit_evidence::analytical::evidence::matches_resource_hint(&hint, &range)?
-            || content == PublishedResourceContent::DerivedDiagnosis
-                && range.manifest().source.observation_envelope().diagnosis().is_none()
+            || !content.accepts_source(&range.manifest().source)
         {
             return Err(DeliveryProblem::Integrity.error());
         }

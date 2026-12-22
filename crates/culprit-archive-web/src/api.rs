@@ -1,7 +1,7 @@
 //! Decode the selected request against one archive revision. Plan operations instead
 //! accept a self-contained document and share the bounded worker and language scope.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use culprit_model::{
     Roster,
@@ -31,15 +31,11 @@ pub(super) struct ApiRequest<'a> {
 impl<'a> ApiRequest<'a> {
     pub(super) fn new(
         expected: &'a WarehouseConnectionRef,
-        headers: &'a BTreeMap<String, String>,
+        language: Option<&'a str>,
         body: &'a [u8],
         cancellation: &'a CancellationToken,
     ) -> Self {
-        let language = headers
-            .get("x-culprit-lang")
-            .map(String::as_str)
-            .filter(|code| culprit_model::i18n::language(code).is_some())
-            .unwrap_or("en");
+        let language = language.filter(|code| culprit_model::i18n::language(code).is_some()).unwrap_or("en");
         Self { expected, body, language, cancellation }
     }
 

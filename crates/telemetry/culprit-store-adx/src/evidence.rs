@@ -14,6 +14,10 @@ use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+// Raw publication rows keep the signed source as a JSON string. Decode only
+// the discriminator for discovery and return the original string for verification.
+const OBSERVATION_KIND: &str = "tostring(parse_json(SourceDescription).observation.kind)";
+
 pub struct AdxReadStore {
     query: Arc<dyn QueryTransport>,
     catalog: Arc<SchemaCatalog>,
@@ -90,6 +94,7 @@ impl AnalyticalReadStore for AdxReadStore {
     }
 }
 
+mod cursor;
 mod fleet;
 mod incidents;
 mod resources;

@@ -15,7 +15,11 @@ pub(super) async fn discover<D: ArchiveDomain>(
     gaps: &mut Vec<WarehouseWindowGap>,
 ) -> Result<(bool, Option<PublishedResourceCursor>)> {
     let published = request.view == WarehouseWindowView::PublishedAnswers;
-    let content = if published { PublishedResourceContent::DerivedDiagnosis } else { PublishedResourceContent::All };
+    let content = match request.view {
+        WarehouseWindowView::PublishedAnswers => PublishedResourceContent::DerivedDiagnosis,
+        WarehouseWindowView::CompatibleWorkload => PublishedResourceContent::All,
+        WarehouseWindowView::QueryHistory => PublishedResourceContent::QueryHistory,
+    };
     let mut selection = PublishedResourceRequest {
         as_of: request.as_of.clone(),
         window: Some(request.window.clone()),
@@ -40,6 +44,13 @@ pub(super) async fn discover<D: ArchiveDomain>(
             gaps.push(WarehouseWindowGap::PublicationDiscovery { gaps: unavailable });
         }
         for metadata in metadata {
+            // Publication timestamps may be rounded. Only the authenticated
+            // native interval can exclude adjacent hours before loading bodies.
+            if request.view == WarehouseWindowView::QueryHistory
+                && metadata.source().observation_envelope().native_clock().overlaps(&request.window)? == Some(false)
+            {
+                continue;
+            }
             let range = metadata.range_id().to_owned();
             if let Some(known) = assembly.metadata.get(&range) {
                 if known.capture() != metadata.capture()
@@ -76,6 +87,31 @@ pub(super) async fn discover<D: ArchiveDomain>(
         gaps.push(WarehouseWindowGap::NoPublishedOriginals);
     }
     Ok((complete, None))
+}
+
+pub(super) fn select_history_revisions<D: ArchiveDomain>(
+    assembly: &mut Assembly<'_, D>,
+    request: &WarehouseWindowQuery,
+) -> Result<Vec<culprit_protocol::CollectedWindowSupersession>> {
+    if request.view != WarehouseWindowView::QueryHistory {
+        return Ok(Vec::new());
+    }
+    let headers = assembly
+        .metadata
+        .values()
+        .map(|metadata| Ok((metadata_reference(metadata)?, metadata.source())))
+        .collect::<Result<Vec<_>>>()?;
+    let superseded = culprit_evidence::original_projection::window::history_supersessions::<D>(
+        &request.window,
+        headers.iter().map(|(receipt, source)| (receipt, *source)),
+        &|| assembly.session.check(),
+    )?;
+    let skipped = superseded
+        .iter()
+        .map(|change| &change.previous.capture.observation_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    assembly.metadata.retain(|_, metadata| !skipped.contains(&metadata.capture().observation_id));
+    Ok(superseded)
 }
 
 pub(super) async fn read_originals<D: ArchiveDomain>(

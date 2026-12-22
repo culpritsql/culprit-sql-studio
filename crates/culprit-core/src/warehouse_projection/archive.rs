@@ -126,11 +126,14 @@ impl ArchiveDomain for NativeRange {
     fn workload(
         captures: &[&EvidenceCapture],
         window: &PublishedResourceWindow,
+        superseded: Vec<culprit_protocol::CollectedWindowSupersession>,
         pipeline: &Pipeline,
         roster: &Roster,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Self::Analysis> {
-        analyze_window_with_in(captures, window, pipeline, roster, check)
+        let mut analysis = analyze_window_with_in(captures, window, pipeline, roster, check)?;
+        analysis.superseded.extend(superseded);
+        Ok(analysis)
     }
     fn telemetry(
         captures: &[&EvidenceCapture],
@@ -142,5 +145,11 @@ impl ArchiveDomain for NativeRange {
     }
     fn prepare_window(report: &mut WindowReport<Self>) {
         crate::prepare_window_report_for_reader(report);
+    }
+
+    fn defer_window_plans(report: &mut WindowReport<Self>) {
+        if let culprit_protocol::WindowWorkload::Evaluated { analysis } = &mut report.workload {
+            analysis.defer_referenced_plans();
+        }
     }
 }

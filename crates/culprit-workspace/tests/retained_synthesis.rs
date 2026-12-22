@@ -127,7 +127,7 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(canonical_time(&first_endpoint).unwrap(), canonical_time("2020-01-01T06:01:00Z").unwrap());
     assert_eq!(canonical_time(&last_endpoint).unwrap(), canonical_time("2020-01-01T07:59:00Z").unwrap());
     let result = analyze_window(&[&next, &first], &window(6, 8)).unwrap();
-    assert_eq!(result.rules_version, "native-window-3");
+    assert_eq!(result.rules_version, "native-window-4");
     let [section] = result.sections.as_slice() else { panic!() };
     assert!(result.gaps.is_empty());
     assert_eq!(section.inputs.len(), 2);
@@ -150,6 +150,36 @@ async fn contiguous_native_intervals_feed_one_real_weighted_workload_and_the_exi
     assert_eq!(section.inputs[1].original.capture, *next.capture());
     assert_ne!(section.inputs[0].original, section.inputs[1].original);
     assert_eq!(section.inputs[0].queries[0].measurements.len(), 3);
+}
+
+#[tokio::test]
+async fn query_and_plan_read_counts_follow_their_own_executions_across_intervals() {
+    use culprit_model::runtime_measurement::RuntimeMetric;
+
+    async fn measured(hour: u32, sequence: u64, average: f64, physical: bool) -> EvidenceCapture {
+        let (source, mut rows) = case(hour, Some("controlled-native-database-epoch"));
+        for row in &mut rows {
+            let TelemetryRecord::QueryRuntime(runtime) = row else { continue };
+            let pages = RuntimeMetricUnit::Pages { bytes_per_page: 8192 };
+            runtime.metrics.push(RuntimeMetric::average(RuntimeMetricKey::LogicalReads, pages, average));
+            if physical {
+                runtime.metrics.push(RuntimeMetric::average(RuntimeMetricKey::PhysicalReads, pages, 0.0));
+            }
+        }
+        capture(source, rows, sequence).await
+    }
+
+    let first = measured(6, 1, 2.0, true).await;
+    let second = measured(7, 2, 5.0, false).await;
+    let report = analyze_window(&[&second, &first], &window(6, 8)).unwrap();
+    let [section] = report.sections.as_slice() else { panic!() };
+    let [query] = section.analysis.workload.as_ref().unwrap().queries.as_slice() else { panic!() };
+    assert_eq!(query.logical_reads, Some(350.0));
+    assert_eq!(query.physical_reads, None);
+    assert_eq!(query.plans.len(), 2);
+    for plan in &query.plans {
+        assert_eq!(plan.logical_reads, Some(3.5 * plan.executions));
+    }
 }
 
 #[tokio::test]
@@ -257,6 +287,16 @@ async fn newest_same_owner_interval_revision_replaces_prior_counts_and_retains_e
     assert_eq!(result.superseded[0].previous.capture, *old.capture());
     assert_eq!(result.superseded[0].selected.capture, *new.capture());
     assert!(result.gaps.is_empty());
+
+    // Archive discovery must choose the same original before downloading any bodies.
+    let header =
+        |capture: &EvidenceCapture| culprit_evidence::original_projection::references::from_capture(capture).unwrap();
+    let headers = [(header(&new), new.source()), (header(&old), old.source())];
+    let superseded = culprit_evidence::original_projection::window::history_supersessions::<
+        culprit_core::evidence::NativeRange,
+    >(&window(6, 7), headers.iter().map(|(receipt, source)| (receipt, *source)), &|| Ok(()))
+    .unwrap();
+    assert_eq!(serde_json::to_value(superseded).unwrap(), serde_json::to_value(&result.superseded).unwrap());
 
     let newest_first = analyze_window(&[&new, &old, &new], &window(6, 7)).unwrap();
     assert_eq!(serde_json::to_value(newest_first).unwrap(), serde_json::to_value(result).unwrap());
@@ -432,6 +472,12 @@ async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_orig
             let [variant] = query.plans.as_slice() else { panic!() };
             assert_eq!(query.plan_id.as_ref(), Some(&variant.id));
             assert_eq!(variant.executions, measured_variant, "{evidence:?}");
+            let reference = section.plan_references.get(&variant.id);
+            assert_eq!(reference.is_some(), available, "{evidence:?}");
+            if let Some(reference) = reference {
+                assert_eq!(&reference.capture, donor.capture());
+                assert_eq!(reference.stream, culprit_protocol::TelemetryStream::PlanDefinitions);
+            }
             assert_eq!(
                 query.plan.is_some(),
                 available,
@@ -439,6 +485,23 @@ async fn retained_plan_body_requires_a_matching_admitted_measurement_in_its_orig
             );
         }
     }
+}
+
+#[tokio::test]
+async fn oversized_windows_defer_only_retrievable_plans_and_recheck_the_limit() {
+    use culprit_evidence::original_projection::analysis::fit_output;
+
+    let donor = plan_interval(6, PlanEvidence::Measured).await;
+    let mut full = analyze_window(&[&donor], &window(6, 7)).unwrap();
+    let size = serde_json::to_vec(&full).unwrap().len();
+    fit_output(&mut full, size, |_| panic!("in-budget windows keep their inline plans")).unwrap();
+    let mut compact = full.clone();
+    compact.defer_referenced_plans();
+    let expected = serde_json::to_vec(&compact).unwrap();
+    assert!(expected.len() < size);
+    fit_output(&mut full, expected.len(), |window| window.defer_referenced_plans()).unwrap();
+    assert_eq!(serde_json::to_vec(&full).unwrap(), expected);
+    assert!(fit_output(&mut full, expected.len() - 1, |window| window.defer_referenced_plans()).is_err());
 }
 
 async fn space_usage_capture(hour: u32, restricted: bool) -> EvidenceCapture {

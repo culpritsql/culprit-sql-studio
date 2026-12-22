@@ -1,12 +1,12 @@
 //! Project qualified application measurements. A missing plan cannot be reconstructed
 //! from another variant, and the engine owns interpretation of remote-page evidence.
 use super::{
-    Limit, Limitation, NativeGroup, NativePlanFacts, PageSummarizer, Plan, PlanVariant, PlanWire, QueryStat, Result,
+    Limit, Limitation, NativeGroup, NativePlanFacts, Plan, PlanVariant, PlanWire, QueryStat, ReadProjection, Result,
     RuntimePageStatistics, RuntimeRow, TelemetryInterval, invalid, locate_error,
 };
 use crate::original_projection::window::NativeQuery;
 use culprit_model::{
-    derived_diagnosis::runtime::{RuntimeSummary, runtime_temporary_space},
+    derived_diagnosis::runtime::{ReadUnits, RuntimeSummary, runtime_temporary_space},
     plan::DefinitionPayload,
     runtime_measurement::RuntimeMetricKey,
     workload::Spread,
@@ -35,17 +35,17 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
     id: &str,
     groups: &[&NativeGroup<'_, Row, Pages>],
     parse: impl Fn(&str) -> Result<Option<PlanWire<F>>>,
-    remote: PageSummarizer<Row, Pages, R>,
+    reads: &ReadProjection<Row, Pages, R>,
     limitations: &mut Vec<Limitation>,
 ) -> Result<Option<NativeQuery<F, C, R, W>>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
     let fragments = groups.iter().flat_map(|group| group.rows.iter().copied()).collect::<Vec<_>>();
-    let Some(total) = aggregate(interval, id, &fragments, limitations)? else { return Ok(None) };
+    let Some(total) = aggregate(interval, id, &fragments, reads.units, limitations)? else { return Ok(None) };
     let mut variants = Vec::new();
     let mut captured: Option<(f64, String, Option<PlanWire<F>>)> = None;
     for group in groups {
         let Some(definition) = group.plan else { continue };
-        let Some(part) = aggregate(interval, definition.id, &group.rows, limitations)? else { continue };
+        let Some(part) = aggregate(interval, definition.id, &group.rows, reads.units, limitations)? else { continue };
         let parsed = definition.parse(&parse, limitations)?;
         let Some((executions, total_time_ms, mean_time_ms)) = part.stats.known_runtime() else { continue };
         variants.push(PlanVariant {
@@ -63,8 +63,8 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
             stddev_time_ms: part.stddev,
             compiled: parsed.as_ref().and_then(|plan| plan.facts().compiled_parameters.clone()),
             cpu_time_ms: part.cpu,
-            logical_reads: None,
-            page_server_reads: remote(&group.rows, limitations),
+            logical_reads: part.logical_reads,
+            page_server_reads: (reads.remote)(&group.rows, limitations),
         });
         if captured
             .as_ref()
@@ -107,8 +107,8 @@ pub(super) fn project<Row, Pages: RuntimePageStatistics, F: NativePlanFacts, C, 
         stddev_time_ms: total.stddev,
         cpu_time_ms: total.cpu,
         rows: total.rows,
-        logical_reads: None,
-        physical_reads: None,
+        logical_reads: total.logical_reads,
+        physical_reads: total.physical_reads,
         temporary_work,
         first_seen: total.first,
         last_seen: total.last,
@@ -132,12 +132,14 @@ fn aggregate<Row, Pages>(
     interval: &TelemetryInterval,
     id: &str,
     fragments: &[RuntimeRow<'_, Row, Pages>],
+    reads: ReadUnits,
     limitations: &mut Vec<Limitation>,
 ) -> Result<Option<RuntimeSummary>> {
     RuntimeSummary::aggregate(
         interval,
         id,
         fragments.iter().map(|(record, row)| (record.record_id.as_deref(), *row)),
+        reads,
         limitations,
     )
 }
