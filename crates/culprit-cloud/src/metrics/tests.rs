@@ -207,18 +207,64 @@ fn zero_credit_balance_warns_without_asserting_query_throttling() {
     assert!(s.notes.iter().any(|n| n.contains("Performance Insights is off")));
 }
 
+fn deadlock_metric(interval: &str, from: &str, to: &str, data: Value) -> Value {
+    serde_json::json!({
+        "interval": interval,
+        "timespan": format!("{from}/{to}"),
+        "value": [{
+            "id": "orders/providers/Microsoft.Insights/metrics/deadlock",
+            "errorCode": "Success",
+            "timeseries": [{ "data": data }]
+        }]
+    })
+}
+
+#[tokio::test]
+async fn azure_deadlock_total_reads_only_the_connected_database() {
+    use serde_json::json;
+    use std::{process::Output, sync::Arc};
+    struct Monitor;
+    #[async_trait::async_trait]
+    impl culprit_auth::CommandRunner for Monitor {
+        async fn output(&self, args: &[&str], _: &[(&str, &str)]) -> Result<Output> {
+            let reply = match args {
+                ["rest", ..] => json!({"data": [{"name": "orders", "id": "orders"}]}),
+                ["monitor", "metrics", "list", args @ ..] => {
+                    let arg = |key| args.windows(2).find(|a| a[0] == key).unwrap()[1];
+                    assert_eq!(
+                        (arg("--resource"), arg("--metrics"), arg("--aggregation")),
+                        ("orders", "deadlock", "Total")
+                    );
+                    let data = (0..96).map(|i| {
+                        json!({"timeStamp": iso(120.0 + f64::from(i * 1800)), "total": if i == 0 { 62 } else { 0 }})
+                    }).collect::<Vec<_>>();
+                    deadlock_metric(arg("--interval"), arg("--start-time"), arg("--end-time"), json!(data))
+                }
+                _ => panic!("unexpected Azure request"),
+            };
+            Ok(Output { status: Default::default(), stdout: reply.to_string().into_bytes(), stderr: vec![] })
+        }
+    }
+
+    let mut azure = crate::test_support::azure();
+    azure.commands = Arc::new(Monitor);
+    let connection = info(engine_ids::MSSQL, "shop.database.windows.net", Some("orders"));
+    let fixture: Value = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut server: culprit_model::ServerInfo = serde_json::from_value(fixture["server"].clone()).unwrap();
+    let taken_at = "1970-01-03T00:02:13Z";
+    let minutes = 48 * 60;
+    server.platform = Some(culprit_model::Platform::AzureSqlDatabase);
+    assert!(azure.deadlock_total(&connection, &server, taken_at, minutes).await.unwrap().is_none());
+    server.database = "orders".into();
+    let total = azure.deadlock_total(&connection, &server, taken_at, minutes).await.unwrap().unwrap();
+    assert_eq!(total.count, 62);
+    assert_eq!(total.window.observed_from.as_str(), "1970-01-01T00:02:00Z");
+    assert_eq!(total.window.observed_until.as_str(), "1970-01-03T00:02:00Z");
+}
+
 #[test]
 fn azure_deadlock_total_requires_one_complete_database_series() {
-    let metric = |data: Value| {
-        serde_json::json!({
-            "interval": "PT1M",
-            "value": [{
-                "id": "orders/providers/Microsoft.Insights/metrics/deadlock",
-                "errorCode": "Success",
-                "timeseries": [{ "data": data }]
-            }]
-        })
-    };
+    let metric = |data| deadlock_metric("PT1M", &iso(0.0), &iso(120.0), data);
     let point = |second, total| serde_json::json!({"timeStamp": iso(second), "total": total});
     let first = point(0.0, 1.0);
     let last = point(60.0, 61.0);
@@ -234,8 +280,11 @@ fn azure_deadlock_total_requires_one_complete_database_series() {
     }
     let mut reply = metric(serde_json::json!([first, last]));
     assert_eq!(azure::complete_total(&reply, "other", 0, 120, 60), None);
+    assert_eq!(azure::complete_total(&reply, "orders", 0, 90, 60), None);
+    reply["timespan"] = format!("{}/{}", iso(0.0), iso(90.0)).into();
+    assert_eq!(azure::complete_total(&reply, "orders", 0, 90, 60), Some(62));
     reply["value"][0]["timeseries"].as_array_mut().unwrap().push(serde_json::json!({"data": []}));
-    assert_eq!(azure::complete_total(&reply, "orders", 0, 120, 60), None);
+    assert_eq!(azure::complete_total(&reply, "orders", 0, 90, 60), None);
 }
 
 #[test]

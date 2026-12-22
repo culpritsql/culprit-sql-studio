@@ -128,11 +128,12 @@ limits a body, the corresponding definition retains that reason.
 
 ### Azure SQL deadlock events
 
-For Azure SQL Database, a live scan also requests the database's [deadlock metric](https://learn.microsoft.com/azure/azure-sql/database/monitoring-metrics-alerts)
+For Azure SQL Database, a live scan also requests the database's [deadlock metric](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-sql-servers-databases-metrics)
 from Azure Monitor through the signed-in Azure CLI. The identity needs access to find the database in Resource Graph
-and read its metrics. A complete series of bucket totals, including a measured zero, gives the saved report and
-offline digest `deadlocks.cloud_total` with the count, provider and UTC window ending at the last full minute.
-The field is absent if the read fails or a bucket is missing. `deadlocks.count` in the digest counts retained graphs,
+and read its metrics. The scan uses the deadlock history window (one to 30 days), ending at the last full minute.
+The saved report records `snapshot.cloud_deadlock_total`. The offline digest exposes its count, provider and
+UTC window in `deadlocks.cloud_total`. A complete series can establish zero. A failed read or a missing bucket
+leaves the total absent. Shared digests redact diagnostic details. The digest's `deadlocks.count` counts retained graphs,
 which can cover the same events. Never add the two counts.
 
 For **offline event analysis**—with zero database credentials or server changes—open binary `.xel` or exported XML files directly in **Studio** (**Plans → Open events XML**), drag-and-drop into **[explain.culpritsql.com](https://explain.culpritsql.com)**, run `culprit logs ./events.xel --input-format mssql-xe-xel`, or invoke MCP's `analyze_event_xel` / `analyze_event_xml` tools. Binary `.xel` framing, QPC-derived UTC timestamps, attention/timeout events, errors and multi-victim deadlock graphs are decoded locally in Rust/Wasm.

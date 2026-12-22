@@ -457,9 +457,6 @@ pub struct DeadlockReport {
     /// Since when `counted` counts (statistics reset), RFC 3339.
     #[serde(serialize_with = "disclosure::write_timestamp")]
     pub counted_since: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub cloud_total: Option<CloudDeadlockTotal>,
     /// Why there are no graphs, or what unlocks more.
     #[serde(serialize_with = "disclosure::write_note")]
     pub note: Option<String>,

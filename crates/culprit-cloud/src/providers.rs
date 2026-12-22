@@ -73,7 +73,7 @@ impl MetricsProvider for AzureCloud {
         let Some(metrics::Target::AzureSql { server: host, database }) = metrics::target(connection) else {
             return Ok(None);
         };
-        if server.platform != Some(culprit_model::Platform::AzureSqlDatabase)
+        if !server.platform.is_some_and(culprit_model::Platform::is_azure_sql_database)
             || !server.database.eq_ignore_ascii_case(&database)
         {
             return Ok(None);

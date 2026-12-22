@@ -197,8 +197,18 @@ impl CloudServices {
             .discover(request, scope)
             .await
     }
-    pub fn metrics_for(&self, connection: &CloudConnection) -> Option<&dyn MetricsProvider> {
+    fn metrics_for(&self, connection: &CloudConnection) -> Option<&dyn MetricsProvider> {
         self.metrics.iter().find(|p| p.recognizes(connection)).map(AsRef::as_ref)
+    }
+    pub async fn deadlock_total(
+        &self,
+        connection: &CloudConnection,
+        server: &culprit_model::ServerInfo,
+        taken_at: &str,
+        minutes: u32,
+    ) -> Result<Option<culprit_model::deadlock::CloudDeadlockTotal>> {
+        let Some(provider) = self.metrics_for(connection) else { return Ok(None) };
+        metrics::timed(provider.deadlock_total(connection, server, taken_at, minutes)).await
     }
     pub fn recognizes(&self, connection: &CloudConnection) -> bool {
         self.metrics_for(connection).is_some()

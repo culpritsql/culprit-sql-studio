@@ -275,7 +275,7 @@ fn span_words(start: f64, end: f64) -> String {
     }
 }
 
-async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+pub(super) async fn timed<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(CLI_TIMEOUT, work).await.map_err(|_| {
         Error::new(ErrorCode::Timeout, message!("engine.cloud.timeout"))
             .with_hint(message!("engine.cloud.timeout_hint"))

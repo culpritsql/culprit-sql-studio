@@ -28,11 +28,14 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
          and tostring(split(id, '/')[8]) =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier)"
     );
-    let rows = discover::resource_graph::<Row>(client, &query).await?;
-    let [row] = <[Row; 1]>::try_from(rows).map_err(|_| {
+    let mut rows = discover::resource_graph::<Row>(client, &query).await?.into_iter();
+    let row = rows.next().ok_or_else(|| {
         Error::not_found(t!("engine.cloud.azure.no_database", database = database, server = server))
             .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
+    if rows.next().is_some() {
+        return Err(Error::new(ErrorCode::QueryFailed, message!("collection.invalid_source")));
+    }
     Ok(Resource {
         // Product names, which no language translates.
         service: "Azure SQL Database".into(),
@@ -213,7 +216,7 @@ pub(crate) async fn deadlock_total(
     let id = resource.azure_id.as_deref().ok_or_else(|| Error::internal(message!("engine.cloud.azure.no_id")))?;
     let output = az_metrics(client, id, &["deadlock"], start as f64, end as f64, period, "Total").await?;
     let count = complete_total(&parse_az_metrics(output)?, id, start, end, period)
-        .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source")))?;
+        .ok_or_else(|| Error::new(ErrorCode::QueryFailed, message!("collection.invalid_source")))?;
     Ok(CloudDeadlockTotal {
         provider: CloudProvider::Azure,
         window: ObservationWindow {
@@ -229,25 +232,31 @@ pub(super) fn complete_total(json: &Value, id: &str, start: i64, end: i64, perio
     let [metric] = json["value"].as_array()?.as_slice() else { return None };
     let [series] = metric["timeseries"].as_array()?.as_slice() else { return None };
     let expected = format!("{id}/providers/Microsoft.Insights/metrics/deadlock");
+    let (from, to) = json["timespan"].as_str()?.split_once('/')?;
+    let matches = |time: &str, seconds| {
+        culprit_model::parse_utc_instant(time)
+            .is_ok_and(|at| at.timestamp() == seconds && at.timestamp_subsec_nanos() == 0)
+    };
     if !metric["id"].as_str()?.eq_ignore_ascii_case(&expected)
         || metric["errorCode"] != "Success"
         || json["interval"] != az_interval(period)
+        || !matches(from, start)
+        || !matches(to, end)
     {
         return None;
     }
     let mut next = start;
     let mut total = 0u32;
     for point in series["data"].as_array()? {
-        let at = culprit_model::parse_utc_instant(point["timeStamp"].as_str()?).ok()?;
         let value = point["total"].as_f64()?;
-        if next >= end || at.timestamp() != next || at.timestamp_subsec_nanos() != 0 || f64::from(value as u32) != value
-        {
+        if next >= end || !matches(point["timeStamp"].as_str()?, next) || f64::from(value as u32) != value {
             return None;
         }
         total = total.checked_add(value as u32)?;
-        next += i64::from(period);
+        // Azure clips the last bucket to the end of the returned timespan.
+        next = (next + i64::from(period)).min(end);
     }
-    (next >= end).then_some(total)
+    (next == end).then_some(total)
 }
 
 pub(crate) async fn azure_signals(

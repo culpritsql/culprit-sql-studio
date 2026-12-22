@@ -14,7 +14,7 @@ use culprit_model::reports::digest::{
 };
 use culprit_model::{
     Environment, Severity, SnapshotBase, UtcInstant,
-    deadlock::{Deadlock, DeadlockPattern, DeadlockReport},
+    deadlock::{CloudDeadlockTotal, Deadlock, DeadlockPattern, DeadlockReport},
     dialect::GrammarProfile,
     finding::{Finding, SubjectKind, VerificationBasis},
     format,
@@ -356,36 +356,41 @@ pub fn deadlocks(
     top: usize,
     preview: impl Fn(&str) -> String,
 ) -> DigestDeadlocks {
-    projected_deadlocks(report, report, missing_note, previous_at, top, preview)
+    projected_deadlocks(report, report, None, missing_note, previous_at, top, preview)
 }
 
 /// Group by the original evidence. Distinct tables can share a display placeholder.
 pub fn projected_deadlocks(
     report: Option<&DeadlockReport>,
     original: Option<&DeadlockReport>,
+    cloud_total: Option<CloudDeadlockTotal>,
     missing_note: Option<String>,
     previous_at: Option<&str>,
     top: usize,
     preview: impl Fn(&str) -> String,
 ) -> DigestDeadlocks {
+    let mut digest = DigestDeadlocks {
+        cloud_total,
+        source: report.map(|d| d.source.clone()).filter(|source| !source.is_empty()),
+        ..DigestDeadlocks::default()
+    };
     let Some(d) = report else {
-        return DigestDeadlocks {
-            note: Some(missing_note.unwrap_or_else(|| t!("view.digest.deadlocks.none_exposed"))),
-            ..DigestDeadlocks::default()
-        };
+        digest.note =
+            missing_note.or_else(|| digest.cloud_total.is_none().then(|| t!("view.digest.deadlocks.none_exposed")));
+        return digest;
     };
     if !d.has_database_scope() {
-        return DigestDeadlocks {
-            cloud_total: d.cloud_total.clone(),
-            source: Some(d.source.clone()).filter(|source| !source.is_empty()),
-            note: Some(
+        digest.note = if digest.cloud_total.is_some() {
+            d.note.clone()
+        } else {
+            Some(
                 std::iter::once(t!("evidence.deadlocks.database_scope"))
                     .chain(d.note.clone())
                     .collect::<Vec<_>>()
                     .join(" "),
-            ),
-            ..DigestDeadlocks::default()
+            )
         };
+        return digest;
     }
     let missing_history = d.recent_only && d.deadlocks.is_empty();
     let unknown = missing_history || d.deadlocks.is_empty() && (d.counted.is_some() || d.note.is_some());
@@ -448,9 +453,7 @@ pub fn projected_deadlocks(
         count: (!unknown).then_some(ours.len() as u32),
         counted: d.counted,
         counted_since: d.counted_since.clone(),
-        cloud_total: d.cloud_total.clone(),
         since_hours: Some(d.since_hours),
-        source: Some(d.source.clone()).filter(|s| !s.is_empty()),
         latest_at: ours.iter().filter_map(|x| x.at.clone()).max_by(|a, b| {
             at(&Some(a.clone())).partial_cmp(&at(&Some(b.clone()))).unwrap_or(std::cmp::Ordering::Equal)
         }),
@@ -464,6 +467,7 @@ pub fn projected_deadlocks(
         } else {
             d.note.clone()
         },
+        ..digest
     }
 }
 
@@ -739,7 +743,6 @@ mod tests {
             deadlocks: vec![],
             counted: None,
             counted_since: None,
-            cloud_total: None,
             note: Some("Instance-wide.".into()),
             lock_waits_logged: None,
             recent_only: false,

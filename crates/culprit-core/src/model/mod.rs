@@ -197,6 +197,10 @@ mod telemetry_model {
                 pub tuning: Option<culprit_mssql::workload_advice::TuningAdvice>,
                 /// Deadlocks the engine recorded in the last day (graphs on SQL Server and MySQL, a counter on Postgres).
                 pub deadlocks: Option<culprit_model::deadlock::DeadlockReport>,
+                /// The database's cloud metric is independent of native graph availability and retention.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub cloud_deadlock_total: Option<culprit_model::deadlock::CloudDeadlockTotal>,
                 /// Constraints the optimizer can't rely on: unchecked against existing rows or switched off.
                 pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
                 /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
