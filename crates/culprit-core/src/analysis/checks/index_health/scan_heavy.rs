@@ -94,6 +94,23 @@ mod tests {
         assert!(run(&longer).is_err());
     }
 
+    /// The same rows can be a second of the database's day or most of it.
+    #[test]
+    fn rows_read_without_a_known_share_of_time_stay_low() {
+        let mut snapshot = frequent_table_scans();
+        snapshot.tables[0].seq_rows_read = Some(100_000_000_000.0);
+        for query in &mut snapshot.workload.as_mut().unwrap().queries {
+            query.plan = None;
+        }
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let inputs = crate::analysis::portable::ScanInputs::new(source).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = inputs.scan(&contributions).unwrap();
+        let findings = super::run(&super::CheckContext::new(source, &scan).unwrap()).unwrap();
+        assert_eq!(findings.iter().map(|finding| finding.severity).collect::<Vec<_>>(), [culprit_model::Severity::Low]);
+    }
+
     #[test]
     fn a_registered_check_refuses_an_excluded_plan_but_accepts_absent_plan_evidence() {
         // An ordinary source table shares a qualified name with a different engine's catalog.

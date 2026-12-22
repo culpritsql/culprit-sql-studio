@@ -268,7 +268,7 @@ fn scan_heavy_tables<'s>(selected: &PreparedScans<'s>, profile: &culprit_model::
         let severity = match &impact {
             // Their share and the amount it comes to, on one basis (Culprit's scans where they measured them).
             Some(i) => severity_for_impact(workload, &queries, i),
-            None if rows_read >= 1e9 => Severity::Medium,
+            // Rows alone don't say how much of the database's time they take.
             None => Severity::Low,
         };
         out.push(ScanHeavy {
