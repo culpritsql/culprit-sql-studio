@@ -17,7 +17,7 @@ async fn a_complete_artifact_with_a_short_tail_pins_the_target_but_cannot_comple
     let [_, job] = subject_jobs(&database_and_pool_inventory());
     let (request, _) = windows::request(&job.schedule, &job.subject, &Checkpoint::default(), now()).unwrap();
     let backend = Backend::new();
-    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:59:50Z".into()));
+    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:58:50Z".into()));
     let mut manifest = admitted(&backend)
         .capture(&job.connection, request.clone(), &mut outbox, &CancellationToken::new())
         .await

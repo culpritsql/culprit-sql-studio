@@ -33,12 +33,11 @@ CONVERT(nvarchar(128),DATABASEPROPERTYEX(DB_NAME(),N'ReplicaID')) AS replica_id{
     )
 }
 
-const GOVERNOR_RELATION: &str = r#"FROM sys.dm_os_performance_counters AS c
- CROSS JOIN sys.dm_os_sys_info AS i
- LEFT JOIN sys.dm_resource_governor_workload_groups AS w
+const GOVERNOR_JOINS: &str = r#"CROSS JOIN sys.dm_os_sys_info AS i
+ LEFT HASH JOIN sys.dm_resource_governor_workload_groups AS w
   ON RIGHT(RTRIM(c.object_name),LEN(N':Workload Group Stats'))=N':Workload Group Stats'
    AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),w.name)
- LEFT JOIN sys.dm_resource_governor_resource_pools AS p
+ LEFT HASH JOIN sys.dm_resource_governor_resource_pools AS p
   ON RIGHT(RTRIM(c.object_name),LEN(N':Resource Pool Stats'))=N':Resource Pool Stats'
    AND CONVERT(varbinary(256),RTRIM(c.instance_name))=CONVERT(varbinary(256),p.name)"#;
 
@@ -94,14 +93,28 @@ fn governed_relation() -> String {
         .chain(profile.investigation_fields)
         .map(|spec| (spec, false))
         .chain(profile.detailed_fields.iter().map(|spec| (spec, true)));
-    let filter =
-        selected.map(|(spec, exact_object)| counter_predicate(spec, exact_object)).collect::<Vec<_>>().join(" OR ");
-    format!("{GOVERNOR_RELATION} WHERE {filter}")
+    // Test the object and instance once per family. A row can match more than
+    // one selector but must appear only once. Bound the input before looking up
+    // native governor IDs and avoid re-enumerating either DMV for each counter.
+    let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (spec, exact_object) in selected {
+        let key = (family_condition(spec, exact_object), instance_condition(spec.instances));
+        groups.entry(key).or_default().push(format!("N'{}'", spec.native_name));
+    }
+    let filter = groups
+        .into_iter()
+        .map(|((family, instance), names)| format!("({family}counter_name IN ({}){instance})", names.join(",")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!(
+        "FROM (SELECT TOP (@P1) object_name,counter_name,instance_name,cntr_value,cntr_type
+ FROM sys.dm_os_performance_counters WHERE {filter}) AS c
+ {GOVERNOR_JOINS}"
+    )
 }
 
-fn counter_predicate(spec: &PerformanceCounterSpec, exact_object: bool) -> String {
-    let family = spec
-        .object_family
+fn family_condition(spec: &PerformanceCounterSpec, exact_object: bool) -> String {
+    spec.object_family
         .map(|family| {
             if exact_object {
                 format!("RIGHT(RTRIM(object_name),LEN(N':{family}'))=N':{family}' AND ")
@@ -109,9 +122,7 @@ fn counter_predicate(spec: &PerformanceCounterSpec, exact_object: bool) -> Strin
                 format!("object_name LIKE N'%{family}%' AND ")
             }
         })
-        .unwrap_or_default();
-    let instance = instance_condition(spec.instances);
-    format!("({family}counter_name=N'{}'{instance})", spec.native_name)
+        .unwrap_or_default()
 }
 
 fn instance_condition(instances: PerformanceCounterInstances) -> String {

@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::marker::PhantomData;
 use std::path::Path;
+mod definitions;
 mod investigations;
 mod scheduler;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
@@ -17,7 +18,7 @@ pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 // One scheduling limit and one native retention boundary can affect the same window.
 const MAX_GAPS_PER_CHECKPOINT: usize = 2;
-const JOURNAL_VERSION: i64 = 24;
+const JOURNAL_VERSION: i64 = 25;
 
 /// The native composition owns intent admission. Host persists the original payload, its
 /// authenticated identity and the independent scheduling state in one journal.
@@ -105,6 +106,16 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
 }
 
 // A committed row must fit the matching reader's size limit, including on restart.
+fn write_checkpoint(connection: &Connection, key: &str, json: &str) -> Result<()> {
+    connection
+        .execute(
+            "INSERT INTO jobs VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",
+            params![key, json],
+        )
+        .map_err(|error| journal_failure(locate_error!(state_failed()), &error))?;
+    Ok(())
+}
+
 fn encode_state(value: &impl Serialize, max_bytes: usize) -> Result<String> {
     let json = serde_json::to_string(value).map_err(|_| locate_error!(state_failed()))?;
     if json.len() > max_bytes {
@@ -149,7 +160,8 @@ impl<D: ScheduleDomain> Files<D> {
             }
             Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &path)),
         };
-        const FLEET_JOURNAL_PAGES: i64 = 16_384;
+        // Up to 256 MiB of redacted definitions, plus queue, WAL page and index headroom.
+        const FLEET_JOURNAL_PAGES: i64 = 131_072;
         const FLEET_JOURNAL_SIZE_LIMIT: i64 = 1_048_576;
         let connection = crate::journal_open::open_writer(&path, state_failed)?;
         crate::journal_open::configure_wal(
@@ -175,6 +187,7 @@ impl<D: ScheduleDomain> Files<D> {
                 CREATE TABLE investigation_intents(id TEXT PRIMARY KEY,episode_id TEXT UNIQUE NOT NULL,stage_key TEXT UNIQUE NOT NULL,intent_json TEXT NOT NULL CHECK(length(intent_json)<=262144),intent_sha TEXT NOT NULL);
                 CREATE TABLE investigation_receipts(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,receipt_json TEXT NOT NULL CHECK(length(receipt_json)<=4096));")
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+            definitions::install(&transaction)?;
             transaction
                 .execute("INSERT INTO assignment VALUES(?1)", [assignment])
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
@@ -218,12 +231,7 @@ impl<D: ScheduleDomain> Files<D> {
             .connection
             .unchecked_transaction()
             .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        transaction
-            .execute(
-                "INSERT INTO jobs VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",
-                params![key, json],
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+        write_checkpoint(&transaction, key, json)?;
         for gap in gaps {
             let json = encode_state(gap, MAX_CHECKPOINT_BYTES)?;
             transaction

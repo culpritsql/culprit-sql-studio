@@ -10,18 +10,6 @@ pub(super) struct Description {
     pub acquisition: DatabaseAcquisition,
     pub plan_upper_bound: i64,
 }
-impl Description {
-    pub(super) fn range_population(&self) -> super::cursor::PopulationRange {
-        if !self.history.settings.layout.partitioned {
-            super::cursor::PopulationRange::Unpartitioned
-        } else if self.history.replica_group_ids.is_empty() {
-            super::cursor::PopulationRange::AllGroups
-        } else {
-            super::cursor::PopulationRange::Catalog
-        }
-    }
-}
-
 pub(super) async fn read<R: SqlServerSession>(
     session: &mut R,
     bounds: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),

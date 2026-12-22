@@ -9,10 +9,14 @@ use culprit_mssql_knowledge::catalog::{
     reads::capture::CatalogCapture as CatalogDeclaration,
 };
 use culprit_protocol::CollectionBudget;
-use culprit_read::NativePagedCapture;
+use culprit_read::{NativePagedCapture, NativeProfileGuard};
 use std::{convert::Infallible, sync::Arc};
 pub fn bounded_budget(requested: &CollectionBudget) -> CollectionBudget {
     crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::CATALOG, requested)
+}
+
+pub fn read_budget(read: CatalogRead, requested: &CollectionBudget) -> CollectionBudget {
+    crate::capture_budgets::bind(read.capture_limit(), requested)
 }
 
 pub type CatalogCapture = Box<
@@ -27,12 +31,13 @@ pub(crate) fn open(
     pool: Arc<Pool>,
     read: CatalogRead,
     budget: &CollectionBudget,
+    profile: Option<NativeProfileGuard>,
     host: String,
     port: u16,
 ) -> Result<CatalogCapture> {
-    let budget = bounded_budget(budget);
-    let io = ReadSession::collection(pool, budget.clone())?;
-    Ok(from_reader(io, read, budget, host, port))
+    let bounded = read_budget(read, budget);
+    let io = ReadSession::bounded_collection(pool, budget, bounded.clone(), profile)?;
+    Ok(from_reader(io, read, bounded, host, port))
 }
 pub(super) fn from_reader(
     io: impl NativeStreamRead + 'static,

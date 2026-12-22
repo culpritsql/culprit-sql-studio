@@ -39,19 +39,10 @@ async fn cancelled(
 ) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 1500, total_timeout_ms: 3000, ..Default::default() };
     let mut reader = open(budget.clone()).await?;
-    let seen = reader.active_seen();
-    {
-        let work = reader.query(CANCEL_SQL, vec![], 1);
-        tokio::pin!(work);
-        let deadline = tokio::time::sleep(Duration::from_secs(1));
-        tokio::pin!(deadline);
-        loop {
-            tokio::select! {
-                result=&mut work => return Err(result.err().map(ReadError::into_error).unwrap_or_else(invalid_data)),
-                _=&mut deadline => return Err(invalid_data()),
-                _=tokio::time::sleep(Duration::from_millis(10)) => if seen.load(Ordering::Acquire) { break; },
-            }
-        }
+    let watch = reader.watch_template(&digest(CANCEL_SQL.as_bytes()))?;
+    let work = watch.until_active(reader.query(CANCEL_SQL, vec![], 1));
+    if let Some(result) = tokio::time::timeout(Duration::from_secs(1), work).await.map_err(|_| invalid_data())? {
+        return Err(result.err().map(ReadError::into_error).unwrap_or_else(invalid_data));
     }
     let before = reader.queries();
     let before_deadline = reader.owner.deadline;
@@ -82,13 +73,14 @@ async fn timed_out(
 ) -> culprit_model::Result<Value> {
     let budget = CollectionBudget { statement_timeout_ms: 100, total_timeout_ms: 1000, ..Default::default() };
     let mut reader = open(budget).await?;
+    let watch = reader.watch_template(&digest(CANCEL_SQL.as_bytes()))?;
     let result = reader.query(CANCEL_SQL, vec![], 1).await;
     let shutdown = reader.close().await;
     assert!(
         matches!(&result, Err(ReadError::Stopped(CollectionStop::TimedOut | CollectionStop::CancellationUnconfirmed))),
         "the deadline experiment must retain a typed native-reader stop: {result:?}"
     );
-    let active_observed = reader.active_seen().load(Ordering::Acquire);
+    let active_observed = watch.was_active();
     let template_admitted = reader.source_metrics().map(|work| work.client).is_some_and(|metrics| {
         metrics.templates.iter().any(|phase| phase.template_id == digest(CANCEL_SQL.as_bytes()))
     });

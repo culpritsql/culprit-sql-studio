@@ -313,6 +313,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn limited_database_history_needs_no_note_to_withhold_absence_and_qualify_observed_graphs() {
+        let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
+        let graph = deadlock_for(&snapshot.server.engine, &snapshot.taken_at);
+        snapshot.deadlocks = Some(DeadlockReport {
+            scope: Some(MeasurementScope::Database),
+            recent_only: true,
+            since_hours: 24.0,
+            ..Default::default()
+        });
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = crate::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
+        let assessment = report.assessments.iter().find(|assessment| assessment.check == "deadlocks").unwrap();
+        assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::InsufficientEvidence);
+        let source = crate::ResolvedReport::resolve(&report, &roster).unwrap();
+        let dashboard = crate::analysis::dashboard_in(&source);
+        let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
+        assert_eq!(tile.status, TileStatus::Info);
+        assert_eq!(tile.takeaway, "No deadlock graphs were retained for this window.");
+        assert!(tile.metrics.is_empty());
+        let limitation = "Some deadlocks may be missing from the retained history.";
+        assert_eq!(tile.detail.as_deref(), Some(limitation));
+        snapshot.deadlocks.as_mut().unwrap().deadlocks.push(graph);
+        let findings = deadlocks(&snapshot);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].caveats.iter().any(|note| note == limitation));
+    }
+
     // C1: InnoDB keeps its latest deadlock however old; one whose time is unknown claims no window and is Low.
     #[test]
     fn an_undated_deadlock_claims_no_window() {

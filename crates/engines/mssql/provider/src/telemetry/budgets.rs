@@ -14,7 +14,7 @@ pub use super::readable_secondary_recovery::bounded_budget as readable_secondary
 pub use super::replication::bounded_budget as replication;
 pub use super::request_memory::bounded_budget as request_memory;
 pub use super::state::operational_budget as operational;
-pub use super::streamed::catalog_budget as catalog;
+pub use super::streamed::catalog::read_budget as catalog;
 pub use super::table_memory::bounded_budget as table_memory;
 pub use super::worker_starvation::bounded_budget as worker_starvation;
 pub use culprit_mssql_knowledge::local_point::database_counter_budget as local_point;
@@ -58,6 +58,9 @@ mod tests {
             (native::SYSTEM_HEALTH_DEADLOCKS, 8),
             (native::DEADLOCK_HISTORY, 12),
             (native::TABLES, 12),
+            (native::INDEXES, 30),
+            (native::COLUMNS, 30),
+            (native::STATISTICS, 30),
             (native::TUNING, 19),
             (native::HYPERSCALE_LOG_COMPONENTS, 10),
             (native::POOL_OPERATIONAL, 21),
@@ -76,6 +79,14 @@ mod tests {
         }
         let source = &culprit_mssql_knowledge::suspect_pages::READ.recipe;
         assert_eq!(declared_budget(&native::SUSPECT_PAGES), source.budget);
-        assert_eq!(declared_budget(&native::QUERY_HISTORY), upper);
+        let history = declared_budget(&native::QUERY_HISTORY);
+        assert_eq!(history.max_queries, 128);
+        assert_eq!(history.statement_timeout_ms, 1_500);
+        assert_eq!(history.total_timeout_ms, 15_000);
+        assert_eq!(history.page_bytes, 8 * 1024 * 1024);
+        let tighter = CollectionBudget { total_timeout_ms: 10_000, page_bytes: 1024 * 1024, ..history.clone() };
+        assert_eq!(bind(native::QUERY_HISTORY.limit, &tighter), tighter);
+        assert_eq!(history.total_bytes, 64 * 1024 * 1024);
+        assert_eq!(bind(native::QUERY_HISTORY.limit, &history), history);
     }
 }

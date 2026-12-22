@@ -21,7 +21,7 @@ impl CatalogRecipe for Indexes {
         ))
     }
     fn query(&self, (layout, _): &Self::Layout) -> String {
-        indexes::select_sql(layout)
+        indexes::window_sql(layout, crate::catalog::sql::CatalogWindow::Seek)
     }
     fn decode(&self, row: &NativeRow, (layout, engine): &Self::Layout) -> Result<CatalogRow> {
         Ok(CatalogRow::Index(Box::new(indexes::decode_in(row, layout, engine.grammar())?.snapshot)))

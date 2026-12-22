@@ -105,6 +105,9 @@ fn description(event: &FleetCollectionEvent) -> String {
             FleetWork::DiscoverIntervals => {
                 culprit_model::t!("fleet.cli.discovered", connection = &event.connection, schedule = &event.schedule)
             }
+            FleetWork::ReadDefinitions => {
+                culprit_model::t!("fleet.cli.definitions", connection = &event.connection, schedule = &event.schedule)
+            }
             FleetWork::SkipCommitted => {
                 culprit_model::t!("fleet.cli.skipped", connection = &event.connection, schedule = &event.schedule)
             }

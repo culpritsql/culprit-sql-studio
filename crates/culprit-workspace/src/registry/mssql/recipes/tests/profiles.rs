@@ -66,6 +66,13 @@ async fn scripted_readers_require_their_registered_policy_and_original_approval(
     let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
     let binding = unused_provider("no-native-dispatch.invalid");
     for id in [
+        "mssql.missing-indexes",
+        "mssql.plan-cache-summary",
+        "mssql.replication",
+        "mssql.query-history",
+        "mssql.resource-history",
+        "mssql.statistics",
+        "mssql.index-operations",
         "mssql.deadlock-history",
         "mssql.blocking",
         "mssql.cleanup",

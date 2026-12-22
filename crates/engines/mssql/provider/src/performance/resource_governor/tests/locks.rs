@@ -38,7 +38,13 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::Locks)
     {
-        assert!(reader.calls[0].sql.contains(&format!("RIGHT(RTRIM(object_name),LEN(N':Locks'))=N':Locks' AND counter_name=N'{}' AND RTRIM(instance_name) IN (N'_Total')",field.native_name)));
+        let (_, selected) = reader.calls[0]
+            .sql
+            .split_once("RIGHT(RTRIM(object_name),LEN(N':Locks'))=N':Locks' AND counter_name IN (")
+            .unwrap();
+        let (names, condition) = selected.split_once(") AND RTRIM(instance_name)").unwrap();
+        assert!(names.contains(&format!("N'{}'", field.native_name)));
+        assert!(condition.starts_with(" IN (N'_Total')"));
         assert!(!counter_query(CounterRead::Shared).contains(&format!("N'{}'", field.native_name)));
     }
     assert!(

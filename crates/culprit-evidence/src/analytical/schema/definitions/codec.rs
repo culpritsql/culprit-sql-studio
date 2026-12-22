@@ -2,9 +2,9 @@
 use super::{PlanDefinition, QueryDefinition};
 use crate::analytical::{
     payloads::PayloadInventory,
-    schema::{ProjectedRow, cell, decode_native},
+    schema::{ProjectedRow, ReadCell, cell, decode_native},
 };
-use culprit_model::{Result, plan::DefinitionPayload};
+use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
 use culprit_protocol::{DecodedProjection as Decoded, query_definitions as native};
 use serde_json::{Value, json};
 
@@ -31,6 +31,24 @@ impl PayloadStatus {
                 reason: cell(reason)?,
             },
         })
+    }
+
+    /// The narrow columns used to select a version must identify the body the reader returns.
+    fn verify(
+        &self,
+        state: ReadCell<'_>,
+        sha256: ReadCell<'_>,
+        redaction_version: ReadCell<'_>,
+        reason: ReadCell<'_>,
+    ) -> Result<()> {
+        if state.value()? != &self.state
+            || sha256.value()? != &self.sha256
+            || redaction_version.value()? != &self.redaction_version
+            || reason.value()? != &self.reason
+        {
+            return Err(locate_error!(DeliveryProblem::Integrity.error()));
+        }
+        Ok(())
     }
 }
 
@@ -61,6 +79,12 @@ impl QueryDefinition {
             Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
         };
         let row = Self::read(payloads.values());
+        PayloadStatus::project(&sql)?.verify(
+            row.sql_payload_state,
+            row.sql_payload_sha256,
+            row.sql_redaction_version,
+            row.sql_payload_unavailable_reason,
+        )?;
         Ok(decode_native(json!({
             "id":row.definition_id.text()?,
             "identity":row.native_identity.value()?,
@@ -101,6 +125,12 @@ impl PlanDefinition {
             Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
         };
         let row = Self::read(payloads.values());
+        PayloadStatus::project(&plan)?.verify(
+            row.plan_payload_state,
+            row.plan_payload_sha256,
+            row.plan_redaction_version,
+            row.plan_payload_unavailable_reason,
+        )?;
         Ok(decode_native(json!({
             "id":row.definition_id.text()?,
             "identity":row.native_identity.value()?,

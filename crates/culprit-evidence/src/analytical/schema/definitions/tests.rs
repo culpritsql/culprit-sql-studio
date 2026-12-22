@@ -1,6 +1,6 @@
 use super::{PlanDefinition, QueryDefinition};
 use crate::analytical::{
-    payloads::{PayloadInventory, PreparedPayloads},
+    payloads::{PayloadInventory, PayloadRetention, PreparedPayloads},
     schema::ProjectedRow,
 };
 use culprit_model::{
@@ -15,6 +15,8 @@ use culprit_protocol::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod versioned;
+
 fn identity() -> NativeQueryIdentity {
     NativeQueryIdentity { query_id: "7".into(), qualifiers: BTreeMap::from([("epoch".into(), "first".into())]) }
 }
@@ -24,14 +26,18 @@ fn published(
     kind: DefinitionContentKind,
     pointer: &'static str,
     payload: &DefinitionPayload,
+    retention: PayloadRetention,
 ) -> Value {
     let field = DefinitionReference { kind, pointer: pointer.into(), payload };
-    PreparedPayloads::prepare(&mut Value::Null, std::iter::once(field)).unwrap().append_to(&mut row).unwrap();
+    PreparedPayloads::prepare(&mut Value::Null, std::iter::once(field), retention)
+        .unwrap()
+        .append_to(&mut row)
+        .unwrap();
     serde_json::to_value(row).unwrap()
 }
 
 fn inventory(row: &Value) -> PayloadInventory<'_> {
-    PayloadInventory::from_row(row.as_object().unwrap()).unwrap()
+    PayloadInventory::from_row(row.as_object().unwrap(), PayloadRetention::Preview).unwrap()
 }
 
 #[test]
@@ -49,7 +55,13 @@ fn query_projection_preserves_the_native_identity_and_distinguishes_a_missing_ce
     };
     let mut row = ProjectedRow::default();
     QueryDefinition::project(&query, &mut row).unwrap();
-    let mut values = published(row, DefinitionContentKind::Sql, native::QueryDefinition::PAYLOAD_POINTER, &query.sql);
+    let mut values = published(
+        row,
+        DefinitionContentKind::Sql,
+        native::QueryDefinition::PAYLOAD_POINTER,
+        &query.sql,
+        PayloadRetention::Preview,
+    );
     let Decoded::Record(decoded) = QueryDefinition::decode(&inventory(&values)).unwrap() else { panic!() };
     assert_eq!(*decoded, query);
     assert_eq!(values["DefinitionPayloads"][0]["pointer"], "/record/data/sql");
@@ -78,7 +90,13 @@ fn restricted_plan_keeps_its_identity_and_a_truncated_plan_stays_in_recovery() {
     let project = |plan: &native::PlanDefinition| {
         let mut row = ProjectedRow::default();
         PlanDefinition::project(plan, &mut row).unwrap();
-        published(row, DefinitionContentKind::Plan, native::PlanDefinition::PAYLOAD_POINTER, &plan.plan)
+        published(
+            row,
+            DefinitionContentKind::Plan,
+            native::PlanDefinition::PAYLOAD_POINTER,
+            &plan.plan,
+            PayloadRetention::Preview,
+        )
     };
     let values = project(&plan);
     assert_eq!(values["DefinitionPayloads"][0]["pointer"], "/record/data/plan");

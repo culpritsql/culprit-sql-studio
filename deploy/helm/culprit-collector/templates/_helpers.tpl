@@ -57,6 +57,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if or (lt $replicas 0) (gt $replicas 1) }}
 {{- fail "replicaCount must be 0 or 1 (one StatefulSet owner per static collector shard)" }}
 {{- end }}
+{{- if and (eq $replicas 1) .Values.activation.initNamespaceJob.enabled }}
+{{- fail "Namespace initialization requires replicaCount=0. Wait for the Job to complete before activating the collector." }}
+{{- end }}
 {{- if and .Values.activation.sourceQuiescent .Values.activation.deliveryOnly }}
 {{- fail "activation.sourceQuiescent and activation.deliveryOnly are mutually exclusive" }}
 {{- end }}
@@ -67,6 +70,14 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not (and .Values.azureWorkloadIdentity.tenantId .Values.azureWorkloadIdentity.clientId) }}
 {{- fail "azureWorkloadIdentity.enabled=true requires both azureWorkloadIdentity.tenantId and azureWorkloadIdentity.clientId" }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "culprit-collector.stateMount" -}}
+name: state
+mountPath: /var/lib/culprit
+{{- with .Values.persistence.generation }}
+subPath: {{ printf "generations/%s" . | quote }}
 {{- end }}
 {{- end }}
 

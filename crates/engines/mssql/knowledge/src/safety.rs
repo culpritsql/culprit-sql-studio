@@ -1,78 +1,13 @@
 //! SQL templates selected by the installed SQL Server and Azure SQL metadata recipes.
-use culprit_protocol::{CollectionBudget, RecipePurpose};
+use crate::capture_recipes::GuardedRead;
+use culprit_protocol::CollectionBudget;
 
 mod activity;
+mod catalog;
+mod query_history;
 mod snapshot;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GuardedRead {
-    Activity,
-    DeadlockHistory,
-    Settings,
-    Cleanup,
-    Operational,
-    MemoryFailures,
-    WaitCounters,
-    Blocking,
-    CacheEntryMemory,
-    CurrentExecutionProfile,
-    ReadableSecondaryRecovery,
-    FocusedCompilerAdmission,
-    FocusedSharedCompilerAdmission,
-    FocusedRequestMemory,
-    CurrentRequestMemory,
-    FocusedPageWait,
-    FocusedSharedTempDbPageWait,
-    FocusedPageTaskHolders,
-    FocusedPageWaitWriters,
-    PageWaitTasks,
-    HyperscaleLogComponents,
-    CurrentRequestWork,
-    RetainedPlans,
-    TaskSpace,
-    QueryCompilation,
-    WorkerStarvation,
-    SystemHealthDeadlocks,
-    SharedOperational,
-    InstanceWaitCounters,
-}
-
 impl GuardedRead {
-    pub fn purpose(self) -> RecipePurpose {
-        use GuardedRead::*;
-        match self {
-            Activity
-            | DeadlockHistory
-            | SystemHealthDeadlocks
-            | Settings
-            | Cleanup
-            | Operational
-            | SharedOperational
-            | MemoryFailures
-            | WaitCounters
-            | InstanceWaitCounters => RecipePurpose::Baseline,
-            Blocking
-            | CacheEntryMemory
-            | CurrentExecutionProfile
-            | ReadableSecondaryRecovery
-            | FocusedCompilerAdmission
-            | FocusedSharedCompilerAdmission
-            | FocusedRequestMemory
-            | CurrentRequestMemory
-            | FocusedPageWait
-            | FocusedSharedTempDbPageWait
-            | FocusedPageTaskHolders
-            | FocusedPageWaitWriters
-            | PageWaitTasks
-            | HyperscaleLogComponents
-            | CurrentRequestWork
-            | RetainedPlans
-            | TaskSpace
-            | QueryCompilation
-            | WorkerStarvation => RecipePurpose::Investigation,
-        }
-    }
-
     /// Resolve static declarations using the live query builders. A failed bound
     /// calculation prevents registration of the recipe rather than admitting partial inputs.
     pub fn templates(self, budget: &CollectionBudget) -> culprit_model::Result<Vec<String>> {
@@ -80,6 +15,17 @@ impl GuardedRead {
         let mut statements = self.admission();
         let body = match self {
             Activity => activity::census(),
+            Catalog(read) => catalog::templates(read, budget),
+            MissingIndexes => vec![
+                crate::catalog::reads::missing_indexes::missing_indexes_sql(),
+                crate::catalog::sql::MISSING_INDEX_QUERIES_SQL.to_owned(),
+            ],
+            PlanCacheSummary => vec![crate::plan_cache::reads::summary::summary_sql()],
+            Replication => snapshot::replication(),
+            QueryHistory => query_history::templates(),
+            ResourceHistory => snapshot::resource_history(),
+            PoolResourceHistory => snapshot::pool_resource_history(),
+            PoolOperational => snapshot::pool_operational(),
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
             Settings => snapshot::settings(),
@@ -146,6 +92,7 @@ impl GuardedRead {
             crate::session::CLOCK.to_owned(),
             crate::instance::IDENTITY.to_owned(),
             crate::instance::EPOCH.to_owned(),
+            crate::resources::instance::pressure::instance_pressure_sql(),
             local_source::query(IdentityDetail::Endpoint, detail),
         ];
         if !matches!(

@@ -80,11 +80,11 @@ pub(crate) fn open(
     profile: Option<ActivityApproval>,
 ) -> Result<OperationalCapture> {
     subject::is_shared(subject)?;
-    if profile.is_some() && operational_budget(caller) != *caller {
-        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
-    }
     let budget =
         if pool_operational::is_pool(subject) { pool_operational_budget(caller) } else { operational_budget(caller) };
+    if profile.is_some() && budget != *caller {
+        return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
+    }
     let mut io = ReadSession::collection(pool, budget.clone())?;
     if let Some(profile) = &profile {
         io = io.with_profile(profile.guard().clone());

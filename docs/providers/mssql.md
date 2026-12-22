@@ -116,6 +116,16 @@ Heavy DMV projections are disabled during ordinary scans and Live polling so rou
 - **Strict attribution**: Cached temp tables, deferred drop cleanup and earlier statements in the same batch affect task counters. Checked current SQL is attached as an investigation candidate—not proof of peak footprint, spill duration or allocator ownership.
 - **Hard ceiling**: Capped at 200 task rows + 1 overflow witness, 1-second statement timeout and 5-second total budget, with no server-side sort, plan XML fetch or OS stack walk.
 
+### Automatic collector jobs
+
+Standard monitoring enrolls supported SQL Server and Azure SQL Database baselines by default.
+Run `culprit collect service validate --config ./collector.json --json` to check each target's
+jobs, periods and enrollment gaps. Use the same admission group for all members of one elastic pool.
+Each database needs its own permissions. Polls check current activity separately from the
+[closed Query Store interval reader](../collector.md#sql-server-query-store-in-standard-mode).
+SQL text and Showplan XML can arrive after their execution counts. Where the source hides, evicts or
+limits a body, the corresponding definition retains that reason.
+
 ### Azure SQL deadlock events
 
 For **offline event analysis**—with zero database credentials or server changes—open binary `.xel` or exported XML files directly in **Studio** (**Plans → Open events XML**), drag-and-drop into **[explain.culpritsql.com](https://explain.culpritsql.com)**, run `culprit logs ./events.xel --input-format mssql-xe-xel`, or invoke MCP's `analyze_event_xel` / `analyze_event_xml` tools. Binary `.xel` framing, QPC-derived UTC timestamps, attention/timeout events, errors and multi-victim deadlock graphs are decoded locally in Rust/Wasm.
@@ -139,7 +149,10 @@ WITH (
 ALTER EVENT SESSION [culprit_deadlocks] ON DATABASE STATE = START;
 ```
 
-Ring buffers clear on restart and overwrite oldest entries first, so an empty buffer means zero currently retained events—not proof that no deadlocks ever occurred.
+Provision the session once on each writable database that needs live graphs. The reader checks the
+running session and bounded target before reading events. A missing, stopped or incompatible session
+leaves coverage unavailable. The ring buffer clears on restart and overwrites older events, so an
+empty buffer only describes the currently retained events.
 
 ### Retained out-of-memory observations
 
@@ -160,7 +173,7 @@ Catalog and DMV readers inspect tables, columns, constraints, statistics (`DBCC`
 
 A failed SQL Agent run can identify the last failed step from its retained history. The step and run must have the same job and server, a continuous sequence of history IDs, and consistent execution times. The incident links directly to the recorded step. If the history has a gap or a later step succeeded, the incident shows only the failed run.
 
-- **Session guardrails**: Every monitoring connection sets `LOCK_TIMEOUT 2000`, `DEADLOCK_PRIORITY LOW` and `READ UNCOMMITTED` where appropriate, tags every query with `/* culprit */` so Culprit's own SQL is excluded from workload findings, and never replays timed-out batches automatically.
+- **Session guardrails** apply `LOCK_TIMEOUT 2000`, `DEADLOCK_PRIORITY LOW` and `READ UNCOMMITTED` where appropriate. Each statement carries `/* culprit */` for attribution. A timed-out definition batch may retry with fewer IDs after confirmed shutdown and a fresh admission. Unconfirmed cancellation blocks further reads against that source.
 - **Confirmed cancellation**: Background telemetry owns each TDS connection until completion or confirmed cancellation; if driver cancellation remains uncertain, the workspace fences further background polls rather than leaking orphaned sessions.
 - **Azure SQL pressure admission**: Heavy background recipes verify database CPU, instance CPU, worker %, data I/O and log-write pressure before running and abort immediately when pressure is elevated.
 - **Operational scope**: Transaction log occupancy (`log_reuse_wait_desc`), filegroup space, shared `tempdb` user/internal/version-store allocation, last recorded `DBCC CHECKDB` timestamp (`DATABASEPROPERTYEX`, never running `DBCC CHECKDB`), and identity/sequence exhaustion bounds keep their exact database vs instance scope. See the shared [evidence rules](coverage.md) and [collector source coverage](../collector.md).

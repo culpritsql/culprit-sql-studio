@@ -10,6 +10,7 @@ use culprit_mssql::{
     },
     row::{NativeRow, Val},
 };
+pub(super) use culprit_mssql_provider::native_test_support::scripted::pool_pressure;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::CollectionSubject;
 
@@ -666,6 +667,7 @@ pub(super) fn missing_index_row() -> NativeRow {
 
 pub(super) fn cache_summary_row() -> NativeRow {
     NativeRow::of(&[
+        ("visible_plans", Val::Int(5)),
         ("total_plans", Val::Int(3)),
         ("known_sizes", Val::Int(3)),
         ("total_bytes", Val::Int(9_007_199_254_740_993)),

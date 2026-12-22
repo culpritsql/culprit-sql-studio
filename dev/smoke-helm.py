@@ -63,6 +63,8 @@ def check_configuration_mount(manifest):
     assert init.index("umask 077") < init.index(f"cat /config/collector.json > {path}")
     assert init.index(f"cat /config/collector.json > {path}") < init.index(f"validate --config {path}")
     assert "mountPath: /config" in init and "mountPath: /run/culprit" in init
+    for container in (init, collector):
+        assert "resources:" in container and "requests:" in container and "limits:" in container
     assert path in collector and "mountPath: /config" not in collector
     assert 'name: validated-config' in collector and 'name: validated-config' in volumes
     staged = collector.split("mountPath: /run/culprit", 1)[1].split("- name:", 1)[0]
@@ -103,7 +105,17 @@ def validate_rendered_config(binary, values):
         staged.write_bytes(projected.read_bytes())
         staged.chmod(0o600)
         generation.write_text("{}")
-        subprocess.run([*command, str(staged)], check=True, capture_output=True, text=True, timeout=30)
+        validated = subprocess.run([*command, str(staged), "--json"], check=True, capture_output=True, text=True, timeout=30)
+        if values.get("connections", {}).get("pilot", {}).get("engine") == "mssql":
+            example = json.loads((ROOT / "deploy/collector/config.example.json").read_text())
+            assert collector_cfg["monitoring"] == example["monitoring"], "Collector and Helm monitoring defaults differ"
+            preview = json.loads(validated.stdout)["monitoring_preview"]
+            recipes = {entry["recipe_id"]: entry["every_seconds"] for entry in preview["automatic"]}
+            assert {"mssql.activity", "mssql.resource-history", "mssql.query-history",
+                    "mssql.replication", "mssql.deadlock-history", "mssql.statistics"} <= recipes.keys()
+            assert recipes["mssql.activity"] == recipes["mssql.deadlock-history"] == 60
+            assert recipes["mssql.query-history"] == 120
+            assert not preview["gaps"] and not preview["omitted_gaps"], preview["gaps"]
         return full.stdout
 
 
@@ -130,12 +142,15 @@ def main():
         "must not contain inline secrets",
     )
     assert_template_fails({"azureWorkloadIdentity": {"enabled": True}}, "tenantid")
+    assert_template_fails({"persistence": {"generation": "../state"}}, "generation")
+    assert_template_fails({"replicaCount": 1, "activation": {"sourceQuiescent": True,
+                           "initNamespaceJob": {"enabled": True}}}, "initialization requires replicacount=0")
 
     # Positive 1: Azure AKS Workload Identity + Azure Blob + ADX + digest-pinned image + init Job.
     digest = "sha256:" + ("a" * 64)
-    azure_manifest = validate_rendered_config(binary, {
-        "replicaCount": 1,
-        "activation": {"sourceQuiescent": True, "deliveryOnly": False, "initNamespaceJob": {"enabled": True}},
+    azure_values = {
+        "replicaCount": 0,
+        "activation": {"initNamespaceJob": {"enabled": True}},
         "image": {"repository": "ghcr.io/culpritsql/culprit-collector", "digest": digest},
         "serviceAccount": {"create": False, "name": "culprit-sa"},
         "azureWorkloadIdentity": {
@@ -179,12 +194,17 @@ def main():
                 "delivery": {"credential": "ingestion"},
             },
         },
-        "persistence": {"storageClassName": "managed-csi", "size": "10Gi"},
-    })
+        "persistence": {"storageClassName": "managed-csi", "size": "10Gi", "generation": "orders-7"},
+    }
+    azure_manifest = validate_rendered_config(binary, azure_values)
     assert f"ghcr.io/culpritsql/culprit-collector@{digest}" in azure_manifest
     assert 'azure.workload.identity/use: "true"' in azure_manifest
     assert "audience: api://AzureADTokenExchange" in azure_manifest
-    assert "kind: Job" in azure_manifest
+    job = azure_manifest.split("kind: Job\n", 1)[1].split("\n---", 1)[0]
+    assert "fsGroup: 65532" in job and "resources:" in job and "requests:" in job and "limits:" in job
+    active = validate_rendered_config(binary, azure_values | {"replicaCount": 1, "activation": {"sourceQuiescent": True}})
+    assert "kind: Job" not in active and "--source-quiescent" in active
+    assert active.count('subPath: "generations/orders-7"') == 2
 
     # Positive 2: AWS S3 + ClickHouse + delivery-only mode.
     ch_manifest = validate_rendered_config(binary, {

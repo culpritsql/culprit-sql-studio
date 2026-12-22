@@ -122,7 +122,7 @@ async fn acquisition_case(
         || failed.queries != 1
         || !failed.metrics.client.templates.is_empty()
         || failed.metrics.session.is_some()
-        || failed.shutdown != SourceShutdown::Unconfirmed
+        || failed.shutdown != SourceShutdown::Quiescent
     {
         return Err(crate::read::invalid_data());
     }
@@ -148,7 +148,7 @@ async fn acquisition_case(
     crate::test_support::save_cost_receipt(
         &crate::test_support::receipt_directory(),
         "connection-acquisition-native",
-        &serde_json::json!({"scope":"owned existing collection ReadSession and Pool hooks; no factory/cost qualification","fresh":fresh,"reused":reused,"failed":failure,"failed_owner_shutdown":"unconfirmed","reader_query_attempts":3,"successful_native_catalog_queries":completed_queries,"source_set_batches":setup_batches,"separately_paid_admission":"existing nonce fixture login/setup/guard","source_cost_qualified":false}),
+        &serde_json::json!({"scope":"owned existing collection ReadSession and Pool hooks; no factory/cost qualification","fresh":fresh,"reused":reused,"failed":failure,"failed_owner_shutdown":"quiescent","reader_query_attempts":3,"successful_native_catalog_queries":completed_queries,"source_set_batches":setup_batches,"separately_paid_admission":"existing nonce fixture login/setup/guard","source_cost_qualified":false}),
     )?;
     Ok(())
 }

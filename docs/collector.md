@@ -257,8 +257,8 @@ Embedders can read a specifically selected committed capture through
 `EvidenceFamily::ALL` declares the supported families: resource samples, native cumulative wait-counter samples, native activity observations, inline typed operational facts, object, query and
 plan definitions, interval query runtime and query waits, derived diagnosis outputs, and collector connection controls. Runtime and waits retain native identities, dimensions,
 outcomes, exact execution counters, units and query/plan references. Definitions retain native context and plan-to-query
-parents; an available SQL or plan payload is reconstructed only when the stored preview is complete and verified.
-Truncated payloads require recovery. A native unavailable payload keeps its original reason.
+parents. A complete preview or a verified compressed definition can reconstruct an available SQL or plan body.
+A recovery-only reference requires access to the recovery store. A native unavailable payload keeps its original reason.
 Resource samples retain the native data-I/O accounting basis separately from the percentage, scope and limit.
 Hyperscale local SSD accounting includes RBPEX and tempdb and excludes page-server I/O; unknown pool accounting
 cannot borrow a member database's profile. Read native waits with `--family wait-counter-samples`: original wait
@@ -359,9 +359,9 @@ start at one, with conversion confined to the shared adapter.
 Reads need warehouse query access, without an ingestion identity, plus the independently configured recovery
 identity for the committed manifest and immutable projection indexes. Reopening the manifest and checking those indexes does not reread every native
 payload. Keep validation indexes for as long as these warehouse investigations are required. Missing publication,
-rows or proof indexes remain explicit gaps; conflicting content is rejected. By default, incomplete 1 KiB SQL/plan
-previews, larger fact details and native representation precision absent from the warehouse remain explicit recovery
-gaps. The reader does not download native payload bodies unless `EvidenceReadBudget.recovery_payloads` is set and
+rows or proof indexes remain explicit gaps. The reader rejects conflicting content. Where the warehouse has only
+an incomplete 1 KiB SQL or plan preview, a reduced fact detail or reduced native precision, the reader reports a
+recovery gap by default. It downloads native payload bodies only when `EvidenceReadBudget.recovery_payloads` is set and
 the matching recovery store is supplied. That opt-in can reconstruct only verified preview and native-representation
 gaps. It cannot repair missing warehouse rows, publication or proof indexes, nor replace unavailable native data.
 
@@ -1045,9 +1045,10 @@ the two links used for a Kubernetes projection must stay under the token's paren
 local volume the projection must belong to root or the runtime user and exclude group and other write access.
 Windows requires a regular token file. Configuration and credential files are always regular files.
 
-The deployment example uses `{ "kind": "standard", "budget": ... }` and one shared caller budget instead of
-repeating source schedules and budget fields. Its existing 15-second total, 3-second statement and row/byte
-ceilings remain unchanged. Standard targets may omit `schedules`; the selected provider registration supplies
+The deployment example uses `{ "kind": "standard", "budget": ... }` and one shared caller budget.
+The [Helm chart](../deploy/helm/culprit-collector/values.yaml) allows up to 15 seconds per operation,
+1.5 seconds per statement, 2,000 snapshot rows and 8 MiB per page. Each recipe can impose tighter bounds.
+Standard targets may omit `schedules`. The selected provider registration supplies
 the applicable Baseline recipes. Omitting `monitoring`, or specifying only `{ "kind": "standard" }`, uses the
 same existing default monitoring policy and `CollectionBudget`. A supplied `budget` remains a complete
 `CollectionBudget`, and tighter values intersect every selected source's own limits. It never grants admission.
@@ -1071,19 +1072,27 @@ PREPARE and EXECUTE are charged separately where used. Stricter caller limits st
 or connection-retirement work is reported separately from a successful source ledger. These are limits on admitted
 work, not proof of zero impact or measured production CPU, I/O or memory cost.
 
-All built-in SQL Server recipes, including the Activity baseline, currently remain `Unqualified` for automatic admission.
-The pinned official Tiberius 0.13.0 does not satisfy the
-[strict active-cancellation acknowledgement prerequisite](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs).
-That requires a released upstream driver fix and native revalidation; a new release alone would not qualify a
-profile. Explicit reads and native fixture passes do not enable automatic collection or establish production cost.
+On SQL Server and Azure SQL Database, Standard enrolls the applicable guarded baselines by default.
+Run `culprit collect service validate` with the intended configuration to inspect the effective jobs and gaps.
+Check live coverage after activation. For example, Azure SQL deadlock polling needs an administrator to
+provision the [database event session](providers/mssql.md#azure-sql-deadlock-events) before it can read graphs.
+The collector never creates the session. A missing or stopped session leaves deadlock evidence unavailable.
+
+The [driver patch](../dev/check-tiberius.py) keeps the SQL Server reader responsible for observing cancellation
+across message boundaries. The [active cancellation tests](../crates/engines/mssql/provider/src/read/admission_prerequisites.rs)
+exercise a deadline and a dropped read. Unconfirmed shutdown blocks further work against the affected source.
 
 For explicitly scheduled work, choose `{ "kind": "explicit" }` and supply the target's schedules. Their existing
 optional `budget` uses `CollectionBudget` defaults when omitted. Explicit mode still refuses an empty schedule
 list, and Standard mode preserves supplied schedules. Neither mode changes native ownership, pressure,
 cancellation, cooldown, recovery-debt or credential guards.
 
-Standard jobs have a five-minute minimum requested period, extended when the existing admitted source lifetime
-(start window, native timeout, shutdown) and per-resource cooldown require it. A conflicting or infeasible
+Standard requests a 60-second period for bounded activity and deadlock polls, two minutes per Query Store
+step, an hour for statistics and six hours for catalog inventory. Other baselines start at five minutes.
+These are healthy scheduling targets. The planner accounts for the workspace and each shared resource.
+Runtime admission reserves time for startup, the full source timeout and shutdown before the next incident
+deadline. Elapsed time, statement count, transferred bytes and available native CPU and logical read counters
+can delay background work. A conflicting or infeasible
 resource assignment stays unscheduled. The service emits a typed `monitoring-enrollment` JSON event, bounded
 text details and a monitoring-gap probe metric; missing standard coverage withholds source readiness. When
 nothing is admitted, archive delivery and retained analysis can continue. Interval-discovery work for Query
@@ -1312,13 +1321,14 @@ families. Each has its own cadence and budget. A family being scheduled does not
 permissions, engine edition, enabled native features, retention and complete visibility still govern its coverage.
 Unavailable and truncated sources must remain distinguishable from complete empty results.
 
-Collection admits one native operation at a time per workspace and keeps a one-minute minimum gap between jobs on
-the same configured physical resource. Relative lateness prioritizes frequent schedules without shortening that
-guard; pressure extends the delay. Cadences are minimum requested periods, not guaranteed sampling rates. Inspect
-missed-work metrics and qualify the combined workload before adding targets or shortening periods. The example's
-activity analysis threshold is 30 seconds for blocking and 60 seconds for running requests, with a three-minute poll period.
-These thresholds do not filter the native baseline before it is saved.
-Transient activity between polls is not a complete event history.
+Collection admits one native operation at a time per workspace. Give every database sharing a physical pool
+the same `admission_group` and assign that group to one shard owner. Each database keeps its own checkpoints
+and limits. Polls have protected deadlines. Short, successfully settled jobs can earn a shorter resource
+cooldown, with a two-second floor. Failures and pressure keep conservative delays. Inspect
+missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
+Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
+periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
+for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
 
 An admitted investigation can run before a due settings or structural-catalog refresh when its full execution,
 shutdown and resource-cooldown reservation fits before the protected deadlines of all scheduled work. Those catalogs
@@ -1332,6 +1342,43 @@ After an interrupted turn, its conservative reservation is restored without cred
 durably before another admission. Completed schedules can credit valid elapsed wall time; a backward clock never
 shortens their saved delays. Missing/corrupt scheduler rows and stale writers stop admission. This protects
 restart behavior; it does not replace the existing native shutdown fence or implement automatic signal escalation.
+
+### SQL Server Query Store in Standard mode
+
+The collector discovers closed intervals separately from activity. The current lane reads the latest
+closed interval first. Backfill starts at the oldest eligible interval. Retention and Query Store capture
+policy limit what the database exposes. The collector does not change either setting.
+
+1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
+   batches of at most 250 IDs. The first capture can publish counters and definition identities while
+   marking a missing body `not-collected`. The next step can resume after a restart.
+2. Queue the union of the top 20 queries by total CPU, duration and logical reads, including every plan
+   for each of those queries. Then fetch the remaining referenced definitions. Ordering does not filter
+   the workload. A follow-up reads one bounded page of SQL or XML in up to three statements, each
+   targeting 768 KiB. The collector checks pressure again between statements. A larger eligible value
+   runs alone. The maximums are 256 KiB for SQL and 2 MiB for a plan.
+3. Keep only redacted bodies in the local journal. A new observation must verify the database, native
+   identity, permissions and exact revision before the collector reuses a body. A changed route or source
+   cannot inherit another owner's cache. A cache miss leaves the execution counts intact. A confirmed
+   timeout permits one smaller retry. If a single body times out, the collector can set it aside for
+   one last pass through the other definitions. The gap stays visible for later reconciliation.
+   Unconfirmed cancellation retains the source fence.
+   The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
+   statement can hash at most 32 MiB. For plans above their share of that budget, the
+   reader checks pressure and requests the headers again in smaller groups. It verifies
+   permissions again and never requests XML in a counter query. Unchanged XML survives a
+   recompile. Changed XML gets a new revision even if its length and plan shape stay the same.
+4. Recheck the interval and publish the verified revision. When at least one full page of other work
+   remains, publish the priority group first. Read the latest complete revision of a range before summing
+   its counters. Later captures of that range are replacements. Recent intervals are eligible for a
+   late-counter check 15 minutes after close. Unresolved definitions get another opportunity within
+   the reconciliation window. For hourly intervals the collector stops starting definition batches
+   five minutes before the next expected close. Older intervals get up to 12 minutes per turn.
+   A recompile can trigger one further pass within the original deadline.
+
+The 60-second poll target is independent of Query Store. Body batches yield to other databases and
+incident deadlines. Use the actual coverage, statement costs and lag to size a pool. An empty set of
+retained deadlock graphs cannot prove that no deadlock occurred.
 
 ## Database and shared subjects
 
@@ -1404,8 +1451,8 @@ families keep their own coverage; a file-I/O point does not establish a counter 
 The Settings route also supports verified writable SQL Server 2016+ and Managed Instance database owners. Its four
 native catalog families use at most 18 queries including setup. The shared Query Store projection retains 21 public
 options, distinguishing configuration, actual state and storage measurements; absent versioned columns stay NULL,
-not defaults. These routes remain `Unqualified` for automatic admission. Local SQL Server 16 fixture positives do
-not qualify Azure SQL Database, Managed Instance, Hyperscale, production cost or active cancellation.
+not defaults. Each edition has its own admission checks. A local SQL Server 16 fixture cannot establish
+production cost on Azure SQL Database, Managed Instance or Hyperscale.
 
 Microsoft documents [pool-shared tempdb and cross-database DMV access](https://learn.microsoft.com/en-us/sql/relational-databases/databases/tempdb-database?view=azuresqldb-current#tempdb-in-azure-sql-database),
 [separate resources for each pool read-only replica](https://learn.microsoft.com/en-us/azure/azure-sql/database/resource-limits-vcore-elastic-pools?view=azuresql#database-properties-for-pooled-databases)
@@ -1534,8 +1581,8 @@ request counts are transport-connection counts. A request's native `connection_i
 request row. Quiet rows receive no SQL enrichment. Prior session batches remain separate from current-request
 SQL; no query, lock owner, service identity or incident is inferred from a session ID or a client label. The
 session-only progress endpoint is withheld when several current requests share its ID. Idle or dormant sessions
-alone are not faults. The Activity recipe remains cost-unqualified until its changed native template is measured
-for an applicable profile.
+alone are not faults. A guarded Activity read still needs representative measurements to establish its
+actual production cost.
 
 ## Activity baselines and diagnostic episodes
 
@@ -1736,13 +1783,13 @@ These observations feed the same incident history and the derived warehouse diag
   overflow flag. SLRU counters and observed xmin retainers keep independent clocks and scope. Transaction-ID lock
   counts, current SQL and an old snapshot cannot establish a SAVEPOINT loop or an exclusive SLRU cause.
 
-The new SQL Server recipes and PostgreSQL transaction-metadata recipe remain unqualified for automatic admission.
-Their statement, total-time, row and byte ceilings still apply to explicit collection, including stricter caller
+Check the selected recipe's admission and role in the effective enrollment. A focused investigation needs its
+own qualifying observation. Statement, total-time, row and byte ceilings apply to explicit collection, including stricter caller
 limits. The retained-plan reader accounts for all 13 phases including setup and its final native binding check;
 a caller allowing only 12 cannot complete that read. Correctness fixtures do not measure production CPU or I/O cost.
 
 Admitted provider profiles bind their original native owner, known role and held connection inside the existing
-reader. This does not grant admission to SQL Server's unqualified recipes. Approval retirement is permanent for that
+reader. Approval retirement is permanent for that
 source lifetime and is checked before routing, login, session setup, internal dispatch and final acceptance. This does not qualify built-in costs
 or add a fallback to ordinary collection.
 
@@ -2090,7 +2137,8 @@ buffer-pool dirty marks and the two sampled session-memory gauges. Dirty marks a
 session memory is neither an execution grant nor a peak. The interval excludes work before the first observation,
 the remainder of the final boundary batch and cleanup, so it does not measure the whole capture or each template.
 Missing, changed or interrupted authority observations withhold measurements without issuing replacement SQL.
-Sources without that existing pair, including Query Store paths, remain unknown. These observations do not qualify
+Query Store uses its own acquisition owner for this comparison. Sources without a matching pair remain unknown.
+These observations do not qualify
 production cost or authorize another source read. Original session/source authority stays in private authenticated
 metadata; the shared report and warehouse publication expose one numerical summary and an opaque proof reference.
 
@@ -2165,8 +2213,15 @@ Cumulative query totals use `statement-counters` facts in `CulpritOperationalV1`
 time, unit-bearing totals and explicit reset evidence. Their enclosing observation is current state, with no
 invented native interval or plan. A declared counter route does not grant automatic admission or supply missing
 SQL definitions and application provenance. Preserve native units, unknown values, scope and reset evidence. Do not
-average averages or invent deltas across an unknown reset. Full SQL/XML payloads stay in the private native recovery store; analytical rows carry bounded previews, checksums, redaction
-versions and native references. Large fact detail also becomes an explicit recovery reference.
+average averages or invent deltas across an unknown reset. Analytical rows carry bounded previews, checksums,
+redaction versions and native references. Large fact detail also becomes an explicit recovery reference.
+
+For versioned Query Store captures, the existing `DefinitionPayloads` column can also contain complete
+redacted SQL and Showplan XML. Values longer than the 1 KiB preview use a single gzip stream split into
+ordered Base64 chunks. A reader verifies the declared lengths, redaction receipt and content digest and
+charges expanded bytes to the read budget. A body that cannot fit the bounded column has an explicit
+recovery-only reference. Restrict warehouse access to readers allowed to see the complete redacted
+statements and plans. This representation uses the existing ADX tables, mappings and functions.
 
 For Event Grid delivery, configure managed ingestion only for each generated `ready/<table>/` prefix in the **ready container**, with its
 matching table and mapping. Apply the configured storage prefix before the generated route. Subscribe to neither

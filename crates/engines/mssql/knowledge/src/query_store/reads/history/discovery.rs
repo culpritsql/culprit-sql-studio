@@ -1,7 +1,6 @@
 //! Bounded scheduler discovery uses the same native interval owner as history capture.
 use super::super::intervals;
 use super::super::intervals::Position;
-use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::row::invalid_data;
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -57,8 +56,7 @@ pub async fn read<R: SqlServerSession>(
     request: &IntervalDiscoveryRequest,
 ) -> Result<IntervalDiscoveryPage> {
     request.validate()?;
-    let acquisition = DatabaseAcquisition::read(reader, host, port).await?;
-    acquisition.admit(reader).await?;
+    let acquisition = super::acquire(reader, host, port).await?;
     let settings = super::settings(reader).await?;
     if settings.layout.edition != acquisition.edition() {
         return Err(CollectionStop::SourceChanged.error());
@@ -98,8 +96,7 @@ pub async fn read<R: SqlServerSession>(
     if !page.matches_request(request) {
         return Err(invalid_data());
     }
-    let after = acquisition.recheck(reader, host, port).await?;
-    acquisition.completed(&after)?;
+    super::recheck_owner(reader, &acquisition, host, port).await?;
     Ok(page)
 }
 

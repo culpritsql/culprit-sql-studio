@@ -8,11 +8,11 @@ use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 
 use crate::row::{NativeRow, optional_counter};
-use crate::session::{ReadError, SqlServerSession, rows as query};
+use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
 
-fn missing_indexes_sql() -> String {
+pub(crate) fn missing_indexes_sql() -> String {
     format!(
         r#"
 SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
@@ -109,7 +109,8 @@ pub async fn read_for_database(
     if indexes.is_empty() {
         return Ok(NativeRecommendations { indexes, query_link_failure: None });
     }
-    let links = match query(reader, MISSING_INDEX_QUERIES_SQL).await {
+    // Apply the same lookahead to associations. Deduplicate only a fully drained result.
+    let links = match super::bounded_rows(reader, MISSING_INDEX_QUERIES_SQL, limit).await {
         Ok(links) => links,
         Err(error) if crate::session::stops_remaining_reads(&error) => return Err(error),
         Err(error) => return Ok(NativeRecommendations { indexes, query_link_failure: Some(error) }),

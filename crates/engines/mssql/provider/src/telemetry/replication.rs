@@ -16,10 +16,16 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 
 pub type ReplicationCapture = Box<dyn NativeFrozenCapture<Frame = ReplicationFrame, Work = crate::SourceReadMetrics>>;
-pub(crate) fn open(pool: Arc<Pool>, budget: &CollectionBudget, host: String, port: u16) -> Result<ReplicationCapture> {
-    let budget = bounded_budget(budget);
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    requested: &CollectionBudget,
+    profile: Option<culprit_read::NativeProfileGuard>,
+    host: String,
+    port: u16,
+) -> Result<ReplicationCapture> {
+    let budget = bounded_budget(requested);
     let limit = budget.max_snapshot_rows as usize;
-    let io = ReadSession::collection(pool, budget)?;
+    let io = ReadSession::bounded_collection(pool, requested, budget, profile)?;
     Ok(Box::new(FrozenReader::bind(io, Capture::new(limit, host, port))))
 }
 

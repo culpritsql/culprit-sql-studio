@@ -6,13 +6,14 @@ use crate::{
     resources::reads::admission::admit_resources,
     row::{NativeRow, integer, invalid_data},
     session::{ReadError, SqlServerSession, StreamQuery, clock},
-    sql_parameter::limit_parameter,
 };
 use culprit_model::{DatabaseIdentity, ErrorCode, Result};
-use culprit_protocol::{CollectionBudget, CollectionStop, SnapshotRecheck, SnapshotScope, SourcePartition};
+use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
+use cursor::CatalogCursor;
 use std::convert::Infallible;
 pub mod check_constraints;
 pub mod columns;
+mod cursor;
 pub mod foreign_keys;
 pub mod index_operations;
 pub mod indexes;
@@ -31,10 +32,24 @@ pub trait CatalogRecipe: Send + Sync {
 }
 
 enum Authority {
-    Azure { database: DatabaseIdentity, physical: String },
+    Azure { database: DatabaseIdentity, physical: String, observed_from: String },
     Local(Box<DatabaseAcquisition>),
 }
 impl Authority {
+    fn initial(&self) -> Result<NativeReadContext> {
+        match self {
+            Self::Azure { database, observed_from, .. } => Ok(NativeReadContext {
+                target: database.clone().into(),
+                partition: SourcePartition::Target,
+                observed_from: observed_from.clone(),
+                observed_until: observed_from.clone(),
+                // profile::identity only returns a primary with observed write authority.
+                database_writable: Some(true),
+            }),
+            Self::Local(owner) => owner.owner(),
+        }
+    }
+
     async fn admit<R: SqlServerSession>(&self, reader: &mut R) -> Result<()> {
         match self {
             Self::Azure { .. } => admit_resources(reader).await.map_err(ReadError::into_error),
@@ -46,6 +61,7 @@ impl Authority {
 struct ObservedCatalog<L> {
     authority: Authority,
     layout: L,
+    cursor: CatalogCursor,
 }
 pub struct CatalogCapture<D: CatalogRecipe> {
     recipe: D,
@@ -71,42 +87,45 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Row = CatalogRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
+        if let Some(guard) = io.read_binding() {
+            guard.ensure_active()?;
+        }
         let profile = profile::observed_profile(io, GovernanceProjection::Identity).await?;
-        let (authority, target, partition, observed_from, visible) =
-            if profile.edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
-                let (database, physical) = profile::identity(io, &self.host, self.port).await?;
-                let (at, visible) = clock(io).await?;
-                (
-                    Authority::Azure { database: database.clone(), physical },
-                    database.into(),
-                    SourcePartition::Target,
-                    at,
-                    visible,
-                )
-            } else {
-                let owner = DatabaseAcquisition::read_catalog(io, &self.host, self.port, profile.edition).await?;
-                let context = owner.owner()?;
-                let visible = !self.needs_visibility() || clock(io).await?.1;
-                (Authority::Local(Box::new(owner)), context.target, context.partition, context.observed_from, visible)
-            };
+        let (authority, visible) = if profile.edition == ENGINE_EDITION_AZURE_SQL_DATABASE {
+            let (database, physical) = profile::identity(io, &self.host, self.port).await?;
+            let (observed_from, visible) = clock(io).await?;
+            (Authority::Azure { database, physical, observed_from }, visible)
+        } else {
+            let owner = DatabaseAcquisition::read_catalog(io, &self.host, self.port, profile.edition).await?;
+            let visible = !self.needs_visibility() || clock(io).await?.1;
+            (Authority::Local(Box::new(owner)), visible)
+        };
         if self.needs_visibility() && !visible {
             return Err(crate::catalog::visibility::unavailable());
         }
+        let context = authority.initial()?;
+        if let Some(guard) = io.read_binding() {
+            guard.bind_native(&context, io.connection_generation())?;
+        }
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
-        self.observed = Some(ObservedCatalog { authority, layout });
-        Ok(CatalogHeader { read: D::READ, target, partition, observed_from })
+        let cursor = CatalogCursor::new(D::READ, self.budget.max_snapshot_rows);
+        self.observed = Some(ObservedCatalog { authority, layout, cursor });
+        Ok(CatalogHeader {
+            read: D::READ,
+            target: context.target,
+            partition: context.partition,
+            observed_from: context.observed_from,
+        })
     }
 
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>> {
         let original = self.original()?;
+        if let Some(guard) = io.read_binding() {
+            guard.check_connection(io.connection_generation())?;
+        }
         original.authority.admit(io).await?;
-        let row_limit = self.budget.max_snapshot_rows as usize + 1;
-        Ok(Some(StreamQuery {
-            sql: self.recipe.query(&original.layout),
-            parameters: limit_parameter(row_limit)?,
-            row_limit,
-        }))
+        original.cursor.statement(self.recipe.query(&original.layout)).map(Some)
     }
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<CatalogRow>> {
         let original = self.original()?;
@@ -116,27 +135,36 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
                 owner.require_database_id(database)?;
             }
         }
-        rows.iter().map(|row| self.recipe.decode(row, &original.layout)).collect()
+        let decoded = rows.iter().map(|row| self.recipe.decode(row, &original.layout)).collect::<Result<_>>()?;
+        self.observed.as_mut().ok_or_else(invalid_data)?.cursor.observe(rows)?;
+        Ok(decoded)
+    }
+    fn advance(&mut self) -> bool {
+        self.observed.as_mut().is_some_and(|original| original.cursor.advance())
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let (observed_until, execution, complete, visible) = match &self.original()?.authority {
-            Authority::Azure { database, physical } => {
+        let authority = &self.original()?.authority;
+        let (observed_until, execution, complete, visible) = match authority {
+            Authority::Azure { database, physical, .. } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
                 if database != &current.0 || physical != &current.1 {
                     return Ok(SnapshotRecheck::changed());
                 }
                 let (at, visible) = clock(io).await?;
+                if let Some(guard) = io.read_binding() {
+                    let context = NativeReadContext { observed_until: at.clone(), ..authority.initial()? };
+                    guard.verify_final(&context, io.connection_generation())?;
+                }
                 let complete = !self.needs_visibility() || visible;
                 (at, None, complete, complete)
             }
             Authority::Local(before) => {
                 let after = before.recheck(io, &self.host, self.port).await?;
                 let context = before.completed(&after)?;
-                let initial = before.owner()?;
-                if initial.target != context.target || initial.partition != context.partition {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
                 let visible = !self.needs_visibility() || clock(io).await?.1;
+                if let Some(guard) = io.read_binding() {
+                    guard.verify_final(&context, io.connection_generation())?;
+                }
                 (
                     context.observed_until.clone(),
                     Some(Box::new(context)),

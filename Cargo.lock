@@ -1312,10 +1312,12 @@ name = "culprit-evidence"
 version = "0.6.5"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "culprit-admission",
  "culprit-model",
  "culprit-protocol",
+ "flate2",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1423,7 +1425,6 @@ dependencies = [
  "culprit-plans",
  "culprit-protocol",
  "culprit-read",
- "flate2",
  "futures-util",
  "serde",
  "serde_json",

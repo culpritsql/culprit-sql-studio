@@ -2,6 +2,31 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn definition_delivery_mode_is_explicit_and_immutable_at_completion() {
+    let history: QueryHistoryDescription = serde_json::from_value(json!({
+        "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },
+        "population_binding": { "kind": "unknown" },
+        "waits": null,
+        "dimensions": {},
+        "native_properties": {}
+    }))
+    .unwrap();
+    assert!(history.is_valid());
+    assert!(!history.uses_versioned_definitions());
+    let mut versioned = history.clone();
+    versioned
+        .native_properties
+        .insert(QueryHistoryDescription::DEFINITION_MODE.into(), QueryHistoryDescription::VERSIONED_DEFINITIONS.into());
+    assert!(versioned.uses_versioned_definitions());
+    assert!(versioned.accepts_completion(&versioned));
+    assert!(!history.accepts_completion(&versioned));
+    assert!(!versioned.accepts_completion(&history));
+    versioned.native_properties.insert(QueryHistoryDescription::DEFINITION_MODE.into(), "unknown".into());
+    assert!(!versioned.is_valid());
+    assert!(!versioned.uses_versioned_definitions());
+}
+
+#[test]
 fn round_trip_preserves_unknown_population_and_cannot_invent_membership_at_completion() {
     let wire = json!({
         "interval": { "native_id": "period-4", "from": "2026-01-08T03:04:05Z", "until": "2026-01-08T04:04:05Z" },

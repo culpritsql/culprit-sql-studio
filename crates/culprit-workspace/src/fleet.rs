@@ -76,6 +76,16 @@ impl FleetBackend<BuiltinCaptureFiles> for Workspace {
         self.validate_target(connection)?;
         self.discover_intervals_admitted(connection, request, &admission).await
     }
+    async fn definitions(
+        &self,
+        connection: &str,
+        request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        admission: FleetSourceAdmission,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        admission.window.check_start()?;
+        self.validate_target(connection)?;
+        self.read_definitions_admitted(connection, request, &admission).await
+    }
     async fn capture(
         &self,
         connection: &str,

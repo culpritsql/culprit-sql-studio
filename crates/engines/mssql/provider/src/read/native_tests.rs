@@ -208,10 +208,10 @@ async fn cpu_timeout_stops_the_original_request_on_the_server() {
 
 #[tokio::test]
 #[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
-async fn backpressured_stream_cancellation_stops_native_work_and_preserves_uncertainty() {
+async fn backpressured_stream_cancellation_requires_acknowledgement_for_active_work() {
     let (mut reader, mut observer, session) = fixture().await;
     reader.budget.page_rows = 1;
-    reader.begin_stream("SELECT TOP(10000) REPLICATE(CONVERT(varchar(max),'x'),1024) AS payload FROM sys.all_objects a CROSS JOIN sys.all_objects b; WAITFOR DELAY '00:00:15'",vec![],10000).await.unwrap();
+    reader.begin_stream("SELECT /* culprit */ TOP(10000) REPLICATE(CONVERT(varchar(max),'x'),1024) AS payload FROM sys.all_objects a CROSS JOIN sys.all_objects b; WAITFOR DELAY '00:00:15'",vec![],10000).await.unwrap();
     let first = reader.next_batch().await.unwrap();
     assert!(!first.complete);
     assert!(state(&mut observer, &session).await.is_some_and(|state| state.active));
@@ -227,6 +227,20 @@ async fn backpressured_stream_cancellation_stops_native_work_and_preserves_uncer
         ));
         assert_eq!(reader.queries(), count, "a closed socket alone cannot admit replacement SQL");
     }
+    assert_eq!(shutdown, SourceShutdown::Quiescent, "the reader must retain framing across a blocked batch");
+}
+
+#[tokio::test]
+#[ignore = "requires the existing owned loopback SQL Server fixture"]
+async fn backpressured_stream_cancellation_settles_when_the_server_has_already_finished() {
+    let (mut reader, mut observer, session) = fixture().await;
+    reader.budget.page_rows = 1;
+    let sql = "SELECT /* culprit */ TOP (8) REPLICATE(CONVERT(varchar(max),'x'),1024) AS payload FROM sys.all_objects";
+    reader.begin_stream(sql, vec![], 8).await.unwrap();
+    assert!(!reader.next_batch().await.unwrap().complete);
+    assert_quiet(&mut observer, &session).await;
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    assert!(reader.next_batch().await.is_err(), "closing cannot turn a provisional page into a result");
 }
 
 #[tokio::test]

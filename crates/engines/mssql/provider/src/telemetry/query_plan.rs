@@ -21,15 +21,17 @@ pub(crate) fn open(
     pool: Arc<Pool>,
     point: QueryPlanPoint,
     budget: &CollectionBudget,
+    profile: Option<culprit_read::NativeProfileGuard>,
     host: String,
     port: u16,
 ) -> Result<QueryPlanCapture> {
-    let budget = match point {
+    let bounded = match point {
         QueryPlanPoint::Tuning => tuning_budget(budget),
-        QueryPlanPoint::CacheSummary => budget.clone(),
+        QueryPlanPoint::CacheSummary => super::streamed::catalog_budget(budget),
     };
-    let io = ReadSession::collection(pool, budget.clone())?;
-    Ok(from_reader(io, point, budget.max_snapshot_rows, host, port))
+    let limit = bounded.max_snapshot_rows;
+    let io = ReadSession::bounded_collection(pool, budget, bounded, profile)?;
+    Ok(from_reader(io, point, limit, host, port))
 }
 
 pub(super) fn from_reader<R: NativeRead + 'static>(

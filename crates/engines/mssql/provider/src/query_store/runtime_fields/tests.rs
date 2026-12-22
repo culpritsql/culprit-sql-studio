@@ -98,7 +98,7 @@ fn optional_native_layouts_compile_typed_nulls_without_references_to_unsupported
     for supported in [false, true] {
         layout.log_bytes = supported;
         layout.tempdb = supported;
-        let sql = super::super::catalog_sql::runtime(None, &layout);
+        let sql = super::super::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::First, &layout);
         for family in ["log_bytes_used", "tempdb_space_used"] {
             for statistic in ["avg", "last", "min", "max", "stdev"] {
                 let name = format!("{statistic}_{family}");

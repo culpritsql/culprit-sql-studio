@@ -1,4 +1,5 @@
 use super::{Decoded, EvidenceGapReason, NativeFact, Operational, PayloadInventory, TelemetryStream};
+use crate::analytical::payloads::PayloadRetention::Preview;
 use crate::analytical::schema::{ProjectedRow, capture::DefinitionInventory, facts::ObjectVersion};
 use culprit_model::MeasurementScope;
 use culprit_protocol::ObservedSourceId;
@@ -16,7 +17,7 @@ fn object_facts_keep_the_version_and_do_not_rebind_observation_references() {
     NativeFact::from_tagged(&data, "source", "locator").unwrap().append_to(&mut row).unwrap();
     ObjectVersion { definition_version: json!("generation-2") }.append_to(&mut row).unwrap();
     let values = projected(row);
-    let payloads = PayloadInventory::from_row(values.as_object().unwrap()).unwrap();
+    let payloads = PayloadInventory::from_row(values.as_object().unwrap(), Preview).unwrap();
     let Decoded::Record(object) = payloads.fact_data(TelemetryStream::ObjectDefinitions, |_, _| panic!()).unwrap()
     else {
         panic!()
@@ -44,7 +45,7 @@ fn operational_facts_restore_only_inline_observations_and_propagate_reference_fa
     .append_to(&mut row)
     .unwrap();
     let mut values = projected(row);
-    let payloads = PayloadInventory::from_row(values.as_object().unwrap()).unwrap();
+    let payloads = PayloadInventory::from_row(values.as_object().unwrap(), Preview).unwrap();
     let Decoded::Record(observation) = payloads
         .fact_data(TelemetryStream::OperationalSamples, |kind, details| {
             assert_eq!(kind, "third:point");
@@ -63,7 +64,7 @@ fn operational_facts_restore_only_inline_observations_and_propagate_reference_fa
     assert!(payloads.fact_data(TelemetryStream::OperationalSamples, |_, _| Err(super::invalid())).is_err());
     values["DetailState"] = json!("recovery-object");
     values["Details"] = Value::Null;
-    let payloads = PayloadInventory::from_row(values.as_object().unwrap()).unwrap();
+    let payloads = PayloadInventory::from_row(values.as_object().unwrap(), Preview).unwrap();
     assert!(matches!(
         payloads.fact_data(TelemetryStream::OperationalSamples, |_, _| panic!()).unwrap(),
         Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)

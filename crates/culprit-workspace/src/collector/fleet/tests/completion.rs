@@ -41,7 +41,7 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
         &mut CaptureStorage::local(&mut outbox),
         &job,
         &cancellation,
-        work::parse_time("2020-01-01T06:01:00Z").unwrap(),
+        work::parse_time("2020-01-01T06:02:00Z").unwrap(),
     )
     .await
     .unwrap();
@@ -73,11 +73,13 @@ async fn a_complete_original_history_prefix_cannot_skip_its_unread_suffix() {
         &mut CaptureStorage::local(&mut outbox),
         &job,
         &cancellation,
-        work::parse_time("2020-01-01T06:02:00Z").unwrap(),
+        work::parse_time("2020-01-01T06:03:00Z").unwrap(),
     )
     .await
     .unwrap();
-    assert!(matches!(retry.outcome, scheduler::Outcome::Complete));
+    assert_eq!(retry.event.status, CollectionStatus::Complete);
+    assert!(matches!(retry.outcome, scheduler::Outcome::Settled { charge, continue_batch: false }
+        if !charge.is_zero()));
     assert_eq!(retry.event.native_coverage, Some(culprit_model::SourceState::Collected));
     let checkpoint = journal.load(&job.key).await.unwrap();
     assert!(checkpoint.pending.is_none());

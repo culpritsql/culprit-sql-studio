@@ -19,19 +19,6 @@ pub fn supports_builtin_census(edition: i64, major: u32) -> bool {
     crate::SqlServerVersion::from_native(edition, major).is_ok_and(crate::SqlServerVersion::supports_builtin_census)
 }
 
-pub fn supports_builtin_blocking(
-    edition: i64,
-    major: u32,
-    writable: Option<bool>,
-    standalone: bool,
-    qualified_database: bool,
-) -> bool {
-    crate::platform::qualified_enterprise_2022(edition, major)
-        && writable == Some(true)
-        && standalone
-        && qualified_database
-}
-
 impl<G: culprit_protocol::text_query::ReadBinding + Clone + 'static> ActivityReadApproval<G> {
     /// Preserve the original approval while sharing only its binding operations with a pending frame.
     pub fn binding(&self) -> ActivityBinding {

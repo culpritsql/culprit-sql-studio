@@ -81,7 +81,7 @@ impl Layout {
             "DECLARE @operational_id int=OBJECT_ID(N'{RELATION}'), @indexes_id int=OBJECT_ID(N'sys.indexes');
  SELECT /* culprit */ HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION') AS metadata_visibility,
  COALESCE(MAX(CASE WHEN c.object_id=@indexes_id AND c.name=N'optimize_for_sequential_key' THEN 1 ELSE 0 END),0) AS sequential_option,{presence}
- FROM sys.all_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
+ FROM sys.system_columns c WHERE c.object_id IN (@operational_id,@indexes_id) OPTION(MAXDOP 1)"
         )
     }
 

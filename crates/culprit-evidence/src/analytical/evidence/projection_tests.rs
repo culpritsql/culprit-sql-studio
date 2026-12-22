@@ -43,6 +43,7 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
             queries: 2,
             pages: 3,
             response_bytes: 97,
+            expanded_bytes: 0,
             proof_bytes: 297,
             recovery_objects: 1,
             recovery_bytes: 647,

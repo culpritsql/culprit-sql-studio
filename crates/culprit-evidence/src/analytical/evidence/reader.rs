@@ -193,7 +193,7 @@ impl EvidenceReader {
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         let mut metrics = EvidenceReadMetrics::default();
-        let mut state = ReadState { budget, metrics: &mut metrics };
+        let mut state = ReadState::new(budget, &mut metrics);
         state.query()?;
         let reading = query(state.byte_limit()?);
         let rows = tokio::time::timeout_at(deadline, reading)
@@ -264,7 +264,7 @@ impl EvidenceReader {
     ) -> Result<EvidenceCapture<D>> {
         let manifest = range.manifest();
         let mut capture = EvidenceCapture::selection(range, families)?;
-        let mut state = ReadState { budget, metrics: &mut capture.metrics };
+        let mut state = ReadState::new(budget, &mut capture.metrics);
         if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
             capture.gaps.push(unpublished());
             return Ok(capture);
@@ -369,7 +369,7 @@ impl EvidenceReader {
             gaps: vec![],
             metrics: EvidenceReadMetrics::default(),
         };
-        let mut state = ReadState { budget, metrics: &mut metadata.metrics };
+        let mut state = ReadState::new(budget, &mut metadata.metrics);
         if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
             metadata.gaps.push(unpublished());
         }
@@ -449,6 +449,12 @@ impl EvidenceReader {
                     continue;
                 }
                 let values = self.store.logical_values(batch.stream, &row)?;
+                let expansion = crate::analytical::payloads::expanded_bytes(batch.stream, &values)?;
+                if expansion > 0 {
+                    state.reserve_expansion(expansion)?;
+                    // A small page can expand into many large plans. Recheck cancellation between bodies.
+                    tokio::task::yield_now().await;
+                }
                 match decode::record::<D>(range, batch.stream, &values, &batch.rows[ordinal - 1])? {
                     Decoded::Record(row) => rows.records.push(VerifiedEvidenceRecord {
                         batch_id: batch.batch_id.clone(),
@@ -514,7 +520,19 @@ struct ReadState<'a> {
     budget: EvidenceReadBudget,
     metrics: &'a mut EvidenceReadMetrics,
 }
-impl ReadState<'_> {
+impl<'a> ReadState<'a> {
+    fn new(budget: EvidenceReadBudget, metrics: &'a mut EvidenceReadMetrics) -> Self {
+        Self { budget, metrics }
+    }
+    fn reserve_expansion(&mut self, bytes: u64) -> Result<()> {
+        self.metrics.expanded_bytes = self
+            .metrics
+            .expanded_bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= self.budget.max_bytes)
+            .ok_or_else(|| locate_error!(capacity()))?;
+        Ok(())
+    }
     fn query(&mut self) -> Result<()> {
         self.metrics.queries = self
             .metrics

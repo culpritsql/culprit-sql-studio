@@ -114,10 +114,11 @@ fn page_tasks_has_its_installed_recipe_contract() {
 }
 
 #[test]
-fn expanded_readable_history_contract_remains_unqualified_without_changing_primary_ids_or_default_admission() {
+fn resource_history_has_database_scoped_baseline_safety() {
     let recipe = installed_recipe("mssql.resource-history");
     assert_eq!(recipe.version, 4);
-    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
+    assert_eq!(recipe.subjects, [RecipeSubject::Database]);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
 }
 
@@ -150,10 +151,6 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut pool_state = provider.telemetry_source(TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(pool_state.query_count(), 0, "construction grants no native pool authority");
     assert_eq!(pool_state.close().await, SourceShutdown::Quiescent);
-    let registration = crate::registry::registration(engine_ids::MSSQL).unwrap();
-    let recipes = registration.telemetry_recipes();
-    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.pool-operational").unwrap();
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
     resource.kind = SharedResourceKind::Instance;
     let mut shared_state = provider.telemetry_source(TelemetryRequest::Ordinary(&wanted)).unwrap();
@@ -164,7 +161,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     let mut instance_waits = provider.telemetry_source(TelemetryRequest::Ordinary(&wanted)).unwrap();
     assert_eq!(instance_waits.query_count(), 0, "construction grants no native instance wait authority");
     assert_eq!(instance_waits.close().await, SourceShutdown::Quiescent);
-    let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.instance-wait-counters").unwrap();
+    let recipe = installed_recipe("mssql.instance-wait-counters");
     assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.budget.max_queries, 8);
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
@@ -203,9 +200,10 @@ fn selected_table_recipes_publish_unqualified_admission() {
 }
 
 #[test]
-fn the_closed_pool_route_is_only_an_unqualified_baseline_recipe_not_a_measured_or_automatic_admission() {
+fn pool_operational_safety_is_restricted_to_explicit_pool_subjects() {
     let recipe = installed_recipe("mssql.pool-operational");
-    assert!(matches!(recipe.admission, RecipeAdmission::Unqualified));
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
+    assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Pool)]);
     assert_eq!(recipe.purpose, RecipePurpose::Baseline);
     assert_eq!(recipe.budget.max_queries, 22);
     assert_eq!(recipe.version, 2);
@@ -217,10 +215,7 @@ fn focused_blocking_publishes_the_native_budget_and_selected_revision() {
     let recipes = registration.telemetry_recipes();
     let recipe = recipes.iter().find(|recipe| recipe.id == "mssql.blocking").unwrap();
     assert_eq!(recipe.selector, RecipeSelector::Focused(FocusedRecipeKind::Blocking));
-    assert_eq!(
-        recipe.version, 3,
-        "Root-owned revision: two selected native endpoint reads invalidate revision2 receipts"
-    );
+    assert_eq!(recipe.version, 4);
     assert_eq!(recipe.purpose, RecipePurpose::Investigation);
     assert_eq!(recipe.budget, culprit_mssql_provider::capture_budgets::blocking(&CollectionBudget::upper_limits()));
     assert!(

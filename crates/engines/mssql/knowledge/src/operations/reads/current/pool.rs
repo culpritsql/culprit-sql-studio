@@ -17,20 +17,23 @@ const FAMILIES: [point::Family; 5] = [
 pub fn is_pool(subject: &CollectionSubject) -> bool {
     matches!(subject,CollectionSubject::Shared{resource} if resource.engine==crate::ID && resource.kind==SharedResourceKind::Pool)
 }
-pub(super) struct Read {
-    pub frame: OperationalFrame,
-    pub owner: Context,
-}
-pub(super) async fn read(
+pub(super) async fn observe_owner(
     reader: &mut impl SqlServerSession,
     requested: &SharedResourceIdentity,
-    budget: &CollectionBudget,
-) -> Result<Read> {
+) -> Result<Context> {
     profile::ensure_supported(reader).await?;
     let before = Context::read(reader).await?;
     if requested != &before.current.point.pool {
         return Err(CollectionStop::SourceChanged.error());
     }
+    Ok(before)
+}
+
+pub(super) async fn read(
+    reader: &mut impl SqlServerSession,
+    before: &Context,
+    budget: &CollectionBudget,
+) -> Result<OperationalFrame> {
     let mut rows = Populations::new(budget.max_snapshot_rows);
     let mut sources = Vec::new();
     for family in FAMILIES {
@@ -50,7 +53,7 @@ pub(super) async fn read(
             .await
             .map_err(crate::session::ReadError::into_error)?;
         before.current.check_transport(reader)?;
-        let result = read_family(reader, family, &before, remaining.min(MAX_BUFFERED_FAMILY_ROWS)).await;
+        let result = read_family(reader, family, before, remaining.min(MAX_BUFFERED_FAMILY_ROWS)).await;
         if let Err(changed) = before.current.check_transport(reader) {
             return Err(result.err().unwrap_or(changed));
         }
@@ -58,7 +61,7 @@ pub(super) async fn read(
     }
     let after = before.recheck(reader).await?;
     let authority = before.authority(&after)?;
-    let frame = OperationalFrame {
+    Ok(OperationalFrame {
         context: NativeReadContext {
             target: CollectionTarget::Shared(before.current.point.pool.clone()),
             partition: SourcePartition::Target,
@@ -69,8 +72,7 @@ pub(super) async fn read(
         pool: Some(authority),
         sources,
         batches: rows.batches,
-    };
-    Ok(Read { frame, owner: before })
+    })
 }
 async fn read_family(
     reader: &mut impl SqlServerSession,

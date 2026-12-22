@@ -10,6 +10,7 @@ enum Stage {
     Pending,
     Described,
     Active,
+    BetweenStatements,
     NotApplicable,
     Drained,
     Retired,
@@ -54,6 +55,14 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
         Ok(())
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<D::Row>> {
+        if self.stage == Stage::BetweenStatements {
+            self.stage = Stage::Described;
+            self.begin().await?;
+            if self.stage != Stage::Active {
+                self.stage = Stage::Retired;
+                return Err(invalid_data());
+            }
+        }
         match self.stage {
             Stage::NotApplicable => {
                 self.stage = Stage::Drained;
@@ -64,8 +73,14 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
         }
         let batch = self.io.next_batch().await.map_err(ReadError::into_error)?;
         let rows = self.declaration.decode(&batch.rows)?;
-        self.stage = if batch.complete { Stage::Drained } else { Stage::Active };
-        Ok(ReadBatch { rows, complete: batch.complete })
+        self.stage = if !batch.complete {
+            Stage::Active
+        } else if self.declaration.advance() {
+            Stage::BetweenStatements
+        } else {
+            Stage::Drained
+        };
+        Ok(ReadBatch { rows, complete: self.stage == Stage::Drained })
     }
     async fn recheck(&mut self) -> Result<SnapshotRecheck<Infallible>> {
         if self.stage != Stage::Drained {

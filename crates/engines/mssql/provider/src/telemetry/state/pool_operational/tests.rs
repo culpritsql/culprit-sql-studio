@@ -23,6 +23,37 @@ fn scripted_source(rows: Vec<ReadResult<Vec<Rec>>>, total: u32) -> NativeOperati
 }
 
 #[tokio::test]
+async fn builtin_pool_admission_binds_the_original_anchor_before_reading_any_population() {
+    let CollectionSubject::Shared { resource } = pool_subject() else { unreachable!() };
+    for changed in [false, true] {
+        let mut expected = resource.clone();
+        if changed {
+            expected.native = culprit_model::NativeIdentity::new("other-pool");
+        }
+        let profile = crate::telemetry::scripted_profile::builtin(
+            CollectionTarget::Shared(expected),
+            SourcePartition::Target,
+            None,
+            || true,
+        );
+        let (reader, trace) = FakeRead::new(replies()).with_generation(1).traced();
+        let acquisition =
+            Capture::new(pool_subject(), budget(22), "fixture.invalid".into(), 1433, Some(profile.binding()));
+        let mut source = FrozenReader::bind(reader, acquisition);
+        let frame = source.observe().await;
+        if changed {
+            assert!(frame.is_err());
+            assert!(trace.calls().iter().all(|call| !call.sql.contains("sys.dm_os_memory_clerks")));
+        } else {
+            assert!(frame.unwrap().pool.is_some());
+            assert!(source.verify().await.unwrap());
+            assert_eq!(source.query_count(), 21);
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_relabelling_raw_scope() {
     let mut source = scripted_source(replies(), 22);
     let frame = source.observe().await.unwrap();

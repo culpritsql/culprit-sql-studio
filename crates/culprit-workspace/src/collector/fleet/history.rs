@@ -1,46 +1,124 @@
-//! Closed intervals are discovered once per bounded scan; cursors and unconsumed intervals survive restarts.
+//! A scan owns the discovery cursor and the one interval currently being processed.
+//! Each dispatch gets a new admission. No database connection survives a step.
+mod capture;
+mod definitions;
+mod reconciliations;
+mod turn;
 
-use super::admission::AdmittedBackend;
-use super::journal::FleetJournal;
-use super::scheduler::Job;
-use super::scheduler::Outcome;
-use super::scheduler::state_failed;
-use super::storage::CaptureStorage;
-use super::work;
-use super::work::Checkpoint;
-use super::work::WorkResult;
-use super::work::parse_time;
-use chrono::{DateTime, TimeDelta, Utc};
-use culprit_core::telemetry::*;
-use culprit_model::Result;
-use culprit_model::locate_error;
-use culprit_model::{error_detail::CollectionStop, time::TelemetryInterval};
-use culprit_protocol::collector_fleet::IntervalDiscoveryRequest;
-use culprit_protocol::{
-    CollectionStatus, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetWork, SourcePartition,
-    collector_fleet::IntervalDiscoveryPage,
+use super::{
+    admission::AdmittedBackend,
+    journal::FleetJournal,
+    scheduler::{HistoryLane, Job, Outcome, state_failed},
+    storage::CaptureStorage,
+    work::{self, Checkpoint, WorkResult, parse_time},
 };
+use chrono::{DateTime, TimeDelta, Utc};
+use culprit_core::telemetry::NativeRange;
+use culprit_model::{Result, locate_error};
+use culprit_protocol::{
+    CollectionStatus, CollectionStop, CollectionTarget, FleetCollectionEvent, FleetWork,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},
+};
+pub(super) use reconciliations::Reconciliations;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 use tokio_util::sync::CancellationToken;
 
 const DISCOVERY_PAGE_ROWS: u32 = 8;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Scan {
     request: IntervalDiscoveryRequest,
-    source: Option<String>,
-    partition: Option<SourcePartition>,
-    observed_at: Option<String>,
-    pending: VecDeque<TelemetryInterval>,
-    discovered: bool,
+    page: Option<IntervalDiscoveryPage>,
+    next: usize,
+    stage: Stage,
 }
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum Stage {
+    #[default]
+    Ready,
+    // If a backfill process stops between outbox commit and queue commit, that
+    // counter-only receipt cannot suppress rebuilding the definition queue.
+    Capturing,
+    Definitions(Box<definitions::Pending>),
+}
+
 pub(super) struct Policy {
     pub now: DateTime<Utc>,
     pub lookback_seconds: u32,
     pub until_age_seconds: u32,
     pub reconcile_seconds: u32,
 }
+
+impl Scan {
+    fn new(job: &Job, policy: &Policy) -> Self {
+        Self {
+            request: IntervalDiscoveryRequest {
+                from: (policy.now - TimeDelta::seconds(i64::from(policy.lookback_seconds))).to_rfc3339(),
+                until: (policy.now - TimeDelta::seconds(i64::from(policy.until_age_seconds))).to_rfc3339(),
+                cursor: None,
+                limit: DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows),
+                budget: job.schedule.budget.clone(),
+            },
+            page: None,
+            next: 0,
+            stage: Stage::Ready,
+        }
+    }
+
+    fn validate(&self, job: &Job, target: Option<&CollectionTarget>, policy: &Policy) -> Result<()> {
+        self.request.validate()?;
+        let (from, until) = self.request.bounds()?;
+        if self.request.budget != job.schedule.budget
+            || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
+            || until - from != TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds))
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        let Some(page) = &self.page else {
+            return if self.next == 0 && self.request.cursor.is_none() && matches!(self.stage, Stage::Ready) {
+                Ok(())
+            } else {
+                Err(locate_error!(state_failed()))
+            };
+        };
+        let target = target.ok_or_else(|| locate_error!(state_failed()))?;
+        if target.database() != Some(&page.database)
+            || !page.matches_request(&self.request)
+            || self.next > page.intervals.len()
+            || (self.next == page.intervals.len()
+                && (page.next_cursor.is_none() || !matches!(self.stage, Stage::Ready)))
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        if let Stage::Definitions(pending) = &self.stage {
+            pending.validate(target)?;
+        }
+        Ok(())
+    }
+
+    fn next_discovery(&self) -> Option<IntervalDiscoveryRequest> {
+        match &self.page {
+            None => Some(self.request.clone()),
+            Some(page) if self.next == page.intervals.len() => {
+                Some(IntervalDiscoveryRequest { cursor: page.next_cursor.clone(), ..self.request.clone() })
+            }
+            _ => None,
+        }
+    }
+
+    fn accepts(&self, page: &IntervalDiscoveryPage, request: &IntervalDiscoveryRequest) -> bool {
+        page.matches_request(request)
+            && self.page.as_ref().is_none_or(|previous| {
+                previous.source == page.source
+                    && previous.partition == page.partition
+                    && previous.observed_at == page.observed_at
+            })
+    }
+}
+
 pub(super) async fn step(
     backend: &AdmittedBackend<'_>,
     journal: &FleetJournal,
@@ -52,139 +130,49 @@ pub(super) async fn step(
 ) -> Result<WorkResult> {
     job.subject.require_database()?;
     if checkpoint.history.is_none() {
-        checkpoint.history = Some(Scan {
-            request: IntervalDiscoveryRequest {
-                from: (policy.now - TimeDelta::seconds(i64::from(policy.lookback_seconds))).to_rfc3339(),
-                until: (policy.now - TimeDelta::seconds(i64::from(policy.until_age_seconds))).to_rfc3339(),
-                cursor: None,
-                limit: DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows),
-                budget: job.schedule.budget.clone(),
-            },
-            source: None,
-            partition: None,
-            observed_at: None,
-            pending: VecDeque::new(),
-            discovered: false,
-        });
+        checkpoint.history = Some(Scan::new(job, &policy));
         journal.save(&job.key, checkpoint).await?;
     }
     let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
-    scan.validate(job, checkpoint.target.as_ref().and_then(CollectionTarget::database), &policy)?;
-    if scan.pending.is_empty() {
+    scan.validate(job, checkpoint.target.as_ref(), &policy)?;
+    if let Some(request) = scan.next_discovery() {
         if cancellation.is_cancelled() {
-            return work::failure(
-                job,
-                FleetWork::DiscoverIntervals,
-                locate_error!(CollectionStop::Cancelled.error()),
-                None,
-            );
+            return work::failure(job, FleetWork::DiscoverIntervals, CollectionStop::Cancelled.error(), None);
         }
-        return discover(backend, journal, job, checkpoint).await;
+        return discover(backend, journal, job, checkpoint, request).await;
     }
-    let interval = scan.pending.front().ok_or_else(|| locate_error!(state_failed()))?.clone();
-    let database =
-        checkpoint.target.as_ref().and_then(CollectionTarget::database).ok_or_else(|| locate_error!(state_failed()))?;
-    let source = scan.source.as_ref().ok_or_else(|| locate_error!(state_failed()))?.clone();
-    let partition = scan.partition.as_ref().ok_or_else(|| locate_error!(state_failed()))?.clone();
-    let cutoff = parse_time(scan.observed_at.as_deref().ok_or_else(|| locate_error!(state_failed()))?)?
-        - TimeDelta::seconds(i64::from(policy.reconcile_seconds));
-    let captured = if parse_time(&interval.until)? < cutoff {
-        match storage.captured(&partition.captured_interval(database, &source, &interval)?).await {
-            Ok(captured) => captured,
-            Err(error) => return work::failure(job, FleetWork::SkipCommitted, error, None),
-        }
-    } else {
-        false
+    let page = scan.page.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+    // Current work serves the latest closed hour first. Explicit backfill advances oldest first.
+    let position = match job.lane {
+        HistoryLane::Current => page.intervals.len() - scan.next - 1,
+        HistoryLane::Backfill => scan.next,
     };
-    if captured {
-        let more = advance(checkpoint)?;
-        journal.save(&job.key, checkpoint).await?;
-        return Ok(metadata_result(job, FleetWork::SkipCommitted, more));
-    }
-    let request = CollectionRequest {
-        subject: CollectionSubject::Database,
-        selection: CollectionSelection::QueryHistory { from: interval.from.clone(), until: interval.until.clone() },
-        budget: job.schedule.budget.clone(),
-    };
-    let capture = match backend.capture(&job.connection, request.clone(), storage.outbox, cancellation).await {
-        Ok(capture) => capture,
-        Err(error) => return work::capture_failure(job, error, None, backend.source_work()),
-    };
-    let manifest = &capture.manifest;
-    if let Some(description) = &manifest.description {
-        checkpoint.pin_target(&description.target)?;
-        if description.source != source || description.partition != partition {
-            return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::SourceChanged.error()), None);
+    let interval = page.intervals.get(position).ok_or_else(|| locate_error!(state_failed()))?;
+    if let Stage::Definitions(pending) = &scan.stage
+        && pending.ready(policy.now)
+    {
+        if cancellation.is_cancelled() {
+            return work::failure(job, FleetWork::ReadDefinitions, CollectionStop::Cancelled.error(), None);
         }
-        if let Err(mismatch) = description.matches_request(&request) {
-            let error = CollectionStop::SourceChanged.error().with_diagnostic_from(&mismatch);
-            return work::failure(job, FleetWork::Capture, error, None);
-        }
-        if description.query_history().is_none_or(|history| history.interval.native_id != interval.native_id) {
-            return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::SourceChanged.error()), None);
-        }
+        return definitions::step(backend, journal, job, checkpoint, interval.clone()).await;
     }
-    if manifest.request != request || manifest.status == CollectionStatus::Complete && manifest.description.is_none() {
-        return work::failure(job, FleetWork::Capture, locate_error!(CollectionStop::InvalidPage.error()), None);
-    }
-    let more = if manifest.status == CollectionStatus::Complete { advance(checkpoint)? } else { true };
-    journal.save(&job.key, checkpoint).await?;
-    work::completed_for(job.into(), capture, None, if more { Outcome::More } else { Outcome::Complete })
+    let current = capture::Interval::new(page, interval, &policy)?;
+    current.collect(backend, journal, storage, job, cancellation, checkpoint).await
 }
-impl Scan {
-    fn validate(&self, job: &Job, database: Option<&culprit_model::DatabaseIdentity>, policy: &Policy) -> Result<()> {
-        let (from, until) = self.request.bounds()?;
-        if self.request.budget != job.schedule.budget
-            || self.request.limit != DISCOVERY_PAGE_ROWS.min(job.schedule.budget.page_rows)
-            || until - from != TimeDelta::seconds(i64::from(policy.lookback_seconds - policy.until_age_seconds))
-        {
-            return Err(locate_error!(state_failed()));
-        }
-        if !self.discovered {
-            if !self.pending.is_empty()
-                || self.request.cursor.is_some()
-                || self.source.is_some()
-                || self.partition.is_some()
-                || self.observed_at.is_some()
-            {
-                return Err(locate_error!(state_failed()));
-            }
-        } else {
-            let page = IntervalDiscoveryPage {
-                database: database.ok_or_else(|| locate_error!(state_failed()))?.clone(),
-                source: self.source.clone().ok_or_else(|| locate_error!(state_failed()))?,
-                partition: self.partition.clone().ok_or_else(|| locate_error!(state_failed()))?,
-                observed_at: self.observed_at.clone().ok_or_else(|| locate_error!(state_failed()))?,
-                metadata_from: None,
-                intervals: self.pending.iter().cloned().collect(),
-                next_cursor: None,
-            };
-            if !page.matches_request(&self.request) {
-                return Err(locate_error!(state_failed()));
-            }
-        }
-        Ok(())
-    }
-}
+
 async fn discover(
     backend: &AdmittedBackend<'_>,
     journal: &FleetJournal,
     job: &Job,
     checkpoint: &mut Checkpoint,
+    request: IntervalDiscoveryRequest,
 ) -> Result<WorkResult> {
-    let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
-    if scan.discovered && scan.request.cursor.is_none() {
-        return Err(locate_error!(state_failed()));
-    }
-    let page = match backend.discover(&job.connection, &scan.request).await {
+    let page = match backend.discover(&job.connection, &request).await {
         Ok(page) => page,
         Err(error) => return work::failure(job, FleetWork::DiscoverIntervals, error, None),
     };
-    if !page.matches_request(&scan.request)
-        || scan.source.as_ref().is_some_and(|source| source != &page.source)
-        || scan.partition.as_ref().is_some_and(|partition| partition != &page.partition)
-        || scan.observed_at.as_ref().is_some_and(|at| at != &page.observed_at)
-    {
+    let scan = checkpoint.history.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+    if !scan.accepts(&page, &request) {
         return work::failure(
             job,
             FleetWork::DiscoverIntervals,
@@ -193,24 +181,22 @@ async fn discover(
         );
     }
     checkpoint.pin_target(&CollectionTarget::Database(page.database.clone()))?;
-    let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
-    scan.source = Some(page.source);
-    scan.partition = Some(page.partition);
-    scan.observed_at = Some(page.observed_at);
-    scan.pending = page.intervals.into();
-    scan.request.cursor = page.next_cursor;
-    scan.discovered = true;
-    let more = !scan.pending.is_empty() || scan.request.cursor.is_some();
-    if !more {
-        checkpoint.history = None;
-    }
+    let more = !page.intervals.is_empty() || page.next_cursor.is_some();
+    checkpoint.history = more.then_some(Scan { request, page: Some(page), next: 0, stage: Stage::Ready });
     journal.save(&job.key, checkpoint).await?;
     Ok(metadata_result(job, FleetWork::DiscoverIntervals, more))
 }
+
 fn advance(checkpoint: &mut Checkpoint) -> Result<bool> {
     let scan = checkpoint.history.as_mut().ok_or_else(|| locate_error!(state_failed()))?;
-    scan.pending.pop_front().ok_or_else(|| locate_error!(state_failed()))?;
-    let more = !scan.pending.is_empty() || scan.request.cursor.is_some();
+    let page = scan
+        .page
+        .as_ref()
+        .filter(|page| scan.next < page.intervals.len())
+        .ok_or_else(|| locate_error!(state_failed()))?;
+    scan.next += 1;
+    scan.stage = Stage::Ready;
+    let more = scan.next < page.intervals.len() || page.next_cursor.is_some();
     if !more {
         checkpoint.history = None;
     }

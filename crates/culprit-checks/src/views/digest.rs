@@ -386,7 +386,8 @@ pub fn projected_deadlocks(
             ..DigestDeadlocks::default()
         };
     }
-    let unknown = d.deadlocks.is_empty() && (d.counted.is_some() || d.note.is_some());
+    let missing_history = d.recent_only && d.deadlocks.is_empty();
+    let unknown = missing_history || d.deadlocks.is_empty() && (d.counted.is_some() || d.note.is_some());
     let at = |t: &Option<String>| t.as_deref().and_then(format::epoch_seconds);
     let after = previous_at.and_then(format::epoch_seconds);
     let mut groups: Vec<DigestDeadlockPattern> = Vec::new();
@@ -452,9 +453,15 @@ pub fn projected_deadlocks(
             at(&Some(a.clone())).partial_cmp(&at(&Some(b.clone()))).unwrap_or(std::cmp::Ordering::Equal)
         }),
         // Only deadlocks with a time can be placed before or after the previous scan.
-        new_since: after.map(|after| ours.iter().filter(|x| at(&x.at).is_some_and(|t| t > after)).count() as u32),
+        new_since: after
+            .filter(|_| !missing_history)
+            .map(|after| ours.iter().filter(|x| at(&x.at).is_some_and(|t| t > after)).count() as u32),
         patterns: groups,
-        note: d.note.clone(),
+        note: if d.recent_only {
+            Some(crate::deadlocks::limited_history_note(d.note.as_deref()))
+        } else {
+            d.note.clone()
+        },
     }
 }
 
@@ -703,6 +710,18 @@ mod tests {
         assert!(same.contains("about the same"), "{same}");
         let last_only = day_sentence(&DigestDay { last_ms: 2_400.0, before_ms: None });
         assert_eq!(last_only, "Database time: 2.4 s in the last 24 hours.");
+    }
+
+    #[test]
+    fn a_limited_empty_history_cannot_establish_a_digest_zero_or_a_change_since_the_previous_scan() {
+        let report = DeadlockReport {
+            scope: Some(culprit_model::MeasurementScope::Database),
+            recent_only: true,
+            ..Default::default()
+        };
+        let digest = deadlocks(Some(&report), None, Some("2026-10-11T00:00:00Z"), 5, |_| unreachable!());
+        assert_eq!((digest.count, digest.new_since), (None, None));
+        assert_eq!(digest.note.as_deref(), Some("Some deadlocks may be missing from the retained history."));
     }
 
     #[test]

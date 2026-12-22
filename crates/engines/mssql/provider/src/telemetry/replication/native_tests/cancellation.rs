@@ -18,9 +18,6 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "native-test-support")]
-const OBSERVATION_POLL: Duration = Duration::from_millis(1);
-
-#[cfg(feature = "native-test-support")]
 pub(super) async fn observe(
     fixture: &OwnedSourceFixture,
     template: Option<&str>,
@@ -44,26 +41,12 @@ pub(super) async fn observe(
             return Err(error);
         }
     };
-    let mut completed = None;
-    let mut requested = false;
-    let mut wall_deadline = false;
     let source_started = Instant::now();
-    {
-        let work = reader.observe();
-        tokio::pin!(work);
-        let deadline = tokio::time::sleep(Duration::from_millis(u64::from(budget.total_timeout_ms)));
-        tokio::pin!(deadline);
-        loop {
-            tokio::select! {
-                result = &mut work => { completed = Some(result); break; }
-                _ = tokio::time::sleep(OBSERVATION_POLL) => {
-                    if observed.was_active() { requested = true; break; }
-                }
-                _ = &mut deadline => { wall_deadline = true; break; }
-            }
-        }
-        // Dropping the actual source future requests cancellation through its original ReadSession.
-    }
+    let deadline = Duration::from_millis(u64::from(budget.total_timeout_ms));
+    let attempt = tokio::time::timeout(deadline, observed.until_active(reader.observe())).await;
+    let wall_deadline = attempt.is_err();
+    let requested = matches!(attempt, Ok(None));
+    let completed = attempt.ok().flatten();
     let close_started = Instant::now();
     let shutdown = reader.close().await;
     let close_elapsed_ms = close_started.elapsed().as_secs_f64() * 1000.0;

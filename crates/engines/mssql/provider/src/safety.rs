@@ -1,7 +1,7 @@
 //! Bind the protocol settings and driver graph to the selected native statements.
 mod drivers;
 use culprit_model::Result;
-pub use culprit_mssql_knowledge::safety::GuardedRead;
+pub use culprit_mssql_knowledge::capture_recipes::GuardedRead;
 use culprit_protocol::CollectionBudget;
 
 pub fn fingerprint(read: GuardedRead, budget: &CollectionBudget) -> Result<String> {

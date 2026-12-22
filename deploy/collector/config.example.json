@@ -86,14 +86,14 @@
     "kind": "standard",
     "budget": {
       "page_rows": 250,
-      "max_snapshot_rows": 500,
-      "page_bytes": 4194304,
+      "max_snapshot_rows": 2000,
+      "page_bytes": 8388608,
       "total_bytes": 67108864,
       "max_sql_bytes": 262144,
       "max_plan_bytes": 2097152,
       "max_pages": 32,
       "max_queries": 128,
-      "statement_timeout_ms": 3000,
+      "statement_timeout_ms": 1500,
       "total_timeout_ms": 15000
     }
   }

@@ -57,8 +57,13 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
         "new informational counters never enter old admission projections"
     );
     let sql = &reader.calls[0].sql;
+    assert!(sql.contains("TOP (@P1)"));
+    assert!(
+        matches!(reader.calls[0].parameters.as_slice(), [crate::read::Parameter::Integer(bound)] if *bound as usize == reader.calls[0].limit)
+    );
+    assert!(sql.find("TOP (@P1)").unwrap() < sql.find("JOIN sys.dm_resource_governor").unwrap());
     for field in profile.common_fields {
-        assert!(sql.contains(&format!("counter_name=N'{}'", field.native_name)), "{}", field.native_name);
+        assert!(sql.contains(&format!("N'{}'", field.native_name)), "{}", field.native_name);
     }
     assert!(sql.contains("instance_name) IN (N'_Total')"));
     assert!(sql.contains("N'Info Errors'"));

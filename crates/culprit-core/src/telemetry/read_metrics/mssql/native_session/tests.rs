@@ -412,3 +412,29 @@ fn session_role_is_checked_only_after_the_original_member_and_partition_match() 
         NativeReadOwnerBinding::Contradictory,
     );
 }
+
+#[test]
+fn scheduler_only_charges_deltas_from_a_quiescent_matching_native_owner() {
+    use culprit_protocol::read_metrics::ReadCost;
+
+    let mut native = work();
+    let owner = native.as_mssql().unwrap().interval.as_ref().unwrap().context.clone();
+    let recorded = |work: &NativeSessionReadWork, owner: &culprit_protocol::NativeReadContext| {
+        let mut cost = ReadCost { statements: 7, bytes: Some(512), ..Default::default() };
+        work.as_mssql().unwrap().charge(owner, &mut cost);
+        assert_eq!((cost.statements, cost.bytes), (7, Some(512)));
+        (cost.cpu_ms, cost.logical_reads)
+    };
+    assert_eq!(recorded(&native, &owner), (Some(5), Some(4)));
+    let mut changed = owner.clone();
+    changed.database_writable = owner.database_writable.map(|role| !role);
+    assert_eq!(recorded(&native, &changed), (None, None));
+    changed.partition = SourcePartition::Target;
+    assert_eq!(recorded(&native, &changed), (None, None));
+    native.as_mssql_mut().unwrap().settlement = NativeReadSettlement::Unconfirmed;
+    assert_eq!(recorded(&native, &owner), (None, None));
+    let body = native.as_mssql_mut().unwrap();
+    body.settlement = NativeReadSettlement::Quiescent;
+    body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some("1".into());
+    assert_eq!(recorded(&native, &owner), (None, None));
+}

@@ -26,7 +26,6 @@ pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use reader::Reader;
-pub(crate) mod plan_transport;
 #[cfg(test)]
 pub(crate) mod waits;
 #[cfg(test)]

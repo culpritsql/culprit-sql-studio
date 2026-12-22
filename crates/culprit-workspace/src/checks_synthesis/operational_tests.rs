@@ -890,6 +890,7 @@ fn retained_deadlocks_keep_the_positive_native_window_to_the_nanosecond() {
         let history = replay_deadlocks(&buffer.projection());
         assert_eq!(history.since_hours, seconds / 3600.0);
         assert!(!history.recent_only);
+        assert!(history.note.is_none());
         assert_eq!(history.deadlocks.len(), 2);
         assert_ne!(history.deadlocks[0].id, history.deadlocks[1].id);
     }
@@ -999,6 +1000,7 @@ fn retained_deadlocks_keep_observed_graphs_without_claiming_a_complete_count_ove
     assert_eq!(partial.deadlocks.len(), 1);
     assert_eq!(partial.deadlocks[0].id, complete.deadlocks[0].id);
     assert!(partial.recent_only);
+    assert_eq!(partial.note.as_deref(), Some("Some deadlocks may be missing from the retained history."));
     let report = retained_projection_report(&proof).unwrap();
     let coverage = report.snapshot.source_outcome(culprit_model::coverage::sources::DEADLOCKS).unwrap();
     assert_eq!(coverage.state, SourceState::Partial);
@@ -1128,11 +1130,16 @@ fn shared_and_database_deadlock_captures_project_both_gold_incidents_and_databas
     );
     let db_buf = RetainedCaptureBuffer::new(db_source, "db-deadlock-capture-1", vec![sample_deadlock_record()]);
     let db_basis = db_buf.projection();
+    let report = replay_deadlocks(&db_basis);
+    assert!(report.recent_only);
+    let note = report.note.unwrap();
+    assert_eq!(note, "Some deadlocks may be missing from the retained history.");
     let finding_gold = policy().analyze_originals(&[&db_basis], RECORDED_AT, &display(), vec![]).unwrap();
     finding_gold.validate().unwrap();
     let deadlock_finding =
         finding_gold.findings.iter().find(|row| row.finding.check == "deadlocks").expect("deadlocks finding");
     assert_eq!(deadlock_finding.inputs, vec![db_basis.reference(0).unwrap()]);
+    assert!(deadlock_finding.finding.caveats.contains(&note));
 }
 
 #[tokio::test]

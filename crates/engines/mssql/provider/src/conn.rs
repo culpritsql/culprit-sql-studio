@@ -318,8 +318,9 @@ impl ConnectionWork<'_> {
         self.started = true;
     }
     fn login_error(&mut self, error: &tiberius::error::Error) {
-        // Both replies establish that this endpoint did not admit a database session.
-        if matches!(error, tiberius::error::Error::Routing { .. }) || error.code().is_some_and(is_firewall_denial) {
+        // Only a definitive rejection during login establishes that this endpoint admitted no session.
+        // A lost reply, an unknown server error or the same code during SET still fences the pool.
+        if matches!(error, tiberius::error::Error::Routing { .. }) || error.code().is_some_and(is_login_rejection) {
             self.confirmed();
         }
     }
@@ -711,6 +712,16 @@ fn is_firewall_denial(code: u32) -> bool {
     matches!(code, 40615 | 40914)
 }
 
+fn is_authentication_denial(code: u32) -> bool {
+    matches!(code, 18456 | 18452 | 18470 | 18486 | 18487 | 18488)
+}
+
+fn is_login_rejection(code: u32) -> bool {
+    is_firewall_denial(code) || is_authentication_denial(code) || code == DATABASE_LOGIN_DENIED
+}
+
+const DATABASE_LOGIN_DENIED: u32 = 4060;
+
 /// Classify a server rejection while keeping its text local to the operation.
 pub(crate) fn server_error(code: u32, text: String) -> Error {
     use culprit_model::error::DatabaseFailure as Class;
@@ -724,7 +735,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
         );
     }
     let (business_code, class, hint) = match code {
-        18456 | 18452 | 18470 | 18486 | 18487 | 18488 => {
+        code if is_authentication_denial(code) => {
             let hint = if text.contains("token-identified principal") {
                 t!("provider.mssql.error.entra_user.hint")
             } else {
@@ -732,7 +743,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             };
             (ErrorCode::AuthFailed, Class::Permission, Some(hint))
         }
-        4060 => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
+        DATABASE_LOGIN_DENIED => (ErrorCode::NotFound, Class::Other, Some(t!("provider.mssql.error.database.hint"))),
         code if is_firewall_denial(code) => {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }

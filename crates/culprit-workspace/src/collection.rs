@@ -3,6 +3,7 @@ use crate::{SourceProfileAdmission, TelemetryRequest};
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::RecipeExecutionAdmission;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
+mod history;
 mod overhead;
 mod qualification;
 pub use overhead::inspect_source_overhead;
@@ -118,6 +119,10 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Authenticat
             (profile_registration, admitted.and_then(|value| value.profile.as_ref()))
         {
             let bound = connections.bound_profile_in(&route.name, request, profile, self.workspace.roster())?;
+            let bound = match admitted.and_then(|admission| admission.definitions.as_ref()) {
+                Some(index) => bound.with_history_definitions(index.clone()),
+                None => bound,
+            };
             registration.profile_source(provider.as_ref(), request, &bound)
         } else if let Some(profile) = builtin {
             provider.telemetry()?.telemetry_source(TelemetryRequest::Profiled { request, profile: &profile })
@@ -154,7 +159,7 @@ impl Workspace {
         name: &str,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        self.discover_intervals_with_admission(name, request, None).await
+        self.read_history(name, request, None).await
     }
     pub(crate) async fn discover_intervals_admitted(
         &self,
@@ -162,42 +167,15 @@ impl Workspace {
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
         admitted: &FleetSourceAdmission,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        self.discover_intervals_with_admission(name, request, Some(admitted)).await
+        self.read_history(name, request, Some(admitted)).await
     }
-    async fn discover_intervals_with_admission(
+    pub(crate) async fn read_definitions_admitted(
         &self,
         name: &str,
-        request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
-        admitted: Option<&FleetSourceAdmission>,
-    ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        request.validate()?;
-        let connections = self.connections();
-        let observed = match admitted {
-            Some(admitted) => connections.observed_provider_admitted(name, admitted, self.roster()).await?,
-            None => connections.observed_provider_in(name, self.roster()).await?,
-        };
-        let result = match observed.provider().telemetry() {
-            Err(error) => Err(error),
-            Ok(telemetry) => match admitted {
-                Some(admitted) => match admitted.window.check_start() {
-                    Err(error) => Err(error),
-                    Ok(()) => {
-                        tokio::time::timeout_at(admitted.window.settle_before(), telemetry.telemetry_intervals(request))
-                            .await
-                            .unwrap_or_else(|_| Err(culprit_model::limits::timeout_error()))
-                    }
-                },
-                None => telemetry.telemetry_intervals(request).await,
-            },
-        }
-        .and_then(|page| {
-            if page.matches_request(request) {
-                Ok(page)
-            } else {
-                Err(culprit_model::error_detail::CollectionStop::InvalidPage.error())
-            }
-        });
-        observed.finish(result).await
+        request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        admitted: &FleetSourceAdmission,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        self.read_history(name, request, Some(admitted)).await
     }
     async fn settle_collection(&self, admission: &RouteAdmission<'_>) -> Result<()> {
         // Returning with admission open means the controller either never started native work or confirmed closure.

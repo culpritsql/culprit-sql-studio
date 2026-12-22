@@ -676,6 +676,9 @@ SELECT 1;"""
             self.test("culprit-workspace", MSSQL_SCAN_STORAGE_TEST, test_features=("mssql-native-tests",))
             # Includes scheduler fields, telemetry and protocol/cancellation native tests, without a duplicate run.
             self.test("culprit-mssql-provider", "native_tests::")
+            with tempfile.TemporaryDirectory(prefix="culprit-attention-") as directory:
+                self.test("culprit-mssql-provider", "read::admission_prerequisites::",
+                          environment={"CULPRIT_NATIVE_COST_RECEIPT_DIR": directory})
         else:
             self.test("culprit-workspace", "live_providers::native_telemetry_", library=False)
             for module in YUGABYTE_SINGLE_MODULES:

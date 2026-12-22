@@ -18,7 +18,9 @@ culprit-model.workspace = true
 culprit-protocol = { path = "../culprit-protocol", default-features = false }
 culprit-admission = { path = "../culprit-admission" }
 async-trait.workspace = true
+base64.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

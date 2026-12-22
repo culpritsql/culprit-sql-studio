@@ -108,9 +108,11 @@ impl CollectorRuntime {
             workspace.roster.clone(),
         )
     }
-    /// Validate source, identity, destination and schema configuration without tokens or connections.
-    pub fn validate(&self, config: &CollectorConfig) -> Result<()> {
-        ConfiguredAdapters::new(config, SourceMode::Collect, self).map(|_| ())
+    /// Validate the configuration and preview declared schedules without tokens, connections or recovery.
+    /// The running service resolves enrollment again with the recovered approvals and live route generations.
+    pub fn validate(&self, config: &CollectorConfig) -> Result<culprit_protocol::MonitoringEnrollmentSummary> {
+        let configured = ConfiguredAdapters::new(config, SourceMode::Collect, self)?;
+        monitoring::Enrollment::preview(&configured.workspace, config)
     }
     /// Explicit namespace provisioning. Normal startup refuses a missing remote history.
     pub async fn initialize(&self, config: &CollectorConfig) -> Result<()> {

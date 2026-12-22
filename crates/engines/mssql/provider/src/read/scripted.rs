@@ -338,8 +338,14 @@ async fn read_scripted_owned(
     let outcome = if query.profile.as_ref().is_some_and(|profile| profile.ensure_active().is_err()) {
         ReadOutcome::QuiescentStop(CollectionStop::SourceChanged)
     } else {
-        super::finish_or_interrupt(read_scripted(&mut reader, query, progress.clone()), timeout, cancelled, retention)
-            .await
+        super::finish_or_interrupt(
+            read_scripted(&mut reader, query, progress.clone()),
+            timeout,
+            cancelled,
+            retention,
+            &progress,
+        )
+        .await
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
     let result = match outcome {

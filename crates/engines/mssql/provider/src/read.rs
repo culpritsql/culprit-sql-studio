@@ -12,7 +12,6 @@ mod native_tests;
 mod output;
 pub(crate) mod qualification;
 pub(crate) mod session_work;
-use culprit_mssql_knowledge::query_store::reads::plan_transport::PlanColumn;
 use output::Output;
 pub(crate) use output::ReadBatch;
 use std::{sync::Arc, time::Duration};
@@ -153,8 +152,33 @@ impl ReadSession {
         Ok(budget)
     }
 
+    /// Profile approval binds the exact limits. Manual readers may request a wider budget and use the native cap.
+    pub(crate) fn bounded_collection(
+        pool: Arc<Pool>,
+        requested: &CollectionBudget,
+        bounded: CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<Self> {
+        if profile.is_some() && bounded != *requested {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Self::collection_with_profile(pool, bounded, profile)
+    }
+
     /// Collection limits include the held session's possible initial SET batch. This reservation is not a
     /// measured query or a new allowance on reuse; ordinary/manual readers retain their existing semantics.
+    pub(crate) fn collection_with_profile(
+        pool: Arc<Pool>,
+        budget: CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<Self> {
+        let session = Self::collection(pool, budget)?;
+        Ok(match profile {
+            Some(profile) => session.with_profile(profile),
+            None => session,
+        })
+    }
+
     pub(crate) fn collection(pool: Arc<Pool>, budget: CollectionBudget) -> Result<Self> {
         budget.validate()?;
         let mut owner = Self::new(pool, Self::budget_after_setup(budget)?);
@@ -525,6 +549,10 @@ impl Drop for ReadSession {
 
 #[async_trait::async_trait]
 impl SqlServerSession for ReadSession {
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding)
+    }
+
     fn observe_session_work(&mut self, observation: session_work::Observation) {
         self.native_work.observe(observation);
     }
@@ -564,6 +592,10 @@ impl NativeStreamRead for ReadSession {
 }
 
 const CANCELLATION_DRAIN_GRACE: Duration = Duration::from_millis(250);
+// A response already delivering rows can span several network packets. Preserve
+// the decoder long enough to finish the current stream before sending Attention.
+// Drain plus acknowledgement must fit the collector's two-second shutdown bound.
+const STREAMING_DRAIN_GRACE: Duration = Duration::from_millis(750);
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub(crate) enum ReadOutcome {
@@ -577,6 +609,7 @@ async fn finish_or_interrupt(
     timeout: Duration,
     cancelled: tokio::sync::oneshot::Receiver<()>,
     retention: RetentionControl,
+    progress: &crate::read_metrics::Progress,
 ) -> ReadOutcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     let started = AtomicBool::new(false);
@@ -601,7 +634,9 @@ async fn finish_or_interrupt(
     retention.discard();
     // Keep the existing decoder alive briefly: dropping it mid-token can desynchronize the driver and prevent
     // Attention acknowledgement. No new request starts, and cancelled rows are never accepted as a page.
-    match tokio::time::timeout(CANCELLATION_DRAIN_GRACE, &mut tracked).await {
+    let grace =
+        if progress.rows.load(Ordering::Relaxed) == 0 { CANCELLATION_DRAIN_GRACE } else { STREAMING_DRAIN_GRACE };
+    match tokio::time::timeout(grace, &mut tracked).await {
         Ok(Ok(_)) => ReadOutcome::QuiescentStop(reason),
         _ => ReadOutcome::NeedsAttention(ReadError::Stopped(reason)),
     }
@@ -624,7 +659,7 @@ async fn read_owned(
     let outcome = if query.profile.as_ref().is_some_and(|profile| profile.ensure_active().is_err()) {
         ReadOutcome::QuiescentStop(CollectionStop::SourceChanged)
     } else {
-        finish_or_interrupt(read(&mut client, query, progress.clone()), timeout, cancelled, retention).await
+        finish_or_interrupt(read(&mut client, query, progress.clone()), timeout, cancelled, retention, &progress).await
     };
     let mut accounting = crate::read_metrics::requested(&outcome);
     let result = match outcome {
@@ -638,11 +673,8 @@ async fn read_owned(
             Err(error)
         }
         ReadOutcome::NeedsAttention(error) => {
-            // Tiberius 0.13.0 can stop at the cancelled response's message boundary before reading a separate
-            // DONE_ATTN acknowledgement: https://github.com/tiberius-rs/tiberius/pull/460 (unreleased).
-            // Update to a published version containing that fix and rerun the native cancellation regressions.
-            // Until then, a missing acknowledgement remains Unconfirmed and blocks replacement work; neither
-            // this known driver error nor a closed socket proves native shutdown. Do not suppress it or retry SQL.
+            // DONE_ATTN may be in a separate message. Only a positive acknowledgement proves
+            // native shutdown here. A timeout, protocol error or closed socket fences the pool.
             let acknowledgement = tokio::time::timeout(CANCELLATION_ACK_TIMEOUT, client.cancel_query()).await;
             #[cfg(test)]
             match &acknowledgement {
@@ -679,27 +711,22 @@ async fn read(
     let mut stream = query.query(&mut **client).await.map_err(map_error)?;
     let mut budget = culprit_protocol::ReadBudget::new(row_limit, byte_limit);
     let mut sets = 0;
-    let mut plan_decoder = None;
     while let Some(item) = stream.try_next().await.map_err(map_error)? {
         match item {
-            QueryItem::Metadata(metadata) => {
+            QueryItem::Metadata(_) => {
                 sets += 1;
                 if sets > 1 {
                     return Err(ReadError::Stopped(CollectionStop::InvalidPage));
                 }
-                plan_decoder = PlanColumn::for_columns(metadata.columns().iter().map(|c| c.name()), &parameters)?;
             }
             QueryItem::Row(row) => {
-                // Receiver release is paired with cancellation. Continue consuming the existing response during
-                // its bounded drain grace, without retaining rows or starting replacement work.
+                // Hand the socket to Attention at a complete row boundary. Reading on until
+                // the grace timer expires can drop the decoder partway through the next row.
                 if output.discarding() {
-                    continue;
+                    return Err(ReadError::Stopped(CollectionStop::Cancelled));
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
-                let mut row = crate::value::from_tds(&row);
-                if let Some(decoder) = &plan_decoder {
-                    decoder.restore(&mut row, crate::query_store::plan_transport::inflate)?;
-                }
+                let row = crate::value::from_tds(&row);
                 progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1012,6 +1039,7 @@ mod tests {
             Duration::from_secs(5),
             cancelled,
             RetentionControl::default(),
+            &Default::default(),
         )
         .await;
         assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::Cancelled)));
@@ -1031,7 +1059,14 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
             drop(owner);
         });
-        let outcome = finish_or_interrupt(work, Duration::from_secs(5), cancelled, RetentionControl::default()).await;
+        let outcome = finish_or_interrupt(
+            work,
+            Duration::from_secs(5),
+            cancelled,
+            RetentionControl::default(),
+            &Default::default(),
+        )
+        .await;
         assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
         assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::Cancelled)));
     }
@@ -1044,11 +1079,38 @@ mod tests {
             drop(owner);
         });
         let started = Instant::now();
-        let outcome =
-            finish_or_interrupt(std::future::pending(), Duration::from_secs(5), cancelled, RetentionControl::default())
-                .await;
+        let outcome = finish_or_interrupt(
+            std::future::pending(),
+            Duration::from_secs(5),
+            cancelled,
+            RetentionControl::default(),
+            &Default::default(),
+        )
+        .await;
         assert!(matches!(outcome, ReadOutcome::NeedsAttention(ReadError::Stopped(CollectionStop::Cancelled))));
         assert_eq!(started.elapsed(), Duration::from_millis(10) + CANCELLATION_DRAIN_GRACE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_partially_delivered_response_can_drain_but_never_turn_a_timeout_into_success() {
+        let progress = crate::read_metrics::Progress::default();
+        let timeout = Duration::from_secs(1);
+        for remaining in [Duration::from_millis(400), Duration::from_secs(2)] {
+            let (_owner, cancelled) = tokio::sync::oneshot::channel();
+            let work = async {
+                progress.rows.store(1, std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(timeout + remaining).await;
+                Ok(vec![])
+            };
+            let start = Instant::now();
+            let outcome = finish_or_interrupt(work, timeout, cancelled, RetentionControl::default(), &progress).await;
+            assert_eq!(start.elapsed(), timeout + remaining.min(STREAMING_DRAIN_GRACE));
+            if remaining < STREAMING_DRAIN_GRACE {
+                assert!(matches!(outcome, ReadOutcome::QuiescentStop(CollectionStop::TimedOut)));
+            } else {
+                assert!(matches!(outcome, ReadOutcome::NeedsAttention(ReadError::Stopped(CollectionStop::TimedOut))));
+            }
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1069,8 +1131,14 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 Err(ReadError::Source(Error::new(ErrorCode::QueryFailed, "private-late-protocol-error-canary")))
             };
-            let outcome =
-                finish_or_interrupt(work, Duration::from_secs(5), cancelled, RetentionControl::default()).await;
+            let outcome = finish_or_interrupt(
+                work,
+                Duration::from_secs(5),
+                cancelled,
+                RetentionControl::default(),
+                &Default::default(),
+            )
+            .await;
             let accounting = crate::read_metrics::requested(&outcome);
             assert_eq!(accounting.stop_cause, request_cancellation.then_some(CollectionStop::Cancelled));
             assert_eq!(accounting.cancelled, request_cancellation);

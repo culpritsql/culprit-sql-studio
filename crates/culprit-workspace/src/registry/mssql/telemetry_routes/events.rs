@@ -81,7 +81,10 @@ fn db_server() -> NativeRow {
 fn db_configuration() -> NativeRow {
     NativeRow::of(&[
         ("event_session_id", Val::Int(4)),
-        ("generation", Val::Text("2020-01-01T05:00:00.1533333".into())),
+        ("event_id", Val::Int(1)),
+        ("target_id", Val::Int(3)),
+        ("session_key", Val::Text("a".repeat(64))),
+        ("created", Val::Text("2020-01-01T05:00:00.1533333".into())),
         ("memory_kib", Val::Int(1024)),
         ("maximum_events", Val::Int(256)),
     ])
@@ -89,17 +92,23 @@ fn db_configuration() -> NativeRow {
 
 fn db_event(sequence: u64) -> String {
     format!(
-        r#"<event name="database_xml_deadlock_report" timestamp="2020-01-01T06:00:30.1533333Z"><action name="event_sequence"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="p1"/></victim-list><process-list><process id="p1" spid="20" loginname="private-user" hostname="private-host"><inputbuf>SELECT N'private-deadlock-canary'</inputbuf></process><process id="p2" spid="21"><inputbuf>SELECT 1</inputbuf></process></process-list><resource-list><keylock id="r1" objectname="dbo.orders"><owner-list><owner id="p2" mode="X"/></owner-list><waiter-list><waiter id="p1" mode="S"/></waiter-list></keylock></resource-list></deadlock></value></data></event>"#
+        r#"<event name="database_xml_deadlock_report" package="sqlserver" timestamp="2020-01-01T06:00:30.1533333Z"><action name="event_sequence" package="package0"><value>{sequence}</value></action><data name="xml_report"><value><deadlock><victim-list><victimProcess id="p1"/></victim-list><process-list><process id="p1" spid="20" loginname="private-user" hostname="private-host"><inputbuf>SELECT N'private-deadlock-canary'</inputbuf></process><process id="p2" spid="21"><inputbuf>SELECT 1</inputbuf></process></process-list><resource-list><keylock id="r1" objectname="dbo.orders"><owner-list><owner id="p2" mode="X"/></owner-list><waiter-list><waiter id="p1" mode="S"/></waiter-list></keylock></resource-list></deadlock></value></data></event>"#
     )
 }
 
 fn db_target(events: &[String]) -> NativeRow {
     let xml = format!(
-        r#"<RingBufferTarget truncated="0" eventCount="{}">{}</RingBufferTarget>"#,
+        r#"<RingBufferTarget truncated="0" totalEventsProcessed="{0}" eventCount="{0}" droppedCount="0">{1}</RingBufferTarget>"#,
         events.len(),
         events.join("")
     );
-    NativeRow::of(&[("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)), ("target_xml", Val::Text(xml))])
+    NativeRow::of(&[
+        ("target_bytes", Val::Int(xml.encode_utf16().count() as i64 * 2)),
+        ("target_xml", Val::Text(xml)),
+        ("execution_count", Val::Int(events.len() as i64)),
+        ("dropped_event_count", Val::Int(0)),
+        ("dropped_buffer_count", Val::Int(0)),
+    ])
 }
 
 fn db_pressure() -> NativeRow {
@@ -134,7 +143,6 @@ fn db_replies(events: Vec<String>, verified: Vec<String>) -> Replies {
         Ok(vec![db_target(&events)]),
         Ok(vec![db_identity()]),
         Ok(vec![db_pressure()]),
-        Ok(vec![db_configuration()]),
         Ok(vec![db_target(&verified)]),
     ]
 }
@@ -232,6 +240,57 @@ async fn late_or_changed_events_prevent_complete_observation_commit() {
     source.describe().await.unwrap();
     source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Changed);
+}
+
+async fn profiled_database_record(physical: &str, created: &str, event: String) -> String {
+    let mut request = db_request();
+    request.budget = culprit_mssql_provider::capture_budgets::database_deadlocks(&request.budget);
+    let profile = builtin_baseline_admission(&request, || true);
+    let identity = replace(&db_identity(), &[("physical_incarnation", Val::Text(physical.into()))]);
+    let target = db_target(&[event]);
+    let (mut source, trace) = safety_source(
+        vec![
+            Ok(vec![db_server()]),
+            Ok(vec![identity.clone()]),
+            Ok(vec![db_server()]),
+            Ok(vec![replace(&db_configuration(), &[("created", Val::Text(created.into()))])]),
+            Ok(vec![db_pressure()]),
+            Ok(vec![target.clone()]),
+            Ok(vec![identity]),
+            Ok(vec![replace(&db_server(), &[("observed_at", Val::Text("2020-01-01T06:02:05Z".into()))])]),
+            Ok(vec![db_pressure()]),
+            Ok(vec![target]),
+        ],
+        &request,
+        &profile,
+        Some(1),
+    );
+    let description = source.describe().await.unwrap();
+    let history = description.observation.events().unwrap();
+    assert!(!history.history_complete && history.retained_from.is_none() && history.unavailable_error.is_none());
+    assert!(matches!(
+        diagnostic_original_input_qualification(Some(&description)),
+        DiagnosticInputQualification::Qualified { .. }
+    ));
+    let mut records = drain_stream(source.as_mut(), TelemetryStream::DeadlockEvents).await;
+    assert_eq!(records.len(), 1);
+    let record = export_roundtrip(&description, "database-deadlock", records.pop().unwrap());
+    assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    assert_eq!(trace.close_count(), 1);
+    record.record_id.unwrap()
+}
+
+#[tokio::test]
+async fn active_database_deadlocks_have_stable_export_ids_scoped_to_native_occurrences() {
+    let created = "2020-01-01T05:00:00.6133333";
+    let same_session = "2020-01-01T05:00:00.6200000";
+    let first = profiled_database_record("physical", created, db_event(1)).await;
+    assert_eq!(first, profiled_database_record("physical", same_session, db_event(1)).await);
+    assert_ne!(first, profiled_database_record("new-physical", created, db_event(1)).await);
+    assert_ne!(first, profiled_database_record("physical", created, db_event(2)).await);
+    let later = db_event(1).replace("06:00:30.1533333Z", "06:00:30.1533334Z");
+    assert_ne!(first, profiled_database_record("physical", "2020-01-01T05:30:00", later).await);
 }
 
 #[tokio::test]

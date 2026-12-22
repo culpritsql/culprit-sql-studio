@@ -95,20 +95,11 @@ async fn caller_cancellation(fixture: &OwnedSourceFixture, directory: &Path) -> 
     let mut reader = measured(fixture, source_budget()).await?;
     let projection = digest(query(IdentityDetail::Endpoint, Detail::Authority).as_bytes());
     let observation = reader.watch_template(&projection)?;
-    let attempt = {
-        let work = Context::read(&mut reader, "127.0.0.1", fixture.port);
-        tokio::pin!(work);
-        let observation_deadline = tokio::time::sleep(Duration::from_secs(2));
-        tokio::pin!(observation_deadline);
-        loop {
-            tokio::select! {
-                result=&mut work=>break CancellationAttempt::Completed(result.map(|_| ())),
-                _=&mut observation_deadline=>break CancellationAttempt::ObservationDeadline,
-                _=tokio::time::sleep(Duration::from_millis(1))=>{
-                    if observation.was_active() {break CancellationAttempt::DroppedAfterExactTemplateObservation;}
-                }
-            }
-        }
+    let work = observation.until_active(Context::read(&mut reader, "127.0.0.1", fixture.port));
+    let attempt = match tokio::time::timeout(Duration::from_secs(2), work).await {
+        Ok(Some(result)) => CancellationAttempt::Completed(result.map(|_| ())),
+        Ok(None) => CancellationAttempt::DroppedAfterExactTemplateObservation,
+        Err(_) => CancellationAttempt::ObservationDeadline,
     };
     // The borrowed request future is gone before close assumes sole ownership of its native task.
     let shutdown = reader.close().await;

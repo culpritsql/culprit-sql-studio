@@ -36,7 +36,7 @@ fn source_with_budget(
         Ok(vec![platform(5)]),
         Ok(vec![identity_row()]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
-        Ok(vec![super::tests::pressure(false)]),
+        Ok(vec![crate::resources::pool::test_support::pressure("2020-01-01T06:02:00Z")]),
         Ok(vec![platform(5)]),
         failure.map_or_else(|| Ok(vec![row(), row()]), Err),
     ];
@@ -56,6 +56,7 @@ async fn nine_total_queries_keep_setup_and_both_clocks_without_widening_a_strict
         requested.max_queries = limit;
         let mut source = source_with_budget(identity_row(), None, &subject(), &requested);
         source.observe().await.unwrap();
+        assert!(source.trace.calls.lock().unwrap()[3].sql.contains("sys.dm_elastic_pool_resource_stats"));
         if limit == 9 {
             assert!(source.verify().await.unwrap());
         } else {

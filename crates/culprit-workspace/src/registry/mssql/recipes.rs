@@ -20,7 +20,7 @@ use culprit_mssql_provider::{
 pub(crate) use profiles::profile_selectors;
 pub(super) use profiles::profile_source;
 #[derive(Clone, Copy)]
-enum Constructor {
+pub(super) enum Constructor {
     QueryHistory,
     ResourceHistory,
     ManagedInstance,
@@ -110,7 +110,10 @@ impl Registration {
             Constructor::Cache(read),
         )
     }
-    const fn catalog(native: NativeRecipe, read: CatalogRead) -> Self {
+    const fn catalog(native: NativeRecipe) -> Self {
+        let Some(culprit_mssql_provider::safety::GuardedRead::Catalog(read)) = native.guard else {
+            panic!("a catalog registration must use a catalog recipe");
+        };
         Self::new(
             native,
             RecipeSelector::Collection(TelemetryCollection::Snapshot(culprit_core::facts::mssql::catalog_dataset(
@@ -144,7 +147,7 @@ impl Registration {
             purpose: self.purpose,
             selector: self.selector.clone(),
             subjects: self.subjects.to_vec(),
-            admission: builtin_safety::policy(self.native.id, self.native.version, self.selector.clone(), &budget)
+            admission: builtin_safety::policy(&self.native, self.selector.clone(), &budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified),
             budget,
@@ -463,7 +466,8 @@ const REGISTRATIONS: &[Registration] = &[
         )))),
         Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::Waits)),
     )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)]),
+    .shared(&[RecipeSubject::Shared(SharedResourceKind::Pool)])
+    .baseline(),
     Registration::new(
         native::WAIT_COUNTERS,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -500,18 +504,18 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]),
     Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
-    Registration::catalog(native::INDEX_OPERATIONS, CatalogRead::IndexOperations).baseline(),
-    Registration::catalog(native::TABLES, CatalogRead::Tables).baseline(),
-    Registration::catalog(native::FOREIGN_KEYS, CatalogRead::ForeignKeys).baseline(),
-    Registration::catalog(native::COLUMNS, CatalogRead::Columns).baseline(),
-    Registration::catalog(native::STATISTICS, CatalogRead::Statistics).baseline(),
-    Registration::catalog(native::INDEXES, CatalogRead::Indexes).baseline(),
-    Registration::catalog(native::CHECK_CONSTRAINTS, CatalogRead::CheckConstraints).baseline(),
+    Registration::catalog(native::INDEX_OPERATIONS).baseline(),
+    Registration::catalog(native::TABLES).baseline(),
+    Registration::catalog(native::FOREIGN_KEYS).baseline(),
+    Registration::catalog(native::COLUMNS).baseline(),
+    Registration::catalog(native::STATISTICS).baseline(),
+    Registration::catalog(native::INDEXES).baseline(),
+    Registration::catalog(native::CHECK_CONSTRAINTS).baseline(),
     Registration::logical(native::QUERY_COMPILATION, LogicalRead::QueryCompilation),
     Registration::cache(native::CACHED_RUNTIME, CacheRead::Runtime),
-    Registration::catalog(native::OBJECTS, CatalogRead::Objects).baseline(),
-    Registration::catalog(native::TRIGGERS, CatalogRead::Triggers).baseline(),
-    Registration::catalog(native::PARTITIONS, CatalogRead::Partitions).baseline(),
+    Registration::catalog(native::OBJECTS).baseline(),
+    Registration::catalog(native::TRIGGERS).baseline(),
+    Registration::catalog(native::PARTITIONS).baseline(),
     Registration::cache(native::CACHED_DEFINITIONS, CacheRead::Definitions),
     Registration::cache(native::RETAINED_PLANS, CacheRead::RetainedPlans),
 ];

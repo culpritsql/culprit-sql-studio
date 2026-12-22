@@ -1,22 +1,28 @@
-//! Fetch only referenced definitions. Length probes pack bounded payload batches; SQL never truncates a payload.
+//! Freeze the referenced identities and admit bounded pages of matching definitions.
+mod headers;
+mod priority;
+mod versions;
 use crate::query_store::definitions::{ReferencedPlan, StoredDefinition, StoredPlan, StoredQuery};
+use crate::query_store::fragment::QueryStoreFragment;
 use crate::query_store::history::{HistoryPage, HistoryRow};
 use crate::query_store::identity::{plan_identity, query_identity};
-use crate::query_store::reads::catalog_sql as sql;
+use crate::query_store::reads::catalog_sql::definitions::MAX_DEFINITION_IDS;
+use crate::query_store::reads::definitions::{Kind, PayloadRead, read_payload};
+use crate::query_store::reads::layout::NativeLayout;
 use crate::row::NativeRow;
 use crate::row::{integer, invalid_data as malformed, text};
 use crate::session::{ReadError, SqlServerSession};
-use crate::sql_parameter::SqlParameter;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
 use culprit_protocol::{CollectionBudget, CollectionStop, MAX_CURSOR_BYTES, TelemetryStream};
+use culprit_protocol::{NativeReadContext, query_definitions::hydration::HistoryDefinitions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+pub use versions::read_bodies;
 
 const MAX_REFERENCED_PLANS: usize = 10_000;
-const LENGTH_BATCH_ROWS: usize = 128;
 const RECORD_OVERHEAD_BYTES: usize = 4096;
 // A UTF-16 source code unit can become a six-byte JSON escape. Redaction replacements fit the metadata reserve.
 const JSON_BYTES_PER_SOURCE_BYTE: usize = 3;
@@ -27,6 +33,45 @@ pub(super) struct Definitions {
     queries: BTreeMap<i64, NativeQueryIdentity>,
     missing: BTreeSet<i64>,
     frozen: bool,
+    batch: Option<Probe>,
+    versions: Option<versions::Versions>,
+}
+
+/// One bounded probe may describe several payload pages. The ID order freezes
+/// before the first probe. Retain at most one page of metadata, never native bodies.
+struct Probe {
+    stream: TelemetryStream,
+    start: usize,
+    sizes: Vec<Option<usize>>,
+    headers: Option<Vec<NativeRow>>,
+}
+
+impl Probe {
+    fn position(&self, stream: TelemetryStream, offset: usize) -> Option<usize> {
+        let relative = offset.checked_sub(self.start)?;
+        (self.stream == stream && relative < self.sizes.len()).then_some(relative)
+    }
+
+    async fn probe(
+        session: &mut impl SqlServerSession,
+        stream: TelemetryStream,
+        start: usize,
+        ids: &[i64],
+        header: Option<(&super::description::Description, usize)>,
+    ) -> std::result::Result<Self, ReadError> {
+        if let Some((description, limit)) = header {
+            let rows = headers::read(session, ids, kind(stream)?, description, limit).await?;
+            let sizes = rows.iter().map(optional_size).collect::<Result<_>>()?;
+            return Ok(Self { stream, start, sizes, headers: Some(rows) });
+        }
+        let (sql, params) = kind(stream)?.lengths(ids)?;
+        let rows = session.query(&sql, params, ids.len()).await?;
+        if rows.len() != ids.len() || rows.iter().zip(ids).any(|(row, id)| integer(row, "id").ok() != Some(*id)) {
+            return Err(malformed().into());
+        }
+        let sizes = rows.iter().map(optional_size).collect::<Result<_>>()?;
+        Ok(Self { stream, start, sizes, headers: None })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,11 +82,16 @@ struct DefinitionCursor {
 }
 
 impl Definitions {
+    pub(super) fn use_index(&mut self, index: HistoryDefinitions, owner: NativeReadContext) -> Result<()> {
+        self.versions = Some(versions::Versions::new(index, owner)?);
+        Ok(())
+    }
+
     pub(super) fn is_frozen(&self) -> bool {
         self.frozen
     }
 
-    pub(super) fn reference(&mut self, row: &NativeRow) -> Result<ReferencedPlan> {
+    pub(super) fn reference(&mut self, row: &NativeRow, measurement: &QueryStoreFragment) -> Result<ReferencedPlan> {
         if self.frozen {
             return Err(CollectionStop::InvalidPage.error());
         }
@@ -69,20 +119,35 @@ impl Definitions {
         }
         self.queries.entry(query_id).or_insert_with(|| identity.query.clone());
         let plan = self.plans.entry(id).or_insert_with(|| Arc::new(identity));
+        if let (Some(versions), QueryStoreFragment::QueryRuntime(runtime)) = (&mut self.versions, measurement) {
+            versions.rank(&plan.query.query_id, runtime)?;
+        }
         Ok(ReferencedPlan::Identified(Arc::clone(plan)))
     }
 
     pub(super) async fn page<R: SqlServerSession>(
         &mut self,
         session: &mut R,
-        interval: &str,
+        description: &super::description::Description,
         budget: &CollectionBudget,
         stream: TelemetryStream,
         token: Option<&str>,
-        layout: crate::query_store::reads::layout::NativeLayout,
     ) -> std::result::Result<HistoryPage, ReadError> {
-        self.frozen = true;
+        let interval = &description.history.interval.native_id;
+        let layout = description.history.settings.layout;
+        if !self.frozen {
+            self.frozen = true;
+            if let Some(versions) = &mut self.versions {
+                versions.freeze_priority();
+            }
+        }
         let offset = cursor_offset(token, stream, interval)?;
+        // A metadata batch can span several exported pages. Only dispatching SQL needs
+        // another pressure read. The caller checks the held approval on every page.
+        let position = self.batch.as_ref().and_then(|batch| batch.position(stream, offset));
+        if self.versions.is_none() || position.is_none() {
+            description.acquisition.admit(session).await.map_err(ReadError::Source)?;
+        }
         let ids: Vec<_> = match stream {
             TelemetryStream::QueryDefinitions => self.queries.keys().copied().collect(),
             TelemetryStream::PlanDefinitions => self.plans.keys().copied().collect(),
@@ -98,43 +163,19 @@ impl Definitions {
                 HistoryPage::Page { records: vec![], next_cursor: None }
             });
         }
-        let end = (offset + LENGTH_BATCH_ROWS.min(budget.page_rows as usize)).min(ids.len());
-        let lengths_sql =
-            if stream == TelemetryStream::QueryDefinitions { sql::QUERY_LENGTHS } else { sql::PLAN_LENGTHS };
-        let rows = session.query(lengths_sql, vec![ids_parameter(&ids[offset..end])?], end - offset).await?;
-        if rows.len() != end - offset
-            || rows.iter().zip(&ids[offset..end]).any(|(row, id)| integer(row, "id").ok() != Some(*id))
-        {
-            return Err(malformed().into());
-        }
-        let limit = payload_limit(stream, budget)?;
-        let count = packed_prefix(&rows, budget.page_bytes as usize, limit)?;
-        let selected = &ids[offset..offset + count];
-        let kind = if stream == TelemetryStream::QueryDefinitions {
-            crate::query_store::reads::definitions::Kind::Query
-        } else {
-            crate::query_store::reads::definitions::Kind::Plan
+        let space = PageSpace::new(stream, budget)?;
+        let start = match position {
+            Some(start) => start,
+            None => {
+                let end = (offset + MAX_DEFINITION_IDS.min(budget.page_rows as usize)).min(ids.len());
+                let header = self.versions.as_ref().map(|_| (description, space.limit));
+                self.batch = Some(Probe::probe(session, stream, offset, &ids[offset..end], header).await?);
+                0
+            }
         };
-        let rows = crate::query_store::reads::definitions::read_payload(
-            session,
-            &selected.iter().map(i64::to_string).collect::<Vec<_>>(),
-            kind,
-            limit,
-            Some(layout),
-        )
-        .await?;
-        let variant_families = layout.variants == crate::query_store::reads::variants_sql::Availability::Readable;
-        let mut records = Vec::with_capacity(count);
-        for selected_row in rows.iter().zip(selected) {
-            records.push(HistoryRow::Definition(self.decode(
-                selected_row,
-                stream,
-                limit,
-                variant_families,
-                session.engine().grammar(),
-            )?));
-        }
-        let next = offset + count;
+        let batch = self.batch.as_ref().ok_or_else(malformed)?;
+        let records = self.export(session, batch, start, &ids[offset..], layout, space).await?;
+        let next = offset + records.len();
         let next_cursor =
             if next < ids.len() || (stream == TelemetryStream::PlanDefinitions && !self.missing.is_empty()) {
                 Some(
@@ -145,6 +186,64 @@ impl Definitions {
                 None
             };
         Ok(HistoryPage::Page { records, next_cursor })
+    }
+
+    // In a scheduled capture the probe has already read every header. Reuse
+    // space from cache misses without fetching an extra byte of native XML.
+    async fn export(
+        &self,
+        session: &mut impl SqlServerSession,
+        batch: &Probe,
+        start: usize,
+        ids: &[i64],
+        layout: NativeLayout,
+        mut space: PageSpace,
+    ) -> std::result::Result<Vec<HistoryRow>, ReadError> {
+        let variant_families = layout.variants == crate::query_store::reads::variants_sql::Availability::Readable;
+        let mut records = Vec::new();
+        loop {
+            let at = start + records.len();
+            let sizes = &batch.sizes[at..];
+            let count = space.prefix(sizes);
+            if count == 0 {
+                if records.is_empty() {
+                    return Err(ReadError::Stopped(CollectionStop::ByteLimit));
+                }
+                break;
+            }
+            let selected = &ids[records.len()..records.len() + count];
+            let payloads;
+            let rows = if let Some(headers) = &batch.headers {
+                &headers[at..at + count]
+            } else {
+                payloads = read_payload(
+                    session,
+                    selected,
+                    kind(batch.stream)?,
+                    PayloadRead::Inline(space.limit),
+                    Some(layout),
+                )
+                .await?;
+                &payloads
+            };
+            let grammar = session.engine().grammar();
+            let mut definitions = Vec::with_capacity(count);
+            for ((row, id), expected) in rows.iter().zip(selected).zip(sizes) {
+                if optional_size(row)? != *expected {
+                    return Err(ReadError::Stopped(CollectionStop::SourceChanged));
+                }
+                definitions.push(self.decode((row, id), batch.stream, space.limit, variant_families, grammar)?);
+            }
+            if let Some(versions) = &self.versions {
+                versions.attach(rows, &mut definitions, space.limit).await?;
+                space.charge(&definitions)?;
+            }
+            records.extend(definitions.into_iter().map(HistoryRow::Definition));
+            if batch.headers.is_none() || count == sizes.len() {
+                break;
+            }
+        }
+        Ok(records)
     }
 
     fn decode(
@@ -213,8 +312,12 @@ impl Definitions {
     }
 }
 
-fn ids_parameter(ids: &[i64]) -> Result<SqlParameter> {
-    crate::query_store::reads::reader::ids_parameter(&ids.iter().map(i64::to_string).collect::<Vec<_>>())
+fn kind(stream: TelemetryStream) -> Result<Kind> {
+    match stream {
+        TelemetryStream::QueryDefinitions => Ok(Kind::Query),
+        TelemetryStream::PlanDefinitions => Ok(Kind::Plan),
+        _ => Err(malformed()),
+    }
 }
 fn cursor_offset(token: Option<&str>, stream: TelemetryStream, interval: &str) -> Result<usize> {
     let Some(token) = token else {
@@ -243,22 +346,42 @@ fn payload_limit(stream: TelemetryStream, budget: &CollectionBudget) -> std::res
     }
     Ok(limit.min(max))
 }
-fn packed_prefix(rows: &[NativeRow], page_bytes: usize, payload_limit: usize) -> Result<usize> {
-    let mut used = 0;
-    let mut count = 0;
-    for row in rows {
-        let size = optional_size(row)?.filter(|bytes| *bytes <= payload_limit).unwrap_or(0);
-        let estimated = size.saturating_mul(JSON_BYTES_PER_SOURCE_BYTE).saturating_add(RECORD_OVERHEAD_BYTES);
-        if used + estimated > page_bytes {
-            break;
+struct PageSpace {
+    remaining: usize,
+    limit: usize,
+}
+
+impl PageSpace {
+    fn new(stream: TelemetryStream, budget: &CollectionBudget) -> std::result::Result<Self, ReadError> {
+        Ok(Self { remaining: budget.page_bytes as usize, limit: payload_limit(stream, budget)? })
+    }
+
+    fn reservation(&self, size: Option<usize>) -> usize {
+        let bytes = size.filter(|bytes| *bytes <= self.limit).unwrap_or(0);
+        bytes.saturating_mul(JSON_BYTES_PER_SOURCE_BYTE).saturating_add(RECORD_OVERHEAD_BYTES)
+    }
+
+    fn prefix(&self, sizes: &[Option<usize>]) -> usize {
+        let mut available = self.remaining;
+        for (index, size) in sizes.iter().enumerate() {
+            let Some(left) = available.checked_sub(self.reservation(*size)) else { return index };
+            available = left;
         }
-        used += estimated;
-        count += 1;
+        sizes.len()
     }
-    if count == 0 {
-        return Err(CollectionStop::ByteLimit.error());
+
+    fn charge(&mut self, definitions: &[StoredDefinition]) -> Result<()> {
+        for definition in definitions {
+            let bytes = match definition {
+                StoredDefinition::Query(q) if q.sql.is_available() => q.source_text_bytes,
+                StoredDefinition::Plan(p) if p.plan.is_available() => p.source_text_bytes,
+                _ => None,
+            };
+            self.remaining =
+                self.remaining.checked_sub(self.reservation(bytes)).ok_or_else(|| CollectionStop::ByteLimit.error())?;
+        }
+        Ok(())
     }
-    Ok(count)
 }
 fn native_payload(row: &NativeRow, bytes: Option<usize>, limit: usize) -> crate::query_store::reads::payload::Payload {
     crate::query_store::reads::payload::Payload::read(row, bytes, limit)
@@ -300,13 +423,10 @@ mod tests {
 
     #[test]
     fn length_probes_pack_complete_values_and_oversized_values_remain_explicit() {
-        let rows = vec![
-            NativeRow::of(&[("source_bytes", Val::Int(1000))]),
-            NativeRow::of(&[("source_bytes", Val::Int(1000))]),
-        ];
-        assert_eq!(packed_prefix(&rows, 10_000, 2000).unwrap(), 1);
+        let space = PageSpace { remaining: 10_000, limit: 2000 };
+        assert_eq!(space.prefix(&[Some(1000), Some(1000)]), 1);
         let oversized = replace(&definition_row("must not escape"), &[("source_bytes", Val::Int(1_000_000))]);
-        assert_eq!(packed_prefix(std::slice::from_ref(&oversized), 10_000, 2000).unwrap(), 1);
+        assert_eq!(space.prefix(&[optional_size(&oversized).unwrap()]), 1);
         assert_eq!(
             export_row(&oversized, TelemetryStream::PlanDefinitions, Some(1_000_000), 2000),
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }

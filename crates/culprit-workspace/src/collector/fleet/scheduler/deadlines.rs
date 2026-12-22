@@ -1,0 +1,174 @@
+//! An idle workspace may still lack room for a whole step. Check both the serial
+//! source deadline and the rest required before the next read on the same resource.
+use super::{
+    BTreeMap, Duration, FocusedJob, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+};
+use std::cmp::Ordering;
+
+/// Cap a healthy timer's adjustment at one tenth of the minimum poll interval.
+const MAX_POLL_ALIGNMENT: Duration = Duration::from_secs(6);
+// A six-hour catalog period is appropriate between reads, not for the first
+// increase in priority once a bounded read is already overdue.
+const MAX_BATCH_AGING_SECONDS: u64 = 300;
+// Discovery and capture each need a turn before the first counters are visible.
+const HISTORY_HEAD_START: u128 = 2;
+
+#[derive(Default)]
+struct Deadlines {
+    workspace: Option<Duration>,
+    resources: BTreeMap<String, Duration>,
+}
+
+impl Deadlines {
+    fn protect(&mut self, resource: &str, due: Duration, rest: Duration) {
+        self.workspace = Some(self.workspace.map_or(due, |previous| previous.min(due)));
+        let finish_by = due.saturating_sub(rest);
+        if let Some(previous) = self.resources.get_mut(resource) {
+            *previous = (*previous).min(finish_by);
+        } else {
+            self.resources.insert(resource.to_owned(), finish_by);
+        }
+    }
+
+    fn permits(&self, resource: &str, start: Duration, reservation: Duration) -> bool {
+        let Some(end) = start.checked_add(reservation) else {
+            return false;
+        };
+        self.workspace.is_none_or(|due| end <= due)
+            && self.resources.get(resource).is_none_or(|finish_by| end <= *finish_by)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct PeriodicDeadlines<'a> {
+    periodic: Deadlines,
+    incidents: Deadlines,
+    last_turn: BTreeMap<&'a str, u64>,
+}
+
+impl PeriodicDeadlines<'_> {
+    pub(super) fn permits(&self, job: &FocusedJob, start: Duration) -> bool {
+        self.periodic.permits(&job.resource, start, native_reservation(&job.budget))
+    }
+
+    /// Poll deadlines have already been protected at admission. Age the work
+    /// that fits until even a cold catalog outranks a newly due history step.
+    /// Within the same priority, give the next database a turn before repeating a busy one.
+    pub(super) fn urgency(&self, left: &ScheduledJob, right: &ScheduledJob, now: Duration) -> Ordering {
+        let last = |pending: &ScheduledJob| self.last_turn.get(pending.job.target.as_str());
+        left.priority(now)
+            .cmp(&right.priority(now))
+            .then_with(|| last(right).cmp(&last(left)))
+            .then_with(|| right.due.cmp(&left.due))
+            .then_with(|| right.turn.cmp(&left.turn))
+    }
+}
+
+impl ScheduledJob {
+    /// Compare fractions of an overdue period. Rounding down to whole periods
+    /// makes a backlog of simultaneous catalog jobs advance in lockstep.
+    fn priority(&self, now: Duration) -> u128 {
+        let schedule = &self.job.schedule;
+        let regular = u64::from(schedule.every_seconds);
+        let interval =
+            if ScheduleClass::short_batch(schedule) { regular.min(MAX_BATCH_AGING_SECONDS) } else { regular };
+        let cadence = if self.continuation { super::cadence::CONTINUATION_DELAY.as_secs() } else { interval };
+        // A committed batch belongs to an existing observation. Carry forward
+        // the unused part of its interval. This never changes the next admission.
+        let credit = Duration::from_secs(interval.saturating_sub(cadence));
+        let overdue = now.saturating_sub(self.due).saturating_add(credit);
+        let age = overdue.as_nanos() / u128::from(cadence);
+        match schedule.collection {
+            ScheduledCollection::QueryHistory { .. } => age + HISTORY_HEAD_START * Duration::from_secs(1).as_nanos(),
+            _ => age,
+        }
+    }
+}
+
+impl Scheduler {
+    /// Independent poll clocks can drift until no gap anywhere fits even a short read.
+    /// Open a gap after the first poll in inventory order. Move only the timer being
+    /// renewed, never a promised deadline or the hard admission check below.
+    pub(super) fn renewed_deadline(&self, pending: &ScheduledJob, now: Duration) -> Duration {
+        let next = pending.due;
+        let schedule = &pending.job.schedule;
+        let peer = |job: &ScheduledJob| {
+            let other = &job.job.schedule;
+            other.every_seconds == schedule.every_seconds
+                && other.jitter_seconds == 0
+                && ScheduleClass::for_schedule(other) == ScheduleClass::Incident
+        };
+        if !peer(pending) {
+            return next;
+        }
+        let mut polls = self.jobs.iter().filter(|job| peer(job)).map(|job| self.periodic_ready_at(job));
+        let Some(anchor) = polls.next().filter(|due| now < *due && *due < next) else {
+            return next;
+        };
+        let Some(reservation) = self.waiting_batch_reservation(now) else {
+            return next;
+        };
+        // A shared-pool opening includes the poll itself, plus rest on either side of the batch.
+        let opening = ScheduleClass::healthy_step(schedule) + ScheduleClass::poll_gap() * 2 + reservation;
+        let align_to = anchor.saturating_add(opening);
+        if next >= align_to {
+            return next;
+        }
+        let mut cycle = vec![now, anchor, next];
+        cycle.extend(polls.filter(|due| now < *due && *due < next));
+        cycle.sort_unstable();
+        if cycle.windows(2).any(|pair| pair[1] - pair[0] >= opening) {
+            return next;
+        }
+        align_to.min(next.saturating_add(MAX_POLL_ALIGNMENT))
+    }
+
+    fn waiting_batch_reservation(&self, now: Duration) -> Option<Duration> {
+        self.jobs
+            .iter()
+            .filter(|job| {
+                let schedule = &job.job.schedule;
+                ScheduleClass::short_batch(schedule)
+                    && ScheduleClass::for_schedule(schedule) == ScheduleClass::Background
+                    && self.periodic_ready_at(job) <= now
+            })
+            .map(|job| native_reservation(&job.job.schedule.budget))
+            .max()
+    }
+
+    pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {
+        let mut deadlines = PeriodicDeadlines::default();
+        for pending in &self.jobs {
+            let due = self.periodic_ready_at(pending).max(pending.protected_deadline);
+            let class = ScheduleClass::for_schedule(&pending.job.schedule);
+            if pending.attempts > 0 {
+                let last = deadlines.last_turn.entry(pending.job.target.as_str()).or_default();
+                *last = (*last).max(pending.turn);
+            }
+            deadlines.periodic.protect(&pending.job.resource, due, class.after_focus());
+            if class == ScheduleClass::Incident {
+                deadlines.incidents.protect(&pending.job.resource, due, ScheduleClass::poll_gap());
+            }
+        }
+        deadlines
+    }
+
+    /// Once the first possible start misses a poll, a later start cannot fit either.
+    /// Both waiting and taking must yield to that poll instead of spinning on overdue work.
+    pub(super) fn periodic_admission_at(
+        &self,
+        pending: &ScheduledJob,
+        now: Duration,
+        deadlines: &PeriodicDeadlines,
+    ) -> Option<Duration> {
+        let at = self.periodic_ready_at(pending).max(now);
+        let job = &pending.job;
+        if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident
+            || deadlines.incidents.permits(&job.resource, at, native_reservation(&job.schedule.budget))
+        {
+            Some(at)
+        } else {
+            None
+        }
+    }
+}

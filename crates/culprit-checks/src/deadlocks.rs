@@ -38,8 +38,9 @@ pub struct Pattern<'s> {
     who: Participants,
     /// InnoDB keeps only its most recent deadlock: one says it happened at least once, never how many times.
     latest_only: bool,
-    /// The report's note, where it says the server keeps only its most recent deadlock.
-    only_latest_kept: Option<&'s str>,
+    /// Retention is a source fact, independent of whether the source supplied an explanation.
+    recent_only: bool,
+    note: Option<&'s str>,
     /// The hours the report covers.
     since_hours: f64,
     severity: Severity,
@@ -97,9 +98,6 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
         return Vec::new();
     };
     let mut out = Vec::new();
-    // Retention belongs to the original source, independently of the engine or the note's language.
-    let only_latest_kept = report.note.as_deref().filter(|_| report.recent_only);
-
     let mut groups: BTreeMap<DeadlockGroup, Vec<&Deadlock>> = BTreeMap::new();
     for d in &report.deadlocks {
         groups.entry(d.group()).or_default().push(d);
@@ -125,7 +123,8 @@ fn cases<'s>(report: Option<&'s DeadlockReport>, taken_at: &str, latest_only: bo
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
             // and when it last did, never how many times.
             latest_only,
-            only_latest_kept,
+            recent_only: report.recent_only,
+            note: report.note.as_deref(),
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),
             confidence: if n > 0 { Confidence::High } else { Confidence::Medium },
@@ -382,10 +381,14 @@ fn pattern_words(p: &Pattern<'_>) -> Words {
         },
         t!("check.deadlocks.verify.graph"),
     ];
-    if let Some(note) = p.only_latest_kept {
-        words.caveats.push(note.to_string());
+    if p.recent_only {
+        words.caveats.push(limited_history_note(p.note));
     }
     words
+}
+
+pub(crate) fn limited_history_note(note: Option<&str>) -> String {
+    note.map(str::to_owned).unwrap_or_else(|| t!("evidence.deadlocks.limited_history"))
 }
 
 fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {

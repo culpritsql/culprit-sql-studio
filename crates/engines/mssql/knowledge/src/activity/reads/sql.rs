@@ -127,8 +127,9 @@ pub fn census_rows(
     } else {
         "6"
     };
-    // Merge the grouped roles once. A correlated nested loop enumerates native requests again for each idle session.
-    // The separate detail join keeps every in-scope MARS request and its native generation.
+    // Enumerate each DMV once per projection. A correlated TOP or nested loop can
+    // rescan all transactions or requests for every sleeping session in the pool.
+    // Keep every MARS request but only the earliest in-scope transaction per session.
     let session_context = format!("{}{extra_columns}", super::session_context::COLUMNS);
     format!(
         r#"SELECT {columns},{session_context},
@@ -146,15 +147,17 @@ pub fn census_rows(
    actor(session_id,has_request,blocks_request,blocks_database)
   WHERE actor.session_id>0 GROUP BY actor.session_id
  ) roles ON roles.session_id=s.session_id
- LEFT JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())
- LEFT JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
- OUTER APPLY (
-  SELECT TOP (1) st.transaction_id,at.transaction_begin_time AS transaction_start,dt.database_id
+ LEFT MERGE JOIN sys.dm_exec_requests r ON r.session_id=s.session_id AND (@P2=0 OR r.database_id=DB_ID())
+ LEFT MERGE JOIN sys.dm_exec_sessions b ON b.session_id=r.blocking_session_id
+ LEFT MERGE JOIN (
+  SELECT st.session_id,st.transaction_id,at.transaction_begin_time AS transaction_start,dt.database_id,
+   ROW_NUMBER() OVER (PARTITION BY st.session_id
+    ORDER BY at.transaction_begin_time,st.transaction_id,dt.database_id) AS ordinal
   FROM sys.dm_tran_session_transactions st
-  JOIN sys.dm_tran_database_transactions dt ON dt.transaction_id=st.transaction_id AND (@P2=0 OR dt.database_id=DB_ID())
-  JOIN sys.dm_tran_active_transactions at ON at.transaction_id=st.transaction_id
-  WHERE st.session_id=s.session_id ORDER BY at.transaction_begin_time,st.transaction_id,dt.database_id
- ) tx{extra_relation}
+  INNER MERGE JOIN sys.dm_tran_database_transactions dt ON dt.transaction_id=st.transaction_id
+  INNER MERGE JOIN sys.dm_tran_active_transactions at ON at.transaction_id=st.transaction_id
+  WHERE @P2=0 OR dt.database_id=DB_ID()
+ ) tx ON tx.session_id=s.session_id AND tx.ordinal=1{extra_relation}
  WHERE s.is_user_process=1 AND s.session_id<>@@SPID
   AND (@P2=0 OR r.request_id IS NOT NULL OR s.database_id=DB_ID() OR (s.open_transaction_count>0 AND tx.transaction_id IS NOT NULL)
    OR roles.blocks_database=1)

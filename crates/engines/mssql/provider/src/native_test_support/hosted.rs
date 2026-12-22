@@ -17,6 +17,9 @@ pub mod scripted {
     pub fn pool_member() -> NativeRow {
         crate::resources::pool::test_support::identity_row()
     }
+    pub fn pool_pressure(at: &str) -> NativeRow {
+        crate::resources::pool::test_support::pressure(at)
+    }
     pub fn instance_metadata() -> NativeRow {
         crate::instance::test_support::metadata()
     }

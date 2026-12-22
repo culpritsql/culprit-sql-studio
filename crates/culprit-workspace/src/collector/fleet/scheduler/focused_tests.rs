@@ -64,6 +64,29 @@ fn baseline(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
     assert!(matches!(reserve(scheduler, state, at), Work::Scheduled(_)));
     finish(scheduler, state, at, Outcome::Complete);
 }
+
+#[test]
+fn resuming_restores_the_cadence_only_for_a_committed_single_lane_batch() {
+    let mut fleet = single_target(120);
+    fleet.targets[0].schedules[0].collection =
+        ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 };
+    fleet.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let mut invalid = state.clone();
+    invalid.jobs.values_mut().next().unwrap().continuation = true;
+    assert!(Scheduler::new(&fleet, "one").unwrap().restore(invalid, Duration::ZERO, wall(0)).is_err());
+    reserve(&mut scheduler, &mut state, 0);
+    finish(&mut scheduler, &mut state, 2, Outcome::ContinueBatch);
+    let mut resumed = Scheduler::new(&fleet, "one").unwrap();
+    resumed.restore(state.clone(), Duration::ZERO, wall(2)).unwrap();
+    assert!(resumed.jobs[0].continuation);
+    assert_eq!(resumed.wait(Duration::ZERO), seconds(30));
+    reserve(&mut scheduler, &mut state, 32);
+    assert!(!state.jobs.values().next().unwrap().continuation);
+    finish(&mut scheduler, &mut state, 35, Outcome::Complete);
+    assert!(!state.jobs.values().next().unwrap().continuation);
+    assert_eq!(scheduler.wait(seconds(35)), seconds(120));
+}
 fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
     let target = &inventory.targets[0];
     let value = FocusedJob {
@@ -303,6 +326,67 @@ fn interrupted_focus_never_earns_downtime_or_erases_its_durable_native_reservati
 }
 
 #[test]
+fn measured_batches_never_accelerate_focused_admission_or_an_interrupted_source() {
+    let mut inventory = single_target(600);
+    let schedules = &mut inventory.targets[0].schedules;
+    schedules[0].budget.total_timeout_ms = 15_000;
+    schedules.push(FleetSchedule {
+        id: "settings".into(),
+        collection: ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings },
+        ..schedules[0].clone()
+    });
+    let (mut scheduler, mut state) = initialize(&inventory);
+    reserve(&mut scheduler, &mut state, 0);
+    let mut interrupted = state.clone();
+    let mut crashed = Scheduler::new(&inventory, "one").unwrap();
+    crashed.restore(interrupted.clone(), Duration::ZERO, wall(3_600)).unwrap();
+    let checkpoint = crashed.resumed_admission_checkpoint(Duration::ZERO, wall(3_600)).unwrap().unwrap();
+    persist(&mut crashed, &mut interrupted, checkpoint);
+    assert_eq!(crashed.wait(Duration::ZERO), seconds(82));
+
+    finish(
+        &mut scheduler,
+        &mut state,
+        3,
+        Outcome::Complete.with_cost(culprit_protocol::read_metrics::ReadCost { statements: 80, ..Default::default() }),
+    );
+    let focus = job(&inventory, "short-batch", "page-target");
+    enqueue(&mut scheduler, &mut state, focus.clone(), 3);
+    for wall_time in [2, 3] {
+        let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+        resumed.restore(state.clone(), Duration::ZERO, wall(wall_time)).unwrap();
+        assert_eq!(resumed.focus_ready_at(&resumed.focused[&focus.key]), seconds(60));
+        assert_eq!(resumed.wait(Duration::ZERO), seconds(8));
+        assert!(matches!(resumed.take(seconds(8)).unwrap(), Some(Work::Scheduled(_))));
+    }
+    for (delay, observed) in [(1, 3), (61, 3), (8, 2)] {
+        let mut invalid = state.clone();
+        invalid.resources.get_mut("shared").unwrap().batch_delay =
+            Delay::new(seconds(delay), Duration::ZERO, wall(observed)).unwrap();
+        let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+        assert!(resumed.restore(invalid, Duration::ZERO, wall(3)).is_err());
+    }
+}
+
+#[test]
+fn unavailable_sources_do_not_clear_or_escalate_existing_backoff_on_restart() {
+    let mut inventory = single_target(60);
+    inventory.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
+    let (mut scheduler, mut state) = initialize(&inventory);
+    for (at, outcome) in [(0, Outcome::Pressure), (60, Outcome::Pressure), (180, Outcome::NotReady)] {
+        reserve(&mut scheduler, &mut state, at);
+        finish(&mut scheduler, &mut state, at, outcome);
+    }
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(180)).unwrap();
+    assert_eq!(resumed.resources["shared"].pressure_failures, 2);
+    assert_eq!(resumed.jobs[0].failures, 2);
+    assert_eq!(resumed.wait(Duration::ZERO), seconds(120));
+    assert!(resumed.take(seconds(119)).unwrap().is_none());
+    assert!(resumed.take(seconds(120)).unwrap().is_some());
+}
+
+#[test]
 fn fractional_restart_cooldown_is_rounded_up_without_shortening_admission() {
     let inventory = single_target(3_600);
     let (mut scheduler, mut state) = initialize(&inventory);
@@ -388,7 +472,7 @@ fn a_metadata_rejection_cannot_clear_unknown_native_work_but_an_explicit_owner_c
     let focus = job(&inventory, "sticky-unknown-owner", "page-target");
     enqueue(&mut scheduler, &mut state, focus.clone(), 0);
     reserve(&mut scheduler, &mut state, 60);
-    finish(&mut scheduler, &mut state, 60, Outcome::Failed);
+    finish(&mut scheduler, &mut state, 60, Outcome::Pressure);
     assert_eq!(state.focused[&focus.key].source_work, SourceWorkState::Unconfirmed);
     assert!(scheduler.cancel_focused(&focus.key, seconds(60), wall(60)).is_err());
     reserve(&mut scheduler, &mut state, 120);
@@ -400,6 +484,8 @@ fn a_metadata_rejection_cannot_clear_unknown_native_work_but_an_explicit_owner_c
     );
     assert_eq!(state.focused[&focus.key].source_work, SourceWorkState::Unconfirmed);
     assert!(scheduler.cancel_focused(&focus.key, seconds(120), wall(120)).is_err());
+    assert_eq!(state.focused[&focus.key].failures, 1);
+    assert_eq!(state.resources["shared"].pressure_failures, 1);
     let mut resumed = Scheduler::new(&inventory, "one").unwrap();
     resumed.restore(state.clone(), seconds(120), wall(120)).unwrap();
     assert_eq!(resumed.focused_state(&focus.key).unwrap().source_work, SourceWorkState::Unconfirmed);
@@ -423,7 +509,7 @@ fn a_metadata_rejection_cannot_clear_unknown_native_work_but_an_explicit_owner_c
 
 #[test]
 fn generic_retry_outcomes_without_owner_proof_remain_uncertain_and_active_is_not_a_settlement() {
-    for outcome in [Outcome::Failed, Outcome::Pressure, Outcome::More] {
+    for outcome in [Outcome::Failed, Outcome::Pressure, Outcome::More, Outcome::NotReady] {
         let inventory = single_target(3_600);
         let (mut scheduler, mut state) = initialize(&inventory);
         baseline(&mut scheduler, &mut state, 0);

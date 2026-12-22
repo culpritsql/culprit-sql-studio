@@ -48,8 +48,14 @@ pub(crate) async fn run(
     let runtime = CollectorRuntime::new(roster);
     match command {
         ServiceCommand::Validate { config } => {
-            runtime.validate(&CollectorConfig::from_file(&config)?)?;
-            out.done(&culprit_model::t!("service.cli.valid"));
+            let preview = runtime.validate(&CollectorConfig::from_file(&config)?)?;
+            let message = culprit_model::t!("service.cli.valid");
+            if out.format() == Format::Json {
+                out.json(&serde_json::json!({"ok": true, "message": message, "monitoring_preview": preview}));
+            } else {
+                out.done(&message);
+                print_enrollment(&preview);
+            }
             Ok(0)
         }
         ServiceCommand::Init { config } => {

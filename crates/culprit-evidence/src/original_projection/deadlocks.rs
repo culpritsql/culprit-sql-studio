@@ -78,12 +78,14 @@ impl<'a> History<'a> {
             evidence.record_graph(graph.group(), position);
         }
         Deadlock::sort_newest_first(&mut deadlocks);
+        let recent_only = !self.description.history_complete || !read_complete;
         Ok(Some(DeadlockReport {
             scope: Some(self.scope),
             deadlocks,
             source: self.source.to_owned(),
             since_hours: self.duration.as_secs_f64() / 3600.0,
-            recent_only: !self.description.history_complete || !read_complete,
+            recent_only,
+            note: recent_only.then(|| culprit_model::t!("evidence.deadlocks.limited_history")),
             ..Default::default()
         }))
     }

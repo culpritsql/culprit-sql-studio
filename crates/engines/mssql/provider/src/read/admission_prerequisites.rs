@@ -1,5 +1,4 @@
-//! Explicit strict admission prerequisites, excluded from the ordinary native_tests:: smoke roster.
-//! Official0.13.0 can miss a separate-message DONE_ATTN; these tests must not accept observed quiet as an ACK.
+//! Prove the driver reads DONE_ATTN even when the acknowledgement arrives in a later TDS message.
 use super::native_tests::{
     CPU_CANCELLATION_SQL, MAX_CPU_OBSERVER_QUERIES, MAX_QUIET_OBSERVER_QUERIES, assert_quiet, fixture,
     observe_cpu_start,
@@ -12,7 +11,7 @@ use serde_json::json;
 use std::panic::AssertUnwindSafe;
 
 #[tokio::test]
-#[ignore = "strict builtin-admission prerequisite on explicit nonce-owned loopback only; expected blocked by official tiberius0.13 separate-EOM ACK defect, never interpreted as a passing native smoke"]
+#[ignore = "requires an owned SQL Server fixture and a private receipt directory"]
 async fn an_active_cpu_deadline_requires_confirmed_shutdown_and_same_pool_debt_remains_sticky_on_failure() {
     prove(false).await;
 }
@@ -62,7 +61,7 @@ async fn prove(drop_borrow: bool) {
         &directory,
         if drop_borrow { "mssql-active-borrow-strict-admission" } else { "mssql-active-timeout-strict-admission" },
         &json!({
-            "official_tiberius_version":"0.13.0",
+            "driver":"tiberius-0.13.0+attention.f177f879",
             "official_archive_sha256":"e07324791de2bdaed058af4aa433a0b5ec5c0beac407a9797419c19805df2415",
             "native_work_issued":reader.queries()-queries_before,
             "source_identity_and_cpu_query_limit":2,"possible_source_SET_limit":1,

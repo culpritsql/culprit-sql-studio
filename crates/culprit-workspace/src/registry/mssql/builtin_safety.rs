@@ -1,149 +1,20 @@
-//! Validated built-in safety for bounded SQL Server and Azure SQL metadata readers, not measured CPU or cost receipts.
-
-use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::{MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
-
-use culprit_core::telemetry::*;
+//! Bind the native SQL owner's guarded read to the installed selector and budget.
+use culprit_core::telemetry::{BuiltinRecipeSafety, RecipeSelector};
 use culprit_model::error::Result;
-use culprit_mssql_provider::safety::{self, GuardedRead};
+use culprit_mssql_provider::{capture_recipes::NativeRecipe, safety};
 use culprit_protocol::CollectionBudget;
 
 pub(super) fn policy(
-    recipe_id: &str,
-    recipe_version: u32,
+    recipe: &NativeRecipe,
     selector: RecipeSelector,
     budget: &CollectionBudget,
 ) -> Option<BuiltinRecipeSafety> {
-    let read = match (recipe_id, &selector) {
-        ("mssql.activity", RecipeSelector::Collection(TelemetryCollection::Activity)) => GuardedRead::Activity,
-        ("mssql.deadlock-history", RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)) => {
-            GuardedRead::DeadlockHistory
-        }
-        ("mssql.settings", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings))) => {
-            GuardedRead::Settings
-        }
-        ("mssql.cleanup", RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Cleanup))) => {
-            GuardedRead::Cleanup
-        }
-        (
-            "mssql.operational",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        ) => GuardedRead::Operational,
-        (
-            "mssql.memory-failures",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::MemoryFailures,
-            )))),
-        ) => GuardedRead::MemoryFailures,
-        (
-            "mssql.wait-counters",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::WaitCounters,
-            )))),
-        ) => GuardedRead::WaitCounters,
-        ("mssql.blocking", RecipeSelector::Focused(FocusedRecipeKind::Blocking)) => GuardedRead::Blocking,
-        (
-            "mssql.cache-entry-memory",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CacheEntryMemory)),
-        ) => GuardedRead::CacheEntryMemory,
-        (
-            "mssql.current-execution-profile",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::CurrentExecutionProfile,
-            )))),
-        ) => GuardedRead::CurrentExecutionProfile,
-        (
-            "mssql.readable-secondary-recovery",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)),
-        ) => GuardedRead::ReadableSecondaryRecovery,
-        (
-            "mssql.focused-compiler-admission",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        ) => GuardedRead::FocusedCompilerAdmission,
-        (
-            "mssql.focused-shared-compiler-admission",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        ) => GuardedRead::FocusedSharedCompilerAdmission,
-        (
-            "mssql.focused-request-memory",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::RequestMemory)),
-        ) => GuardedRead::FocusedRequestMemory,
-        (
-            "mssql.current-request-memory",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::CurrentRequestMemory,
-            )))),
-        ) => GuardedRead::CurrentRequestMemory,
-        (
-            "mssql.focused-page-wait",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        ) => GuardedRead::FocusedPageWait,
-        (
-            "mssql.focused-shared-tempdb-page-wait",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWait)),
-        ) => GuardedRead::FocusedSharedTempDbPageWait,
-        (
-            "mssql.focused-page-task-holders",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageTaskHolders)),
-        ) => GuardedRead::FocusedPageTaskHolders,
-        (
-            "mssql.focused-page-wait-writers",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitWriters)),
-        ) => GuardedRead::FocusedPageWaitWriters,
-        (
-            "mssql.page-wait-tasks",
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::PageWaitTasks)),
-        ) => GuardedRead::PageWaitTasks,
-        (
-            "mssql.hyperscale-log-components",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::HyperscaleLogComponents,
-            )))),
-        ) => GuardedRead::HyperscaleLogComponents,
-        ("mssql.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork)) => {
-            GuardedRead::CurrentRequestWork
-        }
-        (
-            "mssql.retained-plans",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::RetainedPlans)),
-        ) => GuardedRead::RetainedPlans,
-        (
-            "mssql.task-space",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::TaskSpace,
-            )))),
-        ) => GuardedRead::TaskSpace,
-        (
-            "mssql.query-compilation",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::QueryCompilation,
-            )))),
-        ) => GuardedRead::QueryCompilation,
-        ("mssql.worker-starvation", selector)
-            if selector == &SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation).selector() =>
-        {
-            GuardedRead::WorkerStarvation
-        }
-        ("mssql.system-health-deadlocks", RecipeSelector::Collection(TelemetryCollection::DeadlockHistory)) => {
-            GuardedRead::SystemHealthDeadlocks
-        }
-        (
-            "mssql.shared-operational",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational)),
-        ) => GuardedRead::SharedOperational,
-        (
-            "mssql.instance-wait-counters",
-            RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
-                MssqlDataset::WaitCounters,
-            )))),
-        ) => GuardedRead::InstanceWaitCounters,
-        _ => return None,
-    };
+    let read = recipe.guard?;
     Some(BuiltinRecipeSafety {
-        id: format!("{recipe_id}.sql16-azure-safety"),
+        id: format!("{}.sql16-azure-safety", recipe.id),
         version: 2,
-        recipe_id: recipe_id.into(),
-        recipe_version,
+        recipe_id: recipe.id.into(),
+        recipe_version: recipe.version,
         purpose: read.purpose(),
         selector,
         component: culprit_mssql_provider::component_version(),
@@ -161,7 +32,9 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mssql.activity",
     "mssql.blocking",
     "mssql.cache-entry-memory",
+    "mssql.check-constraints",
     "mssql.cleanup",
+    "mssql.columns",
     "mssql.current-execution-profile",
     "mssql.current-request-memory",
     "mssql.current-request-work",
@@ -173,18 +46,34 @@ pub(crate) const BUILTIN_SAFETY_IDS: &[&str] = &[
     "mssql.focused-request-memory",
     "mssql.focused-shared-compiler-admission",
     "mssql.focused-shared-tempdb-page-wait",
+    "mssql.foreign-keys",
     "mssql.hyperscale-log-components",
+    "mssql.index-operations",
+    "mssql.indexes",
     "mssql.instance-wait-counters",
     "mssql.memory-failures",
+    "mssql.missing-indexes",
+    "mssql.objects",
     "mssql.operational",
     "mssql.page-wait-tasks",
+    "mssql.partitions",
+    "mssql.plan-cache-summary",
+    "mssql.pool-operational",
+    "mssql.pool-resource-history",
+    "mssql.pool-wait-counters",
     "mssql.query-compilation",
+    "mssql.query-history",
     "mssql.readable-secondary-recovery",
+    "mssql.replication",
+    "mssql.resource-history",
     "mssql.retained-plans",
     "mssql.settings",
     "mssql.shared-operational",
+    "mssql.statistics",
     "mssql.system-health-deadlocks",
+    "mssql.tables",
     "mssql.task-space",
+    "mssql.triggers",
     "mssql.wait-counters",
     "mssql.worker-starvation",
 ];

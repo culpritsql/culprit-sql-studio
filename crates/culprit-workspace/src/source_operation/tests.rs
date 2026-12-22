@@ -58,6 +58,7 @@ impl TelemetryProvider for FixtureProvider {
     async fn telemetry_intervals(
         &self,
         _: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+        _: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
         self.0.entered.notify_one();
         if self.0.stop_discovery.load(Ordering::Acquire) {
@@ -745,6 +746,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
+        definitions: None,
     };
     let error = workspace.discover_intervals_admitted("pilot", &discovery_request(), &admitted).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
@@ -785,6 +787,7 @@ async fn admitted_discovery_times_out_on_an_occupied_permit_without_authenticati
         route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
+        definitions: None,
     };
     let error = workspace.discover_intervals_admitted("pilot", &discovery_request(), &fresh).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceUnavailable);
@@ -2602,6 +2605,7 @@ async fn a_fenced_saved_route_cannot_run_scheduled_discovery_but_another_route_c
         route_revision: Some(connections.route_revision(name).unwrap()),
         investigation: None,
         profile: None,
+        definitions: None,
     };
     let blocked = ws.discover_intervals_admitted("pilot", &discovery_request(), &admission("pilot")).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&blocked), CollectionStop::SourceUnavailable);
@@ -2654,6 +2658,7 @@ async fn a_peer_acknowledgement_cannot_reuse_a_cached_provider_with_uncertain_sh
         route_revision: Some(ws.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
+        definitions: None,
     };
     ws.discover_intervals_admitted("pilot", &discovery_request(), &admission()).await.unwrap();
     state.uncertain_after_discovery.store(true, Ordering::SeqCst);

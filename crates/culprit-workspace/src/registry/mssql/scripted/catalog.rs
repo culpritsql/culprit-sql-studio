@@ -38,7 +38,7 @@ fn identity() -> NativeRow {
 
 fn bind(read: CatalogRead, request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadTrace>) {
     let mut request = request.clone();
-    request.budget = bounded_budget(&request.budget);
+    request.budget = bounded_budget(read, &request.budget);
     let (capture, trace) = script.catalog(read, &request.budget).unwrap();
     let binding = prepare_catalog_capture(&request, read).unwrap();
     (SnapshotSource::new(capture, binding, &request).unwrap(), trace)

@@ -44,6 +44,38 @@ async fn firewall_rejections_preserve_the_server_error_and_admit_the_next_read()
 }
 
 #[tokio::test]
+async fn rejected_logins_keep_their_cause_without_fencing_an_unopened_session() {
+    let codes = [4060, 18452, 18456, 18470, 18486, 18487, 18488];
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool(&listener);
+    let server = tokio::spawn(async move {
+        for code in codes {
+            reply(&mut login(&listener).await, &rejection(code, REJECTION)).await;
+        }
+    });
+    for code in codes {
+        let error = read_error(&pool).await;
+        assert_eq!(error.code, if code == 4060 { ErrorCode::NotFound } else { ErrorCode::AuthFailed });
+        assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
+        assert!(!error.message.contains(REJECTION));
+        assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent);
+    }
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_ambiguous_server_error_during_login_keeps_the_pool_fenced() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let pool = pool(&listener);
+    let server = tokio::spawn(async move {
+        reply(&mut login(&listener).await, &rejection(50000, REJECTION)).await;
+    });
+    assert_eq!(CollectionStop::from_error(&read_error(&pool).await), CollectionStop::CancellationUnconfirmed);
+    assert_eq!(pool.source_shutdown(), SourceShutdown::Unconfirmed);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn the_same_server_error_during_session_setup_keeps_unconfirmed_work_fenced() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);

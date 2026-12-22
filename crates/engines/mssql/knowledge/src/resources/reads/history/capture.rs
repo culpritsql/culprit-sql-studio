@@ -9,21 +9,21 @@ use crate::resources::{
 };
 use crate::{
     database_identity::profile,
+    resources::reads::admission::{admit_pool_resources, admit_resources},
     row::invalid_data,
     session::{ReadError, ReadResult, SqlServerSession},
+    subject::Identity,
 };
 use async_trait::async_trait;
 use culprit_model::{DatabaseIdentity, Result, SharedResourceKind};
-use culprit_protocol::{
-    CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown, TelemetryStream,
-};
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, SourceShutdown, TelemetryStream};
 use pager::ResourcePager;
 const ENCODED_ROW_ALLOWANCE: u32 = 4096;
 
 #[async_trait]
 pub trait ResourceScope: Send + Sync {
     type Context: Send + Sync + PartialEq;
-    fn target(&self, context: &Self::Context) -> CollectionTarget;
+    fn owner(&self, context: &Self::Context) -> Identity;
     fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory>;
     fn validate_inventory(&self, _: &Self::Context, _: &Inventory) -> Result<()> {
         Ok(())
@@ -77,10 +77,12 @@ impl PartialEq for DatabaseContext {
 #[async_trait]
 impl ResourceScope for DatabaseScope {
     type Context = DatabaseContext;
-    fn target(&self, context: &Self::Context) -> CollectionTarget {
+    fn owner(&self, context: &Self::Context) -> Identity {
         match context {
-            DatabaseContext::Primary { database, .. } => database.clone().into(),
-            DatabaseContext::Readable(context) => context.activity.database.clone().into(),
+            DatabaseContext::Primary { database, physical } => {
+                Identity::Database { database: database.clone(), physical: physical.clone() }
+            }
+            DatabaseContext::Readable(context) => Identity::LocalDatabase(context.clone()),
         }
     }
     fn observed_inventory(&self, context: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
@@ -148,8 +150,8 @@ impl ResourceScope for PoolScope {
     fn observed_inventory(&self, _: &Self::Context, inventory: &Inventory) -> Result<ResourceHistoryInventory> {
         Ok(ResourceHistoryInventory::Pool(inventory.history.clone()))
     }
-    fn target(&self, context: &Self::Context) -> CollectionTarget {
-        CollectionTarget::Shared(context.identity.clone())
+    fn owner(&self, context: &Self::Context) -> Identity {
+        Identity::Pool(context.clone())
     }
     async fn identity<R: SqlServerSession>(&self, reader: &mut R) -> Result<Self::Context> {
         resources::pool::identity(reader).await?.0.pool.ok_or_else(|| CollectionStop::SourceChanged.error())
@@ -240,20 +242,40 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
     }
     pub async fn observe(&mut self) -> Result<ResourceHistoryHeader> {
         self.retire_observation();
+        if let Some(profile) = self.session.read_binding() {
+            profile.ensure_active()?;
+        }
         profile::ensure_supported(&mut self.session).await?;
         let context = self.scope.identity(&mut self.session).await?;
-        let target = self.scope.target(&context);
+        let owner = self.scope.owner(&context);
+        let target = owner.target();
         if !self.selection.subject.accepts(&target) {
             return Err(CollectionStop::SourceChanged.error());
         }
+        self.admit().await?;
         let inventory = self.scope.inventory(&mut self.session, &self.selection.window).await?;
         self.scope.validate_inventory(&context, &inventory)?;
+        if let Some(profile) = self.session.read_binding() {
+            let at = &inventory.history.observed_at;
+            profile.bind_native(&owner.read_context(at, at)?, self.session.connection_generation())?;
+        }
         let header = ResourceHistoryHeader { target, inventory: self.scope.observed_inventory(&context, &inventory)? };
         self.context = Some(context);
         self.coverage_stop = inventory.history.coverage_stop();
         self.inventory = Some(inventory);
         Ok(header)
     }
+    async fn admit(&mut self) -> Result<()> {
+        let Some(profile) = self.session.read_binding() else { return Ok(()) };
+        profile.check_connection(self.session.connection_generation())?;
+        if self.selection.is_database() {
+            admit_resources(&mut self.session).await
+        } else {
+            admit_pool_resources(&mut self.session).await
+        }
+        .map_err(ReadError::into_error)
+    }
+
     pub async fn read_page(&mut self, stream: TelemetryStream, cursor: Option<&str>) -> Result<ResourceHistoryPage> {
         if stream != TelemetryStream::ResourceSamples {
             return Err(invalid_data());
@@ -261,6 +283,15 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
         self.pager.check_cursor(cursor)?;
         if let Some(stop) = self.coverage_stop {
             return Ok(ResourceHistoryPage::Stopped(stop));
+        }
+        if self.context.is_none() {
+            return Err(invalid_data());
+        }
+        // The initial pressure sample already covers the first page on this held connection.
+        if cursor.is_some() {
+            self.admit().await?;
+        } else if let Some(profile) = self.session.read_binding() {
+            profile.check_connection(self.session.connection_generation())?;
         }
         let rows_per_page =
             self.selection.budget.page_rows.min((self.selection.budget.page_bytes / ENCODED_ROW_ALLOWANCE).max(1));
@@ -276,16 +307,27 @@ impl<R: SqlServerSession, S: ResourceScope> ResourceReader<R, S> {
     }
     pub async fn recheck(&mut self) -> Result<bool> {
         let before = self.context.as_ref().ok_or_else(invalid_data)?;
+        if let Some(profile) = self.session.read_binding() {
+            profile.check_connection(self.session.connection_generation())?;
+        }
         let context = self.scope.recheck(&mut self.session, before).await?;
         if before != &context {
             return Ok(false);
         }
         let current = self.scope.inventory(&mut self.session, &self.selection.window).await?;
         self.scope.validate_inventory(&context, &current)?;
-        Ok(self.inventory.as_ref().is_some_and(|before| {
-            self.scope.same_inventory(&context, before, &current)
-                && self.pager.complete(before.history.expected_samples)
-        }))
+        let initial = self.inventory.as_ref().ok_or_else(invalid_data)?;
+        if !self.scope.same_inventory(&context, initial, &current)
+            || !self.pager.complete(initial.history.expected_samples)
+        {
+            return Ok(false);
+        }
+        if let Some(profile) = self.session.read_binding() {
+            let owner = self.scope.owner(before);
+            let evidence = owner.read_context(&initial.history.observed_at, &current.history.observed_at)?;
+            profile.verify_final(&evidence, self.session.connection_generation())?;
+        }
+        Ok(true)
     }
     pub async fn close(&mut self) -> SourceShutdown {
         self.retire_observation();

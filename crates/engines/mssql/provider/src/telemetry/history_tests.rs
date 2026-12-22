@@ -225,11 +225,17 @@ async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_an
     );
     assert_eq!(
         reader.read.session().calls[8].sql,
-        crate::query_store::catalog_sql::runtime(None, &metadata.settings.layout)
+        crate::query_store::catalog_sql::runtime(
+            crate::query_store::catalog_sql::HistoryStep::First,
+            &metadata.settings.layout
+        )
     );
     assert_eq!(
         reader.read.session().calls[10].sql,
-        crate::query_store::catalog_sql::waits(None, &metadata.settings.layout)
+        crate::query_store::catalog_sql::waits(
+            crate::query_store::catalog_sql::HistoryStep::First,
+            &metadata.settings.layout
+        )
     );
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

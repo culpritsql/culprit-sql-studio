@@ -140,13 +140,14 @@ impl Capture {
         io: &mut impl SqlServerSession,
         resource: &culprit_model::SharedResourceIdentity,
     ) -> Result<OperationalFrame> {
-        let capture = pool::read(io, resource, &self.budget).await?;
-        let owner = subject::Identity::PoolNative(Box::new(capture.owner));
+        let before = pool::observe_owner(io, resource).await?;
+        let at = &before.current.point.observed_at;
+        let owner = subject::Identity::PoolNative(Box::new(before.clone()));
         self.admit_profile(&owner)?;
-        let context = &capture.frame.context;
-        let profile_from = self.bind_profile(io, &owner, &context.observed_from, &context.observed_until)?;
-        self.observed = Some(Observed { owner, until: context.observed_until.clone(), profile_from });
-        Ok(capture.frame)
+        let profile_from = self.bind_profile(io, &owner, at, at)?;
+        let frame = pool::read(io, &before, &self.budget).await?;
+        self.observed = Some(Observed { owner, until: frame.context.observed_until.clone(), profile_from });
+        Ok(frame)
     }
 }
 

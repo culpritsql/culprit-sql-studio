@@ -513,7 +513,7 @@ mod builtin_safety_tests {
     use crate::SourceProfileAdmission;
     use culprit_core::telemetry::*;
     #[test]
-    fn selected_registration_not_a_deserialized_policy_admits_only_declared_builtin_pg_readers() {
+    fn selected_registration_admits_only_declared_builtin_readers_and_rejects_forged_policies() {
         let registration = postgres_registration().unwrap();
         for recipe in registration
             .telemetry_recipes()
@@ -583,7 +583,9 @@ mod builtin_safety_tests {
                     "mssql.activity",
                     "mssql.blocking",
                     "mssql.cache-entry-memory",
+                    "mssql.check-constraints",
                     "mssql.cleanup",
+                    "mssql.columns",
                     "mssql.current-execution-profile",
                     "mssql.current-request-memory",
                     "mssql.current-request-work",
@@ -595,18 +597,34 @@ mod builtin_safety_tests {
                     "mssql.focused-request-memory",
                     "mssql.focused-shared-compiler-admission",
                     "mssql.focused-shared-tempdb-page-wait",
+                    "mssql.foreign-keys",
                     "mssql.hyperscale-log-components",
+                    "mssql.index-operations",
+                    "mssql.indexes",
                     "mssql.instance-wait-counters",
                     "mssql.memory-failures",
+                    "mssql.missing-indexes",
+                    "mssql.objects",
                     "mssql.operational",
                     "mssql.page-wait-tasks",
+                    "mssql.partitions",
+                    "mssql.plan-cache-summary",
+                    "mssql.pool-operational",
+                    "mssql.pool-resource-history",
+                    "mssql.pool-wait-counters",
                     "mssql.query-compilation",
+                    "mssql.query-history",
                     "mssql.readable-secondary-recovery",
+                    "mssql.replication",
+                    "mssql.resource-history",
                     "mssql.retained-plans",
                     "mssql.settings",
                     "mssql.shared-operational",
+                    "mssql.statistics",
                     "mssql.system-health-deadlocks",
+                    "mssql.tables",
                     "mssql.task-space",
+                    "mssql.triggers",
                     "mssql.wait-counters",
                     "mssql.worker-starvation",
                 ]

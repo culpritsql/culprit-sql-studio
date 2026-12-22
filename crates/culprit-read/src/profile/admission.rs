@@ -18,6 +18,7 @@ use std::sync::{
 #[derive(Clone)]
 pub struct SourceProfileAdmission<S: ProfileSelection> {
     original: Arc<OriginalProfile<S>>,
+    definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
 }
 
 struct OriginalProfile<S: ProfileSelection> {
@@ -95,7 +96,21 @@ impl<S: ProfileSelection> SourceProfileAdmission<S> {
             check_approval: Box::new(check_approval),
             retired: AtomicBool::new(false),
         };
-        Self { original: Arc::new(original) }
+        Self { original: Arc::new(original), definitions: None }
+    }
+
+    /// Scope the verified lookup to this reader. The original source approval is shared,
+    /// and never retains the queue or any of its pending observations.
+    pub fn with_history_definitions(
+        mut self,
+        index: culprit_protocol::query_definitions::hydration::HistoryDefinitions,
+    ) -> Self {
+        self.definitions = Some(index);
+        self
+    }
+
+    pub fn history_definitions(&self) -> Option<&culprit_protocol::query_definitions::hydration::HistoryDefinitions> {
+        self.definitions.as_ref()
     }
 
     pub fn approval_is_active(&self) -> bool {

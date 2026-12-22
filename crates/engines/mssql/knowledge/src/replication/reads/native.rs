@@ -19,7 +19,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, sql: &str, limit: usize) 
     availability(rows)
 }
 
-fn guarded_sql(sql: &str) -> String {
+pub(crate) fn guarded_sql(sql: &str) -> String {
     // Only this module's fixed metadata SELECTs enter this boundary. The nested native statement carries its
     // own monitoring marker because it can be recorded independently from the outer batch.
     let sql = crate::sql_parameter::nested_sql(&crate::statement_origin::monitoring_batch(sql));

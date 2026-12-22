@@ -19,6 +19,8 @@ mod windows;
 mod work;
 pub use journal::FleetJournal;
 pub use scheduler::{MIN_RESOURCE_GAP_SECONDS, minimum_collection_slot};
+#[cfg(feature = "analytical-delivery")]
+pub(crate) use scheduler::{ScheduleClass, native_reservation};
 
 use crate::SourceProfileAdmission;
 use crate::collector::capture::CollectionAdmissionWindow;
@@ -41,6 +43,8 @@ pub struct FleetSourceAdmission {
     pub investigation: Option<DiagnosticInvestigationIntent>,
     /// Authenticated standard source work, independent of any diagnostic episode.
     pub profile: Option<SourceProfileAdmission>,
+    /// Available only to a scheduled Query Store reader with a verified source profile.
+    pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
 }
 
 /// The capture owner returns native closure independently of success, storage failures or translated errors.
@@ -99,6 +103,14 @@ pub trait FleetBackend<D: CaptureFileDomain<Request: Send>>: Send + Sync {
         request: &IntervalDiscoveryRequest,
         admission: FleetSourceAdmission,
     ) -> Result<IntervalDiscoveryPage>;
+    async fn definitions(
+        &self,
+        _connection: &str,
+        _request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        _admission: FleetSourceAdmission,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        Err(culprit_protocol::CollectionStop::SourceUnavailable.error())
+    }
     /// Reuse the same source admission, authentication, cancellation and outbox path as interactive collection.
     async fn capture(
         &self,

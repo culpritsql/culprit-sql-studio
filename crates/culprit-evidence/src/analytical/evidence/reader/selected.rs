@@ -55,7 +55,7 @@ impl EvidenceReader {
         if !selected.metadata.is_read_complete() {
             return Ok(selected);
         }
-        let mut state = ReadState { budget, metrics: &mut selected.metrics };
+        let mut state = ReadState::new(budget, &mut selected.metrics);
         state.query()?;
         let audit_bytes = self.store.audit_membership(range, state.byte_limit()?).await?;
         state.wire_response(audit_bytes)?;

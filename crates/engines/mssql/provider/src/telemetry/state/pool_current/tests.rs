@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::telemetry::counter_capture::fixtures::{NativeCounter, capture};
-use crate::telemetry::state::tests::{clock, pressure};
+use crate::telemetry::state::tests::clock;
 use crate::{
     read::{Parameter, ReadResult},
     resources::{
@@ -63,7 +63,7 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![member(BEFORE)]),
         Ok(vec![clock(true, FROM)]),
-        Ok(vec![pressure(false)]),
+        Ok(vec![crate::resources::pool::test_support::pressure(FROM)]),
         Ok(vec![wait()]),
         Ok(vec![member(UNTIL)]),
         Ok(vec![member(FINAL)]),
@@ -100,6 +100,7 @@ async fn original_pool_waits_reuse_native_membership_and_state_owner_in_seven_re
     }
     {
         let calls = source.trace.calls.lock().unwrap();
+        assert!(calls[3].sql.contains("sys.dm_elastic_pool_resource_stats"));
         let call = &calls[4];
         assert!(
             call.sql.contains("TOP (@P1)")

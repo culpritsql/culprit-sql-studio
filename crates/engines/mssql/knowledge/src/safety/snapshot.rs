@@ -11,7 +11,6 @@ use crate::plan_cache::reads::{actual, cache_entry_memory, retained_definitions}
 use crate::query_store::reads::{catalog_sql, costs};
 use crate::resources::{
     hyperscale_log_components as hyperscale,
-    instance::pressure,
     performance::{CounterRead, counter_query},
     pool,
     reads::{
@@ -42,7 +41,12 @@ pub(super) fn cleanup() -> Vec<String> {
 }
 
 pub(super) fn memory_failures() -> Vec<String> {
-    vec![memory_failures::PLATFORM_SQL.to_owned(), memory_failures::history_sql()]
+    vec![
+        pool::pool_identity_query(),
+        sql::POOL.latest(),
+        memory_failures::PLATFORM_SQL.to_owned(),
+        memory_failures::history_sql(),
+    ]
 }
 
 pub(super) fn deadlock_history() -> Vec<String> {
@@ -55,6 +59,14 @@ pub(super) fn system_health() -> Vec<String> {
 
 fn pool_authority() -> [String; 3] {
     [pool::pool_identity_query(), pool::current_pool_identity_query(), sql::POOL.latest()]
+}
+
+pub(super) fn resource_history() -> Vec<String> {
+    vec![sql::DATABASE.inventory(), sql::DATABASE.windowed()]
+}
+
+pub(super) fn pool_resource_history() -> Vec<String> {
+    vec![pool::pool_identity_query(), sql::POOL.latest(), sql::POOL.inventory(), sql::POOL.windowed()]
 }
 
 pub(super) fn wait_counters() -> Vec<String> {
@@ -98,6 +110,21 @@ pub(super) fn operational() -> Vec<String> {
     statements
 }
 
+pub(super) fn pool_operational() -> Vec<String> {
+    let mut statements = vec![
+        pool::current_pool_identity_query(),
+        crate::local_source::process::azure_query(),
+        crate::resources::reads::history::pool::native::MEMBERS.to_owned(),
+        sql::POOL.latest(),
+        memory_clerks::query(),
+        counter_query(CounterRead::Pool),
+        storage_io::sql::statement(storage_io::Selection::Pool),
+        Kind::Temp.sql(),
+    ];
+    statements.extend(schedulers::templates());
+    statements
+}
+
 pub(super) fn shared_operational() -> Vec<String> {
     let mut statements = vec![
         Kind::Temp.sql(),
@@ -109,7 +136,6 @@ pub(super) fn shared_operational() -> Vec<String> {
         processors::topology_sql(true),
         cpu::native::pool_sql(),
         cpu::native::history_sql(),
-        pressure::instance_pressure_sql(),
         crate::request_work::compiler::GATEWAY_SQL.to_owned(),
         counter_query(CounterRead::Instance),
         counter_query(CounterRead::Pool),
@@ -118,4 +144,33 @@ pub(super) fn shared_operational() -> Vec<String> {
     statements.extend(schedulers::templates());
     statements.extend(pool_authority());
     statements
+}
+
+pub(super) fn replication() -> Vec<String> {
+    use crate::replication::{
+        AvailabilityColumns, GEO, LAYOUT, availability_sql, hyperscale_sql,
+        reads::{authority, azure_state, hyperscale, native::guarded_sql},
+    };
+    let all_columns = AvailabilityColumns {
+        lag: true,
+        primary_role: true,
+        distributed: true,
+        basic: true,
+        dtc: true,
+        database_failover: true,
+        cluster: true,
+        required_secondaries: true,
+        sequence: true,
+        seeding: true,
+        read_write_routing: true,
+    };
+    vec![
+        guarded_sql(LAYOUT),
+        guarded_sql(GEO),
+        guarded_sql(&availability_sql(AvailabilityColumns::default())),
+        guarded_sql(&availability_sql(all_columns)),
+        guarded_sql(&authority::layout_sql()),
+        guarded_sql(&azure_state::sql(1)),
+        guarded_sql(&hyperscale_sql(hyperscale::MAX_TOPOLOGY_ROWS + 1, 1)),
+    ]
 }

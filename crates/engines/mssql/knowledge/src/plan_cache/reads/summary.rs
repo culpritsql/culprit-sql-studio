@@ -4,21 +4,51 @@ use crate::row::{integer, invalid_data, optional_integer};
 use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 
+// Inspect plan attributes only when the complete visible cache fits. A partial
+// cache cannot support either a database total or a single-use ratio.
+pub const MAX_VISIBLE_PLANS: i64 = 2_048;
+
 pub fn summary_sql() -> String {
-    crate::query_store::sql::cache_summary(super::cached_statements::DATABASE_PREDICATE)
+    let database = super::cached_statements::DATABASE_PREDICATE;
+    let lookahead = MAX_VISIBLE_PLANS + 1;
+    format!(
+        r#"WITH candidates AS (
+ SELECT TOP ({lookahead}) plan_handle,size_in_bytes,usecounts,objtype FROM sys.dm_exec_cached_plans
+), bounded AS (
+ SELECT plan_handle,size_in_bytes,usecounts,objtype,COUNT_BIG(*) OVER() AS visible_plans FROM candidates
+), scoped AS (
+ SELECT CASE WHEN db_scope.in_database=1 THEN cp.size_in_bytes END AS size_in_bytes,
+        cp.usecounts,cp.objtype,db_scope.in_database
+ FROM bounded cp OUTER APPLY (
+   SELECT TOP (1) 1 AS in_database FROM sys.dm_exec_plan_attributes(cp.plan_handle) pa
+   WHERE cp.visible_plans<={MAX_VISIBLE_PLANS} AND {database}
+ ) db_scope
+)
+SELECT COUNT_BIG(*) AS visible_plans, COUNT_BIG(in_database) AS total_plans,COUNT_BIG(size_in_bytes) AS known_sizes,
+ SUM(CAST(size_in_bytes AS bigint)) AS total_bytes,
+ SUM(CASE WHEN in_database=1 AND usecounts=1 AND objtype='Adhoc' THEN CAST(1 AS bigint) ELSE 0 END) AS adhoc_lookup_one_entries,
+ SUM(CASE WHEN usecounts=1 AND objtype='Adhoc' THEN CAST(size_in_bytes AS bigint) ELSE 0 END) AS adhoc_lookup_one_bytes,
+ SUM(CASE WHEN in_database=1 AND usecounts=1 AND objtype='Prepared' THEN CAST(1 AS bigint) ELSE 0 END) AS prepared_lookup_one_entries,
+ SUM(CASE WHEN usecounts=1 AND objtype='Prepared' THEN CAST(size_in_bytes AS bigint) ELSE 0 END) AS prepared_lookup_one_bytes
+FROM scoped OPTION(MAXDOP 1)"#
+    )
 }
 
 pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<PlanCacheSummary> {
     let rows = reader.query(&summary_sql(), vec![], 2).await.map_err(ReadError::into_error)?;
     let [row] = rows.as_slice() else { return Err(invalid_data()) };
+    let visible = integer(row, "visible_plans")?;
+    if visible > MAX_VISIBLE_PLANS {
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
+    }
     let total = integer(row, "total_plans")?;
-    if integer(row, "known_sizes")? != total {
+    if !(0..=visible).contains(&total) || integer(row, "known_sizes")? != total {
         return Err(invalid_data());
     }
     let aggregate = |name| -> Result<u64> {
         match (total, optional_integer(row, name)?) {
-            (0, None) => Ok(0),
-            (1.., Some(value)) => Ok(value as u64),
+            (0, None | Some(0)) => Ok(0),
+            (1.., Some(value)) if value >= 0 => Ok(value as u64),
             _ => Err(invalid_data()),
         }
     };

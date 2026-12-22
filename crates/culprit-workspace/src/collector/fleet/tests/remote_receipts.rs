@@ -142,3 +142,34 @@ async fn receipt_storage_failure_retains_the_pending_interval_without_falling_ba
     assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(*backend.discoveries.lock().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn a_counter_receipt_arriving_after_dispatch_cannot_skip_uncommitted_definition_work_on_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 14_400, reconcile_seconds: 60 });
+    let job = backfill_job(&inventory);
+    let backend = Backend::new();
+    let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
+    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let owner = store.acquire().await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
+    let state = root.path().join("state");
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let token = CancellationToken::new();
+    let now = work::parse_time("2026-11-10T14:00:00Z").unwrap();
+    work::execute(&admitted(&backend), &journal, &mut storage, &job, &token, now).await.unwrap();
+    *backend.failure.lock().unwrap() = Some(CollectionStop::TimedOut);
+    let failed = work::execute(&admitted(&backend), &journal, &mut storage, &job, &token, now).await.unwrap();
+    assert_eq!(failed.event.status, CollectionStatus::Incomplete(CollectionStop::TimedOut));
+    drop(journal);
+
+    let prepared = prepared_interval(root.path(), &backend, contract);
+    stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
+    let retried = work::execute(&admitted(&backend), &journal, &mut storage, &job, &token, now).await.unwrap();
+    assert_eq!(retried.event.work, FleetWork::Capture);
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+}

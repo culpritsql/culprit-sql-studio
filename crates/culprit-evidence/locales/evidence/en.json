@@ -197,6 +197,8 @@
   "evidence.cli.workload_population": "Inspect only this execution group from the archived capture. Omit to analyze each group separately.",
   "evidence.deadlock_sample": "A cumulative counter or a limited deadlock sample cannot verify the absence of this deadlock pattern.",
   "evidence.deadlocks.database_scope": "The source does not establish deadlock counts for this database. Recorded incidents remain available in deadlock history.",
+  "evidence.deadlocks.limited_history": "Some deadlocks may be missing from the retained history.",
+  "evidence.deadlocks.none_retained": "No deadlock graphs were retained for this window.",
   "evidence.foreign_keys_unestablished": "No foreign keys were recorded, but this scan does not establish a complete foreign-key catalog.",
   "evidence.incomplete_coverage": "The available evidence does not establish complete coverage of this check.",
   "evidence.index_usage_scope": "Index-usage counters must cover every member that served reads throughout the recorded counter period before absence of reads can be assessed.",

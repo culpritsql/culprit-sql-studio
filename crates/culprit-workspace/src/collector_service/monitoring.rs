@@ -1,7 +1,7 @@
 //! Standard policy resolves the selected native declarations into the existing fleet, without source work.
 
 use super::*;
-use crate::collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission, minimum_collection_slot};
+use crate::collector::fleet::{FleetBackend, FleetCaptureOutcome, FleetSourceAdmission};
 use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
@@ -17,10 +17,12 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-const STANDARD_PERIOD_SECONDS: u32 = 300;
-const MAX_STANDARD_PERIOD_SECONDS: u32 = 86_400;
+mod cadence;
+use cadence::SchedulingScope;
 const HISTORY_WINDOW_SECONDS: u32 = 3_600;
-const CAPACITY_UNITS: u64 = 1_000_000;
+const QUERY_RECONCILIATION_SECONDS: u32 = 2 * 3_600;
+// Leave space for publication delay in sources retaining roughly one hour of samples.
+const RESOURCE_WINDOW_SECONDS: u32 = 600;
 const MAX_VISIBLE_GAPS: usize = 4_096;
 
 use super::config::{CollectionKey, collection_key};
@@ -35,15 +37,34 @@ pub(super) struct Enrollment {
 struct Candidate {
     target: String,
     schedule: FleetSchedule,
-    profile: SourceProfileAdmission,
+    profile: Option<SourceProfileAdmission>,
     followup_budget: CollectionBudget,
 }
+
+/// Only recovery can supply a live route generation, approved receipts and file readers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlanningStage {
+    Declaration,
+    Recovered,
+}
+
 impl Enrollment {
+    pub(super) fn preview(workspace: &Workspace, config: &CollectorConfig) -> Result<MonitoringEnrollmentSummary> {
+        Ok(Self::plan(workspace, config, PlanningStage::Declaration)?.summary)
+    }
+
     pub fn resolve(workspace: &Workspace, config: &CollectorConfig) -> Result<Self> {
+        Self::plan(workspace, config, PlanningStage::Recovered)
+    }
+
+    fn plan(workspace: &Workspace, config: &CollectorConfig, stage: PlanningStage) -> Result<Self> {
         config.validate()?;
         let assigned = config.inventory.targets.iter().filter(|target| target.shard == config.shard);
         let mut result = Self {
-            file_feeds: super::file_feeds::Assignments::resolve(config, workspace)?,
+            file_feeds: match stage {
+                PlanningStage::Declaration => Default::default(),
+                PlanningStage::Recovered => super::file_feeds::Assignments::resolve(config, workspace)?,
+            },
             inventory: None,
             summary: MonitoringEnrollmentSummary {
                 assigned_targets: assigned.clone().count() as u32,
@@ -67,7 +88,7 @@ impl Enrollment {
         targets.sort_by(|a, b| a.id.cmp(&b.id));
         let mut candidates = Vec::new();
         for target in &targets {
-            result.select(workspace, target, budget, &mut candidates)?;
+            result.select(workspace, target, budget, stage, &mut candidates)?;
         }
         result.schedule(&mut targets, candidates)?;
         targets.retain(|target| !target.schedules.is_empty());
@@ -96,11 +117,18 @@ impl Enrollment {
         workspace: &Workspace,
         target: &FleetTarget,
         budget: &CollectionBudget,
+        stage: PlanningStage,
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
         let connections = workspace.connections();
-        let saved = connections.saved_route(&target.connection)?;
-        let registration = connections.connection_registration_at(&target.connection, &saved.stored)?;
+        let (stored, revision) = match stage {
+            PlanningStage::Declaration => (workspace.store.get_declared(&target.connection)?, None),
+            PlanningStage::Recovered => {
+                let saved = connections.saved_route(&target.connection)?;
+                (saved.stored, Some(saved.revision))
+            }
+        };
+        let registration = connections.connection_registration_at(&target.connection, &stored)?;
         let eligible = registration
             .telemetry_recipes()
             .iter()
@@ -113,8 +141,11 @@ impl Enrollment {
             self.gap(&target.id, None, MonitoringGapReason::Undeclared);
             return Ok(());
         }
-        let route = crate::connection::native_revision_for(&saved.stored)?;
-        let installed = workspace.qualification_bindings.receipts(&target.connection, &route)?;
+        let route = crate::connection::native_revision_for(&stored)?;
+        let installed = match stage {
+            PlanningStage::Declaration => Vec::new(),
+            PlanningStage::Recovered => workspace.qualification_bindings.receipts(&target.connection, &route)?,
+        };
         for recipe in eligible {
             if target
                 .schedules
@@ -143,13 +174,18 @@ impl Enrollment {
                         self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::AdmissionUnsupported);
                         continue;
                     }
-                    SourceProfileAdmission::for_builtin(
-                        saved.revision.clone(),
-                        policy.as_ref().clone(),
-                        None,
-                        budget.clone(),
-                        || true,
-                    )?
+                    revision
+                        .as_ref()
+                        .map(|revision| {
+                            SourceProfileAdmission::for_builtin(
+                                revision.clone(),
+                                policy.as_ref().clone(),
+                                None,
+                                budget.clone(),
+                                || true,
+                            )
+                        })
+                        .transpose()?
                 }
                 RecipeAdmission::Measured(receipt) => {
                     if !installed.contains(receipt.as_ref())
@@ -165,15 +201,15 @@ impl Enrollment {
                         self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::MissingApproval);
                         continue;
                     };
-                    SourceProfileAdmission::new(
-                        saved.revision.clone(),
+                    Some(SourceProfileAdmission::new(
+                        revision.clone().ok_or_else(invalid)?,
                         receipt.as_ref().clone(),
                         budget.intersection(&receipt.tested_budget),
                         move || binding.is_active(),
-                    )?
+                    )?)
                 }
             };
-            let budget = match profile.qualification() {
+            let budget = match profile.as_ref().and_then(SourceProfileAdmission::qualification) {
                 Some(receipt) => budget.intersection(&receipt.tested_budget),
                 None => budget,
             };
@@ -185,7 +221,7 @@ impl Enrollment {
             }
             let schedule = FleetSchedule {
                 id: recipe.id.clone(),
-                every_seconds: STANDARD_PERIOD_SECONDS,
+                every_seconds: cadence::preferred_period(&collection, &budget),
                 jitter_seconds: 0,
                 collection,
                 budget,
@@ -212,15 +248,17 @@ impl Enrollment {
                 ScheduledCollection::Snapshot { dataset }
             }
             RecipeSelector::Collection(TelemetryCollection::ResourceHistory) => {
-                ScheduledCollection::ResourceHistory { window_seconds: HISTORY_WINDOW_SECONDS, overlap_seconds: 0 }
+                ScheduledCollection::ResourceHistory { window_seconds: RESOURCE_WINDOW_SECONDS, overlap_seconds: 0 }
             }
             RecipeSelector::Collection(TelemetryCollection::DeadlockHistory) => {
                 ScheduledCollection::DeadlockHistory { window_seconds: HISTORY_WINDOW_SECONDS, overlap_seconds: 0 }
             }
             RecipeSelector::Collection(TelemetryCollection::QueryHistory) => {
-                // This scheduler dispatches interval discovery separately. A source-only approval cannot pay it.
-                self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::AdditionalWorkUnqualified);
-                return None;
+                // A single current lane reconciles recently closed intervals. Older history requires an explicit lookback.
+                ScheduledCollection::QueryHistory {
+                    lookback_seconds: QUERY_RECONCILIATION_SECONDS,
+                    reconcile_seconds: QUERY_RECONCILIATION_SECONDS,
+                }
             }
             _ => {
                 self.gap(&target.id, Some(&recipe.id), MonitoringGapReason::RequiresSelectedTarget);
@@ -231,96 +269,97 @@ impl Enrollment {
     }
 
     fn schedule(&mut self, targets: &mut [FleetTarget], candidates: Vec<Candidate>) -> Result<()> {
-        // The workspace also serializes different resource groups. Reserve the whole profile, not only each group.
-        let explicit = targets.iter().flat_map(|target| &target.schedules).collect::<Vec<_>>();
-        let workspace_period = feasible_period(&explicit, &candidates)?;
-        let mut groups: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
-        let mut owners: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for candidate in &candidates {
-            let target = targets.iter().find(|target| target.id == candidate.target).ok_or_else(invalid)?;
-            if let Some(key) = native_resource_key(&candidate.profile)? {
-                owners.entry(key).or_default().insert(target.admission_group.clone());
-            }
-        }
-        for candidate in candidates {
-            let target = targets.iter().find(|target| target.id == candidate.target).ok_or_else(invalid)?;
-            if native_resource_key(&candidate.profile)?
-                .as_ref()
-                .and_then(|key| owners.get(key))
-                .is_some_and(|groups| groups.len() != 1)
-            {
-                self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::SharedAdmissionConflict);
-                continue;
-            }
-            groups.entry(target.admission_group.clone()).or_default().push(candidate);
-        }
-        let mut shared = BTreeSet::new();
+        let groups = self.eligible_groups(targets, candidates)?;
+        // A rejected declaration consumes no time on another pool. Fit the shared workspace
+        // only after each pool has determined its eligible work and sustainable periods.
+        let mut admitted = Vec::new();
         for (group, candidates) in groups {
             let explicit = targets
                 .iter()
                 .filter(|target| target.admission_group == group)
                 .flat_map(|target| &target.schedules)
                 .collect::<Vec<_>>();
-            let period = match (workspace_period, feasible_period(&explicit, &candidates)?) {
-                (Some(workspace), Some(resource)) => Some(workspace.max(resource)),
-                _ => None,
-            };
-            for mut candidate in candidates {
-                let Some(period) = period else {
-                    self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::InfeasibleCadence);
-                    continue;
-                };
-                let target = targets.iter_mut().find(|target| target.id == candidate.target).ok_or_else(invalid)?;
-                if target.schedules.len() >= MAX_TARGET_SCHEDULES {
-                    self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::ScheduleCapacity);
-                    continue;
-                }
-                if target.schedules.iter().any(|schedule| schedule.id == candidate.schedule.id) {
-                    self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::ConflictingSchedule);
-                    continue;
-                }
-                if let CollectionSubject::Shared { resource } = &target.subject {
-                    let scope_key = match candidate.profile.scope() {
-                        Some(scope) => digest(
-                            &serde_json::to_vec(&(scope.target(), scope.partition(), candidate.profile.selector()))
-                                .map_err(|_| invalid())?,
-                        ),
-                        None => digest(
-                            &serde_json::to_vec(&(resource, candidate.profile.selector())).map_err(|_| invalid())?,
-                        ),
-                    };
-                    if !shared.insert(scope_key) {
-                        self.gap(
-                            &candidate.target,
-                            Some(&candidate.schedule.id),
-                            MonitoringGapReason::SharedOwnerAlreadyScheduled,
-                        );
-                        continue;
-                    }
-                }
-                candidate.schedule.every_seconds = period;
-                if let ScheduledCollection::ResourceHistory { window_seconds, .. }
-                | ScheduledCollection::DeadlockHistory { window_seconds, .. } = &mut candidate.schedule.collection
-                {
-                    *window_seconds = (*window_seconds).max(period);
-                }
-                candidate.schedule.validate()?;
-                let key =
-                    collection_key(&target.connection, &target.subject, candidate.schedule.collection.collection())?;
-                if self.followup_budgets.insert(key.clone(), candidate.followup_budget).is_some()
-                    || self.profiles.insert(key, candidate.profile).is_some()
-                {
-                    return Err(invalid());
-                }
-                self.summary.automatic.push(MonitoringScheduleSummary {
-                    target: target.id.clone(),
-                    recipe_id: candidate.schedule.id.clone(),
-                    every_seconds: period,
-                });
-                target.schedules.push(candidate.schedule);
+            admitted.extend(self.fit(SchedulingScope::Resource, &explicit, candidates)?);
+        }
+        let explicit = targets.iter().flat_map(|target| &target.schedules).collect::<Vec<_>>();
+        let admitted = self.fit(SchedulingScope::Workspace, &explicit, admitted)?;
+        let mut routes = targets.iter_mut().map(|target| (target.id.clone(), target)).collect::<BTreeMap<_, _>>();
+        for candidate in admitted {
+            let target = routes.get_mut(&candidate.target).ok_or_else(invalid)?;
+            candidate.schedule.validate()?;
+            let key = collection_key(&target.connection, &target.subject, candidate.schedule.collection.collection())?;
+            if self.followup_budgets.insert(key.clone(), candidate.followup_budget).is_some()
+                || candidate.profile.is_some_and(|profile| self.profiles.insert(key, profile).is_some())
+            {
+                return Err(invalid());
             }
+            self.summary.automatic.push(MonitoringScheduleSummary {
+                target: target.id.clone(),
+                recipe_id: candidate.schedule.id.clone(),
+                every_seconds: candidate.schedule.every_seconds,
+            });
+            target.schedules.push(candidate.schedule);
         }
         Ok(())
+    }
+
+    fn fit(
+        &mut self,
+        scope: SchedulingScope,
+        explicit: &[&FleetSchedule],
+        mut candidates: Vec<Candidate>,
+    ) -> Result<Vec<Candidate>> {
+        let periods = scope.periods(explicit, &candidates)?;
+        candidates.retain_mut(|candidate| {
+            let Some(minimum) = periods.and_then(|periods| periods.minimum(&candidate.schedule)) else {
+                self.gap(&candidate.target, Some(&candidate.schedule.id), MonitoringGapReason::InfeasibleCadence);
+                return false;
+            };
+            cadence::apply_period(&mut candidate.schedule, minimum);
+            true
+        });
+        Ok(candidates)
+    }
+
+    fn eligible_groups(
+        &mut self,
+        targets: &[FleetTarget],
+        candidates: Vec<Candidate>,
+    ) -> Result<BTreeMap<String, Vec<Candidate>>> {
+        let routes = targets.iter().map(|target| (target.id.as_str(), target)).collect::<BTreeMap<_, _>>();
+        let mut owners: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        let mut declared = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            let target = routes.get(candidate.target.as_str()).copied().ok_or_else(invalid)?;
+            let resource = native_resource_key(candidate.profile.as_ref())?;
+            if let Some(key) = &resource {
+                owners.entry(key.clone()).or_default().insert(&target.admission_group);
+            }
+            declared.push((target, resource, candidate));
+        }
+        let mut groups: BTreeMap<String, Vec<Candidate>> = BTreeMap::new();
+        let mut shared = BTreeSet::new();
+        let mut scheduled = BTreeMap::new();
+        for (target, resource, candidate) in declared {
+            let ids = scheduled
+                .entry(&target.id)
+                .or_insert_with(|| target.schedules.iter().map(|job| job.id.clone()).collect::<BTreeSet<_>>());
+            let reason = if resource.as_ref().and_then(|key| owners.get(key)).is_some_and(|groups| groups.len() != 1) {
+                MonitoringGapReason::SharedAdmissionConflict
+            } else if ids.len() >= MAX_TARGET_SCHEDULES {
+                MonitoringGapReason::ScheduleCapacity
+            } else if ids.contains(&candidate.schedule.id) {
+                MonitoringGapReason::ConflictingSchedule
+            } else if shared_owner(target, &candidate)?.is_some_and(|key| !shared.insert(key)) {
+                MonitoringGapReason::SharedOwnerAlreadyScheduled
+            } else {
+                ids.insert(candidate.schedule.id.clone());
+                groups.entry(target.admission_group.clone()).or_default().push(candidate);
+                continue;
+            };
+            self.gap(&candidate.target, Some(&candidate.schedule.id), reason);
+        }
+        Ok(groups)
     }
 
     pub fn backend<'a>(&'a self, workspace: &'a Workspace) -> EnrolledBackend<'a> {
@@ -333,10 +372,20 @@ impl Enrollment {
     }
 }
 
-fn native_resource_key(profile: &SourceProfileAdmission) -> Result<Option<String>> {
+fn shared_owner(target: &FleetTarget, candidate: &Candidate) -> Result<Option<String>> {
+    let CollectionSubject::Shared { resource } = &target.subject else { return Ok(None) };
+    let selector = RecipeSelector::Collection(candidate.schedule.collection.collection());
+    let identity = match candidate.profile.as_ref().and_then(SourceProfileAdmission::scope) {
+        Some(scope) => serde_json::to_vec(&(scope.target(), scope.partition(), selector)),
+        None => serde_json::to_vec(&(resource, selector)),
+    };
+    Ok(Some(digest(&identity.map_err(|_| invalid())?)))
+}
+
+fn native_resource_key(profile: Option<&SourceProfileAdmission>) -> Result<Option<String>> {
     // An unbound database policy has no native member yet. Existing workspace and configured resource-group
     // cadence/admission still apply; a policy identity must never masquerade as a physical server identity.
-    let Some(scope) = profile.scope() else {
+    let Some(scope) = profile.and_then(SourceProfileAdmission::scope) else {
         return Ok(None);
     };
     let SourcePartition::InstanceLocal { member: Some(member), .. } = scope.partition() else {
@@ -345,29 +394,6 @@ fn native_resource_key(profile: &SourceProfileAdmission) -> Result<Option<String
     serde_json::to_vec(member).map(|bytes| Some(digest(&bytes))).map_err(|_| invalid())
 }
 
-fn source_slot(budget: &CollectionBudget) -> u64 {
-    minimum_collection_slot(budget).as_millis().div_ceil(1_000) as u64
-}
-fn feasible_period(explicit: &[&FleetSchedule], candidates: &[Candidate]) -> Result<Option<u32>> {
-    // Current/backfill history can repeatedly request More. Do not promise baseline cadence beside that work.
-    if explicit.iter().any(|schedule| matches!(schedule.collection, ScheduledCollection::QueryHistory { .. })) {
-        return Ok(None);
-    }
-    let mut used = 0u64;
-    for schedule in explicit {
-        used = used
-            .checked_add((source_slot(&schedule.budget) * CAPACITY_UNITS).div_ceil(u64::from(schedule.every_seconds)))
-            .ok_or_else(invalid)?;
-    }
-    let Some(available) = CAPACITY_UNITS.checked_sub(used).filter(|value| *value > 0) else {
-        return Ok(None);
-    };
-    let seconds = candidates.iter().try_fold(0u64, |sum, candidate| {
-        sum.checked_add(source_slot(&candidate.schedule.budget)).ok_or_else(invalid)
-    })?;
-    let period = (seconds * CAPACITY_UNITS).div_ceil(available).max(u64::from(STANDARD_PERIOD_SECONDS));
-    Ok((period <= u64::from(MAX_STANDARD_PERIOD_SECONDS)).then_some(period as u32))
-}
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }
@@ -377,6 +403,23 @@ pub(super) struct EnrolledBackend<'a> {
     workspace: &'a Workspace,
     profiles: &'a BTreeMap<CollectionKey, SourceProfileAdmission>,
     followup_budgets: &'a BTreeMap<CollectionKey, CollectionBudget>,
+}
+impl EnrolledBackend<'_> {
+    fn admit_history(&self, connection: &str, admission: &mut FleetSourceAdmission) -> Result<()> {
+        if self.file_feeds.file_only(connection) {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
+        let key = collection_key(connection, &CollectionSubject::Database, TelemetryCollection::QueryHistory)?;
+        if let Some(profile) = self.profiles.get(&key) {
+            if admission.route_revision.as_deref() != Some(profile.route_revision())
+                || admission.investigation.is_some()
+            {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            admission.profile = Some(profile.clone());
+        }
+        Ok(())
+    }
 }
 #[async_trait::async_trait]
 impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
@@ -424,12 +467,19 @@ impl FleetBackend<BuiltinCaptureFiles> for EnrolledBackend<'_> {
         &self,
         connection: &str,
         request: &IntervalDiscoveryRequest,
-        admission: FleetSourceAdmission,
+        mut admission: FleetSourceAdmission,
     ) -> Result<IntervalDiscoveryPage> {
-        if self.file_feeds.file_only(connection) {
-            return Err(CollectionStop::SourceUnavailable.error());
-        }
+        self.admit_history(connection, &mut admission)?;
         FleetBackend::discover(self.workspace, connection, request, admission).await
+    }
+    async fn definitions(
+        &self,
+        connection: &str,
+        request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        mut admission: FleetSourceAdmission,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        self.admit_history(connection, &mut admission)?;
+        FleetBackend::definitions(self.workspace, connection, request, admission).await
     }
     async fn capture(
         &self,

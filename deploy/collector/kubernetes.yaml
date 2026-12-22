@@ -60,6 +60,9 @@ spec:
       initContainers:
         - name: connection-metadata
           image: REPLACE_IMAGE_BY_DIGEST
+          resources:
+            requests: { cpu: "1", memory: 512Mi }
+            limits: { cpu: "2", memory: 2Gi }
           command: ["/bin/sh", "-ec"]
           args:
             - |

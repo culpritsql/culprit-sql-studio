@@ -392,7 +392,7 @@ fn failed(
 
 fn retry(outcome: Outcome, attempt: Option<CaptureIdentity>, source_work: SourceWorkState) -> Result<Outcome> {
     let reason = match outcome {
-        Outcome::More => FocusRetry::More,
+        Outcome::More | Outcome::NotReady => FocusRetry::More,
         Outcome::Pressure => FocusRetry::Pressure,
         Outcome::Failed => FocusRetry::Failed,
         _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),

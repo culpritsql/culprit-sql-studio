@@ -67,7 +67,7 @@ collector:
     options:
       account: mystorageaccount
       container: culprit-native
-      prefix: database-telemetry/orders
+      prefix: database-telemetry/orders-7
     credential: recovery
   target:
     kind: adx
@@ -81,7 +81,15 @@ collector:
 persistence:
   storageClassName: managed-csi
   size: 10Gi
+  generation: orders-7
 ```
+
+Keep `persistence.generation` fixed across restarts. An empty value mounts the PVC root.
+A named generation mounts `generations/<name>` for both connection setup and the collector.
+When changing the inventory or journal format, drain delivery, stop the previous owner and
+confirm source quiescence. Check free space, choose an unused generation and matching fresh
+recovery prefix, then follow the two steps below. Earlier state remains on the volume.
+Never use a fresh directory to bypass an unresolved cancellation.
 
 ### 3. Install from GHCR OCI Registry
 
@@ -91,6 +99,7 @@ helm upgrade --install culprit-collector \
   oci://ghcr.io/culpritsql/charts/culprit-collector \
   --version 0.6.5 \
   --namespace db-monitoring \
+  --wait --wait-for-jobs \
   -f values.yaml
 
 # Step 2: Activate the collector shard once init completes and source quiescence is confirmed

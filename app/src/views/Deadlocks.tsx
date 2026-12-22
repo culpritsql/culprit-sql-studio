@@ -1,7 +1,7 @@
-import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory } from "../lib/deadlock-scope";
+import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory, emptyRetainedWindow } from "../lib/deadlock-scope";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { evidencePresentation } from "../lib/engines";
-import { ArrowUpRight, CircleCheck, ClipboardPaste, FileWarning } from "lucide-react";
+import { ArrowUpRight, CircleCheck, ClipboardPaste, FileWarning, Info } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DeadlockViewer } from "@culpritsql/plan-viewer";
 import type { Deadlock } from "../gen/Deadlock";
@@ -144,6 +144,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
 
   const findingTitle = (id: string | null) => (id ? report?.findings.find((f) => f.id === id)?.title ?? null : null);
   const databaseScope = load.status === "ready" && databaseDeadlockGraphCount(load.report) !== null;
+  const limited = load.status === "ready" ? emptyRetainedWindow(load.report) : null;
   const counted = load.status === "ready" && databaseScope ? load.report.counted : null;
   const CountedDetails = enginePanels(engine)?.CountedDeadlockDetails;
 
@@ -201,6 +202,12 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
         <div className="dl-empty">
           {load.status === "ready" && !databaseScope ? (
             <DeadlockUnavailableHistory report={load.report} />
+          ) : limited ? (
+            <>
+              <Info size={22} />
+              <h3>{limited.takeaway}</h3>
+              <p className="muted">{limited.detail}</p>
+            </>
           ) : counted != null && counted > 0 ? (
             <>
               <div className="dl-counter">

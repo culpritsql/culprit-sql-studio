@@ -12,6 +12,14 @@ pub const BLOCKING: CaptureLimit =
 pub const CACHE_ENTRY_MEMORY: CaptureLimit =
     CaptureLimit::Source(crate::plan_cache::reads::cache_entry_memory::bounded_budget);
 pub const CATALOG: CaptureLimit = CaptureLimit::Source(catalog);
+impl crate::catalog::capture::CatalogRead {
+    pub const fn capture_limit(self) -> CaptureLimit {
+        match self {
+            Self::Indexes | Self::Columns | Self::Statistics => CaptureLimit::Source(paged_catalog),
+            _ => CATALOG,
+        }
+    }
+}
 pub const CHANGE_CAPTURE: CaptureLimit = CaptureLimit::Source(crate::operations::reads::change_capture::bounded_budget);
 pub const CLEANUP: CaptureLimit = CaptureLimit::Source(cleanup);
 pub const COLUMNSTORE_ROWGROUPS: CaptureLimit =
@@ -48,6 +56,8 @@ pub const QUERY_TUNING: CaptureLimit = CaptureLimit::Source(query_tuning);
 pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::recovery::bounded_budget);
 pub const REPLICATION: CaptureLimit = CaptureLimit::Source(crate::replication::reads::capture::bounded_budget);
+pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history);
+pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const REQUEST_MEMORY: CaptureLimit = CaptureLimit::Source(crate::scan::areas::request_memory::bounded_budget);
 pub const RETAINED_DEFINITIONS: CaptureLimit =
     CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
@@ -60,6 +70,23 @@ pub const TASK_SPACE: CaptureLimit = CaptureLimit::Source(crate::scan::areas::ta
 pub const WAIT_COUNTER: CaptureLimit = CaptureLimit::Inclusive(crate::resources::counter_capture::wait_budget);
 pub const WORKER_STARVATION: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::resources::worker_budget);
+
+fn resource_history(requested: &CollectionBudget) -> CollectionBudget {
+    // At most eight pages. Each pool page can cost a pressure check, an anchor check and the samples.
+    const PAGES: u32 = 8;
+    const READER_QUERIES: u32 = 8 + 3 * PAGES;
+    const PAGE_BYTES: u32 = 1024 * 1024;
+    CollectionBudget {
+        page_rows: requested.page_rows.min(250),
+        page_bytes: requested.page_bytes.min(PAGE_BYTES),
+        total_bytes: requested.total_bytes.min(PAGES * PAGE_BYTES),
+        max_pages: requested.max_pages.min(PAGES),
+        max_queries: requested.max_queries.min(READER_QUERIES),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(10_000),
+        ..requested.clone()
+    }
+}
 
 fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     use crate::operations::reads::cleanup::{MAX_READER_QUERIES, MAX_RECORDS};
@@ -77,7 +104,8 @@ fn cleanup(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
-const SHARED_EVENT_ROWS: u32 = 50;
+const EVENT_PAGE_ROWS: u32 = 50;
+const INSTANCE_EVENT_ROWS: u32 = 50;
 const SHARED_READER_QUERIES: u32 = 8;
 const DATABASE_READER_QUERIES: u32 = 12;
 const SHARED_TOTAL_BYTES: u32 = 16 * 1024 * 1024;
@@ -85,16 +113,16 @@ const SHARED_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const SHARED_TOTAL_TIMEOUT_MS: u32 = 15_000;
 
 fn shared_deadlocks(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, SHARED_READER_QUERIES)
+    event_budget(requested, SHARED_READER_QUERIES, INSTANCE_EVENT_ROWS)
 }
 fn database_deadlocks(requested: &CollectionBudget) -> CollectionBudget {
-    event_budget(requested, DATABASE_READER_QUERIES)
+    event_budget(requested, DATABASE_READER_QUERIES, crate::deadlock_history::DATABASE_RING_EVENTS)
 }
-fn event_budget(requested: &CollectionBudget, query_limit: u32) -> CollectionBudget {
+fn event_budget(requested: &CollectionBudget, query_limit: u32, event_limit: u32) -> CollectionBudget {
     CollectionBudget {
-        page_rows: requested.page_rows.min(SHARED_EVENT_ROWS),
-        max_snapshot_rows: requested.max_snapshot_rows.min(SHARED_EVENT_ROWS),
-        max_pages: requested.max_pages.min(SHARED_EVENT_ROWS),
+        page_rows: requested.page_rows.min(EVENT_PAGE_ROWS),
+        max_snapshot_rows: requested.max_snapshot_rows.min(event_limit),
+        max_pages: requested.max_pages.min(event_limit),
         total_bytes: requested.total_bytes.min(SHARED_TOTAL_BYTES),
         max_queries: requested.max_queries.min(query_limit),
         statement_timeout_ms: requested.statement_timeout_ms.min(SHARED_STATEMENT_TIMEOUT_MS),
@@ -160,9 +188,45 @@ fn operational(requested: &CollectionBudget) -> CollectionBudget {
     }
 }
 
+fn query_history(requested: &CollectionBudget) -> CollectionBudget {
+    CollectionBudget {
+        page_rows: requested.page_rows.min(500),
+        page_bytes: requested.page_bytes.min(8 * 1024 * 1024),
+        total_bytes: requested.total_bytes.min(64 * 1024 * 1024),
+        max_queries: requested.max_queries.min(128),
+        max_pages: requested.max_pages.min(32),
+        max_sql_bytes: requested.max_sql_bytes.min(256 * 1024),
+        max_plan_bytes: requested.max_plan_bytes.min(2 * 1024 * 1024),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_500),
+        total_timeout_ms: requested.total_timeout_ms.min(15_000),
+        ..requested.clone()
+    }
+}
+
 fn catalog(requested: &CollectionBudget) -> CollectionBudget {
     const CATALOG_READER_QUERIES: u32 = 12;
-    CollectionBudget { max_queries: requested.max_queries.min(CATALOG_READER_QUERIES), ..requested.clone() }
+    CollectionBudget {
+        max_queries: requested.max_queries.min(CATALOG_READER_QUERIES),
+        max_snapshot_rows: requested.max_snapshot_rows.min(10_000),
+        page_rows: requested.page_rows.min(250),
+        page_bytes: requested.page_bytes.min(4 * 1024 * 1024),
+        total_bytes: requested.total_bytes.min(32 * 1024 * 1024),
+        max_pages: requested.max_pages.min(64),
+        statement_timeout_ms: requested.statement_timeout_ms.min(1_000),
+        total_timeout_ms: requested.total_timeout_ms.min(10_000),
+        ..requested.clone()
+    }
+}
+
+fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
+    // At most ten native pages, each charged once for admission and once for
+    // the seek. Keep the existing statement and whole-capture deadlines.
+    const MAX_NATIVE_PAGES: u32 = 10;
+    const AUTHORITY_AND_RECHECK: u32 = 10;
+    CollectionBudget {
+        max_queries: requested.max_queries.min(AUTHORITY_AND_RECHECK + 2 * MAX_NATIVE_PAGES),
+        ..catalog(requested)
+    }
 }
 
 fn memory_failure(caller: &CollectionBudget) -> CollectionBudget {

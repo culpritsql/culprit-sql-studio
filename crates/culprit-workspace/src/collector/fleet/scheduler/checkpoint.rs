@@ -8,6 +8,7 @@ fn job_state(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<J
     Ok(JobState {
         delay: Delay::new(job.due, now, wall)?,
         protected_deadline: Delay::new(job.protected_deadline, now, wall)?,
+        continuation: job.continuation,
         attempts: job.attempts,
         failures: job.failures,
         turn: job.turn,
@@ -16,6 +17,8 @@ fn job_state(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<J
 fn resource_state(resource: &ResourceAdmission, now: Duration, wall: DateTime<Utc>) -> Result<ResourceState> {
     Ok(ResourceState {
         delay: Delay::new(resource.due, now, wall)?,
+        batch_delay: Delay::new(resource.batch_due, now, wall)?,
+        poll_delay: Delay::new(resource.poll_due, now, wall)?,
         pressure_failures: resource.pressure_failures,
         attempts: resource.attempts,
         max_reservation_ms: resource
@@ -86,7 +89,7 @@ impl Scheduler {
         })
     }
     pub fn admission_checkpoint(&self, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleUpdate> {
-        let active = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
+        let active = &self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?.key;
         let completion_at =
             now.checked_add(self.work(active)?.reservation()).ok_or_else(|| locate_error!(state_failed()))?;
         let mut update = match active {
@@ -212,7 +215,7 @@ impl Scheduler {
             || clock.sequence != self.sequence
             || !valid_wall(clock.wall)
             || self.clock.as_ref().is_some_and(|previous| clock.wall < previous.wall)
-            || clock.pending_job.as_ref() != self.active.as_ref()
+            || clock.pending_job.as_ref() != self.active.as_ref().map(|admission| &admission.key)
         {
             return Err(locate_error!(state_failed()));
         }
@@ -220,7 +223,7 @@ impl Scheduler {
         Ok(())
     }
 }
-pub(super) fn native_reservation(budget: &CollectionBudget) -> Duration {
+pub(crate) fn native_reservation(budget: &CollectionBudget) -> Duration {
     ADMISSION_START_WINDOW
         + Duration::from_millis(u64::from(budget.total_timeout_ms))
         + crate::collector::capture::SOURCE_SHUTDOWN_TIMEOUT

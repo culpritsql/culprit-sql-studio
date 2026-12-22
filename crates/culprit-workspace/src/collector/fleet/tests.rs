@@ -4,6 +4,7 @@ use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;
 mod completion;
+mod definitions;
 mod remote_receipts;
 mod scheduler_persistence;
 
@@ -100,7 +101,7 @@ async fn one_connection_keeps_subject_requests_checkpoints_and_retention_gaps_se
         let checkpoint = reopened.load(&job.key).await.unwrap();
         assert!(checkpoint.pending.is_none());
         assert!(job.subject.accepts(checkpoint.target.as_ref().unwrap()));
-        assert_eq!(checkpoint.last_until.as_deref(), Some("2026-11-10T12:00:00+00:00"));
+        assert_eq!(checkpoint.last_until.as_deref(), Some("2026-11-10T11:59:00+00:00"));
     }
     let gaps = reopened.gaps(None, 10).await.unwrap().gaps;
     assert_eq!(gaps.len(), 2);
@@ -185,7 +186,7 @@ async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let backend = Backend::new();
     *backend.status.lock().unwrap() = CollectionStatus::Incomplete(CollectionStop::SourceNotReady);
-    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:59:50Z".into()));
+    *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T11:58:50Z".into()));
     let cancellation = CancellationToken::new();
     let result = work::execute(
         &admitted(&backend),
@@ -198,7 +199,7 @@ async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_
     .await
     .unwrap();
     assert_eq!(result.event.status, CollectionStatus::Incomplete(CollectionStop::SourceNotReady));
-    assert!(matches!(result.outcome, scheduler::Outcome::More));
+    assert!(matches!(result.outcome, scheduler::Outcome::NotReady));
     let pending = journal.load(&job.key).await.unwrap();
     assert!(pending.last_until.is_none());
     assert!(pending.pending.is_some());
@@ -215,7 +216,7 @@ async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_
     .await
     .unwrap();
     assert_eq!(retry.event.status, CollectionStatus::Incomplete(CollectionStop::SourceNotReady));
-    assert!(matches!(retry.outcome, scheduler::Outcome::More));
+    assert!(matches!(retry.outcome, scheduler::Outcome::NotReady));
     *backend.status.lock().unwrap() = CollectionStatus::Complete;
     *backend.resource_bounds.lock().unwrap() = Some(("2026-11-10T11:30:00Z".into(), "2026-11-10T12:00:00Z".into()));
     let later = now() + chrono::TimeDelta::minutes(5);
@@ -237,7 +238,7 @@ async fn an_unobserved_tail_retries_the_exact_window_until_native_samples_close_
     }
     let completed = journal.load(&job.key).await.unwrap();
     assert!(completed.pending.is_none());
-    assert_eq!(completed.last_until.as_deref(), Some("2026-11-10T12:00:00+00:00"));
+    assert_eq!(completed.last_until.as_deref(), Some("2026-11-10T11:59:00+00:00"));
     assert!(journal.gaps(None, 10).await.unwrap().gaps.is_empty());
 }
 

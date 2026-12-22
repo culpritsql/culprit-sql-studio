@@ -15,6 +15,20 @@ use culprit_model::{NativeIdentity, ObservationBounds};
 use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
 use std::collections::BTreeMap;
 
+async fn counter_rows(
+    reader: &mut impl SqlServerSession,
+    selection: CounterRead,
+    limit: usize,
+) -> Result<Vec<NativeRow>> {
+    let lookahead = limit + 1;
+    let parameters = vec![crate::sql_parameter::SqlParameter::Integer(lookahead as i64)];
+    let rows = reader.query(&counter_query(selection), parameters, lookahead).await.map_err(ReadError::into_error)?;
+    if rows.len() > limit {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    Ok(rows)
+}
+
 pub async fn read<R: SqlServerSession>(
     reader: &mut R,
     limit: usize,
@@ -25,11 +39,7 @@ pub async fn read<R: SqlServerSession>(
         return Err(CollectionStop::RowLimit.error());
     }
     let profile = &PROFILE;
-    let rows =
-        reader.query(&counter_query(CounterRead::Instance), vec![], limit + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > limit {
-        return Err(CollectionStop::RowLimit.error());
-    }
+    let rows = counter_rows(reader, CounterRead::Instance, limit).await?;
     let (owner, at) = observed(&rows, expected)?;
     let (standard, governed) = partition(&rows, profile)?;
     let mut read = decode(&standard, limit, Population::InstanceInvestigation)?;
@@ -144,11 +154,7 @@ pub async fn read_pool<R: SqlServerSession>(
     if limit == 0 {
         return Err(CollectionStop::RowLimit.error());
     }
-    let rows =
-        reader.query(&counter_query(CounterRead::Pool), vec![], limit + 1).await.map_err(ReadError::into_error)?;
-    if rows.len() > limit {
-        return Err(CollectionStop::RowLimit.error());
-    }
+    let rows = counter_rows(reader, CounterRead::Pool, limit).await?;
     let profile = &PROFILE;
     let mut at = None;
     for row in &rows {

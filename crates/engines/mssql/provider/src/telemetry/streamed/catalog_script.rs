@@ -39,7 +39,7 @@ impl StreamScript {
         read: CatalogRead,
         budget: &CollectionBudget,
     ) -> culprit_model::Result<(catalog::CatalogCapture, Arc<ReadTrace>)> {
-        let budget = catalog::bounded_budget(budget);
+        let budget = catalog::read_budget(read, budget);
         let (io, trace) = self.reader(&budget)?;
         Ok((catalog::from_reader(io, read, budget, "fixture.invalid".into(), 1433), trace))
     }

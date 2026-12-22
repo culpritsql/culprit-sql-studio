@@ -1,6 +1,7 @@
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionSubject, collector_fleet::ActivityPolicy};
+mod pools;
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
@@ -29,6 +30,68 @@ pub(super) fn inventory() -> FleetInventory {
             .collect(),
     }
 }
+#[test]
+fn incident_polls_keep_their_turns_while_short_background_steps_share_the_pool() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    for target in &mut fleet.targets {
+        let activity = &mut target.schedules[0];
+        activity.budget.statement_timeout_ms = 1_000;
+        activity.budget.total_timeout_ms = 15_000;
+        activity.budget.max_queries = 12;
+        let mut history = activity.clone();
+        history.id = "deadlocks".into();
+        history.collection = ScheduledCollection::DeadlockHistory { window_seconds: 3600, overlap_seconds: 0 };
+        target.schedules.push(history);
+        target.schedules.push(FleetSchedule {
+            id: "catalog".into(),
+            every_seconds: 300,
+            jitter_seconds: 0,
+            collection: ScheduledCollection::Snapshot { dataset: SnapshotDataset::Tables },
+            budget: CollectionBudget { total_timeout_ms: 15_000, ..Default::default() },
+        });
+    }
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut background = Vec::new();
+    let mut polls = BTreeMap::<_, Vec<_>>::new();
+    for second in 0..600 {
+        let now = seconds(second);
+        let Some(work) = scheduler.take(now).unwrap() else { continue };
+        let job = scheduled(work);
+        if job.schedule.id == "catalog" {
+            background.push(second);
+        } else {
+            polls.entry((job.target, job.schedule.id)).or_default().push(second);
+        }
+        scheduler.finish(now + seconds(1), Outcome::Complete).unwrap();
+    }
+    assert_eq!(polls.len(), 4);
+    for times in polls.values() {
+        assert!(times.len() >= 9, "{times:?}");
+        assert!(times.windows(2).all(|pair| (61..=67).contains(&(pair[1] - pair[0]))), "{times:?}");
+    }
+    assert_eq!(background.len(), 4);
+    assert!(background.windows(2).all(|pair| pair[1] - pair[0] >= 3));
+}
+
+#[test]
+fn any_failure_blocks_incident_polls_on_the_whole_resource() {
+    for outcome in [Outcome::Pressure, Outcome::Failed] {
+        let mut fleet = inventory();
+        fleet.targets.truncate(2);
+        let poll = &mut fleet.targets[1].schedules[0];
+        poll.budget.statement_timeout_ms = 1_000;
+        poll.budget.total_timeout_ms = 15_000;
+        poll.budget.max_queries = 7;
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        assert!(scheduler.take(seconds(0)).unwrap().is_some());
+        scheduler.finish(seconds(1), outcome).unwrap();
+        assert_eq!(scheduler.wait(seconds(1)), RESOURCE_GAP);
+        assert!(scheduler.take(seconds(60)).unwrap().is_none());
+        assert!(scheduler.take(seconds(61)).unwrap().is_some());
+    }
+}
+
 #[test]
 fn shared_resource_cooldown_leaves_independent_targets_runnable_and_preserves_fairness() {
     let mut scheduler = Scheduler::new(&inventory(), "one").unwrap();

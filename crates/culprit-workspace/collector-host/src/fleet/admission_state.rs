@@ -153,6 +153,7 @@ impl Delay {
 pub struct JobState {
     pub delay: Delay,
     pub protected_deadline: Delay,
+    pub continuation: bool,
     pub attempts: u32,
     pub failures: u32,
     pub turn: u64,
@@ -186,9 +187,35 @@ impl JobState {
 #[serde(deny_unknown_fields)]
 pub struct ResourceState {
     pub delay: Delay,
+    pub batch_delay: Delay,
+    pub poll_delay: Delay,
     pub pressure_failures: u32,
     pub attempts: u64,
     pub max_reservation_ms: u64,
+}
+
+impl ResourceState {
+    pub fn restore_deadlines(
+        &self,
+        clock: &ScheduleClock,
+        now: Duration,
+        wall: DateTime<Utc>,
+        pending: bool,
+        maximum: Duration,
+    ) -> Result<(Duration, Duration, Duration)> {
+        if self.poll_delay.observed_at != self.delay.observed_at
+            || self.batch_delay.observed_at != self.delay.observed_at
+            || self.poll_delay.remaining_ms > self.batch_delay.remaining_ms
+            || self.batch_delay.remaining_ms > self.delay.remaining_ms
+            || ((pending || self.pressure_failures > 0) && self.poll_delay.remaining_ms != self.delay.remaining_ms)
+        {
+            return Err(locate_error!(state_failed()));
+        }
+        let due = self.delay.restore(clock, now, wall, maximum, pending)?;
+        let batch_due = self.batch_delay.restore(clock, now, wall, maximum, pending)?;
+        let poll_due = self.poll_delay.restore(clock, now, wall, maximum, pending)?;
+        Ok((due, batch_due, poll_due))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

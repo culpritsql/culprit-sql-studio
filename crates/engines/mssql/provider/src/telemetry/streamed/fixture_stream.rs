@@ -17,6 +17,10 @@ pub(super) struct StreamingRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for StreamingRead {
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.native.read_binding()
+    }
+
     fn engine(&self) -> culprit_model::Engine {
         self.native.engine()
     }

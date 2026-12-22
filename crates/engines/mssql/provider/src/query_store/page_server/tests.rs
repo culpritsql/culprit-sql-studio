@@ -167,7 +167,8 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
             },
         ))
         .unwrap();
-        let raw = crate::query_store::catalog_sql::runtime(None, &layout);
+        let raw =
+            crate::query_store::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::First, &layout);
         let summary = crate::query_store::runtime::summary_sql(
             false,
             false,
@@ -188,12 +189,11 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
         &[("replicas", Val::Int(1))],
     ))
     .unwrap();
-    let raw = crate::query_store::catalog_sql::runtime(
-        Some(crate::query_store::replicas::Population::ReplicaGroup(7)),
-        &layout,
+    let raw = crate::query_store::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::Continue, &layout);
+    assert!(
+        raw.contains("r.runtime_stats_interval_id=@P2") && raw.contains("r.plan_id>@P3 OR r.replica_group_id>=@P5")
     );
-    assert!(raw.contains("r.runtime_stats_interval_id=@P2") && raw.contains("r.replica_group_id=@P3"));
-    assert!(raw.contains("ORDER BY r.plan_id,r.execution_type,r.replica_group_id,r.runtime_stats_id"));
+    assert!(raw.contains("ORDER BY r.plan_id,r.replica_group_id,r.execution_type,r.runtime_stats_id"));
     assert!(!summary.contains("total_page_server") && !summary.contains("avg_physical_io_reads+"));
 }
 

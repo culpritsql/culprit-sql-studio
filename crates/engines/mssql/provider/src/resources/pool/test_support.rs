@@ -35,6 +35,21 @@ pub(crate) fn row(at: &str) -> Rec {
     ])
 }
 
+pub(crate) fn pressure(at: &str) -> Rec {
+    let sample = crate::resources::test_support::replace(
+        &row(at),
+        &[
+            ("avg_cpu_percent", Val::Float(10.0)),
+            ("avg_instance_cpu_percent", Val::Float(10.0)),
+            ("avg_data_io_percent", Val::Float(10.0)),
+            ("avg_log_write_percent", Val::Float(10.0)),
+        ],
+    );
+    let mut fields = sample.columns().map(|(key, value)| (key, value.clone())).collect::<Vec<_>>();
+    fields.push(("observed_at", Val::Text(at.into())));
+    Rec::of(&fields)
+}
+
 /// The current-settings fixture uses native-shaped original GUIDs; older resource-history cases stay unchanged.
 pub(crate) fn settings_member(at: &str) -> Rec {
     crate::resources::test_support::replace(

@@ -280,8 +280,8 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
     assert_eq!(reader.query_count(), 9);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     let bounded = bounded_budget(&CollectionBudget::upper_limits());
-    assert_eq!(bounded.max_queries, 13);
-    assert_eq!(crate::read::ReadSession::budget_after_setup(bounded).unwrap().max_queries, 12);
+    assert_eq!(bounded.max_queries, 14);
+    assert_eq!(crate::read::ReadSession::budget_after_setup(bounded).unwrap().max_queries, 13);
 }
 
 #[tokio::test]

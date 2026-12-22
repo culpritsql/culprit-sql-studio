@@ -1,0 +1,289 @@
+use super::*;
+
+fn poll() -> FleetSchedule {
+    let mut poll = inventory().targets.remove(0).schedules.remove(0);
+    poll.budget = CollectionBudget {
+        statement_timeout_ms: 1_000,
+        total_timeout_ms: 15_000,
+        max_queries: 12,
+        ..Default::default()
+    };
+    poll
+}
+
+fn history() -> FleetSchedule {
+    FleetSchedule {
+        id: "history".into(),
+        collection: ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 },
+        every_seconds: 120,
+        jitter_seconds: 0,
+        budget: CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() },
+    }
+}
+
+#[test]
+fn background_admission_protects_the_next_poll_without_spinning_or_charging_another_pools_rest() {
+    for (group, last_start) in [("shared", 38), ("independent", 40)] {
+        let mut fleet = inventory();
+        fleet.targets.truncate(2);
+        fleet.targets[0].schedules = vec![poll()];
+        fleet.targets[1].admission_group = group.into();
+        fleet.targets[1].schedules = vec![history()];
+        for late in [false, true] {
+            let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+            assert_eq!(scheduled(scheduler.take(Duration::ZERO).unwrap().unwrap()).target, "a");
+            scheduler.finish(seconds(2), Outcome::Complete).unwrap();
+            let at = seconds(last_start) + Duration::from_millis(u64::from(late));
+            let expected = if late { seconds(62) - at } else { Duration::ZERO };
+            assert_eq!(scheduler.wait(at), expected);
+            assert_eq!(scheduler.take(at).unwrap().is_none(), late);
+            if late {
+                assert_eq!(scheduled(scheduler.take(seconds(62)).unwrap().unwrap()).target, "a");
+            }
+        }
+    }
+}
+
+#[test]
+fn settled_background_rest_uses_the_largest_observed_cost_with_a_bounded_delay() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(2);
+    for target in &mut fleet.targets {
+        target.schedules = vec![history()];
+    }
+    for (elapsed, statements, bytes, cpu_ms, logical_reads, delay) in [
+        (1, 1, None, None, None, 2),
+        (3, 80, None, None, None, 8),
+        (3, 40, Some(40 * 1024 * 1024 + 1), None, None, 6),
+        (10, 40, Some(24 * 1024 * 1024), Some(40), None, 10),
+        (3, 10, None, Some(201), Some(100), 11),
+        (3, 10, None, Some(5), Some(40_001), 9),
+        (3, 10, None, Some(u64::MAX), Some(u64::MAX), 60),
+    ] {
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        scheduler.take(Duration::ZERO).unwrap().unwrap();
+        let finished = seconds(elapsed);
+        let cost = culprit_protocol::read_metrics::ReadCost { statements, bytes, cpu_ms, logical_reads };
+        scheduler.finish(finished, Outcome::More.with_cost(cost)).unwrap();
+        assert_eq!(scheduler.wait(finished), seconds(delay));
+    }
+}
+
+#[test]
+fn only_a_settled_single_lane_history_batch_can_resume_early() {
+    let mut fleet = inventory();
+    fleet.targets.truncate(1);
+    fleet.targets[0].schedules = vec![history()];
+    for (outcome, wait) in
+        [(Outcome::ContinueBatch, 30), (Outcome::More, 120), (Outcome::Failed, 120), (Outcome::Pressure, 120)]
+    {
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        scheduler.take(Duration::ZERO).unwrap().unwrap();
+        scheduler.finish(seconds(2), outcome).unwrap();
+        assert_eq!(scheduler.wait(seconds(2)), seconds(wait));
+    }
+    fleet.targets[0].schedules[0].collection =
+        ScheduledCollection::QueryHistory { lookback_seconds: 86_400, reconcile_seconds: 7_200 };
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    scheduler.take(Duration::ZERO).unwrap().unwrap();
+    scheduler.finish(seconds(2), Outcome::ContinueBatch).unwrap();
+    assert_eq!(scheduler.wait(seconds(2)), seconds(120));
+}
+
+fn pool_member(index: usize, group: &str) -> FleetTarget {
+    let mut schedules = vec![
+        poll(),
+        FleetSchedule {
+            id: "deadlocks".into(),
+            collection: ScheduledCollection::DeadlockHistory { window_seconds: 3600, overlap_seconds: 0 },
+            ..poll()
+        },
+        history(),
+    ];
+    for (dataset, period) in [
+        (SnapshotDataset::Operational, 300),
+        (SnapshotDataset::Settings, 300),
+        (SnapshotDataset::CurrentRequestWork, 900),
+        (SnapshotDataset::Statistics, 3600),
+        (SnapshotDataset::Tables, 21_600),
+        (SnapshotDataset::Columns, 21_600),
+        (SnapshotDataset::Indexes, 21_600),
+        (SnapshotDataset::ForeignKeys, 21_600),
+        (SnapshotDataset::Objects, 21_600),
+        (SnapshotDataset::Partitions, 21_600),
+        (SnapshotDataset::Triggers, 21_600),
+    ] {
+        schedules.push(FleetSchedule {
+            id: format!("snapshot-{}", schedules.len()),
+            collection: ScheduledCollection::Snapshot { dataset },
+            every_seconds: period,
+            ..history()
+        });
+    }
+    FleetTarget {
+        id: index.to_string(),
+        connection: index.to_string(),
+        admission_group: group.into(),
+        shard: "one".into(),
+        subject: CollectionSubject::Database,
+        schedules,
+    }
+}
+
+fn three_pools() -> FleetInventory {
+    FleetInventory {
+        targets: ["west", "west", "north", "east", "east"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, group)| pool_member(index, group))
+            .collect(),
+    }
+}
+
+#[test]
+fn evenly_staggered_incident_clocks_reopen_space_for_queued_history() {
+    let mut fleet = three_pools();
+    for target in &mut fleet.targets {
+        target.schedules.retain(|job| !matches!(job.collection, ScheduledCollection::Snapshot { .. }));
+    }
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut last_poll = BTreeMap::new();
+    let mut history = std::collections::BTreeSet::new();
+    let mut now = Duration::ZERO;
+    while now < seconds(600) {
+        // A slow first sweep spreads the ten polls evenly. No 22-second opening
+        // remains if their exact relative phases are repeated forever.
+        now = if last_poll.len() < 10 { seconds(last_poll.len() as u64 * 6) } else { now + scheduler.wait(now) };
+        let job = scheduled(scheduler.take(now).unwrap().unwrap());
+        if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident {
+            if let Some(previous) = last_poll.insert(job.key, now) {
+                assert!((seconds(60)..=seconds(75)).contains(&(now - previous)), "{previous:?} to {now:?}");
+            }
+        } else {
+            history.insert(job.target);
+        }
+        now += seconds(2);
+        scheduler.finish(now, Outcome::Complete).unwrap();
+    }
+    assert_eq!(history.len(), fleet.targets.len(), "{history:?}");
+}
+
+#[test]
+fn five_databases_in_three_pools_keep_their_turns_during_history_backlog_and_slow_snapshots() {
+    let fleet = three_pools();
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    while now < seconds(1_800) {
+        now += scheduler.wait(now);
+        let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
+        let times = starts.entry((job.target.clone(), job.schedule.id.clone())).or_default();
+        times.push(now);
+        let (cost, outcome) = match job.schedule.collection {
+            ScheduledCollection::QueryHistory { .. } if times.len() % 3 == 1 => (1, Outcome::More),
+            ScheduledCollection::QueryHistory { .. } if times.len() % 3 == 2 => (4, Outcome::ContinueBatch),
+            ScheduledCollection::Snapshot { .. } if job.target == "0" => (8, Outcome::Complete),
+            _ => (2, Outcome::Complete),
+        };
+        now += seconds(cost);
+        scheduler.finish(now, outcome).unwrap();
+    }
+    for target in &fleet.targets {
+        for schedule in &target.schedules {
+            let times = &starts[&(target.id.clone(), schedule.id.clone())];
+            if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
+                assert!(times.len() >= 24, "{times:?}");
+                assert!(
+                    times.windows(2).all(|pair| (seconds(60)..=seconds(75)).contains(&(pair[1] - pair[0]))),
+                    "{times:?}"
+                );
+            }
+            if matches!(schedule.collection, ScheduledCollection::QueryHistory { .. }) {
+                assert!(times[1] + seconds(4) <= seconds(300), "{times:?}");
+                assert!(times.len() >= 10, "{times:?}");
+                assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= seconds(300)), "{times:?}");
+            }
+        }
+    }
+}
+
+// The scheduling cost of a long queue is independent of the database engine.
+// Two incident timers, one history reader and twenty other jobs per member.
+fn busy_shard() -> FleetInventory {
+    let mut fleet = three_pools();
+    for target in &mut fleet.targets {
+        target.schedules.push(FleetSchedule {
+            id: "resources".into(),
+            collection: ScheduledCollection::ResourceHistory { window_seconds: 3600, overlap_seconds: 0 },
+            every_seconds: 480,
+            ..history()
+        });
+        for (dataset, period) in [
+            (SnapshotDataset::Cleanup, 480),
+            (SnapshotDataset::StatementCounters, 480),
+            (SnapshotDataset::Replication, 480),
+            (SnapshotDataset::MaintenanceProgress, 480),
+            (SnapshotDataset::StatementDefinitions, 480),
+            (SnapshotDataset::Jobs, 480),
+            (SnapshotDataset::RetainedPlans, 3600),
+            (SnapshotDataset::CheckConstraints, 21_600),
+        ] {
+            target.schedules.push(FleetSchedule {
+                id: format!("snapshot-{}", target.schedules.len()),
+                collection: ScheduledCollection::Snapshot { dataset },
+                every_seconds: period,
+                ..history()
+            });
+        }
+    }
+    fleet
+}
+
+#[test]
+fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queue() {
+    let fleet = busy_shard();
+    let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+    let mut now = Duration::ZERO;
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    while now < seconds(3600) {
+        now += scheduler.wait(now);
+        let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
+        let times = starts.entry((job.target.clone(), job.schedule.id.clone())).or_default();
+        times.push(now);
+        // All five databases close together with a cold cache. Publish priority
+        // definitions after four batches, drain another 14 and refresh changed revisions.
+        let (elapsed, cpu_ms, outcome) = match job.schedule.collection {
+            ScheduledCollection::QueryHistory { .. } => match times.len() {
+                1 => (2, 200, Outcome::More),
+                2 => (10, 1_900, Outcome::ContinueBatch),
+                3..=6 | 8..=10 => (3, 110, Outcome::ContinueBatch),
+                7 => (12, 1_300, Outcome::ContinueBatch),
+                11..=21 => (5, 160, Outcome::ContinueBatch),
+                22 => (15, 1_300, Outcome::ContinueBatch),
+                23 => (3, 110, Outcome::ContinueBatch),
+                24 => (15, 1_300, Outcome::Complete),
+                _ => (2, 200, Outcome::Complete),
+            },
+            ScheduledCollection::Snapshot { .. } if job.target == "0" => (4, 200, Outcome::Complete),
+            _ => (2, 40, Outcome::Complete),
+        };
+        let observed = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
+        now += seconds(elapsed);
+        scheduler.finish(now, outcome.with_cost(observed)).unwrap();
+    }
+    for target in &fleet.targets {
+        for schedule in &target.schedules {
+            let times = starts
+                .get(&(target.id.clone(), schedule.id.clone()))
+                .unwrap_or_else(|| panic!("no turn for {} {}", target.id, schedule.id));
+            if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
+                assert!(times.len() >= 48);
+                assert!(times.windows(2).all(|p| p[1] - p[0] <= seconds(75)), "{times:?}");
+            }
+            if matches!(schedule.collection, ScheduledCollection::QueryHistory { .. }) {
+                assert!(times[1] <= seconds(360), "{times:?}");
+                assert!(times.len() >= 24 && times[23] + seconds(15) <= seconds(3300), "{times:?}");
+            }
+        }
+    }
+}

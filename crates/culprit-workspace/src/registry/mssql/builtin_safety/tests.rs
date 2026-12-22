@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::telemetry::{RecipeAdmission, SourceReadQuestion};
 use culprit_model::plan::digest;
 use culprit_mssql::activity::profile::supports_builtin_census;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;

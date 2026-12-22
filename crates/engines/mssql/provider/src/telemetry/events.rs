@@ -200,18 +200,22 @@ mod tests {
         )
     }
     fn replies(events: Vec<String>, verified: Vec<String>) -> FakeRead {
-        use crate::deadlocks::database_test_support::{configuration, target};
+        use crate::deadlocks::database_test_support::target;
+        ring_replies(target(&events), vec![target(&verified)])
+    }
+
+    fn ring_replies(first: Rec, verified: Vec<Rec>) -> FakeRead {
+        use crate::deadlocks::database_test_support::configuration;
         FakeRead::new(vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),
             Ok(vec![server()]),
             Ok(vec![configuration()]),
             Ok(vec![pressure()]),
-            Ok(vec![target(&events)]),
+            Ok(vec![first]),
             Ok(vec![identity()]),
             Ok(vec![pressure()]),
-            Ok(vec![configuration()]),
-            Ok(vec![target(&verified)]),
+            Ok(verified),
         ])
     }
     #[tokio::test]
@@ -258,8 +262,139 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert!(next_cursor.is_none());
         assert!(source.recheck().await.unwrap());
+        let calls = &source.read.session().calls;
+        assert_eq!(calls.len(), 9);
+        assert_eq!(calls.iter().filter(|call| call.sql.contains("sys.database_event_session_fields")).count(), 1);
+        assert_eq!(calls[5].parameters, calls[8].parameters, "verify against the original native session");
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
+
+    #[tokio::test]
+    async fn database_target_disappearance_or_counter_reset_rejects_an_unchanged_selected_event() {
+        use crate::deadlocks::database_test_support::ring;
+        let initial = ring(&[event(2)], 3, 1);
+        for verified in [
+            vec![],
+            vec![ring(&[event(2)], 2, 1)],
+            vec![ring(&[event(2)], 3, 0)],
+            vec![replace(&initial, &[("execution_count", Val::Int(1))])],
+        ] {
+            let mut source = fixture(
+                ring_replies(initial.clone(), verified),
+                &CollectionSubject::Database,
+                FROM,
+                UNTIL,
+                &budget(),
+                "host".into(),
+                1433,
+            )
+            .unwrap();
+            let header = source.observe().await.unwrap();
+            assert!(!header.history.history_complete && header.history.retained_from.is_none());
+            let EventPage::Page { records, .. } =
+                source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+            else {
+                panic!("expected initial evidence")
+            };
+            assert_eq!(records.len(), 1);
+            assert!(!source.recheck().await.unwrap());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
+    #[tokio::test]
+    async fn new_native_drops_retry_unchanged_positions_without_skipping_retained_graphs() {
+        use crate::deadlocks::database_test_support::ring;
+        let initial = ring(&[event(2)], 3, 1);
+        for changed in [
+            ring(&[event(2)], 3, 2),
+            replace(&initial, &[("dropped_event_count", Val::Int(1))]),
+            replace(&initial, &[("dropped_buffer_count", Val::Int(1))]),
+        ] {
+            let mut source = fixture(
+                ring_replies(initial.clone(), vec![changed]),
+                &CollectionSubject::Database,
+                FROM,
+                UNTIL,
+                &budget(),
+                "host".into(),
+                1433,
+            )
+            .unwrap();
+            source.observe().await.unwrap();
+            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap();
+            assert!(!source.recheck().await.unwrap());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
+    #[tokio::test]
+    async fn old_drop_totals_and_newer_out_of_window_events_preserve_usable_recent_graphs() {
+        use crate::deadlocks::database_test_support::ring;
+        let initial = ring(&[event(2)], 3, 1);
+        let later = event(3).replace("06:00:30.1533333Z", "06:01:00Z");
+        let verified = ring(&[event(2), later], 4, 1);
+        let mut source = fixture(
+            ring_replies(initial, vec![verified]),
+            &CollectionSubject::Database,
+            FROM,
+            UNTIL,
+            &budget(),
+            "host".into(),
+            1433,
+        )
+        .unwrap();
+        let header = source.observe().await.unwrap();
+        assert!(!header.history.history_complete && header.history.unavailable_error.is_none());
+        let EventPage::Page { records, next_cursor } =
+            source.read_page(TelemetryStream::DeadlockEvents, None).await.unwrap()
+        else {
+            panic!("expected retained graph")
+        };
+        assert_eq!(records[0].file_offset, "2");
+        assert!(next_cursor.is_none());
+        assert!(source.recheck().await.unwrap());
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
+    #[tokio::test]
+    async fn database_bursts_can_fill_the_ring_without_exceeding_the_page_limit() {
+        let budget = database_budget(&CollectionBudget::default());
+        assert_eq!(budget.page_rows, 50);
+        assert_eq!(budget.max_snapshot_rows, 256);
+        for count in [61, 256] {
+            let events = (1..=count).map(event).collect::<Vec<_>>();
+            let mut source = fixture(
+                replies(events.clone(), events),
+                &CollectionSubject::Database,
+                FROM,
+                UNTIL,
+                &budget,
+                "host".into(),
+                1433,
+            )
+            .unwrap();
+            assert!(!source.observe().await.unwrap().history.history_complete);
+            let mut cursor: Option<String> = None;
+            let mut observed = 0;
+            loop {
+                let EventPage::Page { records, next_cursor } =
+                    source.read_page(TelemetryStream::DeadlockEvents, cursor.as_deref()).await.unwrap()
+                else {
+                    panic!("expected event page")
+                };
+                assert!((1..=budget.page_rows as usize).contains(&records.len()));
+                observed += records.len();
+                if next_cursor.is_none() {
+                    break;
+                }
+                cursor = next_cursor;
+            }
+            assert_eq!(observed, count as usize);
+            assert!(source.recheck().await.unwrap());
+            assert_eq!(source.close().await, SourceShutdown::Quiescent);
+        }
+    }
+
     #[tokio::test]
     async fn late_or_changed_events_prevent_complete_observation_commit() {
         let mut source = fixture(

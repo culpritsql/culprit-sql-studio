@@ -320,11 +320,16 @@ async fn explicit_census_adds_idle_primary_connection_without_changing_live_or_r
     assert!(matches!(connection(&frame.rows[0]), Some(MssqlIdleSessionConnection::Observed { .. })));
     assert!(frame.rows[0].idle && frame.rows[0].key.request.is_none() && frame.rows[0].statement_identity.is_none());
     assert_eq!(source.query_count(), 3);
-    let query = &source.session().calls[1].sql;
+    let query = sql::census_metadata(
+        IdentityDetail::Endpoint,
+        page_server_reads::Availability::Unknown,
+        &crate::activity::census_scope::CensusScope::Database,
+    );
     assert!(query.contains("IF @idle_connection_scope=1 AND @idle_connection_visibility=1"));
-    assert!(query.contains("SELECT TOP (2) CONVERT(varchar(36),c.connection_id)"));
+    assert!(query.contains("CASE WHEN COUNT_BIG(*)=1 THEN 1 ELSE 2 END AS candidates"));
+    assert!(query.contains("GROUP BY c.session_id"));
     assert!(
-        query.contains("c.parent_connection_id IS NULL") && query.contains("c.most_recent_session_id=s.session_id")
+        query.contains("c.parent_connection_id IS NULL") && query.contains("c.most_recent_session_id=c.session_id")
     );
     assert!(query.contains("COALESCE(roles.has_request,0)=0"));
     assert!(query.contains("(observed.session_id,1,0,0)"));
@@ -410,7 +415,11 @@ fn selected_database_request_absence_does_not_authorize_idle_connection_with_a_f
         &crate::activity::census_scope::CensusScope::Database,
     );
     assert!(query.contains("IS_SRVROLEMEMBER('##MS_ServerStateReader##')"));
-    assert!(query.contains("IN(2,3,4,8)"));
+    assert!(query.contains("@idle_connection_scope bit=0,@idle_connection_visibility bit=NULL"));
+    assert!(!query.contains("sys.dm_exec_connections"));
+    assert_eq!(query.matches("FROM sys.dm_exec_sessions s").count(), 1);
+    assert!(query.contains("PARTITION BY st.session_id"));
+    assert!(!query.contains("WHERE st.session_id=s.session_id"));
     assert!(
         !super::super::visibility::connections().split("THEN").nth(1).unwrap().contains("HAS_PERMS_BY_NAME(NULL,NULL")
     );

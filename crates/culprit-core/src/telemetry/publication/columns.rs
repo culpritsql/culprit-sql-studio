@@ -32,7 +32,7 @@ pub(crate) fn project_into(
     source: &CollectionDescription,
     output: &mut ProjectedRow,
 ) -> Result<()> {
-    let mut native = prepared::PreparedNative::from_record(record)?;
+    let mut native = prepared::PreparedNative::from_record(record, source)?;
     match record {
         TelemetryRecord::QueryRuntime(row) => Runtime::project(row, output),
         TelemetryRecord::QueryWaits(row) => Waits::project(row, output),

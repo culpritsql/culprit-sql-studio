@@ -15,6 +15,78 @@ const FAMILIES: &[EvidenceFamily] = &[
     EvidenceFamily::QueryWaits,
 ];
 
+fn versioned_definitions(engine: culprit_model::EngineId) -> (CollectionDescription, Vec<TelemetryRecord>) {
+    use culprit_protocol::QueryHistoryDescription;
+
+    let (mut source, mut records) = crate::capture_fixtures::queries::query_wait_fragments_for(engine);
+    let SourceObservation::QueryHistory(history) = &mut source.observation else { panic!() };
+    history
+        .native_properties
+        .insert(QueryHistoryDescription::DEFINITION_MODE.into(), QueryHistoryDescription::VERSIONED_DEFINITIONS.into());
+    let sql = format!("SELECT {}id FROM orders WHERE token = 'private-archive-literal'", "customer_id,".repeat(3500));
+    let plan = if source.target.engine() == culprit_portable_roster::engine_ids::MSSQL {
+        let columns = r#"<ColumnReference Table="[orders]" Column="[customer_id]" />"#.repeat(750);
+        format!(
+            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT id FROM orders WHERE token = 'private-archive-literal'" StatementType="SELECT"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan" LogicalOp="Table Scan"><OutputList>{columns}</OutputList><TableScan><Object Table="[orders]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
+        )
+    } else {
+        json!({"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Output":vec!["customer_id";3000],
+            "Filter":"(token = 'private-archive-literal')"}})
+        .to_string()
+    };
+    let TelemetryRecord::QueryDefinition(row) = &mut records[0] else { panic!() };
+    row.source_text_bytes = Some(sql.len().to_string());
+    row.sql = DefinitionPayload::for_native_display(sql);
+    let TelemetryRecord::PlanDefinition(row) = &mut records[1] else { panic!() };
+    row.source_text_bytes = Some(plan.len().to_string());
+    row.plan = DefinitionPayload::for_native_display(plan);
+    (source, records)
+}
+
+#[tokio::test]
+async fn versioned_sql_and_plans_read_back_complete_and_redacted_with_recovery_disconnected() {
+    use culprit_portable_roster::engine_ids;
+
+    let families = [EvidenceFamily::QueryDefinitions, EvidenceFamily::PlanDefinitions];
+    for engine in [engine_ids::MSSQL, engine_ids::POSTGRES] {
+        let (source, records) = versioned_definitions(engine);
+        let fixture = Fixture::new(source.clone(), records.clone()).await;
+        let opens = fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst);
+        fixture.reply_families(&families, 1);
+        let result = fixture.reader().read_capture(&fixture.range, &families, budget(), None).await.unwrap();
+        assert!(result.is_read_complete(), "{:?}", result.gaps());
+        assert_eq!(result.records().len(), families.len());
+        assert_eq!(result.metrics().recovery_objects, 0);
+        let mut expanded = 0;
+        for expected in records.into_iter().take(2) {
+            let expected = ExportedRecord::new(&source, result.capture(), expected).unwrap();
+            let actual = result.records().iter().find(|row| row.row().record_id == expected.record_id).unwrap();
+            assert_eq!(actual.row(), &expected);
+            let payload = actual.row().record.definition_payloads().next().unwrap().payload;
+            let DefinitionPayload::Available { text, .. } = payload else { panic!("missing body") };
+            assert!(text.len() > 1024);
+            assert!(!text.contains("private-archive-literal"));
+            expanded += text.len() as u64;
+        }
+        assert!(result.metrics().response_bytes < expanded);
+        assert_eq!(result.metrics().expanded_bytes, expanded);
+        let bound = expanded - 1;
+        fixture.reply_families(&families, 1);
+        let error = fixture
+            .reader()
+            .read_capture(
+                &fixture.range,
+                &families,
+                EvidenceReadBudget { page_bytes: bound as u32, max_bytes: bound, ..budget() },
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
+        assert_eq!(fixture.recovery.object_reads.load(std::sync::atomic::Ordering::SeqCst), opens);
+    }
+}
+
 #[tokio::test]
 async fn explicit_native_cohorts_preserve_every_definition_fragment_and_population_boundary() {
     for (case, source, records) in crate::capture_fixtures::query_cohorts::query_cohort_evidence_cases() {

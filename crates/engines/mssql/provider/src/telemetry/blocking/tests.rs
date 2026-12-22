@@ -2,11 +2,18 @@ use super::*;
 use crate::activity::blocking::tests::{bound, owner, reader, replies, unconfirmed_reader, waiter};
 use crate::read::ReadSession;
 use culprit_protocol::{CollectionStop, activity::ActivityWaitOwner, request_work::RequestOrigin};
+mod azure;
 
 async fn lookup_and_context() -> (BlockingLookup, NativeReadContext) {
     let mut values = bound();
     values.push(Ok(vec![waiter(), owner()]));
     values.extend(bound());
+    from_census(values).await
+}
+
+async fn from_census(
+    values: Vec<crate::read::ReadResult<Vec<crate::value::Rec>>>,
+) -> (BlockingLookup, NativeReadContext) {
     let mut original = reader(values, CollectionBudget::default());
     let frame = crate::activity::census::capture(&mut original, None).await.unwrap();
     assert_eq!(original.close().await, SourceShutdown::Quiescent);

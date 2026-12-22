@@ -122,16 +122,7 @@ pub(super) fn tempdb_row() -> Rec {
     ])
 }
 pub(super) fn pool_pressure() -> Rec {
-    extend(
-        &crate::resources::pool::test_support::row(AT),
-        &[
-            ("observed_at", Val::Text(AT.into())),
-            ("avg_cpu_percent", Val::Float(10.0)),
-            ("avg_instance_cpu_percent", Val::Float(10.0)),
-            ("avg_data_io_percent", Val::Float(10.0)),
-            ("avg_log_write_percent", Val::Float(10.0)),
-        ],
-    )
+    crate::resources::pool::test_support::pressure(AT)
 }
 
 pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {

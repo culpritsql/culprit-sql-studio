@@ -938,12 +938,21 @@ async fn watcher_59_datasets_map_to_registered_recipes_sources_and_canonical_pro
             spec.recipe_id,
             "mssql.activity"
                 | "mssql.blocking"
+                | "mssql.indexes"
                 | "mssql.instance-wait-counters"
                 | "mssql.memory-failures"
+                | "mssql.missing-indexes"
                 | "mssql.operational"
+                | "mssql.pool-operational"
+                | "mssql.pool-resource-history"
+                | "mssql.pool-wait-counters"
+                | "mssql.query-history"
                 | "mssql.readable-secondary-recovery"
+                | "mssql.replication"
+                | "mssql.resource-history"
                 | "mssql.settings"
                 | "mssql.shared-operational"
+                | "mssql.tables"
                 | "mssql.wait-counters"
         );
         assert_eq!(

@@ -34,12 +34,13 @@ impl<R: SqlServerSession> ActivityReader<R> {
         // A truncated/hidden census cannot prove that the original native request is absent.
         pending.require_complete()?;
         let authority = pending.native_authority()?;
-        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
         let connection_generation = authority.connection_generation();
+        let standalone = authority.activity.edition != crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE;
         self.require_blocking_connection(connection_generation)?;
         let selected = BlockingSelection::from_frame(&pending.baseline.frame, focus, &self.options.budget)?;
         selected.restrict(&mut pending);
-        let lock_snapshot = if selected.observed()
+        let lock_snapshot = if standalone
+            && selected.observed()
             && selected.context.closure.status == BlockingClosureStatus::Observed
             && metadata_locks::selected(&pending.baseline.frame, focus.origin.as_origin().actor)
             && let Some(limit) = metadata_locks::snapshot_limit(&pending.baseline.frame, &self.options.budget)
@@ -166,21 +167,32 @@ fn finish_observation(
         detail: (),
     })
 }
-pub fn validate_native_profile(authority: &crate::local_source::Context) -> Result<()> {
-    // The new manual route declares only the owned boxed SQL16 profile. Ordinary Activity keeps its own support.
-    if !crate::platform::qualified_enterprise_2022(authority.activity.edition, authority.activity.major)
-        || authority.activity.writable != Some(true)
-        || authority.activity.replica_id.is_some()
-    {
-        return Err(culprit_model::Error::new(
-            culprit_model::ErrorCode::Unsupported,
-            culprit_model::t!("collection.unsupported"),
-        ));
+/// A held Azure SQL database exposes the local request census. The server-wide
+/// output roster and paired schema-lock snapshots require the standalone profile.
+pub(super) enum BlockingScope {
+    Standalone,
+    AzureDatabase,
+}
+
+impl BlockingScope {
+    pub(super) fn resolve(authority: &crate::local_source::Context, focus: &BlockingLookup) -> Result<Self> {
+        let activity = &authority.activity;
+        let standalone = crate::platform::qualified_enterprise_2022(activity.edition, activity.major)
+            && activity.replica_id.is_none();
+        let azure = activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE
+            && crate::activity::profile::supports_builtin_census(activity.edition, activity.major);
+        if (!standalone && !azure) || activity.writable != Some(true) {
+            return Err(culprit_model::Error::new(
+                culprit_model::ErrorCode::Unsupported,
+                culprit_model::t!("collection.unsupported"),
+            ));
+        }
+        if !authority.is_qualified() || !authority.database_wide {
+            return Err(CollectionStop::SourceUnavailable.error());
+        }
+        participants::matches_owner(focus.origin.as_origin(), &focus.epoch, authority)?;
+        Ok(if azure { Self::AzureDatabase } else { Self::Standalone })
     }
-    if !authority.is_qualified() || !authority.database_wide {
-        return Err(CollectionStop::SourceUnavailable.error());
-    }
-    Ok(())
 }
 fn binding(focus: &BlockingLookup, rows: &[ActivityRecord]) -> Result<FocusedRequestBinding> {
     let origin = focus.origin.as_origin();

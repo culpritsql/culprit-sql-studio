@@ -42,6 +42,19 @@ impl TemplateObservation {
     pub(crate) fn was_active(&self) -> bool {
         self.observed.load(Ordering::Acquire)
     }
+    /// Stop the borrowed operation on the poll that finishes the first matching
+    /// sample. A separate timer could drop the observer during its next query.
+    /// The caller still owns the reader and must settle the original SQL.
+    pub(crate) async fn until_active<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        use std::{future::poll_fn, task::Poll};
+        tokio::pin!(work);
+        poll_fn(|context| match work.as_mut().poll(context) {
+            Poll::Ready(value) => Poll::Ready(Some(value)),
+            Poll::Pending if self.was_active() => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        })
+        .await
+    }
     fn observe(&self, sql: &str, active: bool) {
         if active && digest(sql.as_bytes()) == self.id {
             self.observed.store(true, Ordering::Release);
@@ -113,7 +126,6 @@ pub(crate) struct MeasuredRead {
     preparation: Value,
     phase: Option<Phase>,
     phases: Vec<Value>,
-    active_seen: Arc<AtomicBool>,
     template_watch: Option<TemplateObservation>,
     result_trace: Option<ResultTrace>,
     errors: Vec<String>,
@@ -169,7 +181,6 @@ impl MeasuredRead {
             preparation,
             phase: None,
             phases: vec![],
-            active_seen: Arc::new(AtomicBool::new(false)),
             template_watch: None,
             result_trace: None,
             errors: vec![],
@@ -179,10 +190,6 @@ impl MeasuredRead {
         })
     }
 
-    #[cfg(feature = "native-test-support")]
-    pub(crate) fn active_seen(&self) -> Arc<AtomicBool> {
-        self.active_seen.clone()
-    }
     pub(crate) fn scope(&self) -> &NativeReadContext {
         &self.context
     }
@@ -428,7 +435,6 @@ impl SqlServerSession for MeasuredRead {
             self.owner.query(sql, parameters, row_limit),
             &mut self.observer,
             phase,
-            &self.active_seen,
             self.template_watch.as_ref(),
         )
         .await;
@@ -502,7 +508,6 @@ impl NativeStreamRead for MeasuredRead {
             self.owner.begin_stream(sql, parameters, row_limit),
             &mut self.observer,
             phase,
-            &self.active_seen,
             self.template_watch.as_ref(),
         )
         .await;
@@ -515,14 +520,8 @@ impl NativeStreamRead for MeasuredRead {
     }
     async fn next_batch(&mut self) -> ReadResult<ReadBatch> {
         let phase = self.phase.as_mut().ok_or_else(|| ReadError::Source(invalid_data()))?;
-        let result = await_observed(
-            self.owner.next_batch(),
-            &mut self.observer,
-            phase,
-            &self.active_seen,
-            self.template_watch.as_ref(),
-        )
-        .await;
+        let result =
+            await_observed(self.owner.next_batch(), &mut self.observer, phase, self.template_watch.as_ref()).await;
         // A partial batch cannot replace a later native byte/row/server error with instrumentation failure.
         if result.as_ref().is_ok_and(|batch| batch.complete) || result.is_err() {
             let outcome = match &result {

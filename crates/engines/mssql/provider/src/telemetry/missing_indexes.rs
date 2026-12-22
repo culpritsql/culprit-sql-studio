@@ -12,9 +12,15 @@ use culprit_protocol::CollectionBudget;
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 pub type MissingIndexCapture = Box<dyn NativeFrozenCapture<Frame = MissingIndexFrame, Work = SourceReadMetrics>>;
-pub(crate) fn open(pool: Arc<Pool>, budget: &CollectionBudget, host: String, port: u16) -> Result<MissingIndexCapture> {
-    let budget = super::streamed::catalog_budget(budget);
-    let io = ReadSession::collection(pool, budget.clone())?;
+pub(crate) fn open(
+    pool: Arc<Pool>,
+    requested: &CollectionBudget,
+    profile: Option<culprit_read::NativeProfileGuard>,
+    host: String,
+    port: u16,
+) -> Result<MissingIndexCapture> {
+    let budget = super::streamed::catalog_budget(requested);
+    let io = ReadSession::bounded_collection(pool, requested, budget.clone(), profile)?;
     Ok(from_reader(io, &budget, host, port))
 }
 pub(super) fn from_reader<R: NativeRead + 'static>(

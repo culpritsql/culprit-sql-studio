@@ -40,11 +40,19 @@ pub struct QueryHistoryDescription {
     pub waits: Option<QueryWaitSemantics>,
     /// Dimensions required on every native measurement, with the admissible values observed by the source.
     pub dimensions: BTreeMap<String, Vec<String>>,
-    /// Audit facts interpreted by the native adapter, never by common collection or delivery policy.
+    /// Native audit facts and the reserved, source-declared definition mode.
     pub native_properties: BTreeMap<String, String>,
 }
 
 impl QueryHistoryDescription {
+    /// Bind independent definition delivery to the immutable capture, including any interrupted retries.
+    pub const DEFINITION_MODE: &'static str = "culprit.definition-mode";
+    pub const VERSIONED_DEFINITIONS: &'static str = "versioned-v1";
+
+    pub fn uses_versioned_definitions(&self) -> bool {
+        self.native_properties.get(Self::DEFINITION_MODE).is_some_and(|mode| mode == Self::VERSIONED_DEFINITIONS)
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_key(&self.interval.native_id)
             && self.acquisition_owner.as_ref().is_none_or(|owner| {
@@ -59,6 +67,7 @@ impl QueryHistoryDescription {
             && self.waits.as_ref().is_none_or(QueryWaitSemantics::is_valid)
             && self.dimensions.len() <= MAX_NATIVE_QUALIFIERS
             && native_properties_valid(&self.native_properties)
+            && (!self.native_properties.contains_key(Self::DEFINITION_MODE) || self.uses_versioned_definitions())
             && self.dimensions.iter().all(|(name, values)| {
                 let unique = values.iter().collect::<BTreeSet<_>>();
                 valid_key(name)

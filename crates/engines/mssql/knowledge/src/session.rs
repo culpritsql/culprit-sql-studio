@@ -21,7 +21,7 @@ pub trait FrozenDeclaration: Send + Sync {
     }
     /// Recheck authority before publishing a buffered page, even when no further query is required.
     fn check_lifetime<S: SqlServerSession>(&self, io: &S) -> Result<()> {
-        if let Some(binding) = self.binding() {
+        if let Some(binding) = self.binding().or_else(|| io.read_binding()) {
             binding.check_connection(io.connection_generation())?;
         }
         Ok(())
@@ -46,6 +46,11 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
+    /// Called only after a statement drains. A continuation uses the original
+    /// description and passes through admission again on the next demand.
+    fn advance(&mut self) -> bool {
+        false
+    }
     async fn recheck<S: SqlServerSession>(
         &self,
         io: &mut S,
@@ -106,6 +111,11 @@ pub fn source_failure(source: String, error: Error) -> Result<culprit_model::Sta
 
 #[async_trait::async_trait]
 pub trait SqlServerSession: Send {
+    /// The original approval that the driver checks before dispatch on this session.
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        None
+    }
+
     /// Report original-socket work to the transport's accounting owner when observation is enabled.
     fn observe_session_work(&mut self, _observation: crate::session_work::Observation) {}
     fn engine(&self) -> culprit_model::Engine;

@@ -209,7 +209,14 @@ impl<R: SqlServerSession> ActivityReader<R> {
     async fn observe_blocking_baseline(
         &mut self,
         focus: &crate::activity::blocking::BlockingLookup,
+        owner: &crate::local_source::Context,
     ) -> Result<ActivityBaseline> {
+        if let blocking::BlockingScope::AzureDatabase = blocking::BlockingScope::resolve(owner, focus)? {
+            crate::resources::reads::admission::admit_resources(&mut self.io)
+                .await
+                .map_err(crate::session::ReadError::into_error)?;
+            return self.observe_baseline().await;
+        }
         let (sql, cohort) =
             blocking::output_context::query(focus, self.options.identity, self.request_page_server_read_capability)?;
         self.read_baseline_frame(

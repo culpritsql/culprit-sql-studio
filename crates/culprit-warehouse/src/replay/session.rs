@@ -316,7 +316,8 @@ impl SessionUsage {
         let rows = used.selected_rows.checked_add(self.candidate_rows).ok_or_else(capacity)?;
         budget.max_rows = budget.max_rows.checked_sub(rows).ok_or_else(capacity)?;
         budget.max_queries = budget.max_queries.checked_sub(used.queries).ok_or_else(capacity)?;
-        budget.max_bytes = budget.max_bytes.checked_sub(used.response_bytes).ok_or_else(capacity)?;
+        let read_bytes = used.response_bytes.max(used.expanded_bytes);
+        budget.max_bytes = budget.max_bytes.checked_sub(read_bytes).ok_or_else(capacity)?;
         budget.max_proof_bytes = budget.max_proof_bytes.checked_sub(used.proof_bytes).ok_or_else(capacity)?;
         if let Some(recovery) = &mut budget.recovery_payloads {
             recovery.max_objects = recovery.max_objects.checked_sub(used.recovery_objects).ok_or_else(capacity)?;
@@ -354,6 +355,46 @@ fn prepare_budget(mut budget: EvidenceReadBudget, metadata_bytes: u64) -> Result
 
 fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMetrics) -> Result<()> {
     macro_rules! add { ($($field:ident),+) => { $(total.$field = total.$field.checked_add(used.$field).ok_or_else(capacity)?;)+ }; }
-    add!(selected_rows, queries, pages, returned_rows, response_bytes, proof_bytes, recovery_objects, recovery_bytes);
+    add!(
+        selected_rows,
+        queries,
+        pages,
+        returned_rows,
+        response_bytes,
+        expanded_bytes,
+        proof_bytes,
+        recovery_objects,
+        recovery_bytes
+    );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capture(response_bytes: u64, expanded_bytes: u64) -> SessionUsage {
+        SessionUsage {
+            metrics: EvidenceReadMetrics { response_bytes, expanded_bytes, ..Default::default() },
+            candidate_rows: 0,
+        }
+    }
+
+    #[test]
+    fn each_capture_spends_the_larger_of_wire_and_expansion_on_one_session_budget() {
+        const MIB: u64 = 1024 * 1024;
+        let budget = EvidenceReadBudget { max_bytes: 12 * MIB, ..Default::default() };
+        let first = capture(MIB, 8 * MIB);
+        let remaining = first.remaining(budget).unwrap();
+        assert_eq!(remaining.max_bytes, 4 * MIB);
+        assert!(capture(MIB, 4 * MIB + 1).remaining(remaining).is_err());
+        assert!(capture(4 * MIB + 1, MIB).remaining(remaining).is_err());
+
+        let second = capture(4 * MIB, MIB);
+        assert_eq!(second.remaining(remaining).unwrap().max_bytes, 0);
+        let mut totals = first.metrics;
+        add_metrics(&mut totals, &second.metrics).unwrap();
+        assert_eq!(totals.response_bytes, 5 * MIB);
+        assert_eq!(totals.expanded_bytes, 9 * MIB);
+    }
 }

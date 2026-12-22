@@ -2,6 +2,10 @@
 #[cfg(feature = "plan-codecs")]
 pub mod reads;
 use culprit_protocol::{CollectionTarget, EventHistoryDescription, SourcePartition};
+
+/// One database capture can cover the entire configured ring, across several delivery pages.
+pub const DATABASE_RING_EVENTS: u32 = 256;
+
 #[derive(Clone)]
 pub struct DeadlockHistoryHeader {
     pub target: CollectionTarget,

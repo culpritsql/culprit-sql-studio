@@ -1,7 +1,7 @@
 //! Target representation only: native recovery records remain unchanged and own every full payload.
 
 use culprit_evidence::analytical::{
-    payloads::PreparedPayloads,
+    payloads::{PayloadRetention, PreparedPayloads},
     schema::{ProjectedRow, cell, facts},
 };
 mod mssql;
@@ -25,7 +25,7 @@ pub(crate) struct PreparedNative {
 }
 
 impl PreparedNative {
-    pub(super) fn from_record(record: &TelemetryRecord) -> Result<Self> {
+    pub(super) fn from_record(record: &TelemetryRecord, source: &CollectionDescription) -> Result<Self> {
         let mut document = match record {
             TelemetryRecord::Operational(_)
             | TelemetryRecord::Replication(_)
@@ -33,7 +33,8 @@ impl PreparedNative {
             | TelemetryRecord::ObjectDefinition(_) => json!({"record": cell(record)?}),
             _ => Value::Null,
         };
-        let payloads = PreparedPayloads::prepare(&mut document, record.definition_payloads())?;
+        let retention = PayloadRetention::for_stream(record.stream(), source.query_history());
+        let payloads = PreparedPayloads::prepare(&mut document, record.definition_payloads(), retention)?;
         Ok(Self { document, payloads })
     }
 

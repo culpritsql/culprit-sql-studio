@@ -162,7 +162,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     for interval in intervals {
         let rows = reader
             .read(
-                &catalog_sql::runtime(None, &reader.observed_native_layout().unwrap()),
+                &catalog_sql::runtime(
+                    crate::query_store::catalog_sql::HistoryStep::First,
+                    &reader.observed_native_layout().unwrap(),
+                ),
                 vec![Parameter::Integer(1000), Parameter::Integer(crate::read::integer(&interval, "id").unwrap())],
                 1000,
             )
@@ -172,20 +175,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         for definition in reader.definitions(&exported_ids, definitions::Kind::Query, 256 * 1024).await.unwrap() {
             if definition.payload.text().is_some_and(|sql| sql.contains("collector-diagnostic-canary")) {
                 assert_eq!(definition.origin, StatementOrigin::CulpritMonitoring);
-                let rows = reader
-                    .read(
-                        &catalog_sql::query_definitions(false),
-                        vec![
-                            culprit_mssql_knowledge::query_store::reads::reader::ids_parameter(std::slice::from_ref(
-                                &definition.id,
-                            ))
-                            .unwrap(),
-                            Parameter::Integer(256 * 1024),
-                        ],
-                        1,
-                    )
-                    .await
+                let (sql, params) = definitions::Kind::Query
+                    .payloads(&[definition.id.parse().unwrap()], definitions::PayloadRead::Inline(256 * 1024), false)
                     .unwrap();
+                let rows = reader.read(&sql, params, 1).await.unwrap();
                 let provenance = crate::statement_origin::read(&rows[0], rows[0].str("payload").as_deref());
                 assert_eq!(provenance.template_id, Some(crate::statement_origin::template_id(monitoring_sql)));
                 collector_visible = true;
@@ -208,7 +201,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         }
         reader
             .read(
-                &catalog_sql::waits(None, &reader.observed_native_layout().unwrap()),
+                &catalog_sql::waits(
+                    crate::query_store::catalog_sql::HistoryStep::First,
+                    &reader.observed_native_layout().unwrap(),
+                ),
                 vec![Parameter::Integer(1000), Parameter::Integer(crate::read::integer(&interval, "id").unwrap())],
                 1000,
             )
@@ -581,4 +577,37 @@ async fn session_setup_is_tagged_on_the_wire_and_retains_its_safety_settings() {
         assert_eq!(row.f64("lock_timeout"), Some(2000.0));
         drop(session);
     }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
+async fn native_plan_transfer_preserves_utf16_bytes_and_withholds_oversized_plans() {
+    use crate::query_store::payload::Payload;
+    use crate::read::ReadSession;
+    use culprit_model::plan::PayloadUnavailable;
+    let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse().unwrap();
+    let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
+    let pool = Arc::new(Pool::new(config(port, "master", &password, "culprit"), None));
+    let mut session = ReadSession::new(pool, CollectionBudget::default());
+    let sql = "SELECT /* culprit */ DATALENGTH(p.query_plan) AS source_bytes,0 AS encrypted,0 AS restricted,CASE WHEN DATALENGTH(p.query_plan)<=@P2 THEN p.query_plan END AS payload FROM (SELECT CONVERT(nvarchar(max),@P1) AS query_plan) p";
+    for repeats in [3, 32 * 1024] {
+        let raw = format!("<ShowPlanXML>{}</ShowPlanXML>", "λ🦀".repeat(repeats));
+        let n = raw.encode_utf16().count() * 2;
+        for limit in [n, n - 1] {
+            let rows = session
+                .query(sql, vec![Parameter::Text(raw.clone()), Parameter::Integer(limit as i64)], 1)
+                .await
+                .unwrap();
+            let [row] = rows.as_slice() else { panic!("expected exactly one plan") };
+            let plan = Payload::read(row, Some(n), limit).unwrap();
+            if n == limit {
+                assert_eq!(plan.text(), Some(raw.as_str()));
+                assert_eq!(row.value_bytes(), raw.len() + 3 * 16);
+            } else {
+                assert!(row.str("payload").is_none());
+                assert!(matches!(plan, Payload::Unavailable(PayloadUnavailable::Oversized)));
+            }
+        }
+    }
+    assert_eq!(session.close().await, SourceShutdown::Quiescent);
 }

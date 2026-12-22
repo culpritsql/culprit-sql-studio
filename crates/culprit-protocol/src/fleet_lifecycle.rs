@@ -65,6 +65,7 @@ pub struct FleetCollectionEvent {
 #[ts(export)]
 pub enum FleetWork {
     DiscoverIntervals,
+    ReadDefinitions,
     Capture,
     SkipCommitted,
 }

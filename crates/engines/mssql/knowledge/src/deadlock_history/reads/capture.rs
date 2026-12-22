@@ -158,15 +158,15 @@ impl<R: SqlServerSession> EventRead<R> {
     }
 
     async fn read_native(&mut self) -> Result<Vec<native::Event>> {
-        let description = self.description.as_ref().ok_or_else(invalid_data)?;
         let (from, until) = self.request.bounds;
         let limit = self.request.budget.max_snapshot_rows as usize + 1;
-        let events = match self.owner.as_ref().ok_or_else(invalid_data)? {
-            EventOwner::Database { session: Some(session), .. } => {
-                let session = session.clone();
-                let database = description.target.database().ok_or_else(invalid_data)?.database.clone();
+        let events = match self.owner.as_mut().ok_or_else(invalid_data)? {
+            EventOwner::Database { physical, session: Some(session) } => {
                 admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
-                session.events(&mut self.io, &database, &from.to_rfc3339(), &until.to_rfc3339(), limit, false).await?
+                session
+                    .events(&mut self.io, physical, &from.to_rfc3339(), &until.to_rfc3339())
+                    .await
+                    .map_err(|failure| failure.error)?
             }
             EventOwner::Database { session: None, .. } => vec![],
             EventOwner::Instance { target, .. } => {
@@ -178,6 +178,10 @@ impl<R: SqlServerSession> EventRead<R> {
         }
         Ok(events)
     }
+    fn same_positions(&self, events: &[native::Event]) -> bool {
+        self.positions.as_ref().is_some_and(|original| original.iter().eq(events.iter().map(|event| &event.position)))
+    }
+
     async fn load(&mut self) -> Result<()> {
         let events = self.read_native().await?;
         let positions = events.iter().map(|event| event.position.clone()).collect();
@@ -330,10 +334,10 @@ impl<R: SqlServerSession> EventRead<R> {
             profile.check_connection(self.io.connection_generation())?;
         }
         let database_owner = match self.owner.as_ref().ok_or_else(invalid_data)? {
-            EventOwner::Database { physical, session } => Some((physical.clone(), session.clone())),
+            EventOwner::Database { physical, session } => Some((physical.clone(), session.is_some())),
             EventOwner::Instance { .. } => None,
         };
-        if let Some((expected, original_session)) = database_owner {
+        if let Some((expected, configured)) = database_owner {
             let (database, physical) = profile::identity(&mut self.io, &self.host, self.port).await?;
             if expected != physical
                 || self.description.as_ref().is_none_or(|description| description.target.database() != Some(&database))
@@ -357,32 +361,14 @@ impl<R: SqlServerSession> EventRead<R> {
                     self.io.connection_generation(),
                 )?;
             }
-            return match original_session {
-                Some(original_session) => {
-                    admit_resources(&mut self.io).await.map_err(ReadError::into_error)?;
-                    let Some(current_session) = ConfiguredDatabaseSession::probe(&mut self.io).await? else {
-                        return Ok(false);
-                    };
-                    if current_session != original_session {
-                        return Ok(false);
-                    }
-                    let (from, until) = self.request.bounds;
-                    let limit = self.request.budget.max_snapshot_rows as usize + 1;
-                    let events = current_session
-                        .events(&mut self.io, &database.database, &from.to_rfc3339(), &until.to_rfc3339(), limit, false)
-                        .await?;
-                    if events.len() > self.request.budget.max_snapshot_rows as usize {
-                        return Err(CollectionStop::RowLimit.error());
-                    }
-
-                    Ok(self.positions.as_ref()
-                        == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()))
-                }
-                None => {
-                    let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
-
-                    Ok(current_session.is_none() && self.positions.as_deref() == Some(&[]))
-                }
+            if !configured {
+                let current_session = ConfiguredDatabaseSession::probe(&mut self.io).await?;
+                return Ok(current_session.is_none() && self.positions.as_deref() == Some(&[]));
+            }
+            return match self.read_native().await {
+                Ok(events) => Ok(self.same_positions(&events)),
+                Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
+                Err(error) => Err(error),
             };
         }
         let events = self.read_native().await?;
@@ -417,8 +403,7 @@ impl<R: SqlServerSession> EventRead<R> {
             )?;
         }
 
-        Ok(owner_matches
-            && self.positions.as_ref() == Some(&events.into_iter().map(|event| event.position).collect::<Vec<_>>()))
+        Ok(owner_matches && self.same_positions(&events))
     }
     pub async fn close(&mut self) -> SourceShutdown {
         self.retire_observation();

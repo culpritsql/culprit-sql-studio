@@ -64,7 +64,7 @@ impl<'a> AdmittedBackend<'a> {
         }
         window.check_start()?;
         self.used_route.set(route_revision.clone()).map_err(|_| locate_error!(CollectionStop::QueryLimit.error()))?;
-        Ok(FleetSourceAdmission { window, route_revision, investigation: None, profile: None })
+        Ok(FleetSourceAdmission { window, route_revision, investigation: None, profile: None, definitions: None })
     }
     pub fn used_route_revision(&self) -> Option<&str> {
         self.used_route.get().and_then(|revision| revision.as_deref())
@@ -90,6 +90,34 @@ impl<'a> AdmittedBackend<'a> {
     ) -> Result<IntervalDiscoveryPage> {
         let admission = self.context(connection, &request.budget, None)?;
         self.backend.discover(connection, request, admission).await
+    }
+    pub async fn definitions(
+        &self,
+        connection: &str,
+        request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        original_route: &str,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        let admission = self.context(connection, &request.budget, Some(original_route))?;
+        self.backend.definitions(connection, request, admission).await
+    }
+    pub async fn capture_history(
+        &self,
+        job: &super::scheduler::Job,
+        request: CollectionRequest,
+        outbox: &mut Outbox,
+        cancellation: &CancellationToken,
+        journal: &super::FleetJournal,
+    ) -> Result<(CaptureResult, Vec<culprit_protocol::query_definitions::hydration::MissingBody>)> {
+        let mut admission = self.context(&job.connection, &request.budget, None)?;
+        let index =
+            admission.route_revision.as_deref().map(|route| journal.definition_index(&job.key, route)).transpose()?;
+        admission.definitions = index.clone();
+        let capture = self.capture_admitted(&job.connection, request, outbox, cancellation, admission).await?;
+        let missing = match index {
+            Some(index) if capture.manifest.status == CollectionStatus::Complete => index.take_missing()?,
+            _ => Vec::new(),
+        };
+        Ok((capture, missing))
     }
     pub async fn capture(
         &self,

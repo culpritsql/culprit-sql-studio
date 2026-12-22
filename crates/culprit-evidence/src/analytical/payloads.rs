@@ -1,16 +1,50 @@
-//! Public references contain a bounded preview and a locator in the authenticated native row.
-//! Readback can only restore complete payloads at the exact locations the native decoder declares.
+//! All references retain their preview and native locator. A source may additionally opt
+//! its independent query and plan definitions into complete, bounded analytical storage.
 
+mod body;
+
+use self::body::Body;
 use super::schema::{ProjectedRow, activity::Activity, capture::DefinitionInventory, cell};
 use culprit_model::{Result, error_detail::DeliveryProblem, locate_error, plan::DefinitionPayload};
 use culprit_protocol::{
-    DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason,
+    CollectionBudget, DecodedProjection as Decoded, DefinitionReference, EvidenceGapReason, QueryHistoryDescription,
+    TelemetryStream,
     activity::{ACTIVITY_STATEMENT_POINTER, ActivityPoint},
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_PREVIEW_BYTES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayloadRetention {
+    Preview,
+    VersionedQuery,
+    VersionedPlan,
+}
+
+impl PayloadRetention {
+    /// The original source fixes the encoding, including when a delivery is retried.
+    pub fn for_stream(stream: TelemetryStream, history: Option<&QueryHistoryDescription>) -> Self {
+        if !history.is_some_and(QueryHistoryDescription::uses_versioned_definitions) {
+            return Self::Preview;
+        }
+        match stream {
+            TelemetryStream::QueryDefinitions => Self::VersionedQuery,
+            TelemetryStream::PlanDefinitions => Self::VersionedPlan,
+            _ => Self::Preview,
+        }
+    }
+
+    fn body_limit(self) -> Option<usize> {
+        let limits = CollectionBudget::upper_limits();
+        match self {
+            Self::Preview => None,
+            Self::VersionedQuery => Some(limits.max_sql_bytes as usize),
+            Self::VersionedPlan => Some(limits.max_plan_bytes as usize),
+        }
+    }
+}
 
 /// The public reference list retains native field order. Withdraw locators
 /// for any private subtree before attaching the inventory to a projected row.
@@ -24,10 +58,14 @@ struct Reference {
 }
 
 impl PreparedPayloads {
-    pub fn prepare<'a>(document: &mut Value, fields: impl Iterator<Item = DefinitionReference<'a>>) -> Result<Self> {
+    pub fn prepare<'a>(
+        document: &mut Value,
+        fields: impl Iterator<Item = DefinitionReference<'a>>,
+        retention: PayloadRetention,
+    ) -> Result<Self> {
         let mut references = Vec::new();
         for field in fields {
-            let mut public = payload_reference(field.payload)?;
+            let mut public = payload_reference(field.payload, retention)?;
             public["pointer"] = json!(field.pointer);
             if !document.is_null() {
                 let payload = document
@@ -71,25 +109,37 @@ impl PreparedPayloads {
     }
 }
 
-fn payload_reference(payload: &DefinitionPayload) -> Result<Value> {
+fn payload_reference(payload: &DefinitionPayload, retention: PayloadRetention) -> Result<Value> {
+    if retention != PayloadRetention::Preview && !payload.is_valid() {
+        return Err(locate_error!(invalid(), "evidence.payload_reference.integrity"));
+    }
     let Value::Object(mut reference) = cell(payload)? else {
         return Err(locate_error!(invalid(), "evidence.payload_reference.object"));
     };
     if let Some(text) = reference.remove("text") {
         let text = text.as_str().ok_or_else(|| locate_error!(invalid(), "evidence.payload_reference.text"))?;
         reference.extend(preview(text));
+        if let Some(limit) = retention.body_limit()
+            && text.len() > MAX_PREVIEW_BYTES
+        {
+            reference.insert("body".into(), cell(&Body::prepare(text, limit)?)?);
+        }
     }
     Ok(Value::Object(reference))
 }
 
-pub(super) fn preview(text: &str) -> Map<String, Value> {
+fn preview_text(text: &str) -> &str {
     let mut end = text.len().min(MAX_PREVIEW_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
+    &text[..end]
+}
+
+pub(super) fn preview(text: &str) -> Map<String, Value> {
     Map::from_iter([
         ("bytes".to_owned(), json!(text.len())),
-        ("preview".to_owned(), json!(&text[..end])),
+        ("preview".to_owned(), json!(preview_text(text))),
         ("preview_truncated".to_owned(), json!(text.len() > MAX_PREVIEW_BYTES)),
     ])
 }
@@ -99,23 +149,22 @@ pub(super) fn preview(text: &str) -> Map<String, Value> {
 pub struct PayloadInventory<'row> {
     values: &'row Map<String, Value>,
     pointers: BTreeMap<&'row str, &'row Value>,
+    retention: PayloadRetention,
 }
 
 impl<'row> PayloadInventory<'row> {
-    pub fn from_row(values: &'row Map<String, Value>) -> Result<Self> {
-        let references = DefinitionInventory::read(values)
-            .definition_payloads
-            .value()?
-            .as_array()
-            .ok_or_else(|| locate_error!(invalid()))?;
+    pub fn from_row(values: &'row Map<String, Value>, retention: PayloadRetention) -> Result<Self> {
         let mut pointers = BTreeMap::new();
-        for reference in references {
+        for reference in references(values)? {
             let pointer = reference.get("pointer").and_then(Value::as_str).ok_or_else(|| locate_error!(invalid()))?;
+            if reference.get("body").is_some() && retention == PayloadRetention::Preview {
+                return Err(locate_error!(invalid()));
+            }
             if pointers.insert(pointer, reference).is_some() {
                 return Err(locate_error!(invalid()));
             }
         }
-        Ok(Self { values, pointers })
+        Ok(Self { values, pointers, retention })
     }
 
     pub(super) fn values(&self) -> &'row Map<String, Value> {
@@ -126,7 +175,7 @@ impl<'row> PayloadInventory<'row> {
         if self.pointers.len() != 1 {
             return Err(locate_error!(invalid()));
         }
-        restore(self.pointers.get(pointer).ok_or_else(|| locate_error!(invalid()))?)
+        restore(self.pointers.get(pointer).ok_or_else(|| locate_error!(invalid()))?, self.retention)
     }
 
     pub(super) fn restore_details(&self, value: &Value, prefix: &str) -> Result<Decoded<Value>> {
@@ -140,7 +189,7 @@ impl<'row> PayloadInventory<'row> {
             if *target != **reference {
                 return Err(locate_error!(invalid()));
             }
-            let payload = match restore(reference)? {
+            let payload = match restore(reference, self.retention)? {
                 Decoded::Record(payload) => payload,
                 Decoded::Unavailable(reason) => return Ok(Decoded::Unavailable(reason)),
             };
@@ -176,28 +225,79 @@ impl<'row> PayloadInventory<'row> {
         Ok(())
     }
 }
-fn restore(reference: &Value) -> Result<Decoded<DefinitionPayload>> {
+fn references(values: &Map<String, Value>) -> Result<&[Value]> {
+    DefinitionInventory::read(values)
+        .definition_payloads
+        .value()?
+        .as_array()
+        .map(Vec::as_slice)
+        .ok_or_else(|| locate_error!(invalid()))
+}
+
+/// Charge the exact declared expansion before decoding any compressed bytes. The
+/// decoder independently enforces this length and rejects trailing data.
+pub(super) fn expanded_bytes(stream: TelemetryStream, values: &Map<String, Value>) -> Result<u64> {
+    if !matches!(stream, TelemetryStream::QueryDefinitions | TelemetryStream::PlanDefinitions) {
+        return Ok(0);
+    }
+    match references(values)? {
+        [reference] if reference["body"].get("chunks").is_some() => {
+            reference["bytes"].as_u64().ok_or_else(|| locate_error!(invalid()))
+        }
+        _ => Ok(0),
+    }
+}
+
+fn restore(reference: &Value, retention: PayloadRetention) -> Result<Decoded<DefinitionPayload>> {
     let mut payload = reference.as_object().cloned().ok_or_else(|| locate_error!(invalid()))?;
     payload.remove("pointer");
     if payload.get("state").and_then(Value::as_str) == Some("available") {
-        let truncated = payload
-            .remove("preview_truncated")
-            .and_then(|value| value.as_bool())
-            .ok_or_else(|| locate_error!(invalid()))?;
-        if truncated {
+        let Some(text) = restore_text(&mut payload, retention)? else {
             return Ok(Decoded::Unavailable(EvidenceGapReason::DetailInRecovery));
-        }
-        let text = payload.remove("preview").ok_or_else(|| locate_error!(invalid()))?;
-        let bytes = payload.remove("bytes").and_then(|value| value.as_u64()).ok_or_else(|| locate_error!(invalid()))?;
-        if text.as_str().is_none_or(|text| text.len() as u64 != bytes) {
+        };
+        if payload.insert("text".into(), Value::String(text)).is_some() {
             return Err(locate_error!(invalid()));
         }
-        payload.insert("text".into(), text);
     }
-    Ok(match serde_json::from_value::<DefinitionPayload>(Value::Object(payload)) {
-        Ok(payload) if payload.is_valid() => Decoded::Record(Box::new(payload)),
-        _ => Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired),
-    })
+    match serde_json::from_value::<DefinitionPayload>(Value::Object(payload)) {
+        Ok(payload) if payload.is_valid() => Ok(Decoded::Record(Box::new(payload))),
+        _ if retention == PayloadRetention::Preview => {
+            Ok(Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired))
+        }
+        _ => Err(locate_error!(invalid())),
+    }
+}
+
+fn restore_text(payload: &mut Map<String, Value>, retention: PayloadRetention) -> Result<Option<String>> {
+    let truncated = payload
+        .remove("preview_truncated")
+        .and_then(|value| value.as_bool())
+        .ok_or_else(|| locate_error!(invalid()))?;
+    let bytes = payload
+        .remove("bytes")
+        .and_then(|value| value.as_u64())
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .ok_or_else(|| locate_error!(invalid()))?;
+    let Some(Value::String(prefix)) = payload.remove("preview") else {
+        return Err(locate_error!(invalid()));
+    };
+    if truncated != (bytes > MAX_PREVIEW_BYTES)
+        || prefix.len() > MAX_PREVIEW_BYTES
+        || (!truncated && prefix.len() != bytes)
+    {
+        return Err(locate_error!(invalid()));
+    }
+    if !truncated {
+        return Ok(Some(prefix));
+    }
+    let Some(limit) = retention.body_limit() else { return Ok(None) };
+    let body = payload.remove("body").ok_or_else(|| locate_error!(invalid()))?;
+    let body: Body = serde_json::from_value(body).map_err(|_| locate_error!(invalid()))?;
+    let text = body.restore(bytes, limit)?;
+    if text.as_deref().is_some_and(|text| preview_text(text) != prefix) {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(text)
 }
 
 fn invalid() -> culprit_model::Error {

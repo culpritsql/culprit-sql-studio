@@ -286,13 +286,24 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_resource_history(&self, selection: ResourceHistorySelection) -> Result<ResourceHistoryCapture> {
-        telemetry::open_resource_history(self.pool.clone(), selection, self.endpoint_host.clone(), self.endpoint_port)
+    pub fn open_resource_history(
+        &self,
+        selection: ResourceHistorySelection,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<ResourceHistoryCapture> {
+        telemetry::open_resource_history(
+            self.pool.clone(),
+            selection,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+            profile,
+        )
     }
 
     pub fn open_query_history(
         &self,
         selection: HistorySelection,
+        profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<
         impl culprit_read::NativeHistoryCapture<
             Header = culprit_mssql_knowledge::query_store::history::HistoryMetadata,
@@ -301,7 +312,13 @@ impl MssqlProvider {
             Work = SourceReadMetrics,
         > + use<>,
     > {
-        telemetry::open_query_history(self.pool.clone(), selection, self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::open_query_history(
+            self.pool.clone(),
+            selection,
+            profile,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
     }
 
     pub fn open_activity_census(
@@ -538,8 +555,16 @@ impl MssqlProvider {
         &self,
         read: CatalogRead,
         budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<CatalogCapture> {
-        telemetry::open_catalog(self.pool.clone(), read, budget, self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::open_catalog(
+            self.pool.clone(),
+            read,
+            budget,
+            profile,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
     }
     pub fn open_cache_entry(
         &self,
@@ -645,15 +670,33 @@ impl MssqlProvider {
             self.endpoint_port,
         )
     }
-    pub fn open_missing_indexes(&self, budget: &culprit_protocol::CollectionBudget) -> Result<MissingIndexCapture> {
-        telemetry::open_missing_indexes(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
+    pub fn open_missing_indexes(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<MissingIndexCapture> {
+        telemetry::open_missing_indexes(
+            self.pool.clone(),
+            budget,
+            profile,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
     }
     pub fn open_query_plan(
         &self,
         point: QueryPlanPoint,
         budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<QueryPlanCapture> {
-        telemetry::open_query_plan(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
+        telemetry::open_query_plan(
+            self.pool.clone(),
+            point,
+            budget,
+            profile,
+            self.endpoint_host.clone(),
+            self.endpoint_port,
+        )
     }
     pub fn open_change_capture(
         &self,
@@ -669,8 +712,12 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_replication(&self, budget: &culprit_protocol::CollectionBudget) -> Result<ReplicationCapture> {
-        telemetry::open_replication(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
+    pub fn open_replication(
+        &self,
+        budget: &culprit_protocol::CollectionBudget,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<ReplicationCapture> {
+        telemetry::open_replication(self.pool.clone(), budget, profile, self.endpoint_host.clone(), self.endpoint_port)
     }
 
     pub fn open_extended_events(
@@ -685,11 +732,20 @@ impl MssqlProvider {
         telemetry::open_backup_history(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port)
     }
 
+    pub async fn telemetry_definitions(
+        &self,
+        request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+        telemetry::read_bodies(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
+    }
+
     pub async fn telemetry_intervals(
         &self,
         request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+        profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
-        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request).await
+        telemetry::discover(self.pool.clone(), &self.endpoint_host, self.endpoint_port, request, profile).await
     }
 }
 

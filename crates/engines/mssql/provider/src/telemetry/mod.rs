@@ -116,7 +116,7 @@ mod definition_family_tests;
 #[cfg(test)]
 mod description;
 mod discovery;
-pub(crate) use discovery::discover;
+pub(crate) use discovery::{discover, read_bodies};
 mod events;
 #[cfg(test)]
 use culprit_mssql_knowledge::operations::reads::point;

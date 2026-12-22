@@ -49,6 +49,19 @@ impl SessionBinding for NativeSessionReadWork {
     }
 }
 impl NativeSessionReadWork {
+    /// Scheduling uses the acquisition owner, which can be a physical member
+    /// behind a logical database history. Never grant a qualification from it.
+    pub fn record_cost(&self, source: &CollectionDescription, cost: &mut culprit_protocol::read_metrics::ReadCost) {
+        let Some(work) = self.as_mssql() else { return };
+        if let Some(owner) = source.query_history().and_then(|history| history.acquisition_owner.as_deref()) {
+            if owner.target == source.target {
+                work.charge(owner, cost);
+            }
+        } else if let Ok(owner) = source.activity_read_context().or_else(|_| source.snapshot_read_context()) {
+            work.charge(&owner, cost);
+        }
+    }
+
     pub fn as_mssql_mut(&mut self) -> Option<&mut MssqlSessionReadWork> {
         match self {
             Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {

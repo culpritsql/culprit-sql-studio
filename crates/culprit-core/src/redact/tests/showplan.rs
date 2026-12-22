@@ -192,12 +192,12 @@ fn only_the_declared_xml_owner_can_publish_an_xml_definition() {
 
 #[test]
 fn plan_in_matches_native_showplan_redactor_and_digests_across_document_sizes() {
-    const COMPRESS_FROM_BYTES: usize = 32 * 1024;
+    const LARGE_DOCUMENT_PADDING: usize = 32 * 1024;
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL);
     for (padding, expected_sha256) in [
         (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
-        (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
+        (LARGE_DOCUMENT_PADDING, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
     ] {
         let xml = format!(
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'statement-sample🦀'"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="'compiled-sample🦀'"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,

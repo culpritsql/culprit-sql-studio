@@ -172,7 +172,11 @@ pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result
 
 /// The source's native database counter or returned history population, without assigning shared incidents to it.
 fn report_count_line(report: &DeadlockReport) -> String {
-    if !report.has_database_scope() {
+    let retained = report.recent_only && report.counted.is_none();
+    if report.has_database_scope() && retained && report.deadlocks.is_empty() {
+        return t!("evidence.deadlocks.none_retained");
+    }
+    if !report.has_database_scope() || retained {
         return t!(
             "cli.deadlocks.history_graphs",
             n = report.deadlocks.len(),
@@ -289,6 +293,19 @@ mod tests {
             assert_eq!(report_count_line(&report), "The source returned 1 recorded deadlock graph.");
             assert_eq!(report.deadlocks.len(), 1, "the history remains available for explanation");
         }
+    }
+
+    #[test]
+    fn limited_database_windows_report_only_the_graphs_the_source_retained() {
+        let mut report = DeadlockReport {
+            scope: Some(culprit_model::MeasurementScope::Database),
+            since_hours: 24.0,
+            recent_only: true,
+            ..Default::default()
+        };
+        assert_eq!(report_count_line(&report), "No deadlock graphs were retained for this window.");
+        report.deadlocks.push(Deadlock::new("source", None, vec![], vec![]));
+        assert_eq!(report_count_line(&report), "The source returned 1 recorded deadlock graph.");
     }
 
     #[test]

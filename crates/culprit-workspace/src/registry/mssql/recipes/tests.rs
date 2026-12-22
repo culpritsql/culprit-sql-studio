@@ -45,10 +45,10 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.resource-history", 4),
             ("mssql.managed-instance-resource-history", 2),
             ("mssql.pool-resource-history", 2),
-            ("mssql.deadlock-history", 3),
+            ("mssql.deadlock-history", 4),
             ("mssql.system-health-deadlocks", 3),
             ("mssql.activity", 8),
-            ("mssql.blocking", 3),
+            ("mssql.blocking", 4),
             ("mssql.page-wait-targets", 4),
             ("mssql.page-wait-tasks", 5),
             ("mssql.shared-tempdb-page-wait-targets", 5),
@@ -291,7 +291,7 @@ fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
 }
 
 #[test]
-fn caller_defaults_do_not_silently_cap_an_explicit_larger_history_capture() {
+fn query_history_caps_native_work_and_preserves_a_stricter_caller_budget() {
     let recipe = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.query-history").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -300,7 +300,16 @@ fn caller_defaults_do_not_silently_cap_an_explicit_larger_history_capture() {
     };
     assert!(request.validate().is_ok());
     assert!(request.budget.max_snapshot_rows > CollectionBudget::default().max_snapshot_rows);
-    assert_eq!(recipe.bounded_request(&request).budget, request.budget);
+    let bounded = recipe.bounded_request(&request).budget;
+    assert_eq!(bounded, recipe.descriptor().budget);
+    assert_eq!(bounded.max_queries, 128);
+    assert_eq!(bounded.statement_timeout_ms, 1_500);
+    assert_eq!(bounded.total_timeout_ms, 15_000);
+    let mut strict = request.clone();
+    strict.budget = bounded;
+    strict.budget.max_queries = 11;
+    strict.budget.max_pages = 2;
+    assert_eq!(recipe.bounded_request(&strict).budget, strict.budget);
     let source = unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
 }
@@ -743,12 +752,12 @@ fn numa_node_recipe_is_one_explicit_shared_instance_profile_with_setup_inside_it
 }
 
 #[test]
-fn pool_current_wait_recipe_is_closed_bounded_unqualified_and_distinct_from_database_baseline() {
+fn pool_current_wait_baseline_is_bounded_and_distinct_from_database_waits() {
     let all = declarations();
     let recipe = all.iter().find(|recipe| recipe.id == "mssql.pool-wait-counters").unwrap();
     assert_eq!(recipe.version, 1);
-    assert_eq!(recipe.purpose, RecipePurpose::Investigation);
-    assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
+    assert_eq!(recipe.purpose, RecipePurpose::Baseline);
+    assert!(matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_)));
     assert_eq!(recipe.subjects, vec![RecipeSubject::Shared(SharedResourceKind::Pool)]);
     assert_eq!(recipe.budget.max_queries, 8);
     assert_eq!(recipe.budget.max_snapshot_rows, 500);
@@ -852,7 +861,7 @@ fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admissio
 }
 
 #[test]
-fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_approval() {
+fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_caller_limits() {
     use culprit_mssql::dataset::LocalResourceRead;
     let catalogs = REGISTRATIONS
         .iter()
@@ -864,19 +873,25 @@ fn durable_catalogs_share_one_truthful_setup_inclusive_envelope_without_cost_app
     assert_eq!(catalogs.len(), 11);
     for catalog in catalogs {
         let declaration = catalog.descriptor();
-        assert_eq!(declaration.admission, RecipeAdmission::Unqualified);
+        assert!(matches!(declaration.admission, RecipeAdmission::BuiltinSafety(_)), "{}", declaration.id);
         assert_eq!(declaration.purpose, RecipePurpose::Baseline);
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
-        assert_eq!(declaration.budget.max_queries, 13, "{}", declaration.id);
         assert_eq!(catalog.native.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
+        let paged =
+            matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics);
+        assert_eq!(declaration.budget.max_queries, if paged { 31 } else { 13 }, "{}", declaration.id);
         let caller = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget { max_queries: 12, statement_timeout_ms: 100, ..CollectionBudget::default() },
         };
         let selected = catalog.bounded_request(&caller);
-        assert_eq!(selected.budget, caller.budget, "a source declaration cannot replace a stricter caller");
+        assert_eq!(selected.budget, caller.budget.intersection(&declaration.budget));
+        assert_eq!(selected.budget.max_queries, 12);
+        assert_eq!(selected.budget.statement_timeout_ms, 100);
+        assert_eq!(selected.budget.page_rows, 250);
+        assert_eq!(selected.budget.total_bytes, 32 * 1024 * 1024);
     }
 }
 

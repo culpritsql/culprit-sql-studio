@@ -70,19 +70,6 @@ pub fn forced_plans_sql(with_forcing: bool) -> String {
     )
 }
 
-pub fn cache_summary(database: &str) -> String {
-    format!(
-        r#"SELECT COUNT_BIG(*) AS total_plans,COUNT_BIG(cp.size_in_bytes) AS known_sizes,
- SUM(CAST(cp.size_in_bytes AS bigint)) AS total_bytes,
- SUM(CASE WHEN cp.usecounts=1 AND cp.objtype='Adhoc' THEN CAST(1 AS bigint) ELSE 0 END) AS adhoc_lookup_one_entries,
- SUM(CASE WHEN cp.usecounts=1 AND cp.objtype='Adhoc' THEN CAST(cp.size_in_bytes AS bigint) ELSE 0 END) AS adhoc_lookup_one_bytes,
- SUM(CASE WHEN cp.usecounts=1 AND cp.objtype='Prepared' THEN CAST(1 AS bigint) ELSE 0 END) AS prepared_lookup_one_entries,
- SUM(CASE WHEN cp.usecounts=1 AND cp.objtype='Prepared' THEN CAST(cp.size_in_bytes AS bigint) ELSE 0 END) AS prepared_lookup_one_bytes
- FROM sys.dm_exec_cached_plans cp CROSS APPLY sys.dm_exec_plan_attributes(cp.plan_handle) pa
- WHERE {database} OPTION(MAXDOP 1)"#
-    )
-}
-
 /// A bound Query Store membership predicate shared by runtime and wait reads.
 pub struct IntervalFilter {
     pub declaration: &'static str,

@@ -262,6 +262,23 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
     pub fn state(&self, binding: NativeReadOwnerBinding) -> NativeReadWorkState {
         NativeReadWorkState::from_evidence(self.settlement, self.issue, binding)
     }
+
+    /// Only a settled interval on this capture's actual member may extend a pool's rest.
+    /// Qualification accounting and user-facing evidence have their own proof rules.
+    pub fn charge(&self, owner: &NativeReadContext, cost: &mut culprit_protocol::read_metrics::ReadCost) {
+        let source = SessionReadSource { target: &owner.target, partition: &owner.partition };
+        let binding = self.owner_binding(Some(source), || owner.database_writable);
+        if !owner.has_qualified_local_owner()
+            || !self.is_valid(|_| false)
+            || self.state(binding) != NativeReadWorkState::Settled
+        {
+            return;
+        }
+        if let Some(interval) = self.interval_summary(NativeReadWorkState::Settled) {
+            cost.cpu_ms = interval.cpu_ms.as_deref().and_then(count);
+            cost.logical_reads = interval.logical_reads.as_deref().and_then(count);
+        }
+    }
     pub fn summary(&self, reference: String, binding: NativeReadOwnerBinding) -> NativeSessionReadSummary {
         let state = self.state(binding);
         NativeSessionReadSummary {

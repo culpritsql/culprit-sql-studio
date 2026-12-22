@@ -28,6 +28,6 @@ waits: QueryWaitSemantics | null,
  */
 dimensions: { [key in string]: Array<string> }, 
 /**
- * Audit facts interpreted by the native adapter, never by common collection or delivery policy.
+ * Native audit facts and the reserved, source-declared definition mode.
  */
 native_properties: { [key in string]: string }, };

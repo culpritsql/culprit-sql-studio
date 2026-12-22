@@ -102,6 +102,28 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn database_report_requires_an_active_intact_target_before_showing_empty_recent_history() {
+        use super::database::tests::{configuration, ring, target};
+        let server = Rec::of(&[
+            ("edition", Val::Int(5)),
+            ("db", Val::Text("shop".into())),
+            ("observed_at", Val::Text("2020-01-01T07:00:00Z".into())),
+        ]);
+        let mut missing = FakeRead::new(vec![Ok(vec![server.clone()]), Ok(vec![])]);
+        let report = recent(&mut missing, 1.0).await.unwrap();
+        assert_eq!(report.scope, None);
+        assert!(report.note.unwrap().contains(&t!("provider.mssql.deadlocks.session_required")));
+        assert_eq!(missing.calls.len(), 2);
+
+        for (row, scope) in [(ring(&[], 0, 1), None), (target(&[]), Some(MeasurementScope::Database))] {
+            let mut io = FakeRead::new(vec![Ok(vec![server.clone()]), Ok(vec![configuration()]), Ok(vec![row])]);
+            let report = recent(&mut io, 1.0).await.unwrap();
+            assert_eq!(report.scope, scope);
+            assert!(report.recent_only && report.deadlocks.is_empty());
+        }
+    }
+
+    #[tokio::test]
     async fn unavailable_relative_or_changed_file_configuration_does_not_claim_empty_server_history() {
         use crate::resources::test_support::replace;
         for configuration in
@@ -136,7 +158,7 @@ pub(crate) mod tests {
             ("db", Val::Text("sample".into())),
             ("observed_at", Val::Text("2026-10-11T12:10:00Z".into())),
         ]);
-        let target = Rec::of(&[("target_bytes", Val::Int(xml.len() as i64)), ("target_xml", Val::Text(xml.into()))]);
+        let target = database::tests::target_xml(xml);
         let mut io =
             FakeRead::new(vec![Ok(vec![server]), Ok(vec![database::tests::configuration()]), Ok(vec![target])]);
         let report = recent(&mut io, 1.0).await.unwrap();

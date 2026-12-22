@@ -10,15 +10,16 @@ use culprit_mssql_knowledge::query_store::{
     reads::history::HistoryRead,
 };
 use culprit_protocol::{SourceShutdown, TelemetryStream};
-use culprit_read::NativeHistoryCapture;
+use culprit_read::{NativeHistoryCapture, NativeProfileGuard};
 use std::sync::Arc;
 pub(crate) fn open(
     pool: Arc<Pool>,
     request: HistorySelection,
+    profile: Option<NativeProfileGuard>,
     host: String,
     port: u16,
 ) -> Result<HistoryReader<ReadSession>> {
-    let session = ReadSession::collection(pool, request.budget().clone())?;
+    let session = ReadSession::collection_with_profile(pool, request.budget().clone(), profile)?;
     Ok(HistoryReader::with_io(session, request, host, port))
 }
 

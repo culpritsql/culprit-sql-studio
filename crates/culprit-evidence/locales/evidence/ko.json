@@ -14,7 +14,9 @@
       "artifact.ui.slice": "11331a106138112df6b3dd4665aa5be4ca8a7a50c55a0cb57123024dac8248e0",
       "artifact.ui.title": "8527c4c77b8ed6f87ca73999f584393201dc519ce01079e3a297fa5edbb37f40",
       "artifact.ui.unavailable": "acaa2ced4561462ab22f82addcf3f5468d4127359adf4b6b87cd2e3d510cabbc",
-      "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d"
+      "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d",
+      "evidence.deadlocks.limited_history": "03585269021008f14d99a6334a722a4f5737100d3aca2b1bcfadfef21ce2b277",
+      "evidence.deadlocks.none_retained": "c8d8f688b79c466f4f29f23eacc4fffd8e974f0257af8d4796404a7eba45ccb6"
     }
   },
   "artifact.kind.plan": "실행 계획",
@@ -30,5 +32,7 @@
   "artifact.ui.slice": "전체 SQL 구문이나 실행 계획이 아닌 페이로드 일부입니다.",
   "artifact.ui.title": "원본 SQL 및 실행 계획",
   "artifact.ui.unavailable": "이 원본 페이로드는 사용할 수 없거나 제한되어 있습니다.",
-  "evidence.deadlocks.database_scope": "이 소스는 현재 데이터베이스의 교착 상태 횟수를 확정하지 못합니다. 기록된 사고 내역은 교착 상태 기록에서 확인할 수 있습니다."
+  "evidence.deadlocks.database_scope": "이 소스는 현재 데이터베이스의 교착 상태 횟수를 확정하지 못합니다. 기록된 사고 내역은 교착 상태 기록에서 확인할 수 있습니다.",
+  "evidence.deadlocks.limited_history": "보존된 기록에 일부 교착 상태가 누락되었을 수 있습니다.",
+  "evidence.deadlocks.none_retained": "이 기간에 보존된 교착 상태 그래프가 없습니다."
 }

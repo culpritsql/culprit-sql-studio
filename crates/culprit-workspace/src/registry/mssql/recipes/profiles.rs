@@ -1,43 +1,25 @@
-//! Profile-backed SQL Server readers installed by Workspace.
+//! Use the registered constructor for both the advertised selector and its admitted baseline.
 use super::super::MssqlBinding;
+use super::{Constructor, MssqlFrozenKind, REGISTRATIONS};
 use crate::SourceProfileAdmission;
-use culprit_core::telemetry::NativeDataset;
-use culprit_core::telemetry::{
-    CollectionRequest, RecipeSelector, SnapshotDataset, TelemetryCollection, TelemetrySource,
-};
-use culprit_model::{Error, ErrorCode, Result, t};
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_mssql_provider::CounterRead;
-
-#[derive(Clone, Copy)]
-enum ProfileRead {
-    Activity,
-    Cleanup,
-    Settings,
-    Deadlock,
-    Counters(CounterRead),
-    Operational,
-}
-
-const PROFILE_READS: &[(TelemetryCollection, ProfileRead)] = &[
-    (TelemetryCollection::Activity, ProfileRead::Activity),
-    (TelemetryCollection::DeadlockHistory, ProfileRead::Deadlock),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Cleanup), ProfileRead::Cleanup),
-    (
-        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
-        ProfileRead::Counters(CounterRead::MemoryFailures),
-    ),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Operational), ProfileRead::Operational),
-    (TelemetryCollection::Snapshot(SnapshotDataset::Settings), ProfileRead::Settings),
-    (
-        TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
-        ProfileRead::Counters(CounterRead::Waits),
-    ),
-];
+use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
+#[cfg(feature = "collector")]
+use culprit_core::telemetry::{RecipeAdmission, RecipeSelector};
+use culprit_model::Result;
+use culprit_protocol::{CollectionStop, RecipePurpose};
 
 #[cfg(feature = "collector")]
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
-    PROFILE_READS.iter().map(|(collection, _)| RecipeSelector::Collection(*collection)).collect()
+    let mut selectors = Vec::new();
+    for recipe in super::registered_declarations() {
+        if recipe.purpose == RecipePurpose::Baseline
+            && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+            && !selectors.contains(&recipe.selector)
+        {
+            selectors.push(recipe.selector.clone());
+        }
+    }
+    selectors
 }
 
 pub(in crate::registry::mssql) fn profile_source(
@@ -45,19 +27,33 @@ pub(in crate::registry::mssql) fn profile_source(
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
+    let refused = || CollectionStop::SourceChanged.error();
     let selector = profile.selector();
-    let (_, read) = PROFILE_READS
+    let registration = REGISTRATIONS
         .iter()
-        .find(|(collection, _)| selector == RecipeSelector::Collection(*collection))
-        .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("collection.unsupported")))?;
-    match read {
-        ProfileRead::Activity => binding.census_source(request, Some(profile)),
-        ProfileRead::Settings => binding.settings_source(request, Some(profile)),
-        ProfileRead::Cleanup => binding.cleanup_source(request, Some(profile)),
-        ProfileRead::Deadlock => {
-            binding.deadlock_source(request, super::deadlock_selection(request, true)?, Some(profile))
+        .find(|registration| {
+            registration.purpose == RecipePurpose::Baseline
+                && profile.builtin_policy().is_none_or(|policy| registration.native.id == policy.recipe_id)
+                && registration.selector == selector
+                && registration.accepts(request)
+        })
+        .ok_or_else(refused)?;
+    let profile = Some(profile);
+    match registration.constructor {
+        Constructor::Catalog(read) => binding.catalog_source(read, request, profile),
+        Constructor::QueryHistory => binding.query_history_source(request, super::history_selection(request)?, profile),
+        Constructor::ResourceHistory => {
+            binding.resource_history_source(request, super::resource_history_selection(request)?, profile)
         }
-        ProfileRead::Counters(point) => binding.counter_source(*point, request, Some(profile)),
-        ProfileRead::Operational => binding.operational_source(request, Some(profile)),
+        Constructor::Deadlocks => binding.deadlock_source(request, super::deadlock_selection(request, true)?, profile),
+        Constructor::Frozen(MssqlFrozenKind::MissingIndexes) => binding.missing_indexes_source(request, profile),
+        Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)) => binding.query_plan_source(point, request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Replication) => binding.replication_source(request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Census) => binding.census_source(request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Settings) => binding.settings_source(request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Cleanup) => binding.cleanup_source(request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Counters(point)) => binding.counter_source(point, request, profile),
+        Constructor::Frozen(MssqlFrozenKind::Operational) => binding.operational_source(request, profile),
+        _ => Err(refused()),
     }
 }

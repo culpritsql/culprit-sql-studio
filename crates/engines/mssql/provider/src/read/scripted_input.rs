@@ -22,6 +22,7 @@ pub(crate) struct FakeRead {
     query_limit: Option<u32>,
     generation: Option<u64>,
     generation_change_at: Option<u32>,
+    profile: Option<culprit_read::NativeProfileGuard>,
 }
 impl FakeRead {
     pub(crate) fn admit_dispatch(&self) -> ReadResult<()> {
@@ -44,6 +45,7 @@ impl FakeRead {
             query_limit: None,
             generation: None,
             generation_change_at: None,
+            profile: None,
         }
     }
     #[cfg(test)]
@@ -54,6 +56,11 @@ impl FakeRead {
     }
     pub(crate) fn with_generation(mut self, generation: u64) -> Self {
         self.generation = Some(generation);
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_profile(mut self, profile: culprit_read::NativeProfileGuard) -> Self {
+        self.profile = Some(profile);
         self
     }
     #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
@@ -68,6 +75,10 @@ impl FakeRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for FakeRead {
+    fn read_binding(&self) -> Option<&dyn culprit_protocol::text_query::ReadBinding> {
+        self.profile.as_ref().map(|guard| guard as &dyn culprit_protocol::text_query::ReadBinding)
+    }
+
     fn engine(&self) -> culprit_model::Engine {
         crate::conn::standalone_owner()
     }

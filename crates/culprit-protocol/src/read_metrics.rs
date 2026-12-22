@@ -16,6 +16,16 @@ pub enum NativeReadSettlement {
     Unconfirmed,
 }
 
+/// A settled operation's observed work, used only to extend background scheduling delays.
+/// Missing counters cannot establish a zero-cost read or grant a native approval.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ReadCost {
+    pub statements: u32,
+    pub bytes: Option<u64>,
+    pub cpu_ms: Option<u64>,
+    pub logical_reads: Option<u64>,
+}
+
 /// Client observations from the reader. A host can attach independent native session measurements.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct ClientReadMetrics {

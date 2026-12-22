@@ -52,8 +52,11 @@ async fn full_scan_uses_bounded_readers_and_retains_schema_and_workload() {
 
 async fn verify_statistics_catalog_change(pool: &Arc<Pool>) {
     use crate::read::{Parameter, ReadError};
-    let sql = crate::statistics::select_sql()
-        .replace("IF EXISTS(", "CREATE TABLE dbo.statistics_catalog_drift(id int); IF EXISTS(");
+    // The drift guard compares the selected statistics. A heap with no statistics
+    // would leave that population unchanged.
+    let select = crate::statistics::select_sql();
+    let (staged, recheck) = select.split_once("IF EXISTS(").expect("statistics catalog recheck");
+    let sql = format!("{staged}CREATE TABLE dbo.statistics_catalog_drift(id int PRIMARY KEY); IF EXISTS({recheck}");
     let error = pool
         .observe(|reader| {
             Box::pin(async move {

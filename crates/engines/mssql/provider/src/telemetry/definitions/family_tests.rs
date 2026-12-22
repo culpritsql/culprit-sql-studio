@@ -112,7 +112,7 @@ async fn family_is_exported_with_the_original_child_definition_without_parent_ru
     let payload = &reader.read.session().calls[13];
     assert!(payload.sql.contains("v.query_variant_query_id=ids.id"));
     assert!(!payload.sql.contains("query_store_runtime_stats"));
-    assert!(matches!(&payload.parameters[0], Parameter::Text(ids) if ids == "<ids><id id=\"3\"/></ids>"));
+    assert_eq!(payload.parameters[0], Parameter::Integer(3));
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 

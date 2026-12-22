@@ -17,7 +17,7 @@ use culprit_mssql_knowledge::resources::reads::history::capture::{
 use culprit_protocol::{CollectionBudget, SourceShutdown, TelemetryStream};
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, CollectionSubject, CollectionTarget};
-use culprit_read::NativeHistoryCapture;
+use culprit_read::{NativeHistoryCapture, NativeProfileGuard};
 use std::sync::Arc;
 mod discovery;
 pub(crate) use discovery::discover_resources;
@@ -43,8 +43,12 @@ pub(crate) fn open(
     selection: ResourceHistorySelection,
     host: String,
     port: u16,
+    profile: Option<NativeProfileGuard>,
 ) -> Result<ResourceHistoryCapture> {
-    let session = Session::collection(pool, selection.budget().clone())?;
+    let budget = selection.budget();
+    let limit = culprit_mssql_knowledge::capture_recipes::limits::RESOURCE_HISTORY;
+    let bounded = crate::capture_budgets::bind(limit, budget);
+    let session = Session::bounded_collection(pool, budget, bounded, profile)?;
     if selection.is_database() {
         Ok(Box::new(ResourceReader::new(session, selection, DatabaseScope::new(host, port))))
     } else {

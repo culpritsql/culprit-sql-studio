@@ -1,4 +1,4 @@
-import { databaseDeadlockGraphCount } from "../../lib/deadlock-scope";
+import { databaseDeadlockGraphCount, emptyRetainedWindow } from "../../lib/deadlock-scope";
 import { ChevronRight, Copy, FileText, RefreshCw } from "lucide-react";
 import { Prose } from "@culpritsql/plan-viewer";
 import { createContext, useContext, useMemo, type MouseEvent, type ReactNode } from "react";
@@ -258,8 +258,10 @@ export function SignalsTile({
 
 export function DeadlocksTile({ tile, report }: { tile: Tile; report: Report }) {
   const d = report.snapshot.deadlocks;
-  if (databaseDeadlockGraphCount(d) === null) {
-    return <Frame tile={{ ...tile, status: "unavailable", takeaway: t("ui.dashboard.deadlocks.not_counted"), detail: d?.note ?? null, metrics: [], items: [], fix_sql: null }} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs} />;
+  const limited = emptyRetainedWindow(d);
+  if (databaseDeadlockGraphCount(d) === null || limited) {
+    const summary = limited ?? { takeaway: t("ui.dashboard.deadlocks.not_counted"), detail: d?.note ?? null };
+    return <Frame tile={{ ...tile, ...summary, status: limited ? "info" : "unavailable", metrics: [], items: [], fix_sql: null }} action={t("ui.dashboard.action.deadlocks")} onOpen={openDeadlockGraphs} />;
   }
   if (tile.status === "unavailable" || !d) return <Frame tile={tile} />;
   if (d.counted != null && d.deadlocks.length === 0) {

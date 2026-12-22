@@ -87,7 +87,9 @@ impl HistorySettings {
     }
 
     pub fn native_properties(&self) -> BTreeMap<String, String> {
+        use culprit_protocol::QueryHistoryDescription;
         [
+            (QueryHistoryDescription::DEFINITION_MODE.into(), QueryHistoryDescription::VERSIONED_DEFINITIONS.into()),
             ("capture_mode".into(), self.capture_mode.clone()),
             ("runtime_replica_dimension".into(), self.layout.partitioned.to_string()),
             ("tempdb_metric_available".into(), self.layout.tempdb.to_string()),

@@ -91,7 +91,7 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
 #[test]
 fn native_wait_query_projects_original_fragment_fields_without_grouping_or_extra_statement() {
     let layout = super::super::layout::NativeLayout::decode(&super::super::window_sql::tests::layout_row()).unwrap();
-    let sql = super::super::catalog_sql::waits(None, &layout);
+    let sql = super::super::catalog_sql::waits(crate::query_store::catalog_sql::HistoryStep::First, &layout);
     for field in ["wait_category_desc", "execution_type_desc", "last_query_wait_time_ms", "stdev_query_wait_time_ms"] {
         assert!(sql.contains(field), "{field}");
     }

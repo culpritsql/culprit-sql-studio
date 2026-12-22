@@ -39,6 +39,25 @@ fn now() -> DateTime<Utc> {
     parse_time("2026-11-10T12:00:00Z").unwrap()
 }
 #[test]
+fn fresh_resource_windows_lag_publication_and_join_the_previous_checkpoint() {
+    let mut schedule = schedule();
+    let request_at =
+        |checkpoint, at| request(&schedule, &CollectionSubject::Database, checkpoint, at).unwrap().0.bounds().unwrap();
+    let initial = Checkpoint::default();
+    let (from, until) = request_at(&initial, now());
+    assert_eq!(until, now() - TimeDelta::seconds(60));
+    assert_eq!(from, until - TimeDelta::seconds(330));
+    let checkpoint = Checkpoint { last_until: Some(until.to_rfc3339()), ..Default::default() };
+    let (next, end) = request_at(&checkpoint, now() + TimeDelta::seconds(60));
+    assert_eq!(next, until - TimeDelta::seconds(30));
+    assert_eq!(end, now());
+
+    schedule.collection = ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 0 };
+    let (deadlocks, _) = request(&schedule, &CollectionSubject::Database, &Checkpoint::default(), now()).unwrap();
+    assert_eq!(deadlocks.bounds().unwrap().1, now() - EVENT_PUBLICATION_MARGIN);
+}
+
+#[test]
 fn rolling_windows_retain_overlap_and_backfill_a_bounded_oldest_window() {
     let checkpoint = Checkpoint { last_until: Some("2026-11-10T11:00:00Z".into()), ..Default::default() };
     let (request, gap) = request(&schedule(), &CollectionSubject::Database, &checkpoint, now()).unwrap();

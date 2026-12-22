@@ -8,9 +8,9 @@ use crate::{
 use culprit_model::{Result, time::ObservationBounds};
 use culprit_protocol::{CollectionBudget, CollectionStop};
 
-// Existing worst-case MI: 3 initial + 2 AG + 1 geo + 3 frame recheck + 3 final = 12 reader dispatches.
+// Worst-case MI: 3 initial + 1 pressure + 2 AG + 1 geo + 3 frame recheck + 3 final.
 // Azure HS: 2 initial + 1 pressure + 1 geo + 1 layout + 1 topology + 1 frame + 1 final + 1 topology final = 9 (+1 local-state data query when that native layout is available).
-const MAX_READER_QUERIES: u32 = 12;
+const MAX_READER_QUERIES: u32 = 13;
 
 pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
     caller.intersection(&CollectionBudget {
@@ -26,7 +26,13 @@ pub struct Capture {
     limit: usize,
     host: String,
     port: u16,
-    original: Option<(Context, Option<crate::replication::reads::authority::Witness>)>,
+    original: Option<Observation>,
+}
+
+struct Observation {
+    owner: Context,
+    observed_until: String,
+    witness: Option<crate::replication::reads::authority::Witness>,
 }
 
 impl Capture {
@@ -39,11 +45,24 @@ impl crate::session::FrozenDeclaration for Capture {
     type Frame = ReplicationFrame;
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<ReplicationFrame> {
         self.original = None;
+        if let Some(guard) = io.read_binding() {
+            guard.ensure_active()?;
+        }
         let before = Context::read(io, &self.host, self.port).await?;
+        if let Some(guard) = io.read_binding() {
+            if !before.is_qualified() {
+                return Err(CollectionStop::SourceChanged.error());
+            }
+            guard.bind_native(&before.completed(&before)?, io.connection_generation())?;
+        }
         // Azure keeps its native pressure fence. This source-specific route does not relax the generic state
         // adapter's platform/role policy, and boxed SQL/MI never parse an Azure-only pressure view here.
         if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
             crate::resources::reads::admission::admit_resources(io).await.map_err(ReadError::into_error)?;
+        } else if io.read_binding().is_some() {
+            crate::resources::reads::instance_admission::admit_instance_resources(io)
+                .await
+                .map_err(ReadError::into_error)?;
         }
         let mut observed = crate::replication::reads::read_selected(io, before.activity.edition, self.limit).await?;
         let (scope, authority) = if before.activity.edition == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {
@@ -57,6 +76,9 @@ impl crate::session::FrozenDeclaration for Capture {
             (None, None)
         };
         let after = before.recheck(io, &self.host, self.port).await?;
+        if io.read_binding().is_some() && !before.same_source(&after) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
         let context = before.completed(&after)?;
         let (rows, sources) = observed.into_records(
             before.is_qualified() && after.is_qualified(),
@@ -68,20 +90,28 @@ impl crate::session::FrozenDeclaration for Capture {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        self.original = Some((after, authority));
+        self.original =
+            Some(Observation { owner: before, observed_until: context.observed_until.clone(), witness: authority });
         Ok(ReplicationFrame { context, scope, rows, sources })
     }
 
     async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool> {
-        let (owner, authority) = self.original.as_ref().ok_or_else(invalid_data)?;
+        let Observation { owner, observed_until, witness } = self.original.as_ref().ok_or_else(invalid_data)?;
         let after = owner.recheck(io, &self.host, self.port).await?;
-        match owner.completed(&after) {
-            Ok(_) => match authority {
-                Some(witness) => witness.verify(io, &after).await,
-                None => Ok(true),
-            },
-            Err(error) if CollectionStop::from_error(&error) == CollectionStop::SourceChanged => Ok(false),
-            Err(error) => Err(error),
+        if !owner.same_observed_source(&after) || ObservationBounds::new(observed_until, &after.activity.at).is_none() {
+            return Ok(false);
         }
+        if let Some(witness) = witness
+            && !witness.verify(io, &after).await?
+        {
+            return Ok(false);
+        }
+        if let Some(guard) = io.read_binding() {
+            if !owner.same_source(&after) {
+                return Ok(false);
+            }
+            guard.verify_final(&owner.completed(&after)?, io.connection_generation())?;
+        }
+        Ok(true)
     }
 }

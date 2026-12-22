@@ -6,7 +6,7 @@ use culprit_protocol::{DecodedProjection as Decoded, EvidenceGapReason, Telemetr
 use serde_json::{Map, Value, json};
 
 use culprit_evidence::analytical::{
-    payloads::PayloadInventory,
+    payloads::{PayloadInventory, PayloadRetention},
     schema::{
         activity::Activity,
         control::Connection,
@@ -23,7 +23,8 @@ pub fn decode_record(
     stream: TelemetryStream,
     values: &Map<String, Value>,
 ) -> Result<Decoded<TelemetryRecord>> {
-    let payloads = PayloadInventory::from_row(values)?;
+    let retention = PayloadRetention::for_stream(stream, source.query_history());
+    let payloads = PayloadInventory::from_row(values, retention)?;
     let native = match stream {
         TelemetryStream::ResourceSamples => Decoded::Record(Box::new(resources(source, values)?)),
         TelemetryStream::WaitCounterSamples => {

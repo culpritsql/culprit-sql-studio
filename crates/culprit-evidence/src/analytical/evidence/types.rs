@@ -101,7 +101,8 @@ pub struct EvidenceReadBudget {
     pub page_bytes: u32,
     pub max_rows: u32,
     pub max_queries: u32,
-    /// Cumulative complete native query response bodies, including metadata and completion frames.
+    /// Bounds the native response (including completion frames) and the expanded definitions
+    /// across all pages. A session charges the larger of the two totals before its next read.
     pub max_bytes: u64,
     pub max_proof_bytes: u64,
     /// Maximum caller wait for the whole read; native transports retain their own server/HTTP ceilings.
@@ -152,6 +153,8 @@ pub struct EvidenceReadMetrics {
     pub pages: u32,
     pub returned_rows: u32,
     pub response_bytes: u64,
+    /// Uncompressed size of the compressed definition bodies admitted by the decoder.
+    pub expanded_bytes: u64,
     pub proof_bytes: u64,
     pub recovery_objects: u32,
     pub recovery_bytes: u64,

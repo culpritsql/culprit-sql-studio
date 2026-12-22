@@ -3,6 +3,23 @@
 use crate::{row::invalid_data, sql_time::utc_local_iso};
 use culprit_model::Result;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogWindow {
+    FromStart,
+    Seek,
+}
+
+impl CatalogWindow {
+    fn predicate(self, parent: &str, member: &str) -> String {
+        match self {
+            Self::FromStart => String::new(),
+            Self::Seek => {
+                format!("AND ({parent}>CONVERT(int,@P2) OR ({parent}=CONVERT(int,@P2) AND {member}>CONVERT(int,@P3)))")
+            }
+        }
+    }
+}
+
 pub fn foreign_keys() -> String {
     format!(
         r#"
@@ -31,35 +48,49 @@ ORDER BY fk.object_id OPTION(MAXDOP 1)
     )
 }
 pub const CATALOG_CHANGED: &str = "culprit_statistics_catalog_changed";
-const TABLE_METADATA: &str =
-    "SELECT t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized
- FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE t.is_ms_shipped=0";
-
-pub fn statistics(display_updated: &str) -> String {
+// Limit the statistics themselves. A table may have no statistics or many of them.
+fn statistics_metadata(window: CatalogWindow) -> String {
+    let predicate = window.predicate("t.object_id", "st.stats_id");
     format!(
         r#"
-SELECT * INTO #culprit_stat_tables FROM ({TABLE_METADATA}) visible OPTION(MAXDOP 1);
-CREATE UNIQUE CLUSTERED INDEX object_id ON #culprit_stat_tables(object_id);
+SELECT TOP (@P1) t.object_id,t.create_date,t.name AS table_name,s.name AS schema_name,t.is_memory_optimized,
+ st.stats_id,st.name AS stats_name,st.auto_created,st.user_created,st.no_recompute
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
+JOIN sys.stats st ON st.object_id=t.object_id
+WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,st.stats_id"#
+    )
+}
 
-SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,
+pub(crate) fn statistics(display_updated: &str, window: CatalogWindow) -> String {
+    let metadata = statistics_metadata(window);
+    format!(
+        r#"
+SELECT object_id,create_date,table_name,schema_name,is_memory_optimized,
+ stats_id,stats_name,auto_created,user_created,no_recompute
+INTO #culprit_stats FROM ({metadata}) visible OPTION(MAXDOP 1);
+
+SELECT DB_ID() AS database_id,t.object_id,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
- t.schema_name,t.table_name,st.stats_id,st.name AS stats_name,
- st.auto_created,st.user_created,st.no_recompute,t.is_memory_optimized,
+ t.schema_name,t.table_name,t.stats_id,t.stats_name,
+ t.auto_created,t.user_created,t.no_recompute,t.is_memory_optimized,
  CASE WHEN sp.stats_id IS NULL THEN 0 ELSE 1 END AS properties_available,
  CONVERT(varchar(40),sp.last_updated,126) AS last_updated_without_offset,
  {display_updated} AS display_updated_at,
  sp.rows,sp.rows_sampled,sp.steps,sp.unfiltered_rows,sp.modification_counter
-FROM #culprit_stat_tables t JOIN sys.stats st ON st.object_id=t.object_id
-OUTER APPLY sys.dm_db_stats_properties(st.object_id,st.stats_id) sp
-ORDER BY t.object_id,st.stats_id OPTION(MAXDOP 1);
+FROM #culprit_stats t
+OUTER APPLY sys.dm_db_stats_properties(t.object_id,t.stats_id) sp
+ORDER BY t.object_id,t.stats_id OPTION(MAXDOP 1);
 
-IF EXISTS(SELECT 1 FROM #culprit_stat_tables staged FULL JOIN ({TABLE_METADATA}) live ON live.object_id=staged.object_id
+IF EXISTS(SELECT 1 FROM #culprit_stats staged FULL JOIN ({metadata}) live
+ ON live.object_id=staged.object_id AND live.stats_id=staged.stats_id
  WHERE live.object_id IS NULL OR staged.object_id IS NULL OR live.create_date<>staged.create_date
  OR CONVERT(varbinary(256),live.table_name)<>CONVERT(varbinary(256),staged.table_name)
  OR CONVERT(varbinary(256),live.schema_name)<>CONVERT(varbinary(256),staged.schema_name)
- OR live.is_memory_optimized<>staged.is_memory_optimized)
+ OR CONVERT(varbinary(256),live.stats_name)<>CONVERT(varbinary(256),staged.stats_name)
+ OR live.auto_created<>staged.auto_created OR live.user_created<>staged.user_created
+ OR live.no_recompute<>staged.no_recompute OR live.is_memory_optimized<>staged.is_memory_optimized)
  THROW 51000,N'{CATALOG_CHANGED}',1;
-DROP TABLE #culprit_stat_tables;
+DROP TABLE #culprit_stats;
 "#
     )
 }
@@ -112,6 +143,11 @@ ORDER BY o.modify_date DESC,o.object_id OPTION(MAXDOP 1)"#
 }
 
 pub fn columns(limit: usize) -> String {
+    column_window(limit, CatalogWindow::FromStart)
+}
+
+pub(crate) fn column_window(limit: usize, window: CatalogWindow) -> String {
+    let predicate = window.predicate("t.object_id", "c.column_id");
     let default = expression_projection("dc.definition", "default", limit);
     let computed = expression_projection("cc.definition", "computed", limit);
     format!(
@@ -129,7 +165,7 @@ JOIN sys.types ty ON ty.user_type_id=c.user_type_id
 JOIN sys.schemas ts ON ts.schema_id=ty.schema_id
 LEFT JOIN sys.default_constraints dc ON dc.object_id=c.default_object_id
 LEFT JOIN sys.computed_columns cc ON cc.object_id=c.object_id AND cc.column_id=c.column_id
-WHERE t.is_ms_shipped=0 ORDER BY t.object_id,c.column_id OPTION(MAXDOP 1)
+WHERE t.is_ms_shipped=0 {predicate} ORDER BY t.object_id,c.column_id OPTION(MAXDOP 1)
 "#
     )
 }
@@ -291,7 +327,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name
  CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','VIEW DEFINITION')=1
   THEN CASE WHEN EXISTS(SELECT 1 FROM sys.indexes i WHERE i.object_id=t.object_id AND i.index_id=0) THEN 1 ELSE 0 END END AS is_heap
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
-LEFT JOIN totals p ON p.object_id=t.object_id
+LEFT MERGE JOIN totals p ON p.object_id=t.object_id
 {full_text_join}
 WHERE t.is_ms_shipped=0
 ORDER BY t.object_id OPTION(MAXDOP 1)
@@ -300,12 +336,14 @@ ORDER BY t.object_id OPTION(MAXDOP 1)
     )
 }
 
-pub fn indexes(
+pub(crate) fn indexes(
+    window: CatalogWindow,
     with_dmvs: bool,
     expression_limit: usize,
     maximum_columns: usize,
     last_read_display: impl FnOnce(&str) -> String,
 ) -> (String, String, String) {
+    let predicate = window.predicate("i.object_id", "i.index_id");
     let relation = partition_storage(with_dmvs);
     let page_bytes = PAGE_BYTES;
     let measurable = if with_dmvs {
@@ -325,14 +363,17 @@ pub fn indexes(
         "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read".into()
     };
     let usage_join = if with_dmvs {
-        "LEFT JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id"
+        "LEFT MERGE JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id"
     } else {
         ""
     };
     (
         format!(
             r#"
-WITH native_partitions AS ({relation})
+WITH native_partitions AS ({relation}), totals AS (
+ SELECT object_id,index_id,SUM(reserved_pages)*{page_bytes} AS reserved_bytes
+ FROM native_partitions GROUP BY object_id,index_id
+)
 SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
  CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
  CONVERT(varchar(40),o.modify_date,126) AS modified_without_offset,
@@ -348,12 +389,13 @@ SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
             r#"
   FROM sys.index_columns ic JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
   WHERE ic.object_id=i.object_id AND ic.index_id=i.index_id ORDER BY ic.index_column_id FOR JSON PATH,INCLUDE_NULL_VALUES),N'[]') AS index_columns,
- CASE WHEN {measurable} THEN CONVERT(varchar(40),(SELECT SUM(p.reserved_pages)*{page_bytes} FROM native_partitions p WHERE p.object_id=i.object_id AND p.index_id=i.index_id)) END AS reserved_bytes,
+ CASE WHEN {measurable} THEN CONVERT(varchar(40),p.reserved_bytes) END AS reserved_bytes,
  {usage_fields}
 FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
 LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
 JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
-WHERE o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0
+LEFT MERGE JOIN totals p ON p.object_id=i.object_id AND p.index_id=i.index_id
+WHERE o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0 {predicate}
 ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
 "#
         ),
@@ -374,7 +416,7 @@ WHERE mid.database_id=DB_ID()
 pub(crate) use database_missing_index_requests;
 
 pub const MISSING_INDEX_QUERIES_SQL: &str = concat!(
-    "SELECT DISTINCT q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash",
+    "SELECT TOP (@P1) q.group_handle, CONVERT(varchar(20), q.query_hash, 1) AS query_hash",
     database_missing_index_requests!(),
     "OPTION(MAXDOP 1)"
 );

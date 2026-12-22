@@ -915,7 +915,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
         Ok(vec![pool_member_at("2020-01-01T06:00:00Z")]),
         Ok(vec![clock_row(true, "2020-01-01T06:00:01Z")]),
-        Ok(vec![azure_pressure_row()]),
+        Ok(vec![scripted::pool_pressure("2020-01-01T06:00:01Z")]),
         Ok(vec![wait_row("LCK_M_S", 250)]),
         Ok(vec![pool_member_at("2020-01-01T06:00:02Z")]),
         Ok(vec![pool_member_at("2020-01-01T06:00:03Z")]),

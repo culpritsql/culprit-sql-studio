@@ -58,7 +58,7 @@ impl SqlServerSession for ResetBeforeDefinitions {
         crate::conn::standalone_owner()
     }
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
-        if sql == catalog_sql::QUERY_LENGTHS && !self.reset {
+        if !self.reset && reads_query_lengths(sql, parameters.len()) {
             self.reset = true;
             assert!(self.proof.lock().unwrap().original.is_some(), "the real summary must precede the reset");
             let plan_id = self.plan_id.parse::<u64>().unwrap();
@@ -102,6 +102,16 @@ impl SqlServerSession for ResetBeforeDefinitions {
 }
 
 impl NativeRead for ResetBeforeDefinitions {}
+
+fn reads_query_lengths(sql: &str, parameter_count: usize) -> bool {
+    use catalog_sql::definitions::{Kind, MAX_DEFINITION_IDS};
+    if !(1..=MAX_DEFINITION_IDS).contains(&parameter_count) {
+        return false;
+    }
+    // Reproduce the actual batch width, including any padding slots.
+    let (lengths, _) = Kind::Query.lengths(&vec![0; parameter_count]).unwrap();
+    sql == lengths
+}
 
 #[tokio::test]
 #[ignore = "requires an owned culprit-smoke-mssql loopback fixture and CULPRIT_MSSQL_SOURCE_TEST_PORT / PASSWORD"]

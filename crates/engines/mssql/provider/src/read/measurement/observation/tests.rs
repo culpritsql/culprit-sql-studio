@@ -63,16 +63,15 @@ async fn one_statement_phase_and_exact_watch_span_stream_start_and_multiple_batc
     let mut phase = phase(sql);
     let started = phase.started;
     let mut observer = Samples::new([sample(true), sample(true), sample(false), sample(true)]);
-    let active = AtomicBool::new(false);
     let watch = watch(sql);
-    await_observed(async { Ok(()) }, &mut observer, &mut phase, &active, Some(&watch)).await.unwrap();
+    await_observed(async { Ok(()) }, &mut observer, &mut phase, Some(&watch)).await.unwrap();
     assert_eq!(observer.attempts, 0, "a fast stream start is not fabricated active evidence");
     for complete in [false, true] {
         let work = async {
             tokio::time::sleep(SAMPLE_INTERVAL * 2 + Duration::from_millis(1)).await;
             Ok(ReadBatch { rows: vec![], complete })
         };
-        let batch = await_observed(work, &mut observer, &mut phase, &active, Some(&watch)).await.unwrap();
+        let batch = await_observed(work, &mut observer, &mut phase, Some(&watch)).await.unwrap();
         assert_eq!(batch.complete, complete);
         assert_eq!(phase.started, started);
         assert_eq!(phase.sql, sql);
@@ -82,7 +81,6 @@ async fn one_statement_phase_and_exact_watch_span_stream_start_and_multiple_batc
     assert_eq!(observer.attempts, 4);
     assert_eq!(phase.active_samples, 3);
     assert!(phase.observer_error.is_none());
-    assert!(active.load(Ordering::Acquire));
     assert!(watch.was_active());
 }
 
@@ -91,11 +89,10 @@ async fn a_fast_completed_template_has_no_invented_active_or_grant_observation()
     let sql = "SELECT /* culprit */ query_id FROM sys.query_store_query";
     let mut phase = phase(sql);
     let mut observer = Samples::new([]);
-    let active = AtomicBool::new(false);
     let watch = watch(sql);
-    await_observed(async { Ok(()) }, &mut observer, &mut phase, &active, Some(&watch)).await.unwrap();
+    await_observed(async { Ok(()) }, &mut observer, &mut phase, Some(&watch)).await.unwrap();
     assert_eq!(observer.attempts, 0);
-    assert!(!active.load(Ordering::Acquire));
+    assert_eq!(phase.active_samples, 0);
     assert!(!watch.was_active());
     assert_eq!(phase.maximum_sampled_granted_kb, None);
 }
@@ -105,9 +102,7 @@ async fn streaming_activity_for_another_template_cannot_mark_the_selected_watch(
     let mut phase = phase("SELECT /* culprit */ query_id FROM sys.query_store_query");
     let watch = watch("SELECT /* culprit */ plan_id FROM sys.query_store_plan");
     let mut observer = Samples::new([sample(true), sample(true), sample(true)]);
-    let active = AtomicBool::new(false);
-    await_observed(pending_native(Ok(())), &mut observer, &mut phase, &active, Some(&watch)).await.unwrap();
-    assert!(active.load(Ordering::Acquire));
+    await_observed(pending_native(Ok(())), &mut observer, &mut phase, Some(&watch)).await.unwrap();
     assert!(phase.active_samples > 0);
     assert!(!watch.was_active());
 }
@@ -116,14 +111,13 @@ async fn streaming_activity_for_another_template_cannot_mark_the_selected_watch(
 async fn observer_loss_awaits_the_same_native_result_without_cancelling_it() {
     let mut phase = phase("SELECT /* culprit */ query_id FROM sys.query_store_query");
     let mut observer = Samples::new([Err(CollectionStop::SourceChanged.error())]);
-    let active = AtomicBool::new(false);
     let finished = AtomicBool::new(false);
     let work = async {
         tokio::time::sleep(SAMPLE_INTERVAL * 4).await;
         finished.store(true, Ordering::Release);
         Err::<(), _>(ReadError::Stopped(CollectionStop::ByteLimit))
     };
-    let result = await_observed(work, &mut observer, &mut phase, &active, None).await;
+    let result = await_observed(work, &mut observer, &mut phase, None).await;
     assert!(finished.load(Ordering::Acquire), "instrumentation cannot drop the original pending body");
     assert_eq!(CollectionStop::from_error(&native_error(result)), CollectionStop::ByteLimit);
     assert_eq!(observer.attempts, 1);
@@ -134,13 +128,12 @@ async fn observer_loss_awaits_the_same_native_result_without_cancelling_it() {
 async fn a_partial_stream_batch_keeps_observer_loss_until_the_original_terminal_failure() {
     let mut phase = phase("SELECT /* culprit */ query_id FROM sys.query_store_query");
     let mut observer = Samples::new([Err(CollectionStop::QueryLimit.error())]);
-    let active = AtomicBool::new(false);
     let first = pending_native(Ok(ReadBatch { rows: vec![], complete: false }));
-    let first = await_observed(first, &mut observer, &mut phase, &active, None).await.unwrap();
+    let first = await_observed(first, &mut observer, &mut phase, None).await.unwrap();
     assert!(!first.complete);
     let first_error = phase.observer_error.clone().unwrap();
     let final_result = pending_native(Err::<(), _>(ReadError::Stopped(CollectionStop::CancellationUnconfirmed)));
-    let native = await_observed(final_result, &mut observer, &mut phase, &active, None).await;
+    let native = await_observed(final_result, &mut observer, &mut phase, None).await;
     assert_eq!(observer.attempts, 1, "neither a later batch nor a new polling call restarts sampling");
     let result = measured_result(native, Err(first_error), Some(SourceShutdown::Unconfirmed));
     assert_eq!(CollectionStop::from_error(&native_error(result)), CollectionStop::CancellationUnconfirmed);
@@ -150,9 +143,8 @@ async fn a_partial_stream_batch_keeps_observer_loss_until_the_original_terminal_
 async fn observer_loss_during_stream_start_remains_sticky_for_the_following_batch() {
     let mut phase = phase("SELECT /* culprit */ query_id FROM sys.query_store_query");
     let mut observer = Samples::new([Err(CollectionStop::SourceChanged.error())]);
-    let active = AtomicBool::new(false);
-    await_observed(pending_native(Ok(())), &mut observer, &mut phase, &active, None).await.unwrap();
-    let native = await_observed(pending_native(Ok(())), &mut observer, &mut phase, &active, None).await;
+    await_observed(pending_native(Ok(())), &mut observer, &mut phase, None).await.unwrap();
+    let native = await_observed(pending_native(Ok(())), &mut observer, &mut phase, None).await;
     assert_eq!(observer.attempts, 1);
     let result = measured_result(native, Err(phase.observer_error.clone().unwrap()), Some(SourceShutdown::Quiescent));
     assert_eq!(CollectionStop::from_error(&native_error(result)), CollectionStop::SourceChanged);
@@ -163,9 +155,8 @@ async fn dropping_the_pending_borrow_retains_its_statement_phase_for_owner_close
     let sql = "SELECT /* culprit */ query_id FROM sys.query_store_query";
     let mut phase = phase(sql);
     let mut observer = Samples::new([Err(CollectionStop::SourceChanged.error())]);
-    let active = AtomicBool::new(false);
     {
-        let work = await_observed(std::future::pending::<ReadResult<()>>(), &mut observer, &mut phase, &active, None);
+        let work = await_observed(std::future::pending::<ReadResult<()>>(), &mut observer, &mut phase, None);
         tokio::pin!(work);
         tokio::select! {
             result = &mut work => panic!("the native body is still pending: {result:?}"),
@@ -269,4 +260,31 @@ async fn final_sampling_waits_for_the_same_original_task_and_never_turns_quiet_i
         assert_eq!(owner.close().await, shutdown);
         assert_eq!(owner.queries(), 0, "neither settlement nor its observer dispatches replacement source SQL");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_returns_the_borrow_after_the_first_matching_sample_without_starting_another() {
+    let sql = "SELECT /* culprit */ query_id FROM sys.query_store_query";
+    let watch = watch(sql);
+    let mut phase = phase(sql);
+    let mut observer = Samples::new([sample(false), sample(true)]);
+    let native = std::future::pending::<ReadResult<()>>();
+    let observed = await_observed(native, &mut observer, &mut phase, Some(&watch));
+    assert!(watch.until_active(observed).await.is_none());
+    assert_eq!(observer.attempts, 2);
+    assert_eq!(phase.active_samples, 1);
+    assert!(watch.was_active());
+}
+
+#[tokio::test(start_paused = true)]
+async fn completing_before_activity_preserves_the_native_outcome() {
+    let sql = "SELECT /* culprit */ query_id FROM sys.query_store_query";
+    let watch = watch(sql);
+    let mut phase = phase(sql);
+    let mut observer = Samples::new([]);
+    let native = async { Err::<(), _>(ReadError::Stopped(CollectionStop::TimedOut)) };
+    let observed = await_observed(native, &mut observer, &mut phase, Some(&watch));
+    assert!(matches!(watch.until_active(observed).await, Some(Err(ReadError::Stopped(CollectionStop::TimedOut)))));
+    assert_eq!(observer.attempts, 0);
+    assert!(!watch.was_active());
 }

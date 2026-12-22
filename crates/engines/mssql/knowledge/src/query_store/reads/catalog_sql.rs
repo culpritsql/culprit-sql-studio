@@ -67,137 +67,82 @@ pub(super) use plan_identity_columns;
 
 macro_rules! definition_columns {
     () => {
-        concat!(
-            query_identity_columns!("q.query_id"),
-            ",",
-            plan_identity_columns!("p", ""),
-            ",OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name\n"
-        )
+        concat!(query_identity_columns!("q.query_id"), ",", plan_identity_columns!("p", ""), "\n")
     };
 }
 
-fn history_range(population: Option<super::replicas::Population>) -> &'static str {
-    match population {
-        None => "",
-        Some(super::replicas::Population::ReplicaGroup(_)) => {
-            " AND r.replica_group_id=@P3 AND r.plan_id>=@P4 AND r.plan_id<@P5"
-        }
-        Some(super::replicas::Population::Unpartitioned | super::replicas::Population::AllGroups) => {
-            " AND r.plan_id>=@P3 AND r.plan_id<@P4"
+#[derive(Clone, Copy)]
+pub enum HistoryStep {
+    First,
+    Continue,
+}
+
+impl HistoryStep {
+    fn predicate(self, partitioned: bool) -> &'static str {
+        match (self, partitioned) {
+            (Self::First, _) => "",
+            (Self::Continue, false) => " AND r.plan_id>=@P3 AND r.plan_id<@P4",
+            (Self::Continue, true) => {
+                " AND r.plan_id>=@P3 AND r.plan_id<@P4 AND (r.plan_id>@P3 OR r.replica_group_id>=@P5)"
+            }
         }
     }
 }
+
 fn history_population(layout: &super::layout::NativeLayout) -> super::replicas::Population {
     if layout.partitioned { super::replicas::Population::AllGroups } else { super::replicas::Population::Unpartitioned }
 }
-pub fn runtime(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
+
+// Bound the native fragments before looking up definition identities. The cursor
+// advances only after every fragment for a plan and replica has arrived.
+fn history_page(relation: &str, step: HistoryStep, partitioned: bool) -> String {
+    let predicate = step.predicate(partitioned);
+    let replica = if partitioned { ",r.replica_group_id" } else { "" };
+    format!(
+        r#"FROM (SELECT TOP (@P1) r.* FROM {relation} r
+ WHERE r.runtime_stats_interval_id=@P2{predicate}
+ ORDER BY r.plan_id{replica}) r
+LEFT JOIN sys.query_store_plan p ON p.plan_id=r.plan_id
+LEFT JOIN sys.query_store_query q ON q.query_id=p.query_id"#
+    )
+}
+pub fn runtime(step: HistoryStep, layout: &super::layout::NativeLayout) -> String {
     let population = history_population(layout).projection("r");
     let metrics = crate::query_store::runtime_fields::columns(layout);
     let relation = super::runtime::relation(false);
     let page_server = super::page_server::columns(layout.page_server_reads, "r");
     let definitions = definition_columns!();
-    let range = history_range(range);
+    let page = history_page("culprit_runtime", step, layout.partitioned);
     let group_order = if layout.partitioned { ",r.replica_group_id" } else { "" };
     format!(
         r#"{relation}
-SELECT TOP (@P1) /* culprit */ r.runtime_stats_id AS row_id,r.plan_id,{population},r.execution_type,
+SELECT /* culprit */ r.runtime_stats_id AS row_id,r.plan_id,{population},r.execution_type,
  count_executions,{metrics},
 {page_server},
  CONVERT(varchar(40),first_execution_time,127) AS first_execution_at,
  CONVERT(varchar(40),r.last_execution_time,127) AS last_execution_at,
-{definitions}FROM culprit_runtime r
-LEFT JOIN sys.query_store_plan p ON p.plan_id=r.plan_id
-LEFT JOIN sys.query_store_query q ON q.query_id=p.query_id
-WHERE r.runtime_stats_interval_id=@P2{range}
-ORDER BY r.plan_id,r.execution_type{group_order},r.runtime_stats_id OPTION(MAXDOP 1)"#
+{definitions}{page}
+ORDER BY r.plan_id{group_order},r.execution_type,r.runtime_stats_id OPTION(MAXDOP 1)"#
     )
 }
-pub fn waits(range: Option<super::replicas::Population>, layout: &super::layout::NativeLayout) -> String {
+pub fn waits(step: HistoryStep, layout: &super::layout::NativeLayout) -> String {
     let population = history_population(layout).projection("r");
     let relation = super::waits::RELATION;
     let definitions = definition_columns!();
-    let range = history_range(range);
+    let page = history_page("culprit_waits", step, layout.partitioned);
     let group_order = if layout.partitioned { ",r.replica_group_id" } else { "" };
     format!(
         r#"{relation}
-SELECT TOP (@P1) /* culprit */ r.wait_stats_id AS row_id,r.plan_id,{population},r.execution_type,
+SELECT /* culprit */ r.wait_stats_id AS row_id,r.plan_id,{population},r.execution_type,
  wait_category,wait_category_desc,execution_type_desc,
  total_query_wait_time_ms,avg_query_wait_time_ms,min_query_wait_time_ms,max_query_wait_time_ms,
  last_query_wait_time_ms,stdev_query_wait_time_ms,
-{definitions}FROM culprit_waits r
-LEFT JOIN sys.query_store_plan p ON p.plan_id=r.plan_id
-LEFT JOIN sys.query_store_query q ON q.query_id=p.query_id
-WHERE r.runtime_stats_interval_id=@P2{range}
-ORDER BY r.plan_id,r.execution_type{group_order},r.wait_category,r.wait_stats_id OPTION(MAXDOP 1)"#
+{definitions}{page}
+ORDER BY r.plan_id{group_order},r.execution_type,r.wait_category,r.wait_stats_id OPTION(MAXDOP 1)"#
     )
 }
 
-// Read lengths first. Payload queries return complete bounded values or NULL, never truncated definitions.
-pub const QUERY_LENGTHS: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ ids.id, DATALENGTH(t.query_sql_text) AS source_bytes
-FROM @ids.nodes('/ids/id') n(x)
-CROSS APPLY(SELECT x.value('@id[1]','bigint') AS id) ids
-LEFT JOIN sys.query_store_query q ON q.query_id = ids.id
-LEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
-ORDER BY ids.id OPTION (MAXDOP 1)"#;
-pub const PLAN_LENGTHS: &str = r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ ids.id, DATALENGTH(p.query_plan) AS source_bytes
-FROM @ids.nodes('/ids/id') n(x)
-CROSS APPLY(SELECT x.value('@id[1]','bigint') AS id) ids
-LEFT JOIN sys.query_store_plan p ON p.plan_id = ids.id
-ORDER BY ids.id OPTION (MAXDOP 1)"#;
-
-const QUERY_DEFINITION_PREFIX: &str = concat!(
-    "DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);\nSELECT /* culprit */ ids.id,",
-    query_identity_columns!("q.query_id"),
-);
-const QUERY_DEFINITION_COLUMNS: &str = r#",
- CAST(q.is_internal_query AS int) AS engine_internal, CAST(q.is_clouddb_internal_query AS int) AS cloud_internal, OBJECT_SCHEMA_NAME(q.object_id)+'.'+OBJECT_NAME(q.object_id) AS object_name,
- DATALENGTH(t.query_sql_text) AS source_bytes,
- t.is_part_of_encrypted_module AS encrypted, t.has_restricted_text AS restricted,
- CASE WHEN DATALENGTH(t.query_sql_text) <= @P2 AND t.is_part_of_encrypted_module = 0
-       AND t.has_restricted_text = 0 THEN t.query_sql_text END AS payload,
- c.context_settings_id AS observed_context_settings_id,
- CONVERT(varchar(16), c.set_options, 2) AS set_options, c.language_id, c.date_format, c.date_first,
- CONVERT(varchar(4), c.status, 2) AS status, c.required_cursor_options, c.acceptable_cursor_options,
- c.merge_action_type, c.default_schema_id"#;
-const QUERY_DEFINITION_JOINS: &str = r#"
-FROM @ids.nodes('/ids/id') n(x)
-CROSS APPLY(SELECT x.value('@id[1]','bigint') AS id) ids
-LEFT JOIN sys.query_store_query q ON q.query_id = ids.id
-LEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
-LEFT JOIN sys.query_context_settings c ON c.context_settings_id = q.context_settings_id"#;
-const DEFINITION_ORDER: &str = "\nORDER BY ids.id OPTION (MAXDOP 1)";
-
-pub fn query_definitions(with_families: bool) -> String {
-    let (columns, joins) =
-        if with_families { (super::variants_sql::COLUMNS, super::variants_sql::JOINS) } else { ("", "") };
-    format!(
-        "{QUERY_DEFINITION_PREFIX}{QUERY_DEFINITION_COLUMNS}{columns}{QUERY_DEFINITION_JOINS}{joins}{DEFINITION_ORDER}"
-    )
-}
-
-pub fn plan_definitions(transfer: super::plan_transport::Transfer) -> String {
-    let (value, column) = transfer.projection();
-    let identity = definition_columns!();
-    format!(
-        r#"
-DECLARE /* culprit */ @ids xml=CONVERT(xml,@P1);
-SELECT /* culprit */ ids.id,{identity},
- p.engine_version, p.compatibility_level, DATALENGTH(p.query_plan) AS source_bytes,
- t.is_part_of_encrypted_module AS encrypted, t.has_restricted_text AS restricted,
- CASE WHEN DATALENGTH(p.query_plan) <= @P2 AND t.is_part_of_encrypted_module = 0
-       AND t.has_restricted_text = 0 THEN {value} END AS {column}
-FROM @ids.nodes('/ids/id') n(x)
-CROSS APPLY(SELECT x.value('@id[1]','bigint') AS id) ids
-LEFT JOIN sys.query_store_plan p ON p.plan_id = ids.id
-LEFT JOIN sys.query_store_query q ON q.query_id = p.query_id
-LEFT JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id
-ORDER BY ids.id OPTION (MAXDOP 1)"#
-    )
-}
+pub mod definitions;
 
 /// Query Store's queries behind the database's missing-index requests: the optimizer's request groups name the
 /// query_hash of each query that asked (SQL Server 2019+, Azure SQL). DMVs and Query Store's catalog only.

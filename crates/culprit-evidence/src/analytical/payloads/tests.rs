@@ -1,4 +1,4 @@
-use super::{MAX_PREVIEW_BYTES, PayloadInventory, PreparedPayloads, Reference};
+use super::{MAX_PREVIEW_BYTES, PayloadInventory, PayloadRetention::Preview, PreparedPayloads, Reference};
 use crate::analytical::schema::ProjectedRow;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::{DecodedProjection as Decoded, DefinitionContentKind, DefinitionReference, EvidenceGapReason};
@@ -32,7 +32,7 @@ fn statement(payload: &DefinitionPayload) -> DefinitionReference<'_> {
 
 fn published(payload: &DefinitionPayload) -> Map<String, Value> {
     let mut document = json!({"record":{"data":{"statement": payload}}});
-    let prepared = PreparedPayloads::prepare(&mut document, std::iter::once(statement(payload))).unwrap();
+    let prepared = PreparedPayloads::prepare(&mut document, std::iter::once(statement(payload)), Preview).unwrap();
     let mut row = ProjectedRow::default();
     prepared.append_to(&mut row).unwrap();
     let mut values = serde_json::to_value(row).unwrap().as_object().unwrap().clone();
@@ -52,7 +52,7 @@ fn unavailable_and_complete_payloads_restore_only_at_the_declared_location() {
         let values = published(&payload);
         let reference = &values["DefinitionPayloads"][0];
         assert!(reference.get("text").is_none());
-        let inventory = PayloadInventory::from_row(&values).unwrap();
+        let inventory = PayloadInventory::from_row(&values, Preview).unwrap();
         inventory.validate(std::iter::once(statement(&payload))).unwrap();
         assert!(inventory.validate(std::iter::empty()).is_err());
         let Decoded::Record(decoded) = inventory.definition(POINTER).unwrap() else { panic!() };
@@ -77,7 +77,7 @@ fn partial_code_points_are_withheld_and_truncated_previews_require_recovery() {
     assert_eq!(reference["bytes"], MAX_PREVIEW_BYTES + 1);
     assert_eq!(reference["preview"], prefix);
     assert_eq!(reference["preview_truncated"], true);
-    let inventory = PayloadInventory::from_row(&values).unwrap();
+    let inventory = PayloadInventory::from_row(&values, Preview).unwrap();
     assert!(matches!(
         inventory.definition(POINTER).unwrap(),
         Decoded::Unavailable(EvidenceGapReason::DetailInRecovery)
@@ -94,24 +94,26 @@ fn conflicting_copies_and_invalid_lengths_fail_before_native_receipt_matching() 
     let mut values = published(&payload);
     values["Details"]["statement"]["preview"] = json!("x");
     values["ActivityFacts"]["statement"] = Value::Null;
-    let inventory = PayloadInventory::from_row(&values).unwrap();
+    let inventory = PayloadInventory::from_row(&values, Preview).unwrap();
     assert!(inventory.restore_details(&values["Details"], "/record/data").is_err());
     assert!(inventory.activity_facts().is_err());
     values["DefinitionPayloads"][0]["bytes"] = json!(1);
-    assert!(PayloadInventory::from_row(&values).unwrap().definition(POINTER).is_err());
+    assert!(PayloadInventory::from_row(&values, Preview).unwrap().definition(POINTER).is_err());
     values["DefinitionPayloads"][0]["bytes"] = json!(2);
     values["DefinitionPayloads"][0]["preview"] = json!("xy");
     assert!(matches!(
-        PayloadInventory::from_row(&values).unwrap().definition(POINTER).unwrap(),
+        PayloadInventory::from_row(&values, Preview).unwrap().definition(POINTER).unwrap(),
         Decoded::Unavailable(EvidenceGapReason::NativeRepresentationRequired)
     ));
     let duplicate = values["DefinitionPayloads"][0].clone();
     values["DefinitionPayloads"].as_array_mut().unwrap().push(duplicate);
-    assert!(PayloadInventory::from_row(&values).is_err());
+    assert!(PayloadInventory::from_row(&values, Preview).is_err());
 }
 
 #[test]
 fn embedded_references_require_the_declared_document_path() {
     let payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
-    assert!(PreparedPayloads::prepare(&mut json!({"record":{}}), std::iter::once(statement(&payload))).is_err());
+    assert!(
+        PreparedPayloads::prepare(&mut json!({"record":{}}), std::iter::once(statement(&payload)), Preview).is_err()
+    );
 }

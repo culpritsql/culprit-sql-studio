@@ -16,7 +16,6 @@ pub mod payload;
 pub mod period_sql;
 #[cfg(feature = "plan-codecs")]
 pub mod periods;
-pub mod plan_transport;
 pub mod points;
 #[cfg(feature = "plan-codecs")]
 pub mod reader;

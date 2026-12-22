@@ -1,12 +1,11 @@
 //! Length-bounded native definitions. Identity and payload availability precede consumer redaction.
-use super::catalog_sql;
+pub use super::catalog_sql::definitions::{Kind, PayloadRead};
 use super::payload::Payload;
 use super::reader::Reader;
 use crate::query_store::identity as decode;
 use crate::row::NativeRow;
 use crate::row::{integer, invalid_data};
 use crate::session::{ReadError, ReadResult, SqlServerSession};
-use crate::sql_parameter::SqlParameter;
 use culprit_model::workload::{QueryVariantFamily, StatementOrigin};
 use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
 use std::collections::BTreeMap;
@@ -19,11 +18,6 @@ const LENGTH_BATCH: usize = 128;
 const PAGE_NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const METADATA_ALLOWANCE: usize = 16 * 1024;
 const ENCODING_ALLOWANCE: usize = 3;
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Query,
-    Plan,
-}
 #[derive(Clone)]
 pub struct Definition {
     pub id: String,
@@ -69,34 +63,38 @@ impl<'a> StoredPlan<'a> {
 /// same projection and exact one-row-per-ID admission before either interprets payloads.
 pub async fn read_payload<R: SqlServerSession>(
     reader: &mut R,
-    ids: &[String],
+    ids: &[i64],
     kind: Kind,
-    limit: usize,
+    read: PayloadRead,
     layout: Option<super::layout::NativeLayout>,
 ) -> ReadResult<Vec<NativeRow>> {
-    let sql = match kind {
-        Kind::Query => catalog_sql::query_definitions(
-            layout.is_some_and(|l| l.variants == super::variants_sql::Availability::Readable),
-        ),
-        Kind::Plan => catalog_sql::plan_definitions(super::plan_transport::Transfer::for_layout(layout)),
-    };
-    let native_limit = crate::row::narrow::<i64>(limit)?;
+    let families = layout.is_some_and(|l| l.variants == super::variants_sql::Availability::Readable);
+    let (sql, params) = kind.payloads(ids, read, families)?;
     let row_limit = ids.len().checked_add(1).ok_or_else(invalid_data)?;
-    let result = reader
-        .query(&sql, vec![super::reader::ids_parameter(ids)?, SqlParameter::Integer(native_limit)], row_limit)
-        .await;
+    let result = reader.query(&sql, params, row_limit).await;
     let rows = match result {
         Err(ReadError::Stopped(culprit_protocol::CollectionStop::RowLimit)) => {
             return Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged));
         }
         result => result?,
     };
-    if rows.len() != ids.len()
-        || rows.iter().zip(ids).any(|(row, id)| integer(row, "id").ok().map(|id| id.to_string()).as_ref() != Some(id))
-    {
-        return Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged));
+    order_payloads(ids, rows)
+}
+
+// Order the bounded batch here so SQL Server does not sort large text and XML values in tempdb.
+fn order_payloads(ids: &[i64], rows: Vec<NativeRow>) -> ReadResult<Vec<NativeRow>> {
+    let changed = || ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged);
+    if rows.len() != ids.len() {
+        return Err(changed());
     }
-    Ok(rows)
+    let mut by_id = BTreeMap::new();
+    for row in rows {
+        let id = integer(&row, "id").map_err(|_| changed())?;
+        if by_id.insert(id, row).is_some() {
+            return Err(changed());
+        }
+    }
+    ids.iter().map(|id| by_id.remove(id).ok_or_else(changed)).collect()
 }
 pub async fn read<R: SqlServerSession>(
     reader: &mut Reader<R>,
@@ -110,14 +108,10 @@ pub async fn read<R: SqlServerSession>(
         .collect::<Result<Vec<_>>>()?;
     ids.sort_unstable();
     ids.dedup();
-    let length_sql = match kind {
-        Kind::Query => catalog_sql::QUERY_LENGTHS,
-        Kind::Plan => catalog_sql::PLAN_LENGTHS,
-    };
     let mut definitions = Vec::new();
     for batch in ids.chunks(LENGTH_BATCH) {
-        let selected = batch.iter().map(i64::to_string).collect::<Vec<_>>();
-        let lengths = reader.read(length_sql, vec![super::reader::ids_parameter(&selected)?], batch.len()).await?;
+        let (sql, params) = kind.lengths(batch)?;
+        let lengths = reader.read(&sql, params, batch.len()).await?;
         if lengths.len() != batch.len() {
             return Err(invalid_data());
         }
@@ -146,9 +140,10 @@ pub async fn read<R: SqlServerSession>(
             if end == start {
                 return Err(culprit_protocol::CollectionStop::ByteLimit.error());
             }
-            let selected = batch[start..end].iter().map(i64::to_string).collect::<Vec<_>>();
             let layout = reader.definition_layout();
-            let rows = read_payload(reader, &selected, kind, limit, layout).await.map_err(ReadError::into_error)?;
+            let rows = read_payload(reader, &batch[start..end], kind, PayloadRead::Inline(limit), layout)
+                .await
+                .map_err(ReadError::into_error)?;
             let mut decoded = BTreeMap::new();
             for row in &rows {
                 let id = integer(row, "id")?;
@@ -207,6 +202,25 @@ fn size(row: &NativeRow) -> Result<Option<usize>> {
 #[cfg(test)]
 mod stored_plan_tests {
     use super::*;
+    use crate::row::Val;
+
+    fn payload(id: i64) -> NativeRow {
+        NativeRow::of(&[("id", Val::Int(id))])
+    }
+
+    #[test]
+    fn payload_order_is_restored_only_for_exact_membership() {
+        let ids = [2, 11];
+        let rows = order_payloads(&ids, vec![payload(11), payload(2)]).unwrap();
+        assert_eq!(rows.iter().map(|row| integer(row, "id").unwrap()).collect::<Vec<_>>(), [2, 11]);
+        for invalid in [vec![payload(2)], vec![payload(2), payload(2)], vec![payload(2), payload(10)]] {
+            assert!(matches!(
+                order_payloads(&ids, invalid),
+                Err(ReadError::Stopped(culprit_protocol::CollectionStop::SourceChanged))
+            ));
+        }
+    }
+
     #[test]
     fn stored_plan_rejects_malformed_or_oversized_ids_before_native_acquisition() {
         for invalid in ["", " 1", "1 ", "1.0", "＋1", "-1", "+1", "9223372036854775808", "00000000000000000001"] {

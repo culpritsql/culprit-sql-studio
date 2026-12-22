@@ -304,7 +304,7 @@ impl Scheduler {
                     pending.source_work = *source_work;
                 }
             }
-            Outcome::Failed | Outcome::Pressure | Outcome::More => {
+            Outcome::Failed | Outcome::Pressure | Outcome::More | Outcome::NotReady => {
                 pending.status = FocusStatus::Pending;
                 pending.last_attempt = None;
                 pending.source_work = SourceWorkState::Unconfirmed;
@@ -312,11 +312,9 @@ impl Scheduler {
             _ => return Err(locate_error!(state_failed())),
         }
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        pending.failures = if matches!(outcome.kind(), OutcomeKind::Failed | OutcomeKind::Pressure) {
-            pending.failures.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?
-        } else {
-            0
-        };
+        // A focused retry never attests to the successful periodic discovery represented by More.
+        let kind = if matches!(outcome, Outcome::More) { OutcomeKind::NotReady } else { outcome.kind() };
+        pending.failures = kind.failures_after(pending.failures)?;
         let mut family =
             self.focused_families.get(&pending.job.family).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         family.cooldown_seconds = family.cooldown_seconds.max(pending.job.cooldown_seconds);
@@ -326,8 +324,10 @@ impl Scheduler {
         family.due = pending.due;
         let resource = self.resource_completion(
             &pending.job.resource,
+            ScheduleClass::Background,
             now,
-            outcome.kind(),
+            kind,
+            RESOURCE_GAP,
             native_reservation(&pending.job.budget),
         )?;
         Ok(FocusCompletion { pending, resource, family })

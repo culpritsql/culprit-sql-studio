@@ -1,4 +1,4 @@
-//! Discover an interval page on a single bounded native connection.
+//! Each background Query Store operation owns one bounded native connection.
 use crate::{conn::Pool, read::ReadSession};
 use culprit_model::Result;
 use culprit_mssql_knowledge::query_store::reads::history::discovery::read;
@@ -9,10 +9,32 @@ pub(crate) async fn discover(
     host: &str,
     port: u16,
     request: &IntervalDiscoveryRequest,
+    profile: Option<culprit_read::NativeProfileGuard>,
 ) -> Result<IntervalDiscoveryPage> {
-    let mut reader = ReadSession::collection(pool, request.budget.clone())?;
+    let mut reader = ReadSession::collection_with_profile(pool, request.budget.clone(), profile)?;
     let result = read(&mut reader, host, port, request).await;
     reader.finish(result).await
+}
+
+pub(crate) async fn read_bodies(
+    pool: Arc<Pool>,
+    host: &str,
+    port: u16,
+    request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+    profile: Option<culprit_read::NativeProfileGuard>,
+) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
+    let mut reader = ReadSession::collection_with_profile(pool, request.budget.clone(), profile)?;
+    let result =
+        culprit_mssql_knowledge::query_store::reads::history::read_bodies(&mut reader, host, port, request).await;
+    let reads = reader.finish(result).await?;
+    let mut cost = culprit_protocol::read_metrics::ReadCost { statements: reader.queries(), ..Default::default() };
+    if let Some(metrics) = reader.source_metrics() {
+        cost.bytes = metrics.client.charged_bytes();
+        if let Some(work) = metrics.session {
+            work.charge(&request.owner, &mut cost);
+        }
+    }
+    Ok(culprit_protocol::query_definitions::hydration::BodyBatch { reads, cost })
 }
 
 #[cfg(test)]
@@ -55,6 +77,37 @@ mod tests {
         replies.push(Ok(vec![final_authority]));
         FakeRead::new(replies)
     }
+    #[tokio::test]
+    async fn discovery_binds_the_original_database_and_never_issues_sql_after_retirement() {
+        use crate::telemetry::history_tests::{description_rows, history_reader};
+        use culprit_protocol::SourceShutdown;
+        use culprit_read::NativeHistoryCapture;
+        let host = "fixture.invalid";
+        let mut history =
+            history_reader(FakeRead::new(description_rows()), CollectionBudget::default(), host.into(), 1433).unwrap();
+        let owner = history.observe().await.unwrap().owner;
+        assert_eq!(history.close().await, SourceShutdown::Quiescent);
+        for active in [true, false] {
+            let approval = crate::telemetry::scripted_profile::builtin(
+                owner.target.clone(),
+                owner.partition.clone(),
+                owner.database_writable,
+                move || active,
+            );
+            let mut reader = replies(5, vec![], "2026-11-10T08:01:00Z", authority(5))
+                .with_generation(1)
+                .with_profile(approval.guard().clone());
+            let result = read(&mut reader, host, 1433, &request()).await;
+            if active {
+                assert!(result.unwrap().intervals.is_empty());
+                assert_eq!(approval.guard().checked_binding().unwrap().target, owner.target);
+            } else {
+                assert!(result.is_err());
+                assert!(reader.calls.is_empty());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn discovery_pages_preserve_native_boundaries_and_one_fixed_closed_horizon() {
         for edition in [5, 3, 8] {

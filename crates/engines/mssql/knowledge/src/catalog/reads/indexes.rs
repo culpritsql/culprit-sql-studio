@@ -4,6 +4,7 @@ use crate::catalog::indexes::{
     MAX_CURRENT_MSSQL_INDEX_ROWS, MAX_MSSQL_INDEX_COLUMNS, MssqlIndexSnapshot, mssql_index_rows_are_consistent,
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
+use crate::catalog::sql::CatalogWindow;
 use crate::row::{NativeRow, boolean, integer, invalid_data, optional_boolean, optional_counter, optional_text, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
@@ -21,13 +22,18 @@ pub struct Layout {
     pub expression_limit: usize,
 }
 pub fn select_sql(layout: &Layout) -> String {
+    window_sql(layout, CatalogWindow::FromStart)
+}
+
+pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
     let (before_configuration, before_ordinals, after_ordinals) = crate::catalog::sql::indexes(
+        window,
         layout.with_dmvs,
         layout.expression_limit,
         MAX_MSSQL_INDEX_COLUMNS,
         crate::sql_time::utc_local_iso,
     );
-    columnstore::query(columnstore::QueryParts { before_configuration, before_ordinals, after_ordinals })
+    columnstore::query(columnstore::QueryParts { before_configuration, before_ordinals, after_ordinals }, window)
 }
 pub struct NativeIndex {
     pub snapshot: MssqlIndexSnapshot,

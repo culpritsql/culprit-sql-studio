@@ -29,6 +29,7 @@ pub struct Checkpoint {
     pub(super) pending: Option<CollectionRequest>,
     pub(super) pending_gap: Option<TelemetryRange>,
     pub(super) history: Option<history::Scan>,
+    pub(super) recent: history::Reconciliations,
 }
 pub(super) struct WorkResult {
     pub event: FleetCollectionEvent,
@@ -125,7 +126,7 @@ pub(super) fn completed_for(
         return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
     }
     let outcome = match manifest.status {
-        CollectionStatus::Complete => on_complete,
+        CollectionStatus::Complete => on_complete.with_measurements(&manifest),
         CollectionStatus::Incomplete(stopped) => retry_outcome(stopped),
     };
     let native_coverage = manifest
@@ -221,7 +222,7 @@ pub(super) fn failure_for(
 }
 fn retry_outcome(stopped: CollectionStop) -> Outcome {
     match stopped {
-        CollectionStop::SourceNotReady => Outcome::More,
+        CollectionStop::SourceNotReady => Outcome::NotReady,
         CollectionStop::Pressure | CollectionStop::PressureUnavailable => Outcome::Pressure,
         _ => Outcome::Failed,
     }

@@ -108,8 +108,10 @@ pub struct Observation {
     pub epoch: Option<ProcessEpoch>,
     pub replica_id: Option<String>,
 }
+pub(crate) fn azure_query() -> String {
+    format!("{POOL_READ} SELECT /* culprit */ {COLUMNS},{} AS replica_id", crate::replica::ID_EXPRESSION)
+}
 pub async fn read_azure(reader: &mut impl crate::session::SqlServerSession) -> Result<Observation> {
-    let query = format!("{POOL_READ} SELECT /* culprit */ {COLUMNS},{} AS replica_id", crate::replica::ID_EXPRESSION);
-    let row = crate::session::one(reader, &query).await?;
+    let row = crate::session::one(reader, &azure_query()).await?;
     Ok(Observation { epoch: ProcessEpoch::decode(&row)?, replica_id: crate::replica::id(&row, "replica_id")? })
 }

@@ -12,12 +12,17 @@ use culprit_model::{
     workload::RuntimePopulationMembership,
 };
 use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
+mod versions;
 
 fn description(edition: i64, partitioned: bool) -> Vec<ReadResult<Vec<Rec>>> {
+    description_with_last_plan(edition, partitioned, 4)
+}
+
+fn description_with_last_plan(edition: i64, partitioned: bool, last_plan: i64) -> Vec<ReadResult<Vec<Rec>>> {
     let mut metadata = description_rows();
     metadata[3] = Ok(vec![options(edition, partitioned)]);
     metadata[5] = Ok(vec![]);
-    metadata[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
+    metadata[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(last_plan))])]);
     let mut rows = vec![
         Ok(vec![native_platform(edition)]),
         Ok(vec![crate::instance::test_support::epoch(100)]),
@@ -225,6 +230,87 @@ async fn waits_cannot_invent_a_group_not_observed_in_the_complete_runtime_body()
 }
 
 #[tokio::test]
+async fn one_size_probe_can_feed_multiple_plan_pages_and_each_payload_must_still_match() {
+    for changed in [false, true] {
+        let earlier = |row: &Rec| replace(row, &[("plan_id", Val::Int(3)), ("definition_plan_id", Val::Int(3))]);
+        let first = replace(&earlier(&plan_definition()), &[("id", Val::Int(3))]);
+        let last = plan_definition();
+        let mut replies = description(3, true);
+        replies.extend([
+            Ok(vec![instance_pressure_row()]),
+            Ok(vec![earlier(&identified_runtime(7, 1000)), identified_runtime(7, 1200)]),
+            Ok(vec![instance_pressure_row()]),
+            Ok(vec![lengths(&first), lengths(&last)]),
+            Ok(vec![first]),
+            Ok(vec![instance_pressure_row()]),
+            Ok(vec![if changed { replace(&last, &[("source_bytes", Val::Int(400))]) } else { last }]),
+        ]);
+        // The metadata reserve alone permits just one plan per page.
+        let budget = CollectionBudget { page_bytes: 7000, ..Default::default() };
+        let mut reader = history_reader(FakeRead::new(replies), budget, "fixture.invalid".into(), 1433).unwrap();
+        reader.observe().await.unwrap();
+        reader.read_page(TelemetryStream::QueryRuntime, None).await.unwrap();
+        let stream = TelemetryStream::PlanDefinitions;
+        let HistoryPage::Page { records, next_cursor: Some(cursor) } = reader.read_page(stream, None).await.unwrap()
+        else {
+            panic!("expected a second bounded page")
+        };
+        assert_eq!(records.len(), 1);
+        let result = reader.read_page(stream, Some(&cursor)).await;
+        if changed {
+            assert_eq!(CollectionStop::from_error(&result.err().unwrap()), CollectionStop::SourceChanged);
+        } else {
+            assert!(matches!(result, Ok(HistoryPage::Page { records, next_cursor: None }) if records.len()==1));
+        }
+        let (lengths, _) = sql::definitions::Kind::Plan.lengths(&[3, 4]).unwrap();
+        assert_eq!(reader.read.session().calls.iter().filter(|call| call.sql == lengths).count(), 1);
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
+async fn sparse_query_store_pages_seek_to_the_first_unfinished_plan_and_keep_each_fragment_once() {
+    let fragment = |plan, duration| {
+        replace(
+            &identified_runtime(7, duration),
+            &[("plan_id", Val::Int(plan)), ("definition_plan_id", Val::Int(plan))],
+        )
+    };
+    let first = || vec![fragment(7, 1000), fragment(7, 1200), fragment(9_000_000, 900)];
+    let mut replies = description(3, true);
+    *replies.last_mut().unwrap() = Ok(vec![Rec::of(&[("plan_id", Val::Int(9_000_000))])]);
+    for fragments in [first(), vec![fragment(9_000_000, 900)]] {
+        replies.extend([Ok(vec![instance_pressure_row()]), Ok(fragments)]);
+    }
+    let budget = CollectionBudget { page_rows: 2, ..Default::default() };
+    let mut reader = history_reader(FakeRead::new(replies), budget, "fixture.invalid".into(), 1433).unwrap();
+    reader.observe().await.unwrap();
+    let mut cursor = None;
+    let mut plans = Vec::new();
+    loop {
+        let HistoryPage::Page { records, next_cursor } =
+            reader.read_page(TelemetryStream::QueryRuntime, cursor.as_deref()).await.unwrap()
+        else {
+            panic!("sparse plan identifiers must not consume the page budget")
+        };
+        for row in records {
+            let HistoryRow::Fragment { referent: ReferencedPlan::Identified(plan), .. } = row else { panic!() };
+            plans.push(plan.plan_id.clone());
+        }
+        cursor = next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(plans, ["7", "7", "9000000"]);
+    assert_eq!(reader.read.session().calls.iter().filter(|call| call.sql.contains("WITH culprit_runtime")).count(), 2);
+    let call = reader.read.session().calls.last().unwrap();
+    assert!(matches!(call.parameters[2], crate::read::Parameter::Integer(9_000_000)));
+    assert!(call.sql.find("TOP (@P1)").unwrap() < call.sql.find("JOIN sys.query_store_plan").unwrap());
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership() {
     for edition in [3, 8] {
         let mut rows = description(edition, true);
@@ -242,16 +328,13 @@ async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership
         else {
             panic!("bounded plan-range continuation")
         };
-        assert!(records.is_empty());
+        assert_eq!(records.len(), 1);
         assert!(!reader.read.has_observed_runtime_groups());
         let error = reader.read_page(TelemetryStream::QueryRuntime, Some(&cursor)).await.err().unwrap();
         assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
-        assert!(!reader.read.session().calls[11].sql.contains("r.replica_group_id=@P3"));
-        assert_eq!(
-            reader.read.session().calls[11].parameters.len(),
-            4,
-            "all-group cursor binds only its plan range, never a synthetic group"
-        );
+        let next = &reader.read.session().calls[11];
+        assert!(next.sql.contains("r.replica_group_id>=@P5"));
+        assert_eq!(next.parameters[4], crate::read::Parameter::Integer(9));
         assert!(original.population_catalog.is_none());
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     }

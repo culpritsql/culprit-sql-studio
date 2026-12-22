@@ -129,6 +129,48 @@ fn offline_validation_configures_all_adapters_without_tokens_connections_or_runt
 }
 
 #[test]
+#[cfg(feature = "mssql")]
+fn offline_standard_preview_matches_builtin_enrollment_without_installing_source_authority() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    config.inventory.targets[0].schedules.clear();
+    config.monitoring = MonitoringPolicy::default();
+    // Chart volumes start with a declarative connection file only.
+    let workspace = root.path().join("declared");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::copy(config.workspace.join("connections.toml"), workspace.join("connections.toml")).unwrap();
+    config.workspace = workspace;
+    let runtime = CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
+    let preview = runtime.validate(&config).unwrap();
+    assert_eq!(preview.assigned_targets, 1);
+    assert_eq!(preview.explicit_schedules, 0);
+    for recipe in ["mssql.activity", "mssql.deadlock-history"] {
+        let schedule = preview.automatic.iter().find(|schedule| schedule.recipe_id == recipe).unwrap();
+        assert_eq!(schedule.every_seconds, culprit_protocol::collector_fleet::MIN_ACTIVITY_POLL_SECONDS);
+    }
+    let history = preview.automatic.iter().find(|schedule| schedule.recipe_id == "mssql.query-history").unwrap();
+    assert_eq!(history.every_seconds, 120);
+    assert!(
+        preview
+            .automatic
+            .iter()
+            .filter(|schedule| !matches!(
+                schedule.recipe_id.as_str(),
+                "mssql.activity" | "mssql.deadlock-history" | "mssql.query-history"
+            ))
+            .all(|schedule| schedule.every_seconds >= 300)
+    );
+    assert_eq!(std::fs::read_dir(&config.workspace).unwrap().count(), 1);
+    assert!(!config.state.exists());
+    assert!(!serde_json::to_string(&preview).unwrap().contains("never-contact"));
+
+    let configured = ConfiguredAdapters::new(&config, SourceMode::Collect, &runtime).unwrap();
+    let enrolled = monitoring::Enrollment::resolve(&configured.workspace, &config).unwrap();
+    assert_eq!(preview.automatic, enrolled.summary.automatic);
+    assert_eq!(preview.gaps, enrolled.summary.gaps);
+}
+
+#[test]
 fn omitted_adx_transport_selects_queued_delivery_without_a_ready_container() {
     let root = tempfile::tempdir().unwrap();
     let mut value = serde_json::to_value(config(root.path())).unwrap();

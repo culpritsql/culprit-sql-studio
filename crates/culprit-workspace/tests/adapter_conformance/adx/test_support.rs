@@ -32,6 +32,7 @@ pub(crate) fn event_grid_sink(
 pub(super) enum Reply {
     Audit(u64),
     Rows(Vec<Vec<Value>>),
+    Batch { id: String, after: usize, page_rows: usize, remaining: VecDeque<Vec<Value>> },
     Failure,
 }
 #[derive(Default)]
@@ -39,20 +40,42 @@ pub(super) struct Queries {
     pub(super) replies: Mutex<VecDeque<Reply>>,
     pub(super) requests: Mutex<Vec<QueryRequest>>,
 }
+
+impl Queries {
+    // The reader can cut a page short to stay within the projected byte limit.
+    // Serve exactly the ordinals requested by KQL, including on the next page.
+    fn response(&self, request: &QueryRequest) -> Result<Vec<Vec<Value>>> {
+        let mut replies = self.replies.lock().unwrap();
+        let reply = replies.pop_front().expect("unexpected query");
+        match reply {
+            Reply::Audit(count) => Ok(vec![vec![json!(count)]]),
+            Reply::Rows(rows) => Ok(rows),
+            Reply::Failure => Err(DeliveryProblem::Transport.error()),
+            Reply::Batch { id, after, page_rows, mut remaining } => {
+                assert_eq!(request.parameters["pBatch"].as_str(), Some(id.as_str()));
+                assert_eq!(request.parameters["pAfter"], json!(after));
+                let until = usize::try_from(request.parameters["pUntil"].as_u64().unwrap()).unwrap();
+                let count = until.checked_sub(after).unwrap();
+                assert!((1..=page_rows).contains(&count));
+                let page = remaining.drain(..count).collect();
+                if !remaining.is_empty() {
+                    replies.push_front(Reply::Batch { id, after: until, page_rows, remaining });
+                }
+                Ok(page)
+            }
+        }
+    }
+}
 #[async_trait]
 impl QueryTransport for Queries {
     fn destination(&self) -> &str {
         "adx:test"
     }
     async fn query(&self, request: QueryRequest) -> Result<QueryTable> {
-        let reply = self.replies.lock().unwrap().pop_front().expect("unexpected query");
         let columns = request.columns.clone();
+        let rows = self.response(&request);
         self.requests.lock().unwrap().push(request);
-        let rows = match reply {
-            Reply::Audit(count) => vec![vec![json!(count)]],
-            Reply::Rows(rows) => rows,
-            Reply::Failure => return Err(DeliveryProblem::Transport.error()),
-        };
+        let rows = rows?;
         Ok(QueryTable { columns, response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
 }

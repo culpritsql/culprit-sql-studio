@@ -294,19 +294,10 @@ async fn cancel_template(
     let mut io = measured(fixture, budget(), cancellation).await?;
     let watch = io.watch_template(&template)?;
     let mut reader = profile(io, cancellation, directory, "compilation-template-cancellation", started).await?;
-    let completed = {
-        let work = reader.compilations(ids);
-        tokio::pin!(work);
-        let deadline = tokio::time::sleep(Duration::from_secs(2));
-        tokio::pin!(deadline);
-        loop {
-            tokio::select! {
-                result=&mut work=>break Some(result),
-                _=cancellation.cancelled()=>break None,
-                _=&mut deadline=>break None,
-                _=tokio::time::sleep(Duration::from_millis(1))=>if watch.was_active(){break None;},
-            }
-        }
+    let completed = tokio::select! {
+        result = watch.until_active(reader.compilations(ids)) => result,
+        _ = cancellation.cancelled() => None,
+        _ = tokio::time::sleep(Duration::from_secs(2)) => None,
     };
     let dropped = completed.is_none();
     let shutdown = reader.close().await;

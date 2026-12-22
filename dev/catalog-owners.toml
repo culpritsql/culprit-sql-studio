@@ -1938,6 +1938,8 @@ keys = [
   "evidence.captured_plans",
   "evidence.deadlock_sample",
   "evidence.deadlocks.database_scope",
+  "evidence.deadlocks.limited_history",
+  "evidence.deadlocks.none_retained",
   "evidence.foreign_keys_unestablished",
   "evidence.incomplete_coverage",
   "evidence.index_usage_scope",

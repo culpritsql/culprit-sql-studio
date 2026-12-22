@@ -78,7 +78,7 @@ DECLARE /* culprit */ @culprit_cfg_partitions int=CASE
  WHEN @culprit_index_metadata=0 OR HAS_PERMS_BY_NAME(N'sys.partitions',N'OBJECT',N'SELECT')=0 THEN 2
  WHEN @culprit_index_metadata IS NULL OR OBJECT_ID(N'sys.partitions') IS NULL
   OR HAS_PERMS_BY_NAME(N'sys.partitions',N'OBJECT',N'SELECT') IS NULL THEN 3
- WHEN (SELECT COUNT(*) FROM sys.all_columns WHERE object_id=OBJECT_ID(N'sys.partitions')
+ WHEN (SELECT COUNT(*) FROM sys.system_columns WHERE object_id=OBJECT_ID(N'sys.partitions')
   AND ((name IN(N'object_id',N'index_id',N'partition_number') AND system_type_id=TYPE_ID(N'int'))
     OR (name IN(N'partition_id',N'hobt_id') AND system_type_id=TYPE_ID(N'bigint'))))<>5 THEN 1
  WHEN EXISTS(SELECT 1 FROM (VALUES(N'object_id'),(N'index_id'),(N'partition_number'),(N'partition_id'),(N'hobt_id')) v(name)

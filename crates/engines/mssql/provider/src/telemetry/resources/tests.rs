@@ -23,6 +23,59 @@ fn single_row_pages(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> fixtures
 }
 
 #[tokio::test]
+async fn builtin_hyperscale_history_checks_database_pressure_and_rechecks_native_generation() {
+    let mut database =
+        culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "fixture", "fixture.invalid", 1433, None);
+    database.incarnation = Some("logical-guid".into());
+    let point = |at| replace(&row(at), &[("database_edition", Val::Text("Hyperscale".into()))]);
+    let pressure = replace(
+        &latest_row("2020-01-01T06:01:55Z"),
+        &[
+            ("avg_instance_cpu_percent", Val::Float(10.0)),
+            ("max_worker_percent", Val::Float(1.0)),
+            ("avg_log_write_percent", Val::Float(5.0)),
+        ],
+    );
+    for changed in [false, true] {
+        let approval = crate::telemetry::scripted_profile::builtin(
+            database.clone().into(),
+            culprit_protocol::SourcePartition::Target,
+            Some(true),
+            || true,
+        );
+        let io = FakeRead::new(vec![
+            Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
+            Ok(vec![identity()]),
+            Ok(vec![pressure.clone()]),
+            Ok(vec![inventory_row()]),
+            Ok(vec![point("2020-01-01T06:00:15Z"), point("2020-01-01T06:00:30Z")]),
+            Ok(vec![identity()]),
+            Ok(vec![inventory_row()]),
+        ])
+        .with_generation(1);
+        let io = if changed { io.change_generation_at(6) } else { io };
+        let selection =
+            ResourceHistorySelection::new(CollectionSubject::Database, fixtures::bounds(), CollectionBudget::default())
+                .unwrap();
+        let mut reader = ResourceReader::new(
+            io.with_profile(approval.guard().clone()),
+            selection,
+            DatabaseScope::new("fixture.invalid".into(), 1433),
+        );
+        reader.observe().await.unwrap();
+        let samples = reader.read_page(TelemetryStream::ResourceSamples, None).await.unwrap();
+        assert!(matches!(samples, ResourceHistoryPage::Page { records, .. } if records.len() == 2));
+        let result = reader.recheck().await;
+        if changed {
+            assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::SourceChanged);
+        } else {
+            assert!(result.unwrap());
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn paged_exports_validate_native_lookahead_and_verify_the_same_selection() {
     let mut source = single_row_pages(vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),

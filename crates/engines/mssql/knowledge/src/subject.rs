@@ -68,10 +68,10 @@ impl Identity {
             Self::LocalDatabase(_) => {
                 crate::resources::reads::instance_admission::admit_instance_resources(reader).await
             }
-            Self::Database { .. } | Self::Pool(_) | Self::PoolCurrent(_) => {
-                crate::resources::reads::admission::admit_resources(reader).await
+            Self::Database { .. } => crate::resources::reads::admission::admit_resources(reader).await,
+            Self::Pool(_) | Self::PoolCurrent(_) | Self::PoolNative(_) => {
+                crate::resources::reads::admission::admit_pool_resources(reader).await
             }
-            Self::PoolNative(_) => crate::resources::reads::admission::admit_pool_resources(reader).await,
             Self::Instance(_) => return Ok(()),
         }
         .map_err(crate::session::ReadError::into_error)

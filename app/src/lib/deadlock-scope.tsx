@@ -7,6 +7,15 @@ export function databaseDeadlockGraphCount(report: DeadlockReport | null | undef
   return report?.scope === "database" ? report.deadlocks.length : null;
 }
 
+/** A bounded history can be read successfully without proving a zero for the whole window. */
+export function emptyRetainedWindow(report: DeadlockReport | null | undefined) {
+  if (report?.scope !== "database" || !report.recent_only || report.counted != null || report.deadlocks.length) return null;
+  return {
+    takeaway: t("evidence.deadlocks.none_retained"),
+    detail: report.note ?? t("evidence.deadlocks.limited_history"),
+  };
+}
+
 /** History remains visible while its database attribution is withheld. */
 export function DeadlockScopeNotice({ report }: { report: DeadlockReport }) {
   if (databaseDeadlockGraphCount(report) !== null) return null;

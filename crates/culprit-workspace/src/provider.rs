@@ -80,7 +80,17 @@ pub trait TelemetryProvider: Send + Sync {
     async fn telemetry_intervals(
         &self,
         _request: &culprit_protocol::collector_fleet::IntervalDiscoveryRequest,
+        _profile: Option<culprit_read::NativeProfileGuard>,
     ) -> Result<culprit_protocol::collector_fleet::IntervalDiscoveryPage> {
+        Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
+    }
+
+    /// Read one admitted set of definition revisions with independent settlement.
+    async fn telemetry_definitions(
+        &self,
+        _request: &culprit_protocol::query_definitions::hydration::BodyRequest,
+        _profile: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<culprit_protocol::query_definitions::hydration::BodyBatch> {
         Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")))
     }
 

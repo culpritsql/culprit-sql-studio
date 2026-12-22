@@ -110,20 +110,28 @@ impl Fixture {
         replies.extend(pages.into_iter().map(Reply::Rows));
     }
     fn rows_for(&self, family: EvidenceFamily) -> Vec<Vec<Value>> {
-        let Some(batch) = self.range.manifest().batches.iter().find(|batch| batch.stream == family.stream()) else {
-            return vec![];
-        };
+        self.batch_rows(family).map(|(_, rows)| rows).unwrap_or_default()
+    }
+
+    fn batch_rows(&self, family: EvidenceFamily) -> Option<(&str, Vec<Vec<Value>>)> {
+        let batch = self.range.manifest().batches.iter().find(|batch| batch.stream == family.stream())?;
         let schema = self.catalog.get(batch.stream).unwrap();
         let column = schema.columns().iter().position(|column| column.name == "BatchId").unwrap();
-        self.rows.iter().filter(|row| row[column].as_str() == Some(batch.batch_id.as_str())).cloned().collect()
+        let rows =
+            self.rows.iter().filter(|row| row[column].as_str() == Some(batch.batch_id.as_str())).cloned().collect();
+        Some((&batch.batch_id, rows))
     }
+
     fn reply_families(&self, families: &[EvidenceFamily], page_rows: usize) {
-        self.replies(
-            families
-                .iter()
-                .flat_map(|family| self.rows_for(*family).chunks(page_rows).map(<[_]>::to_vec).collect::<Vec<_>>())
-                .collect(),
-        );
+        self.replies(vec![]);
+        let mut replies = self.query.replies.lock().unwrap();
+        for &family in families {
+            if let Some((id, rows)) = self.batch_rows(family)
+                && !rows.is_empty()
+            {
+                replies.push_back(Reply::Batch { id: id.into(), after: 0, page_rows, remaining: rows.into() });
+            }
+        }
     }
 }
 fn budget() -> EvidenceReadBudget {

@@ -11,6 +11,12 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
 use culprit_protocol::{CollectionSubject, TelemetryRange, collector_fleet::MAX_HISTORY_LOOKBACK_SECONDS};
 
+// Resource DMVs publish completed samples asynchronously. A new request should end behind
+// the live edge. Native availability and the saved request still decide completeness and retries.
+const RESOURCE_PUBLICATION_MARGIN: TimeDelta = TimeDelta::seconds(60);
+// Wait for buffered events to reach the reader before advancing the cursor.
+const EVENT_PUBLICATION_MARGIN: TimeDelta = TimeDelta::seconds(10);
+
 pub(super) fn request(
     schedule: &FleetSchedule,
     subject: &CollectionSubject,
@@ -46,16 +52,21 @@ pub(super) fn request(
             let window = TimeDelta::seconds(i64::from(*window_seconds));
             let overlap = TimeDelta::seconds(i64::from(*overlap_seconds));
             let earliest = now - TimeDelta::seconds(i64::from(MAX_HISTORY_LOOKBACK_SECONDS)) + overlap;
-            let mut boundary = checkpoint.last_until.as_deref().map(parse_time).transpose()?.unwrap_or(now - window);
+            let end = match schedule.collection {
+                ScheduledCollection::ResourceHistory { .. } => now - RESOURCE_PUBLICATION_MARGIN,
+                ScheduledCollection::DeadlockHistory { .. } => now - EVENT_PUBLICATION_MARGIN,
+                _ => now,
+            };
+            let mut boundary = checkpoint.last_until.as_deref().map(parse_time).transpose()?.unwrap_or(end - window);
             if boundary < earliest {
                 gap = Some(TelemetryRange::TimeWindow { from: boundary.to_rfc3339(), until: earliest.to_rfc3339() });
                 boundary = earliest;
             }
-            if boundary >= now {
+            if boundary >= end {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
             let from = (boundary - overlap).to_rfc3339();
-            let until = (boundary + window).min(now).to_rfc3339();
+            let until = (boundary + window).min(end).to_rfc3339();
             if matches!(schedule.collection, ScheduledCollection::ResourceHistory { .. }) {
                 CollectionSelection::ResourceHistory { from, until }
             } else {

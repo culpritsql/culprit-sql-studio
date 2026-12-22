@@ -14,6 +14,8 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub mod hydration;
+
 #[cfg(test)]
 mod retained_plan_tests;
 #[cfg(test)]

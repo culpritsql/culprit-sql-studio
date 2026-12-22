@@ -105,37 +105,23 @@ impl PendingActivityFrame {
         census_scope.validate_authority(before.context.as_ref(), reader.io.connection_generation())?;
         if let Some(profile) = &profile {
             let context = before.context.as_ref().ok_or_else(|| CollectionStop::SourceChanged.error())?;
-            if matches!(profile, super::ActivityApproval::Builtin(_)) {
-                use crate::activity::profile::{supports_builtin_blocking, supports_builtin_census};
-                let supported = match projection {
-                    MetadataProjection::Census => {
-                        supports_builtin_census(context.activity.edition, context.activity.major)
-                    }
-                    MetadataProjection::Blocking(_) => supports_builtin_blocking(
-                        context.activity.edition,
-                        context.activity.major,
-                        context.activity.writable,
-                        context.activity.replica_id.is_none(),
-                        context.is_qualified() && context.database_wide,
-                    ),
-                    MetadataProjection::Standard => false,
-                };
-                if !supported {
-                    return Err(CollectionStop::SourceChanged.error());
-                }
+            if matches!(profile, super::ActivityApproval::Builtin(_))
+                && matches!(projection, MetadataProjection::Census)
+                && !crate::activity::profile::supports_builtin_census(context.activity.edition, context.activity.major)
+            {
+                return Err(CollectionStop::SourceChanged.error());
             }
             profile
                 .guard()
                 .bind_native(&census_scope.native_context(context, context)?, reader.io.connection_generation())?;
         }
         let baseline = match projection {
+            MetadataProjection::Standard if profile.is_some() => return Err(CollectionStop::SourceChanged.error()),
             MetadataProjection::Standard => reader.observe_baseline().await?,
             MetadataProjection::Census => reader.observe_census_baseline().await?,
             MetadataProjection::Blocking(focus) => {
-                super::blocking::validate_native_profile(
-                    before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?,
-                )?;
-                reader.observe_blocking_baseline(focus).await?
+                let owner = before.context.as_ref().ok_or_else(|| CollectionStop::SourceUnavailable.error())?;
+                reader.observe_blocking_baseline(focus, owner).await?
             }
         };
         census_scope.validate_initial_frame(before.context.as_ref(), &baseline.frame.context)?;

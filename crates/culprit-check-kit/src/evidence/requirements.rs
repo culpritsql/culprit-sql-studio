@@ -639,7 +639,7 @@ impl Requirement<'_> {
                 };
                 if !d.has_database_scope() {
                     insufficient(t!("evidence.deadlocks.database_scope"))
-                } else if d.counted.is_some() || d.note.is_some() {
+                } else if d.recent_only || d.counted.is_some() || d.note.is_some() {
                     insufficient(t!("evidence.deadlock_sample"))
                 } else {
                     Available

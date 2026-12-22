@@ -84,6 +84,65 @@ fn reader<D: CatalogRecipe>(
 }
 
 #[tokio::test]
+async fn catalog_profiles_bind_the_observed_primary_and_stop_before_work_if_retired() {
+    use culprit_mssql_knowledge::catalog::reads::capture::statistics::Statistics;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for retire in [false, true] {
+        let mut database = culprit_model::DatabaseIdentity::server(
+            culprit_mssql_knowledge::ID,
+            "sample",
+            "fixture.invalid",
+            1433,
+            None,
+        );
+        database.incarnation = Some("logical-guid".into());
+        let active = Arc::new(AtomicBool::new(true));
+        let live = active.clone();
+        let approval = crate::telemetry::scripted_profile::builtin(
+            database.into(),
+            culprit_protocol::SourcePartition::Target,
+            Some(true),
+            move || live.load(Ordering::Acquire),
+        );
+        let io = StreamingRead {
+            native: FakeRead::new(azure_replies(CatalogRead::Statistics))
+                .with_generation(1)
+                .with_profile(approval.guard().clone()),
+            batches: vec![batch(crate::statistics::fixture::row(), true)].into(),
+            starts: 0,
+            pause_batches: false,
+        };
+        let mut reader = StreamReader::bind(
+            io,
+            CatalogDeclaration::new(
+                Statistics,
+                catalog_budget(&CollectionBudget::default()),
+                "fixture.invalid".into(),
+                1433,
+            ),
+        );
+        let header = reader.describe().await.unwrap();
+        assert_eq!(approval.guard().checked_binding().unwrap().target, header.target);
+        if retire {
+            let count = reader.query_count();
+            active.store(false, Ordering::Release);
+            assert!(reader.begin().await.is_err());
+            assert_eq!(reader.query_count(), count);
+            assert_eq!(reader.io.starts, 0);
+        } else {
+            reader.begin().await.unwrap();
+            let query = &reader.io.native.calls.last().unwrap().sql;
+            let (stage, properties) = query.split_once("OUTER APPLY sys.dm_db_stats_properties").unwrap();
+            assert!(stage.contains("TOP (@P1)") && stage.contains("JOIN sys.stats"));
+            assert!(properties.contains("live.stats_id=staged.stats_id"));
+            assert!(reader.next_batch().await.unwrap().complete);
+            assert!(reader.recheck().await.unwrap().unchanged);
+        }
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    }
+}
+
+#[tokio::test]
 async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_columns_and_index_operations() {
     let budget = CollectionBudget { max_sql_bytes: 1024, max_snapshot_rows: 17, ..Default::default() };
     let row =
@@ -95,7 +154,8 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     columns.begin().await.unwrap();
     let stream_call = columns.io.native.calls.last().unwrap();
     assert!(stream_call.sql.contains("DATALENGTH(dc.definition)<=1024"));
-    assert!(matches!(stream_call.parameters.as_slice(), [Parameter::Integer(18)]));
+    assert!(matches!(stream_call.parameters.as_slice(),
+        [Parameter::Integer(18), Parameter::Integer(parent), Parameter::Integer(0)] if *parent == i64::from(i32::MIN)));
     assert_eq!(stream_call.limit, 18);
     let attempts = columns.query_count();
     assert!(columns.recheck().await.is_err());
@@ -129,6 +189,51 @@ async fn catalog_reader_constructs_bounded_sql_and_decodes_physical_rows_for_col
     assert!(fact.is_valid());
     assert!(ops.recheck().await.unwrap().unchanged);
     assert_eq!(ops.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
+async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admission() {
+    for busy in [false, true] {
+        let mut replies = azure_replies(CatalogRead::Columns);
+        let load = if busy { 99.0 } else { 5.0 };
+        replies.insert(5, Ok(vec![replace(&pressure(), &[("avg_instance_cpu_percent", Val::Float(load))])]));
+        let columns = |begin, end| {
+            (begin..=end)
+                .map(|column| replace(&crate::columns::fixture::row(), &[("column_id", Val::Int(column))]))
+                .collect()
+        };
+        let batches = vec![
+            Ok(ReadBatch { rows: columns(1, 123), complete: false }),
+            Ok(ReadBatch { rows: columns(124, 400), complete: true }),
+            Ok(ReadBatch { rows: columns(401, 402), complete: true }),
+        ];
+        let budget = CollectionBudget { max_snapshot_rows: 410, ..Default::default() };
+        let mut source = reader(Columns, FakeRead::new(replies), batches, false, budget);
+        source.describe().await.unwrap();
+        source.begin().await.unwrap();
+        assert!(!source.next_batch().await.unwrap().complete);
+        assert!(!source.next_batch().await.unwrap().complete);
+        assert_eq!(source.io.starts, 1);
+        assert!(source.recheck().await.is_err());
+        if busy {
+            assert!(source.next_batch().await.is_err());
+            assert_eq!(source.io.starts, 1);
+            assert!(source.next_batch().await.is_err());
+        } else {
+            let last = source.next_batch().await.unwrap();
+            assert!(last.complete);
+            assert_eq!(last.rows.len(), 2);
+            assert_eq!(source.io.starts, 2);
+            let call = source.io.native.calls.last().unwrap();
+            assert_eq!(call.limit, 11);
+            assert!(matches!(
+                call.parameters.as_slice(),
+                [Parameter::Integer(11), Parameter::Integer(100), Parameter::Integer(400)]
+            ));
+            assert!(source.recheck().await.unwrap().unchanged);
+        }
+        assert_eq!(source.close().await, SourceShutdown::Quiescent);
+    }
 }
 
 #[tokio::test]

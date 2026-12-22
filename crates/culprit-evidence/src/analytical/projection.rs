@@ -12,7 +12,7 @@ mod canonical;
 #[cfg(test)]
 mod tests;
 
-const MAX_COLUMN_BYTES: usize = 256 * 1024;
+pub(super) const MAX_COLUMN_BYTES: usize = 256 * 1024;
 pub const PROJECTION_NORMALIZATION_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

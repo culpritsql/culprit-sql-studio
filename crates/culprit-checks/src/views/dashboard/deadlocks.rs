@@ -59,11 +59,18 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
         return tile;
     }
     let here: Vec<&Deadlock> = d.deadlocks.iter().collect();
+    let graph_detail = || {
+        if d.recent_only {
+            Some(crate::deadlocks::limited_history_note(d.note.as_deref()))
+        } else {
+            d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)))
+        }
+    };
     // Only a dated deadlock belongs to the recent window; undated snapshots are reported as informational.
     let dated = here.iter().filter(|dl| dl.at.is_some()).count();
     if !here.is_empty() && dated == 0 {
         let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Info, t!("view.dashboard.deadlocks.undated"));
-        tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
+        tile.detail = graph_detail();
         tile.metrics = vec![TileMetric::measured(
             "count",
             catalog_key!("view.dashboard.deadlocks.metric.undated"),
@@ -113,7 +120,7 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
         };
         let status = max_actionable_severity.map(severity_status).unwrap_or(TileStatus::Info);
         let mut tile = Tile::new(TileKey::Deadlocks, status, takeaway);
-        tile.detail = d.note.clone().or_else(|| Some(t!("view.dashboard.deadlocks.read_from", source = &d.source)));
+        tile.detail = graph_detail();
         tile.metrics = vec![TileMetric::measured(
             "count",
             catalog_key!("view.dashboard.deadlocks.metric.count"),
@@ -174,6 +181,11 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
             Some(counted),
             MetricFormat::Count,
         )];
+        return tile;
+    }
+    if d.recent_only {
+        let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Info, t!("evidence.deadlocks.none_retained"));
+        tile.detail = graph_detail();
         return tile;
     }
     let mut tile = Tile::new(

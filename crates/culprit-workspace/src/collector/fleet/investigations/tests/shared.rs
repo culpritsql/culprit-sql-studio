@@ -496,6 +496,8 @@ fn elapse_quiet_scheduler_downtime(path: &Path) {
         ("admission_jobs", "/delay/observed_at"),
         ("admission_jobs", "/protected_deadline/observed_at"),
         ("admission_resources", "/delay/observed_at"),
+        ("admission_resources", "/batch_delay/observed_at"),
+        ("admission_resources", "/poll_delay/observed_at"),
         ("admission_families", "/observed_at"),
         ("admission_focused", "/delay/observed_at"),
         ("admission_focus_families", "/delay/observed_at"),

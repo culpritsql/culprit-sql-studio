@@ -478,26 +478,7 @@ fn pool_operational_replies() -> Replies {
             ("primary_group_id", Val::Int(3)),
         ])]
     };
-    let pressure = || {
-        NativeRow::of(&[
-            ("sample_at", Val::Text(AT.into())),
-            ("observed_at", Val::Text(AT.into())),
-            ("avg_cpu_percent", Val::Float(10.0)),
-            ("avg_data_io_percent", Val::Float(10.0)),
-            ("avg_log_write_percent", Val::Float(10.0)),
-            ("max_worker_percent", Val::Float(35.0)),
-            ("max_session_percent", Val::Float(40.0)),
-            ("avg_instance_memory_percent", Val::Float(65.0)),
-            ("avg_instance_cpu_percent", Val::Float(10.0)),
-            ("avg_edtu_percent", Val::Float(0.0)),
-            ("instance_vcores", Val::Float(8.0)),
-            ("used_storage_mb", Val::Int(512)),
-            ("allocated_storage_mb", Val::Int(768)),
-            ("storage_limit_mb", Val::Int(1024)),
-            ("used_storage_percent", Val::Float(50.0)),
-            ("allocated_storage_percent", Val::Float(75.0)),
-        ])
-    };
+    let pressure = || pool_pressure(AT);
     let base_counter = extend(
         &instance_performance_row(AT),
         &[

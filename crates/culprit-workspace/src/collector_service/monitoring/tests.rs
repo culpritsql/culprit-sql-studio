@@ -1,3 +1,4 @@
+use super::cadence::{CAPACITY_UNITS, CATALOG_PERIOD_SECONDS, STANDARD_PERIOD_SECONDS, STATISTICS_PERIOD_SECONDS};
 use super::*;
 use crate::collector::analytical::test_support::QualificationFixture;
 use crate::collector::analytical::test_support::QualificationFixtureCase;
@@ -770,10 +771,8 @@ fn automatic_activity_preserves_its_six_queries_and_the_exact_distinct_followup_
 }
 
 #[cfg(feature = "mssql")]
-#[test]
-fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constructs_a_provider() {
-    let root = tempfile::tempdir().unwrap();
-    let mut config = super::super::tests::config(root.path());
+fn builtin_mssql_workspace(root: &Path) -> (CollectorConfig, Workspace, Arc<AtomicUsize>) {
+    let mut config = super::super::tests::config(root);
     config.inventory.targets[0].schedules.clear();
     config.source_credentials.clear();
     config.monitoring = MonitoringPolicy::Standard { budget: CollectionBudget::default() };
@@ -805,7 +804,14 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
     stored.auth = AuthKind::PASSWORD;
     stored.password_env = Some("PATH".into());
     workspace.store.put("fixture", stored).unwrap();
+    (config, workspace, calls)
+}
 
+#[cfg(feature = "mssql")]
+#[test]
+fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constructs_a_provider() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut config, workspace, calls) = builtin_mssql_workspace(root.path());
     let plan = Enrollment::resolve(&workspace, &config).unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     let mut enrolled: Vec<&str> = plan.summary.automatic.iter().map(|entry| entry.recipe_id.as_str()).collect();
@@ -814,10 +820,25 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
         enrolled,
         [
             "mssql.activity",
+            "mssql.check-constraints",
             "mssql.cleanup",
+            "mssql.columns",
             "mssql.deadlock-history",
+            "mssql.foreign-keys",
+            "mssql.index-operations",
+            "mssql.indexes",
+            "mssql.missing-indexes",
+            "mssql.objects",
             "mssql.operational",
+            "mssql.partitions",
+            "mssql.plan-cache-summary",
+            "mssql.query-history",
+            "mssql.replication",
+            "mssql.resource-history",
             "mssql.settings",
+            "mssql.statistics",
+            "mssql.tables",
+            "mssql.triggers",
             "mssql.wait-counters",
         ]
     );
@@ -861,6 +882,93 @@ fn standard_builtin_mssql_enrollment_needs_no_operator_receipt_and_never_constru
             "mssql.system-health-deadlocks",
         ]
     );
+
+    let mut pool = config.inventory.targets[0].clone();
+    pool.id = "fixture-pool".into();
+    pool.subject = CollectionSubject::Shared {
+        resource: SharedResourceIdentity {
+            engine: engine_ids::MSSQL,
+            kind: SharedResourceKind::Pool,
+            namespace: NativeIdentity::new("fixture-server"),
+            native: NativeIdentity::new("fixture-pool"),
+        },
+    };
+    config.inventory.targets.push(pool);
+    let preview = Enrollment::preview(&workspace, &config).unwrap();
+    let with_pool = Enrollment::resolve(&workspace, &config).unwrap();
+    assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&with_pool.summary).unwrap());
+    let period = |name| preview.automatic.iter().find(|entry| entry.recipe_id == name).unwrap().every_seconds;
+    assert_eq!(period("mssql.tables"), CATALOG_PERIOD_SECONDS);
+    assert_eq!(period("mssql.statistics"), STATISTICS_PERIOD_SECONDS);
+    assert_eq!(period("mssql.activity"), MIN_ACTIVITY_POLL_SECONDS);
+    assert_eq!(period("mssql.deadlock-history"), MIN_ACTIVITY_POLL_SECONDS);
+    let schedules = with_pool.inventory.as_ref().unwrap().targets.iter().flat_map(|target| &target.schedules);
+    assert!(
+        schedules.map(|schedule| SchedulingScope::Resource.reservation(schedule, 0)).sum::<u64>() <= CAPACITY_UNITS
+    );
+    let mut enrolled = preview
+        .automatic
+        .iter()
+        .filter(|entry| entry.target == "fixture-pool")
+        .map(|entry| entry.recipe_id.as_str())
+        .collect::<Vec<_>>();
+    enrolled.sort_unstable();
+    assert_eq!(
+        enrolled,
+        ["mssql.memory-failures", "mssql.pool-operational", "mssql.pool-resource-history", "mssql.pool-wait-counters",]
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+fn five_databases_share_three_groups_without_losing_polls_history_or_the_supplemental_jobs() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut config, workspace, calls) = builtin_mssql_workspace(root.path());
+    let budget = CollectionBudget { total_timeout_ms: 15_000, statement_timeout_ms: 1_500, ..Default::default() };
+    config.monitoring = MonitoringPolicy::Standard { budget: budget.clone() };
+    let mut template = config.inventory.targets.remove(0);
+    for (dataset, id, every_seconds) in
+        [(MssqlDataset::HyperscaleLogComponents, "log", 900), (MssqlDataset::Tuning, "tuning", 3600)]
+    {
+        template.schedules.push(FleetSchedule {
+            id: id.into(),
+            collection: ScheduledCollection::Snapshot {
+                dataset: SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
+            },
+            every_seconds,
+            jitter_seconds: 0,
+            budget: budget.clone(),
+        });
+    }
+    for (index, group) in ["west", "west", "north", "east", "east"].into_iter().enumerate() {
+        let name = format!("database-{index}");
+        let mut stored = workspace.store.get("fixture").unwrap();
+        stored.id.clear();
+        stored.database = Some(name.clone());
+        workspace.store.put(&name, stored).unwrap();
+        config.inventory.targets.push(FleetTarget {
+            id: name.clone(),
+            connection: name,
+            admission_group: group.into(),
+            ..template.clone()
+        });
+    }
+    let preview = Enrollment::preview(&workspace, &config).unwrap();
+    let enrollment = Enrollment::resolve(&workspace, &config).unwrap();
+    assert_eq!(serde_json::to_value(&preview).unwrap(), serde_json::to_value(&enrollment.summary).unwrap());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(preview.explicit_schedules, 10);
+    assert_eq!(preview.automatic.len(), 5 * 21);
+    for target in &enrollment.inventory.unwrap().targets {
+        let period = |name| target.schedules.iter().find(|job| job.id == name).unwrap().every_seconds;
+        assert_eq!(period("log"), 900);
+        assert_eq!(period("tuning"), 3600);
+        assert_eq!(period("mssql.activity"), 60);
+        assert_eq!(period("mssql.deadlock-history"), 60);
+        assert_eq!(period("mssql.query-history"), cadence::QUERY_STEP_SECONDS);
+        assert_eq!(period("mssql.tables"), CATALOG_PERIOD_SECONDS);
+    }
 }
 
 #[cfg(feature = "postgres")]

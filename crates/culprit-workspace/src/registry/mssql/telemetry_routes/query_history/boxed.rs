@@ -224,7 +224,7 @@ async fn waits_cannot_invent_a_group_not_observed_in_the_complete_runtime_body()
 }
 
 #[tokio::test]
-async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership() {
+async fn a_complete_group_before_a_timed_out_continuation_does_not_establish_population_membership() {
     for edition in [3, 8] {
         let mut rows = description(edition, true);
         rows.extend([
@@ -242,12 +242,16 @@ async fn overflow_pages_do_not_turn_a_truncated_all_group_prefix_into_membership
         else {
             panic!("bounded plan-range continuation")
         };
-        assert!(records.is_empty());
+        let [TelemetryRecord::QueryRuntime(row)] = records.as_slice() else {
+            panic!("only the fully observed group may leave this page")
+        };
+        assert_eq!(row.key.native.qualifiers["replica_group_id"], "7");
         assert!(matches!(
             source.read_page(TelemetryStream::QueryRuntime, Some(&cursor)).await.unwrap(),
             CollectionRead::Stopped(CollectionStop::TimedOut)
         ));
-        assert!(!trace_sql(&trace)[11].contains("r.replica_group_id=@P3"));
+        let sql = trace_sql(&trace);
+        assert!(sql.last().unwrap().contains("r.replica_group_id>=@P5"));
         assert!(source.finish().await.is_err());
         assert!(original.query_history().unwrap().population_catalog.is_none());
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

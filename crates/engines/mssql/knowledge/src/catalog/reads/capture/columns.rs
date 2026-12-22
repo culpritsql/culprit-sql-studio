@@ -1,6 +1,6 @@
 use super::CatalogRecipe;
 use crate::catalog::capture::{CatalogRead, CatalogRow};
-use crate::catalog::reads::columns;
+use crate::catalog::sql::{CatalogWindow, column_window};
 use crate::row::NativeRow;
 use crate::session::SqlServerSession;
 use culprit_model::Result;
@@ -15,7 +15,7 @@ impl CatalogRecipe for Columns {
         Ok((MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize), reader.engine()))
     }
     fn query(&self, (limit, _): &Self::Layout) -> String {
-        columns::select_sql(*limit)
+        column_window(*limit, CatalogWindow::Seek)
     }
     fn decode(&self, row: &NativeRow, (limit, engine): &Self::Layout) -> Result<CatalogRow> {
         Ok(CatalogRow::Column(Box::new(

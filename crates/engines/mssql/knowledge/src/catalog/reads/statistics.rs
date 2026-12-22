@@ -1,4 +1,5 @@
 //! The same native statistics rows feed app maintenance checks and background observations.
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::statistics::MssqlStatisticsSnapshot;
 use crate::row::optional_text;
 use crate::session::SqlServerSession;
@@ -8,7 +9,11 @@ pub const APPLICATION_STATISTICS: usize = 10_000;
 pub use crate::catalog::sql::CATALOG_CHANGED;
 
 pub fn select_sql() -> String {
-    crate::catalog::sql::statistics(&crate::sql_time::utc_local_iso("sp.last_updated"))
+    window_sql(CatalogWindow::FromStart)
+}
+
+pub(crate) fn window_sql(window: CatalogWindow) -> String {
+    crate::catalog::sql::statistics(&crate::sql_time::utc_local_iso("sp.last_updated"), window)
 }
 
 pub struct StatisticsRead {

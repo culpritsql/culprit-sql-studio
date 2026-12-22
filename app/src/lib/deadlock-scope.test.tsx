@@ -8,7 +8,7 @@ import type { Tile } from "../gen/Tile";
 import { partial } from "../test/fixtures";
 import { DeadlocksTile } from "../views/dashboard/Tiles";
 import { enginePanels } from "../views/engine-panels";
-import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory } from "./deadlock-scope";
+import { databaseDeadlockGraphCount, DeadlockScopeNotice, DeadlockUnavailableHistory, emptyRetainedWindow } from "./deadlock-scope";
 import { t } from "./i18n";
 
 function graph(): Deadlock {
@@ -73,6 +73,26 @@ test("raw shared and unresolved graphs carry a scope qualification without hidin
     expect(evidence.deadlocks[0]!.id).toBe("original-event");
   }
   expect(renderToStaticMarkup(<DeadlockScopeNotice report={history("database")} />)).toBe("");
+});
+
+test("an empty recent-only history shows the retention limit without a healthy zero or an empty timeline", () => {
+  const report = { ...history("database"), recent_only: true, source: "retained ring" };
+  expect(emptyRetainedWindow(report)).toEqual({
+    takeaway: "No deadlock graphs were retained for this window.",
+    detail: "Some deadlocks may be missing from the retained history.",
+  });
+  const html = renderToStaticMarkup(<DeadlocksTile tile={tile()} report={overview(report)} />);
+  expect(html).toContain("t-deadlocks info");
+  expect(html).toContain(t("evidence.deadlocks.none_retained"));
+  expect(html).toContain(t("ui.dashboard.action.deadlocks"));
+  expect(html).not.toContain("Stale database count");
+  expect(html).not.toContain("dash-ticks");
+  expect(html).not.toContain("dash-big");
+  expect(emptyRetainedWindow({ ...report, note: "The ring restarted." })?.detail).toBe("The ring restarted.");
+  expect(emptyRetainedWindow({ ...report, scope: null })).toBeNull();
+  expect(emptyRetainedWindow({ ...report, counted: 0 })).toBeNull();
+  expect(emptyRetainedWindow({ ...report, recent_only: false })).toBeNull();
+  expect(emptyRetainedWindow({ ...report, deadlocks: [graph()] })).toBeNull();
 });
 
 test("empty shared or unresolved history never becomes a green database zero or lends a foreign counter", () => {

@@ -22,7 +22,6 @@ pub(super) async fn await_observed<T>(
     work: impl Future<Output = ReadResult<T>>,
     observer: &mut impl SampleSource,
     phase: &mut Phase,
-    active_seen: &AtomicBool,
     template_watch: Option<&TemplateObservation>,
 ) -> ReadResult<T> {
     tokio::pin!(work);
@@ -32,7 +31,6 @@ pub(super) async fn await_observed<T>(
             _ = tokio::time::sleep(SAMPLE_INTERVAL), if phase.observer_error.is_none() => {
                 match observer.sample().await {
                     Ok(sample) => {
-                        if sample.active { active_seen.store(true, Ordering::Release); }
                         if let Some(watch) = template_watch { watch.observe(&phase.sql, sample.active); }
                         phase.observe(&sample);
                     }

@@ -197,21 +197,13 @@ async fn caller_cancellation(
 ) -> Result<()> {
     let mut reader = measured(fixture, source_budget(), cancellation).await?;
     let watch = reader.watch_template(&digest(counter_query(CounterRead::Shared).as_bytes()))?;
-    let attempt = {
-        let work = read(&mut reader, MAX_COUNTERS);
-        tokio::pin!(work);
-        let deadline = tokio::time::sleep(Duration::from_secs(2));
-        tokio::pin!(deadline);
-        loop {
-            tokio::select! {
-                result = &mut work => break CancellationAttempt::Completed(result),
-                _ = cancellation.cancelled() => break CancellationAttempt::CaseCancelled,
-                _ = &mut deadline => break CancellationAttempt::ObservationDeadline,
-                _ = tokio::time::sleep(Duration::from_millis(1)) => {
-                    if watch.was_active() { break CancellationAttempt::ExactTemplateObserved; }
-                }
-            }
-        }
+    let attempt = tokio::select! {
+        result = watch.until_active(read(&mut reader, MAX_COUNTERS)) => match result {
+            Some(result) => CancellationAttempt::Completed(result),
+            None => CancellationAttempt::ExactTemplateObserved,
+        },
+        _ = cancellation.cancelled() => CancellationAttempt::CaseCancelled,
+        _ = tokio::time::sleep(Duration::from_secs(2)) => CancellationAttempt::ObservationDeadline,
     };
     // Only the borrowed query future ends here. The same MeasuredRead retains and settles the native owner.
     let settlement = settle(&mut reader).await;

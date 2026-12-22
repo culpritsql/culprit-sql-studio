@@ -14,7 +14,7 @@ impl CatalogRecipe for Statistics {
         Ok(())
     }
     fn query(&self, _: &()) -> String {
-        statistics::select_sql()
+        statistics::window_sql(crate::catalog::sql::CatalogWindow::Seek)
     }
     fn decode(&self, row: &NativeRow, _: &()) -> Result<CatalogRow> {
         Ok(CatalogRow::Statistics(Box::new(crate::catalog::statistics::MssqlStatisticsSnapshot::decode(row)?)))

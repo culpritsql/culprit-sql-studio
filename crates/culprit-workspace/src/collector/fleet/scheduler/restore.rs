@@ -48,7 +48,10 @@ impl Scheduler {
         for pending in &mut jobs {
             let saved = state.jobs.get(&pending.job.key).ok_or_else(|| locate_error!(state_failed()))?;
             validate_turn(saved.turn, &state.clock, &mut turns)?;
-            if saved.failures > saved.attempts {
+            if saved.failures > saved.attempts
+                || (saved.continuation
+                    && (saved.attempts == 0 || saved.failures > 0 || !pending.supports_continuation()?))
+            {
                 return Err(locate_error!(state_failed()));
             }
             let pending_native = matches!(&interrupted, Some(Work::Scheduled(job)) if job.key == pending.job.key);
@@ -62,6 +65,7 @@ impl Scheduler {
             )?;
             pending.attempts = saved.attempts;
             pending.failures = saved.failures;
+            pending.continuation = saved.continuation;
             pending.turn = saved.turn;
             resource_limits
                 .get_mut(&pending.job.resource)
@@ -232,11 +236,14 @@ fn restore_resources(
                 return Err(locate_error!(state_failed()));
             }
             let pending = interrupted.is_some_and(|work| work.resource() == key);
-            let due = saved.delay.restore(&state.clock, now, wall, max_reservation + MAX_FAILURE_DELAY, pending)?;
+            let (due, batch_due, poll_due) =
+                saved.restore_deadlines(&state.clock, now, wall, pending, max_reservation + MAX_FAILURE_DELAY)?;
             Ok((
                 key.clone(),
                 ResourceAdmission {
                     due,
+                    batch_due,
+                    poll_due,
                     pressure_failures: saved.pressure_failures,
                     attempts: saved.attempts,
                     max_reservation,

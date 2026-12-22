@@ -7,36 +7,43 @@ use culprit_model::Result;
 
 const COLUMNS: &str =
     ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,
- pc.candidates AS idle_connection_candidates,pc.connection_id AS idle_connection_id,
+ COALESCE(pc.candidates,0) AS idle_connection_candidates,pc.connection_id AS idle_connection_id,
  pc.connected AS idle_connected_without_offset";
 const UNAVAILABLE: &str =
     ",@idle_connection_scope AS idle_connection_scope,@idle_connection_visibility AS idle_connection_visibility,
  CAST(NULL AS int) AS idle_connection_candidates,CAST(NULL AS varchar(36)) AS idle_connection_id,
  CAST(NULL AS varchar(40)) AS idle_connected_without_offset";
 
-// TOP(2) detects ambiguity; it never selects a representative among several native parents. The
-// aggregate returns one row per existing session/request row. This is additional metadata work,
-// not an internal-work bound or a source-cost qualification.
+// Group once before joining the census. Multiple parents yield only an ambiguity
+// marker. An active or ineligible session must never inherit connection details.
 const RELATION: &str = r#"
- OUTER APPLY (
- SELECT COUNT(*) AS candidates,MIN(candidate.connection_id) AS connection_id,MIN(candidate.connected) AS connected
- FROM (
-  SELECT TOP (2) CONVERT(varchar(36),c.connection_id) AS connection_id,
-   CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126) AS connected
+ LEFT MERGE JOIN (
+  SELECT c.session_id,CASE WHEN COUNT_BIG(*)=1 THEN 1 ELSE 2 END AS candidates,
+   CASE WHEN COUNT_BIG(*)=1 THEN MIN(CONVERT(varchar(36),c.connection_id)) END AS connection_id,
+   CASE WHEN COUNT_BIG(*)=1 THEN MIN(CONVERT(varchar(40),CAST(c.connect_time AS datetime2),126)) END AS connected
   FROM sys.dm_exec_connections c
-  WHERE r.request_id IS NULL AND s.login_time IS NOT NULL
+  WHERE c.most_recent_session_id=c.session_id AND c.parent_connection_id IS NULL
+  GROUP BY c.session_id
+ ) pc ON pc.session_id=s.session_id AND r.request_id IS NULL AND s.login_time IS NOT NULL
    AND CONVERT(date,s.login_time)<>CONVERT(date,'19000101',112)
    AND LOWER(s.status) NOT IN(N'dormant',N'preconnect')
    AND COALESCE(roles.has_request,0)=0
-   AND c.session_id=s.session_id AND c.most_recent_session_id=s.session_id AND c.parent_connection_id IS NULL
- ) candidate
- ) pc"#;
+"#;
 
 pub fn query(identity: IdentityDetail, availability: Availability, database_scope: bool) -> String {
     let select = |columns, relation| {
         let rows = sql::census_rows(availability, columns, relation, database_scope);
         sql::request_frame_select_with_context(&rows, identity, sql::QueryPolicy::Activity, "")
     };
+    // Azure SQL never admits the instance-wide connection population. Keep the
+    // scope marker and avoid compiling a second, unreachable census plan.
+    if identity == IdentityDetail::AzureDatabase {
+        return format!(
+            "{}DECLARE /* culprit */ @idle_connection_scope bit=0,@idle_connection_visibility bit=NULL;\n{}",
+            sql::FRAME_CLOCK,
+            select(UNAVAILABLE, "")
+        );
+    }
     format!(
         "{clock}DECLARE /* culprit */ @idle_connection_scope bit={scope};\nDECLARE @idle_connection_visibility bit={permission};\nIF @idle_connection_scope=1 AND @idle_connection_visibility=1\nBEGIN\n{observed}\nEND\nELSE\nBEGIN\n{unavailable}\nEND",
         clock = sql::FRAME_CLOCK,

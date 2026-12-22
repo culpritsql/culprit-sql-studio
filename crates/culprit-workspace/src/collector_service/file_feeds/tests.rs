@@ -69,6 +69,7 @@ impl Fixture {
             route_revision: Some(self.feed.route_revision.clone()),
             investigation: None,
             profile: None,
+            definitions: None,
         };
         let mut work = SourceWorkState::NotStarted;
         self.feed
@@ -239,6 +240,7 @@ async fn cancelled_or_retargeted_admission_spends_no_file_work_or_outbox_slot() 
             route_revision: Some(route),
             investigation: None,
             profile: None,
+            definitions: None,
         };
         let mut work = SourceWorkState::NotStarted;
         let error = fixture

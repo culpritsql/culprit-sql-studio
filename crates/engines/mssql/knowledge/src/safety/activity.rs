@@ -35,6 +35,7 @@ pub(super) fn census() -> Vec<String> {
 
 pub(super) fn blocking() -> Vec<String> {
     let mut statements = projections(blocking::output_context::statement);
+    statements.extend(projections(sql::metadata));
     statements.push(blocking::metadata_locks::sql::query());
     statements.push(participants::participants_sql());
     statements.push(sql::details(false, QueryPolicy::Activity));

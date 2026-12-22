@@ -274,6 +274,7 @@ fn admitted(workspace: &Workspace) -> FleetSourceAdmission {
         route_revision: Some(workspace.connections().route_revision("pilot").unwrap()),
         investigation: None,
         profile: None,
+        definitions: None,
     }
 }
 fn assert_no_source(state: &Boundaries) {
