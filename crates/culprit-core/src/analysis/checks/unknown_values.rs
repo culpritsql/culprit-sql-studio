@@ -1,6 +1,9 @@
-//! A value the scan doesn't have never clears a problem.
+//! A value the scan doesn't have never clears a problem, and never makes one look worse.
 use crate::{Report, SnapshotDraft as Snapshot};
-use culprit_model::check_evidence::{CheckAssessment, CheckStatus};
+use culprit_model::{
+    Severity,
+    check_evidence::{CheckAssessment, CheckStatus},
+};
 
 const MYSQL: &str = include_str!("../../../../../fixtures/mysql-demo.report.json");
 const POSTGRES: &str = include_str!("../../../../../fixtures/pg-demo.report.json");
@@ -112,4 +115,33 @@ fn an_unknown_size_only_withholds_what_depends_on_it() {
     }
     let after = assessed(&plans);
     assert_eq!(before.into_iter().filter(|id| !after.contains(id)).collect::<Vec<_>>(), [items]);
+}
+
+/// Only deletes that were counted make a cascading key urgent.
+#[test]
+fn a_cascading_key_is_not_graded_higher_because_its_parents_deletes_are_unknown() {
+    let graded = |deletes: Option<f64>, hours: Option<f64>| {
+        let mut snapshot = demo(POSTGRES);
+        snapshot.pressure.as_mut().unwrap().uptime_hours = hours;
+        snapshot.workload.as_mut().unwrap().queries.clear();
+        for key in &mut snapshot.foreign_keys {
+            key.delete_rule = Some("CASCADE".into());
+        }
+        for table in &mut snapshot.tables {
+            table.rows = Some(500_000.0);
+            table.updates = Some(0.0);
+            table.deletes = deletes;
+        }
+        let report = analyze(snapshot);
+        let key = report.findings.iter().find(|f| f.id == "unindexed-fk:public.order_items(order_id)");
+        key.expect("the key is reported whatever is known of its parent").severity
+    };
+    let month = Some(24.0 * 30.0);
+    assert_eq!(graded(Some(5_000.0), month), Severity::Medium);
+    assert_eq!(graded(Some(0.0), month), Severity::Low);
+    assert_eq!(
+        [graded(None, month), graded(None, None), graded(Some(0.0), None)],
+        [Severity::Low; 3],
+        "deletes unknown, nothing known, no period"
+    );
 }

@@ -644,8 +644,9 @@ fn unindexed_key<'s>(
         .flatten();
     let parent_cold_measured =
         parent_cold.is_some_and(|(cold, _)| counter.days.map(|days| cold / days).is_some_and(|d| d >= 10_000.0));
+    // A cascade is urgent when the parent is seen deleting rows, never because its deletes weren't counted.
     let mut severity = if ((rows >= FK_MEDIUM_ROWS && (measured || parent_cold_measured))
-        || (rows >= 100_000.0 && cascading && quiet_parent.is_none()))
+        || (rows >= 100_000.0 && cascading && parent_deletes.is_some()))
         && !opt_in
     {
         Severity::Medium

@@ -249,7 +249,7 @@ fn foreign_key_column_type_mismatch_is_flagged_without_false_positives_on_aliase
     assert!(mismatch.title.contains("(integer)") && mismatch.title.contains("(bigint)"), "{}", mismatch.title);
     assert_eq!(mismatch.facts.index_advice, None);
 
-    // ON DELETE CASCADE on an unindexed FK elevates severity and calls out cascade amplification.
+    // ON DELETE CASCADE on an unindexed FK calls out cascade amplification.
     s.foreign_keys[0].delete_rule = Some("CASCADE".into());
     let findings = unindexed_fk(&s);
     let cascade_fk = findings
