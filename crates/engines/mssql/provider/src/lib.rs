@@ -58,7 +58,13 @@ mod index_operations;
 mod indexes;
 #[cfg(any(test, feature = "native-test-support"))]
 mod instance;
+mod interactive;
+#[cfg(test)]
+mod interactive_tests;
 mod jobs;
+#[cfg(test)]
+#[path = "../../../../../tests/support/tds.rs"]
+mod scripted_tds;
 pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
@@ -178,12 +184,13 @@ mod workload;
 use culprit_model::{
     Environment, Result, ServerInfo, SessionAction,
     interactive::{ExplainMode, ResultSet},
+    limits::{OBSERVE_TIMEOUT, PREVIEW_TIMEOUT, QUERY_TIMEOUT},
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_knowledge::activity::live::LiveReading;
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget, connection::ConnectionSpec};
 
-use conn::{MsClient, Pool, SessionKind};
+use conn::Pool;
 
 /// Identity of this crate's collector and native-plan parser, including a build revision when supplied.
 pub fn component_version() -> culprit_model::ComponentVersion {
@@ -248,13 +255,6 @@ impl MssqlProvider {
         focus: Option<LogicalFocus>,
     ) -> Result<LogicalCapture> {
         telemetry::measure_compilation(self.pool.clone(), budget, focus, self.endpoint_host.clone(), self.endpoint_port)
-    }
-
-    async fn user_session(&self) -> Result<MsClient> {
-        if let Some(observer) = &self.pool.observation {
-            observer.untracked_enrichment();
-        }
-        self.pool.connect(SessionKind::User).await
     }
 }
 
@@ -782,11 +782,17 @@ impl MssqlProvider {
     }
 
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<mssql::MssqlPlan> {
-        let mut client = self.user_session().await?;
-        match mode {
-            ExplainMode::Estimated => statement::estimated_plan(&mut client, sql).await,
-            ExplainMode::Analyze => statement::actual_plan(&mut client, sql).await,
-        }
+        let sql = sql.to_owned();
+        let within = if mode == ExplainMode::Analyze { QUERY_TIMEOUT } else { OBSERVE_TIMEOUT };
+        interactive::until_settled(&self.pool, within, move |client, progress| {
+            Box::pin(async move {
+                match mode {
+                    ExplainMode::Estimated => statement::estimated_plan(client, &sql, progress).await,
+                    ExplainMode::Analyze => statement::actual_plan(client, &sql, progress).await,
+                }
+            })
+        })
+        .await
     }
 
     pub async fn live(&self) -> Result<LiveReading> {
@@ -882,71 +888,47 @@ impl MssqlProvider {
     }
 
     pub async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
-        let mut client = self.user_session().await?;
-        statement::run_read_only(&mut client, statement, limit).await
+        self.read_only(sql, limit, QUERY_TIMEOUT).await
     }
 
     pub async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
-        let mut client = self.user_session().await?;
-        let sql = statement.to_owned();
-        let pool = self.pool.clone();
-        let transport = self.pool.transport_owner();
-        // The task retains the client so dropping its caller still sends Attention and closes the session.
-        let (owner, canceled) = tokio::sync::oneshot::channel::<()>();
-        let task = tokio::spawn(async move {
-            // Keep an SSH route alive long enough to deliver cancellation after its provider has been dropped.
-            let _transport = transport;
-            let result = tokio::select! {
-                biased;
-                _ = canceled => None,
-                result = tokio::time::timeout(culprit_model::limits::PREVIEW_TIMEOUT, statement::run_read_only(&mut client, &sql, limit)) => Some(result),
-            };
-            match result {
-                Some(Ok(result)) => result,
-                _ => {
-                    if !matches!(
-                        tokio::time::timeout(std::time::Duration::from_secs(1), client.cancel_query()).await,
-                        Ok(Ok(()))
-                    ) {
-                        pool.mark_uncertain();
-                        return Err(culprit_protocol::CollectionStop::CancellationUnconfirmed.error());
-                    }
-                    Err(culprit_model::limits::timeout_error())
-                }
-            }
-        });
-        let result = task.await.map_err(|_| {
-            self.pool.mark_uncertain();
-            preview_stopped()
-        })?;
-        drop(owner);
-        result
+        self.read_only(sql, limit, PREVIEW_TIMEOUT).await
+    }
+
+    async fn read_only(&self, sql: &str, limit: usize, within: std::time::Duration) -> Result<ResultSet> {
+        let sql = culprit_model::sql::read_only_statement_for_grammar(sql, self.pool.engine())?.to_owned();
+        interactive::until_settled(&self.pool, within, move |client, progress| {
+            Box::pin(async move { statement::run_read_only(client, &sql, limit, progress).await })
+        })
+        .await
     }
 
     pub async fn statement_types(&self, sql: &str) -> Result<Option<Vec<String>>> {
-        let mut client = self.user_session().await?;
-        statement::statement_types(&mut client, sql).await
+        let sql = sql.to_owned();
+        interactive::until_settled(&self.pool, OBSERVE_TIMEOUT, move |client, progress| {
+            Box::pin(async move { statement::statement_types(client, &sql, progress).await })
+        })
+        .await
     }
 
     /// SQL Server has no read-only transactions, so reads and writes share one path (autocommit); the Workspace only
     /// sends statements here that the classifier proved read, or that the person confirmed.
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let mut client = self.user_session().await?;
-        if !statement::returns_rows(sql, self.pool.engine()) {
-            // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
-            return statement::run_changes(&mut client, sql).await;
-        }
-        let mut result = statement::run(&mut client, sql, limit).await?;
-        result.messages.push(statement::committed());
-        Ok(result)
+        let returns_rows = statement::returns_rows(sql, self.pool.engine());
+        let sql = sql.to_owned();
+        interactive::until_settled(&self.pool, QUERY_TIMEOUT, move |client, progress| {
+            Box::pin(async move {
+                if !returns_rows {
+                    // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
+                    return statement::run_changes(client, &sql).await;
+                }
+                let mut result = statement::run(client, &sql, limit, progress).await?;
+                result.messages.push(statement::committed());
+                Ok(result)
+            })
+        })
+        .await
     }
-}
-
-/// The task running a table preview ended without an answer.
-pub(crate) fn preview_stopped() -> culprit_model::Error {
-    culprit_model::Error::internal(culprit_model::t!("provider.mssql.preview_stopped"))
 }
 
 #[cfg(test)]

@@ -3,9 +3,7 @@ use culprit_model::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use tokio::net::TcpListener;
 
-#[path = "../../../../../../../tests/support/tds.rs"]
-mod tds;
-use tds::{DONE, batch, login, rejection, reply};
+use crate::scripted_tds::{DONE, batch, login, rejection, reply};
 
 const REJECTION: &str = "Client IP denied by the SQL firewall";
 
@@ -132,7 +130,7 @@ async fn showplan_with_denial_at(denied_phase: ShowplanPhase) -> Result<Option<V
         }
     });
     let mut client = connection.connect(SessionKind::User).await.unwrap();
-    let verdict = crate::statement::statement_types(&mut client, "SELECT 1").await;
+    let verdict = crate::statement::statement_types(&mut client, "SELECT 1", &Default::default()).await;
     peer.await.unwrap();
     verdict
 }
@@ -199,7 +197,7 @@ async fn parameter_advice_depends_on_the_native_code_and_only_applies_to_the_sta
             reply(&mut socket, &rejection(code, text)).await;
         });
         let mut client = connection.connect(SessionKind::User).await.unwrap();
-        let error = crate::statement::run(&mut client, "SELECT 1", 1).await.unwrap_err();
+        let error = crate::statement::run(&mut client, "SELECT 1", 1, &Default::default()).await.unwrap_err();
         assert_eq!(error.code, business_code);
         assert_eq!(error.message, message);
         assert_eq!(error.hint.as_deref(), hint);

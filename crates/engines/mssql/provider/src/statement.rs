@@ -6,6 +6,7 @@ use futures_util::TryStreamExt;
 use tiberius::QueryItem;
 
 use crate::conn::{MsClient, execute, map_error};
+use crate::interactive::Progress;
 use crate::statement_origin::OWN_QUERY_MARKER;
 use crate::value::to_json;
 use culprit_mssql_knowledge::plan_capture as mssql;
@@ -27,9 +28,10 @@ fn unmarked(xml: String) -> (String, bool) {
     if xml.contains(&added) { (xml.replace(&added, ""), false) } else { (xml, true) }
 }
 
-pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<MssqlPlan> {
+pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<MssqlPlan> {
     execute(client, "SET SHOWPLAN_XML ON").await.map_err(map_error)?;
-    let documents = collect_plans(client, sql).await;
+    let documents = collect_plans(client, sql, progress).await;
+    progress.go_on()?;
     let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
     let documents = documents?;
     reset.map_err(map_error)?;
@@ -37,14 +39,19 @@ pub(crate) async fn estimated_plan(client: &mut MsClient, sql: &str) -> Result<M
 }
 
 /// The server's own reading of a batch, without running it: SHOWPLAN compiles every statement and executes none.
-pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<Option<Vec<String>>> {
+pub(crate) async fn statement_types(
+    client: &mut MsClient,
+    sql: &str,
+    progress: &Progress,
+) -> Result<Option<Vec<String>>> {
     const SHOWPLAN_DENIED: u32 = 262;
     match execute(client, "SET SHOWPLAN_XML ON").await {
         Ok(_) => {}
         Err(tiberius::error::Error::Server(token)) if token.code() == SHOWPLAN_DENIED => return Ok(None),
         Err(error) => return Err(map_error(error)),
     }
-    let documents = collect_plans(client, sql).await;
+    let documents = collect_plans(client, sql, progress).await;
+    progress.go_on()?;
     let reset = execute(client, "SET SHOWPLAN_XML OFF").await;
     let documents = documents?;
     reset.map_err(map_error)?;
@@ -58,9 +65,10 @@ pub(crate) async fn statement_types(client: &mut MsClient, sql: &str) -> Result<
 /// Runs the statement to measure it. SQL Server has no read-only transactions, so it always runs inside one that is
 /// rolled back: a write measured on a non-production connection changes nothing (the Workspace never lets a write
 /// reach here on production).
-pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str) -> Result<MssqlPlan> {
+pub(crate) async fn actual_plan(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<MssqlPlan> {
     execute(client, "SET STATISTICS XML ON").await.map_err(map_error)?;
-    let documents = collect_plans(client, &measured_batch(&marked(sql))).await;
+    let documents = collect_plans(client, &measured_batch(&marked(sql)), progress).await;
+    progress.go_on()?;
     let rollback = execute(client, "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION").await;
     let reset = execute(client, "SET STATISTICS XML OFF").await;
     let documents = documents?;
@@ -87,9 +95,14 @@ pub(crate) fn measured_batch(sql: &str) -> String {
 }
 
 /// Run a read inside a transaction that is always rolled back, including explicit cleanup if the batch errors.
-pub(crate) async fn run_read_only(client: &mut MsClient, sql: &str, limit: usize) -> Result<ResultSet> {
-    let result = run(client, &measured_batch(sql), limit).await;
-    if result.is_err() {
+pub(crate) async fn run_read_only(
+    client: &mut MsClient,
+    sql: &str,
+    limit: usize,
+    progress: &Progress,
+) -> Result<ResultSet> {
+    let result = run(client, &measured_batch(sql), limit, progress).await;
+    if result.is_err() && progress.go_on().is_ok() {
         let _ = execute(client, WRAPPER_END).await;
     }
     result
@@ -128,10 +141,11 @@ fn statement_error(native: tiberius::error::Error) -> Error {
 }
 
 /// Every plan document the batch produced; SHOWPLAN returns one per batch, STATISTICS XML one per statement.
-async fn collect_plans(client: &mut MsClient, sql: &str) -> Result<Vec<String>> {
+async fn collect_plans(client: &mut MsClient, sql: &str, progress: &Progress) -> Result<Vec<String>> {
     let mut stream = client.simple_query(sql).await.map_err(statement_error)?.into_row_stream();
     let mut documents = Vec::new();
     while let Some(row) = stream.try_next().await.map_err(statement_error)? {
+        progress.row()?;
         let is_plan = row.columns().first().is_some_and(|c| c.name().contains(SHOWPLAN_COLUMN_MARKER));
         if !is_plan {
             continue;
@@ -180,7 +194,7 @@ fn best_plan_documents<'a>(documents: impl Iterator<Item = (&'a str, bool)>) -> 
 }
 
 /// Retain bounded display rows and drain the batch, including late errors and write completion.
-pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize) -> Result<ResultSet> {
+pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize, progress: &Progress) -> Result<ResultSet> {
     let started = Instant::now();
     let mut stream = client.simple_query(marked(sql)).await.map_err(statement_error)?;
     let mut columns: Vec<String> = Vec::new();
@@ -198,6 +212,7 @@ pub(crate) async fn run(client: &mut MsClient, sql: &str, limit: usize) -> Resul
                 }
             }
             QueryItem::Row(row) => {
+                progress.row()?;
                 if Some(row.result_index()) != first_index {
                     continue;
                 }
@@ -314,7 +329,7 @@ mod tests {
         // The isolated loopback fixture uses SQL Server's generated development certificate.
         spec.options.insert("trustServerCertificate".into(), "true".into());
         let provider = crate::MssqlProvider::new(&spec).unwrap();
-        let mut observer = provider.user_session().await.unwrap();
+        let mut observer = provider.pool.connect(crate::conn::SessionKind::User).await.unwrap();
         // A finite serial read that outlasts the preview deadline regardless of the fixture's catalog size.
         let waiting = "WITH steps AS (
                            SELECT 1 AS n UNION ALL SELECT n + 1 FROM steps WHERE n < 100000000

@@ -6432,7 +6432,6 @@
   "provider.mssql.plan.unreadable": "Could not read the SQL Server plan XML: {error}",
   "provider.mssql.plan_cache.partial_payloads": "Some cached SQL text or requested plans are unavailable; workload statistics are retained.",
   "provider.mssql.plan_cache.partial_statistics": "Some cached statements have counters the database cannot measure; they are excluded from workload totals.",
-  "provider.mssql.preview_stopped": "The table preview worker stopped",
   "provider.mssql.product.version": "SQL Server (version {version})",
   "provider.mssql.progress.ambiguous_request": "More than one request is active for this session in the selected database. Progress is unavailable while the request is ambiguous.",
   "provider.mssql.progress.changed_request": "The native request or its read context changed during collection. This reading cannot establish its current progress.",

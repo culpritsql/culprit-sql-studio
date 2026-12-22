@@ -591,12 +591,27 @@ impl NativeStreamRead for ReadSession {
     }
 }
 
-const CANCELLATION_DRAIN_GRACE: Duration = Duration::from_millis(250);
+pub(crate) const CANCELLATION_DRAIN_GRACE: Duration = Duration::from_millis(250);
 // A response already delivering rows can span several network packets. Preserve
 // the decoder long enough to finish the current stream before sending Attention.
 // Drain plus acknowledgement must fit the collector's two-second shutdown bound.
-const STREAMING_DRAIN_GRACE: Duration = Duration::from_millis(750);
+pub(crate) const STREAMING_DRAIN_GRACE: Duration = Duration::from_millis(750);
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Ask SQL Server to stop whatever this session runs. DONE_ATTN may be in a separate message. Only a positive
+/// acknowledgement proves native shutdown. A timeout, protocol error or closed socket does not.
+pub(crate) async fn stop_confirmed(client: &mut MsClient, within: Duration) -> bool {
+    let acknowledgement = tokio::time::timeout(within, client.cancel_query()).await;
+    #[cfg(test)]
+    match &acknowledgement {
+        Ok(Err(error)) => eprintln!("Native cancellation acknowledgement failed: {error}"),
+        Err(_) => {
+            eprintln!("Native cancellation acknowledgement exceeded its bounded deadline")
+        }
+        _ => {}
+    }
+    matches!(acknowledgement, Ok(Ok(())))
+}
 
 pub(crate) enum ReadOutcome {
     Completed(Vec<Rec>),
@@ -673,18 +688,7 @@ async fn read_owned(
             Err(error)
         }
         ReadOutcome::NeedsAttention(error) => {
-            // DONE_ATTN may be in a separate message. Only a positive acknowledgement proves
-            // native shutdown here. A timeout, protocol error or closed socket fences the pool.
-            let acknowledgement = tokio::time::timeout(CANCELLATION_ACK_TIMEOUT, client.cancel_query()).await;
-            #[cfg(test)]
-            match &acknowledgement {
-                Ok(Err(error)) => eprintln!("Native cancellation acknowledgement failed: {error}"),
-                Err(_) => {
-                    eprintln!("Native cancellation acknowledgement exceeded its bounded deadline")
-                }
-                _ => {}
-            }
-            let acknowledged = matches!(acknowledgement, Ok(Ok(())));
+            let acknowledged = stop_confirmed(&mut client, CANCELLATION_ACK_TIMEOUT).await;
             drop(client);
             Err(if acknowledged { error } else { ReadError::Stopped(CollectionStop::CancellationUnconfirmed) })
         }

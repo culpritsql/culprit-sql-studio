@@ -636,6 +636,9 @@ impl Pool {
     pub(crate) fn mark_uncertain(&self) {
         self.uncertain.mark_uncertain();
     }
+    pub(crate) fn start_work(&self) -> Result<culprit_read::ReadWork> {
+        self.uncertain.start_work()
+    }
     pub(crate) fn ensure_available(&self) -> Result<()> {
         self.uncertain.ensure_available()
     }

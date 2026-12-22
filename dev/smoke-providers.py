@@ -670,6 +670,7 @@ SELECT 1;"""
             self.test("culprit-mysql-provider", "interactive_tests::live::")
         elif fixture.engine == "mssql":
             self.test("culprit-mssql-provider", "statement::tests::live_")
+            self.test("culprit-mssql-provider", "interactive_tests::live::")
             self.test("culprit-mssql-provider", "memory_clerks::tests::live_")
             self.test("culprit-workspace", MSSQL_RELATIONAL_INPUT_TESTS, test_features=("mssql-native-tests",))
             self.test("culprit-workspace", MSSQL_NATIVE_CAPTURES, test_features=("mssql-native-tests",))

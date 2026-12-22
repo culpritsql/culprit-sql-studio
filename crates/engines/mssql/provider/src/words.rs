@@ -239,7 +239,6 @@ fn actual_plans_progress_and_sessions() {
         )),
         "Sampling waits needs permission to read the server's wait statistics | GRANT VIEW SERVER STATE TO [reader];"
     );
-    assert_eq!(said(&crate::preview_stopped()), "The table preview worker stopped");
 }
 
 fn probe() -> Probe {

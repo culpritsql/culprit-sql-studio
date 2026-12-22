@@ -528,7 +528,6 @@ keys = [
   "provider.mssql.indexed_views.parent_prefix",
   "provider.mssql.instance_resources.unsupported",
   "provider.mssql.note.unparsed_plans",
-  "provider.mssql.preview_stopped",
   "provider.mssql.product.version",
   "provider.mssql.query_costs.partial_population",
   "provider.mssql.query_store_ids",
