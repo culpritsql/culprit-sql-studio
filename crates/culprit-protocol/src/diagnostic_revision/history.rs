@@ -10,8 +10,7 @@ use crate::{
     diagnostic_scope::DiagnosticSource,
     replication_pressure::{ReplicationMeasurement, ReplicationPressureTrigger},
 };
-use culprit_model::UtcInstant;
-use culprit_model::valid_digest;
+use culprit_model::{UtcInstant, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -354,5 +353,55 @@ impl<Episode: RevisionEpisode<Intent = Intent>, Intent: FocusIntent<Episode = Ep
             return Err(TransitionViolation::Investigation);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ActivityPopulation, CollectionTarget, SourcePartition, diagnostic_scope::DiagnosticPopulation};
+    use culprit_model::{EngineId, identity::ConfiguredConnectionIdentity};
+
+    #[test]
+    fn one_observation_is_a_single_point_however_its_clock_is_spelled() {
+        let evidence: DiagnosticEvidenceRef = serde_json::from_value(serde_json::json!({
+            "capture": { "observation_id": "source" }, "manifest_sha256": "", "source_scope_id": "",
+            "stream": "operational-samples", "native_key": { "kind": "query-definition", "data": "task" },
+            "batch_id": "", "record_id": "", "payload_sha256": "", "representation_version": 1, "row_ordinal": 0,
+        }))
+        .unwrap();
+        let route = culprit_model::Digest::sha256(b"route");
+        let route =
+            ConfiguredConnectionIdentity::new("test", route.as_str(), "main", EngineId::from_static("postgres"))
+                .unwrap();
+        let scope = DiagnosticScope {
+            target: CollectionTarget::ConfiguredConnection(route),
+            partition: SourcePartition::Target,
+            source: "waits".into(),
+            population: DiagnosticPopulation::Activity { population: ActivityPopulation::ClientBackends },
+            measurement_scope: culprit_model::MeasurementScope::Server,
+            native_epoch: None,
+        };
+        let seen = UtcInstant::parse("2026-10-01T10:00:00.120Z").unwrap();
+        let history = EpisodeHistory::<(), (), (), ()> {
+            id: String::new(),
+            scope,
+            signal: (),
+            revision: super::super::EpisodeRevision::FIRST,
+            lifecycle: DiagnosticLifecycle::Uncertain,
+            analysis: DiagnosticAnalysisStatus::Pending,
+            report: None,
+            source_reads: (),
+            issue: None,
+            first_seen_at: seen.clone(),
+            last_seen_at: seen,
+            first: evidence.clone(),
+            peak: None,
+            latest: evidence.clone(),
+            recovery: None,
+            investigation_event: None,
+        };
+        assert!(history.is_single_point(&evidence, "2026-10-01T10:00:00.120000000Z"));
+        assert!(!history.is_single_point(&evidence, "2026-10-01T10:00:00.121Z"));
     }
 }
