@@ -6,6 +6,9 @@
 *.icns binary
 *.sqlplan text eol=lf
 
+# Preserve upstream source bytes so the archive comparison is reproducible.
+vendor/tiberius/** linguist-vendored -text -whitespace
+
 # Language catalogs merge key by key (docs/localization.md, "Merging catalogs").
 locales/*.json merge=catalog
 

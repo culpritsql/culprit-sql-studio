@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor/tiberius"]
 members = [
     "crates/culprit-*",
     "crates/culprit-workspace/collector-host",
@@ -38,6 +39,11 @@ default-members = [
     "crates/authentication/culprit-*",
     "crates/notify/culprit-*",
 ]
+
+# Keep the 0.13.0 wire implementation plus the upstream cancellation acknowledgement fix.
+# See vendor/README.md for the source comparison and removal criteria.
+[patch.crates-io]
+tiberius = { path = "vendor/tiberius" }
 
 [workspace.package]
 version = "0.6.5"
