@@ -30,7 +30,7 @@ impl Window {
         Ok(Self { from, until })
     }
     pub fn contains(&self, at: &str) -> Result<bool> {
-        let at = DateTime::parse_from_rfc3339(at).map_err(|_| invalid_data())?;
+        let at = culprit_model::parse_utc_instant(at).map_err(|_| invalid_data())?;
         Ok(at >= self.from && at < self.until)
     }
     fn parameters(&self) -> Result<[SqlParameter; 2]> {

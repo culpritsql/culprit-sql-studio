@@ -27,10 +27,9 @@ pub async fn usage_counted_since(
 
 /// Returns `Some(created)` only when database creation is strictly newer than the measured server start.
 fn created_since_server_start(started_at: Option<&str>, created: String) -> Result<Option<String>> {
-    let created_at = chrono::DateTime::parse_from_rfc3339(&created).map_err(|_| crate::row::invalid_data())?;
-    let started_at = started_at
-        .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
-        .ok_or_else(crate::row::invalid_data)?;
+    let created_at = culprit_model::parse_utc_instant(&created).map_err(|_| crate::row::invalid_data())?;
+    let started_at =
+        started_at.and_then(|time| culprit_model::parse_utc_instant(time).ok()).ok_or_else(crate::row::invalid_data)?;
     Ok((created_at.timestamp() > started_at.timestamp()).then_some(created))
 }
 

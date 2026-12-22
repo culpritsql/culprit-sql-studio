@@ -200,6 +200,6 @@ impl FrozenWindow {
     }
 }
 
-fn parse_time(value: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
-    chrono::DateTime::parse_from_rfc3339(value).map_err(|_| invalid_data())
+fn parse_time(value: &str) -> Result<chrono::DateTime<chrono::Utc>> {
+    culprit_model::parse_utc_instant(value).map_err(|_| invalid_data())
 }

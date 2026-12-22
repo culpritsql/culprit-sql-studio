@@ -176,8 +176,8 @@ impl NativeProfilePoint {
         {
             return None;
         }
-        let before_clock = chrono::DateTime::parse_from_rfc3339(self.observed_at.as_deref()?).ok()?;
-        let after_clock = chrono::DateTime::parse_from_rfc3339(other.observed_at.as_deref()?).ok()?;
+        let before_clock = culprit_model::parse_utc_instant(self.observed_at.as_deref()?).ok()?;
+        let after_clock = culprit_model::parse_utc_instant(other.observed_at.as_deref()?).ok()?;
         if after_clock < before_clock {
             return None;
         }

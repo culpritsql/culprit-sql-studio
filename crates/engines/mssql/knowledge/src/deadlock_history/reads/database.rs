@@ -259,8 +259,8 @@ fn decode_with_parser(
     until: &str,
     maximum_events: usize,
 ) -> EventRead<(Vec<Event>, RingWitness)> {
-    let from = chrono::DateTime::parse_from_rfc3339(from).map_err(|_| invalid_data())?;
-    let until = chrono::DateTime::parse_from_rfc3339(until).map_err(|_| invalid_data())?;
+    let from = culprit_model::parse_utc_instant(from).map_err(|_| invalid_data())?;
+    let until = culprit_model::parse_utc_instant(until).map_err(|_| invalid_data())?;
     if from >= until {
         return Err(invalid_data().into());
     }
@@ -312,7 +312,7 @@ fn decode_with_parser(
             if !sequences.insert(sequence) {
                 return Err(invalid_data());
             }
-            let time = chrono::DateTime::parse_from_rfc3339(&at).map_err(|_| invalid_data())?;
+            let time = culprit_model::parse_utc_instant(&at).map_err(|_| invalid_data())?;
             retained_before_window |= time < from;
             if time < from || time >= until {
                 continue;

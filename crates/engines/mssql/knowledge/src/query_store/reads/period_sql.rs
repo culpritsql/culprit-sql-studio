@@ -3,7 +3,7 @@ use crate::sql_time::utc_offset_iso;
 /// A timestamp as a `datetimeoffset` literal. Only ever built from a parsed timestamp, so nothing from outside
 /// reaches the SQL text.
 pub fn literal(iso: &str) -> Option<String> {
-    let t = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&chrono::Utc);
+    let t = culprit_model::parse_utc_instant(iso).ok()?;
     Some(format!("'{}'", t.format("%Y-%m-%dT%H:%M:%S+00:00")))
 }
 

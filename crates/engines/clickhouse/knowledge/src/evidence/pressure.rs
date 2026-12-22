@@ -104,7 +104,7 @@ impl ClickHouseNodePressure {
             .collect()
     }
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {
-        DateTime::parse_from_rfc3339(observed_from).is_ok_and(|at| {
+        culprit_model::parse_utc_instant(observed_from).is_ok_and(|at| {
             Some(at.timestamp().div_euclid(60) * 60) == self.first_minute.checked_add(MINUTES as i64 * 60)
         })
     }

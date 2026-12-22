@@ -154,12 +154,8 @@ impl MysqlErrorLogObservation {
 
     pub fn is_valid(&self) -> bool {
         (self.position as usize) < MAX_NATIVE_FAILURE_OBSERVATIONS
-            && self.logged_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.logged_at).is_ok_and(|at| {
-                at.offset().local_minus_utc() == 0
-                    && (1..=i64::from(i32::MAX)).contains(&at.timestamp())
-                    && at.timestamp_subsec_nanos() < 1_000_000_000
-                    && at.timestamp_subsec_nanos() % 1000 == 0
+            && culprit_model::parse_zero_offset(&self.logged_at).is_ok_and(|at| {
+                (1..=i64::from(i32::MAX)).contains(&at.timestamp()) && at.timestamp_subsec_nanos() % 1000 == 0
             })
             && self.thread_id.as_deref().is_none_or(|value| Counter::parse(value).is_ok())
             && bounded_label(&self.priority, 32)

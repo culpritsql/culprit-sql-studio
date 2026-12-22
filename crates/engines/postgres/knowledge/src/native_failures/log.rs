@@ -1,7 +1,6 @@
 //! Supplied PostgreSQL structured records retain native conditions and local context, not query ownership.
 use std::collections::BTreeSet;
 
-use chrono::DateTime;
 use culprit_model::{
     EngineOwners, Result,
     plan::{DefinitionPayload, MAX_NATIVE_FAILURE_OBSERVATIONS, deadlock::DeadlockPattern, failure_position_key},
@@ -79,14 +78,9 @@ impl PostgresLogFailureObservation {
         } else {
             value.replacen(' ', "T", 1)
         };
-        let canonical = canonical_time(&candidate).ok()?;
-        // Chrono represents leap seconds using nanoseconds >= 1e9. PostgreSQL does not implement leap seconds;
-        // preserve that supplied clock as unqualified native text rather than granting it an exact UTC instant.
+        // PostgreSQL has no leap seconds, so a logged second 60 stays native text instead of becoming a moment.
         // https://www.postgresql.org/docs/current/datatype-datetime.html#DATATYPE-TIMEZONES
-        DateTime::parse_from_rfc3339(&canonical)
-            .ok()
-            .filter(|instant| instant.timestamp_subsec_nanos() < 1_000_000_000)
-            .map(|_| canonical)
+        canonical_time(&candidate).ok()
     }
 
     pub fn kind(&self) -> PostgresFailureKind {

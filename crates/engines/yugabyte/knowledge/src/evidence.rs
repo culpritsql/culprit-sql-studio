@@ -1,6 +1,5 @@
 //! Native YugabyteDB observations and their archived measurement scopes.
 use crate::family::maintenance_command::MaintenanceCommand;
-use chrono::DateTime;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     Counter, LocalizedText, MeasurementScope, ObservationBounds, Result, plan::digest, waits::ActivityHistory,
@@ -84,8 +83,7 @@ impl YsqlTerminationObservation {
             && self.database_oid > 0
             && self.emitter_node.as_deref().is_none_or(|emitter| !emitter.is_empty() && emitter.len() <= 128)
             && self.query_id.as_deref().is_none_or(|query| !query.is_empty() && query.len() <= 128)
-            && self.ended_at.len() <= 64
-            && DateTime::parse_from_rfc3339(&self.ended_at).is_ok()
+            && culprit_model::parse_utc_instant(&self.ended_at).is_ok()
             && self.started_at.as_deref().is_none_or(|start| ObservationBounds::new(start, &self.ended_at).is_some())
     }
 

@@ -40,9 +40,8 @@ impl Position {
         self.id > 0 && self.end.len() <= 64 && canonical_time(&self.end).is_ok()
     }
     fn follows(&self, previous: &Self) -> bool {
-        let times = chrono::DateTime::parse_from_rfc3339(&self.end)
-            .ok()
-            .zip(chrono::DateTime::parse_from_rfc3339(&previous.end).ok());
+        let times =
+            culprit_model::parse_utc_instant(&self.end).ok().zip(culprit_model::parse_utc_instant(&previous.end).ok());
         times.is_some_and(|(end, before)| (end, self.id) > (before, previous.id))
     }
 }

@@ -17,7 +17,7 @@ pub(crate) fn conservative_offset_free_age_days(without_offset: &str, observed_u
     {
         return None;
     }
-    let observed = chrono::DateTime::parse_from_rfc3339(observed_utc).ok()?.with_timezone(&chrono::Utc);
+    let observed = culprit_model::parse_utc_instant(observed_utc).ok()?;
     let naive = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S%.f")
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f"))
         .ok()?;

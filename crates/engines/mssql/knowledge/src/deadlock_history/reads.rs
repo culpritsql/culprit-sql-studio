@@ -98,7 +98,7 @@ pub async fn recent<R: SqlServerSession>(io: &mut R, since_hours: f64) -> Result
     let server = server.first().ok_or_else(invalid_data)?;
     let database = text(server, "db")?;
     let until = culprit_model::time::canonical_time(&text(server, "observed_at")?)?;
-    let now = chrono::DateTime::parse_from_rfc3339(&until).map_err(|_| invalid_data())?;
+    let now = culprit_model::parse_utc_instant(&until).map_err(|_| invalid_data())?;
     let cutoff = now - chrono::Duration::hours(i64::from(hours));
     let from = cutoff.to_rfc3339();
     if integer(server, "edition")? == crate::platform::ENGINE_EDITION_AZURE_SQL_DATABASE {

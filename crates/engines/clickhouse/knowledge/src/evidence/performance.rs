@@ -19,7 +19,7 @@ impl ClickHouseQueryResources {
     }
     pub(super) fn fits(&self, family: &ClickHouseQueryFamily) -> bool {
         let (Ok(start), Ok(end)) =
-            (DateTime::parse_from_rfc3339(&family.from), DateTime::parse_from_rfc3339(&family.until))
+            (culprit_model::parse_utc_instant(&family.from), culprit_model::parse_utc_instant(&family.until))
         else {
             return false;
         };

@@ -43,7 +43,7 @@ impl ClickHouseWorkerPoolWindow {
         self.complete() && self.minutes.iter().all(|minute| minute.wait_us >= MATERIAL_WAIT_US_PER_MINUTE)
     }
     pub(crate) fn fits_capture(&self, observed_from: &str) -> bool {
-        DateTime::parse_from_rfc3339(observed_from)
+        culprit_model::parse_utc_instant(observed_from)
             .is_ok_and(|at| at.timestamp().div_euclid(60) * 60 == self.until_minute)
     }
     pub fn summary(&self) -> String {

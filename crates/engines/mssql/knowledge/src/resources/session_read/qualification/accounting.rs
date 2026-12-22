@@ -184,7 +184,7 @@ fn interval_overlaps_source_window(
     let Some((src_from, src_until)) = source_window else {
         return true;
     };
-    let parse = |raw: &str| chrono::DateTime::parse_from_rfc3339(raw).ok();
+    let parse = |raw: &str| culprit_model::parse_utc_instant(raw).ok();
     match (parse(interval_from), parse(interval_until), parse(src_from), parse(src_until)) {
         (Some(int_from), Some(int_until), Some(src_from), Some(src_until)) => {
             int_from <= int_until && src_from <= src_until && int_from <= src_until && src_from <= int_until

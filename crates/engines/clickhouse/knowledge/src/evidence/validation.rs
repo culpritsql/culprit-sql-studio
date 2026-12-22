@@ -158,8 +158,8 @@ impl ClickHouseObservation {
                         && row.population.families > 0
                         && row.population.executions >= row.population.families
                         && row.max_ms <= row.elapsed_ms
-                        && DateTime::parse_from_rfc3339(&row.first_seen)
-                            .is_ok_and(|a| DateTime::parse_from_rfc3339(&row.last_seen).is_ok_and(|b| a <= b))
+                        && culprit_model::parse_utc_instant(&row.first_seen)
+                            .is_ok_and(|a| culprit_model::parse_utc_instant(&row.last_seen).is_ok_and(|b| a <= b))
                         && row.executions > 0
                         && row.failures <= row.executions
                         && row.family.parse::<u64>().is_ok()

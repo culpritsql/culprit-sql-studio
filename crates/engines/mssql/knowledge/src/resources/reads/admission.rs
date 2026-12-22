@@ -58,9 +58,8 @@ pub async fn admit_pool_resources(reader: &mut impl SqlServerSession) -> std::re
     };
     let sample = PoolResourceSample::decode(row, PoolPricing::Unknown)
         .map_err(|_| ReadError::Stopped(CollectionStop::PressureUnavailable))?;
-    let observed =
-        crate::row::text(row, "observed_at").ok().and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok());
-    let sampled = chrono::DateTime::parse_from_rfc3339(sample.at()).ok();
+    let observed = crate::row::text(row, "observed_at").ok().and_then(|at| culprit_model::parse_utc_instant(&at).ok());
+    let sampled = culprit_model::parse_utc_instant(sample.at()).ok();
     let age = observed
         .zip(sampled)
         .filter(|(observed, sampled)| observed >= sampled)

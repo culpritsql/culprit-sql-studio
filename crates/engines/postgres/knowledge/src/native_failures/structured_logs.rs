@@ -189,7 +189,7 @@ pub fn decode_feed_page(
     use culprit_model::error_detail::CollectionStop;
 
     let invalid = || CollectionStop::InvalidPage.error();
-    let started = chrono::DateTime::parse_from_rfc3339(epoch_rfc3339).map_err(|_| invalid())?;
+    let started = culprit_model::parse_utc_instant(epoch_rfc3339).map_err(|_| invalid())?;
     let parse_with = |limits| {
         if eof {
             match parse_sealed_page(bytes, format, limits) {
@@ -216,7 +216,7 @@ pub fn decode_feed_page(
         // Native log clocks may truncate fractional seconds. Only an earlier whole second contradicts
         // the rotation producer's generation witness.
         if let Some(at) = &row.timestamp_utc
-            && chrono::DateTime::parse_from_rfc3339(at).map_err(|_| invalid())?.timestamp() < started.timestamp()
+            && culprit_model::parse_utc_instant(at).map_err(|_| invalid())?.timestamp() < started.timestamp()
         {
             return Err(CollectionStop::SourceChanged.error());
         }

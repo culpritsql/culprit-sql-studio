@@ -57,12 +57,12 @@ impl TimescaleMaterialization {
         Ok(Self { boundary: time(watermark)?, pending, objective: None })
     }
     fn is_valid(&self) -> bool {
-        let Ok(boundary) = DateTime::parse_from_rfc3339(&self.boundary) else { return false };
+        let Ok(boundary) = culprit_model::parse_utc_instant(&self.boundary) else { return false };
         self.objective.as_ref().is_none_or(TimescaleMaterializationObjective::is_valid)
             && self.pending.as_ref().is_none_or(|range| {
-                DateTime::parse_from_rfc3339(&range.from)
+                culprit_model::parse_utc_instant(&range.from)
                     .ok()
-                    .zip(DateTime::parse_from_rfc3339(&range.through).ok())
+                    .zip(culprit_model::parse_utc_instant(&range.through).ok())
                     .is_some_and(|(from, through)| from <= through && through < boundary)
             })
     }

@@ -21,7 +21,7 @@ pub struct Latest {
 }
 impl Latest {
     pub fn age_seconds(&self) -> Option<i64> {
-        let at = DateTime::parse_from_rfc3339(&self.sample.at).ok()?.with_timezone(&Utc);
+        let at = culprit_model::parse_utc_instant(&self.sample.at).ok()?;
         (at <= self.observed_at).then(|| (self.observed_at - at).num_seconds())
     }
 }
@@ -34,9 +34,8 @@ pub async fn latest<R: SqlServerSession>(io: &mut R) -> ReadResult<Option<Latest
         .map(|row| {
             Ok(Latest {
                 sample: Sample::decode_utilization(row)?,
-                observed_at: DateTime::parse_from_rfc3339(&text(row, "observed_at")?)
-                    .map_err(|_| invalid_data())?
-                    .with_timezone(&Utc),
+                observed_at: culprit_model::parse_utc_instant(&text(row, "observed_at")?)
+                    .map_err(|_| invalid_data())?,
             })
         })
         .transpose()

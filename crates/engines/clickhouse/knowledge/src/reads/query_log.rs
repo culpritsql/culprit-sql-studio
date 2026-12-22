@@ -1,7 +1,6 @@
 //! One native family read serves the scan, retained snapshots and workload period comparison.
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::DateTime;
 use culprit_model::{
     Result,
     period::{Period, PeriodStats},
@@ -140,7 +139,7 @@ impl WorkloadLog {
 }
 
 fn period_window(period: &Period) -> Result<Window> {
-    let timestamp = |value| DateTime::parse_from_rfc3339(value).map(|at| at.to_utc()).map_err(|_| invalid_response());
+    let timestamp = |value| culprit_model::parse_utc_instant(value).map_err(|_| invalid_response());
     let window = Window { start: timestamp(&period.start)?, end: timestamp(&period.end)? };
     if window.end <= window.start {
         return Err(invalid_response());

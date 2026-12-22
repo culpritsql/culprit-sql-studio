@@ -31,9 +31,9 @@ impl TimescaleContinuousAggregate {
     /// The watermark is exclusive. Equality meets the configured coverage deadline.
     pub fn behind_objective(&self) -> Option<bool> {
         let objective = self.objective()?;
-        let observed = DateTime::parse_from_rfc3339(&self.observed_at).ok()?;
-        let started = DateTime::parse_from_rfc3339(&objective.server_started_at).ok()?;
-        let frontier = DateTime::parse_from_rfc3339(&self.materialization.as_ref()?.boundary).ok()?;
+        let observed = culprit_model::parse_utc_instant(&self.observed_at).ok()?;
+        let started = culprit_model::parse_utc_instant(&objective.server_started_at).ok()?;
+        let frontier = culprit_model::parse_utc_instant(&self.materialization.as_ref()?.boundary).ok()?;
         (self.materialized_only && objective.is_valid() && started <= observed)
             .then(|| observed - frontier > chrono::Duration::minutes(i64::from(objective.max_lag_minutes)))
     }

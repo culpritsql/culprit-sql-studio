@@ -69,7 +69,7 @@ fn known_index_counter_owner(
         && owner.is_valid()
         && matches!(owner.kind, culprit_model::SharedResourceKind::Instance | culprit_model::SharedResourceKind::Node)
         && match reset {
-            culprit_model::ResetMarker::At(at) => at.len() <= 64 && chrono::DateTime::parse_from_rfc3339(at).is_ok(),
+            culprit_model::ResetMarker::At(at) => culprit_model::parse_utc_instant(at).is_ok(),
             culprit_model::ResetMarker::Generation(generation) => {
                 !generation.trim().is_empty() && culprit_model::NativeIdentity::new(generation).is_valid()
             }
