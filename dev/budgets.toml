@@ -1,0 +1,16 @@
+# Counts that may only fall. `dev/budgets.py` measures each one and says what to change here.
+#
+# A limit can't go back up: the check compares it with the lowest value ever committed. If one must, or if a count is
+# retired, say so under [loosened] and every run prints it:
+#
+#   [loosened]
+#   guard-lines = { to = 9600, reason = "Why the count has to grow" }
+#   timestamp-files = { reason = "Why it is no longer counted" }
+
+[limits]
+# Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
+guard-lines = 9517
+# Production Rust files that parse RFC 3339 themselves. The goal is 1.
+timestamp-files = 72
+
+[loosened]
