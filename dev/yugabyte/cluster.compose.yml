@@ -7,7 +7,28 @@ x-node: &node
   labels:
     dev.culprit.fixture: yugabyte-cluster
   healthcheck:
-    test: [CMD-SHELL, 'bin/ysqlsh -h "$${HOSTNAME}" -p 5433 -X -At -c "SELECT 1" >/dev/null 2>&1']
+    # A joining yugabyted discovers the leader via the seed, then reads its tablet-server list.
+    # YSQL may already answer while the previous join is still changing that list.
+    test:
+      - CMD-SHELL
+      - |
+        bin/ysqlsh -h "$${HOSTNAME}" -p 5433 -X -At -c "SELECT 1" >/dev/null || exit 1
+        python3 - <<'PY'
+        import json, socket
+        from urllib.parse import urlsplit
+        from urllib.request import urlopen
+
+        def read(endpoint):
+            with urlopen("http://" + endpoint, timeout=2) as response:
+                return json.load(response)
+
+        masters = read("culprit-yb-cluster-1:9000/api/v1/masters")["master_server_and_type"]
+        leader = next(node["master_server"] for node in masters if node["is_leader"])
+        groups = read(urlsplit("//" + leader).hostname + ":7000/api/v1/tablet-servers")
+        local = socket.gethostname() + ":9000"
+        if not any(group.get(local, {}).get("status") == "ALIVE" for group in groups.values()):
+            raise SystemExit("Waiting for the leader to report " + local)
+        PY
     interval: 3s
     timeout: 5s
     retries: 60
