@@ -308,19 +308,24 @@ def check(locales, map_path, browser_manifest, *, root=None, write=False, check_
     findings = ownership.browser_findings(keys, owners)
     ownership.check_browser_limits(findings, map_path)
 
-    assembled = {}
+    assembled, fragment_files = {}, {}
     for language in codes:
         metadata, fragments = read_projection(root, ownership, language)
         dictionary = merge(metadata, fragments)
         expected_meta, expected_parts = project(dictionary, owners, ownership.fragments)
         for part, expected in projection_files(root, ownership, language, expected_meta, expected_parts).items():
-            if part.read_bytes() != catalog_text(expected).encode("utf-8"):
-                raise ValueError(f"{part}: fragment differs from the declared catalog projection")
+            if not write and part.read_bytes() != catalog_text(expected).encode("utf-8"):
+                raise ValueError(f"{part}: fragment differs from the declared catalog projection. "
+                                 "Run dev/catalog.py ownership --write.")
+            fragment_files[part] = expected
         assembled[language] = catalog_text(dictionary).encode("utf-8")
 
     obsolete = {path.stem for path in locales.glob("*.json")} - set(codes)
     if obsolete:
         raise ValueError("published bundles with no locale metadata: " + ", ".join(sorted(obsolete)))
+    if write:
+        # Every language was read first, so a refusal can't leave a message moved in only some of them.
+        write_projection(fragment_files)
     for language, data in assembled.items():
         path = locales / f"{language}.json"
         if not write and path.is_file():

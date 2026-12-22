@@ -7,6 +7,7 @@
     python3 dev/catalog.py prune <code>             drop messages English no longer has, or whose arguments it changed
     python3 dev/catalog.py stale [<code>] [--check]   report changed English and translations without a source fingerprint
     python3 dev/catalog.py ownership --check        check materialized fragments and browser ownership
+    python3 dev/catalog.py ownership --write        move messages to the owner the map now names, in every language
     python3 dev/catalog.py bundle --write           publish bundles and build inputs from owner fragments
     python3 dev/catalog.py review <code>            record that this catalog was reviewed against today's English
     python3 dev/catalog.py track <code>             recover source fingerprints from translation history, once
