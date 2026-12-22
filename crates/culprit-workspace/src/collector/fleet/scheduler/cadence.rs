@@ -53,8 +53,8 @@ impl ScheduleClass {
         EXPECTED_STEP.min(Duration::from_millis(u64::from(schedule.budget.total_timeout_ms)))
     }
 
-    pub(crate) fn healthy_gap(schedule: &FleetSchedule) -> Duration {
-        if Self::short_batch(schedule) { MIN_HEALTHY_GAP } else { RESOURCE_GAP }
+    pub(crate) fn minimum_rest(budget: &CollectionBudget) -> Duration {
+        if Self::bounded(budget) { MIN_HEALTHY_GAP } else { RESOURCE_GAP }
     }
 
     /// A long batch always needs a full gap after an investigation.
@@ -103,9 +103,6 @@ impl Spacing {
 }
 
 fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -> Duration {
-    if !ScheduleClass::bounded(budget) {
-        return RESOURCE_GAP;
-    }
     let delay =
         |amount: Option<u64>, rate| amount.map_or(Duration::ZERO, |amount| Duration::from_secs(amount.div_ceil(rate)));
     elapsed
@@ -113,5 +110,5 @@ fn measured_rest(budget: &CollectionBudget, elapsed: Duration, cost: ReadCost) -
         .max(delay(cost.bytes, BYTES_PER_SECOND_OF_REST))
         .max(delay(cost.cpu_ms, CPU_MS_PER_SECOND_OF_REST))
         .max(delay(cost.logical_reads, LOGICAL_READS_PER_SECOND_OF_REST))
-        .clamp(MIN_HEALTHY_GAP, RESOURCE_GAP)
+        .clamp(ScheduleClass::minimum_rest(budget), RESOURCE_GAP)
 }

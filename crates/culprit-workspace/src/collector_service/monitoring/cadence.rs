@@ -60,7 +60,7 @@ impl SchedulingScope {
         let period = schedule.every_seconds.max(minimum_period);
         let rest = match self {
             Self::Workspace => Duration::ZERO,
-            Self::Resource => ScheduleClass::healthy_gap(schedule),
+            Self::Resource => ScheduleClass::minimum_rest(&schedule.budget),
         };
         units(ScheduleClass::healthy_step(schedule) + rest, period)
     }

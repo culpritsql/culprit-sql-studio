@@ -31,6 +31,23 @@ pub(super) fn inventory() -> FleetInventory {
     }
 }
 #[test]
+fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
+    let mut fleet = inventory();
+    let schedule = &mut fleet.targets[0].schedules[0];
+    for (limit_ms, minimum, measured) in [(30_000, seconds(2), seconds(5)), (30_001, RESOURCE_GAP, RESOURCE_GAP)] {
+        schedule.budget.total_timeout_ms = limit_ms;
+        assert_eq!(ScheduleClass::minimum_rest(&schedule.budget), minimum);
+        for (elapsed, expected) in [(seconds(1), minimum), (seconds(5), measured), (seconds(90), RESOURCE_GAP)] {
+            let periodic = cadence::Spacing::periodic(schedule, elapsed, ReadCost::default());
+            let focused = cadence::Spacing::focused(&schedule.budget, elapsed, ReadCost::default());
+            assert_eq!(periodic.batch, expected);
+            assert_eq!(focused.batch, expected);
+            assert_eq!(focused.focus, RESOURCE_GAP);
+        }
+    }
+}
+
+#[test]
 fn incident_polls_keep_their_turns_while_short_background_steps_share_the_pool() {
     let mut fleet = inventory();
     fleet.targets.truncate(2);
