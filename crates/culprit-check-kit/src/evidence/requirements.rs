@@ -81,7 +81,7 @@ pub enum QueryMeasure {
     RoundTrips,
     FamiliesOrPlanCache,
     Plans,
-    /// A plan, and the size of every table that plan filters without an index.
+    /// A plan, and how many rows every filter it runs without an index reads and keeps.
     FilteredScans,
     CapturedPlans,
     Timeline,
@@ -218,9 +218,9 @@ pub trait ScanEvidenceSource {
         false
     }
 
-    /// Whether the captured plan of the statement at `position` filters no table of unknown size without an index.
+    /// Whether the captured plan of the statement at `position` measures every filter it runs without an index.
     /// Only a composition can read the tables and indexes a plan names, so plain `SnapshotBase` fails closed.
-    fn filtered_scans_are_sized(&self, _position: usize, _engine: EngineAccess) -> bool {
+    fn filtered_scans_are_measured(&self, _position: usize, _engine: EngineAccess) -> bool {
         false
     }
 
@@ -528,7 +528,7 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 }
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
                 QueryMeasure::Plans => q.plan.is_some(),
-                QueryMeasure::FilteredScans => q.plan.is_some() && s.filtered_scans_are_sized(*position, engine),
+                QueryMeasure::FilteredScans => q.plan.is_some() && s.filtered_scans_are_measured(*position, engine),
                 QueryMeasure::RoundTrips => {
                     w.measurement_hours().is_some_and(|hours| hours > 0.0)
                         && (q.executions <= 0.0 || q.rows_handled_per_execution().is_some())

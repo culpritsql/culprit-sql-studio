@@ -55,9 +55,9 @@ pub(crate) fn scan_groups_in<'s>(
     .groups
 }
 
-/// Whether the plan of the statement at `position` filters no table of unknown size without an index. A plan another
+/// Whether the plan of the statement at `position` measures every filter it runs without an index. A plan another
 /// engine owns can't be read by this one's rules, so it establishes nothing here.
-pub(crate) fn filtered_scans_are_sized(
+pub(crate) fn filtered_scans_are_measured(
     snapshot: &Snapshot,
     position: usize,
     access: culprit_model::engine_access::EngineAccess,
@@ -71,7 +71,7 @@ pub(crate) fn filtered_scans_are_sized(
     };
     let policy = crate::native_spec(engine).catalog();
     PlanReading::application(position, query, input).is_none_or(|reading| {
-        reading.scans_are_sized(
+        reading.scans_are_measured(
             snapshot.workload.as_ref(),
             access.profile(),
             &IndexCatalogRows::from_snapshot(snapshot),

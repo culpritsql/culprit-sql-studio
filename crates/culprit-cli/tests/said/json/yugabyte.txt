@@ -1,7 +1,7 @@
 $ culprit --format json findings x --report fixtures/yugabyte-demo.report.json
-assessments[].assessed_queries[] = "8345917977273313509"  (first of 15, #38b62046)
+assessments[].assessed_queries[] = "466454478821061062"  (first of 13, #7a7271d0)
 assessments[].check = "filtered-scan"  (first of 24, #3f97794f)
-assessments[].reason = "…"  (first of 24, 8 null, #b71b7a2e)
+assessments[].reason = "…"  (first of 24, 7 null, #57e52e9d)
 assessments[].status = "findings"  (first of 24, #05e4d947)
 assessments[].title = "Scans an index would avoid"  (first of 24, #75b40c9f)
 change_capture = {}

@@ -1,5 +1,5 @@
 $ culprit --format json findings x --report fixtures/mysql-demo.report.json
-assessments[].assessed_queries[] = "04cd7be9c366fadc"  (first of 43, #51d1d0ac)
+assessments[].assessed_queries[] = "04cd7be9c366fadc"  (first of 42, #16586a84)
 assessments[].check = "filtered-scan"  (first of 38, #bdddc0e9)
 assessments[].reason = "…"  (first of 38, 11 null, #8fd2d42d)
 assessments[].status = "insufficient-evidence"  (first of 38, #e41643ce)

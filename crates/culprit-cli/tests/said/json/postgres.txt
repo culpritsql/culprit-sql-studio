@@ -1,5 +1,5 @@
 $ culprit --format json findings x --report fixtures/pg-demo.report.json
-assessments[].assessed_queries[] = "9065391607317686058"  (first of 101, #161adb45)
+assessments[].assessed_queries[] = "5308963031944094559"  (first of 98, #8e970ee5)
 assessments[].check = "filtered-scan"  (first of 48, #89b7765c)
 assessments[].reason = "…"  (first of 48, 14 null, #22ace889)
 assessments[].status = "findings"  (first of 48, #24366d6d)

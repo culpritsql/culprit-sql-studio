@@ -48,15 +48,15 @@ impl<'a, P, C, V, W> PlanReading<'a, QueryStat<P, C, V, W>> {
             .collect()
     }
 
-    /// Whether this plan can be judged: no table of unknown size is filtered without an index.
-    pub fn scans_are_sized(
+    /// Whether this plan can be judged: every filter without an index is measured.
+    pub fn scans_are_measured(
         self,
         workload: Option<&Workload<P, C, V, W>>,
         profile: &culprit_model::Profile,
         catalog: &impl ScanCatalog,
         permits_table: impl Fn(&str, &str) -> bool,
     ) -> bool {
-        select(std::iter::once(self), workload, profile, catalog, permits_table).sized
+        select(std::iter::once(self), workload, profile, catalog, permits_table).measured
     }
 }
 
@@ -151,8 +151,8 @@ impl ScanGroup<'_> {
 /// What a set of plans says about filtering tables without an index.
 pub struct FilteredScans<'a> {
     pub groups: Vec<ScanGroup<'a>>,
-    /// False when one of those tables has no known size: only its size could say whether the scan matters.
-    pub sized: bool,
+    /// False when one of those filters might matter and nothing says how many rows it reads or keeps.
+    pub measured: bool,
 }
 
 /// A selective scan competes with the full-scan and unused-index diagnoses.
@@ -232,7 +232,7 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
     catalog: &impl ScanCatalog,
     permits_table: impl Fn(&str, &str) -> bool,
 ) -> FilteredScans<'a> {
-    let mut selected = FilteredScans { groups: Vec::new(), sized: true };
+    let mut selected = FilteredScans { groups: Vec::new(), measured: true };
     let Some(workload) = workload else { return selected };
     let reads_count_examined_rows = profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined;
     for PlanReading { position, query, input } in queries {
@@ -270,39 +270,18 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             }
             let size = scan_rows_in(catalog, node, &schema, &table)
                 .or_else(|| filter_parent.and(node.act_rows).map(|read| read / node.runs()));
-            // An unknown size rules nothing out: judge the rest of the scan as if the table were large.
-            let rows = size.unwrap_or(f64::INFINITY);
-            // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
-            // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
+            // An unknown size is at most the table's. Without that either, it rules nothing out.
+            let rows = size.or_else(|| catalog.table_rows(&schema, &table)).unwrap_or(f64::INFINITY);
             // This estimate is judged under the snapshot's read units, just like the workload counters below.
             // For a plan owned by another engine those units can differ from the plan owner's.
-            let guessed = node.facts().selectivity_guess.is_some()
-                || (reads_count_examined_rows
-                    && node
-                        .facts()
-                        .estimated_filtered_percent
-                        .is_some_and(|f| fixed_filtered_guess(f, condition_count(predicate))));
-            let kept_share = if let (Some(read), Some(filter)) = (node.act_rows, filter_parent)
-                && node.rows_read.is_none()
-            {
-                filter.act_rows.filter(|_| read > 0.0).map(|kept| (kept / read).min(1.0))
-            } else {
-                node.kept_share()
-            };
-            let estimate_keeps_few = if node.act_rows.is_some() {
-                kept_share.is_some_and(|kept| kept <= INDEX_KEEPS_AT_MOST)
-            } else if node.kind == NodeKind::Seek {
-                !guessed && kept_share.is_some_and(|kept| kept <= INDEX_KEEPS_AT_MOST)
-            } else {
-                !guessed && node.est_rows_total() <= rows * node.est_executions.max(1.0) * INDEX_KEEPS_AT_MOST
-            };
-            // What the runs measured, where they can say, outweighs the estimate either way.
+            let planned = plan_keeps_few(node, filter_parent, predicate, rows, reads_count_examined_rows);
+            // What the runs measured, where they can say, outweighs the plan either way.
             let keeps_few = if node.kind == NodeKind::Seek {
-                estimate_keeps_few
+                planned
             } else {
-                measured_keeps_few_in(profile, query, rows).unwrap_or(estimate_keeps_few)
+                measured_keeps_few_in(profile, query, rows).or(planned)
             };
-            if rows < 10_000.0 || !keeps_few {
+            if rows < 10_000.0 || keeps_few == Some(false) {
                 continue;
             }
             let keys = if node.kind == NodeKind::Seek {
@@ -334,8 +313,8 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
                 }
                 keys
             };
-            if size.is_none() {
-                selected.sized = false;
+            if size.is_none() || keeps_few.is_none() {
+                selected.measured = false;
                 continue;
             }
             let matched = MatchedScan { position, query_id: &query.id, plan, node };
@@ -361,4 +340,117 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
         }
     }
     selected
+}
+
+/// Whether so few rows pass the filter that an index on it would help: as the plan's run counted, else as the optimizer
+/// estimated. `None` when neither says. An index search that doesn't give the rows it read before its filter is one
+/// case. A default guess is the other: PostgreSQL's for a parameter compared by range, MySQL's fixed 10% for an equality
+/// it has no statistics for.
+fn plan_keeps_few(
+    node: &PlanNode,
+    filter: Option<&PlanNode>,
+    predicate: &str,
+    rows: f64,
+    reads_count_examined_rows: bool,
+) -> Option<bool> {
+    if let Some(passed) = node.act_rows {
+        let (read, kept) = match filter {
+            Some(filter) if node.rows_read.is_none() => (Some(passed), filter.act_rows),
+            _ => (node.rows_read_total(), Some(passed)),
+        };
+        // A step that read nothing has nothing to save.
+        let read = read?;
+        return Some(read > 0.0 && kept? <= read * INDEX_KEEPS_AT_MOST);
+    }
+    let facts = node.facts();
+    let guessed = facts.selectivity_guess.is_some()
+        || facts.estimated_rows_unavailable
+        || (reads_count_examined_rows
+            && facts
+                .estimated_filtered_percent
+                .is_none_or(|percent| fixed_filtered_guess(percent, condition_count(predicate))));
+    if guessed {
+        None
+    } else if node.kind == NodeKind::Seek {
+        node.kept_share().map(|kept| kept <= INDEX_KEEPS_AT_MOST)
+    } else {
+        Some(node.est_rows_total() <= rows * node.est_executions.max(1.0) * INDEX_KEEPS_AT_MOST)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILTER: &str = "status = 'open'";
+    const TABLE_ROWS: f64 = 100_000.0;
+
+    fn step(kind: NodeKind, est_rows: f64) -> PlanNode {
+        PlanNode {
+            id: 1,
+            names: Default::default(),
+            op: "Read".into(),
+            kind,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: Some(FILTER.into()),
+            est_rows,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 1.0,
+            self_cost: 1.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: Vec::new(),
+            props: Default::default(),
+            facts: Default::default(),
+            children: Vec::new(),
+        }
+    }
+
+    fn keeps_few(node: &PlanNode, counts_examined_rows: bool) -> Option<bool> {
+        plan_keeps_few(node, None, FILTER, TABLE_ROWS, counts_examined_rows)
+    }
+
+    #[test]
+    fn a_guess_about_what_a_filter_keeps_proves_nothing() {
+        let mut scan = step(NodeKind::Scan, 100.0);
+        assert_eq!(keeps_few(&scan, false), Some(true));
+        assert_eq!(keeps_few(&step(NodeKind::Scan, 50_000.0), false), Some(false));
+
+        scan.facts_mut().selectivity_guess = Some("a default".into());
+        assert_eq!(keeps_few(&scan, false), None);
+        scan.act_rows = Some(50_000.0);
+        scan.rows_read = Some(TABLE_ROWS);
+        scan.facts_mut().selectivity_guess = None;
+        assert_eq!(keeps_few(&scan, false), Some(false), "what the run counted outweighs the estimate");
+    }
+
+    #[test]
+    fn mysql_says_how_much_a_filter_keeps_or_nothing_does() {
+        let mut scan = step(NodeKind::Scan, 100.0);
+        assert_eq!(keeps_few(&scan, true), None, "without its share, the estimate could be a fixed guess");
+        for (percent, expected) in [(10.0, None), (0.5, Some(true))] {
+            scan.facts_mut().estimated_filtered_percent = Some(percent);
+            assert_eq!(keeps_few(&scan, true), expected, "{percent}");
+        }
+    }
+
+    #[test]
+    fn an_index_search_needs_the_rows_it_read_before_its_filter() {
+        let mut search = step(NodeKind::Seek, 100.0);
+        assert_eq!(keeps_few(&search, false), None);
+        for (read, expected) in [(TABLE_ROWS, true), (200.0, false)] {
+            search.rows_read = Some(read);
+            assert_eq!(keeps_few(&search, false), Some(expected), "{read}");
+        }
+        search.act_rows = Some(0.0);
+        search.rows_read = Some(0.0);
+        assert_eq!(keeps_few(&search, false), Some(false), "a search that read nothing has nothing to save");
+    }
 }

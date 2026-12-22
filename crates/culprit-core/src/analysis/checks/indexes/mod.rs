@@ -23,7 +23,7 @@ pub(crate) use duplicate_index::duplicate_index;
 #[cfg(test)]
 pub(crate) use filtered_scan::filtered_scan;
 pub use filtered_scan::mark_measured_kept;
-pub(crate) use filtered_scan::{FilteredScanCheck, filtered_scans_are_sized, scan_groups_in};
+pub(crate) use filtered_scan::{FilteredScanCheck, filtered_scans_are_measured, scan_groups_in};
 #[cfg(test)]
 pub(crate) use filtered_scan::{disabled_leading_index, scan_groups};
 #[cfg(test)]

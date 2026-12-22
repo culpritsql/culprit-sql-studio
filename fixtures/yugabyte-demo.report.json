@@ -2,14 +2,12 @@
   "assessments": [
     {
       "assessed_queries": [
-        "8345917977273313509",
         "466454478821061062",
         "4357247400045295631",
-        "-71879613880347319",
         "-1395695495724611761"
       ],
       "check": "filtered-scan",
-      "reason": null,
+      "reason": "Some statements lack the measurements this check needs; only measured statements were assessed.",
       "status": "findings",
       "title": "Scans an index would avoid"
     },
