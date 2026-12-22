@@ -85,6 +85,6 @@ impl Workspace {
             }
         }
         .await;
-        observed.finish_call(result).await.into_settled()?.map_err(FleetMetadataFailure::quiescent)
+        observed.finish_settled(result).await?.map_err(FleetMetadataFailure::quiescent)
     }
 }

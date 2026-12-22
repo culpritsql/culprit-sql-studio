@@ -134,6 +134,7 @@ enum SavedProbe<'a> {
     Ssh(Option<culprit_protocol::connection::SshConfig>),
 }
 
+#[derive(Clone, Copy)]
 pub struct Connections<'a> {
     pub(crate) paths: &'a Paths,
     pub(crate) roster: &'a Roster,

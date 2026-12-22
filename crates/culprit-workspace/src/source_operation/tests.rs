@@ -37,6 +37,8 @@ struct State {
     classification_release: tokio::sync::Notify,
     explains: AtomicUsize,
     after_hypothetical: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs when an operation has its answer and starts to settle.
+    while_settling: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     plan: std::sync::Mutex<Option<Plan>>,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
     wait_engine: std::sync::Mutex<Option<EngineId>>,
@@ -105,6 +107,9 @@ impl ProviderReads for FixtureProvider {
             .unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
+        if let Some(run) = self.0.while_settling.lock().unwrap().take() {
+            run();
+        }
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
     async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
@@ -316,6 +321,71 @@ async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
     assert_eq!(state.factories.load(Ordering::SeqCst), 0, "the replacement was contacted");
     assert_eq!(state.writes.load(Ordering::SeqCst), 0);
     assert!(ws.timeline().marks("pilot").unwrap().is_empty());
+}
+
+/// The name was given to another server after this one had answered. Its answer must not appear under that name.
+#[tokio::test]
+async fn an_answer_is_withheld_when_its_connection_changed_while_settling() {
+    let plan = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
+    let preview = culprit_model::sql::TablePreviewOptions {
+        schema: "public".into(),
+        table: "orders".into(),
+        filter: None,
+        order: None,
+        limit: 1,
+    };
+    let resources = culprit_protocol::ResourceDiscoveryRequest {
+        kind: culprit_model::identity::SharedResourceKind::Instance,
+        budget: Default::default(),
+    };
+    for call in [
+        "explain",
+        "explain with an index",
+        "catalog",
+        "preview",
+        "read",
+        "live",
+        "waits",
+        "progress",
+        "deadlocks",
+        "resources",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        let ws = configured(home.path(), &state);
+        *state.plan.lock().unwrap() = Some(crate::fixture_admission::parse_plan_fixture(plan).unwrap());
+        *state.wait_engine.lock().unwrap() = Some(engine_ids::POSTGRES);
+        let store = crate::store::Store::new(ws.paths());
+        let mut replacement = store.get("pilot").unwrap();
+        replacement.id = crate::store::new_connection_id().unwrap();
+        *state.while_settling.lock().unwrap() = Some(Box::new(move || {
+            store.insert_or_replace("pilot", replacement, true).unwrap();
+        }));
+        let (connections, execution) = (ws.connections(), ws.execution());
+        let shown = connections.select("pilot").unwrap();
+        let route = shown.route().unwrap();
+        let error = match call {
+            "explain" => execution.explain(&shown, "SELECT 1", ExplainMode::Estimated, false).await.err(),
+            "explain with an index" => {
+                execution.explain_hypothetical_on(&route, "SELECT 1", &["CREATE INDEX i ON t (c)".into()]).await.err()
+            }
+            "catalog" => execution.catalog(&shown).await.err(),
+            "preview" => execution.preview_table(&shown, &preview).await.err(),
+            "read" => execution.run_editor_statement(&shown, "SELECT 1", 1, None).await.err(),
+            "live" => execution.live("pilot").await.err(),
+            "waits" => execution.wait_sample("pilot", 1).await.err(),
+            "progress" => execution.query_progress("pilot", "7", false).await.err(),
+            "deadlocks" => execution.deadlocks("pilot", 1.0).await.err(),
+            _ => ws.discover_resources("pilot", &resources).await.err(),
+        };
+        assert!(state.while_settling.lock().unwrap().is_none(), "{call} never reached the server");
+        let expected = match call {
+            // The statement ran, so say that its result is held back.
+            "read" => crate::execution::approval::result_withheld(),
+            _ => culprit_protocol::SessionActionTarget::changed(),
+        };
+        assert_same_refusal(error.unwrap_or_else(|| panic!("{call} was answered")), &expected, call);
+    }
 }
 
 #[tokio::test]

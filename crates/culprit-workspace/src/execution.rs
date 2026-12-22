@@ -454,9 +454,7 @@ impl Execution<'_> {
             Ok(PreparedPlan { plan, policy, retained: true })
         })
         .await;
-        let result = observed.finish(result).await;
-        self.connections.require_current_route(route)?;
-        result
+        observed.finish(result).await
     }
 
     fn retained_request(
@@ -527,9 +525,7 @@ impl Execution<'_> {
             crate::progress_presentation::present_in(progress, session, engine, self.reports.roster)
         })
         .await;
-        let progress = observed.finish(result).await;
-        self.connections.require_current_route(&route)?;
-        let progress = progress?;
+        let progress = observed.finish(result).await?;
         #[cfg(all(test, feature = "collector"))]
         let progress = crate::provider_reads::tests::progress_before_publication(progress);
         crate::admit_progress_reply(self.reports.roster, route.stored.engine.clone(), &progress)?;
@@ -773,9 +769,7 @@ impl Execution<'_> {
             Ok(sample)
         })
         .await;
-        let result = observed.finish(result).await;
-        self.connections.require_current_route(route)?;
-        result
+        observed.finish(result).await
     }
 
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
@@ -921,9 +915,7 @@ impl Execution<'_> {
             Ok(report)
         })
         .await;
-        let result = observed.finish(result).await;
-        self.connections.require_current_route(route)?;
-        result
+        observed.finish(result).await
     }
 
     /// Revalidate the original saved route and native target before signalling. Production always refuses.
@@ -967,7 +959,7 @@ impl Execution<'_> {
             self.connections.forget_rejected(&route, provider.interrupt_session(&request.target, action).await)
         })
         .await;
-        observed.finish(result).await
+        observed.finish_effect(result).await
     }
 
     /// `confirmed` is the caller's explicit, per-action consent to execute on production.
@@ -1069,7 +1061,7 @@ impl Execution<'_> {
             })
             .await,
         );
-        observed.finish(result).await
+        observed.finish_effect(result).await
     }
 
     /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier
@@ -1144,9 +1136,7 @@ impl Execution<'_> {
             },
         )
         .await;
-        let result = observed.finish(result).await;
-        self.connections.require_current_route(&route)?;
-        result
+        observed.finish(result).await
     }
 
     fn execution_route<'r>(&self, name: &str, route: Option<&'r SavedRoute>) -> Result<Cow<'r, SavedRoute>> {
@@ -1176,9 +1166,7 @@ impl Execution<'_> {
             Ok(catalog::fold(columns, databases))
         })
         .await;
-        let result = observed.finish(result).await;
-        self.connections.require_current_route(&route)?;
-        result
+        observed.finish(result).await
     }
 }
 

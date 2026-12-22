@@ -203,6 +203,8 @@ enum ProviderRef {
 pub(crate) struct ObservedProvider<'a> {
     provider: ProviderRef,
     operation: SourceOperation<'a>,
+    connections: Connections<'a>,
+    route: SavedRoute,
 }
 impl ObservedProvider<'_> {
     pub fn provider(&self) -> &dyn Provider {
@@ -212,12 +214,23 @@ impl ObservedProvider<'_> {
             ProviderRef::Shared(provider) => provider.as_ref(),
         }
     }
+    /// Settle the work, then hand over what was read. Refused if the connection is no longer the one it was read from.
     pub async fn finish<T>(self, result: Result<T>) -> Result<T> {
-        self.finish_call(result).await.into_result()
+        self.finish_settled(result).await?
     }
-    pub(crate) async fn finish_call<T>(self, result: Result<T>) -> ProviderCall<T> {
+    /// Like `finish`. The outer error means the source may still be working.
+    pub(crate) async fn finish_settled<T>(self, result: Result<T>) -> Result<Result<T>> {
+        let (connections, route) = (self.connections, self.route.clone());
+        let settled = self.settle(result).await?;
+        Ok(connections.require_current_route(&route).and(settled))
+    }
+    /// For work that changed the server: what happened is reported even if the connection has changed since.
+    pub(crate) async fn finish_effect<T>(self, result: Result<T>) -> Result<T> {
+        self.settle(result).await?
+    }
+    async fn settle<T>(self, result: Result<T>) -> Result<Result<T>> {
         let shutdown = self.provider().source_shutdown();
-        self.operation.finish_call(result, shutdown).await
+        self.operation.finish_call(result, shutdown).await.into_settled()
     }
 }
 impl<'a> Connections<'a> {
@@ -227,7 +240,11 @@ impl<'a> Connections<'a> {
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation_on(route, ProviderOperationObservation::unobserved()).await?;
-        let observed = operation.opened_provider(self.provider_at_route_in(route, roster).await).await?;
+        let provider = match self.provider_at_route_in(route, roster).await {
+            Ok(provider) => ProviderRef::Owned(provider),
+            Err(error) => return operation.finish(Err(error), SourceShutdown::Quiescent).await,
+        };
+        let observed = ObservedProvider { provider, operation, connections: *self, route: route.clone() };
         if let Err(error) = self.require_current_route(route) {
             return observed.finish(Err(error)).await;
         }
@@ -256,7 +273,8 @@ impl<'a> Connections<'a> {
         };
         match result {
             Ok(provider) => {
-                let observed = ObservedProvider { provider: ProviderRef::Shared(provider), operation };
+                let provider = ProviderRef::Shared(provider);
+                let observed = ObservedProvider { provider, operation, connections: *self, route: route.clone() };
                 if let Err(error) = self.require_current_route(&route) {
                     return observed.finish(Err(error)).await;
                 }
@@ -361,13 +379,6 @@ thread_local! {
     static BEFORE_SOURCE_GATE: std::cell::Cell<Option<std::sync::Arc<tokio::sync::Notify>>> = const { std::cell::Cell::new(None) };
 }
 impl<'a> SourceOperation<'a> {
-    async fn opened_provider(self, result: Result<Box<dyn Provider>>) -> Result<ObservedProvider<'a>> {
-        match result {
-            Ok(provider) => Ok(ObservedProvider { provider: ProviderRef::Owned(provider), operation: self }),
-            Err(error) => self.finish(Err(error), SourceShutdown::Quiescent).await,
-        }
-    }
-
     pub(crate) fn observation(&self) -> &ProviderOperationObservation {
         &self.observation
     }
