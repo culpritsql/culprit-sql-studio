@@ -22,6 +22,8 @@ mod notify_cmd;
 mod outbox_cmd;
 mod output;
 mod plan_cmd;
+#[cfg(test)]
+mod printed_commands;
 mod query_assets_cmd;
 mod report_target;
 mod resources_cmd;

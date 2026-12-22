@@ -1,6 +1,7 @@
 //! Autonomous warehouse triage and `lint-sql` safety gate (`culprit agent triage-warehouse`).
 
 use crate::output::{Format, Out};
+use crate::report_target::shell_word;
 use clap::Args;
 use culprit_model::{
     Severity,
@@ -128,7 +129,7 @@ pub fn evaluate_triage_brief(input: TriageEvaluationInput<'_>) -> Result<Warehou
         let fix_sql = fix
             .map(|sql| culprit_model::AdvicePresentation::redacted_for(snapshot.engine()).present_suggested(sql))
             .transpose()?;
-        let verify_command = format!("culprit verify {alias} --finding '{}'", finding.id);
+        let verify_command = format!("culprit verify {} {}", shell_word(alias), shell_word(&finding.id));
         let finding = finding.base;
         briefs.push(TriageFindingBrief {
             id: finding.id.into_string(),
@@ -459,7 +460,11 @@ mod tests {
         assert_eq!((blocked.recent_changes, blocked.recent_regressions), (2, 1));
         assert!(!blocked.lint_gate.blocking_titles.is_empty());
         assert!(blocked.pr_markdown.contains("app/repositories/order_repo.rs:142"));
-        assert!(blocked.pr_markdown.contains("culprit verify orders-prod"));
+        let verify = crate::printed_commands::shell_words(&blocked.findings[0].verify_command).unwrap();
+        let verify = <crate::Cli as clap::Parser>::try_parse_from(verify).unwrap().command;
+        let crate::Command::Verify(verify) = verify else { panic!("not the verify command") };
+        assert_eq!((verify.connection.as_str(), verify.ids), ("orders-prod", vec![report.findings[0].id.to_string()]));
+        assert!(blocked.pr_markdown.contains(&blocked.findings[0].verify_command));
 
         // 2. Safe CONCURRENTLY index build passes the deterministic lint-sql gate!
         let safe_ddl = format!("CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_safe_triage ON {table} (id);");
