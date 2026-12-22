@@ -213,11 +213,14 @@ impl Client {
         if self.endpoint.outstanding.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return Err(CollectionStop::CancellationUnconfirmed.error());
         }
+        let sent = Arc::new(AtomicBool::new(false));
+        let sending = sent.clone();
         let task = tokio::task::spawn_blocking(move || {
             if let Err(error) = operation.check().and_then(|()| client.check_admission()) {
                 client.endpoint.outstanding.store(false, Ordering::Release);
                 return Err(error);
             }
+            sending.store(true, Ordering::Release);
             let settle = client.endpoint.observer.as_ref().map(|observer| observer.statement_started(client.engine()));
             let (settled, reply) = client.request(&sql, params, &id, output, &operation);
             if settled {
@@ -229,12 +232,16 @@ impl Client {
             reply
         });
         // A caller timeout cancels admission. The worker alone can release the reservation on settlement.
-        let reply = tokio::time::timeout(remaining, task)
-            .await
-            .map_err(|_| CollectionStop::TimedOut.error())?
-            .map_err(|_| invalid_response())?;
+        tokio::pin!(task);
+        let mut reply = tokio::time::timeout(remaining, &mut task).await;
+        if reply.is_err() && sent.load(Ordering::Acquire) {
+            // ClickHouse stops the statement at that same moment. Its answer is the proof that it did.
+            reply = tokio::time::timeout(limits::STOP_CONFIRMATION_TIMEOUT, &mut task).await;
+        }
+        let reply = reply.map_err(|_| CollectionStop::TimedOut.error())?.map_err(|_| invalid_response())?;
         self.check_admission()?;
-        guard.handle().check()?;
+        // The worker has ended, and the reservation says whether the statement did.
+        guard.handle().check().map_err(|_| CollectionStop::TimedOut.error())?;
         reply
     }
 }
@@ -446,7 +453,7 @@ impl Client {
         let request = request
             .query("max_execution_time", format!("{}.{:06}", timeout.as_secs(), timeout.subsec_micros()))
             .config()
-            .timeout_global(Some(timeout))
+            .timeout_global(Some(timeout + limits::STOP_CONFIRMATION_TIMEOUT))
             .build();
         let mut reply = match request.send(sql) {
             Ok(reply) => reply,
@@ -609,7 +616,6 @@ mod failure_tests {
         let limited = client.with_budget(&budget, None).unwrap();
         let operation = limits::OperationGuard::new(Duration::from_secs(5)).unwrap();
         let initial = limited.remaining(&operation.handle()).unwrap();
-        let (release, wait) = std::sync::mpsc::channel();
         let received = tokio::task::spawn_blocking(move || {
             listener.set_nonblocking(true).unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -631,13 +637,18 @@ mod failure_tests {
             let mut reader = BufReader::new(stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            wait.recv_timeout(Duration::from_secs(2)).unwrap();
-            line
+            (line, reader)
         });
-        let result = limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await;
-        let released = release.send(());
-        let line = received.await.expect("local server failed to read the request");
-        released.expect("local server exited before the dispatch completed");
+        let dispatched =
+            tokio::spawn(async move { limited.dispatch("SELECT 1".into(), vec![], QueryOutput::Native).await });
+        // The connection stays open without an answer.
+        let (line, _open) = received.await.expect("local server failed to read the request");
+        tokio::time::pause();
+        while !dispatched.is_finished() {
+            tokio::time::advance(Duration::from_millis(500)).await;
+        }
+        tokio::time::resume();
+        let result = dispatched.await.unwrap();
         let seconds =
             line.split("max_execution_time=").nth(1).unwrap().split(['&', ' ']).next().unwrap().parse::<f64>().unwrap();
         assert!(seconds > 0.0 && seconds <= initial.as_secs_f64());
