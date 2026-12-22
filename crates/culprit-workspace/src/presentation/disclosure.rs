@@ -1088,6 +1088,7 @@ pub fn query_progress(
         running,
         state,
         wait,
+        wait_class,
         wait_ms,
         elapsed_ms,
         cpu_ms,
@@ -1112,6 +1113,7 @@ pub fn query_progress(
     public((
         engine,
         running,
+        wait_class,
         wait_ms,
         elapsed_ms,
         cpu_ms,

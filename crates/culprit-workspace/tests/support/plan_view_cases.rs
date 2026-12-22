@@ -11,6 +11,14 @@ pub struct Case {
     pub query: Option<QueryStat>,
 }
 
+/// What kind of waiting a recorded progress frame shows, by the rules of the engine it came from.
+pub fn wait_class(frame: &serde_json::Value) -> serde_json::Value {
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = serde_json::from_value(frame["engine"].clone()).unwrap();
+    let waits = culprit_core::native_spec(roster.require(&engine).unwrap()).wait_rules();
+    serde_json::json!(frame["wait"].as_str().and_then(|wait| waits.class(wait)))
+}
+
 fn base() -> (Plan, QueryStat) {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let mut query = snapshot.workload.unwrap().queries.remove(0);

@@ -2430,6 +2430,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -2858,6 +2859,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -3286,6 +3288,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -3714,6 +3717,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -4142,6 +4146,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -4570,6 +4575,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -4998,6 +5004,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -5426,6 +5433,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -5854,6 +5862,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    },
    {
@@ -6282,6 +6291,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "CXPACKET",
+    "wait_class": "parallelism",
     "wait_ms": 40.0
    }
   ],
@@ -6585,6 +6595,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -6886,6 +6897,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7187,6 +7199,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7488,6 +7501,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -7789,6 +7803,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8090,6 +8105,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8391,6 +8407,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8692,6 +8709,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -8993,6 +9011,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -9294,6 +9313,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    }
   ],
@@ -9754,6 +9774,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -10212,6 +10233,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -10670,6 +10692,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -11128,6 +11151,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": "IO: DataFileRead",
+    "wait_class": "io",
     "wait_ms": null
    },
    {
@@ -11586,6 +11610,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12044,6 +12069,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12502,6 +12528,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -12960,6 +12987,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -13418,6 +13446,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    },
    {
@@ -13876,6 +13905,7 @@
     "statement": "SELECT customer_id, sum(total) FROM shop.orders GROUP BY customer_id ORDER BY 2 DESC",
     "taken_at": "",
     "wait": null,
+    "wait_class": null,
     "wait_ms": null
    }
   ]

@@ -8,6 +8,7 @@ import { WaitsCard } from "../components/Waits";
 import type { ServerInfo } from "../gen/ServerInfo";
 import type { WaitClass } from "../gen/WaitClass";
 import type { WaitsReport } from "../gen/WaitsReport";
+import { waitWords } from "../lib/query-progress";
 import { waitColor } from "../lib/waits";
 import { partial } from "./fixtures";
 import { root, sourcePaths } from "./ui-sources";
@@ -26,6 +27,13 @@ test("the waits card shows the class, words and share the report gives", () => {
   expect(html).toContain(">Words for workers<");
   expect(html).toContain(`background:${waitColor("workers")}`);
   expect(html).toContain("</i>Words for log governance 30%");
+});
+
+test("a running statement's wait is described by the class it came with, whatever the wait is called", () => {
+  expect(waitWords("LWLock: WALWrite", "log")).toBe("waiting for the transaction log");
+  expect(waitWords("Any name", "lock")).toBe("waiting for another session's lock");
+  expect(waitWords("LCK_M_X", null)).toBe("Waiting on LCK_M_X");
+  expect(waitWords("PAGELATCH_EX", "latch")).toBe("Waiting on PAGELATCH_EX");
 });
 
 test("no view reads a report's raw waits", () => {

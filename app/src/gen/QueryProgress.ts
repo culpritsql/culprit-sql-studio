@@ -4,6 +4,7 @@ import type { Engine } from "./Engine";
 import type { NodeProgress } from "./NodeProgress";
 import type { SessionProgressContext } from "./SessionProgressContext";
 import type { StatementEstimate } from "./StatementEstimate";
+import type { WaitClass } from "./WaitClass";
 
 /**
  * A statement that is running right now, as far along as the engine can say.
@@ -12,7 +13,11 @@ export type QueryProgress<Plan, Work, PageReport> = { session: string, engine: E
 /**
  * `None` means the current request was not established; only an observed idle point supplies `Some(false)`.
  */
-running: boolean | null, state: string | null, wait: string | null, wait_ms: number | null, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, 
+running: boolean | null, state: string | null, wait: string | null, 
+/**
+ * What kind of waiting `wait` is, by the engine's own rules. `None` when they have no class for it.
+ */
+wait_class: WaitClass | null, wait_ms: number | null, elapsed_ms: number | null, cpu_ms: number | null, logical_reads: number | null, 
 /**
  * Source-qualified current-request lifetime count, retained exactly; never a historical average.
  */

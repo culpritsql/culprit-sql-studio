@@ -6,7 +6,7 @@ use culprit_protocol::wait_semantics::WaitRules;
 pub static RULES: WaitRules = WaitRules {
     client_output: None,
     mechanism_for: |_| None,
-    class_for: crate::family::activity::wait_class,
+    class_for: crate::activity::native_wait_class,
     commit_stage_for: |_| None,
     commit_counter_for: |_, _, _| None,
 };

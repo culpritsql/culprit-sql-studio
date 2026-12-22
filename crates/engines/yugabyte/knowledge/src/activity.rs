@@ -208,6 +208,12 @@ pub fn wait_class(kind: &str, event: &str) -> culprit_model::waits::WaitClass {
     }
 }
 
+/// The class of a wait written `type: event`, as a session shows it. `Other` is no class: the event stays unknown.
+pub fn native_wait_class(native: &str) -> Option<culprit_model::waits::WaitClass> {
+    let (kind, event) = native.split_once(": ")?;
+    Some(wait_class(kind, event)).filter(|class| *class != culprit_model::waits::WaitClass::Other)
+}
+
 /// Native DocDB lock projection. No key bytes or SQL bodies. Binds `[transaction_uuid_or_empty]` via `$1::text[]`.
 pub fn lock_query(database: u32, transaction: Option<&str>, limit: usize) -> Result<(String, Vec<String>)> {
     let transaction = match transaction {

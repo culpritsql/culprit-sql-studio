@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { NodeProgress } from "../gen/NodeProgress";
 import type { PlanNode } from "../gen/PlanNode";
 import { useSessionProgress } from "../lib/use-session-progress";
+import { waitWords } from "../lib/query-progress";
 import { count, decimal, duration, percent, rowCount } from "../lib/format";
 import { engineFacts } from "../lib/engines";
 import { EngineBoundary } from "./EngineBoundary";
@@ -12,21 +13,6 @@ import { slot, withElements } from "../lib/message-parts";
 import { QueryProgressMeters } from "./QueryProgressMeters";
 import { CurrentRequestWork } from "./CurrentRequestWork";
 import { RequestPageServerReads } from "./RequestPageServerReads";
-
-/** Plain-language reading of the waits a running statement most often shows. */
-const WAIT_WORDS: [RegExp, () => string][] = [
-  [/^CXPACKET|^CXCONSUMER|^CXSYNC/i, () => t("ui.query_progress.wait.parallel")],
-  [/^PAGEIOLATCH|^IO:|DataFileRead/i, () => t("ui.query_progress.wait.disk")],
-  [/^LCK_|^Lock:|lock/i, () => t("ui.query_progress.wait.lock")],
-  [/^ASYNC_NETWORK_IO|^Client:/i, () => t("ui.query_progress.wait.client")],
-  [/^RESOURCE_SEMAPHORE/i, () => t("ui.query_progress.wait.memory")],
-  [/^SOS_SCHEDULER_YIELD/i, () => t("ui.query_progress.wait.cpu")],
-  [/^WRITELOG|WALWrite/i, () => t("ui.query_progress.wait.log")],
-];
-
-function waitWords(wait: string): string | null {
-  return WAIT_WORDS.find(([re]) => re.test(wait))?.[1]() ?? null;
-}
 
 function nodesOf(n: PlanNode, out: PlanNode[] = []): PlanNode[] {
   out.push(n);
@@ -205,7 +191,7 @@ function SessionProgress({ connection, session, onClose }: { connection: string;
             </div>
             {progress.wait && (
               <div className="qp-wait" title={progress.wait}>
-                {waitWords(progress.wait) ?? t("ui.query_progress.waiting_on", { wait: progress.wait })}
+                {waitWords(progress.wait, progress.wait_class)}
                 {progress.wait_ms != null && progress.wait_ms >= 1000 ? ` · ${duration(progress.wait_ms)}` : ""}
               </div>
             )}

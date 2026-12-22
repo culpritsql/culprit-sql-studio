@@ -230,6 +230,7 @@ where
         .collect()
 }
 
+/// The class of a wait written `type: event`. An event with no class of its own stays unclassified.
 pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> {
     use culprit_model::waits::WaitClass;
     let upper = native_type.to_ascii_uppercase();
@@ -243,8 +244,12 @@ pub fn wait_class(native_type: &str) -> Option<culprit_model::waits::WaitClass> 
         Some(WaitClass::Latch)
     } else if upper.starts_with("CLIENT:") {
         Some(WaitClass::Network)
-    } else if upper.starts_with("IPC:") {
-        Some(WaitClass::Parallelism)
+    } else if let Some(event) = upper.strip_prefix("IPC: ") {
+        // Other processes a backend waits for, such as a synchronous standby, aren't its parallel workers.
+        ["BGWORKER", "EXECUTEGATHER", "PARALLEL", "HASH", "MESSAGEQUEUE"]
+            .iter()
+            .any(|work| event.starts_with(work))
+            .then_some(WaitClass::Parallelism)
     } else {
         None
     }

@@ -16,7 +16,7 @@ export function progressPlan(label = "Original native plan"): Plan {
 export function progressObservation(overrides: Partial<QueryProgress> = {}): QueryProgress {
   return {
     session: "42", engine: "mysql", taken_at: "2026-11-16T10:00:00Z", running: true,
-    state: "executing", wait: null, wait_ms: null, elapsed_ms: 1500, cpu_ms: null, logical_reads: null,
+    state: "executing", wait: null, wait_class: null, wait_ms: null, elapsed_ms: 1500, cpu_ms: null, logical_reads: null,
     rows_examined: null, statement: "SELECT id FROM items WHERE state = ?", plan: null, nodes: [],
     estimate: null, hot_node: null, phase: null, phase_percent: null, phase_percent_basis: null, note: null,
     current_work: null, current_work_report: null, session_context: null, request_key: "native-request-a",

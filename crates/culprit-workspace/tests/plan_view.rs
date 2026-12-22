@@ -819,6 +819,9 @@ fn browser_plan_view_contracts_match_current_rust_analysis() {
         }
     }
     for frames in actual["progress"].as_object().unwrap().values() {
+        for frame in frames.as_array().unwrap() {
+            assert_eq!(frame["wait_class"], inputs::wait_class(frame), "refresh recorded progress waits");
+        }
         for frame in frames.as_array().unwrap().iter().filter(|f| !f["plan"].is_null()) {
             let plan: Plan = serde_json::from_value(frame["plan"].clone()).unwrap();
             let view = culprit_plans::view::present_progress_plan_in(crate::plan_boundary::portable_input(&plan));

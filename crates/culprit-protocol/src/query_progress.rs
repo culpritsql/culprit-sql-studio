@@ -4,6 +4,7 @@ use culprit_model::{
     EngineId,
     actual::{NodeProgress, NodeState, own_times},
     plan::{NativePlanFacts, PlanWire, PortablePlan},
+    waits::WaitClass,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -44,6 +45,8 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub running: Option<bool>,
     pub state: Option<String>,
     pub wait: Option<String>,
+    /// What kind of waiting `wait` is, by the engine's own rules. `None` when they have no class for it.
+    pub wait_class: Option<WaitClass>,
     pub wait_ms: Option<f64>,
     pub elapsed_ms: Option<f64>,
     pub cpu_ms: Option<f64>,
@@ -89,6 +92,7 @@ impl<Plan, Work, PageReport> QueryProgress<Plan, Work, PageReport> {
             running: None,
             state: None,
             wait: None,
+            wait_class: None,
             wait_ms: None,
             elapsed_ms: None,
             cpu_ms: None,

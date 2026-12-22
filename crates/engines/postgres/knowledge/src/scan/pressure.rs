@@ -285,26 +285,10 @@ pub fn cleanup_coverage(
 
 /// The shared category for a PostgreSQL wait event. A session with no wait event is running on CPU.
 pub fn wait_category(event_type: Option<&str>, event: Option<&str>) -> &'static str {
-    let event = event.unwrap_or("");
-    match event_type {
-        None => "CPU",
-        Some("IO") if event.starts_with("Wal") || event.starts_with("WAL") => "Log",
-        Some("IO") => "IO",
-        Some("LWLock") if event.starts_with("WAL") || event.starts_with("Wal") => "Log",
-        Some("LWLock") | Some("BufferPin") => "Latch",
-        Some("Lock") => "Lock",
-        Some("Client") => "Network",
-        Some("IPC")
-            if event.starts_with("BgWorker")
-                || event.starts_with("ExecuteGather")
-                || event.starts_with("Parallel")
-                || event.starts_with("Hash")
-                || event.starts_with("MessageQueue") =>
-        {
-            "Parallelism"
-        }
-        _ => "Other",
-    }
+    let class = event_type.map_or(Some(WaitClass::Cpu), |kind| {
+        crate::family::activity::wait_class(&format!("{kind}: {}", event.unwrap_or_default()))
+    });
+    class.unwrap_or(WaitClass::Other).category()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -404,6 +388,7 @@ mod tests {
         assert_eq!(wait_category(Some("Lock"), Some("transactionid")), "Lock");
         assert_eq!(wait_category(Some("Client"), Some("ClientWrite")), "Network");
         assert_eq!(wait_category(Some("IPC"), Some("ExecuteGather")), "Parallelism");
+        assert_eq!(wait_category(Some("IPC"), Some("SyncRep")), "Other");
         assert_eq!(wait_category(Some("Timeout"), Some("PgSleep")), "Other");
     }
 

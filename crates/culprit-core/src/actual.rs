@@ -116,6 +116,8 @@ pub fn present_query_progress_with(
         progress.page_server_reads_report = Some(Box::new(crate::native_spec(engine).requests().explain_pages(pages)?));
     }
 
+    let waits = crate::native_spec(engine).wait_rules();
+    progress.wait_class = progress.wait.as_deref().and_then(|wait| waits.class(wait));
     progress.summarize_nodes();
     if progress.running != Some(true) {
         progress.request_key = None;
@@ -153,6 +155,34 @@ mod tests {
     use culprit_model::actual::{NodeProgress, NodeState};
     use culprit_model::plan::{NodeKind, PlanKind, PlanNode};
     use culprit_portable_roster::BuiltinPlan as Plan;
+
+    #[test]
+    fn a_running_statement_says_what_kind_of_waiting_its_engine_calls_it() {
+        use culprit_model::waits::WaitClass::*;
+        use culprit_portable_roster::engine_ids::*;
+        let roster = culprit_portable_roster::builtin_roster();
+        for (engine, wait, class) in [
+            (POSTGRES, "LWLock: WALWrite", Some(Log)),
+            (POSTGRES, "LWLock: BufferMapping", Some(Latch)),
+            (POSTGRES, "Lock: transactionid", Some(Lock)),
+            (POSTGRES, "IPC: ExecuteGather", Some(Parallelism)),
+            (POSTGRES, "IPC: SyncRep", None),
+            (MSSQL, "RESOURCE_SEMAPHORE", Some(Memory)),
+            (MSSQL, "RESOURCE_SEMAPHORE_QUERY_COMPILE", Some(Compilation)),
+            (MSSQL, "RESOURCE_SEMAPHORE_MUTEX", None),
+            (MYSQL, "wait/synch/mutex/innodb/lock_mutex", Some(Latch)),
+            (MYSQL, "wait/lock/table/sql/handler", Some(Lock)),
+            (YUGABYTE, "RPCWait: CatalogRead", Some(Rpc)),
+            (YUGABYTE, "WaitOnCondition: LockedBatchEntry_Lock", Some(Lock)),
+            (YUGABYTE, "Timeout: PgSleep", None),
+        ] {
+            let owner = roster.require(&engine).unwrap();
+            let mut read = QueryProgress::unobserved("7", engine, "2026-10-11T12:00:00Z".into());
+            read.wait = Some(wait.into());
+            let shown = super::present_query_progress_in(read, "7", owner, &roster).unwrap();
+            assert_eq!(shown.wait_class, class, "{wait}");
+        }
+    }
 
     fn node(id: u32, time: f64, est: f64, act: f64, cost: f64, children: Vec<PlanNode>) -> PlanNode {
         PlanNode {
