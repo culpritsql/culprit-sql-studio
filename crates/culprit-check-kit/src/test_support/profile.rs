@@ -12,8 +12,8 @@ use culprit_model::{
     },
     i18n::CatalogKey,
     profile::{
-        CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, DateCastIndexUse, EvidenceValues,
-        PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
+        CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, ConstraintGuidance, DateCastIndexUse,
+        EvidenceValues, PlanCoverageWording, PlanProfile, RefusalKeys, ReportingProfile, StatementMetricValues,
     },
 };
 
@@ -210,7 +210,7 @@ static CATALOG: CatalogProfile = CatalogProfile {
     default_setting_values: &[],
     database_setting: |_, _, _| None,
     supports_online_rebuild: |_| false,
-    refresh_statistics: |_, _| unreachable!(),
+    refresh_statistics: |_, _| culprit_model::Fix { summary: String::new(), sql: None, cost: None },
     index_advice_sources: |_, _| None,
     metadata_only_type_widening: |_, _, _, _| false,
     force_plan_sql: |_, _| None,
@@ -241,7 +241,7 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
             retained_actual_plans: false,
         },
         partition_tail: PartitionTail::Unsupported,
-        constraint_validation: ConstraintValidation::Unsupported,
+        constraint_validation: ConstraintValidation::Deferred,
         cleanup_evidence: CleanupEvidence::LoggedAndVersionedTransactions,
         abilities: EngineAbilities {
             sessions: true,
@@ -290,7 +290,7 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         preserves_generated_index_name_case: false,
         requires_sharding_for_index_catalog,
         counts_per_index_writes: false,
-        foreign_keys_opt_in_per_connection: true,
+        foreign_keys_opt_in_per_connection: false,
         enforces_integer_column_bounds: true,
         tracks_heap_hot_updates: false,
         compresses_large_values_out_of_line: false,
@@ -329,7 +329,14 @@ const fn reporting(per_node_index_usage_resets: bool) -> ReportingProfile {
         signal_scope: |_, _| MeasurementScope::Database,
         native_readings: Some(&culprit_model::profile::NativeReadingPresentation {
             signal_rules: &[],
-            constraints: None,
+            constraints: Some(&ConstraintGuidance {
+                title: FIXTURE_KEY,
+                title_many: FIXTURE_KEY,
+                server_planner_setting: None,
+                summary: |_| FIXTURE_KEY,
+                fix: FIXTURE_KEY,
+                cost: FIXTURE_KEY,
+            }),
             scoped_signal_label: |_, _| None,
             storage_file_label: |_, _, _| unreachable!(),
             wait_report_scope_and_source: |_, _| unreachable!(),

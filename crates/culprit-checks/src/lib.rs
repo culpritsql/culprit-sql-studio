@@ -46,6 +46,8 @@ pub mod temporary_work_evidence;
 mod test_grammar;
 #[cfg(test)]
 mod test_scan;
+#[cfg(test)]
+mod tests;
 pub mod unstable_query;
 pub mod untrusted_constraint;
 pub mod views;

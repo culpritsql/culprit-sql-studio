@@ -1,0 +1,259 @@
+use culprit_check_kit::{Contributed, test_support::ScanFixture};
+use culprit_model::{
+    FileKind, MeasurementScope, RedactionToken, Severity,
+    catalog::{ConstraintIssue, ConstraintKind},
+    finding::Finding,
+    measurement::CounterReading,
+    plan::deadlock::{Deadlock, DeadlockProcess, DeadlockReport},
+    resources::{
+        FileIo, FileIoContext, FileScope, OpenTransaction, OperationalCounter, OperationalCounterKind, SignalUnit,
+        signal_id,
+    },
+};
+
+use crate::{
+    connection_churn::ConnectionChurnDiagnosis,
+    deadlocks::DeadlocksDiagnosis,
+    held_cleanup::HeldCleanupDiagnosis,
+    operational_errors::OperationalErrorsDiagnosis,
+    sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis},
+    slow_storage::SlowStorageDiagnosis,
+    test_scan::{assert_reports, findings, severity},
+    untrusted_constraint::UntrustedConstraintDiagnosis,
+    worker_pressure::{WordsPolicy, WorkerPressureDiagnosis},
+};
+
+const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+/// New connections a second, each session lasting `seconds`.
+fn connections(rate: f64, seconds: f64) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy()
+        .signal(signal_id::NEW_CONNECTIONS, rate, SignalUnit::PerSecond)
+        .signal(signal_id::SESSION_LENGTH, seconds, SignalUnit::Seconds)
+        .admit();
+    findings(&fixture, &ConnectionChurnDiagnosis::bind(None))
+}
+
+/// A transaction open for `seconds` that keeps `gigabytes` of row versions.
+fn open_transaction(seconds: f64, gigabytes: f64) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy()
+        .pressure(|pressure| {
+            pressure.oldest_transaction = Some(OpenTransaction {
+                session: "77".into(),
+                seconds,
+                held_bytes: Some(gigabytes * GB),
+                ..Default::default()
+            });
+        })
+        .admit();
+    findings(&fixture, &HeldCleanupDiagnosis::bind(fixture.contributed(Vec::new()), None))
+}
+
+/// Events one counter has recorded, and how many of them came in the last hour.
+fn errors(kind: OperationalCounterKind, scope: FileScope, last_hour: Option<f64>) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy().admit();
+    let count = 100.0;
+    let counter = OperationalCounter {
+        kind,
+        subject: "orders".into(),
+        scope,
+        count,
+        since: None,
+        last_event_at: None,
+        before: last_hour.map(|recent| CounterReading {
+            at: "2026-10-11T11:00:00Z".into(),
+            count: count - recent,
+            reference: None,
+        }),
+    };
+    findings(&fixture, &OperationalErrorsDiagnosis::bind(fixture.contributed(vec![counter])))
+}
+
+/// A table of `rows` whose only key is a signed 32-bit integer.
+fn integer_key(rows: f64) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy()
+        .table("events", |table| table.rows = Some(rows))
+        .column("events", "id", "int")
+        .index("events", "pk_events", &["id"], |index| index.is_primary_key = true)
+        .admit();
+    let evidence: Contributed<_> =
+        fixture.contributed(CapacityEvidence { sequences: Vec::new(), partitions: Vec::new(), index_catalog: true });
+    findings(&fixture, &SequenceCapacityDiagnosis::bind(evidence))
+}
+
+/// Reads of this database's data file since the fixture's counters started, ten days ago.
+fn reads(count: f64, average_ms: f64) -> Vec<Finding> {
+    let file = FileIo {
+        name: "data".into(),
+        // Without a token the check can't tell which file it is, so it says nothing.
+        name_token: RedactionToken::parse(&format!("redacted-{:064x}", 7)).ok(),
+        kind: FileKind::Data,
+        context: FileIoContext::STORAGE,
+        database: Some("orders".into()),
+        reads: count,
+        read_ms: Some(count * average_ms),
+        queued_read_ms: None,
+        read_bytes: Some(count * 8192.0),
+        writes: 0.0,
+        write_ms: None,
+        queued_write_ms: None,
+        write_bytes: None,
+        logical_size: None,
+        maximum_size: None,
+        scope: Some(FileScope::Database),
+        stats_reset: Some(ScanFixture::WINDOW_START.into()),
+        write_operation: None,
+    };
+    let fixture = ScanFixture::healthy().pressure(|pressure| pressure.files.push(file)).admit();
+    findings(&fixture, &SlowStorageDiagnosis)
+}
+
+/// Connections in use now and at the busiest moment, in percent of the limit.
+fn connection_limit(used: f64, peak: f64) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy()
+        .signal(signal_id::CONNECTIONS, used, SignalUnit::Percent)
+        .signal(signal_id::MAX_USED_CONNECTIONS, peak, SignalUnit::Percent)
+        .admit();
+    findings(&fixture, &WorkerPressureDiagnosis::bind(None, WordsPolicy::NEUTRAL))
+}
+
+/// `graphs` deadlocks dated within the report's `hours`.
+fn deadlocks(graphs: usize, hours: f64) -> Vec<Finding> {
+    let graph = |at: usize| {
+        let session = |id: usize| DeadlockProcess { id: id.to_string(), ..Default::default() };
+        let at = format!("2026-10-11T11:{at:02}:00Z");
+        Deadlock::new("fixture", Some(at), vec![session(1), session(2)], Vec::new())
+    };
+    deadlock_report(|report| {
+        report.deadlocks = (0..graphs).map(graph).collect();
+        report.since_hours = hours;
+    })
+}
+
+fn deadlock_report(change: impl FnOnce(&mut DeadlockReport)) -> Vec<Finding> {
+    let mut report = DeadlockReport {
+        scope: Some(MeasurementScope::Database),
+        deadlocks: Vec::new(),
+        source: "fixture".into(),
+        since_hours: 24.0,
+        counted: None,
+        counted_since: None,
+        note: None,
+        recent_only: false,
+        lock_waits_logged: None,
+    };
+    change(&mut report);
+    let fixture = ScanFixture::healthy().with(|fields| fields.deadlocks = Some(report)).admit();
+    findings(&fixture, &DeadlocksDiagnosis)
+}
+
+/// A constraint on `invoices` whose existing rows nobody checked, or that is switched off.
+fn constraint(disabled: bool) -> Vec<Finding> {
+    let fixture = ScanFixture::healthy()
+        .table("invoices", |_| {})
+        .with(|fields| {
+            fields.constraints.push(ConstraintIssue {
+                schema: "app".into(),
+                table: "invoices".into(),
+                name: "ck_total".into(),
+                kind: ConstraintKind::Check,
+                disabled,
+                inheritance_child: false,
+            });
+        })
+        .admit();
+    findings(&fixture, &UntrustedConstraintDiagnosis)
+}
+
+#[test]
+fn server_checks_report() {
+    assert_reports("deadlocks:cycle:unknown", Severity::High, deadlocks(10, 24.0));
+    assert_reports("untrusted-constraint:app.invoices", Severity::Medium, constraint(true));
+    assert_reports("connection-churn:server", Severity::Medium, connections(50.0, 1.0));
+    assert_reports("held-cleanup:77", Severity::High, open_transaction(10_800.0, 0.0));
+    assert_reports(
+        "operational-errors:checksum-failures:orders",
+        Severity::High,
+        errors(OperationalCounterKind::ChecksumFailures, FileScope::Database, None),
+    );
+    assert_reports("sequence-capacity:int32-pk:app.events.id", Severity::High, integer_key(500_000_000.0));
+    assert_reports(
+        "slow-storage:f9b5678a8702d2aa41b877ad46f5a3aa3a57aaeb4ee2b460abf3714adf23a4ac",
+        Severity::Medium,
+        reads(30_000.0, 20.0),
+    );
+    assert_reports("worker-pressure:server", Severity::Low, connection_limit(85.0, 85.0));
+}
+
+/// The first value of each rule that reports, or reports worse, beside the last that doesn't.
+#[test]
+fn server_checks_change_their_mind_at_the_stated_values() {
+    use Severity::{High, Low, Medium};
+
+    assert_eq!(severity(connections(9.9, 1.0)), None);
+    assert_eq!(severity(connections(10.0, 1.0)), Some(Low));
+    assert_eq!(severity(connections(49.9, 1.0)), Some(Low));
+    assert_eq!(severity(connections(50.0, 1.0)), Some(Medium));
+    assert_eq!(severity(connections(50.0, 1.1)), Some(Low));
+    assert_eq!(severity(connections(50.0, 60.0)), None);
+
+    assert_eq!(severity(open_transaction(299.0, 1.0)), None);
+    assert_eq!(severity(open_transaction(300.0, 0.9)), None);
+    assert_eq!(severity(open_transaction(300.0, 1.0)), Some(Medium));
+    assert_eq!(severity(open_transaction(300.0, 10.0)), Some(High));
+    assert_eq!(severity(open_transaction(10_799.0, 0.0)), Some(Medium));
+    assert_eq!(severity(open_transaction(10_800.0, 0.0)), Some(High));
+
+    let (checksums, archive) = (OperationalCounterKind::ChecksumFailures, OperationalCounterKind::ArchiveFailures);
+    assert_eq!(severity(errors(checksums, FileScope::Database, None)), Some(High));
+    assert_eq!(severity(errors(checksums, FileScope::Server, None)), Some(Low));
+    assert_eq!(severity(errors(archive, FileScope::Database, None)), Some(Low));
+    assert_eq!(severity(errors(archive, FileScope::Database, Some(9.0))), Some(Low));
+    assert_eq!(severity(errors(archive, FileScope::Database, Some(10.0))), Some(Medium));
+    assert_eq!(severity(errors(archive, FileScope::Server, Some(10.0))), Some(Low));
+
+    assert_eq!(severity(integer_key(99_999_999.0)), None);
+    assert_eq!(severity(integer_key(100_000_000.0)), Some(Medium));
+    assert_eq!(severity(integer_key(499_999_999.0)), Some(Medium));
+    assert_eq!(severity(integer_key(500_000_000.0)), Some(High));
+
+    assert_eq!(severity(reads(999.0, 20.0)), None);
+    assert_eq!(severity(reads(1_000.0, 19.9)), None);
+    assert_eq!(severity(reads(1_000.0, 20.0)), Some(Low));
+    assert_eq!(severity(reads(29_999.0, 20.0)), Some(Low));
+    assert_eq!(severity(reads(30_000.0, 20.0)), Some(Medium));
+
+    assert_eq!(severity(connection_limit(84.9, 99.9)), None);
+    assert_eq!(severity(connection_limit(85.0, 85.0)), Some(Low));
+    assert_eq!(severity(connection_limit(10.0, 100.0)), Some(Low));
+
+    // How often they come decides, not how many there are.
+    assert_eq!(severity(deadlocks(2, 24.0)), Some(Low));
+    assert_eq!(severity(deadlocks(3, 24.0)), Some(Medium));
+    assert_eq!(severity(deadlocks(9, 24.0)), Some(Medium));
+    assert_eq!(severity(deadlocks(10, 24.0)), Some(High));
+    assert_eq!(severity(deadlocks(10, 240.0)), Some(High));
+    assert_eq!(severity(deadlocks(10, 241.0)), Some(Medium));
+    assert_eq!(severity(deadlocks(3, 720.0)), Some(Medium));
+    assert_eq!(severity(deadlocks(3, 721.0)), Some(Low));
+    // A bare counter needs a known start and ten a day.
+    let counted = |count, since: Option<&str>| {
+        severity(deadlock_report(|report| {
+            report.counted = Some(count);
+            report.counted_since = since.map(Into::into);
+        }))
+    };
+    assert_eq!(counted(0.0, Some(ScanFixture::WINDOW_START)), None);
+    assert_eq!(counted(99.0, Some(ScanFixture::WINDOW_START)), Some(Low));
+    assert_eq!(counted(100.0, Some(ScanFixture::WINDOW_START)), Some(Medium));
+    assert_eq!(counted(100.0, None), Some(Low));
+    assert_eq!(counted(100.0, Some("2026-10-11T11:01:00Z")), Some(Low));
+    let shared = deadlock_report(|report| {
+        report.scope = Some(MeasurementScope::Server);
+        report.counted = Some(100.0);
+    });
+    assert_eq!(severity(shared), None, "another database's deadlocks");
+
+    assert_eq!(severity(constraint(false)), Some(Low));
+    assert_eq!(severity(constraint(true)), Some(Medium));
+}

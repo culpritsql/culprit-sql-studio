@@ -9,7 +9,8 @@ pub(crate) fn findings(fixture: &FixtureScan, check: &dyn Check) -> Vec<Finding>
     crate::analyze(&scan, fixture.roster(), &[check]).unwrap()
 }
 
-/// The check reports this one finding and nothing else.
+/// The check reports this one finding and nothing else. `every_check_has_a_scan_that_makes_it_report` looks for these
+/// calls.
 #[track_caller]
 pub(crate) fn assert_reports(finding: &str, severity: Severity, found: Vec<Finding>) {
     let found: Vec<_> = found.iter().map(|finding| (finding.id.as_str(), finding.severity)).collect();
