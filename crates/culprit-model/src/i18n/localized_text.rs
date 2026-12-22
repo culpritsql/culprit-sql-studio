@@ -89,6 +89,11 @@ impl From<&str> for LocalizedText {
 }
 impl std::fmt::Display for LocalizedText {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(source) = &self.source
+            && let Some(token) = super::recording::recipe_token(source)
+        {
+            return token.fmt(formatter);
+        }
         self.text.fmt(formatter)
     }
 }

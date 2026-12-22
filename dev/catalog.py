@@ -53,6 +53,8 @@ BROWSER_CATALOG_RAW = {
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
         "Self::Catalog", "Self::Catalog", "Self::Catalog", "Self::Catalog",
     ),
+    # The recorder replays the key `t!` was given.
+    "crates/culprit-model/src/i18n/recording.rs": ("Message::catalog(key)",),
     # Rules and variants selected from checked catalog_key! literals.
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
     "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),

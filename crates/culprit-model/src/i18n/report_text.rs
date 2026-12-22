@@ -59,13 +59,13 @@ impl ReportText {
 
 impl From<&ReportText> for super::Arg {
     fn from(value: &ReportText) -> Self {
-        value.as_str().into()
+        value.0.to_string().into()
     }
 }
 
 impl From<ReportText> for super::Arg {
     fn from(value: ReportText) -> Self {
-        value.as_str().into()
+        value.0.to_string().into()
     }
 }
 
@@ -103,7 +103,7 @@ impl AsRef<str> for ReportText {
 
 impl std::fmt::Display for ReportText {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(self.as_str())
+        self.0.fmt(out)
     }
 }
 

@@ -478,7 +478,11 @@ pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<Stri
     names.iter().find_map(|name| {
         let outcome = source_outcome(outcomes, name)?;
         matches!(outcome.state, SourceState::Partial | SourceState::Unavailable).then(|| {
-            outcome.reason_text().map(str::to_owned).unwrap_or_else(|| format!("{name} was not completely collected."))
+            outcome
+                .reason
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("{name} was not completely collected."))
         })
     })
 }

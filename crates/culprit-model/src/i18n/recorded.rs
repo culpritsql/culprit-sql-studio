@@ -46,6 +46,12 @@ impl MessageKeyword {
         &self.0
     }
 
+    /// `text` when the catalog declares it as a branch, and the branch for everything else otherwise.
+    #[cfg(not(culprit_browser_catalog))]
+    pub(super) fn declared(text: &str, branches: &std::collections::BTreeSet<String>) -> Self {
+        Self(if branches.contains(text) { text } else { "other" }.to_owned())
+    }
+
     pub fn clamp_to_other(&mut self) {
         self.0.clear();
         self.0.push_str("other");
@@ -198,6 +204,11 @@ impl Message {
     }
 
     pub fn render(&self) -> String {
+        if self.as_catalog().is_some()
+            && let Some(token) = super::recording::recipe_token(self)
+        {
+            return token;
+        }
         match self {
             Self::Text { text } => text.clone(),
             Self::Catalog { key, arguments } => {

@@ -3,7 +3,7 @@
 //! Numbers keep the digits they have always had otherwise (no thousands separator: "1277 days", "1023 KB"), so English
 //! reads as it always has. The UI formats from raw values.
 
-use crate::i18n::{self, Arg, CatalogKey};
+use crate::i18n::{self, Arg, CatalogKey, MessageValue};
 use crate::{catalog_key, t};
 
 mod preview;
@@ -11,6 +11,9 @@ pub use preview::{TextPreview, escaped_preview, text_excerpt};
 
 /// `fixed`, a number as Rust's formatting writes it ("9.5", "-12"), in the current language's decimal separator.
 pub fn digits(fixed: String) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Digits(fixed.clone())) {
+        return token;
+    }
     let lang = i18n::current();
     if lang.decimal == "." { fixed } else { fixed.replace('.', &lang.decimal) }
 }
@@ -38,6 +41,9 @@ pub fn storage_latency(ms: f64) -> String {
 }
 
 pub fn duration(ms: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Duration(ms)) {
+        return token;
+    }
     if !ms.is_finite() {
         return t!("common.duration.ms", n = "0");
     }
@@ -165,6 +171,9 @@ pub fn age_between(from: &str, to: &str) -> Option<String> {
 }
 
 pub fn bytes(value: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Bytes(value)) {
+        return token;
+    }
     // Each unit's message: "{n} KB".
     const UNITS: [CatalogKey<'static>; 5] = [
         catalog_key!("common.bytes.b"),
@@ -193,6 +202,9 @@ pub fn plan_rows(rows: f64) -> i18n::MessageValue {
 }
 
 pub fn count(value: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Count(value)) {
+        return token;
+    }
     if !value.is_finite() {
         return "0".to_string();
     }
@@ -224,6 +236,9 @@ pub fn database_time_share(ratio: f64) -> String {
 }
 
 pub fn percent(ratio: f64) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::Percent(ratio)) {
+        return token;
+    }
     if !ratio.is_finite() {
         return t!("common.percent", n = "0");
     }
@@ -241,7 +256,7 @@ pub fn percent_value(value: f64) -> String {
         return "—".into();
     }
     if value == 0.0 {
-        return t!("common.percent", n = "0");
+        return t!("common.percent", n = digits("0".into()));
     }
     if value.abs() < 0.01 {
         return if value > 0.0 {
@@ -369,11 +384,11 @@ pub fn friendly_date(iso: &str, now: &str) -> String {
     };
     let (Ok(m), Ok(d)) = (month.parse::<usize>(), day.parse::<u32>()) else { return iso.to_string() };
     let Some(month) = month_name(m) else { return iso.to_string() };
-    let day = d.to_string();
+    let day = digits(d.to_string());
     if now.get(..4) == Some(year) {
         t!("common.date.month_day", month = month, day = day)
     } else {
-        t!("common.date.month_day_year", month = month, day = day, year = year)
+        t!("common.date.month_day_year", month = month, day = day, year = digits(year.to_owned()))
     }
 }
 
@@ -394,6 +409,9 @@ pub fn moments(from: &str, to: &str) -> Option<((String, String), (String, Strin
 /// When runs came, from `from` to `to` (ISO 8601): "on Oct 11 at 13:58 UTC" for one moment, "on Oct 11, 15:51–15:55
 /// UTC" within a day, "between Oct 11, 22:10 and Oct 12, 03:10 UTC" across midnight.
 pub fn span_when(from: &str, to: &str) -> String {
+    if let Some(token) = i18n::token(|| MessageValue::DateSpan { from: from.to_owned(), to: to.to_owned() }) {
+        return token;
+    }
     let Some(((day_a, time_a), (day_b, time_b))) = moments(from, to) else {
         return crate::t!("model.when.between", from = from, to = to);
     };

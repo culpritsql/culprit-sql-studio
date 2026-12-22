@@ -15,6 +15,7 @@ mod localized_text;
 mod message;
 mod plural;
 mod recorded;
+mod recording;
 mod report_text;
 
 use std::cell::RefCell;
@@ -35,6 +36,8 @@ pub use plural::PluralRule;
 pub(crate) use recorded::MessageLeaf;
 pub(crate) use recorded::MessageLeafMut;
 pub use recorded::{Message, MessageKeyword, MessageValue};
+pub(crate) use recording::token;
+pub use recording::{Recording, recipe, record};
 pub use report_text::ReportText;
 
 mod embedded_catalog {
@@ -280,6 +283,10 @@ pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
 
 /// Render in the active scoped language (or English). Request boundaries pass a [`LanguageContext`].
 pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+    #[cfg(not(culprit_browser_catalog))]
+    if let Some(token) = recording::message_token(key, args) {
+        return token;
+    }
     LanguageContext::current().t(key, args)
 }
 
