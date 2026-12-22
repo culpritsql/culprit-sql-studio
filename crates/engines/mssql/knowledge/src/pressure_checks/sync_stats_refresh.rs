@@ -119,13 +119,11 @@ fn sync_stats_case<'s>(scan: &Scan<'s>) -> Option<SyncStatsCase<'s>> {
     let async_off = crate::catalog::settings::SettingsCatalog::Database
         .switch(&snapshot.settings, "is_auto_update_stats_async_on")
         == Some(false);
-    let hourly = hours.map(|h| wait_ms / h);
-    let severity = if async_off && hourly.is_some_and(|rate| rate >= HIGH_HOURLY_WAIT_MS) {
-        Severity::High
-    } else if async_off || hourly.is_some_and(|rate| rate >= MIN_HOURLY_WAIT_MS * 10.0) {
-        Severity::Medium
-    } else {
-        Severity::Low
+    let severity = match hours.map(|hours| wait_ms / hours) {
+        Some(hourly) if async_off && hourly >= HIGH_HOURLY_WAIT_MS => Severity::High,
+        Some(hourly) if async_off || hourly >= MIN_HOURLY_WAIT_MS * 10.0 => Severity::Medium,
+        // Over a period nobody knows, any amount could be small.
+        _ => Severity::Low,
     };
     Some(SyncStatsCase { database: &snapshot.server.database, wait_ms, tasks: db_wait.1, async_off, severity, queries })
 }
