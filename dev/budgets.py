@@ -10,7 +10,10 @@ import re
 import subprocess
 import sys
 import tomllib
+from collections import Counter, defaultdict
 from pathlib import Path
+
+import boundary_rust as rust
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
@@ -19,6 +22,16 @@ NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 TIMESTAMP = re.compile(r"parse_from_rfc3339|Rfc3339|parse_rfc3339")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
 CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?097\b|\b719_?(?:468|162|163)\b")
+# The packages every engine shares, below Workspace. Storage packages are left out: they use SQLite and ClickHouse too.
+SHARED = [f"crates/culprit-{name}/src" for name in
+          ("model", "protocol", "check-kit", "checks", "plans", "evidence", "core")]
+# Where the shared packages declare what an engine says about itself. Every engine fills these structs in.
+SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/policy_values.rs",
+            "crates/culprit-model/src/dialect/grammar.rs", "crates/culprit-check-kit/src/engine_policy.rs")
+FOR_TESTS = re.compile("test|fixture")
+ITEM = re.compile(r"(?<!')\b(fn|struct|enum|type|const|static)\s+(?!fn\b|mut\b)(\w+)")
+USE = re.compile(r"\buse\s+([^;]+);")
+FIELD = re.compile(r"\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*(:(?!:)|$)")
 
 
 def git(root, *args):
@@ -54,7 +67,81 @@ def name_lookups(root):
     return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace"))
 
 
+def engines(root):
+    return sorted({name.split("/")[2] for name in tracked(root, "crates/engines") if "/provider/" in name})
+
+
+def one_engine_code(root):
+    """Struct fields, functions, enums, types and constants that name one engine and no other."""
+    if not engines(root):
+        return 0
+    # A family of engines, such as postgres-family, is shared.
+    named = re.compile(rf"\w*?({'|'.join(engines(root))})(?!_family)\w*", re.I)
+    found = 0
+    for name in tracked(root, *SHARED):
+        inside = name.split("/src/", 1)[1]
+        # A file named after an engine is that engine's own.
+        if not name.endswith(".rs") or FOR_TESTS.search(inside) or named.search(inside):
+            continue
+        text = (root / name).read_text(encoding="utf-8")
+        if not named.search(text):
+            continue
+        code = rust.mask_tokens(rust.production_source(text), literals=True)
+        imported = {local: engine[1].lower() for use in USE.finditer(code)
+                    for path, local in rust.import_paths(use[1]) if (engine := named.fullmatch(path[0]))}
+
+        def names_one(part):
+            words = re.findall(r"\w+", part)
+            return len({imported.get(word) or engine[1].lower() for word in words
+                        if (engine := named.fullmatch(word)) or word in imported}) == 1
+
+        for item in ITEM.finditer(code):
+            parts = [code[item.start():rust.item_end(code, item.end())]]
+            if item[1] == "struct" and parts[0].endswith("}"):
+                parts = [part for _, part in rust.comma_separated(parts[0].split("{", 1)[1][:-1])]
+            found += sum(map(names_one, parts))
+    return found
+
+
+def one_engine_settings(root):
+    """Fields of the engine profile and its policies where one engine's value differs from a value all others share."""
+    declared = {}
+    for name in tracked(root, *SETTINGS):
+        code = rust.mask_tokens(rust.production_source((root / name).read_text(encoding="utf-8")), literals=True)
+        for struct in re.finditer(r"\bstruct\s+(\w+)\s*\{", code):
+            body = code[struct.end():rust.after_balanced(code, struct.end(), rust.BRACES, "{") - 1]
+            declared[struct[1]] = {field[1] for _, part in rust.comma_separated(body) if (field := FIELD.match(part))}
+    if not declared:
+        return 0
+    filled = re.compile(rf"(?<!struct )(?<!for )(?<!-> )\b({'|'.join(declared)})\s*\{{")
+    values = {}
+    for engine in engines(root):
+        said = values[engine] = defaultdict(list)
+        for name in tracked(root, f"crates/engines/{engine}/portable/src", f"crates/engines/{engine}/knowledge/src"):
+            if not name.endswith(".rs") or FOR_TESTS.search(name.split("/src/", 1)[1]):
+                continue
+            code = rust.production_source((root / name).read_text(encoding="utf-8"))
+            syntax = rust.mask_tokens(code, literals=True)
+            bodies = [(struct[1], struct.end(), rust.after_balanced(syntax, struct.end(), rust.BRACES, "{") - 1)
+                      for struct in filled.finditer(syntax)]
+            for struct, begin, end in bodies:
+                # A struct inside a struct has its own fields, so its values count there.
+                inside = [(start, stop) for _, start, stop in bodies if begin < start and stop < end]
+                text = rust.blank_ranges(code, inside)
+                for start, part in rust.comma_separated(syntax[begin:end]):
+                    field = FIELD.match(part)
+                    if field and field[1] in declared[struct]:
+                        value = text[begin + start + field.end():begin + start + len(part)] or field[1]
+                        said[struct, field[1]].append(re.sub(r"\s+|,(?=\s*[])}])", "", value))
+    found = 0
+    for field in set().union(*values.values()):
+        answers = sorted(Counter(tuple(sorted(said.get(field, ()))) for said in values.values()).values())
+        found += len(answers) == 2 and answers[0] == 1 and len(values) > 2
+    return found
+
+
 COUNTS = {"clock-files": clock_files, "guard-lines": guard_lines, "name-lookups": name_lookups,
+          "one-engine-code": one_engine_code, "one-engine-settings": one_engine_settings,
           "timestamp-files": timestamp_files}
 
 

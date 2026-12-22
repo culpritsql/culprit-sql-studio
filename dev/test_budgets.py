@@ -36,9 +36,9 @@ class BudgetHistory(unittest.TestCase):
             (self.root / f"crates/clock/src/clock{index}.rs").write_text("DateTime::parse_from_rfc3339(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        limits = "".join(f"{name} = {value}\n" for name, value in
-                         (("clock-files", 0), ("guard-lines", guard), ("name-lookups", 0),
-                          ("timestamp-files", clocks)) if value is not None)
+        values = {"clock-files": 0, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
+                  "one-engine-settings": 0, "timestamp-files": clocks}
+        limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
     def commit(self, **limits):
@@ -59,7 +59,8 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "clock-files 0, guard-lines 10, name-lookups 0, timestamp-files 2\n"))
+        self.assertEqual(self.check(), (False, "clock-files 0, guard-lines 10, name-lookups 0, "
+                                               "one-engine-code 0, one-engine-settings 0, timestamp-files 2\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -150,6 +151,60 @@ class BudgetHistory(unittest.TestCase):
         subprocess.run(["git", "clone", "-q", "--depth", "1", self.root.as_uri(), str(shallow)], check=True)
         with self.assertRaisesRegex(SystemExit, "full history"):
             budgets.main(shallow)
+
+
+class OneEngine(unittest.TestCase):
+    """What the shared packages keep for a single engine."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        for engine in ("oak", "elm", "ash"):
+            self.write(f"crates/engines/{engine}/provider/src/lib.rs", "")
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def code(self, text, name="facts.rs"):
+        self.write(f"crates/culprit-core/src/{name}", text)
+        return budgets.one_engine_code(self.root)
+
+    def test_each_kind_of_item_for_one_engine_counts(self):
+        for item in ("struct Row { oak: u8, shared: u8 }", "fn leaves(fact: OakFact) {}", "enum Slot { Oak(u8) }",
+                     "type Leaf = culprit_oak::Leaf;", "const LEAF: u8 = culprit_oak::LEAF;", "struct Leaf(OakLeaf);",
+                     "fn leaf(x: Option<u8>) -> bool { if x == OAK { true } else { false } }",
+                     "use culprit_oak::{a::Leaf, Branch as Limb};\nfn cut(limb: Limb) {}"):
+            self.assertEqual(self.code(item), 1, item)
+            self.assertEqual(self.code(item.replace(" ", "\n    ")), 1, item)
+
+    def test_what_several_engines_share_does_not_count(self):
+        for item in ("fn leaves(fact: &Fact) { match fact { Fact::Oak(x) => x.leaves(), Fact::Elm(x) => x.leaves() } }",
+                     "enum Fact { Oak(u8), Elm(u8), Ash(u8) }", "fn shared(x: u8) {}", "type Leaf = culprit_oak_family::Leaf;",
+                     '// fn oak() {}\nfn say() { print("oak") }', "#[cfg(test)]\nmod tests { fn oak() {} }"):
+            self.assertEqual(self.code(item), 0, item)
+        self.assertEqual(self.code("fn oak() {}", "oak/leaves.rs"), 0)
+        self.assertEqual(self.code("fn oak() {}", "leaves_tests.rs"), 0)
+
+    def test_a_setting_only_one_engine_fills_in_differently_counts(self):
+        self.write(budgets.SETTINGS[0], "pub struct Profile { pub port: u16, pub deep_roots: bool, pub words: Words }\n"
+                                        "pub struct Words { pub hint: Option<&'static str> }")
+
+        def settings(oak, elm, ash):
+            for engine, text in (("oak", oak), ("elm", elm), ("ash", ash)):
+                self.write(f"crates/engines/{engine}/portable/src/profile.rs", text)
+            return budgets.one_engine_settings(self.root)
+
+        same = "const P: Profile = Profile { port: 1, deep_roots: false, words: Words { hint: None } };"
+        self.assertEqual(settings(same, same, same), 0)
+        self.assertEqual(settings(same.replace("false", "true"), same, same), 1)
+        self.assertEqual(settings(same.replace("None", 'Some("deep")'), same, same), 1)
+        self.assertEqual(settings(same.replace("1", "2"), same.replace("1", "3"), same), 0)
+        self.assertEqual(settings(same.replace(", ", ",\n    ").replace(" }", ",\n}"), same, same), 0)
+        self.assertEqual(settings(same.replace("deep_roots: false, ", ""), same, same), 1)
 
 
 if __name__ == "__main__":
