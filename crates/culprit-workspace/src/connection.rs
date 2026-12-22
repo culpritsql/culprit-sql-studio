@@ -2381,25 +2381,18 @@ mod raw_tls_spellings_tests {
     }
 
     #[test]
-    fn blank_modes_use_the_default_and_unknown_modes_fail_in_native_configuration() {
+    fn blank_and_unknown_modes_never_reach_a_native_configuration() {
         let roster = culprit_portable_roster::builtin_roster();
         for owner in roster.engines().filter(|owner| owner.spec().abilities().sessions) {
             let engine = owner.id();
-            for host in ["db.example", "localhost"] {
-                let mut default = raw_spec(owner, "");
-                default.host = host.into();
-                default.options.clear();
-                let expected = native_tls_mode(&default);
-                for raw in ["", " 	 "] {
-                    let mut spec = raw_spec(owner, raw);
-                    spec.host = host.into();
-                    let connection = ResolvedConnection::open(&spec, owner).unwrap();
-                    connection.validate_security().unwrap();
-                    let info = connection.connection_security().unwrap().unwrap();
-                    assert_eq!(info.settings.mode, None, "{engine:?} {raw:?}");
-                    assert_eq!(info.effective_mode, expected, "{engine:?} {host}");
-                    assert_eq!(native_tls_mode(&spec), expected, "{engine:?} {host}");
-                }
+            // A blank mode is a mistake, not a request for the default: guessing could connect without the intended check.
+            for (host, raw) in [("db.example", ""), ("db.example", " 	 "), ("localhost", ""), ("localhost", " 	 ")] {
+                let mut spec = raw_spec(owner, raw);
+                spec.host = host.into();
+                let error = ResolvedConnection::open(&spec, owner).unwrap().validate_security().unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?} {host} {raw:?}");
+                let error = native_verification(engine.clone(), &spec).unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?} {host} {raw:?}");
             }
             let spec = raw_spec(owner, "private-test-value");
             let error = native_verification(engine.clone(), &spec).unwrap_err();

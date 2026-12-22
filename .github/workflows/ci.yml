@@ -105,6 +105,9 @@ jobs:
             echo "::error::Tests that don't compile when their package is built alone: ${failed[*]}"
             exit 1
           fi
+      - name: TLS settings reach every driver as shown
+        run: |
+          cargo test --locked -p culprit-workspace --features connection-tls-tests --lib -- connection:: import::
 
   wasm:
     permissions:
