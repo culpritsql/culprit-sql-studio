@@ -3,8 +3,8 @@ use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::{Error, Result};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain,
-    RecoveredQuarantine,
+    DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, MonitoringEnrollmentSummary,
+    QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
 use std::future::Future;
 use tokio_util::sync::CancellationToken;
@@ -18,6 +18,10 @@ pub enum DeliveryJournalRole {
 }
 
 pub trait ServiceReporter: Sync {
+    /// A persisted retry can postpone the first attempt after restart.
+    fn restored_retry(&self, _retry: FleetScheduleRetry<'_>) -> Result<()> {
+        Ok(())
+    }
     /// Source-free startup enrollment. Unsupported/withheld work is separate from failed capture attempts.
     fn enrollment(&self, _summary: &MonitoringEnrollmentSummary) -> Result<()> {
         Ok(())

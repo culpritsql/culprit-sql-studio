@@ -4,7 +4,7 @@ use super::checkpoint::{maximum_focus_delay, maximum_job_delay};
 use super::*;
 use chrono::{DateTime, Utc};
 use culprit_model::locate_error;
-use culprit_protocol::{CollectionBudget, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
+use culprit_protocol::{CollectionBudget, FleetScheduleRetry, SourceWorkState, collector_fleet::MAX_FLEET_TARGETS};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -23,6 +23,31 @@ impl ResourceLimit {
 }
 
 impl Scheduler {
+    /// A retry holds the shared family timer, even when history has separate
+    /// current and backfill lanes. A lane's private deadline cannot defer its sibling.
+    pub(crate) fn visit_restored_retries(
+        &self,
+        now: Duration,
+        mut visit: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let mut reported = BTreeSet::new();
+        for pending in self.jobs.iter().filter(|pending| pending.failures > 0) {
+            let job = &pending.job;
+            let Some(due) = self.families.get(&job.family) else {
+                continue;
+            };
+            if *due > now && reported.insert(&job.family) {
+                visit(FleetScheduleRetry {
+                    target: &job.target,
+                    schedule: &job.schedule.id,
+                    connection: &job.connection,
+                    remaining: *due - now,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn restore(&mut self, state: ScheduleState, now: Duration, wall: DateTime<Utc>) -> Result<()> {
         if self.clock.is_some()
             || self.active.is_some()

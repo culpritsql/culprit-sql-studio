@@ -5,7 +5,7 @@ use crate::collector::{
     delivery::journal::DeliveryHealthReader, health::CollectorHealth, outbox::OutboxDelivery, service::ServiceReporter,
 };
 use culprit_model::Result;
-use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, MonitoringEnrollmentSummary};
+use culprit_protocol::{DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, MonitoringEnrollmentSummary};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +16,10 @@ pub(super) struct ObservedReporter<'a> {
     pub delegate: &'a dyn ServiceReporter,
 }
 impl ServiceReporter for ObservedReporter<'_> {
+    fn restored_retry(&self, retry: FleetScheduleRetry<'_>) -> Result<()> {
+        self.health.restored_retry(retry)?;
+        self.delegate.restored_retry(retry)
+    }
     fn enrollment(&self, summary: &MonitoringEnrollmentSummary) -> Result<()> {
         self.delegate.enrollment(summary)
     }

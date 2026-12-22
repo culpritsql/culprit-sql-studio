@@ -122,15 +122,16 @@ pub struct OutboxStatus<Req> {
 }
 
 impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
-    fn health_sample(&self) -> crate::OutboxHealthSample<'_> {
+    fn health_sample(&self) -> crate::OutboxHealthSample {
         crate::OutboxHealthSample {
+            limits: self.limits.clone(),
             charged_bytes: self.charged_bytes,
-            max_bytes: self.limits.max_bytes,
             captures: self.captures,
+            connection_controls_pending: self.connection_controls_pending,
             source_debts: self.source_debts,
             unconfirmed_sources: self.unconfirmed_sources,
             unfinished: self.unfinished,
-            quarantine_rules: &self.quarantine_rules,
+            quarantine_rules: self.quarantine_rules.clone(),
         }
     }
 }

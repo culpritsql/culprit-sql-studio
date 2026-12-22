@@ -13,8 +13,8 @@ use culprit_model::{
     error::{ErrorDiagnostic, FailureClass, StorageCode},
 };
 use culprit_protocol::{
-    CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetWork,
-    MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts,
+    CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
+    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts,
 };
 pub use http::HealthServer;
 use std::{
@@ -33,6 +33,7 @@ const MAX_STATUS_AGE: Duration = Duration::from_secs(30);
 pub struct CollectorHealth {
     state: Arc<Mutex<State>>,
 }
+
 #[derive(Clone)]
 struct State {
     started: Instant,
@@ -55,6 +56,7 @@ struct Schedule {
     id: String,
     connection: String,
     maximum_silence: Duration,
+    restored_due: Option<Instant>,
     last_attempt: Option<Instant>,
     last_complete: Option<Instant>,
     last_failed: bool,
@@ -92,19 +94,14 @@ impl Schedule {
         now.duration_since(self.last_complete.unwrap_or(started)) > self.maximum_silence
     }
     fn unattempted_overdue(&self, now: Instant, started: Instant) -> bool {
-        self.attempts == 0 && now.duration_since(started) > self.maximum_silence
+        let eligible = self.restored_due.unwrap_or(started);
+        self.attempts == 0 && now.saturating_duration_since(eligible) > self.maximum_silence
     }
 }
 #[derive(Clone)]
 struct OutboxHealth {
-    bytes: u64,
-    limit: u64,
-    captures: u32,
-    source_debts: u32,
-    unconfirmed_sources: u32,
+    sample: culprit_protocol::OutboxHealthSample,
     updated_at: Instant,
-    unfinished: u32,
-    quarantine_rules: QuarantineCounts,
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct FailureLabels {
@@ -143,6 +140,7 @@ impl CollectorHealth {
                     id,
                     connection: schedule.connection.to_owned(),
                     maximum_silence: Duration::from_millis(milliseconds),
+                    restored_due: None,
                     last_attempt: None,
                     last_complete: None,
                     last_failed: false,
@@ -211,14 +209,25 @@ impl CollectorHealth {
     pub fn source_disabled(&self) -> Result<()> {
         self.with(|state| state.source_enabled = false)
     }
-    pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+    /// Honor the original retry without resetting freshness or counting a new attempt.
+    pub fn restored_retry(&self, retry: FleetScheduleRetry<'_>) -> Result<()> {
+        let due = Instant::now()
+            .checked_add(retry.remaining)
+            .ok_or_else(|| locate_error!(DeliveryProblem::InvalidContract.error()))?;
         self.with(|state| {
-            let Some(schedule) = state.schedules.get_mut(&(event.target.clone(), event.schedule.clone())) else {
+            let Some(schedule) = state.schedule(retry.target, retry.schedule, retry.connection) else {
                 return;
             };
-            if schedule.connection != event.connection {
-                return;
+            if schedule.attempts == 0 && !retry.remaining.is_zero() {
+                schedule.restored_due = Some(schedule.restored_due.map_or(due, |saved| saved.min(due)));
             }
+        })
+    }
+    pub fn collection(&self, event: &FleetCollectionEvent) -> Result<()> {
+        self.with(|state| {
+            let Some(schedule) = state.schedule(&event.target, &event.schedule, &event.connection) else {
+                return;
+            };
             schedule.record(event, Instant::now());
             if matches!(event.status, CollectionStatus::Incomplete(_)) {
                 state.record_failure("collection", event.diagnostic.as_ref());
@@ -243,19 +252,8 @@ impl CollectorHealth {
         })
     }
     pub fn outbox(&self, status: &dyn OutboxHealthStatus) -> Result<()> {
-        let status = status.health_sample();
-        self.with(|state| {
-            state.outbox = Some(OutboxHealth {
-                bytes: status.charged_bytes,
-                limit: status.max_bytes,
-                captures: status.captures,
-                source_debts: status.source_debts,
-                unconfirmed_sources: status.unconfirmed_sources,
-                updated_at: Instant::now(),
-                unfinished: status.unfinished,
-                quarantine_rules: status.quarantine_rules.clone(),
-            })
-        })
+        let sample = status.health_sample();
+        self.with(|state| state.outbox = Some(OutboxHealth { sample, updated_at: Instant::now() }))
     }
     pub fn backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.backlog = Some(backlog))
@@ -367,12 +365,14 @@ impl CollectorHealth {
                     .map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        if let Some(outbox) = &state.outbox {
+        if let Some(OutboxHealth { sample: outbox, .. }) = &state.outbox {
             write_quarantines(&mut body, "outbox", &outbox.quarantine_rules)?;
             for (name, count) in [
-                ("charged_bytes", outbox.bytes),
-                ("limit_bytes", outbox.limit),
+                ("charged_bytes", outbox.charged_bytes),
+                ("limit_bytes", outbox.limits.max_bytes),
                 ("captures", u64::from(outbox.captures)),
+                ("limit_captures", u64::from(outbox.limits.max_captures)),
+                ("connection_controls_pending", u64::from(outbox.connection_controls_pending)),
                 ("source_debts", u64::from(outbox.source_debts)),
                 ("unconfirmed_sources", u64::from(outbox.unconfirmed_sources)),
                 ("unfinished", u64::from(outbox.unfinished)),
@@ -393,6 +393,12 @@ impl CollectorHealth {
     }
 }
 impl State {
+    fn schedule(&mut self, target: &str, schedule: &str, connection: &str) -> Option<&mut Schedule> {
+        self.schedules
+            .get_mut(&(target.to_owned(), schedule.to_owned()))
+            .filter(|schedule| schedule.connection == connection)
+    }
+
     fn record_failure(&mut self, operation: &'static str, diagnostic: Option<&ErrorDiagnostic>) {
         if let Some(diagnostic) = diagnostic {
             let labels = FailureLabels {
@@ -416,7 +422,7 @@ impl State {
             && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))
             && !self.source_fenced
             && self.outbox.as_ref().is_some_and(|outbox| {
-                outbox.unconfirmed_sources == 0 && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
+                outbox.sample.unconfirmed_sources == 0 && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
             })
             && (!self.source_enabled
                 || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))

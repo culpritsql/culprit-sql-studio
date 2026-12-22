@@ -455,7 +455,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     let journal = FleetJournal::open(&directory.path().join("fleet"), &inventory, "one").await.unwrap();
     let cancellation = CancellationToken::new();
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    runner.initialize(&cancellation).await.unwrap();
+    runner.initialize(&cancellation, |_| Ok(())).await.unwrap();
     let restored = runner.scheduler.focused_state(&job.key).unwrap();
     assert!(!runner.investigations.route_available(&restored.job), "cold queue metadata supplies no native binding");
     assert_eq!(journal.focused_intents().await.unwrap(), vec![intent.clone()]);
@@ -495,9 +495,7 @@ fn elapse_quiet_scheduler_downtime(path: &Path) {
         ("admission_clock", "/wall"),
         ("admission_jobs", "/delay/observed_at"),
         ("admission_jobs", "/protected_deadline/observed_at"),
-        ("admission_resources", "/delay/observed_at"),
-        ("admission_resources", "/batch_delay/observed_at"),
-        ("admission_resources", "/poll_delay/observed_at"),
+        ("admission_resources", "/delays/observed_at"),
         ("admission_families", "/observed_at"),
         ("admission_focused", "/delay/observed_at"),
         ("admission_focus_families", "/delay/observed_at"),

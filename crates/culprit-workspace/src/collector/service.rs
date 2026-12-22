@@ -40,7 +40,12 @@ impl<'a, D: RangeDomain + PartialEq> CollectorService<'a, D> {
             cancellation,
             reporter,
             max_work,
-            self.source.run(cancellation, max_work, |event| reporter.collection(event)),
+            self.source.run_reporting(
+                cancellation,
+                max_work,
+                |retry| reporter.restored_retry(retry),
+                |event| reporter.collection(event),
+            ),
         );
         let delivery = run_delivery(&mut self.delivery, cancellation, reporter);
         with_background(cancellation, source, delivery).await

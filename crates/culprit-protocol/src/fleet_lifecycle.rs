@@ -15,6 +15,16 @@ pub struct FleetHealthSchedule<'a> {
     pub timeout_ms: u32,
 }
 
+/// A validated retry that is not yet due when the scheduler reopens its journal.
+/// It carries no evidence of a source attempt in the new process.
+#[derive(Clone, Copy)]
+pub struct FleetScheduleRetry<'a> {
+    pub target: &'a str,
+    pub schedule: &'a str,
+    pub connection: &'a str,
+    pub remaining: std::time::Duration,
+}
+
 pub trait FleetHealthInventory {
     fn visit_health_schedules(
         &self,
@@ -24,18 +34,21 @@ pub trait FleetHealthInventory {
     ) -> Result<()>;
 }
 
-pub struct OutboxHealthSample<'a> {
+#[derive(Clone)]
+pub struct OutboxHealthSample {
+    pub limits: crate::OutboxLimits,
     pub charged_bytes: u64,
-    pub max_bytes: u64,
     pub captures: u32,
+    /// Each pending receipt reserves one additional capture slot.
+    pub connection_controls_pending: u32,
     pub source_debts: u32,
     pub unconfirmed_sources: u32,
     pub unfinished: u32,
-    pub quarantine_rules: &'a QuarantineCounts,
+    pub quarantine_rules: QuarantineCounts,
 }
 
 pub trait OutboxHealthStatus {
-    fn health_sample(&self) -> OutboxHealthSample<'_>;
+    fn health_sample(&self) -> OutboxHealthSample;
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

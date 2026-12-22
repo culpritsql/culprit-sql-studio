@@ -2,7 +2,7 @@ use super::*;
 use culprit_protocol::FleetHealthSchedule;
 #[cfg(test)]
 use culprit_protocol::{
-    OutboxHealthSample, OutboxLimits,
+    OutboxLimits,
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
@@ -29,31 +29,39 @@ impl FleetHealthInventory for Inventory {
 pub fn health() -> CollectorHealth {
     CollectorHealth::new(&Inventory, "alpha").unwrap()
 }
-#[cfg(test)]
-pub(super) struct Status {
-    source_debts: u32,
-    unconfirmed_sources: u32,
-    quarantine_rules: QuarantineCounts,
-}
 
 #[cfg(test)]
-impl OutboxHealthStatus for Status {
-    fn health_sample(&self) -> OutboxHealthSample<'_> {
-        OutboxHealthSample {
-            charged_bytes: 0,
-            max_bytes: OutboxLimits::default().max_bytes,
-            captures: 0,
-            source_debts: self.source_debts,
-            unconfirmed_sources: self.unconfirmed_sources,
-            unfinished: 0,
-            quarantine_rules: &self.quarantine_rules,
-        }
+pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
+    culprit_protocol::OutboxStatus {
+        outbox_id: "fixture".into(),
+        limits: OutboxLimits::default(),
+        captures: 0,
+        quarantine_rules: QuarantineCounts::default(),
+        ready: 0,
+        source_debts: debts,
+        unconfirmed_sources: debts,
+        unfinished: 0,
+        connection_controls_pending: 0,
+        charged_bytes: 0,
+        entries: vec![],
+        next_cursor: None,
     }
 }
 
-#[cfg(test)]
-pub(super) fn status(debts: u32) -> Status {
-    Status { source_debts: debts, unconfirmed_sources: debts, quarantine_rules: QuarantineCounts::default() }
+#[test]
+fn outbox_metrics_include_reserved_connection_slots_even_when_byte_usage_is_low() {
+    let health = health();
+    let mut sample = status(0);
+    sample.limits.max_captures = 80;
+    sample.captures = 60;
+    sample.connection_controls_pending = 19;
+    sample.charged_bytes = 12_288;
+    health.outbox(&sample).unwrap();
+    let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    for metric in ["limit_captures 80", "captures 60", "connection_controls_pending 19", "charged_bytes 12288"] {
+        let expected = format!("culprit_collector_outbox_{metric}");
+        assert!(body.lines().any(|line| line == expected), "{expected}");
+    }
 }
 #[cfg(test)]
 fn event(status: CollectionStatus) -> FleetCollectionEvent {
@@ -153,6 +161,53 @@ fn missing_attempts_unknown_completion_and_overdue_expected_work_do_not_claim_su
             .any(|s| s.starts_with("culprit_collector_schedule_overdue{") && s.ends_with(" 1"))
     );
 }
+#[test]
+fn restored_retry_defers_only_startup_liveness_and_cannot_extend_or_invent_coverage() {
+    let health = health();
+    health.initialized().unwrap();
+    health.outbox(&status(0)).unwrap();
+    let retry = FleetScheduleRetry {
+        target: "private-connection-canary",
+        connection: "private-connection-canary",
+        schedule: "private-schedule-canary",
+        remaining: Duration::from_secs(240),
+    };
+    health.with(|state| state.started = Instant::now() - Duration::from_secs(3600)).unwrap();
+    for mismatch in [
+        FleetScheduleRetry { target: "other", ..retry },
+        FleetScheduleRetry { connection: "other", ..retry },
+        FleetScheduleRetry { schedule: "other", ..retry },
+        FleetScheduleRetry { remaining: Duration::ZERO, ..retry },
+    ] {
+        health.restored_retry(mismatch).unwrap();
+        assert!(!health.ready().unwrap());
+    }
+
+    health.restored_retry(retry).unwrap();
+    let reply = health.reply().unwrap();
+    assert!(reply.ready);
+    let metrics = String::from_utf8(reply.metrics).unwrap();
+    assert!(
+        metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_overdue{") && line.ends_with(" 1"))
+    );
+    assert!(!metrics.contains("last_attempt_age_seconds"));
+    assert!(!metrics.contains("last_completed_operation_age_seconds"));
+    assert!(!metrics.contains("last_native_observation_age_seconds"));
+    health.outbox(&status(1)).unwrap();
+    assert!(!health.ready().unwrap(), "a saved delay cannot clear a source fence");
+    health.outbox(&status(0)).unwrap();
+    health
+        .with(|state| {
+            let schedule = state.schedules.values_mut().next().unwrap();
+            schedule.restored_due = Some(Instant::now() - schedule.maximum_silence - Duration::from_secs(1));
+        })
+        .unwrap();
+    health.restored_retry(retry).unwrap();
+    assert!(!health.ready().unwrap(), "replaying a delay cannot indefinitely excuse a stalled worker");
+    health.collection(&event(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable))).unwrap();
+    assert!(health.ready().unwrap());
+}
+
 #[test]
 fn an_operation_failure_reports_schedule_metrics_while_only_native_debt_blocks_pod_readiness() {
     let health = health();

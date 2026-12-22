@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
-use culprit_protocol::{CaptureFileDomain, CaptureFileManifest};
+use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
 use scheduler::Scheduler;
 use std::time::Duration;
 use storage::CaptureStorage;
@@ -177,6 +177,16 @@ impl<'a> FleetRunner<'a> {
         max_work: Option<u32>,
         report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
+        self.run_reporting(cancellation, max_work, |_| Ok(()), report).await
+    }
+
+    pub(super) async fn run_reporting(
+        &mut self,
+        cancellation: &CancellationToken,
+        max_work: Option<u32>,
+        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+        report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
+    ) -> Result<FleetSummary> {
         self.storage.validate()?;
         if max_work == Some(0) {
             return Err(locate_error!(scheduler::state_failed()));
@@ -184,13 +194,17 @@ impl<'a> FleetRunner<'a> {
         if self.stopped {
             return Err(locate_error!(scheduler::state_failed()));
         }
-        let result = self.run_ready(cancellation, max_work, report).await;
+        let result = self.run_ready(cancellation, max_work, restored_retry, report).await;
         if result.is_err() {
             self.stopped = true;
         }
         result
     }
-    async fn initialize(&mut self, cancellation: &CancellationToken) -> Result<()> {
+    async fn initialize(
+        &mut self,
+        cancellation: &CancellationToken,
+        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
+    ) -> Result<()> {
         if self.initialized {
             return Ok(());
         }
@@ -203,6 +217,7 @@ impl<'a> FleetRunner<'a> {
                     let clock = self.journal.update_scheduler(checkpoint).await?;
                     self.scheduler.persisted(clock)?;
                 }
+                self.scheduler.visit_restored_retries(self.started.elapsed(), restored_retry)?;
             }
             None => {
                 let state = self.scheduler.initial_state(now, wall)?;
@@ -230,13 +245,14 @@ impl<'a> FleetRunner<'a> {
         &mut self,
         cancellation: &CancellationToken,
         max_work: Option<u32>,
+        restored_retry: impl FnMut(FleetScheduleRetry<'_>) -> Result<()>,
         mut report: impl FnMut(&FleetCollectionEvent) -> Result<()>,
     ) -> Result<FleetSummary> {
         let mut summary = FleetSummary::default();
         if cancellation.is_cancelled() {
             return Ok(summary);
         }
-        self.initialize(cancellation).await?;
+        self.initialize(cancellation, restored_retry).await?;
         while !cancellation.is_cancelled() && max_work.is_none_or(|limit| summary.attempts < limit) {
             self.analyze_pending(cancellation).await?;
             if cancellation.is_cancelled() {

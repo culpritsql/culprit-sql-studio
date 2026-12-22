@@ -69,6 +69,58 @@ fn baseline(scheduler: &mut Scheduler, state: &mut ScheduleState, at: u64) {
 }
 
 #[test]
+fn restored_backoff_reports_only_the_remaining_retry_before_the_first_live_attempt() {
+    let inventory = single_target(60);
+    let (mut scheduler, mut state) = initialize(&inventory);
+    for at in [0, 60, 180] {
+        reserve(&mut scheduler, &mut state, at);
+        finish(&mut scheduler, &mut state, at, Outcome::ReadUnavailable);
+    }
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(210)).unwrap();
+    let mut retries = Vec::new();
+    resumed
+        .visit_restored_retries(seconds(10), |retry| {
+            assert_eq!((retry.target, retry.connection, retry.schedule), ("a", "a", "live"));
+            retries.push(retry.remaining);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(retries, vec![seconds(200)]);
+    assert!(resumed.take(seconds(209)).unwrap().is_none());
+    resumed.visit_restored_retries(seconds(210), |_| panic!("already due")).unwrap();
+    assert!(resumed.take(seconds(210)).unwrap().is_some());
+}
+
+#[test]
+fn a_shared_history_delay_is_reported_once_and_a_healthy_schedule_is_not_a_retry() {
+    let mut inventory = single_target(60);
+    inventory.targets[0].schedules[0].collection =
+        ScheduledCollection::QueryHistory { lookback_seconds: 86_400, reconcile_seconds: 3_600 };
+    let (mut scheduler, mut state) = initialize(&inventory);
+    for at in [0, 60] {
+        reserve(&mut scheduler, &mut state, at);
+        finish(&mut scheduler, &mut state, at, Outcome::Failed);
+    }
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(60)).unwrap();
+    let mut delays = Vec::new();
+    resumed
+        .visit_restored_retries(Duration::ZERO, |retry| {
+            delays.push(retry.remaining);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(delays, vec![seconds(60)]);
+
+    let (mut healthy, mut state) = initialize(&inventory);
+    baseline(&mut healthy, &mut state, 0);
+    let mut resumed = Scheduler::new(&inventory, "one").unwrap();
+    resumed.restore(state, Duration::ZERO, wall(0)).unwrap();
+    resumed.visit_restored_retries(Duration::ZERO, |_| panic!("no failures")).unwrap();
+}
+
+#[test]
 fn resuming_restores_the_cadence_only_for_a_committed_single_lane_batch() {
     let mut fleet = single_target(120);
     fleet.targets[0].schedules[0].collection =

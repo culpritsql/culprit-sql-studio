@@ -2286,6 +2286,16 @@ independent of database/ADX availability. `/ready` reflects collector daemon rea
 local synthesis liveness, unconfirmed source shutdown/fencing, fresh local outbox health, and initial scheduler
 liveness—staying independent of informational monitoring gaps or individual remote database failures. Do not use
 readiness to force a replacement owner.
+
+On restart, a failed schedule can still be waiting for its saved retry. Its first-attempt
+readiness check starts when the scheduler allows that retry. The saved delay does not count
+as an attempt or a successful observation. The schedule can still report overdue coverage.
+
+Monitor both outbox limits. Subtract `culprit_collector_outbox_captures` and
+`culprit_collector_outbox_connection_controls_pending` from `culprit_collector_outbox_limit_captures`
+to get free slots. A baseline read needs one slot for the capture and one for its connection receipt.
+When fewer than two slots remain, check archive failures and pinned evidence even if byte usage is low.
+
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
 `[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is

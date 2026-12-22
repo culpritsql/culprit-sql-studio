@@ -177,7 +177,7 @@ pub use diagnostic_restore::{DiagnosticCapturePolicy, DiagnosticRestore};
 pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{
     FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory, FleetHealthSchedule,
-    FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
+    FleetScheduleRetry, FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
     MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus,
 };
 pub use incident_read::*;
