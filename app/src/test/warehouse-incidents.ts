@@ -57,6 +57,6 @@ export function warehouseIncidentCase(marker = "", database = "b".repeat(64)): W
     database, from: "2026-11-22T09:55:00Z", until: "2026-11-22T10:05:00Z", recorded_before: "2026-11-22T12:00:00Z", discovery_complete: false,
     incidents: [{ analysis_id: "c".repeat(64), database, display: { connection_alias: "historical", environment: null, database_name: "db" }, entry, original_interval: null, revision_reference: revisionReference,
       messages, victim_summary, affected_queries: [query("SELECT affected; SELECT '<img src=x onerror=alert(1)>'", "9b0691d6aa9ee7067399775db16a3edbf1f97988c4a6595063f37149df99964e")], culprit_queries: [owner], candidate_queries: [query("SELECT candidate; SELECT '<script>candidate</script>'", "ff91d12a58e74583b20a6dc5834063a22a3ef6b42afd16ac6acc22405f4c38eb")], attribution_status: "established", mechanism, developer_action, verification, caller: null }],
-    analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
+    analyses: [], history, relationships: [], gaps: [], archive_work: { selected_rows: 0, queries: 1, pages: 1, returned_rows: 0, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n }, candidate_rows: 1,
   } };
 }

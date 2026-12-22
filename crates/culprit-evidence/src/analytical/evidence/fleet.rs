@@ -1,8 +1,8 @@
 //! Bounded per-resource fleet candidate discovery. Every selected candidate is authenticated against immutable
 //! recovery manifests and projection indexes before entering a fleet report.
 use super::{
-    EvidenceReadBudget, EvidenceReadMetrics, PublishedResourceClock, PublishedResourceContent, PublishedResourceHint,
-    PublishedResourceQuery,
+    CollectedEvidenceMetrics, EvidenceReadBudget, PublishedResourceClock, PublishedResourceContent,
+    PublishedResourceHint, PublishedResourceQuery,
 };
 use crate::delivery::contract::Contract;
 use culprit_model::error_detail::DeliveryProblem;
@@ -86,14 +86,14 @@ pub struct FleetDiscoveryPage {
     pub candidates: Vec<PublishedResourceHint>,
     pub next: Option<WarehouseFleetCursor>,
     pub charged_candidate_rows: u32,
-    pub metrics: EvidenceReadMetrics,
+    pub metrics: CollectedEvidenceMetrics,
 }
 
 pub(super) fn page(
     contract: &Contract,
     request: &FleetResourceQuery,
     mut candidates: Vec<PublishedResourceHint>,
-    metrics: EvidenceReadMetrics,
+    metrics: CollectedEvidenceMetrics,
 ) -> Result<FleetDiscoveryPage> {
     request.validate(contract)?;
     if candidates.len() > request.selection.page_rows as usize + 1 {

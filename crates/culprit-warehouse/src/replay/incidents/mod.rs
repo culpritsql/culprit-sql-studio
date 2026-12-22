@@ -9,7 +9,7 @@ use culprit_evidence::{
         IncidentCandidateHint, IncidentCandidateSelection, IncidentDiscoveryPage, IncidentDiscoveryRequest,
         MAX_INCIDENT_CANDIDATE_PAGE_ROWS, RecoveryPayloadBudget, SelectedEvidenceRecords, VerifiedEvidenceRecord,
     },
-    original_projection::{context::read_metrics, references},
+    original_projection::references,
     reader_contract::{
         WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
         WarehouseWindowTask,
@@ -305,7 +305,7 @@ impl<'a, D: ArchiveDomain> Assembly<'a, D> {
             history,
             relationships,
             gaps: std::mem::take(&mut self.gaps),
-            archive_work: read_metrics(self.session.completed_metrics()),
+            archive_work: self.session.completed_metrics().clone(),
             candidate_rows: self.candidate_rows,
         })
     }

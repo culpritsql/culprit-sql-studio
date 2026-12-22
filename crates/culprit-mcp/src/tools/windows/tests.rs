@@ -1,6 +1,6 @@
 //! Delegation/cancellation/presentation only. The Engine controls reopen genuine canonical archive originals.
 
-use super::super::incidents::tests::{Host, body, report, zero_work};
+use super::super::incidents::tests::{Host, body, report};
 use super::*;
 use culprit_core::*;
 use culprit_model::plan::digest;
@@ -52,7 +52,7 @@ fn window_report(host: &Host) -> WarehouseWindowReport {
         incident_limitations: vec![],
         published: vec![],
         gaps: vec![WarehouseWindowGap::MorePublishedAnalyses],
-        archive_work: zero_work(),
+        archive_work: Default::default(),
         qualifications: vec![t!("window.reader.more")],
         telemetry: None,
     }

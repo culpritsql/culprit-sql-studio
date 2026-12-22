@@ -1,11 +1,9 @@
 //! Carry original receipts, recovery accounting, and explicit gaps into retained analysis.
 use super::{OriginalProjection, admit_records_in, validate_native_records};
-use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain, EvidenceReadMetrics};
+use crate::analytical::evidence::{EvidenceCapture, EvidenceDomain};
 use culprit_model::{Result, Roster};
 use culprit_protocol::collected_analysis::CollectedResourceAnalysis;
-use culprit_protocol::{
-    CollectedAnalysisRecord, CollectedEvidenceContext, CollectedEvidenceMetrics, ExportedRecord, RangeDomain,
-};
+use culprit_protocol::{CollectedAnalysisRecord, CollectedEvidenceContext, ExportedRecord, RangeDomain};
 
 pub type Context<D> = CollectedEvidenceContext<<D as RangeDomain>::Source, ExportedRecord<<D as EvidenceDomain>::Row>>;
 
@@ -44,7 +42,7 @@ pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Context<
         collected_until: capture.collected_until().into(),
         selected_streams: capture.families().iter().map(|family| family.stream()).collect(),
         read_gaps: capture.gaps().to_vec(),
-        metrics: read_metrics(capture.metrics()),
+        metrics: capture.metrics().clone(),
         records: capture
             .records()
             .iter()
@@ -55,18 +53,5 @@ pub fn from_capture<D: EvidenceDomain>(capture: &EvidenceCapture<D>) -> Context<
                 row: record.row().clone(),
             })
             .collect(),
-    }
-}
-
-pub fn read_metrics(metrics: &EvidenceReadMetrics) -> CollectedEvidenceMetrics {
-    CollectedEvidenceMetrics {
-        selected_rows: metrics.selected_rows,
-        queries: metrics.queries,
-        pages: metrics.pages,
-        returned_rows: metrics.returned_rows,
-        response_bytes: metrics.response_bytes,
-        proof_bytes: metrics.proof_bytes,
-        recovery_objects: metrics.recovery_objects,
-        recovery_bytes: metrics.recovery_bytes,
     }
 }

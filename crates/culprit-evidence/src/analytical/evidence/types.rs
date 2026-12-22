@@ -5,8 +5,8 @@ use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::TelemetryStream;
+pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
 use culprit_protocol::{DiagnosticEvidenceRef, ReferenceCoverage};
-pub use culprit_protocol::{EvidenceGap, EvidenceGapReason};
 use culprit_protocol::{ExportedRecord, RetainedRecord};
 use serde::{Deserialize, Serialize};
 
@@ -145,21 +145,6 @@ impl EvidenceReadBudget {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct EvidenceReadMetrics {
-    /// Rows selected by the authenticated manifest, including rows that were missing or unavailable.
-    pub selected_rows: u32,
-    pub queries: u32,
-    pub pages: u32,
-    pub returned_rows: u32,
-    pub response_bytes: u64,
-    /// Uncompressed size of the compressed definition bodies admitted by the decoder.
-    pub expanded_bytes: u64,
-    pub proof_bytes: u64,
-    pub recovery_objects: u32,
-    pub recovery_bytes: u64,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct VerifiedEvidenceRecord<Row: RetainedRecord> {
     pub(super) batch_id: String,
@@ -206,7 +191,7 @@ pub struct EvidenceCaptureMetadata<D: EvidenceDomain> {
     pub(super) source_queries: u32,
     pub(super) source_read_metrics: Option<<D as RangeDomain>::ReadMetrics>,
     pub(super) gaps: Vec<EvidenceGap>,
-    pub(super) metrics: EvidenceReadMetrics,
+    pub(super) metrics: CollectedEvidenceMetrics,
 }
 impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
     pub fn range_id(&self) -> &str {
@@ -241,7 +226,7 @@ impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
     pub fn gaps(&self) -> &[EvidenceGap] {
         &self.gaps
     }
-    pub fn metrics(&self) -> &EvidenceReadMetrics {
+    pub fn metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
     }
     pub fn is_read_complete(&self) -> bool {
@@ -266,7 +251,7 @@ pub struct EvidenceCapture<D: EvidenceDomain> {
     pub(super) families: Vec<EvidenceFamily>,
     pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
     pub(super) gaps: Vec<EvidenceGap>,
-    pub(super) metrics: EvidenceReadMetrics,
+    pub(super) metrics: CollectedEvidenceMetrics,
 }
 impl<D: EvidenceDomain> EvidenceCapture<D> {
     pub fn range_id(&self) -> &str {
@@ -307,7 +292,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
     pub fn gaps(&self) -> &[EvidenceGap] {
         &self.gaps
     }
-    pub fn metrics(&self) -> &EvidenceReadMetrics {
+    pub fn metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
     }
     /// Every requested stored row was reconstructed without readback gaps. Native sources may still have
@@ -326,7 +311,7 @@ pub struct SelectedEvidenceRecords<D: EvidenceDomain> {
     pub(super) definition_links: Vec<EvidenceDefinitionLink<D>>,
     pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
     pub(super) gaps: Vec<EvidenceGap>,
-    pub(super) metrics: EvidenceReadMetrics,
+    pub(super) metrics: CollectedEvidenceMetrics,
 }
 impl<D: EvidenceDomain> SelectedEvidenceRecords<D> {
     /// Manifest locators derived only from these authenticated native statement references.
@@ -346,7 +331,7 @@ impl<D: EvidenceDomain> SelectedEvidenceRecords<D> {
     pub fn gaps(&self) -> &[EvidenceGap] {
         &self.gaps
     }
-    pub fn metrics(&self) -> &EvidenceReadMetrics {
+    pub fn metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
     }
     /// Completeness of the explicitly requested positions only, never the original family or native population.

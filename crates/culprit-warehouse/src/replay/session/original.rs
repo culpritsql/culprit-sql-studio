@@ -1,8 +1,8 @@
 //! The existing one-root/index/manifest loader and metadata allowance. Absence is a value ONLY after a valid root.
 use super::{
-    ArchiveDomain, CommittedRange, DeliveryProblem, DiagnosticCaptureRef, EvidenceCaptureMetadata, EvidenceReadBudget,
-    EvidenceReadMetrics, EvidenceService, Future, MetadataAccounting, ReadFence, Result, SessionUsage,
-    TypedRecoveryReader, capacity,
+    ArchiveDomain, CollectedEvidenceMetrics, CommittedRange, DeliveryProblem, DiagnosticCaptureRef,
+    EvidenceCaptureMetadata, EvidenceReadBudget, EvidenceService, Future, MetadataAccounting, ReadFence, Result,
+    SessionUsage, TypedRecoveryReader, capacity,
 };
 use culprit_evidence::delivery::recovery::reopen;
 use std::sync::Arc;
@@ -49,7 +49,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     pub(super) async fn read<T, F, Reading>(self, read: F) -> Result<(T, SessionUsage)>
     where
         F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
-        Reading: Future<Output = Result<(T, EvidenceReadMetrics)>>,
+        Reading: Future<Output = Result<(T, CollectedEvidenceMetrics)>>,
     {
         let budget = super::prepare_budget(self.budget, self.accounting.work()?.bytes)?;
         self.fence.check()?;
@@ -64,7 +64,7 @@ impl<'a, D: ArchiveDomain> OriginalRead<'a, D> {
     ) -> Result<(EvidenceMetadataLookup<D>, SessionUsage)> {
         if self.range.is_none() {
             self.fence.check()?;
-            let metrics = EvidenceReadMetrics { proof_bytes: self.accounting.work()?.bytes, ..Default::default() };
+            let metrics = CollectedEvidenceMetrics { proof_bytes: self.accounting.work()?.bytes, ..Default::default() };
             return Ok((EvidenceMetadataLookup::NotCommitted, SessionUsage { metrics, candidate_rows: 0 }));
         }
         self.read(|service, range, _recovery, budget| async move {

@@ -524,7 +524,7 @@ mod tests {
     };
     use culprit_core::{IncidentReadReport, PublishedResources, WarehouseArtifactReport, WarehouseWindowReport};
     use culprit_evidence::reader_contract::WarehouseFleetTask;
-    use culprit_protocol::{CollectedEvidenceMetrics, WarehouseFleetReport, WarehouseFleetSummary};
+    use culprit_protocol::{WarehouseFleetReport, WarehouseFleetSummary};
 
     #[tokio::test]
     async fn cancelled_plan_work_never_starts_or_publishes_a_late_result() {
@@ -553,19 +553,6 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap_err().code, ErrorCode::Timeout);
     }
 
-    fn zero_metrics() -> CollectedEvidenceMetrics {
-        CollectedEvidenceMetrics {
-            selected_rows: 0,
-            queries: 0,
-            pages: 0,
-            returned_rows: 0,
-            response_bytes: 0,
-            proof_bytes: 0,
-            recovery_objects: 0,
-            recovery_bytes: 0,
-        }
-    }
-
     #[derive(Default)]
     struct StubReader {
         collector_target: Option<culprit_protocol::WarehouseCollectorTarget>,
@@ -591,7 +578,7 @@ mod tests {
                     discovery_complete: true,
                     gaps: vec![],
                     candidate_rows: 0,
-                    archive_work: zero_metrics(),
+                    archive_work: Default::default(),
                     recovery_metadata_reads: 0,
                 })
             })
@@ -644,7 +631,7 @@ mod tests {
                     discovery_complete: true,
                     gaps: vec![],
                     candidate_rows: 0,
-                    archive_work: zero_metrics(),
+                    archive_work: Default::default(),
                     qualifications: vec![],
                     collector_targets: self.collector_target.clone().map(|target| vec![target]),
                 })
@@ -1847,7 +1834,7 @@ mod tests {
             history,
             relationships: vec![],
             gaps: vec![IncidentReadGap::CandidateLimit],
-            archive_work: zero_metrics(),
+            archive_work: Default::default(),
             candidate_rows: 1,
         };
 
@@ -1991,7 +1978,7 @@ mod tests {
             incident_limitations: vec![],
             published: vec![],
             gaps: vec![],
-            archive_work: zero_metrics(),
+            archive_work: Default::default(),
             qualifications: vec![],
             telemetry: Some(WindowTelemetry {
                 deadlocks: vec![deadlock],

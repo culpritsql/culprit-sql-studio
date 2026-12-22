@@ -17,7 +17,7 @@ use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
 use culprit_evidence::{
     analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata},
     delivery::object_store::TypedRecoveryReader,
-    original_projection::{OriginalOwners, context::read_metrics},
+    original_projection::OriginalOwners,
     reader_contract::{
         WarehouseFleetReader, WarehouseFleetTask,
         archive::{ArchiveSource, ArchivedChange, ArchivedFinding, ArchivedIncident, ArchivedRow},
@@ -247,7 +247,7 @@ async fn evaluate_fleet<D: ArchiveDomain>(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: usage.candidate_rows,
-        archive_work: read_metrics(&usage.metrics),
+        archive_work: usage.metrics.clone(),
         qualifications,
         collector_targets: None,
     };

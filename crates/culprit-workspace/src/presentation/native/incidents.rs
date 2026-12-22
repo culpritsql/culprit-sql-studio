@@ -163,7 +163,7 @@ mod tests {
         use culprit_model::derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext};
         use culprit_postgres_knowledge::family::activity_point::BackendSample;
         use culprit_protocol::{
-            CollectedEvidenceMetrics, IncidentDatabaseSelector, activity::ActivitySessionContext,
+            IncidentDatabaseSelector, activity::ActivitySessionContext,
             reports::incident_history_report::IncidentHistoryReport,
         };
 
@@ -264,16 +264,7 @@ mod tests {
             history,
             relationships: vec![],
             gaps: vec![],
-            archive_work: CollectedEvidenceMetrics {
-                selected_rows: 0,
-                queries: 0,
-                pages: 0,
-                returned_rows: 0,
-                response_bytes: 0,
-                proof_bytes: 0,
-                recovery_objects: 0,
-                recovery_bytes: 0,
-            },
+            archive_work: Default::default(),
             candidate_rows: 0,
         };
         let pg_rendered = incidents(&report);

@@ -1,6 +1,6 @@
 //! A portable archive point exercises replay without a native provider, store or credential.
 use super::{
-    EvidenceCapture, EvidenceFamily, EvidenceGap, EvidenceGapReason, EvidenceReadMetrics, VerifiedEvidenceRecord,
+    CollectedEvidenceMetrics, EvidenceCapture, EvidenceFamily, EvidenceGap, EvidenceGapReason, VerifiedEvidenceRecord,
 };
 use crate::analytical::{
     catalog::PhysicalCatalog,
@@ -37,13 +37,13 @@ fn captured_point() -> EvidenceCapture<FixtureDomain> {
         families: vec![EvidenceFamily::ResourceSamples],
         records: vec![record],
         gaps: vec![],
-        metrics: EvidenceReadMetrics {
+        metrics: CollectedEvidenceMetrics {
             selected_rows: 1,
             returned_rows: 1,
             queries: 2,
             pages: 3,
             response_bytes: 97,
-            expanded_bytes: 0,
+            expanded_bytes: 413,
             proof_bytes: 297,
             recovery_objects: 1,
             recovery_bytes: 647,
@@ -78,6 +78,8 @@ fn retained_context_preserves_receipts_and_recovery_work_when_the_body_has_a_gap
     assert_eq!(context.metrics.returned_rows, 0);
     assert_eq!(context.metrics.recovery_objects, 1);
     assert_eq!(context.metrics.recovery_bytes, 647);
+    assert_eq!(context.metrics, capture.metrics);
+    assert_eq!(context.metrics.expanded_bytes, 413);
     assert_eq!(context.metrics.proof_bytes, 297);
     assert_eq!(context.read_gaps, capture.gaps);
     assert_eq!(context.selected_streams, vec![reference.stream]);

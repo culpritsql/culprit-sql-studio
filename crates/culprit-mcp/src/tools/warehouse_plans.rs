@@ -221,7 +221,7 @@ mod tests {
         DefinitionContentKind, DiagnosticEvidenceRef, WarehouseArtifactQuery, WarehouseArtifactTextRead,
     };
 
-    use super::super::incidents::tests::{Host, body, report, zero_work};
+    use super::super::incidents::tests::{Host, body, report};
     use super::*;
     use crate::WarehouseDelegation;
     use culprit_core::{Report, WarehouseArtifactRecord, WarehouseArtifactReport, WarehouseDefinitionArtifact};
@@ -356,7 +356,7 @@ mod tests {
             }],
             gaps: vec![],
             qualifications: vec!["original scope".into()],
-            archive_work: zero_work(),
+            archive_work: Default::default(),
         }
     }
 
@@ -424,7 +424,7 @@ mod tests {
             discovery_complete: true,
             gaps: vec![],
             candidate_rows: 1,
-            archive_work: zero_work(),
+            archive_work: Default::default(),
             qualifications: vec![],
             collector_targets: None,
         };

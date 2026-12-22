@@ -49,7 +49,7 @@ fn hint(number: u64) -> IncidentCandidateHint {
 }
 #[test]
 fn candidate_lookahead_is_charged_and_cursor_orders_exact_decimal_revisions_without_signed_narrowing() {
-    let first = page(&request(), vec![hint(1), hint(2), hint(10)], EvidenceReadMetrics::default()).unwrap();
+    let first = page(&request(), vec![hint(1), hint(2), hint(10)], CollectedEvidenceMetrics::default()).unwrap();
     assert_eq!(first.charged_candidate_rows, 3);
     assert_eq!(first.candidates.len(), 2);
     let mut next = request();
@@ -57,22 +57,23 @@ fn candidate_lookahead_is_charged_and_cursor_orders_exact_decimal_revisions_with
     assert_eq!(next.after.as_ref().unwrap().position.revision.get(), 2);
     let mut maximum = hint(10);
     maximum.position.revision = u64::MAX.to_string().parse().unwrap();
-    let result = page(&next, vec![hint(10), maximum], EvidenceReadMetrics::default()).unwrap();
+    let result = page(&next, vec![hint(10), maximum], CollectedEvidenceMetrics::default()).unwrap();
     assert!(result.next.is_none());
     assert_eq!(result.candidates[1].position.revision.get(), u64::MAX);
-    assert!(page(&next, vec![hint(2)], EvidenceReadMetrics::default()).is_err());
+    assert!(page(&next, vec![hint(2)], CollectedEvidenceMetrics::default()).is_err());
 }
 #[test]
 fn foreign_route_cursor_scope_and_unordered_or_future_candidates_are_refused() {
     let mut foreign = hint(1);
     foreign.database = IncidentDatabaseSelector::from_key(&digest(b"another route")).unwrap();
-    assert!(page(&request(), vec![foreign], EvidenceReadMetrics::default()).is_err());
-    assert!(page(&request(), vec![hint(2), hint(1)], EvidenceReadMetrics::default()).is_err());
+    assert!(page(&request(), vec![foreign], CollectedEvidenceMetrics::default()).is_err());
+    assert!(page(&request(), vec![hint(2), hint(1)], CollectedEvidenceMetrics::default()).is_err());
     let mut future = hint(1);
     future.recorded_at = "2020-01-02T00:00:00Z".into();
-    assert!(page(&request(), vec![future], EvidenceReadMetrics::default()).is_err());
+    assert!(page(&request(), vec![future], CollectedEvidenceMetrics::default()).is_err());
     let mut changed = request();
-    changed.after = page(&request(), vec![hint(1), hint(2), hint(3)], EvidenceReadMetrics::default()).unwrap().next;
+    changed.after =
+        page(&request(), vec![hint(1), hint(2), hint(3)], CollectedEvidenceMetrics::default()).unwrap().next;
     changed.recorded_before = "2020-01-01T15:00:00Z".into();
     assert!(changed.validate().is_err());
 }
@@ -140,7 +141,7 @@ fn discovery_validates_window_page_and_required_lookahead_before_any_native_stor
         until: "2020-01-03T00:00:00Z".into(),
     };
     assert!(malformed.validate().is_err());
-    let empty = page(&request, vec![], EvidenceReadMetrics::default()).unwrap();
+    let empty = page(&request, vec![], CollectedEvidenceMetrics::default()).unwrap();
     assert!(empty.candidates.is_empty() && empty.next.is_none());
     assert_eq!(empty.charged_candidate_rows, 0, "empty candidate search supplies no native population verdict");
 }

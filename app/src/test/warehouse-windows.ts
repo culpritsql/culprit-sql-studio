@@ -38,5 +38,5 @@ export function warehouseWindowCase(request: WarehouseWindowQuery, marker = "win
           after: request.window.from, until: null, title: { text: "Recorded <img> change" }, detail: { text: "Historical setting difference" },
           table: null, object: null, minor: false, by: null, job_execution: null } }, placement }],
     }], gaps: [], qualifications: ["Published page is partial; unknown is not a healthy empty window"],
-    archive_work: { selected_rows: 2, queries: 3, pages: 1, returned_rows: 2, response_bytes: 2n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n } };
+    archive_work: { selected_rows: 2, queries: 3, pages: 1, returned_rows: 2, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 0, recovery_bytes: 0n } };
 }

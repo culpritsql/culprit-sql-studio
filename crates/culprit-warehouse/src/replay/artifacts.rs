@@ -8,7 +8,6 @@ use culprit_evidence::{
         evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords},
         publication::PublishedSource,
     },
-    original_projection::context::read_metrics,
     reader_contract::archive::RetainedPlan,
 };
 use culprit_model::{
@@ -139,7 +138,7 @@ async fn read<D: ArchiveDomain>(
         records: records.into_values().collect(),
         gaps,
         qualifications: vec![t!("artifact.reader.original_scope")],
-        archive_work: read_metrics(session.completed_metrics()),
+        archive_work: session.completed_metrics().clone(),
     };
     if !query.full_payloads {
         report.qualifications.push(t!("artifact.reader.projection_only"));

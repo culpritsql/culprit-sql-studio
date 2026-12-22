@@ -1,5 +1,5 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
-use super::{EvidenceReadBudget, EvidenceReadMetrics};
+use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
 use crate::delivery::contract::Contract;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -200,13 +200,13 @@ pub struct ResourceDiscoveryPage {
     pub candidates: Vec<PublishedResourceHint>,
     pub next: Option<PublishedResourceCursor>,
     pub charged_candidate_rows: u32,
-    pub metrics: EvidenceReadMetrics,
+    pub metrics: CollectedEvidenceMetrics,
 }
 pub(super) fn page(
     contract: &Contract,
     request: &PublishedResourceQuery,
     mut candidates: Vec<PublishedResourceHint>,
-    metrics: EvidenceReadMetrics,
+    metrics: CollectedEvidenceMetrics,
 ) -> Result<ResourceDiscoveryPage> {
     request.validate(contract)?;
     if candidates.len() > request.selection.page_rows as usize + 1 {

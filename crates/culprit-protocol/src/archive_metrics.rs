@@ -27,14 +27,17 @@ pub struct EvidenceGap {
     pub reason: EvidenceGapReason,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct CollectedEvidenceMetrics {
+    /// Rows selected by the authenticated manifest, including rows that were missing or unavailable.
     pub selected_rows: u32,
     pub queries: u32,
     pub pages: u32,
     pub returned_rows: u32,
     pub response_bytes: u64,
+    /// Uncompressed size of the compressed definition bodies admitted by the decoder.
+    pub expanded_bytes: u64,
     pub proof_bytes: u64,
     pub recovery_objects: u32,
     pub recovery_bytes: u64,

@@ -40,7 +40,7 @@ impl EvidenceReader {
         recovery: Option<&dyn RecoveryRead<D>>,
     ) -> Result<SelectedEvidenceRecords<D>> {
         let metadata = self.metadata(range, budget, catalog.clone()).await?;
-        let metrics = EvidenceReadMetrics {
+        let metrics = CollectedEvidenceMetrics {
             selected_rows: requested.len().try_into().map_err(|_| locate_error!(capacity()))?,
             ..metadata.metrics().clone()
         };

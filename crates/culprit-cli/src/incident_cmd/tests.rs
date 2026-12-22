@@ -42,7 +42,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         plan::{DefinitionPayload, digest},
     };
     use culprit_protocol::{
-        CollectedEvidenceMetrics, IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
+        IncidentDatabaseSelector, NativeRecordIdentity, TelemetryStream, batch_id,
         reports::incident_history_report::IncidentHistoryReport,
     };
     let samples: serde_json::Value =
@@ -105,16 +105,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
         history,
         relationships: vec![],
         gaps: vec![culprit_protocol::IncidentReadGap::CandidateLimit],
-        archive_work: CollectedEvidenceMetrics {
-            selected_rows: 0,
-            queries: 0,
-            pages: 0,
-            returned_rows: 0,
-            response_bytes: 0,
-            proof_bytes: 0,
-            recovery_objects: 0,
-            recovery_bytes: 0,
-        },
+        archive_work: Default::default(),
         candidate_rows: 0,
     }
 }

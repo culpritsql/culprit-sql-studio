@@ -4,8 +4,8 @@ use super::{
     session::{MetadataAccounting, ReadFence, SessionUsage},
     target,
 };
+use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_evidence::analytical::evidence::PublishedResourceContent;
 use culprit_evidence::analytical::evidence::PublishedResourceHint;
@@ -16,7 +16,6 @@ use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::{
     analytical::{evidence::EvidenceCaptureMetadata, publication::PublishedSource},
     delivery::object_store::TypedRecoveryReader,
-    original_projection::context::read_metrics,
     reader_contract::archive::ArchiveSource,
 };
 use culprit_model::{ErrorDetail, ObservationBounds, Result, error_detail::DeliveryProblem};
@@ -51,7 +50,7 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
                 if resource_namespace_id(&service.contract, recovery.id())? != selector.namespace_id {
                     return Err(DeliveryProblem::DestinationChanged.error());
                 }
-                let metrics = EvidenceReadMetrics { proof_bytes: accounting.work()?.bytes, ..Default::default() };
+                let metrics = CollectedEvidenceMetrics { proof_bytes: accounting.work()?.bytes, ..Default::default() };
                 Ok(((), SessionUsage { metrics, candidate_rows: 0 }))
             },
         )
@@ -163,7 +162,7 @@ async fn discover<D: ArchiveDomain>(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: usage.candidate_rows,
-        archive_work: read_metrics(&usage.metrics),
+        archive_work: usage.metrics.clone(),
         recovery_metadata_reads: metadata_work.reads,
     };
     Ok((SelectedPublications { report, metadata: selected_metadata }, usage))

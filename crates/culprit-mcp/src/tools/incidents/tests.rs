@@ -21,9 +21,8 @@ use culprit_model::{
 };
 use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::{
-    CollectedEvidenceMetrics, IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap,
-    PublishedResourceRequest, PublishedResourceSelector, PublishedResourceTime,
-    reports::incident_history_report::IncidentHistoryReport,
+    IncidentDatabaseSelector, PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest,
+    PublishedResourceSelector, PublishedResourceTime, reports::incident_history_report::IncidentHistoryReport,
 };
 use culprit_workspace::{
     AgentAccess, NewConnection, ProviderConstructionPolicy, ProviderRegistration, WarehouseIncidentReader,
@@ -179,18 +178,6 @@ fn resource_arguments() -> serde_json::Map<String, Value> {
 pub(in crate::tools) fn body(value: &rmcp::model::CallToolResult) -> Value {
     serde_json::from_str(&value.content[0].as_text().unwrap().text).unwrap()
 }
-pub(in crate::tools) fn zero_work() -> CollectedEvidenceMetrics {
-    CollectedEvidenceMetrics {
-        selected_rows: 0,
-        queries: 0,
-        pages: 0,
-        returned_rows: 0,
-        response_bytes: 0,
-        proof_bytes: 0,
-        recovery_objects: 0,
-        recovery_bytes: 0,
-    }
-}
 fn resources(host: &Host) -> PublishedResources {
     PublishedResources {
         as_of: "2020-01-01T13:00:00Z".into(),
@@ -220,7 +207,7 @@ fn resources(host: &Host) -> PublishedResources {
         discovery_complete: false,
         gaps: vec![PublishedResourceGap::MoreCandidates],
         candidate_rows: 1,
-        archive_work: zero_work(),
+        archive_work: Default::default(),
         recovery_metadata_reads: 1,
     }
 }
@@ -292,16 +279,7 @@ pub(in crate::tools) fn report(database: &culprit_model::identity::DatabaseIdent
         history,
         relationships: vec![],
         gaps: vec![culprit_protocol::IncidentReadGap::CandidateLimit],
-        archive_work: CollectedEvidenceMetrics {
-            selected_rows: 0,
-            queries: 0,
-            pages: 0,
-            returned_rows: 0,
-            response_bytes: 0,
-            proof_bytes: 0,
-            recovery_objects: 0,
-            recovery_bytes: 0,
-        },
+        archive_work: Default::default(),
         candidate_rows: 1,
     }
 }

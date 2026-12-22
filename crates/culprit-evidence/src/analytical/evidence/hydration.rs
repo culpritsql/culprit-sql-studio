@@ -21,7 +21,7 @@ pub async fn restore<D: EvidenceDomain>(
     budget: RecoveryPayloadBudget,
     records: &mut Vec<VerifiedEvidenceRecord<D::Row>>,
     gaps: &mut Vec<EvidenceGap>,
-    metrics: &mut EvidenceReadMetrics,
+    metrics: &mut CollectedEvidenceMetrics,
 ) -> Result<()> {
     budget.validate()?;
     if recovery.id() != range.store_id() {

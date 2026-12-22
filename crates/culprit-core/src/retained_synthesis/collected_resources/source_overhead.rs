@@ -39,7 +39,7 @@ fn source_overhead_impl(
         recovery_manifest_sha256: metadata.recovery_manifest_sha256().into(),
         capture_manifest_sha256: metadata.capture_manifest_sha256().into(),
         read_gaps: metadata.gaps().to_vec(),
-        metrics: culprit_evidence::original_projection::context::read_metrics(metadata.metrics()),
+        metrics: metadata.metrics().clone(),
         report,
     })
 }

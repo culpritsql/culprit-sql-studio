@@ -1,6 +1,6 @@
 //! Delegated interface/lifetime/presentation controls only; Engine tests own canonical authentication.
 
-use super::super::incidents::tests::{Host, body, report, zero_work};
+use super::super::incidents::tests::{Host, body, report};
 use super::*;
 use culprit_core::*;
 use culprit_model::plan::digest;
@@ -39,7 +39,7 @@ fn value(request: &WarehouseArtifactQuery) -> WarehouseArtifactReport {
         records: vec![],
         gaps: vec![WarehouseArtifactGap::NoDefinitionPayload { reference: Box::new(request.references[0].clone()) }],
         qualifications: vec![t!("artifact.reader.partial")],
-        archive_work: zero_work(),
+        archive_work: Default::default(),
     }
 }
 struct Reader {

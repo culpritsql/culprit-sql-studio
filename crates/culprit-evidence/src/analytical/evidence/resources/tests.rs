@@ -29,20 +29,22 @@ fn hint(n: u32) -> PublishedResourceHint {
 }
 #[test]
 fn resource_lookahead_cursor_keeps_original_last_returned_position_and_charges_all_candidates() {
-    let first = page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], EvidenceReadMetrics::default()).unwrap();
+    let first =
+        page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], CollectedEvidenceMetrics::default()).unwrap();
     assert_eq!(first.candidates.len(), 2);
     assert_eq!(first.charged_candidate_rows, 3);
     let mut next = request();
     next.selection.after = first.next;
     assert_eq!(next.selection.after.as_ref().unwrap().position, hint(2).position);
-    assert!(page(&contract(), &next, vec![hint(3)], EvidenceReadMetrics::default()).unwrap().next.is_none());
-    assert!(page(&contract(), &next, vec![hint(2)], EvidenceReadMetrics::default()).is_err());
-    assert!(page(&contract(), &request(), vec![hint(2), hint(1)], EvidenceReadMetrics::default()).is_err());
+    assert!(page(&contract(), &next, vec![hint(3)], CollectedEvidenceMetrics::default()).unwrap().next.is_none());
+    assert!(page(&contract(), &next, vec![hint(2)], CollectedEvidenceMetrics::default()).is_err());
+    assert!(page(&contract(), &request(), vec![hint(2), hint(1)], CollectedEvidenceMetrics::default()).is_err());
 }
 #[test]
 fn resource_cursor_cannot_cross_namespace_contract_cutoff_or_window() {
-    let cursor =
-        page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], EvidenceReadMetrics::default()).unwrap().next;
+    let cursor = page(&contract(), &request(), vec![hint(1), hint(2), hint(3)], CollectedEvidenceMetrics::default())
+        .unwrap()
+        .next;
     let mut selected = request();
     selected.selection.after = cursor;
     assert!(selected.validate(&contract()).is_ok());
@@ -86,7 +88,7 @@ fn resource_page_reserves_lookahead_without_inventing_a_native_population() {
             .page_rows,
         1
     );
-    let empty = page(&contract(), &request(), vec![], EvidenceReadMetrics::default()).unwrap();
+    let empty = page(&contract(), &request(), vec![], CollectedEvidenceMetrics::default()).unwrap();
     assert!(empty.candidates.is_empty() && empty.next.is_none());
     assert_eq!(empty.metrics.selected_rows, 0);
 }
@@ -127,7 +129,7 @@ fn native_selection_cursor_binds_database_and_clock_and_still_charges_lookahead(
     for hint in &mut hints {
         hint.database = request.database.clone();
     }
-    request.selection.after = page(&contract(), &request, hints, EvidenceReadMetrics::default()).unwrap().next;
+    request.selection.after = page(&contract(), &request, hints, CollectedEvidenceMetrics::default()).unwrap().next;
     assert!(request.validate(&contract()).is_ok());
     request.database = Some(IncidentDatabaseSelector::from_key(&"b".repeat(64)).unwrap());
     assert!(request.validate(&contract()).is_err());
@@ -168,7 +170,7 @@ fn derived_header_selection_is_protocol_typed_and_cursor_bound_without_changing_
                 next
             },
         ],
-        EvidenceReadMetrics::default(),
+        CollectedEvidenceMetrics::default(),
     )
     .unwrap();
     let mut foreign_content = all;

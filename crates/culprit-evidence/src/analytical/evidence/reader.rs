@@ -51,7 +51,7 @@ impl<D: EvidenceDomain> EvidenceCapture<D> {
             families: families.to_vec(),
             records: vec![],
             gaps: vec![],
-            metrics: EvidenceReadMetrics::default(),
+            metrics: CollectedEvidenceMetrics::default(),
         })
     }
 
@@ -180,7 +180,7 @@ impl EvidenceReader {
         budget: EvidenceReadBudget,
         query: impl FnOnce(usize) -> Fut,
         mut decode: impl FnMut(&dyn ProjectionCatalog, &[Value]) -> Result<T>,
-    ) -> Result<(Vec<T>, EvidenceReadMetrics)>
+    ) -> Result<(Vec<T>, CollectedEvidenceMetrics)>
     where
         Fut: std::future::Future<Output = Result<AnalyticalReadPage>>,
     {
@@ -192,7 +192,7 @@ impl EvidenceReader {
             return Err(locate_error!(DeliveryProblem::UnsupportedSchema.error()));
         }
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
-        let mut metrics = EvidenceReadMetrics::default();
+        let mut metrics = CollectedEvidenceMetrics::default();
         let mut state = ReadState::new(budget, &mut metrics);
         state.query()?;
         let reading = query(state.byte_limit()?);
@@ -367,7 +367,7 @@ impl EvidenceReader {
             source_queries: manifest.source_queries,
             source_read_metrics: manifest.read_metrics.clone(),
             gaps: vec![],
-            metrics: EvidenceReadMetrics::default(),
+            metrics: CollectedEvidenceMetrics::default(),
         };
         let mut state = ReadState::new(budget, &mut metadata.metrics);
         if !self.publication_matches(range, catalog.as_ref(), &mut state).await? {
@@ -518,10 +518,10 @@ impl BatchSelection<'_> {
 
 struct ReadState<'a> {
     budget: EvidenceReadBudget,
-    metrics: &'a mut EvidenceReadMetrics,
+    metrics: &'a mut CollectedEvidenceMetrics,
 }
 impl<'a> ReadState<'a> {
-    fn new(budget: EvidenceReadBudget, metrics: &'a mut EvidenceReadMetrics) -> Self {
+    fn new(budget: EvidenceReadBudget, metrics: &'a mut CollectedEvidenceMetrics) -> Self {
         Self { budget, metrics }
     }
     fn reserve_expansion(&mut self, bytes: u64) -> Result<()> {

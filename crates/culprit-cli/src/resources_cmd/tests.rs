@@ -47,8 +47,7 @@ fn report(n: usize) -> PublishedResources {
             returned_rows: 0,
             response_bytes: 2,
             proof_bytes: 3,
-            recovery_objects: 0,
-            recovery_bytes: 0,
+            ..Default::default()
         },
     }
 }

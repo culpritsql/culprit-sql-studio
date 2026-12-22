@@ -1299,22 +1299,11 @@ impl SweepWarehouse {
             derived_diagnosis::{DerivedAttributionStatus, DerivedDisplayContext},
             plan::NodeKind,
         };
-        use culprit_protocol::CollectedEvidenceMetrics;
         use culprit_protocol::{
             IncidentDatabaseSelector, IncidentReadGap, PublishedResourceCoverage, PublishedResourceGap,
             PublishedResourcePosition, PublishedResourceTime, WarehouseFleetFreshness, WarehouseFleetReport,
             WarehouseFleetRequest, WarehouseFleetRowFacts, WarehouseFleetSummary,
             reports::incident_history_report::IncidentHistoryReport,
-        };
-        let zero_work = || CollectedEvidenceMetrics {
-            selected_rows: 0,
-            queries: 0,
-            pages: 0,
-            returned_rows: 0,
-            response_bytes: 0,
-            proof_bytes: 0,
-            recovery_objects: 0,
-            recovery_bytes: 0,
         };
         let db = culprit_model::identity::DatabaseIdentity::server(
             culprit_portable_roster::engine_ids::MSSQL,
@@ -1355,7 +1344,7 @@ impl SweepWarehouse {
             discovery_complete: false,
             gaps: vec![PublishedResourceGap::MoreCandidates],
             candidate_rows: 1,
-            archive_work: zero_work(),
+            archive_work: Default::default(),
             recovery_metadata_reads: 1,
         };
         let sample: Value = serde_json::from_str(include_str!(concat!(
@@ -1419,7 +1408,7 @@ impl SweepWarehouse {
             history,
             relationships: vec![],
             gaps: vec![IncidentReadGap::CandidateLimit],
-            archive_work: zero_work(),
+            archive_work: Default::default(),
             candidate_rows: 1,
         };
         let fleet = WarehouseFleetReport {
@@ -1462,7 +1451,7 @@ impl SweepWarehouse {
             discovery_complete: true,
             gaps: vec![],
             candidate_rows: 1,
-            archive_work: zero_work(),
+            archive_work: Default::default(),
             qualifications: vec![],
             collector_targets: None,
         };

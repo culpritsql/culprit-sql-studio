@@ -1,9 +1,9 @@
 mod metadata;
 mod original;
 use super::{ArchiveDomain, EvidenceRequest, EvidenceService, capacity};
+use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryPage;
 use culprit_evidence::analytical::evidence::IncidentDiscoveryRequest;
 use culprit_evidence::analytical::evidence::{EvidenceCapture, EvidenceCaptureMetadata, SelectedEvidenceRecords};
@@ -42,7 +42,7 @@ pub struct EvidenceSession<'a, D: ArchiveDomain> {
     cancellation: &'a CancellationToken,
     deadline: Instant,
     remaining: Option<EvidenceReadBudget>,
-    metrics: EvidenceReadMetrics,
+    metrics: CollectedEvidenceMetrics,
     permit: Option<EvidenceReadPermit>,
 }
 
@@ -58,7 +58,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
             cancellation,
             deadline: Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms)),
             remaining: Some(budget),
-            metrics: EvidenceReadMetrics::default(),
+            metrics: CollectedEvidenceMetrics::default(),
             permit: None,
         })
     }
@@ -68,7 +68,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
         self
     }
 
-    pub fn completed_metrics(&self) -> &EvidenceReadMetrics {
+    pub fn completed_metrics(&self) -> &CollectedEvidenceMetrics {
         &self.metrics
     }
 
@@ -233,7 +233,7 @@ impl<'a, D: ArchiveDomain> EvidenceSession<'a, D> {
     ) -> Result<T>
     where
         F: FnOnce(&'a EvidenceService<D>, CommittedRange<D>, TypedRecoveryReader<D>, EvidenceReadBudget) -> Reading,
-        Reading: Future<Output = Result<(T, EvidenceReadMetrics)>>,
+        Reading: Future<Output = Result<(T, CollectedEvidenceMetrics)>>,
     {
         self.perform(
             |budget| {
@@ -306,7 +306,7 @@ impl ReadFence {
 }
 
 pub(super) struct SessionUsage {
-    pub(super) metrics: EvidenceReadMetrics,
+    pub(super) metrics: CollectedEvidenceMetrics,
     pub(super) candidate_rows: u32,
 }
 
@@ -335,7 +335,7 @@ impl SessionUsage {
         prepare_budget(self.remaining(budget)?, accounting.work()?.bytes)
     }
 
-    pub(super) fn record(&mut self, metrics: &EvidenceReadMetrics) -> Result<()> {
+    pub(super) fn record(&mut self, metrics: &CollectedEvidenceMetrics) -> Result<()> {
         add_metrics(&mut self.metrics, metrics)
     }
 
@@ -353,7 +353,7 @@ fn prepare_budget(mut budget: EvidenceReadBudget, metadata_bytes: u64) -> Result
     Ok(budget)
 }
 
-fn add_metrics(total: &mut EvidenceReadMetrics, used: &EvidenceReadMetrics) -> Result<()> {
+fn add_metrics(total: &mut CollectedEvidenceMetrics, used: &CollectedEvidenceMetrics) -> Result<()> {
     macro_rules! add { ($($field:ident),+) => { $(total.$field = total.$field.checked_add(used.$field).ok_or_else(capacity)?;)+ }; }
     add!(
         selected_rows,
@@ -375,7 +375,7 @@ mod tests {
 
     fn capture(response_bytes: u64, expanded_bytes: u64) -> SessionUsage {
         SessionUsage {
-            metrics: EvidenceReadMetrics { response_bytes, expanded_bytes, ..Default::default() },
+            metrics: CollectedEvidenceMetrics { response_bytes, expanded_bytes, ..Default::default() },
             candidate_rows: 0,
         }
     }

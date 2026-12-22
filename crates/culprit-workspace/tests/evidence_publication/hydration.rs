@@ -165,7 +165,7 @@ impl Fixture {
 struct StagedRows {
     records: Vec<culprit_core::evidence::VerifiedEvidenceRecord>,
     gaps: Vec<EvidenceGap>,
-    metrics: EvidenceReadMetrics,
+    metrics: CollectedEvidenceMetrics,
 }
 
 fn gaps(range: &CommittedRange) -> StagedRows {

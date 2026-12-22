@@ -1,5 +1,5 @@
 //! Bounded database/time discovery returns hints only; original manifests and rows remain the proof owner.
-use super::{EvidenceReadBudget, EvidenceReadMetrics};
+use super::{CollectedEvidenceMetrics, EvidenceReadBudget};
 use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{
@@ -202,13 +202,13 @@ pub struct IncidentDiscoveryPage {
     pub next: Option<IncidentCandidateCursor>,
     /// These are unverified candidate rows, deliberately separate from authenticated selected_rows.
     pub charged_candidate_rows: u32,
-    pub metrics: EvidenceReadMetrics,
+    pub metrics: CollectedEvidenceMetrics,
 }
 
 pub(super) fn page(
     request: &IncidentDiscoveryRequest,
     mut candidates: Vec<IncidentCandidateHint>,
-    metrics: EvidenceReadMetrics,
+    metrics: CollectedEvidenceMetrics,
 ) -> Result<IncidentDiscoveryPage> {
     request.validate()?;
     if candidates.len() > request.page_rows as usize + 1 {

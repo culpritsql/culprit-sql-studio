@@ -1007,7 +1007,9 @@ The warehouse configuration excludes insert policy, and changing an insert quoru
 identity. Recovery credentials need access to committed manifests and immutable projection indexes; complete inline
 readback does not reread raw archived payloads. Missing large or precision-sensitive details remain explicit gaps.
 
-Rows, requests, response bytes, proof bytes and archive-read caller wait have separate caps. JSON output is staged
+Rows, requests, response bytes, proof bytes and archive-read caller wait have separate caps.
+Archive work reports both `response_bytes` and `expanded_bytes`. Each capture spends the larger of the
+warehouse response size and the decompressed definition size from the remaining read budget. JSON output is staged
 under `--max-output-bytes` before writing, so an exceeded cap emits no truncated JSON document. Text output keeps
 source qualification and a short explanation. An incomplete warehouse read returns exit code 2 with its gaps;
 native partial coverage can remain even when warehouse retrieval succeeds. Native transports retain their own

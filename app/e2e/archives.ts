@@ -79,7 +79,7 @@ export async function installArchiveApi(page: Page, {
       return {
         as_of: request.as_of, window: request.window, next: null, discovery_complete: false, gaps: [], candidate_rows: 1,
         recovery_metadata_reads: 1,
-        archive_work: { selected_rows: 1, queries: 1, pages: 1, returned_rows: 1, response_bytes: 2n, proof_bytes: 3n, recovery_objects: 1, recovery_bytes: 4n },
+        archive_work: { selected_rows: 1, queries: 1, pages: 1, returned_rows: 1, response_bytes: 2n, expanded_bytes: 0n, proof_bytes: 3n, recovery_objects: 1, recovery_bytes: 4n },
         resources: [{
           selector: { namespace_id: (beta ? "e" : "d").repeat(64), database: (beta ? "c" : "b").repeat(64) },
           position: { resource_id: "resource", source_id: "sessions", range_id: beta ? "beta-original" : "alpha-original" },

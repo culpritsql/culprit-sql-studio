@@ -86,6 +86,7 @@ describe("archive fleet triage", () => {
         pages: 1,
         returned_rows: 1,
         response_bytes: 64n,
+        expanded_bytes: 0n,
         proof_bytes: 64n,
         recovery_objects: 0,
         recovery_bytes: 0n,

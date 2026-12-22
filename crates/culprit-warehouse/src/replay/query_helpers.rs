@@ -3,8 +3,8 @@ use super::{
     ArchiveDomain, EvidenceService, EvidenceSession,
     session::{MetadataAccounting, SessionUsage},
 };
+use culprit_evidence::analytical::evidence::CollectedEvidenceMetrics;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
-use culprit_evidence::analytical::evidence::EvidenceReadMetrics;
 use culprit_evidence::analytical::query_helpers::QueryHelperBinding;
 use culprit_evidence::analytical::query_helpers::QueryHelperPolicy;
 use culprit_evidence::delivery::object_store::TypedRecoveryReader;
@@ -36,7 +36,7 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
                 let root = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
                 fence.check()?;
                 let binding = QueryHelperBinding::new((*policy).clone(), &service.contract, root.id())?;
-                let metrics = EvidenceReadMetrics { proof_bytes: accounting.work()?.bytes, ..Default::default() };
+                let metrics = CollectedEvidenceMetrics { proof_bytes: accounting.work()?.bytes, ..Default::default() };
                 Ok((binding, SessionUsage { metrics, candidate_rows: 0 }))
             },
         )
