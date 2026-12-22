@@ -141,6 +141,10 @@ pub struct DigestDeadlocks {
     /// Deadlocks the server counted without keeping their graphs (Postgres), since `counted_since`.
     pub counted: Option<f64>,
     pub counted_since: Option<String>,
+    /// Includes events whose graphs may also be in `count`. Its window belongs to the metric.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cloud_total: Option<crate::deadlock::CloudDeadlockTotal>,
     /// The hours the scan read back.
     pub since_hours: Option<f64>,
     /// Where they were read from, in words.

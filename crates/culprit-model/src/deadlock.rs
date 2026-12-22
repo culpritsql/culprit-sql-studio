@@ -3,8 +3,8 @@
 //! `classify_in` names the pattern and writes the plain-language story.
 
 pub use crate::plan::deadlock::{
-    Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern, DeadlockPolicy,
-    DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, redact_for,
+    CloudDeadlockTotal, Deadlock, DeadlockFix, DeadlockFixKind, DeadlockFixMessages, DeadlockMessages, DeadlockPattern,
+    DeadlockPolicy, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, classify_for, redact_for,
     redact_processes_and_resources_in,
 };
 

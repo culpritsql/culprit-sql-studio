@@ -3,7 +3,8 @@ use culprit_model::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes,
 };
 use culprit_model::{
-    EngineId,
+    EngineId, ObservationWindow, UtcInstant,
+    deadlock::CloudDeadlockTotal,
     error::{Error, ErrorCode, Result},
     format, key, message, t,
 };
@@ -27,7 +28,8 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
          and tostring(split(id, '/')[8]) =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier)"
     );
-    let row = discover::resource_graph::<Row>(client, &query).await?.into_iter().next().ok_or_else(|| {
+    let rows = discover::resource_graph::<Row>(client, &query).await?;
+    let [row] = <[Row; 1]>::try_from(rows).map_err(|_| {
         Error::not_found(t!("engine.cloud.azure.no_database", database = database, server = server))
             .with_hint(message!("engine.cloud.azure.sign_in_hint"))
     })?;
@@ -151,6 +153,7 @@ async fn az_metrics(
     start: f64,
     end: f64,
     period: u32,
+    aggregation: &str,
 ) -> Result<std::process::Output> {
     let (from, to) = (iso(start), iso(end));
     let mut args: Vec<&str> = vec!["monitor", "metrics", "list", "--resource", id, "--metrics"];
@@ -163,7 +166,7 @@ async fn az_metrics(
         "--interval",
         az_interval(period),
         "--aggregation",
-        "Average",
+        aggregation,
         "--output",
         "json",
     ]);
@@ -194,6 +197,59 @@ fn parse_az_metrics(output: std::process::Output) -> Result<Value> {
         .map_err(|e| Error::internal(t!("engine.cloud.azure.unexpected_output", error = e.to_string())))
 }
 
+/// Azure aligns the first bucket to a minute. Exclude the open minute and keep the metric's own bounds.
+pub(crate) async fn deadlock_total(
+    client: &AzureCloud,
+    server: &str,
+    database: &str,
+    taken_at: &str,
+    minutes: u32,
+) -> Result<CloudDeadlockTotal> {
+    let end = culprit_model::parse_utc_instant(taken_at)?.timestamp().div_euclid(60) * 60;
+    let span = i64::from(minutes) * 60;
+    let start = end - span;
+    let period = period_for(span as f64);
+    let resource = resolve_azure_sql(client, server, database).await?;
+    let id = resource.azure_id.as_deref().ok_or_else(|| Error::internal(message!("engine.cloud.azure.no_id")))?;
+    let output = az_metrics(client, id, &["deadlock"], start as f64, end as f64, period, "Total").await?;
+    let count = complete_total(&parse_az_metrics(output)?, id, start, end, period)
+        .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("collection.invalid_source")))?;
+    Ok(CloudDeadlockTotal {
+        provider: CloudProvider::Azure,
+        window: ObservationWindow {
+            observed_from: UtcInstant::parse(&iso(start as f64))?,
+            observed_until: UtcInstant::parse(&iso(end as f64))?,
+        },
+        count,
+    })
+}
+
+/// An omitted, duplicated or empty bucket cannot establish a total, even if the others are zero.
+pub(super) fn complete_total(json: &Value, id: &str, start: i64, end: i64, period: u32) -> Option<u32> {
+    let [metric] = json["value"].as_array()?.as_slice() else { return None };
+    let [series] = metric["timeseries"].as_array()?.as_slice() else { return None };
+    let expected = format!("{id}/providers/Microsoft.Insights/metrics/deadlock");
+    if !metric["id"].as_str()?.eq_ignore_ascii_case(&expected)
+        || metric["errorCode"] != "Success"
+        || json["interval"] != az_interval(period)
+    {
+        return None;
+    }
+    let mut next = start;
+    let mut total = 0u32;
+    for point in series["data"].as_array()? {
+        let at = culprit_model::parse_utc_instant(point["timeStamp"].as_str()?).ok()?;
+        let value = point["total"].as_f64()?;
+        if next >= end || at.timestamp() != next || at.timestamp_subsec_nanos() != 0 || f64::from(value as u32) != value
+        {
+            return None;
+        }
+        total = total.checked_add(value as u32)?;
+        next += i64::from(period);
+    }
+    (next >= end).then_some(total)
+}
+
 pub(crate) async fn azure_signals(
     client: &AzureCloud,
     target: &Target,
@@ -211,7 +267,7 @@ pub(crate) async fn azure_signals(
     // A metric this resource doesn't publish fails the whole call; fall back to the ones every tier has.
     let mut notes = Vec::new();
     // Process failures (including output limits) bypass the fallback for server-rejected metric names.
-    let json = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period).await?) {
+    let json = match parse_az_metrics(az_metrics(client, &id, &names, start, end, period, "Average").await?) {
         Ok(json) => json,
         Err(e) if e.code == ErrorCode::QueryFailed => {
             notes.push(t!("engine.cloud.azure.note.basic_metrics"));
@@ -220,7 +276,7 @@ pub(crate) async fn azure_signals(
                 .copied()
                 .filter(|m| matches!(*m, "cpu_percent" | "memory_percent" | "storage_percent"))
                 .collect();
-            parse_az_metrics(az_metrics(client, &id, &basic, start, end, period).await?)?
+            parse_az_metrics(az_metrics(client, &id, &basic, start, end, period, "Average").await?)?
         }
         Err(e) => return Err(e),
     };

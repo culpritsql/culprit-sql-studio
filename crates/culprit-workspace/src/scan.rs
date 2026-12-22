@@ -237,13 +237,39 @@ impl CollectedPopulationScan {
         evidence.attach(&mut self.requested.snapshot)
     }
 
-    pub(crate) fn attach_cloud_posture(
+    pub(crate) async fn attach_cloud(
         &mut self,
-        result: Result<culprit_model::posture::PostureSnapshot>,
+        cloud: &culprit_cloud::CloudServices,
+        connection: &culprit_cloud::CloudConnection,
+        options: &SnapshotOptions,
     ) -> Result<()> {
-        apply_cloud_posture(&mut self.requested.snapshot, &result)?;
-        for population in &mut self.populations {
-            apply_cloud_posture(&mut population.snapshot, &result)?;
+        use crate::operation::within;
+        use culprit_model::limits::OBSERVE_TIMEOUT;
+
+        let posture = async {
+            if !cloud.recognizes_posture(connection) {
+                return None;
+            }
+            Some(within(OBSERVE_TIMEOUT, cloud.posture(connection)).await)
+        };
+        let total = async {
+            let Some(provider) = cloud.metrics_for(connection) else { return Ok(None) };
+            let snapshot = &self.requested.snapshot;
+            let read =
+                provider.deadlock_total(connection, &snapshot.server, &snapshot.taken_at, options.window_in_minutes());
+            within(OBSERVE_TIMEOUT, read).await
+        };
+        let (posture, total) = tokio::join!(posture, total);
+        for scan in std::iter::once(&mut self.requested).chain(&mut self.populations) {
+            let snapshot = &mut scan.snapshot;
+            if let Some(result) = &posture {
+                apply_cloud_posture(snapshot, result)?;
+            }
+            match &total {
+                Ok(Some(value)) => snapshot.deadlocks.get_or_insert_default().cloud_total = Some(value.clone()),
+                Ok(None) => {}
+                Err(error) => snapshot.notes.push(CollectorNote::recorded("cloud-deadlocks", error.summary_message())),
+            }
         }
         Ok(())
     }

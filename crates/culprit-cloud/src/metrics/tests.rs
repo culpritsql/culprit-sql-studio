@@ -208,6 +208,37 @@ fn zero_credit_balance_warns_without_asserting_query_throttling() {
 }
 
 #[test]
+fn azure_deadlock_total_requires_one_complete_database_series() {
+    let metric = |data: Value| {
+        serde_json::json!({
+            "interval": "PT1M",
+            "value": [{
+                "id": "orders/providers/Microsoft.Insights/metrics/deadlock",
+                "errorCode": "Success",
+                "timeseries": [{ "data": data }]
+            }]
+        })
+    };
+    let point = |second, total| serde_json::json!({"timeStamp": iso(second), "total": total});
+    let first = point(0.0, 1.0);
+    let last = point(60.0, 61.0);
+    let total = |data| azure::complete_total(&metric(data), "orders", 0, 120, 60);
+    assert_eq!(total(serde_json::json!([first, last])), Some(62));
+    assert_eq!(total(serde_json::json!([point(0.0, 0.0), point(60.0, 0.0)])), Some(0));
+    assert_eq!(total(serde_json::json!([])), None);
+    assert_eq!(total(serde_json::json!([first])), None);
+    assert_eq!(total(serde_json::json!([first, first])), None);
+    assert_eq!(total(serde_json::json!([first, {"timeStamp": iso(60.0)}])), None);
+    for invalid in [-1.0, 0.5, f64::from(u32::MAX)] {
+        assert_eq!(total(serde_json::json!([first, point(60.0, invalid)])), None);
+    }
+    let mut reply = metric(serde_json::json!([first, last]));
+    assert_eq!(azure::complete_total(&reply, "other", 0, 120, 60), None);
+    reply["value"][0]["timeseries"].as_array_mut().unwrap().push(serde_json::json!({"data": []}));
+    assert_eq!(azure::complete_total(&reply, "orders", 0, 120, 60), None);
+}
+
+#[test]
 fn azure_sql_at_its_log_rate_limit() {
     let resource = Resource {
         service: "Azure SQL Database".into(),

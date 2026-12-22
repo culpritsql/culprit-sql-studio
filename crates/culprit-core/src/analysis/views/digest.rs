@@ -1047,6 +1047,40 @@ mod tests {
     }
 
     #[test]
+    fn saved_deadlock_total_is_independent_of_graph_coverage() {
+        use culprit_model::{CloudProvider, ObservationWindow, UtcInstant, deadlock::CloudDeadlockTotal};
+
+        let total = CloudDeadlockTotal {
+            provider: CloudProvider::Azure,
+            window: ObservationWindow {
+                observed_from: UtcInstant::parse("2026-10-09T12:00:00Z").unwrap(),
+                observed_until: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap(),
+            },
+            count: 62,
+        };
+        let roster = culprit_portable_roster::builtin_roster();
+        for retained in [false, true] {
+            let mut r = with_deadlocks(vec![]);
+            let graphs = r.snapshot.deadlocks.as_mut().unwrap();
+            graphs.cloud_total = Some(total.clone());
+            graphs.recent_only = true;
+            if retained {
+                graphs.deadlocks.push(deadlock("2026-10-11T11:00:00Z", "opposite-order", &["shop.orders"]));
+            } else {
+                graphs.scope = None;
+            }
+            let saved = serde_json::to_vec(&r).unwrap();
+            let restored: Report = serde_json::from_slice(&saved).unwrap();
+            let source = crate::ResolvedReport::resolve(&restored, &roster).unwrap();
+            let digest = crate::analysis::digest_in(&source, None, 5, 5).unwrap().deadlocks.unwrap();
+            assert_eq!(digest.cloud_total.as_ref(), Some(&total));
+            assert_eq!(digest.count, retained.then_some(1));
+            assert_eq!(digest.patterns.len(), usize::from(retained));
+            assert_eq!((digest.counted, digest.new_since), (None, None));
+        }
+    }
+
+    #[test]
     fn deadlocks_are_grouped_by_pattern_and_counted_since_the_previous_digest() {
         let r = with_deadlocks(vec![
             deadlock("2026-10-11T11:00:00Z", "opposite-order", &["shop.orders", "shop.customers"]),

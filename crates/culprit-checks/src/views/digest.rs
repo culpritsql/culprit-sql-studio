@@ -376,6 +376,7 @@ pub fn projected_deadlocks(
     };
     if !d.has_database_scope() {
         return DigestDeadlocks {
+            cloud_total: d.cloud_total.clone(),
             source: Some(d.source.clone()).filter(|source| !source.is_empty()),
             note: Some(
                 std::iter::once(t!("evidence.deadlocks.database_scope"))
@@ -447,6 +448,7 @@ pub fn projected_deadlocks(
         count: (!unknown).then_some(ours.len() as u32),
         counted: d.counted,
         counted_since: d.counted_since.clone(),
+        cloud_total: d.cloud_total.clone(),
         since_hours: Some(d.since_hours),
         source: Some(d.source.clone()).filter(|s| !s.is_empty()),
         latest_at: ours.iter().filter_map(|x| x.at.clone()).max_by(|a, b| {
@@ -737,6 +739,7 @@ mod tests {
             deadlocks: vec![],
             counted: None,
             counted_since: None,
+            cloud_total: None,
             note: Some("Instance-wide.".into()),
             lock_waits_logged: None,
             recent_only: false,

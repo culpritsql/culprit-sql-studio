@@ -430,6 +430,15 @@ impl Serialize for Deadlock {
     }
 }
 
+/// A database metric over a fixed window, independent of how many graphs the engine retained.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct CloudDeadlockTotal {
+    pub provider: crate::CloudProvider,
+    pub window: crate::ObservationWindow,
+    pub count: u32,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct DeadlockReport {
@@ -448,6 +457,9 @@ pub struct DeadlockReport {
     /// Since when `counted` counts (statistics reset), RFC 3339.
     #[serde(serialize_with = "disclosure::write_timestamp")]
     pub counted_since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cloud_total: Option<CloudDeadlockTotal>,
     /// Why there are no graphs, or what unlocks more.
     #[serde(serialize_with = "disclosure::write_note")]
     pub note: Option<String>,

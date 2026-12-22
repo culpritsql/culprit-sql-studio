@@ -112,6 +112,7 @@ pub fn decode_deadlock_report(
         since_hours,
         counted,
         counted_since: since,
+        cloud_total: None,
         note: Some(note),
         recent_only: false,
         lock_waits_logged: Some(log_waits),

@@ -739,16 +739,11 @@ impl Workspace {
                 collected.attach_captured(captured)?;
             }
             connections.require_current_route(route)?;
-            // Posture consumes the captured host and database, without a second selection by alias.
+            // Use the captured host and database, without a second selection by alias.
             let connection = cloud::metadata(engine, name, &stored.host, stored.database.as_deref());
-            if self.cloud.recognizes_posture(&connection) {
-                let posture =
-                    crate::operation::within(culprit_model::limits::OBSERVE_TIMEOUT, self.cloud.posture(&connection))
-                        .await;
-                if let Err(error) = collected.attach_cloud_posture(posture) {
-                    connections.require_current_route(route)?;
-                    return Ok(ProviderCall::completed(Err(error), finalization, acquisition));
-                }
+            if let Err(error) = collected.attach_cloud(&self.cloud, &connection, options).await {
+                connections.require_current_route(route)?;
+                return Ok(ProviderCall::completed(Err(error), finalization, acquisition));
             }
             connections.require_current_route(route)?;
             let completed = collected
