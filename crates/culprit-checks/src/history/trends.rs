@@ -330,6 +330,12 @@ pub fn step_kind(a: &Counters, b: &Counters) -> StepKind {
     if shrank || evicted { StepKind::Unknown } else { StepKind::Growth }
 }
 
+/// Whether a statement first ran after a scan. Sources cut the time of the first run to the second, so it ran less than
+/// a second after the time they give.
+pub(super) fn first_ran_after(first_seen: f64, scan: f64) -> bool {
+    first_seen + 1.0 > scan
+}
+
 /// What query `id` ran in a step: its difference, everything for a reset or for an entry the source created afresh in
 /// between, `None` when neither scan can account for it. Never more than the whole database ran in a step whose totals
 /// grew: a statement can't outrun the database, so such a reading is a counter misread, not a run.
@@ -356,7 +362,7 @@ pub fn query_step(
     let step = match a.queries.get(id) {
         Some(&before) => entry_step(kind, before, after, ta, first_seen),
         // Not tracked by the earlier scan: known only when the query first ran after it.
-        None => first_seen.is_some_and(|f| f + 1.0 > ta).then_some(after),
+        None => first_seen.is_some_and(|first| first_ran_after(first, ta)).then_some(after),
     };
     let within = |[time, runs]: [f64; 2]| {
         kind != StepKind::Growth
@@ -386,7 +392,7 @@ fn entry_step(kind: StepKind, before: [f64; 2], after: [f64; 2], ta: f64, first_
         (time.abs() <= SUM_JITTER_MS).then_some([0.0, 0.0])
     } else {
         let created_again = match first_seen {
-            Some(first) => first + 1.0 > ta,
+            Some(first) => first_ran_after(first, ta),
             None => kind == StepKind::Growth,
         };
         created_again.then_some(after)
@@ -715,5 +721,15 @@ mod tests {
         // sum, not what ran.
         assert_eq!(step([4_000.0, 450.0], Some(at("2026-09-20T00:00:00Z"))), None);
         assert_eq!(entry_step(StepKind::Unknown, before, [4_000.0, 450.0], ta, None), None);
+    }
+
+    /// An entry with fewer runs started again, or is a sum that lost a part: only the time of its first run tells.
+    #[test]
+    fn a_first_run_a_whole_second_before_a_scan_came_before_it() {
+        let scan = epoch("2026-10-10T00:00:00Z").unwrap();
+        for (first_seen, after) in [(scan - 1.0, false), (scan - 0.999, true), (scan, true), (scan + 60.0, true)] {
+            let ran = entry_step(StepKind::Unknown, [5_000.0, 500.0], [40.0, 4.0], scan, Some(first_seen));
+            assert_eq!(ran, after.then_some([40.0, 4.0]), "{} s after the scan", first_seen - scan);
+        }
     }
 }

@@ -50,14 +50,17 @@ fn the_callers_threshold_is_used_when_it_can_tell_a_change() {
 /// A statement that joins the list was either too light to be listed before or runs for the first time.
 #[test]
 fn a_statement_is_new_when_its_source_first_saw_it_in_the_recent_period() {
-    let untracked = |listed_from: usize, first_seen| {
+    let late = |listed_from: usize, first_seen| {
         let history = [0, 1, 2].map(|at| {
             let queries = [("known", [10.0, 10.0]), ("late", [5.0 * at as f64, 5.0 * at as f64])];
             scan(at, if at < listed_from { &queries[..1] } else { &queries }, first_seen)
         });
         let (baseline, recent) = default_scan_periods(&history).unwrap();
         let data = from_scans(&history, &baseline, &recent);
-        let late = data.queries.into_iter().find(|query| query.query_id == "late").unwrap();
+        data.queries.into_iter().find(|query| query.query_id == "late").unwrap()
+    };
+    let untracked = |listed_from, first_seen| {
+        let late = late(listed_from, first_seen);
         assert!(late.baseline.is_none() && late.recent.is_some());
         late.untracked.is_some()
     };
@@ -65,5 +68,7 @@ fn a_statement_is_new_when_its_source_first_saw_it_in_the_recent_period() {
     assert!(untracked(1, Some("2026-10-11T09:00:00Z")));
     // Sources report the first run to the second, so just before the scan still belongs to what follows it.
     assert!(!untracked(2, Some("2026-10-11T10:59:59.500Z")));
+    // A whole second before, it had already run, and nothing says how much of its total is recent.
+    assert!(late(2, Some("2026-10-11T10:59:59Z")).recent.is_none());
     assert!(!untracked(2, Some("2026-10-11T11:30:00Z")));
 }

@@ -117,7 +117,6 @@ fn span(points: &[(f64, &Counters)], from: usize, to: usize) -> Span {
             }
         }
         for (id, value) in out.queries.iter_mut() {
-            // Sources report first-seen to the second; an entry created in the scan's own second is new.
             let first = b.meta.get(id).and_then(|m| m.first_seen.as_deref()).and_then(epoch);
             let step = match (a.queries.get(id), b.queries.get(id)) {
                 (_, Some(_)) => trends::query_step(kind, ta, a, b, id, first),
@@ -226,8 +225,10 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
         // A query the source says last ran before the recent period really stopped; one it says first ran after the
         // baseline really is new (pg_stat_statements' stats_since, Query Store's first execution).
         let stopped = meta.and_then(|m| m.last_seen.as_deref()).and_then(epoch).is_some_and(|t| t < points[mid].0);
-        let started =
-            meta.and_then(|m| m.first_seen.as_deref()).and_then(epoch).is_some_and(|t| t + 1.0 >= points[mid].0);
+        let started = meta
+            .and_then(|m| m.first_seen.as_deref())
+            .and_then(epoch)
+            .is_some_and(|first| trends::first_ran_after(first, points[mid].0));
         let untracked = if stopped || (started && b.is_none()) { None } else { untracked };
 
         let shape_before =
