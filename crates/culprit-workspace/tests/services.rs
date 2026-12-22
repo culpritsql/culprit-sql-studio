@@ -443,11 +443,15 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
         #[cfg(feature = "mysql")]
         (include_str!("../../../fixtures/mysql-demo.json"), culprit_mysql_provider::sources::MISC, "config"),
         #[cfg(feature = "mssql")]
-        (include_str!("../../../fixtures/mssql-demo.json"), culprit_mssql_provider::sources::MISC, "config"),
+        (
+            include_str!("../../../fixtures/mssql-demo.json"),
+            std::slice::from_ref(&culprit_mssql_provider::sources::SETTINGS),
+            "config",
+        ),
         #[cfg(feature = "mssql")]
         (
             include_str!("../../../fixtures/mssql-demo.json"),
-            culprit_mssql_provider::sources::SIGNAL_READS,
+            std::slice::from_ref(&culprit_mssql_provider::sources::CONSTRAINTS),
             "untrusted-constraint",
         ),
     ];
