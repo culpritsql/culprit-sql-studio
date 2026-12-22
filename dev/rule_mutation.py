@@ -28,6 +28,8 @@ FLIPS = ((" >= ", " < "), (" <= ", " > "), (" > ", " <= "), (" < ", " >= "), (" 
 CONSTANT = re.compile(r"\s*(?:pub(?:\([a-z]+\))? )?const \w+: (?:f64|u32|u64|i64|usize) = ([\d_]+(?:\.[\d_]+)?)")
 NOT_A_RULE = ("//", "#", "use ", "where", "impl", "assert", "debug_assert")
 TESTS_BEGIN = re.compile(r"^\s*#\[cfg\((?:all\()?test\b")
+TEST_MODULE = re.compile(r"^(?:pub(?:\([a-z]+\))? )?mod \w+ \{$")
+ITEM_ENDS = re.compile(r"^(?:\}|[^\s#/].*[;}]$)")
 
 
 class Change(NamedTuple):
@@ -44,9 +46,14 @@ class Change(NamedTuple):
 
 def changes(path, source, lines=None):
     """Every rule change to try in a file, or only those on the given line numbers."""
+    in_test_item = False
     for number, text in enumerate(source.split("\n"), 1):
-        if TESTS_BEGIN.match(text) and not text.startswith(" "):
-            return
+        if in_test_item or (TESTS_BEGIN.match(text) and not text.startswith(" ")):
+            if TEST_MODULE.match(text):
+                return
+            # A test-only declaration or function may come before the rules, so only skip as far as it goes.
+            in_test_item = not ITEM_ENDS.match(text)
+            continue
         if (lines is not None and number not in lines) or text.strip().startswith(NOT_A_RULE):
             continue
         constant = CONSTANT.match(text)

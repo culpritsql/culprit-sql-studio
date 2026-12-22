@@ -32,6 +32,12 @@ class Rules(unittest.TestCase):
             (8, "<", ">="), (8, "==", "!="), (8, "||", "&&"),
         ])
 
+    def test_a_test_only_item_hides_none_of_the_rules_after_it(self):
+        for item in ("mod tests;", "pub(crate) use other::{\n    a,\n    b,\n};", "fn fixture() -> bool {\n    a > b\n}",
+                     "#[path = \"x.rs\"]\nmod other;"):
+            source = f"#[cfg(test)]\n{item}\n\nconst BAR: u32 = 2;\n"
+            self.assertEqual([change.new for change in mutation.changes("rule.rs", source)], ["7"], item)
+
     def test_a_report_can_be_limited_to_changed_lines(self):
         self.assertEqual(found({3, 12}), [(3, "20", "61")])
 
