@@ -41,10 +41,22 @@ impl<'a, P, C, V, W> PlanReading<'a, QueryStat<P, C, V, W>> {
         permits_table: impl Fn(&str, &str) -> bool,
     ) -> Vec<u32> {
         select(std::iter::once(self), workload, profile, catalog, permits_table)
+            .groups
             .into_iter()
             .flat_map(|group| group.queries)
             .map(|scan| scan.node.id)
             .collect()
+    }
+
+    /// Whether this plan can be judged: no table of unknown size is filtered without an index.
+    pub fn scans_are_sized(
+        self,
+        workload: Option<&Workload<P, C, V, W>>,
+        profile: &culprit_model::Profile,
+        catalog: &impl ScanCatalog,
+        permits_table: impl Fn(&str, &str) -> bool,
+    ) -> bool {
+        select(std::iter::once(self), workload, profile, catalog, permits_table).sized
     }
 }
 
@@ -136,6 +148,13 @@ impl ScanGroup<'_> {
     }
 }
 
+/// What a set of plans says about filtering tables without an index.
+pub struct FilteredScans<'a> {
+    pub groups: Vec<ScanGroup<'a>>,
+    /// False when one of those tables has no known size: only its size could say whether the scan matters.
+    pub sized: bool,
+}
+
 /// A selective scan competes with the full-scan and unused-index diagnoses.
 /// All three consume the same statement positions, node references and catalog.
 pub struct PreparedScans<'a> {
@@ -178,7 +197,7 @@ impl<'a> PreparedScans<'a> {
                 full_scan_queries.push(query);
             }
         }
-        let groups = select(readings.into_iter(), workload, profile, &catalog, permits_table);
+        let groups = select(readings.into_iter(), workload, profile, &catalog, permits_table).groups;
         Ok(Self { catalog, groups, full_scan_queries })
     }
 
@@ -212,10 +231,10 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
     profile: &culprit_model::Profile,
     catalog: &impl ScanCatalog,
     permits_table: impl Fn(&str, &str) -> bool,
-) -> Vec<ScanGroup<'a>> {
-    let Some(workload) = workload else { return Vec::new() };
+) -> FilteredScans<'a> {
+    let mut selected = FilteredScans { groups: Vec::new(), sized: true };
+    let Some(workload) = workload else { return selected };
     let reads_count_examined_rows = profile.statement_metrics().reads == culprit_model::ReadUnit::RowsExamined;
-    let mut groups: Vec<ScanGroup> = Vec::new();
     for PlanReading { position, query, input } in queries {
         let Some(impact) = culprit_check_kit::workload_finding::query_impact(workload, &[query]) else { continue };
         if impact.share < 0.005 {
@@ -249,9 +268,10 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             if !permits_table(&schema, &table) {
                 continue;
             }
-            let rows = scan_rows_in(catalog, node, &schema, &table)
-                .or_else(|| filter_parent.and(node.act_rows).map(|read| read / node.runs()))
-                .unwrap_or(0.0);
+            let size = scan_rows_in(catalog, node, &schema, &table)
+                .or_else(|| filter_parent.and(node.act_rows).map(|read| read / node.runs()));
+            // An unknown size rules nothing out: judge the rest of the scan as if the table were large.
+            let rows = size.unwrap_or(f64::INFINITY);
             // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
             // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
             // This estimate is judged under the snapshot's read units, just like the workload counters below.
@@ -314,14 +334,22 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
                 }
                 keys
             };
+            if size.is_none() {
+                selected.sized = false;
+                continue;
+            }
             let matched = MatchedScan { position, query_id: &query.id, plan, node };
-            match groups.iter_mut().find(|g| g.schema == schema && g.table == table && same_keys(&g.keys, &keys)) {
+            match selected
+                .groups
+                .iter_mut()
+                .find(|g| g.schema == schema && g.table == table && same_keys(&g.keys, &keys))
+            {
                 Some(g) => {
                     if !g.queries.iter().any(|scan| scan.query_id == matched.query_id) {
                         g.queries.push(matched);
                     }
                 }
-                None => groups.push(ScanGroup {
+                None => selected.groups.push(ScanGroup {
                     schema,
                     table,
                     keys,
@@ -332,5 +360,5 @@ pub fn select<'a, P: 'a, C: 'a, V: 'a, W: 'a>(
             }
         }
     }
-    groups
+    selected
 }

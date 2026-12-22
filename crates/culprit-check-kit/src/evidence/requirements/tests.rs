@@ -633,8 +633,9 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         CheckEvidence::Insufficient(reason) if reason == t!("evidence.undeclared")
     ));
 
-    // Foreign keys present -> Available.
+    // Foreign keys present, on tables of known size -> Available.
     let mut with_fk = fields();
+    with_fk.tables = vec![table("orders")];
     with_fk.foreign_keys.push(ForeignKey {
         schema: "app".into(),
         table: "orders".into(),
@@ -645,7 +646,68 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         ref_columns: vec!["id".into()],
         delete_rule: Some("NO ACTION".into()),
     });
-    assert!(matches!(assess_in(&[Requirement::ForeignKeys], &assemble(with_fk), access), CheckEvidence::Available));
+    assert!(matches!(
+        assess_in(&[Requirement::ForeignKeys], &assemble(with_fk.clone()), access),
+        CheckEvidence::Available
+    ));
+    with_fk.tables[0].rows = None;
+    assert!(matches!(
+        assess_in(&[Requirement::ForeignKeys], &assemble(with_fk), access),
+        CheckEvidence::Insufficient(reason) if reason == t!("evidence.tables_unmeasured")
+    ));
+}
+
+/// Rows read in full are judged by the day, so a count with no usable period measures nothing.
+#[test]
+fn full_scans_need_the_period_their_rows_were_counted_over() {
+    let access = EngineAccess::admitted(profile::engine());
+    let assess = |uptime_hours: Option<f64>| {
+        let mut f = fields();
+        f.tables = vec![table("orders")];
+        f.pressure = Some(Pressure { uptime_hours, ..Default::default() });
+        assess_in(&[Requirement::Tables(TableMeasure::Scans)], &assemble(f), access)
+    };
+    assert!(matches!(assess(Some(1.0)), CheckEvidence::Available));
+    for hours in [None, Some(0.5), Some(f64::NAN)] {
+        assert!(
+            matches!(assess(hours), CheckEvidence::Insufficient(reason) if reason == t!("evidence.unmeasured")),
+            "{hours:?}"
+        );
+    }
+}
+
+#[test]
+fn round_trips_need_a_period_and_the_rows_of_every_statement_that_ran() {
+    let access = EngineAccess::admitted(profile::engine());
+    let assess = |window_hours: Option<f64>, second: QueryStat| {
+        let mut f = fields();
+        let mut first = query("q1");
+        first.rows = Some(100.0);
+        f.workload = Some(Workload { window_hours, ..workload(vec![first, second]) });
+        assess_in(&[Requirement::Query(QueryMeasure::RoundTrips)], &assemble(f), access)
+    };
+    let counted = || QueryStat { rows: Some(0.0), ..query("q2") };
+    assert!(matches!(assess(Some(240.0), counted()), CheckEvidence::Available));
+    assert!(matches!(assess(Some(240.0), QueryStat { executions: 0.0, ..query("q2") }), CheckEvidence::Available));
+    assert!(matches!(
+        assess(Some(240.0), query("q2")),
+        CheckEvidence::Queries { assessed, reason: Some(_) } if assessed == ["q1"]
+    ));
+    for hours in [None, Some(0.0)] {
+        assert!(matches!(assess(hours, counted()), CheckEvidence::Insufficient(_)), "{hours:?}");
+    }
+}
+
+#[test]
+fn filtered_scans_fail_closed_until_a_composition_reads_the_plan_and_its_table_sizes() {
+    let access = EngineAccess::admitted(profile::engine());
+    let mut f = fields();
+    f.tables = vec![table("orders")];
+    f.workload = Some(workload(vec![QueryStat { plan: Some(portable_plan()), ..query("q1") }]));
+    let base = assemble(f);
+    let assess = |measure| assess_in(&[Requirement::Query(measure)], &base, access);
+    assert!(matches!(assess(QueryMeasure::Plans), CheckEvidence::Queries { reason: None, .. }));
+    assert!(matches!(assess(QueryMeasure::FilteredScans), CheckEvidence::Insufficient(_)));
 }
 
 #[test]
@@ -751,6 +813,9 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
         }
         fn has_foreign_keys(&self) -> bool {
             self.0.has_foreign_keys()
+        }
+        fn unindexed_foreign_keys_are_sized(&self) -> bool {
+            self.0.unindexed_foreign_keys_are_sized()
         }
         fn has_settings(&self) -> bool {
             self.0.has_settings()

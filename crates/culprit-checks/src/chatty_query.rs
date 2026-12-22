@@ -30,7 +30,7 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut decl = CheckDecl::new(
         CheckId::parse("chatty-query").expect("declared check ID"),
         Category::Queries,
-        &[Requirement::Query(QueryMeasure::Work)],
+        &[Requirement::Query(QueryMeasure::RoundTrips)],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.chatty_query.info.title"),
             description: culprit_model::t!("check.chatty_query.info.description"),

@@ -54,6 +54,8 @@ pub(crate) mod queries;
 pub(crate) mod signals;
 mod sqlite;
 pub mod tuning;
+#[cfg(test)]
+mod unknown_values;
 pub(crate) mod yugabyte;
 
 pub(crate) trait KitCheck: Send + Sync {

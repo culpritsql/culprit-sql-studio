@@ -77,8 +77,12 @@ pub enum Observation {
 #[derive(Clone, Copy, Debug)]
 pub enum QueryMeasure {
     Work,
+    /// How often a statement runs and how many rows each run handles.
+    RoundTrips,
     FamiliesOrPlanCache,
     Plans,
+    /// A plan, and the size of every table that plan filters without an index.
+    FilteredScans,
     CapturedPlans,
     Timeline,
     PlanVariants,
@@ -104,6 +108,7 @@ pub enum TableMeasure {
     Bloat,
     HotUpdates,
     RowSize,
+    /// Rows read in full scans, over a period long enough to give a daily rate.
     Scans,
     Writes,
 }
@@ -126,6 +131,7 @@ pub enum Requirement<'a> {
     Additional(&'a [&'a str]),
     Source(&'a str),
     IndexCatalog,
+    /// The foreign keys, and the size of every table one of them leaves without an index.
     ForeignKeys,
     IndexHistory,
     Query(QueryMeasure),
@@ -194,6 +200,10 @@ pub trait ScanEvidenceSource {
     fn pressure(&self) -> Option<&Pressure>;
     fn deadlocks(&self) -> Option<&DeadlockReport>;
     fn has_foreign_keys(&self) -> bool;
+
+    /// Whether every table with a foreign key that no index serves has a known size.
+    /// Without interpreted indexes a source can only ask it of every table with a key.
+    fn unindexed_foreign_keys_are_sized(&self) -> bool;
     fn has_settings(&self) -> bool;
     fn has_statistics_evidence(&self) -> bool;
     fn has_histograms(&self) -> bool;
@@ -205,6 +215,12 @@ pub trait ScanEvidenceSource {
     /// Whether index-usage counters explicitly cover every read-serving member.
     /// Plain `SnapshotBase` carries no member-scope proof and therefore fails closed (`false`).
     fn index_usage_covers_all_read_members(&self) -> bool {
+        false
+    }
+
+    /// Whether the captured plan of the statement at `position` filters no table of unknown size without an index.
+    /// Only a composition can read the tables and indexes a plan names, so plain `SnapshotBase` fails closed.
+    fn filtered_scans_are_sized(&self, _position: usize, _engine: EngineAccess) -> bool {
         false
     }
 
@@ -481,12 +497,14 @@ pub fn workload_absence_problem<S: ScanEvidenceSource + ?Sized>(s: &S) -> Option
 fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     measure: QueryMeasure,
+    engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
 ) -> Vec<String> {
     let Some(w) = s.workload() else { return Vec::new() };
     w.queries
         .iter()
-        .filter(|q| {
+        .enumerate()
+        .filter(|(position, q)| {
             let costs: Option<&QueryCosts> = q.costs.as_ref().map(AsRef::as_ref);
             match measure {
                 QueryMeasure::Timeline => timeline_is_measured(w.timeline.as_ref(), q.trend.as_ref()),
@@ -510,10 +528,15 @@ fn assessed_query_ids<S: ScanEvidenceSource + ?Sized>(
                 }
                 QueryMeasure::Waits(class) => q.measured_wait_ms(class).is_some(),
                 QueryMeasure::Plans => q.plan.is_some(),
+                QueryMeasure::FilteredScans => q.plan.is_some() && s.filtered_scans_are_sized(*position, engine),
+                QueryMeasure::RoundTrips => {
+                    w.measurement_hours().is_some_and(|hours| hours > 0.0)
+                        && (q.executions <= 0.0 || q.rows_handled_per_execution().is_some())
+                }
                 QueryMeasure::Work | QueryMeasure::FamiliesOrPlanCache | QueryMeasure::CapturedPlans => true,
             }
         })
-        .map(|q| q.id.clone())
+        .map(|(_, q)| q.id.clone())
         .collect()
 }
 
@@ -574,6 +597,9 @@ impl Requirement<'_> {
                     insufficient(t!("evidence.foreign_keys_unestablished"))
                 }
             }
+            Self::ForeignKeys if !s.unindexed_foreign_keys_are_sized() => {
+                insufficient(t!("evidence.tables_unmeasured"))
+            }
             Self::ForeignKeys => Available,
             Self::IndexHistory if !s.index_usage_covers_all_read_members() => {
                 insufficient(t!("evidence.index_usage_scope"))
@@ -582,7 +608,7 @@ impl Requirement<'_> {
                 insufficient(t!("evidence.index_usage_week"))
             }
             Self::IndexHistory => Available,
-            Self::Query(measure) => query(*measure, s, contribution),
+            Self::Query(measure) => query(*measure, s, engine, contribution),
             Self::Tables(measure) => tables(*measure, s),
             Self::Posture(measure) => posture_evidence(*measure, s),
             Self::Statistics => {
@@ -680,6 +706,7 @@ fn assess_observed<S: ScanEvidenceSource + ?Sized>(s: &S, known: bool, names: &[
 fn query<S: ScanEvidenceSource + ?Sized>(
     measure: QueryMeasure,
     s: &S,
+    engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
 ) -> CheckEvidence {
     use CheckEvidence::*;
@@ -718,8 +745,10 @@ fn query<S: ScanEvidenceSource + ?Sized>(
     if let Some(reason) = source_failed(s, detail_sources) {
         return Insufficient(reason);
     }
-    let assessed = assessed_query_ids(s, measure, contribution);
-    if matches!(measure, QueryMeasure::Work | QueryMeasure::Histograms) && assessed.len() == query_count {
+    let assessed = assessed_query_ids(s, measure, engine, contribution);
+    if matches!(measure, QueryMeasure::Work | QueryMeasure::RoundTrips | QueryMeasure::Histograms)
+        && assessed.len() == query_count
+    {
         Available
     } else if assessed.len() == query_count {
         Queries { assessed, reason: None }
@@ -742,6 +771,13 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S) -> Check
         return Unavailable(reason);
     }
     let complete = !s.tables_empty() && s.all_tables_measured(measure);
+    let uptime_hours = s.pressure().and_then(|pressure| pressure.uptime_hours);
+    if complete
+        && matches!(measure, TableMeasure::Scans)
+        && crate::settings::counter_days_for_rate(uptime_hours).is_none()
+    {
+        return Insufficient(t!("evidence.unmeasured"));
+    }
     if complete
         || (s.tables_empty()
             && [sources::TABLES, sources::CATALOG]
@@ -807,6 +843,13 @@ impl ScanEvidenceSource for SnapshotBase {
 
     fn has_foreign_keys(&self) -> bool {
         !self.fields().foreign_keys.is_empty()
+    }
+
+    fn unindexed_foreign_keys_are_sized(&self) -> bool {
+        self.fields()
+            .foreign_keys
+            .iter()
+            .all(|key| self.table(&key.schema, &key.table).is_some_and(|table| table.rows.is_some()))
     }
 
     fn has_settings(&self) -> bool {

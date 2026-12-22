@@ -23,13 +23,24 @@ pub struct KeyRead<'a, Query> {
 
 /// Missing measurements cannot prove rates. Contradictory catalog rows
 /// cannot identify either endpoint of a relationship at all.
-pub(crate) fn observed_keys<'a>(
+pub fn observed_keys<'a>(
     keys: &'a [ForeignKey],
     constraints: &'a [culprit_model::catalog::ConstraintIssue],
     ambiguous: impl Fn(&str, &str) -> bool,
 ) -> impl Iterator<Item = &'a ForeignKey> {
     enforced_foreign_keys(keys, constraints)
         .filter(move |key| !ambiguous(&key.schema, &key.table) && !ambiguous(&key.ref_schema, &key.ref_table))
+}
+
+/// Whether every table with a key that no index serves has a known size. Such a key is reported by its table's
+/// size (given with whether the table is a partition, which is judged through its parent), so without one it is
+/// neither reported nor cleared.
+pub fn unindexed_keys_are_sized<'a>(
+    keys: impl Iterator<Item = &'a ForeignKey>,
+    table: impl Fn(&ForeignKey) -> Option<(bool, Option<f64>)>,
+    indexed: impl Fn(&ForeignKey) -> bool,
+) -> bool {
+    keys.filter(|key| table(key).is_none_or(|(partition, rows)| !partition && rows.is_none())).all(indexed)
 }
 
 pub struct ForeignKeyCheck<'a, Covered> {
@@ -1318,4 +1329,42 @@ fn reads_whole(
         }
         (n.kind == culprit_model::plan::NodeKind::Scan && by_key(n)) || searches_past_key(n)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForeignKey, unindexed_keys_are_sized};
+
+    #[test]
+    fn only_an_unindexed_key_needs_the_size_of_its_table() {
+        let key = |table: &str| ForeignKey {
+            schema: "app".into(),
+            table: table.into(),
+            name: format!("fk_{table}"),
+            columns: vec!["order_id".into()],
+            ref_schema: "app".into(),
+            ref_table: "orders".into(),
+            ref_columns: vec!["id".into()],
+            delete_rule: None,
+        };
+        let sized = |table: &str, indexed: bool| {
+            unindexed_keys_are_sized(
+                [key(table)].iter(),
+                |key| match key.table.as_str() {
+                    "empty" => Some((false, Some(0.0))),
+                    "uncounted" => Some((false, None)),
+                    "uncounted_partition" => Some((true, None)),
+                    _ => None,
+                },
+                |_| indexed,
+            )
+        };
+        for table in ["empty", "uncounted_partition"] {
+            assert!(sized(table, false), "{table}");
+        }
+        for table in ["uncounted", "not_in_the_catalog"] {
+            assert!(sized(table, true), "{table}");
+            assert!(!sized(table, false), "{table}");
+        }
+    }
 }

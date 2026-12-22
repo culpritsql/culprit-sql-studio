@@ -30,6 +30,18 @@ pub(crate) fn foreign_key_coverage<'a>(
     }
 }
 
+pub(crate) fn unindexed_foreign_keys_are_sized(snapshot: &Snapshot) -> bool {
+    use culprit_model::catalog::TableMatch;
+    let keys = portable::observed_keys(&snapshot.foreign_keys, &snapshot.constraints, |schema, table| {
+        crate::TableStat::lookup(&snapshot.tables, schema, table) == Some(TableMatch::Ambiguous)
+    });
+    portable::unindexed_keys_are_sized(
+        keys,
+        |key| snapshot.table(&key.schema, &key.table).map(|row| (row.partition_of.is_some(), row.rows)),
+        |key| fk_is_indexed(snapshot, key),
+    )
+}
+
 /// The unindexed-fk findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {

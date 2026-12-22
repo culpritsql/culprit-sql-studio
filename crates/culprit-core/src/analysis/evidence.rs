@@ -65,6 +65,14 @@ impl ScanEvidenceSource for Snapshot {
         !self.foreign_keys.is_empty()
     }
 
+    fn unindexed_foreign_keys_are_sized(&self) -> bool {
+        crate::analysis::indexes::unindexed_foreign_keys_are_sized(self)
+    }
+
+    fn filtered_scans_are_sized(&self, position: usize, engine: EngineAccess) -> bool {
+        crate::analysis::indexes::filtered_scans_are_sized(self, position, engine)
+    }
+
     fn has_settings(&self) -> bool {
         !self.settings.is_empty()
     }
