@@ -174,7 +174,7 @@ pub(super) async fn verify_route(
 }
 
 fn native_clock_follows_login(login: &str, ready: &str) -> bool {
-    let parse = |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok();
+    let parse = culprit_model::time::parse_local_time;
     parse(login).zip(parse(ready)).is_some_and(|(login, ready)| ready > login)
 }
 impl Drop for FixtureRequest {

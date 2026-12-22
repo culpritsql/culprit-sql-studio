@@ -393,8 +393,8 @@ fn log_position(value: &str) -> bool {
 pub fn local_time(value: &str) -> bool {
     use chrono::{Datelike, Timelike};
     value.len() <= 27
-        && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
-            .is_ok_and(|at| (1753..=9999).contains(&at.year()) && at.nanosecond().is_multiple_of(100))
+        && culprit_model::time::parse_local_time(value)
+            .is_some_and(|at| (1753..=9999).contains(&at.year()) && at.nanosecond().is_multiple_of(100))
 }
 
 fn valid_counter(value: &str) -> bool {

@@ -166,7 +166,7 @@ impl MssqlSessionTimeTokens {
 fn native_local_time(value: &str) -> bool {
     // The native datetime2 projection has at most seven fractional digits. Bounded parsing cannot truncate
     // excess precision or accept an offset that the source never supplied.
-    (19..=27).contains(&value.len()) && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+    (19..=27).contains(&value.len()) && culprit_model::time::valid_local_time(value)
 }
 
 fn native_connection_token(value: &str) -> bool {

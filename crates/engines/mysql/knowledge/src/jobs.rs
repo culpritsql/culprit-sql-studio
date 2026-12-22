@@ -196,14 +196,13 @@ fn native_local_time(value: &str) -> bool {
         return false;
     };
     let (seconds, fraction) = time.split_once('.').map_or((time, None), |(secs, fraction)| (secs, Some(fraction)));
-    if value.len() > 64
-        || date.len() != 10
+    if date.len() != 10
         || seconds.len() != 8
         || fraction.is_some_and(|digits| digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()))
     {
         return false;
     }
-    chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+    culprit_model::time::valid_local_time(value)
 }
 
 impl MysqlScheduledEvent {

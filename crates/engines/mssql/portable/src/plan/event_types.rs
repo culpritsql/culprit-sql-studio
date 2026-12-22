@@ -8,7 +8,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::native_clock::{canonical_time, digest, unsigned_decimal};
+use super::native_clock::{canonical_time, digest, unsigned_decimal, valid_local_time};
 
 const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
 
@@ -133,8 +133,7 @@ fn valid_timestamp(value: &str) -> bool {
         && (MssqlExtendedEventObservation::qualified_timestamp(value).is_some()
             || (value.split_once('.').is_none_or(|(_, fraction)| {
                 !fraction.is_empty() && fraction.len() <= 9 && fraction.bytes().all(|byte| byte.is_ascii_digit())
-            }) && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
-                .is_ok_and(|at| at.and_utc().timestamp_subsec_nanos() < 1_000_000_000)))
+            }) && valid_local_time(value)))
 }
 fn native_int(value: &str) -> bool {
     value.len() <= 10 && value.parse::<i32>().is_ok_and(|number| number >= 0 && number.to_string() == value)

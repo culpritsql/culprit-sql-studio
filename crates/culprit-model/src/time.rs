@@ -176,8 +176,14 @@ pub fn canonical_local_time(at: &str) -> Option<String> {
 
 const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
-fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
-    (at.len() <= 64).then(|| chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok()).flatten()
+/// A clock an engine sent without an offset. It has its own type, so it can't pass for a UTC moment.
+pub fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
+    use chrono::Timelike as _;
+    if at.len() > crate::MAX_INSTANT_BYTES {
+        return None;
+    }
+    // Second 60 is refused here for the same reason as in a UTC moment.
+    chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok().filter(|time| time.nanosecond() < 1_000_000_000)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -422,6 +428,17 @@ pub enum SourceContinuity {
 mod tests {
     use super::*;
     use crate::EngineId;
+
+    #[test]
+    fn a_clock_without_an_offset_and_a_utc_moment_are_never_read_as_each_other() {
+        let clock = "2026-01-02T03:04:05.25";
+        assert_eq!(canonical_local_time(clock).as_deref(), Some("2026-01-02T03:04:05.250"));
+        assert!(parse_utc_instant(clock).is_err());
+        let long = format!("2026-01-02T03:04:05.{}", "0".repeat(50));
+        for other in ["2026-01-02T03:04:05Z", "2026-01-02T03:04:05+02:00", "2026-01-02T03:04:60", &long] {
+            assert!(!valid_local_time(other), "{other}");
+        }
+    }
 
     #[test]
     fn observation_bounds_compare_instants_and_keep_the_original_wire_spelling() {

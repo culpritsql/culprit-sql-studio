@@ -243,8 +243,7 @@ fn association(row: &NativeRow, session: &str, request: &str, requested: &str) -
     ) else {
         return Ok(RequestGrantAssociation::InsufficientEvidence);
     };
-    let parse =
-        |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data());
+    let parse = |value: &str| culprit_model::time::parse_local_time(value).ok_or_else(invalid_data);
     let login = parse(&login)?;
     let start = parse(&start)?;
     let requested = parse(requested)?;

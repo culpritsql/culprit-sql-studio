@@ -2,7 +2,7 @@
 //! Whole-catalog allocation proves a quantity only. Transaction evidence also requires matching roles.
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Utc};
 use culprit_model::{
     Counter, SourceState, StateSourceCoverage,
     time::{ObservationBounds, parse_utc_instant},
@@ -208,8 +208,7 @@ fn allocation_before(before: &Point<'_, Allocation>, after: &Point<'_, Allocatio
 
 fn transaction_before(before: &Point<'_, Transaction<'_>>, after: &Point<'_, Transaction<'_>>) -> bool {
     let parse = |point: &Point<'_, Transaction<'_>>| {
-        NaiveDateTime::parse_from_str(&point.value.transaction.observed_time_without_offset, "%Y-%m-%dT%H:%M:%S%.f")
-            .ok()
+        culprit_model::time::parse_local_time(&point.value.transaction.observed_time_without_offset)
     };
     after.context.matches_earlier_scope(&before.context)
         && parse(before).zip(parse(after)).is_some_and(|(before, after)| before < after)

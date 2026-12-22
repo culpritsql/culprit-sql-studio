@@ -67,8 +67,7 @@ fn deadlock_graphs(
             .map(|at| {
                 canonical_time(at).or_else(|error| {
                     let Some(offset) = clock else { return Err(error) };
-                    let at = chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f")
-                        .ok()
+                    let at = culprit_model::time::parse_local_time(at)
                         .and_then(|local| local.and_local_timezone(offset).single())
                         .ok_or(error)?;
                     canonical_time(&at.to_rfc3339())

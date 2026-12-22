@@ -66,9 +66,7 @@ impl DerivedInputReference {
                     && ObservationBounds::new(&catalog.observed_from, &catalog.observed_until).is_some()
                     && catalog.native_time.as_ref().is_none_or(|time| match time {
                         DerivedCatalogTime::Utc { at } => valid_derived_utc(at),
-                        DerivedCatalogTime::NativeWithoutOffset { at } => {
-                            at.len() <= 64 && chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
-                        }
+                        DerivedCatalogTime::NativeWithoutOffset { at } => culprit_model::time::valid_local_time(at),
                     })
             })
     }

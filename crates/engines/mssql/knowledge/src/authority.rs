@@ -87,7 +87,7 @@ pub(crate) fn guid_shape(value: &str) -> bool {
         })
 }
 
-/// A native SQL datetime with no offset. Appending Z here checks calendar syntax only.
+/// A native SQL datetime with no offset.
 pub(crate) fn native_clock(value: &str) -> bool {
     native_datetime(value, "1753", 7)
 }
@@ -101,7 +101,7 @@ pub(crate) fn native_datetime(value: &str, minimum_year: &str, fractional_digits
         && matches!(value.as_bytes().get(17), Some(b'0'..=b'5'))
         && (fraction.is_empty()
             || matches!(fraction, [b'.', digits @ ..] if !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)))
-        && UtcInstant::parse(&format!("{value}Z")).is_ok()
+        && culprit_model::time::valid_local_time(value)
 }
 
 pub(crate) fn ordered(start: &UtcInstant, end: &UtcInstant) -> bool {

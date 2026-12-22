@@ -62,8 +62,7 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, selection: Selection) -> 
 fn transaction(row: &NativeRow) -> Result<MssqlCleanupTransaction> {
     let begin = native_time(&text(row, "transaction_generation")?)?;
     let now = native_time(&text(row, "native_observed_at")?)?;
-    let parse =
-        |value: &str| chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").map_err(|_| invalid_data());
+    let parse = |value: &str| culprit_model::time::parse_local_time(value).ok_or_else(invalid_data);
     let elapsed = parse(&now)? - parse(&begin)?;
     Ok(MssqlCleanupTransaction {
         session: NativeActivityIdentity {

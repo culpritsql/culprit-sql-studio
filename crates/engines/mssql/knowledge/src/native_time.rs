@@ -18,9 +18,8 @@ pub(crate) fn conservative_offset_free_age_days(without_offset: &str, observed_u
         return None;
     }
     let observed = culprit_model::parse_utc_instant(observed_utc).ok()?;
-    let naive = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f"))
-        .ok()?;
+    let naive = culprit_model::time::parse_local_time(trimmed)
+        .or_else(|| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f").ok())?;
     let raw_secs = observed.naive_utc().signed_duration_since(naive).num_seconds();
     if raw_secs < -MAX_LOCAL_AHEAD_OF_UTC_SECS {
         return None;

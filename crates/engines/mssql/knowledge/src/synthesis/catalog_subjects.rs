@@ -2,7 +2,6 @@
 //! display names never repair a generation or parent mismatch.
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::NaiveDateTime;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::DatasetFields;
 
@@ -36,10 +35,7 @@ struct Parent<'a> {
     name: Option<&'a str>,
 }
 
-/// Parse an offset-free SQL Server catalog timestamp (`%Y-%m-%dT%H:%M:%S%.f`).
-pub(super) fn local_timestamp(value: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").ok()
-}
+pub(super) use culprit_model::time::parse_local_time as local_timestamp;
 
 /// Cross-dataset coherence tracker for retained SQL Server catalog objects and columns.
 #[derive(Default)]

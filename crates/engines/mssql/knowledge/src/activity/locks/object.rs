@@ -27,7 +27,7 @@ impl MssqlObjectLockResource {
             && self.database_id <= i16::MAX as u32
             && self.subtype.as_deref().is_none_or(|value| text(value, 240, true))
             && self.description.as_deref().is_none_or(|value| text(value, 1024, true))
-            && self.created_without_offset.as_deref().is_none_or(native_datetime)
+            && self.created_without_offset.as_deref().is_none_or(culprit_model::time::valid_local_time)
             && self
                 .associated_entity_id
                 .parse::<i32>()
@@ -47,7 +47,7 @@ pub struct MssqlLockTransaction {
 }
 impl MssqlLockTransaction {
     pub fn is_valid(&self) -> bool {
-        count(&self.id, true) && native_datetime(&self.begun_without_offset)
+        count(&self.id, true) && culprit_model::time::valid_local_time(&self.begun_without_offset)
     }
 }
 /// Original native waiting-task pointer joined to this requested lock owner address.
@@ -314,10 +314,6 @@ fn count(value: &str, positive: bool) -> bool {
 }
 fn text(value: &str, max: usize, empty: bool) -> bool {
     (empty || !value.is_empty()) && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-fn native_datetime(value: &str) -> bool {
-    value.len() <= 64 && chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
 }
 
 fn address(value: &str) -> bool {
