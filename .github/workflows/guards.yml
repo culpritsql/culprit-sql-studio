@@ -1,0 +1,113 @@
+name: Guards
+
+# The checks that keep the architecture in place. Unlike CI, every push to main gets its own complete run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Read-only token, no secrets; third-party actions are pinned to commit SHAs (the comment says which tag).
+permissions:
+  contents: read
+
+concurrency:
+  group: guards-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CULPRIT_KEYCHAIN: "off"
+
+jobs:
+  fmt:
+    name: Format and repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Budgets compare each limit with every one committed before it.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Budgets only go down
+        run: |
+          python3 -B -m unittest discover -s dev -p test_budgets.py
+          python3 -B dev/budgets.py
+      - name: Python tooling and translation freshness
+        run: |
+          python3 -B -m unittest discover -s dev -p test_catalog.py
+          python3 -B -m unittest discover -s dev -p test_smoke_providers.py
+          python3 -B -m unittest discover -s dev -p test_mysql_replication_fixture.py
+          python3 -B -m unittest discover -s dev -p test_check_boundaries.py
+          python3 -B dev/warehouse-read-boundary.py --self-test
+          python3 -B -m unittest discover -s dev -p test_generated_bindings.py
+          python3 -B -m unittest discover -s dev -p test_dependency_page.py
+          python3 -B -m unittest discover -s dev -p test_coverage.py
+          python3 -B -m unittest discover -s dev -p test_rule_mutation.py
+          python3 -B dev/dependency_page.py --check
+          python3 -B -m unittest discover -s dev -p test_browser_builders.py
+          python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+          python3 dev/catalog.py stale --check
+          python3 -B dev/catalog.py ownership --check
+
+  boundaries:
+    name: Package boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: python3 -B dev/check-boundaries.py
+
+  # A report for now: it says which changed rules no test of their owner noticed, and doesn't fail over them.
+  rules:
+    name: Changed rules (report)
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      # Start from the last commit that got a complete run, so a failed one leaves no gap.
+      - name: Find where the last report ended
+        id: last
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          since=$(git rev-parse HEAD^1)
+          if [ "$EVENT" = push ]; then
+            for commit in $(gh run list --workflow guards.yml --branch main --event push --status success --limit 100 \
+                --json headSha --jq '.[].headSha'); do
+              if [ "$commit" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$commit" HEAD; then
+                since=$commit
+                break
+              fi
+            done
+          fi
+          echo "since=$since" >> "$GITHUB_OUTPUT"
+      - name: Change each edited rule and run its owner's tests
+        env:
+          SINCE: ${{ steps.last.outputs.since }}
+        run: python3 -B dev/rule_mutation.py --since "$SINCE" --minutes 45
