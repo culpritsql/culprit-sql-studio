@@ -7,14 +7,14 @@ import { DeadlockViewer } from "@culpritsql/plan-viewer";
 import type { Deadlock } from "../gen/Deadlock";
 import type { DeadlockPattern } from "../gen/DeadlockPattern";
 import type { DeadlockProcess } from "../gen/DeadlockProcess";
-import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
-import { api, errorMessage, operationError, type ApiError } from "../lib/api";
+import { api, errorMessage, type ApiError } from "../lib/api";
 import { useHotkeys } from "../lib/hotkeys";
-import { t } from "../lib/i18n";
+import { t, useLanguage } from "../lib/i18n";
 import "../lib/clipboard";
 import { currentReport, shownConnection, toast, useStore } from "../lib/store";
 import { openFinding } from "../lib/navigation";
+import { useResource } from "../lib/use-resource";
 import { keys } from "../lib/keys";
 import { count, when } from "../lib/format";
 import { slot, withElements } from "../lib/message-parts";
@@ -43,8 +43,6 @@ function rangeLabel(hours: number): string {
   return hours === 168 ? t("ui.deadlocks.range.week") : t("ui.deadlocks.range.day");
 }
 
-type Load = { status: "loading" } | { status: "ready"; report: DeadlockReport } | { status: "error"; error: ApiError; nativeDetail?: string };
-
 /** A deadlock's time as people read it; a record without one says so rather than showing nothing. */
 function deadlockTime(iso: string | null): { short: string; full: string } {
   return iso ? when(iso) : { short: t("ui.deadlocks.time_unknown"), full: t("ui.deadlocks.time_unknown_full") };
@@ -62,7 +60,6 @@ function victimText(p: DeadlockProcess): string {
 export default function Deadlocks({ connection, engine, takeOpenRequest }: { connection: string; engine: Engine; takeOpenRequest: () => boolean }) {
   const [hours, setHours] = useState<number>(24);
   const requestedRange = useRef<number | null>(null);
-  const [load, setLoad] = useState<Load>({ status: "loading" });
   const [pasted, setPasted] = useState<Deadlock[]>([]);
   const [pasteError, setPasteError] = useState<ApiError | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -70,30 +67,18 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   const report = useStore(currentReport);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoad({ status: "loading" });
-    let askedFor = false;
-    api()
-      .then((client) => {
-        if (cancelled) return;
-        const opened = takeOpenRequest();
-        askedFor = opened || requestedRange.current === hours;
-        requestedRange.current = null;
-        return client.deadlocks(shownConnection(connection), hours, askedFor);
-      })
-      .then((r) => { if (!cancelled && r) setLoad({ status: "ready", report: r }); })
-      .catch((e) => {
-        if (cancelled) return;
-        const { error, nativeDetail } = operationError(e);
-        setLoad({ status: "error", error, nativeDetail: askedFor ? nativeDetail : undefined });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, hours, takeOpenRequest]);
+  const language = useLanguage();
+  const period = useMemo(() => ({ connection, hours, language }), [connection, hours, language]);
+  const load = useResource(period, async ({ connection, hours }, signal) => {
+    const client = await api(signal);
+    const opened = takeOpenRequest();
+    const askedFor = opened || requestedRange.current === hours;
+    requestedRange.current = null;
+    return client.deadlocks(shownConnection(connection), hours, askedFor);
+  });
+  const history = load.status === "ready" ? load.value : null;
 
-  const all = useMemo(() => [...pasted, ...(load.status === "ready" ? load.report.deadlocks : [])], [pasted, load]);
+  const all = useMemo(() => [...pasted, ...(history?.deadlocks ?? [])], [pasted, history]);
   const current = all.find((d) => d.id === selected) ?? all[0] ?? null;
 
   const explain = useCallback(async (text: string) => {
@@ -143,9 +128,9 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   };
 
   const findingTitle = (id: string | null) => (id ? report?.findings.find((f) => f.id === id)?.title ?? null : null);
-  const databaseScope = load.status === "ready" && databaseDeadlockGraphCount(load.report) !== null;
-  const limited = load.status === "ready" ? emptyRetainedWindow(load.report) : null;
-  const counted = load.status === "ready" && databaseScope ? load.report.counted : null;
+  const databaseScope = !!history && databaseDeadlockGraphCount(history) !== null;
+  const limited = history && emptyRetainedWindow(history);
+  const counted = history && databaseScope ? history.counted : null;
   const CountedDetails = enginePanels(engine)?.CountedDeadlockDetails;
 
   return (
@@ -176,7 +161,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
         </span>
       </div>
 
-      {load.status === "ready" && all.length > 0 && <DeadlockScopeNotice report={load.report} />}
+      {history && all.length > 0 && <DeadlockScopeNotice report={history} />}
 
       {pasteError && (
         <div className="dl-inline-note" role="alert">
@@ -200,8 +185,8 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
         </div>
       ) : all.length === 0 ? (
         <div className="dl-empty">
-          {load.status === "ready" && !databaseScope ? (
-            <DeadlockUnavailableHistory report={load.report} />
+          {history && !databaseScope ? (
+            <DeadlockUnavailableHistory report={history} />
           ) : limited ? (
             <>
               <Info size={22} />
@@ -213,12 +198,12 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
               <div className="dl-counter">
                 <span className="dl-counter-value">{count(counted)}</span>
                 <span className="dl-counter-label">
-                  {load.status === "ready" && load.report.counted_since
-                    ? t("ui.deadlocks.counted_since", { n: counted, time: deadlockTime(load.report.counted_since).short })
+                  {history?.counted_since
+                    ? t("ui.deadlocks.counted_since", { n: counted, time: deadlockTime(history.counted_since).short })
                     : t("ui.deadlocks.counted", { n: counted })}
                 </span>
               </div>
-              {load.status === "ready" && CountedDetails && <CountedDetails report={load.report} />}
+              {history && CountedDetails && <CountedDetails report={history} />}
             </>
           ) : (
             <>
@@ -226,14 +211,14 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
               {/* A counter covers the time since statistics were reset, not the selected range. */}
               <h3>
                 {counted != null
-                  ? load.status === "ready" && load.report.counted_since
-                    ? t("ui.deadlocks.none_since_reset_at", { time: deadlockTime(load.report.counted_since).short })
+                  ? history?.counted_since
+                    ? t("ui.deadlocks.none_since_reset_at", { time: deadlockTime(history.counted_since).short })
                     : t("ui.deadlocks.none_since_reset")
                   : hours === 168
                     ? t("ui.deadlocks.none_in_week")
                     : t("ui.deadlocks.none_in_day")}
               </h3>
-              <p className="muted">{load.status === "ready" && load.report.note ? load.report.note : t(evidencePresentation(engine).deadlock_source)}</p>
+              <p className="muted">{history?.note ? history.note : t(evidencePresentation(engine).deadlock_source)}</p>
             </>
           )}
           <DropZone onText={explain} />
@@ -265,7 +250,7 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
                 </button>
               );
             })}
-            {load.status === "ready" && load.report.note && <p className="dl-list-note muted">{load.report.note}</p>}
+            {history?.note && <p className="dl-list-note muted">{history.note}</p>}
           </div>
           {current && (
             <DeadlockViewer

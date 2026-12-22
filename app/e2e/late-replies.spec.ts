@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { changeLanguageUnderDialog, openConnection, waitForReport } from "./demo";
 
-type Method = "changes" | "drift" | "lintSql";
+type Method = "changes" | "deadlocks" | "drift" | "lintSql";
 declare global {
   interface Window { reads: number; settleFirstRead: (fail: boolean) => Promise<unknown> }
 }
@@ -45,6 +45,13 @@ const views: { method: Method; open: (page: Page) => Promise<void>; answer: stri
     open: (page) => page.evaluate(async (path) => {
       const { openChanges } = await import(path) as typeof import("../src/lib/navigation");
       openChanges();
+    }, "/src/lib/navigation.ts"),
+  },
+  {
+    method: "deadlocks", answer: ".dl-item[data-id]",
+    open: (page) => page.evaluate(async (path) => {
+      const { openDeadlockGraphs } = await import(path) as typeof import("../src/lib/navigation");
+      openDeadlockGraphs();
     }, "/src/lib/navigation.ts"),
   },
   {
