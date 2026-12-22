@@ -535,11 +535,7 @@
   }
 }
 
-/* Agent access: a quiet chip {
-  position: relative;
-  display: inline-flex;
-}
-
+/* Agent access: a quiet chip that opens a menu. */
 .agent-chip {
   display: inline-flex;
   align-items: center;
@@ -568,38 +564,7 @@
   border-color: color-mix(in srgb, var(--medium) 40%, var(--border));
 }
 
-.agent-option {
-  display: grid;
-  grid-template-columns: 16px 1fr;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  text-align: start;
-  font-size: var(--fs-meta);
-}
-
-.agent-option:hover,
-.agent-option:focus-visible {
-  background: var(--hover);
-}
-
-.agent-option > span:last-child {
-  display: grid;
-  gap: 2px;
-}
-
-.agent-option .muted {
-  font-size: var(--fs-micro);
-  line-height: 1.4;
-}
-
-.agent-check {
-  color: var(--link);
-  padding-top: 1px;
-}
-
 /* Menu items show focus as a selected row, not a ring. */
-.agent-option:focus-visible,
 .share-item:focus-visible {
   outline: none;
   background: var(--active);

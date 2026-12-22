@@ -42,6 +42,15 @@ function offScale(property: string, allowed: (value: string) => boolean): string
   return declarations(property).filter(({ value }) => !allowed(value)).map(({ at, value }) => `${at} ${property}: ${value}`);
 }
 
+test("no stylesheet comment holds a rule, so an unclosed one can't switch rules off", () => {
+  const holding = [...files(SRC, /\.css$/), ...files(VIEWER, /\.css$/)].flatMap((path) => {
+    const css = readFileSync(path, "utf8");
+    return [...css.matchAll(/\/\*[\s\S]*?(?:\*\/|$)/g)].filter(([comment]) => comment.includes("{"))
+      .map((comment) => `${relative(SRC, path)}:${css.slice(0, comment.index).split("\n").length} ${comment[0].split("\n")[0]}`);
+  });
+  expect(holding).toEqual([]);
+});
+
 test("every font size is a step of the type scale", () => {
   const allowed = (value: string) => /^var\(--fs-[a-z0-9-]+\)$/.test(value) || ["inherit", "1em", "100%"].includes(value);
   expect(offScale("font-size", allowed)).toEqual([]);
