@@ -11,12 +11,10 @@ use crate::Session;
 use crate::activity::{ActivityWaitOwner, LockWait, TransactionWaitOwner};
 
 mod activity;
-mod focus;
 pub mod output;
 mod participants;
 pub mod queue;
 pub use activity::from_activity;
-pub use focus::FocusedRoot;
 
 /// The authenticated owner and stream membership are established when the native frame is opened.
 /// Only a settled original and complete read can support additional same-point lock conclusions.

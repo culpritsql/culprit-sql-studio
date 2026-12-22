@@ -1,0 +1,235 @@
+//! An engine that doesn't exist, so the blocking rules are tested without any real engine's words.
+
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, EngineId, MeasurementScope,
+    NativeActivityIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, StateSourceCoverage,
+    identity::{BlockingRequestState, DatabaseIdentity, FocusedRequestBinding, FocusedRequestMembership},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+};
+use culprit_protocol::{
+    ActivityBlockingStatus, ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef,
+    NativeReadContext, NativeRecordIdentity, REPRESENTATION_VERSION, SourcePartition, TelemetryStream,
+    activity::{
+        ActivityBlockingFocusResult, ActivityIndex, ActivityLock, ActivityRequestFocus, ActivitySessionContext,
+        ActivityWait, BlockingClosureDescription, BlockingClosureStatus, LockWait, NativeSessionDetails, RequestPoint,
+    },
+    batch_id,
+    blocking::{BlockingClassifier, ClassifiedLockKind, HeadKind, LockScope},
+};
+
+pub(super) struct MadeUpEngine;
+
+impl BlockingClassifier for MadeUpEngine {
+    fn session_wait_reports_lock_type(&self) -> bool {
+        true
+    }
+
+    fn classify_head_state(&self, state: &str, has_transaction_ms: bool) -> HeadKind {
+        match state {
+            "parked" if has_transaction_ms => HeadKind::IdleInTransaction,
+            "parked in transaction" => HeadKind::IdleInTransaction,
+            "parked" => HeadKind::Idle,
+            _ => HeadKind::Running,
+        }
+    }
+
+    fn classify_lock(
+        &self,
+        wait_type: Option<&str>,
+        mode: Option<&str>,
+        resource: Option<&str>,
+    ) -> Option<ClassifiedLockKind> {
+        match (wait_type, mode, resource) {
+            (Some("CUSTOM_READ_LOCK"), _, _) => Some(ClassifiedLockKind::Shared(LockScope::Row)),
+            (_, Some("CUSTOM_WRITE"), Some("TABLE")) => Some(ClassifiedLockKind::Exclusive(LockScope::Table)),
+            (_, Some(other), _) => Some(ClassifiedLockKind::NamedMode(other.to_string())),
+            _ => None,
+        }
+    }
+
+    fn is_lock_wait_type(&self, wait_type: &str) -> bool {
+        wait_type.starts_with("CUSTOM_")
+    }
+
+    fn is_reader_lock_wait(&self, wait_type: &str) -> bool {
+        wait_type == "CUSTOM_READ_LOCK"
+    }
+
+    fn idle_in_transaction_prevention_advice(&self) -> String {
+        "Configure custom_idle_tx_timeout.".into()
+    }
+
+    fn reader_lock_advice(&self) -> Option<String> {
+        Some("Enable snapshot readers on the custom engine.".into())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct Details;
+
+impl NativeSessionDetails for Details {
+    fn fits_engine(&self, _: &EngineId) -> bool {
+        true
+    }
+    fn is_valid_in(&self, _: &ActivitySessionContext<Self>, _: &ActivityKey, _: bool) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct Lock;
+
+impl ActivityLock for Lock {
+    fn is_valid_for_lock(&self, _: &ActivityKey, _: &LockWait<Self>) -> bool {
+        true
+    }
+}
+
+pub(super) type Point = RequestPoint<Details, Lock>;
+
+/// A session running one statement.
+pub(super) fn request(id: &str) -> Point {
+    Point {
+        session_context: None,
+        blocking_status: ActivityBlockingStatus::Known,
+        waiting_on_lock: Some(false),
+        key: ActivityKey {
+            session: NativeActivityIdentity { id: id.into(), generation: format!("login-{id}") },
+            request: Some(NativeActivityIdentity { id: "1".into(), generation: format!("request-{id}") }),
+            transaction: None,
+        },
+        idle: false,
+        scope: ActivityScopeBasis::RequestDatabase,
+        state: "busy".into(),
+        database: Some("shop".into()),
+        command: None,
+        last_request_age_ms: None,
+        open_transactions: None,
+        elapsed_ms: Some("4000".into()),
+        transaction_age_ms: None,
+        session_counters: Default::default(),
+        request_counters: Some(Default::default()),
+        wait: None,
+        query_hash: None,
+        statement_identity: Some(NativeIdentity::new(format!("statement-{id}"))),
+        client: None,
+        statement: DefinitionPayload::from_redacted_text(format!("SELECT {id}")),
+        statement_maintenance: None,
+    }
+}
+
+/// A connected session that isn't running anything.
+pub(super) fn idle_session(id: &str) -> Point {
+    let mut point = request(id);
+    point.key.request = None;
+    point.idle = true;
+    point.scope = ActivityScopeBasis::SessionDatabase;
+    point.state = "parked".into();
+    point.request_counters = None;
+    point.statement_identity = None;
+    point.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
+    point
+}
+
+pub(super) fn session_owner(point: &Point) -> ActivityWaitOwner {
+    let session = &point.key.session;
+    ActivityWaitOwner::Session { id: session.id.clone(), generation: Some(session.generation.clone()) }
+}
+
+pub(super) fn waits_on(point: &mut Point, owners: Vec<ActivityWaitOwner>) {
+    point.waiting_on_lock = Some(true);
+    point.wait = Some(ActivityWait {
+        class: None,
+        identified_resources: vec![],
+        native_type: Some("ROW_LOCK".into()),
+        elapsed_ms: Some("3000".into()),
+        owners,
+        resources: None,
+    });
+}
+
+/// Every session's generation is established. A test that needs a refusal builds its own index.
+pub(super) fn index(rows: &[Point]) -> ActivityIndex<'_, Point> {
+    ActivityIndex::with_authority(rows, |_| true).unwrap()
+}
+
+fn member() -> SharedResourceIdentity {
+    SharedResourceIdentity {
+        engine: ENGINE,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("lineage"),
+        native: NativeIdentity::new("member"),
+    }
+}
+
+const ENGINE: EngineId = EngineId::from_static("made-up");
+
+pub(super) fn context() -> NativeReadContext {
+    NativeReadContext {
+        target: DatabaseIdentity::server(ENGINE, "shop", "made-up.invalid", 1, None).into(),
+        partition: SourcePartition::InstanceLocal { member: Some(member()), epoch: Some("started".into()) },
+        observed_from: "2026-11-13T11:00:00Z".into(),
+        observed_until: "2026-11-13T11:00:00.2Z".into(),
+        database_writable: Some(true),
+    }
+}
+
+pub(super) fn snapshot() -> ActivitySnapshotDescription {
+    ActivitySnapshotDescription {
+        epoch: Some("started".into()),
+        database_writable: Some(true),
+        observed_from: "2026-11-13T11:00:00Z".into(),
+        observed_until: "2026-11-13T11:00:00.2Z".into(),
+        at: "2026-11-13T11:00:00.1Z".into(),
+        scope: MeasurementScope::Database,
+        population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+        native_rows: 2,
+        observations: 2,
+        coverage: StateSourceCoverage::observed("blocking".into(), 2, false),
+    }
+}
+
+/// Every receipt belongs to one capture, as the rows of one frame do.
+pub(super) fn receipt(point: &Point) -> DiagnosticEvidenceRef {
+    let stream = TelemetryStream::ActivityObservations;
+    let revision = CaptureRevision { outbox_id: digest(b"outbox"), owner_epoch: "1".into(), sequence: "1".into() };
+    DiagnosticEvidenceRef {
+        capture: CaptureIdentity { observation_id: "made-up".into(), revision: Some(revision) },
+        manifest_sha256: digest(b"manifest"),
+        source_scope_id: digest(b"scope"),
+        stream,
+        native_key: NativeRecordIdentity::Activity(point.key.clone()),
+        batch_id: batch_id("made-up", stream).unwrap(),
+        record_id: digest(point.key.session.id.as_bytes()),
+        payload_sha256: digest(b"payload"),
+        representation_version: REPRESENTATION_VERSION,
+        row_ordinal: 0,
+    }
+}
+
+/// The settled answer to "who blocks this request?".
+pub(super) fn focus_on(waiter: &Point) -> ActivityBlockingFocusResult<Point> {
+    let context = context();
+    ActivityBlockingFocusResult {
+        focus: ActivityRequestFocus {
+            parent: receipt(waiter),
+            target: context.target,
+            partition: context.partition,
+            database_writable: context.database_writable,
+            source: "blocking".into(),
+            epoch: "started".into(),
+            original_observed_at: "2026-11-13T10:59:59Z".into(),
+            original: waiter.clone(),
+            statement_identity: waiter.statement_identity.clone().unwrap(),
+        },
+        binding: FocusedRequestBinding::Matched,
+        membership: FocusedRequestMembership::Observed,
+        request_end: BlockingRequestState::SameStatement,
+        closure: BlockingClosureDescription {
+            status: BlockingClosureStatus::Observed,
+            max_lookups: 1,
+            max_depth: 1,
+            max_participants: 2,
+        },
+    }
+}
