@@ -234,3 +234,6 @@ fn words(wording: &Wording<'_>, wait: &LockWait<'_>, log_waits: CaptureWords) ->
     }];
     words
 }
+
+#[cfg(test)]
+mod tests;

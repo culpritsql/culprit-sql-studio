@@ -204,3 +204,6 @@ pub(super) fn table_advice<'a, F: RefinableFinding, P, C, V, W, T: RefineTable +
     }
     advice
 }
+
+#[cfg(test)]
+mod tests;

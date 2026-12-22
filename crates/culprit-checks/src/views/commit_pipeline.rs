@@ -73,8 +73,7 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             && actor.statement_identity.is_some()
             && !actor.idle
             && !matches!(actor.scope, ActivityScopeBasis::OtherDatabase | ActivityScopeBasis::BlockingReference)
-            && matches!(native.coverage.state, SourceState::Collected | SourceState::Partial)
-            && native.coverage.error_code != Some(ErrorCode::PermissionDenied);
+            && supports_a_stage(&native.coverage);
         let stage = qualified.then(|| stage(actor, classify)).flatten();
         Ok(CommitPipelineReport {
             original: primary.clone(),
@@ -105,6 +104,12 @@ impl<'a, Session: ActivitySession, Lock: ActivityLock, Source> Primary<'a, Sessi
             limitations: vec![],
         })
     }
+}
+
+/// A read the server refused in part leaves rows that say nothing about where the commit waits.
+fn supports_a_stage(coverage: &StateSourceCoverage) -> bool {
+    matches!(coverage.state, SourceState::Collected | SourceState::Partial)
+        && coverage.error_code != Some(ErrorCode::PermissionDenied)
 }
 
 /// One source snapshot retains capture scope even when no points survive or its native owner has changed.
@@ -215,4 +220,27 @@ fn compatible_owner(context: &NativeReadContext, primary: &NativeReadContext) ->
 
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_denied_or_empty_read_supports_no_commit_stage() {
+        let partial = |error_code| StateSourceCoverage {
+            error_code,
+            ..StateSourceCoverage::observed("fixture-activity".into(), 1, false)
+        };
+        for (coverage, supports) in [
+            (StateSourceCoverage::collected("fixture-activity".into(), 1), true),
+            (partial(None), true),
+            (partial(Some(ErrorCode::Timeout)), true),
+            (partial(Some(ErrorCode::PermissionDenied)), false),
+            (StateSourceCoverage::collected("fixture-activity".into(), 0), false),
+            (StateSourceCoverage::unavailable("fixture-activity".into(), ErrorCode::Timeout, None), false),
+        ] {
+            assert_eq!(supports_a_stage(&coverage), supports, "{coverage:?}");
+        }
+    }
 }

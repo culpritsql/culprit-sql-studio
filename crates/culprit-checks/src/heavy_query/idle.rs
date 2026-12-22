@@ -455,3 +455,6 @@ pub fn idle_time<P, C, V, W: ExaminedWait>(
 
     None
 }
+
+#[cfg(test)]
+mod tests;

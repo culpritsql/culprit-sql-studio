@@ -17,3 +17,6 @@ culprit-check-kit.workspace = true
 culprit-protocol.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-plans = { path = "../culprit-plans", default-features = false }
+
+[dev-dependencies]
+culprit-check-kit = { workspace = true, features = ["test-support"] }

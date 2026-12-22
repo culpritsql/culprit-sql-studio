@@ -183,3 +183,6 @@ fn scope(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

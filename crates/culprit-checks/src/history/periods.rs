@@ -277,3 +277,6 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     }
     data
 }
+
+#[cfg(test)]
+mod tests;

@@ -599,3 +599,6 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
     f.caveats = vec![t!("check.large_rows.caveat.reserved")];
     f
 }
+
+#[cfg(test)]
+mod tests;
