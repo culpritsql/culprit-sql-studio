@@ -38,7 +38,11 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
     replies.push(Ok(vec![clock(visible, FROM)]));
     if visible {
         replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
-        replies.push(Ok(if empty { vec![] } else { vec![crate::missing_indexes::tests::row()] }));
+        replies.push(Ok(if empty {
+            vec![]
+        } else {
+            vec![culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row()]
+        }));
         if !empty {
             replies.push(if links {
                 Ok(vec![])
@@ -122,7 +126,10 @@ async fn native_hints_refuse_read_only_unknown_role_and_foreign_rows_before_opti
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
     let mut replies = script(8, true, true, false, authority(8, Some(true), FINAL));
-    replies[6] = Ok(vec![replace(&crate::missing_indexes::tests::row(), &[("database_id", Val::Int(6))])]);
+    replies[6] = Ok(vec![replace(
+        &culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row(),
+        &[("database_id", Val::Int(6))],
+    )]);
     let mut source = capture(FakeRead::new(replies).with_generation(1), &catalog_budget());
     assert_eq!(CollectionStop::from_error(&source.observe().await.err().unwrap()), CollectionStop::SourceChanged);
     assert_eq!(source.query_count(), 7, "no association SQL after contradictory native DB identity");

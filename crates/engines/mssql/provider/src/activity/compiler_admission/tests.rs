@@ -44,7 +44,7 @@ pub(crate) fn replies(row: Option<Rec>, enrich: bool) -> Vec<crate::read::ReadRe
     if enrich {
         replies.extend([
             Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
-            Ok(vec![crate::compiler_gateways::tests::row()]),
+            Ok(vec![culprit_mssql_knowledge::request_work::compiler::reads::fixture::row()]),
         ]);
     }
     replies.push(Ok(vec![context()]));

@@ -34,3 +34,4 @@ uuid = { version = "1", default-features = false }
 # The provider turns this on in a full build. Without it, this crate's own tests don't compile or are left out.
 culprit-mssql = { path = ".", features = ["native-reads"] }
 culprit-check-kit = { workspace = true, features = ["test-support"] }
+tokio.workspace = true

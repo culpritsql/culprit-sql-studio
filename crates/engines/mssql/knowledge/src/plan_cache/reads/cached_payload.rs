@@ -43,3 +43,6 @@ pub fn from_raw(
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests;

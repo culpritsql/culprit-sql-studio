@@ -17,12 +17,8 @@ mod backup_history {
 }
 #[cfg(test)]
 mod cache_entry_memory;
-#[cfg(test)]
-mod cache_summary;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_definitions;
-#[cfg(test)]
-mod cached_payload;
 #[cfg(any(test, feature = "native-test-support"))]
 mod cached_runtime;
 #[cfg(any(test, feature = "native-test-support"))]
@@ -39,8 +35,6 @@ mod check_constraints;
 mod collect;
 mod columns;
 mod columnstore_rowgroups;
-#[cfg(test)]
-mod compiler_gateways;
 mod conn;
 #[cfg(test)]
 mod database_identity;
@@ -83,8 +77,6 @@ mod local_source;
 mod memory_clerks;
 #[cfg(test)]
 mod memory_failures;
-#[cfg(test)]
-mod missing_indexes;
 #[cfg(any(test, feature = "native-test-support"))]
 mod native_counter_fields;
 mod native_failures;
@@ -115,8 +107,6 @@ mod probe;
 #[cfg(test)]
 mod processors;
 mod query_store;
-#[cfg(test)]
-mod queues;
 mod read;
 mod read_metrics;
 use culprit_mssql_knowledge::resources::session_read::qualification::SourceReadMetrics;
@@ -125,8 +115,6 @@ pub use read_metrics::ReaderWork;
 mod recorded;
 #[cfg(any(test, feature = "native-test-support"))]
 mod relational_inputs;
-#[cfg(test)]
-mod replica;
 #[cfg(test)]
 mod replication;
 #[cfg(test)]

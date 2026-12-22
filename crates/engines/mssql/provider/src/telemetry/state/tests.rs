@@ -104,8 +104,11 @@ fn source_with_properties(
         });
     }
     replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::storage_io::tests::row()])]);
-    for _ in crate::queues::KINDS {
-        replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::queues::tests::row()])]);
+    for _ in culprit_mssql_knowledge::operations::reads::queues::KINDS {
+        replies.extend([
+            Ok(vec![pressure(false)]),
+            Ok(vec![culprit_mssql_knowledge::operations::reads::queues::fixture::row()]),
+        ]);
     }
     replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::version_store::tests::row()])]);
     replies.extend([Ok(vec![pressure(false)]), Ok(vec![])]);
@@ -139,7 +142,10 @@ async fn missing_index_capture_preserves_partial_associations_and_catalog_visibi
             Ok(vec![clock(metadata, "2020-01-01T06:02:00Z")]),
         ];
         if metadata {
-            replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::missing_indexes::tests::row()])]);
+            replies.extend([
+                Ok(vec![pressure(false)]),
+                Ok(vec![culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row()]),
+            ]);
             replies.push(if links {
                 Ok(Vec::new())
             } else {
@@ -356,7 +362,10 @@ async fn failed_wait_counter_reads_preserve_unknown_coverage_without_claiming_a_
 
 #[tokio::test]
 async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_database_absence() {
-    let queued = replace(&crate::queues::tests::row(), &[("unattributed_count", Val::Int(1))]);
+    let queued = replace(
+        &culprit_mssql_knowledge::operations::reads::queues::fixture::row(),
+        &[("unattributed_count", Val::Int(1))],
+    );
     let budget = budget();
     let mut reader = FakeRead::new(vec![Ok(vec![pressure(false)]), Ok(vec![queued])]);
     let declaration = Capture::new(CollectionSubject::Database, budget, "fixture.invalid".into(), 1433, None);
@@ -443,7 +452,7 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
 async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_operational_reads() {
     let budget = budget();
     let mut source = crate::telemetry::query_plan::from_reader(
-        point_reader(Ok(vec![crate::cache_summary::tests::row()])),
+        point_reader(Ok(vec![culprit_mssql_knowledge::plan_cache::reads::summary::fixture::row()])),
         QueryPlanPoint::CacheSummary,
         budget.max_snapshot_rows,
         "fixture.invalid".into(),
@@ -622,7 +631,7 @@ async fn terminal_optional_index_associations_stop_before_the_final_clock_and_id
                 Ok(vec![identity()]),
                 Ok(vec![clock(true, "2020-01-01T06:02:00Z")]),
                 Ok(vec![pressure(false)]),
-                Ok(vec![crate::missing_indexes::tests::row()]),
+                Ok(vec![culprit_mssql_knowledge::catalog::reads::missing_indexes::fixture::row()]),
                 Err(ReadError::Source(error.clone())),
             ]),
             &budget,

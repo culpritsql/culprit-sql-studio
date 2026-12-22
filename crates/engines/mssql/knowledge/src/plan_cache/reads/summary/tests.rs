@@ -1,25 +1,15 @@
-use super::*;
+use super::{fixture::row, *};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    plan_cache::PlanCacheUse,
+    row::{NativeRow as Rec, Val, replace},
+    session::scripted::FakeRead,
 };
 use culprit_model::{
     MeasurementScope, ResetMarker,
     native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
 };
+use culprit_protocol::CollectionStop;
 
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        ("visible_plans", Val::Int(5)),
-        ("total_plans", Val::Int(3)),
-        ("known_sizes", Val::Int(3)),
-        ("total_bytes", Val::Int(9_007_199_254_740_993)),
-        ("adhoc_lookup_one_entries", Val::Int(1)),
-        ("prepared_lookup_one_entries", Val::Int(2)),
-        ("adhoc_lookup_one_bytes", Val::Int(1024)),
-        ("prepared_lookup_one_bytes", Val::Int(9_007_199_254_739_969)),
-    ])
-}
 #[tokio::test]
 async fn cache_entry_counts_and_bytes_keep_precision_scope_and_the_same_app_projection() {
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
@@ -77,7 +67,7 @@ async fn only_a_confirmed_empty_cache_turns_native_sum_nulls_into_zero() {
 }
 #[tokio::test]
 async fn over_budget_cache_never_publishes_a_partial_database_total() {
-    let limit = culprit_mssql_knowledge::plan_cache::reads::summary::MAX_VISIBLE_PLANS;
+    let limit = MAX_VISIBLE_PLANS;
     let mut reader = FakeRead::new(vec![Ok(vec![replace(&row(), &[("visible_plans", Val::Int(limit + 1))])])]);
     let error = read(&mut reader).await.err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::RowLimit);

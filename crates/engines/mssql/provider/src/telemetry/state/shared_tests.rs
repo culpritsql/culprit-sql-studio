@@ -38,7 +38,7 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
             &crate::processors::tests::row(),
             &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))],
         )]),
-        Ok(vec![crate::compiler_gateways::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::request_work::compiler::reads::fixture::row()]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![final_identity]),
         Ok(vec![epoch(100)]),

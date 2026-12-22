@@ -228,7 +228,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let memory = compilations[0].memory.expect("Query Store retains per-query compiler memory");
     assert!(memory.is_valid());
     assert!(memory.average_kb.is_some() && memory.last_kb.is_some() && memory.maximum_kb.is_some());
-    let gateways = crate::compiler_gateways::read(&mut reader, 512).await.unwrap();
+    let gateways = culprit_mssql_knowledge::request_work::compiler::reads::read(&mut reader, 512).await.unwrap();
     assert!(!gateways.is_empty());
     assert!(gateways.iter().all(|gateway| {
         let (key, counters) = gateway.sample().unwrap().into_parts();
@@ -236,7 +236,10 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             && counters.is_valid()
             && culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts::from_counters(&counters).is_ok()
     }));
-    let compile_queue = crate::queues::read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
+    let compile_queue =
+        culprit_mssql_knowledge::operations::reads::queues::read(&mut reader, QueueKind::CompilationRequests)
+            .await
+            .unwrap();
     assert_eq!(compile_queue.count, "0");
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
@@ -351,8 +354,8 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     );
     assert!(native_counters.sample.counters.iter().all(|row| row.is_valid()));
     assert!(!crate::performance::application(&native_counters.sample.counters).is_empty());
-    for kind in crate::queues::KINDS {
-        let queue = crate::queues::read(&mut operations, kind).await.unwrap();
+    for kind in culprit_mssql_knowledge::operations::reads::queues::KINDS {
+        let queue = culprit_mssql_knowledge::operations::reads::queues::read(&mut operations, kind).await.unwrap();
         assert_eq!(queue.scope, MeasurementScope::Database);
         assert!(queue.is_valid());
     }

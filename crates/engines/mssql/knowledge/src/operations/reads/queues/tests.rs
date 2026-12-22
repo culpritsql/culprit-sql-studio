@@ -1,14 +1,12 @@
-use super::*;
+use super::{fixture::row, *};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    row::{Val, replace},
+    scan::areas::queues::{collect_queues, record_application_result},
+    session::scripted::FakeRead,
 };
-use culprit_model::SourceState;
-use culprit_protocol::SourceShutdown;
+use culprit_model::{Coverage, SourceState};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
-pub(crate) fn row() -> Rec {
-    Rec::of(&[("confirmed_count", Val::Int(0)), ("unattributed_count", Val::Int(0)), ("longest_wait_ms", Val::Null)])
-}
 #[tokio::test]
 async fn queue_gauges_keep_exact_counts_native_units_thresholds_and_unknown_wait_duration() {
     for kind in KINDS {
@@ -90,7 +88,7 @@ async fn compilation_admission_counts_requests_in_this_database_separately_from_
     assert!(query.sql.contains("RESOURCE_SEMAPHORE_QUERY_COMPILE"));
     assert!(query.sql.contains("r.database_id=DB_ID()"));
     assert!(!query.sql.contains("sys.dm_exec_query_memory_grants"));
-    assert!(matches!(query.parameters.as_slice(), [Parameter::Integer(1000)]));
+    assert!(matches!(query.parameters.as_slice(), [SqlParameter::Integer(1000)]));
     let signal = record_application_result(&mut Coverage::default(), sample.kind, Ok(sample)).unwrap();
     assert_eq!(signal.key, culprit_model::resources::signal_id::COMPILATION_WAITING);
     assert_eq!(signal.measurement_scope, Some(MeasurementScope::Database));

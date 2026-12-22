@@ -165,3 +165,8 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
         .collect::<Result<Vec<_>>>()?;
     Ok(Recommendations { indexes, query_link_failure: read.query_link_failure })
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

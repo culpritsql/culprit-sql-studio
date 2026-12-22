@@ -95,3 +95,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, kind: QueueKind) -> Resul
     }
     Ok(sample)
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

@@ -1,31 +1,16 @@
-use super::*;
-use crate::read::ReadError;
+use super::{fixture::row, *};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    row::{Val, replace},
+    session::scripted::FakeRead,
 };
 use culprit_model::{
     MeasurementScope,
     native_counters::{CounterUnit, MeasurementValue},
 };
-use culprit_protocol::CollectionStop;
-
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        ("pool_id", Val::Int(2)),
-        ("name", Val::Text("Big Gateway".into())),
-        ("max_count", Val::Int(1)),
-        ("active_count", Val::Int(1)),
-        ("waiter_count", Val::Int(2)),
-        ("threshold_factor", Val::Int(8)),
-        ("threshold", Val::Int(9_007_199_254_740_993)),
-        ("is_active", Val::Bool(true)),
-    ])
-}
 
 #[tokio::test]
 async fn shared_gateway_policy_is_exact_and_never_becomes_a_database_allocation_or_a_query_owner() {
-    use culprit_mssql_knowledge::request_work::compiler::CompilerGatewayFacts;
+    use crate::request_work::compiler::CompilerGatewayFacts;
     let bypassed =
         replace(&row(), &[("pool_id", Val::Int(3)), ("threshold", Val::Int(-1)), ("is_active", Val::Bool(false))]);
     let mut reader = FakeRead::new(vec![Ok(vec![row(), bypassed])]);
