@@ -1,11 +1,11 @@
 import { ArrowLeft, Check, Copy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Drift } from "../gen/Drift";
 import type { DriftItem } from "../gen/DriftItem";
 import type { DriftKind } from "../gen/DriftKind";
 import type { DriftSide } from "../gen/DriftSide";
 import type { Report } from "../gen/Report";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { ago } from "../lib/format";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
@@ -16,8 +16,7 @@ import { serverName } from "../lib/engines";
 import { copyAndTell } from "../lib/clipboard";
 import { OpenFixInEditor } from "./OpenFixInEditor";
 import { remember, remembered } from "../lib/prefs";
-
-type DriftState = { status: "idle" } | { status: "loading" } | { status: "ready"; drift: Drift } | { status: "error"; error: ApiError };
+import { useResource } from "../lib/use-resource";
 
 /** The kinds of difference, in the order the report lists them, each with its heading. */
 function groups(): { kind: DriftKind; label: string }[] {
@@ -44,20 +43,8 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
     const last = remembered(pickKey(active));
     return others.find((c) => c.name === last) ?? others[0] ?? null;
   });
-  const [state, setDrift] = useState<DriftState>({ status: "idle" });
-
-  useEffect(() => {
-    if (!other) return;
-    let cancelled = false;
-    setDrift({ status: "loading" });
-    api()
-      .then((client) => client.drift(shownConnection(active), other))
-      .then((drift) => !cancelled && setDrift({ status: "ready", drift }))
-      .catch((e) => !cancelled && setDrift({ status: "error", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [active, other]);
+  const pair = useMemo(() => other && { active, other }, [active, other]);
+  const state = useResource(pair, async ({ active, other }, signal) => (await api(signal)).drift(shownConnection(active), other));
 
   const choose = (connection: SavedConnectionTarget) => {
     setOther(connection);
@@ -100,7 +87,7 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
             </div>
           </div>
         )}
-        {state.status === "ready" && <DriftReport drift={state.drift} active={active} />}
+        {state.status === "ready" && <DriftReport drift={state.value} active={active} />}
       </div>
     </div>
   );

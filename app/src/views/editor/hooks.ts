@@ -1,19 +1,23 @@
 import { usePaneResize } from "../../lib/use-pane-resize";
 import type { EditorView } from "@codemirror/view";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
 import { allLintFixes, lintFix } from "../../lib/lint-fixes";
 import { remember, rememberedAs } from "../../lib/prefs";
+import { abortableDelay } from "../../lib/requests";
 import { shownConnection, toast } from "../../lib/store";
+import { useResource } from "../../lib/use-resource";
 import { setLintEffect } from "./codemirror";
 
 /** The text a new tab starts with, in the app's language: never run, saved or linted. */
 export function placeholder(): string {
   return `${t("ui.editor.placeholder", { run: keys("⌘↵"), explain: keys("⌘E"), save: keys("⌘S") })}\n`;
 }
+
+const NO_FINDINGS: Finding[] = [];
 
 /** SQL that could hold DDL; anything else skips the migration linter altogether. */
 const HAS_DDL = /\b(create|alter|drop|truncate|rename|reindex|vacuum|cluster)\b/i;
@@ -22,37 +26,21 @@ const HAS_DDL = /\b(create|alter|drop|truncate|rename|reindex|vacuum|cluster)\b/
  * The migration linter's findings for the visible tab, shown as marks in the editor too. It runs 200 ms after typing
  * stops, only on SQL with DDL keywords, and clears when the tab or connection changes.
  */
-type LintResult = { connection: string; tabId: string; source: string; findings: Finding[] };
-
 export function useLiveLint(connection: string, tab: { id: string; sql: string }, view: RefObject<EditorView | null>) {
-  const [result, setResult] = useState<LintResult | null>(null);
-
+  const { id, sql: source } = tab;
+  const typed = useMemo(() => source && source !== placeholder().trim() && HAS_DDL.test(source) ? { connection, id, source } : null, [connection, id, source]);
+  const read = useResource(typed, async ({ connection, source }, signal) => {
+    await abortableDelay(200, signal);
+    return (await api(signal)).lintSql(shownConnection(connection), source);
+  });
+  const findings = read.status === "ready" ? read.value : NO_FINDINGS;
   useEffect(() => {
-    const source = tab.sql;
-    view.current?.dispatch({ effects: setLintEffect.of({ source, findings: [] }) });
-    if (!source || source === placeholder().trim() || !HAS_DDL.test(source)) return;
-    const owner = new AbortController();
-    const timer = window.setTimeout(() => {
-      void api(owner.signal)
-        .then((client) => owner.signal.aborted ? [] : client.lintSql(shownConnection(connection), source))
-        .then((findings) => {
-          if (owner.signal.aborted) return;
-          setResult({ connection, tabId: tab.id, source, findings });
-          view.current?.dispatch({ effects: setLintEffect.of({ source, findings }) });
-        })
-        .catch(() => { if (!owner.signal.aborted) setResult(null); });
-    }, 200);
-    return () => {
-      owner.abort();
-      window.clearTimeout(timer);
-    };
-  }, [tab.id, tab.sql, connection, view]);
-
-  const live = result?.connection === connection && result.tabId === tab.id && result.source === tab.sql ? result : null;
+    view.current?.dispatch({ effects: setLintEffect.of({ source, findings }) });
+  }, [id, source, findings, view]);
   const onFix = (finding: Finding) => {
     const editor = view.current;
-    if (!editor || !live) return;
-    const fix = lintFix(editor.state.doc.toString(), finding, live.source);
+    if (!editor) return;
+    const fix = lintFix(editor.state.doc.toString(), finding, source);
     if (!fix) return;
     editor.dispatch({ changes: fix.change });
     toast(fix.message);
@@ -60,13 +48,13 @@ export function useLiveLint(connection: string, tab: { id: string; sql: string }
 
   const onFixAll = () => {
     const editor = view.current;
-    if (!editor || !live) return;
-    const { changes, applied } = allLintFixes(editor.state.doc.toString(), live.findings, live.source);
+    if (!editor) return;
+    const { changes, applied } = allLintFixes(editor.state.doc.toString(), findings, source);
     if (applied === 0) return;
     editor.dispatch({ changes });
     toast(t("ui.editor.applied_fixes", { count: applied }));
   };
-  return { findings: live?.findings ?? [], onFix, onFixAll };
+  return { findings, onFix, onFixAll };
 }
 
 const SPLIT_KEY = "culprit.editor.split";

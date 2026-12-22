@@ -2,7 +2,6 @@ import { ArrowDown, ArrowUp, Filter, Play, SquarePen, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { ResultGrid } from "../components/ResultGrid";
-import type { Engine } from "../gen/Engine";
 import type { ColumnSort } from "../gen/ColumnSort";
 import type { Report } from "../gen/Report";
 import type { TablePreview } from "../gen/TablePreview";
@@ -10,11 +9,12 @@ import type { TablePreviewOptions } from "../gen/TablePreviewOptions";
 import type { TableStat } from "../gen/TableStat";
 import { api, operationError } from "../lib/api";
 import { t } from "../lib/i18n";
-import { LatestRequest } from "../lib/requests";
+import { abortableDelay, LatestRequest } from "../lib/requests";
 import { admitEngine } from "../lib/engines";
 import { nextColumnSort } from "../lib/schema-model";
 import { getState, shownConnection } from "../lib/store";
 import { openEditor } from "../lib/navigation";
+import { useResource } from "../lib/use-resource";
 import "./schema-data.css";
 
 const ROWS = 1000;
@@ -41,20 +41,12 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
   const draft = useMemo<TablePreviewOptions>(() => ({
     schema: table.schema, table: table.name, filter: filter.trim() || null, order, limit: ROWS,
   }), [table.schema, table.name, filter, order]);
-  const [rendered, setRendered] = useState<{ engine: Engine; draft: TablePreviewOptions; sql: string | null }>();
-  const sql = rendered?.engine === engine && rendered.draft === draft ? rendered.sql : null;
-  useEffect(() => {
-    if (!admitEngine(engine)) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      void api().then(async (client) => {
-        if (!live) return;
-        const sql = await client.previewSql(engine, draft);
-        if (live) setRendered({ engine, draft, sql });
-      }).catch(() => { if (live) setRendered({ engine, draft, sql: null }); });
-    }, draft.filter ? 150 : 0);
-    return () => { live = false; window.clearTimeout(timer); };
-  }, [engine, draft]);
+  const statement = useMemo(() => admitEngine(engine) ? { engine, draft } : null, [engine, draft]);
+  const rendered = useResource(statement, async ({ engine, draft }, signal) => {
+    if (draft.filter) await abortableDelay(150, signal);
+    return (await api(signal)).previewSql(engine, draft);
+  });
+  const sql = rendered.status === "ready" ? rendered.value : null;
   const types = useMemo(() => Object.fromEntries(snapshot.columns
     .filter((column) => column.schema === table.schema && column.table === table.name)
     .map((column) => [column.name.toLowerCase(), column.data_type])), [snapshot.columns, table]);

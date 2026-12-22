@@ -100,7 +100,6 @@ async function openDesktop(page: Page, options: { environment?: ConnectionInfo["
         case "open_sign_in_page":
         case "cancel_sign_in": return;
         case "catalog": return { databases: [], tables: [], truncated: false };
-        case "checks":
         case "saved_queries":
         case "warehouse_connections":
         case "lint_sql": return [];

@@ -8,7 +8,7 @@ import type { PeriodStats } from "../gen/PeriodStats";
 import type { QueryChange } from "../gen/QueryChange";
 import { queryLookup, type QueryStat } from "../lib/report-workload";
 import type { Report } from "../gen/Report";
-import { api, errorMessage, type ApiError } from "../lib/api";
+import { api, type ApiError } from "../lib/api";
 import { OpenQueryInEditor } from "./OpenQueryInEditor";
 import { count, decimal, duration, percent } from "../lib/format";
 import { useHotkeys } from "../lib/hotkeys";
@@ -23,8 +23,7 @@ import { EventIcon, eventTone } from "./EventIcon";
 import { MarkButton } from "./MarkButton";
 import { shownConnection } from "../lib/store";
 import { rangeLabel, when } from "./TimeChart";
-
-type State = { status: "loading" } | { status: "ready"; changes: Changes } | { status: "error"; error: ApiError };
+import { useResource } from "../lib/use-resource";
 
 const GROUPS: { status: ChangeStatus; label: () => string; hint: () => string; tone: string }[] = [
   { status: "regressed", label: () => t("ui.what_changed.group.regressed"), hint: () => t("ui.what_changed.group.regressed_hint"), tone: "high" },
@@ -133,7 +132,6 @@ function toInputLocal(iso: string | null | undefined): string {
 
 export default function WhatChanged({ report, request, onClose, jobComparison }: { report: Report; request: ChangeRequest; onClose: () => void; jobComparison?: ReactNode }) {
   const language = useLanguage();
-  const [state, setLocal] = useState<State>({ status: "loading" });
   const [open, setOpen] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const [showUnchanged, setShowUnchanged] = useState(false);
@@ -145,28 +143,21 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
   // A mark added or removed anywhere changes what explains the queries.
   const marks = useEventsVersion();
 
+  const comparison = useMemo(() => ({ connection, asked, marks, language }), [connection, asked, marks, language]);
+  const state = useResource(comparison, async ({ connection, asked }, signal) => {
+    const changes = await (await api(signal)).changes(shownConnection(connection), asked);
+    if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {
+      throw { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null } satisfies ApiError;
+    }
+    return changes;
+  });
+  // The open row and the cursor belong to the comparison they were chosen in.
   useEffect(() => {
-    let cancelled = false;
-    setLocal({ status: "loading" });
     setOpen(null);
     setCursor(0);
-    api()
-      .then((client) => client.changes(shownConnection(connection), asked))
-      .then((changes) => {
-        if (cancelled) return;
-        if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {
-          setLocal({ status: "error", error: { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null } });
-          return;
-        }
-        setLocal({ status: "ready", changes });
-      })
-      .catch((e) => !cancelled && setLocal({ status: "error", error: errorMessage(e) }));
-    return () => {
-      cancelled = true;
-    };
-  }, [connection, asked, marks, language]);
+  }, [comparison]);
 
-  const changes = state.status === "ready" ? state.changes : null;
+  const changes = state.status === "ready" ? state.value : null;
   const rows = useMemo(() => (changes ? changes.queries.filter((q) => q.status !== "unchanged" || showUnchanged) : []), [changes, showUnchanged]);
   const scale = useMemo<[number, number]>(() => {
     const values = rows.flatMap((q) => [q.baseline?.mean_ms, q.recent?.mean_ms]).filter((v): v is number => v != null && v > 0);
