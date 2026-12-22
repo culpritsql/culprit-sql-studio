@@ -14,8 +14,6 @@ mod source_read;
 mod tests;
 mod writer;
 
-#[cfg(test)]
-use crate::collector::outbox::CAPTURE_ACCOUNTING;
 pub(crate) use crate::collector::outbox::diagnostic_types::{
     DiagnosticCheckpointPage, DiagnosticInput, DiagnosticInputRow, DiagnosticInputState, DiagnosticUpdate,
     RestoredInput, controller_target,

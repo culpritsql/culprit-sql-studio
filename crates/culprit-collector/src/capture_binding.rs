@@ -57,6 +57,13 @@ impl SavedBindingSeal {
     pub fn new(capture: CaptureIdentity, route: CaptureBinding) -> Self {
         Self { capture, route }
     }
+
+    pub fn into_route(self, expected: &CaptureIdentity) -> Result<CaptureBinding> {
+        if self.capture != *expected {
+            return Err(locate_error!(OutboxProblem::Integrity.error(), "outbox.receipt.saved_binding_capture"));
+        }
+        Ok(self.route)
+    }
 }
 
 #[derive(Serialize)]

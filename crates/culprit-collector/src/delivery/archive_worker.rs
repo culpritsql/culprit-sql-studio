@@ -1,5 +1,6 @@
 //! One native archival owner, independent of warehouse requests and warehouse metadata capacity.
 use super::archive_driver::ArchiveDriver;
+use super::archive_driver::ArchiveProgress;
 use super::driver::DeliveryPolicy;
 use super::evidence::PreparedRange;
 use super::journal::DeliveryJournal;
@@ -11,7 +12,7 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
-use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase, OutboxCaptureState};
+use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
 use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -22,15 +23,34 @@ pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub fence: Fence,
     pub contract: Contract,
     pub policy: DeliveryPolicy,
-    pub maintenance_cursor: Option<String>,
     pub committed: Arc<Notify>,
 }
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
-    pub async fn work_once(&mut self, now: i64, cancellation: &CancellationToken, report: &Report<'_>) -> Result<()> {
+    pub async fn work_once(
+        &mut self,
+        now: i64,
+        cancellation: &CancellationToken,
+        report: &Report<'_>,
+    ) -> Result<ArchiveProgress> {
         if cancellation.is_cancelled() {
-            return Ok(());
+            return Ok(ArchiveProgress::Waiting);
         }
         self.journal.bind_store(self.store.id()).await?;
+        let progress = self.archive_one(now, cancellation, report).await?;
+        // Pins can be released long after acknowledgement. Reserve one retirement
+        // on every turn, even when newer captures never stop arriving.
+        if !cancellation.is_cancelled() && self.retire_one().await? {
+            return Ok(ArchiveProgress::Advanced);
+        }
+        Ok(progress)
+    }
+
+    async fn archive_one(
+        &mut self,
+        now: i64,
+        cancellation: &CancellationToken,
+        report: &Report<'_>,
+    ) -> Result<ArchiveProgress> {
         let (pending, _) = self.journal.pending(0, 1).await?;
         if let Some(id) = pending.first() {
             return self.advance(id, now, cancellation, report).await;
@@ -40,7 +60,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
             self.journal.register(&prepared).await?;
             return self.advance(&prepared.manifest().range_id, now, cancellation, report).await;
         }
-        self.maintain(cancellation).await
+        Ok(ArchiveProgress::Waiting)
     }
     async fn advance(
         &mut self,
@@ -48,23 +68,25 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         now: i64,
         cancellation: &CancellationToken,
         report: &Report<'_>,
-    ) -> Result<()> {
+    ) -> Result<ArchiveProgress> {
         let before = self.journal.status(id).await?;
         // The archive transaction may have survived a crash before its nonfatal quarantine reached the Outbox.
         if before.phase == DeliveryPhase::Quarantined && before.problem == Some(DeliveryProblem::Integrity) {
             self.quarantine_capture(&before).await?;
-            return report.emit(None, Ok(before));
+            report.emit(None, Ok(before))?;
+            return Ok(ArchiveProgress::Waiting);
         }
         let result = ArchiveDriver::new(self.journal, self.store, self.policy)?.step(id, &self.fence, now).await;
         match result {
-            Ok(entry) => {
+            Ok((entry, progress)) => {
                 if entry.phase == DeliveryPhase::Committed && !cancellation.is_cancelled() {
                     let committed = culprit_evidence::delivery::recovery::reopen(self.store, id).await?;
                     self.outbox.mark_archived(&committed).await?;
                     self.journal.forget_archive(&committed).await?;
                     self.committed.notify_one();
                 }
-                report.emit(Some(&before), Ok(entry))
+                report.emit(Some(&before), Ok(entry))?;
+                Ok(progress)
             }
             Err(error) => {
                 report.emit(Some(&before), Err(error.clone()))?;
@@ -75,7 +97,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 if entry.phase == DeliveryPhase::Quarantined {
                     self.quarantine_capture(&entry).await?;
                 }
-                Ok(())
+                Ok(ArchiveProgress::Waiting)
             }
         }
     }
@@ -83,21 +105,17 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         let range = self.journal.load::<D>(&entry.range_id).await?;
         self.outbox.quarantine_archive(&range.manifest.capture.observation_id, entry.quarantine_rule.clone()).await
     }
-    async fn maintain(&mut self, cancellation: &CancellationToken) -> Result<()> {
-        let page = self.outbox.archive_page(32, self.maintenance_cursor.as_deref()).await?;
-        for capture in page.entries {
-            if cancellation.is_cancelled() {
-                return Ok(());
-            }
-            let id = &capture.observation_id;
-            if capture.state != OutboxCaptureState::Ready || self.outbox.eviction_candidate(id).await? != Some(true) {
-                continue;
-            }
-            if let Some(range) = self.outbox.archive_range(id).await? {
-                self.outbox.evict(&culprit_evidence::delivery::recovery::reopen(self.store, &range).await?).await?;
-            }
+    async fn retire_one(&self) -> Result<bool> {
+        let Some(capture) = self.outbox.next_eviction().await? else { return Ok(false) };
+        let range = culprit_evidence::delivery::recovery::reopen(self.store, &capture.range_id).await?;
+        if range.manifest().capture.observation_id != capture.observation_id
+            || range.manifest_digest() != capture.manifest_sha256
+        {
+            return Err(culprit_model::locate_error!(
+                DeliveryProblem::Integrity.error(),
+                "delivery.archive.retirement_receipt"
+            ));
         }
-        self.maintenance_cursor = page.next_cursor;
-        Ok(())
+        self.outbox.evict(&range).await
     }
 }

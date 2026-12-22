@@ -199,6 +199,10 @@ allocation survive restart without regenerating the attempt's clocks or body. Mi
 an unknown original-proof state. A remotely acknowledged control can retire only a positively empty preidentity
 original whose work is confirmed quiescent/not started and which has no independent pin. Partial/described or
 unknown-work originals retain their existing owner, and control delivery never clears native cancellation debt.
+For Azure-only SQL Server sources, that proof may include the one registered edition check when the engine
+reports an unsupported edition or denies the check. The sealed receipt must show exactly that statement,
+no native session measurement and no saved rows. A different statement, missing receipt or unexplained
+query failure keeps the original on disk.
 
 Both deployment generators include the table, mapping and the same publication/membership-checked `Eligible`
 and `Rows` helpers used by other analytical families. This append-only control family has no native `Current`
@@ -2095,6 +2099,16 @@ Acknowledged batches and receipt pages survive restart. A lost acknowledgement c
 Delivery failure does not cancel an unrelated source read. Shutdown settles native ownership and the current bounded
 delivery transition, leaving the remaining backlog durable rather than waiting for the destination to recover.
 
+The archive worker checks for an eligible local capture to retire even while new captures are arriving.
+Retirement requires a verified remote commit, settled source work and no outstanding pin. Restarting
+the service preserves outstanding analysis and recovery obligations.
+
+An active investigation keeps its original connection receipt in the local journal until its last
+dependent input retires. The receipt counts against the outbox byte limit. A restart can use it to
+verify the connection and the exact archived capture before a follow-up. If the journal is lost,
+recovery can restore the evidence, but it cannot grant permission to run that follow-up. The service
+reports unavailable evidence for that question and continues monitoring other databases.
+
 Incomplete captures remain local for inspection, do not advance native coverage and consume bounded quota. They are
 not silently promoted to complete warehouse data. Inspect repeated failures and retained captures before restarting
 an exhausted source. Unconfirmed source work is never evicted to free space.
@@ -2435,6 +2449,12 @@ The companion OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-collector
 `connections.example.toml` for one static shard (`StatefulSet`). It defaults to `replicaCount: 0`, enforces at most
 one replica with `ReadWriteOncePod` and `OnDelete` updates, rejects inline secrets in `connections`, and requires
 explicit `activation.sourceQuiescent=true` or `activation.deliveryOnly=true` before `replicaCount=1` renders.
+
+Version 0.7.0 uses outbox journal version 41 and scheduler journal version 26. Before moving from an
+older format, drain delivery, stop the old owner and verify that its source work has stopped. Follow
+the [chart setup instructions](../deploy/helm/culprit-collector/README.md) with an unused
+`persistence.generation` and a fresh recovery prefix. Keep both values unchanged on subsequent
+restarts. The journal change needs no additional ADX objects once the v2 schema is installed.
 
 To run the offline container and Helm contract checks locally on a glibc-compatible Linux builder:
 

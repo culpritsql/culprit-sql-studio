@@ -60,7 +60,7 @@ pub struct Inventory<D: CaptureDomain> {
     pub next_cursor: Option<String>,
 }
 
-const JOURNAL_VERSION: i64 = 40;
+const JOURNAL_VERSION: i64 = 41;
 const APPLICATION_ID: i64 = 0x43554c54;
 const JOURNAL_PAGES: i64 = 4096;
 const _: () = assert!(MAX_REQUEST_BYTES == 131_072);
@@ -1139,6 +1139,27 @@ impl<D: CaptureDomain> CaptureJournal<D> {
             )
             .optional()
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+    }
+
+    /// Oldest first, independently of work still waiting for its initial archive.
+    pub fn next_eviction(&self) -> Result<Option<culprit_protocol::ArchivedCapture>> {
+        self.conn
+            .query_row(
+                "SELECT observation_id, archive_range, archive_digest FROM captures AS c
+                 WHERE state=?1 AND source_work=?2 AND archive_range IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM diagnostic_pins AS p WHERE p.observation_id=c.observation_id)
+                 ORDER BY epoch,sequence LIMIT 1",
+                params![encode(&OutboxCaptureState::Ready)?, encode(&SourceWorkState::Quiescent)?],
+                |row| {
+                    Ok(culprit_protocol::ArchivedCapture {
+                        observation_id: row.get(0)?,
+                        range_id: row.get(1)?,
+                        manifest_sha256: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| journal_failure(locate_error!(storage()), &error))
     }
 
     pub fn archive_range(&self, id: &str) -> Result<Option<String>> {

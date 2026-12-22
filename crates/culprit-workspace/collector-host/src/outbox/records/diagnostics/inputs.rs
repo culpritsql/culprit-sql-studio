@@ -11,14 +11,20 @@ struct StoredDiagnosticInput {
     investigation: Option<String>,
     charged_bytes: i64,
     history_bytes: i64,
+    local_manifest_bytes: i64,
 }
 
 impl StoredDiagnosticInput {
     /// Retained metadata includes the original connection alias and any reconciled history.
     /// A replay must account for each persisted copy even when the body is already present.
     fn verified_charge(&self) -> Result<u64> {
-        let metadata =
-            input_metadata_charge(&self.parent, &self.source, &self.connection, self.investigation.as_deref())?;
+        let metadata = input_metadata_charge(
+            &self.parent,
+            &self.source,
+            &self.connection,
+            self.investigation.as_deref(),
+            capture_journal::bytes_from_sql(self.local_manifest_bytes)?,
+        )?;
         let charge = metadata
             .checked_add(capture_journal::bytes_from_sql(self.history_bytes)?)
             .and_then(|bytes| bytes.checked_add(self.restored.as_ref().map_or(0, |rows| rows.len() as u64)))
@@ -50,6 +56,36 @@ pub struct DiagnosticInputContents {
     pub checksum: Option<String>,
     pub investigation: Option<String>,
     pub original_history: Option<String>,
+}
+
+/// Local attribution survives archive eviction only while the diagnostic input is retained.
+/// A recovery-only insert has no saved-connection authority.
+pub struct SavedInputManifest {
+    pub parent: DiagnosticCaptureRef,
+    pub bytes: Vec<u8>,
+}
+
+pub fn saved_input_manifest(conn: &JournalRead<'_>, id: &str) -> Result<Option<SavedInputManifest>> {
+    use culprit_collector::collection_files::MAX_MANIFEST_BYTES;
+    let row = conn
+        .db()
+        .query_row(
+            "SELECT parent_json,substr(local_manifest,1,?2) FROM diagnostic_inputs
+         WHERE observation_id=?1 AND local_manifest IS NOT NULL",
+            params![id, capture_journal::bytes_to_sql(MAX_MANIFEST_BYTES as u64 + 1)?],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .optional()
+        .map_err(|error| journal_failure(locate_error!(storage()), &error))?;
+    let Some((parent, bytes)) = row else { return Ok(None) };
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        return Err(locate_error!(integrity()));
+    }
+    let parent: DiagnosticCaptureRef = capture_journal::decode(&parent)?;
+    if parent.capture.observation_id != id || !parent.is_valid() {
+        return Err(locate_error!(integrity()));
+    }
+    Ok(Some(SavedInputManifest { parent, bytes }))
 }
 
 pub fn acknowledgement(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticAcknowledgement>> {
@@ -89,7 +125,7 @@ pub fn contents(conn: &JournalRead<'_>, id: &str) -> Result<Option<DiagnosticInp
 fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagnosticInput>> {
     conn.db().query_row(
         "SELECT parent_json,source_json,restored_json,restored_sha,evidence_only,lineage_json,charged_bytes,connection,
-                        coalesce(octet_length(original_history_json),0),controller_version
+                        coalesce(octet_length(original_history_json),0),controller_version,coalesce(octet_length(local_manifest),0)
                  FROM diagnostic_inputs WHERE observation_id=?1",
         [id],
         |row| {
@@ -104,6 +140,7 @@ fn retained_input(conn: &JournalRead<'_>, id: &str) -> Result<Option<StoredDiagn
                 connection: row.get(7)?,
                 history_bytes: row.get(8)?,
                 version: row.get(9)?,
+                local_manifest_bytes: row.get(10)?,
             })
         },
     )
@@ -180,7 +217,7 @@ fn insert_restored(
     evidence_only: bool,
 ) -> Result<()> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = metadata;
-    let charge = input_metadata_charge(parent_json, source_json, connection, investigation)?
+    let charge = input_metadata_charge(parent_json, source_json, connection, investigation, 0)?
         .checked_add(encoded.len() as u64)
         .ok_or_else(|| locate_error!(capacity()))?;
     tx.db()

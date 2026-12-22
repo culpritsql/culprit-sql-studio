@@ -77,7 +77,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 fence: fence.clone(),
                 contract,
                 policy,
-                maintenance_cursor: None,
                 committed: committed.clone(),
             },
             analytical: AnalyticalWorker {
@@ -98,13 +97,14 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         let archive = async {
             let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
-                let delay = handle_turn(
-                    self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
-                    &report,
-                    self.archive.policy,
-                    "archive",
-                    &mut failed_turns,
-                )?;
+                let result = self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await;
+                if matches!(result, Ok(super::archive_driver::ArchiveProgress::Advanced)) {
+                    failed_turns = 0;
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                let delay =
+                    handle_turn(result.map(|_| ()), &report, self.archive.policy, "archive", &mut failed_turns)?;
                 wait(cancellation, delay).await;
             }
             Ok(())
@@ -138,7 +138,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         };
         let report = Report(&callback);
         handle_turn(
-            self.archive.work_once(now, cancellation, &report).await,
+            self.archive.work_once(now, cancellation, &report).await.map(|_| ()),
             &report,
             self.archive.policy,
             "archive",
@@ -178,7 +178,7 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            let before = self.journal.status(&id).await?;
+            let Some(before) = self.journal.due_status(&id, now).await? else { continue };
             let result = DeliveryDriver::new(self.journal, self.store, self.sink, &mut self.capabilities, self.policy)?
                 .step(&id, &self.fence, now)
                 .await;

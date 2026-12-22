@@ -232,7 +232,7 @@ impl Files {
         let recorded =
             attempts::read_manifest(&self.root, &self.journal, &original)?.ok_or_else(|| locate_error!(integrity()))?;
         let directory = self.directory(id)?;
-        if !no_native_evidence(&directory, &recorded.manifest, original.source_work) {
+        if !evidence::still_empty(&directory, &recorded, original.source_work) {
             return Err(locate_error!(integrity()));
         }
         Ok(true)

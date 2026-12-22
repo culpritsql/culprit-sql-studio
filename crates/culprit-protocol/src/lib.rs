@@ -151,7 +151,7 @@ pub use admission::{
 pub use archive_metrics::{
     CollectedEvidenceMetrics, DecodedProjection, EvidenceGap, EvidenceGapReason, MAX_DERIVED_OUTPUT_BYTES,
 };
-pub use archive_outbox::{ArchiveCandidate, ArchiveOutbox, ArchivePage};
+pub use archive_outbox::{ArchiveOutbox, ArchivedCapture};
 pub use archive_selector::IncidentDatabaseSelector;
 pub use budget::{CollectionBudget, ReadBudget};
 pub use capture::{

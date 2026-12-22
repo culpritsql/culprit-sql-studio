@@ -13,6 +13,11 @@ use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
+pub(super) enum ArchiveProgress {
+    Advanced,
+    Waiting,
+}
+
 pub(super) struct ArchiveDriver<'a, D: RangeDomain + PartialEq> {
     journal: &'a mut DeliveryJournal,
     store: &'a dyn RecoveryStore<D>,
@@ -27,11 +32,11 @@ impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
         policy.validate()?;
         Ok(Self { journal, store, policy })
     }
-    pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<DeliveryEntry> {
+    pub async fn step(&mut self, id: &str, fence: &Fence, now: i64) -> Result<(DeliveryEntry, ArchiveProgress)> {
         self.journal.bind_store(self.store.id()).await?;
         let mut entry = self.journal.load::<D>(id).await?;
         if entry.state.phase != DeliveryPhase::Captured || entry.state.retry_at_ms > now {
-            return Ok(entry.status());
+            return Ok((entry.status(), ArchiveProgress::Waiting));
         }
         let started = tokio::time::Instant::now();
         let result = tokio::time::timeout(
@@ -39,8 +44,16 @@ impl<'a, D: RangeDomain + PartialEq> ArchiveDriver<'a, D> {
             advance(self.journal, self.store, &mut entry, fence, now),
         )
         .await;
-        operation::finish(self.journal, id, entry, result, super::operation::after_elapsed(now, started), self.policy)
-            .await
+        let status = operation::finish(
+            self.journal,
+            id,
+            entry,
+            result,
+            super::operation::after_elapsed(now, started),
+            self.policy,
+        )
+        .await?;
+        Ok((status, ArchiveProgress::Advanced))
     }
 }
 

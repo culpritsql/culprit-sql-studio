@@ -12,7 +12,7 @@ use culprit_model::{
 use culprit_protocol::{
     ActivityBlockingStatus, ActivityCondition, ActivityPopulation, ActivitySnapshotDescription, CollectionBudget,
     CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
-    NativeRecordIdentity, OutboxCaptureState, OutboxLimits, SourceWorkState,
+    NativeRecordIdentity, OutboxLimits, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 mod canonical_rows;
@@ -688,10 +688,10 @@ fn offline_diagnostic_authority_does_not_clear_native_debt_or_enable_source_rese
     };
     let uncertain = files.reserve("fixture", &request).unwrap();
     files.journal.source_work(&uncertain.entry, SourceWorkState::Active).unwrap();
-    files.fail_capture(&uncertain.entry, OutboxCaptureState::Interrupted, None, CAPTURE_ACCOUNTING, None).unwrap();
+    // Simulate process loss before the native reader confirms shutdown.
     drop(files);
     let mut files = Files::open(crate::collector::capture::test_capture_admission(), &path).unwrap();
-    files.recover().unwrap();
+    assert_eq!(files.recover().unwrap().interrupted, 1);
     let fence = Fence::issued(2, "next".into(), store).unwrap();
     assert!(files.begin_remote_epoch(&fence, 2).is_err());
     files.begin_diagnostic_epoch(&fence, 2).unwrap();

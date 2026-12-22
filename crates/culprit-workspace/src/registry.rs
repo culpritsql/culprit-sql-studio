@@ -42,6 +42,16 @@ use culprit_protocol::connection::ConnectionSpec;
 ))]
 use std::sync::Arc;
 
+/// Only a registered owner can classify a preidentity statement as a capability check.
+#[cfg(feature = "collector")]
+pub(crate) fn is_capability_probe(engine: &EngineId, template: &str) -> bool {
+    match (engine.as_str(), template) {
+        #[cfg(feature = "mssql")]
+        ("mssql", id) => culprit_mssql_provider::is_edition_probe(id),
+        _ => false,
+    }
+}
+
 /// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
 /// engine this build has no provider for.
 pub fn sources(engine: EngineId) -> &'static [Source] {

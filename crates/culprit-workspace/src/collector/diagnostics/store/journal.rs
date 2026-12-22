@@ -40,6 +40,7 @@ pub(crate) fn prepare_commit(
                 connection: &capture.connection,
                 investigation: investigation.as_deref(),
             },
+            capture.binding.as_ref().map(|_| validated.manifest_bytes.as_slice()),
         )?;
         if let Some(intent) = investigation_intent(source, validated.manifest.investigation.as_ref())? {
             if let Some(owner) = &intent.shared_owner {

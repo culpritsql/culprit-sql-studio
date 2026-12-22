@@ -16,6 +16,8 @@ use culprit_protocol::connection_control::{
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use serde::{Deserialize, Serialize};
 
+mod evidence;
+pub(super) use evidence::Original;
 mod writer;
 pub(super) use writer::{archived, complete_output, preidentity_expiry};
 #[cfg(test)]
@@ -143,13 +145,13 @@ pub(super) fn seal(
     tx: &CaptureTx<'_>,
     capture: &repository::Capture,
     state: OutboxCaptureState,
-    original: Option<(&CollectionManifest, &str, bool)>,
+    original: Option<Original<'_>>,
 ) -> Result<()> {
     let Some(mut pending) = read_pending_tx(tx, &capture.identity.observation_id)? else { return Ok(()) };
     if let Some(snapshot) = &pending.snapshot {
         return if snapshot.original.capture == capture.identity { Ok(()) } else { Err(locate_error!(integrity())) };
     }
-    let original = original.filter(|(manifest, _, _)| manifest.finished_at.is_some());
+    let original = original.filter(|attempt| attempt.manifest.finished_at.is_some());
     let (outcome, elapsed) = pending
         .completion
         .as_ref()
@@ -157,7 +159,7 @@ pub(super) fn seal(
         .unwrap_or((CollectorCaptureOutcome::Unknown, None));
     let native = if state == OutboxCaptureState::Ready {
         original
-            .and_then(|(manifest, _, _)| manifest.description.as_ref())
+            .and_then(|attempt| attempt.manifest.description.as_ref())
             .map(CollectionDescription::native_connection_link)
             .transpose()?
             .flatten()
@@ -167,14 +169,13 @@ pub(super) fn seal(
     let snapshot = CollectorConnectionObservation {
         original: DiagnosticAttemptReceipt {
             capture: capture.identity.clone(),
-            manifest_sha256: original.map(|(_, sha, _)| sha.into()),
+            manifest_sha256: original.map(|attempt| attempt.sha256.into()),
         },
         original_state: state,
-        original_status: original.map(|(manifest, _, _)| manifest.status.clone()),
+        original_status: original.map(|attempt| attempt.manifest.status.clone()),
         original_evidence: match original {
             None => CollectorConnectionOriginalEvidence::ManifestUnavailable,
-            Some((_, _, true)) => CollectorConnectionOriginalEvidence::NoNativeEvidence,
-            Some(_) => CollectorConnectionOriginalEvidence::MayContainNativeEvidence,
+            Some(attempt) => attempt.evidence(&pending.registration.target.engine, outcome),
         },
         source_work: capture.source_work,
         collector_outcome: outcome,
@@ -182,10 +183,10 @@ pub(super) fn seal(
         collector_finished_at: chrono::Utc::now().to_rfc3339(),
         collector_elapsed_ms: elapsed,
         connections: original
-            .and_then(|(manifest, _, _)| manifest.read_metrics.as_ref())
+            .and_then(|attempt| attempt.manifest.read_metrics.as_ref())
             .and_then(|metrics| metrics.connection_work.as_deref())
             .cloned(),
-        original_source_queries: original.map(|(manifest, _, _)| manifest.source_queries),
+        original_source_queries: original.map(|attempt| attempt.manifest.source_queries),
         native,
     };
     if !snapshot.is_valid() {
@@ -240,59 +241,6 @@ pub(super) fn pin(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
 }
 fn integrity() -> culprit_model::Error {
     problem(OutboxProblem::Integrity)
-}
-
-/// A missing file/listing error never proves zero evidence. Only a terminal undescribed manifest,
-/// known source settlement and its exact bounded empty inventory authorize control-backed expiry.
-/// A charged acquisition attempt is not a dispatched statement; its complete original proof is required.
-pub(super) fn no_native_evidence(
-    directory: &Path,
-    manifest: &CollectionManifest,
-    source_work: SourceWorkState,
-) -> bool {
-    if manifest.finished_at.is_none()
-        || manifest.description.is_some()
-        || !matches!(source_work, SourceWorkState::NotStarted | SourceWorkState::Quiescent)
-        || manifest.files.iter().any(|file| file.rows != 0 || file.bytes != 0 || file.pages != 0)
-    {
-        return false;
-    }
-    let no_charged_work = manifest.source_queries == 0
-        && manifest.read_metrics.as_ref().is_none_or(|metrics| {
-            metrics.is_valid()
-                && metrics.active_tasks == 0
-                && metrics.untracked_tasks == 0
-                && !metrics.has_unconfirmed_work()
-                && metrics.templates.is_empty()
-                && metrics.native_session_work.is_none()
-        });
-    let failed_acquisition = manifest
-        .read_metrics
-        .as_ref()
-        .is_some_and(|metrics| metrics.proves_pre_dispatch_connection_failure(source_work));
-    if !no_charged_work && !failed_acquisition {
-        return false;
-    }
-    let mut expected = manifest.files.iter().map(|file| file.file.as_str()).collect::<std::collections::BTreeSet<_>>();
-    if expected.len() != manifest.files.len() {
-        return false;
-    }
-    expected.insert("manifest.json");
-    let Ok(entries) = fs::read_dir(directory) else { return false };
-    let mut seen = 0;
-    for entry in entries.take(expected.len() + 1) {
-        let Ok(entry) = entry else { return false };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { return false };
-        if !expected.contains(name)
-            || !entry.file_type().is_ok_and(|kind| kind.is_file())
-            || (name != "manifest.json" && !entry.metadata().is_ok_and(|metadata| metadata.len() == 0))
-        {
-            return false;
-        }
-        seen += 1;
-    }
-    seen == expected.len()
 }
 
 pub(super) fn allocated_output(

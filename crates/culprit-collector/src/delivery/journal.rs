@@ -392,7 +392,7 @@ impl Journal {
         }
         Ok(result)
     }
-    fn status(&self, id: &str) -> Result<DeliveryEntry> {
+    fn scheduled_entry(&self, id: &str) -> Result<(DeliveryEntry, i64)> {
         if !valid_digest(id) {
             return Err(locate_error!(integrity()));
         }
@@ -412,7 +412,7 @@ impl Journal {
         let (phase, attempt, retry, problem, quarantine_rule) =
             row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
-        Ok(DeliveryEntry {
+        let entry = DeliveryEntry {
             range_id: id.into(),
             phase: serde_json::from_value(decode_enum(phase)).map_err(|_| locate_error!(integrity()))?,
             attempt: attempt.unwrap_or(0),
@@ -421,7 +421,8 @@ impl Journal {
             problem: problem
                 .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| locate_error!(integrity())))
                 .transpose()?,
-        })
+        };
+        Ok((entry, retry))
     }
     fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         let mut statement = self
@@ -441,7 +442,8 @@ impl Journal {
                 row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let id: String =
                 row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            entries.push((ordinal, self.status(&id)?));
+            let (entry, _) = self.scheduled_entry(&id)?;
+            entries.push((ordinal, entry));
         }
         Ok(entries)
     }
@@ -581,10 +583,22 @@ impl DeliveryJournal {
             .await
     }
     pub async fn status(&self, id: &str) -> Result<DeliveryEntry> {
+        let (entry, _) = self.scheduled_entry(id).await?;
+        Ok(entry)
+    }
+
+    /// Scheduling uses only the small mutable row. The driver still verifies
+    /// the complete immutable manifest and deadline before each operation.
+    pub(super) async fn due_status(&self, id: &str, now: i64) -> Result<Option<DeliveryEntry>> {
+        let (entry, retry_at) = self.scheduled_entry(id).await?;
+        Ok((retry_at <= now).then_some(entry))
+    }
+
+    async fn scheduled_entry(&self, id: &str) -> Result<(DeliveryEntry, i64)> {
         self.state
             .run(|| {
                 let id = id.to_owned();
-                move |journal| journal.status(&id)
+                move |journal| journal.scheduled_entry(&id)
             })
             .await
     }

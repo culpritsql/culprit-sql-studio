@@ -38,7 +38,7 @@ mod domain;
 mod eviction;
 mod file_feeds;
 #[cfg(test)]
-pub(crate) use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
+use culprit_collector_host::outbox::CAPTURE_ACCOUNTING;
 pub(crate) use culprit_collector_host::outbox::{
     CAPTURE_ALLOWANCE, MAX_REQUEST_BYTES, OriginalHistoryWitness, OutboxQuarantines, RevisionAuthority, StoreLifecycle,
     problem, records, storage, valid_id, validate_limits,
@@ -357,13 +357,9 @@ impl Files {
                 OutboxCaptureState::Interrupted,
                 None,
                 capture.charge_artifacts(measure(&directory)?)?,
-                terminal.as_ref().map(|recorded| {
-                    (
-                        &recorded.manifest,
-                        recorded.sha256.as_str(),
-                        connection_control::no_native_evidence(&directory, &recorded.manifest, capture.source_work),
-                    )
-                }),
+                terminal
+                    .as_ref()
+                    .map(|recorded| connection_control::Original::failed(&directory, recorded, capture.source_work)),
             )?;
             report.interrupted += 1;
         }
@@ -482,13 +478,13 @@ impl CaptureStore {
         Ok(())
     }
 
-    pub(crate) fn fail_capture(
+    fn fail_capture(
         &mut self,
         capture: &repository::Capture,
         state: OutboxCaptureState,
         reason: Option<OutboxProblem>,
         bytes: u64,
-        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+        terminal_manifest: Option<connection_control::Original<'_>>,
     ) -> Result<()> {
         self.record_terminal(capture, state, reason, bytes, terminal_manifest, None)
     }
@@ -499,7 +495,7 @@ impl CaptureStore {
         state: OutboxCaptureState,
         reason: Option<OutboxProblem>,
         bytes: u64,
-        terminal_manifest: Option<(&CollectionManifest, &str, bool)>,
+        terminal_manifest: Option<connection_control::Original<'_>>,
         rule: Option<&culprit_model::error::NamedRule>,
     ) -> Result<()> {
         self.journal.commit_terminal(
@@ -507,7 +503,7 @@ impl CaptureStore {
             state,
             reason,
             bytes,
-            terminal_manifest.map(|(_, sha, _)| sha),
+            terminal_manifest.map(|original| original.sha256),
             rule,
             |tx| connection_control::seal(tx, capture, state, terminal_manifest),
         )
@@ -741,7 +737,7 @@ impl Files {
                 tx,
                 current,
                 OutboxCaptureState::Ready,
-                Some((&validated.manifest, &validated.manifest_sha, false)),
+                Some(connection_control::Original::retained(&validated.manifest, &validated.manifest_sha)),
             )?;
             connection_control::complete_output(tx, validated)?;
             Ok(())
@@ -785,13 +781,9 @@ impl Files {
                 OutboxCaptureState::Incomplete,
                 None,
                 capture.charge_artifacts(measure(&directory)?)?,
-                terminal.as_ref().map(|recorded| {
-                    (
-                        &recorded.manifest,
-                        recorded.sha256.as_str(),
-                        connection_control::no_native_evidence(&directory, &recorded.manifest, capture.source_work),
-                    )
-                }),
+                terminal
+                    .as_ref()
+                    .map(|recorded| connection_control::Original::failed(&directory, recorded, capture.source_work)),
             );
         }
         match self.commit_candidate(&capture, &directory) {

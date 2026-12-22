@@ -253,3 +253,60 @@ async fn volume_loss_preserves_uncertain_signal_without_freshening_last_positive
         DiagnosticLifecycle::Uncertain
     );
 }
+
+#[tokio::test]
+async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input_retires() {
+    use crate::collector::outbox::CaptureRoute;
+    use culprit_evidence::delivery::recovery::reopen;
+    let root = tempfile::tempdir().unwrap();
+    let (store, owner, contract, mut outbox) = super::eviction::remote_box(root.path()).await;
+    let route = CaptureRoute { id: "saved-1", generation: "11111111111111111111111111111111-0000000000000001" };
+    let native = super::eviction::capture_activity(
+        &mut outbox,
+        "2020-01-01T06:00:00Z",
+        Some(observation()),
+        SourcePartition::Target,
+        Some(route),
+    )
+    .await;
+    let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let reference = input.rows[0].reference.clone();
+    let checkpoint = archive_input_and_update(&mut outbox, &store, owner.fence(), &contract).await;
+    let range = store.capture_manifest(&native.capture).await.unwrap();
+    let original = reopen(&store, &range.range_id).await.unwrap();
+    let delivery = outbox.delivery();
+    delivery.mark_archived(&original).await.unwrap();
+    delivery.mark_archived(&checkpoint).await.unwrap();
+    assert!(delivery.evict(&original).await.unwrap());
+    assert_eq!(delivery.eviction_candidate(&native.capture.observation_id).await.unwrap(), None);
+    drop(delivery);
+    drop(outbox);
+
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut resumed = Outbox::open(admission.clone(), &root.path().join("outbox")).unwrap();
+    resumed.recover().await.unwrap();
+    let recovered = load_diagnostic_input(&store, &range.range_id).await.unwrap();
+    resumed.cache_diagnostic_evidence("fixture", recovered).await.unwrap();
+    let (source, row) = resumed.diagnostic_evidence_for_saved(&reference, route.id).await.unwrap();
+    assert_eq!(source, input.source);
+    assert_eq!(row, input.rows[0].row);
+    assert!(resumed.diagnostic_evidence_for_saved(&reference, "replacement").await.is_err());
+    let mut other = reference.clone();
+    other.manifest_sha256 = digest(b"other manifest");
+    assert!(resumed.diagnostic_evidence_for_saved(&other, route.id).await.is_err());
+    let id = native.capture.observation_id.clone();
+    let inherited = resumed.files.run(|| move |files| files.inherited_binding([id])).await.unwrap().unwrap();
+    assert_eq!(inherited, route.into());
+
+    // A cold restore has the row but never observed a local connection seal.
+    let mut cold =
+        Outbox::create_remote(admission, &root.path().join("cold"), OutboxLimits::default(), store.id()).unwrap();
+    cold.recover().await.unwrap();
+    let recovered = load_diagnostic_input(&store, &range.range_id).await.unwrap();
+    cold.cache_diagnostic_evidence("fixture", recovered).await.unwrap();
+    assert!(cold.diagnostic_evidence(&reference).await.is_ok());
+    assert!(cold.diagnostic_evidence_for_saved(&reference, route.id).await.is_err());
+
+    journal_fault(&resumed, "UPDATE diagnostic_inputs SET local_manifest=zeroblob(length(local_manifest))").await;
+    assert!(resumed.diagnostic_evidence_for_saved(&reference, route.id).await.is_err());
+}

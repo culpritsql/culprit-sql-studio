@@ -75,11 +75,33 @@ pub struct NewInput<'a> {
     pub investigation: Option<&'a str>,
 }
 
-pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>) -> Result<()> {
+/// Only local commit can retain the sealed connection proof. Recovery cannot assign a route.
+pub fn enroll_input(tx: &CaptureTx<'_>, input: NewInput<'_>, local_manifest: Option<&[u8]>) -> Result<()> {
     let NewInput { observation_id, version, parent_json, source_json, connection, investigation } = input;
-    let charge = input_metadata_charge(parent_json, source_json, connection, investigation)?;
-    tx.db().execute("INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,lineage_json) VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7)",
-            params![observation_id, version, parent_json, source_json, connection, capture_journal::bytes_to_sql(charge)?, investigation]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let charge = input_metadata_charge(
+        parent_json,
+        source_json,
+        connection,
+        investigation,
+        local_manifest.map_or(0, |bytes| bytes.len() as u64),
+    )?;
+    tx.db()
+        .execute(
+            "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,
+          acknowledged,restored_json,charged_bytes,lineage_json,local_manifest)
+         VALUES(?1,?2,?3,?4,?5,0,NULL,?6,?7,?8)",
+            params![
+                observation_id,
+                version,
+                parent_json,
+                source_json,
+                connection,
+                capture_journal::bytes_to_sql(charge)?,
+                investigation,
+                local_manifest
+            ],
+        )
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     capture_journal::pin(tx, &format!("input:{observation_id}"), observation_id)
 }
 pub struct PendingStep {

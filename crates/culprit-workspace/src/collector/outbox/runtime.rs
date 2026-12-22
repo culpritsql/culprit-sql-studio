@@ -10,7 +10,7 @@ use culprit_model::Result;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
-use culprit_protocol::{ArchiveCandidate, ArchiveOutbox, ArchivePage, SourceShutdown};
+use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{
     CapturedRange, OutboxLimits, OutboxRecovery, OutboxReplay, SourceWorkState,
     collector_fleet::DiagnosticAttemptReceipt,
@@ -316,6 +316,7 @@ impl OutboxDelivery {
     pub(crate) async fn next_archive(&self) -> Result<Option<String>> {
         self.files.run(|| |files| files.next_archive()).await
     }
+    #[cfg(test)]
     pub(crate) async fn archive_range(&self, id: &str) -> Result<Option<String>> {
         self.files
             .run(|| {
@@ -347,6 +348,7 @@ impl OutboxDelivery {
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
     }
+    #[cfg(test)]
     pub(crate) async fn eviction_candidate(&self, id: &str) -> Result<Option<bool>> {
         self.files
             .run(|| {
@@ -418,22 +420,8 @@ impl
         OutboxDelivery::quarantine_archive(self, observation, rule).await
     }
 
-    async fn archive_page(&self, limit: u32, cursor: Option<&str>) -> Result<ArchivePage> {
-        let page = self.status(limit, cursor).await?;
-        let entries = page
-            .entries
-            .into_iter()
-            .map(|entry| ArchiveCandidate { observation_id: entry.capture.observation_id, state: entry.state })
-            .collect();
-        Ok(ArchivePage { entries, next_cursor: page.next_cursor })
-    }
-
-    async fn eviction_candidate(&self, observation: &str) -> Result<Option<bool>> {
-        OutboxDelivery::eviction_candidate(self, observation).await
-    }
-
-    async fn archive_range(&self, observation: &str) -> Result<Option<String>> {
-        OutboxDelivery::archive_range(self, observation).await
+    async fn next_eviction(&self) -> Result<Option<ArchivedCapture>> {
+        self.files.run(|| |files| files.journal.next_eviction()).await
     }
 
     async fn evict(&self, range: &culprit_core::evidence::CommittedRange) -> Result<bool> {

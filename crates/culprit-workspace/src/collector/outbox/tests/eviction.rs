@@ -97,6 +97,16 @@ pub(super) async fn activity_in_partition(
     observation: Option<ActivityObservation>,
     partition: SourcePartition,
 ) -> CollectionManifest {
+    capture_activity(outbox, at, observation, partition, None).await
+}
+
+pub(super) async fn capture_activity(
+    outbox: &mut Outbox,
+    at: &str,
+    observation: Option<ActivityObservation>,
+    partition: SourcePartition,
+    binding: Option<crate::collector::outbox::CaptureRoute<'_>>,
+) -> CollectionManifest {
     let epoch = match &partition {
         SourcePartition::Target => Some("native-activity-epoch".into()),
         SourcePartition::InstanceLocal { epoch, .. } => epoch.clone(),
@@ -106,7 +116,10 @@ pub(super) async fn activity_in_partition(
         selection: CollectionSelection::plain_activity(),
         budget: Default::default(),
     };
-    let mut lease = outbox.reserve("fixture", &request).await.unwrap();
+    let mut lease = match binding {
+        Some(route) => outbox.reserve_saved("fixture", &request, route).await.unwrap(),
+        None => outbox.reserve("fixture", &request).await.unwrap(),
+    };
     let mut source = source();
     source.partition = partition;
     source.source = "live_requests".into();
@@ -122,9 +135,15 @@ pub(super) async fn activity_in_partition(
         observations: u32::from(observation.is_some()),
         coverage: StateSourceCoverage::collected("live_requests".into(), u32::from(observation.is_some())),
     });
-    let mut files =
-        crate::collector::record_verification::create(lease.directory(), request, lease.identity().clone(), None)
-            .unwrap();
+    let mut files = crate::collector::record_verification::create_bound(
+        crate::collector::capture::test_capture_admission(),
+        lease.directory(),
+        request,
+        lease.identity().clone(),
+        None,
+        lease.binding_seal(),
+    )
+    .unwrap();
     lease.source_started().await.unwrap();
     files.describe(source).unwrap();
     if let Some(observation) = observation {
@@ -140,7 +159,14 @@ pub(super) async fn activity_in_partition(
 }
 
 #[tokio::test]
-async fn a_native_baseline_is_pinned_until_its_diagnostic_input_has_a_durable_successor() {
+async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_archive_queue() {
+    use crate::collector::delivery::{
+        file_sink::FileTelemetrySink,
+        journal::DeliveryJournal,
+        worker::{DeliveryJournals, DeliveryWorker},
+    };
+    use culprit_protocol::ArchiveOutbox;
+
     let root = tempfile::TempDir::new().unwrap();
     let (store, owner, contract, mut outbox) = remote_box(root.path()).await;
     let first = empty_activity(&mut outbox, "2020-01-01T06:00:00Z").await;
@@ -148,18 +174,43 @@ async fn a_native_baseline_is_pinned_until_its_diagnostic_input_has_a_durable_su
     let prepared = delivery.prepare(&first.capture.observation_id, contract.clone(), vec![]).await.unwrap();
     let native = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
     assert!(!delivery.evict(&native).await.unwrap());
+    delivery.mark_archived(&native).await.unwrap();
+    assert!(delivery.next_eviction().await.unwrap().is_none());
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let derived = outbox
         .commit_diagnostics(input.clone(), super::restored_diagnostics::pending_update(&input, "initial"))
         .await
         .unwrap();
-    let prepared = delivery.prepare(&derived.observation_id, contract, vec![]).await.unwrap();
+    let prepared = delivery.prepare(&derived.observation_id, contract.clone(), vec![]).await.unwrap();
     let checkpoint =
         stage_and_commit(&store, owner.fence(), Some(&native.manifest().range_id), &prepared).await.unwrap();
     assert!(!delivery.evict(&checkpoint).await.unwrap());
     delivery.mark_archived(&checkpoint).await.unwrap();
-    assert!(delivery.evict(&native).await.unwrap());
-    assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
+    let candidate = delivery.next_eviction().await.unwrap().unwrap();
+    assert_eq!(candidate.observation_id, first.capture.observation_id);
+    assert_eq!(candidate.manifest_sha256, native.manifest_digest());
+
+    let second = complete(&mut outbox).await;
+    complete(&mut outbox).await;
+    assert_eq!(delivery.next_archive().await.unwrap(), Some(second.capture.observation_id));
+    let store = std::sync::Arc::new(store);
+    let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract.clone(), store.clone()).unwrap();
+    let mut archive = DeliveryJournal::create(&root.path().join("archive"), contract.clone()).unwrap();
+    let mut analytical = DeliveryJournal::create(&root.path().join("analytical"), contract.clone()).unwrap();
+    let mut worker = DeliveryWorker::new(
+        outbox.delivery(),
+        DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
+        &*store,
+        &sink,
+        owner.fence().clone(),
+        contract,
+        Default::default(),
+    )
+    .unwrap();
+    worker.work_once(0, &tokio_util::sync::CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
+    assert_eq!(delivery.eviction_candidate(&first.capture.observation_id).await.unwrap(), None);
+    assert!(delivery.next_archive().await.unwrap().is_some());
+    assert_eq!(outbox.status(50, None).await.unwrap().captures, 2);
 }
 
 #[tokio::test]

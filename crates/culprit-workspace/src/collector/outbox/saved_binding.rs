@@ -54,32 +54,26 @@ impl super::CaptureStore {
     }
 
     pub(crate) fn require_exact_parent(&self, reference: &DiagnosticCaptureRef, saved_id: &str) -> Result<()> {
-        let capture = self.journal.capture(&reference.capture.observation_id)?;
-        if capture.identity != reference.capture
-            || capture.binding.as_ref().is_none_or(|binding| binding.id != saved_id)
-            || self.journal.manifest_seal(&reference.capture.observation_id)?.is_none()
-        {
-            return Err(locate_error!(problem(OutboxProblem::MissingCapture)));
-        }
-        let manifest = super::attempts::read_manifest(&self.root, &self.journal, &capture)?
-            .filter(|manifest| manifest.sealed && manifest.sha256 == reference.manifest_sha256)
-            .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-        let source = manifest.manifest.description.ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
-        if source.captured_range()?.scope_id != reference.source_scope_id {
-            return Err(locate_error!(problem(OutboxProblem::Integrity)));
-        }
-        Ok(())
+        let owner = self
+            .bound_manifest(&reference.capture.observation_id)?
+            .filter(|proof| proof.binding.id == saved_id && proof.manifest.capture == reference.capture)
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::MissingCapture)))?;
+        owner.require_reference(reference)
     }
 
     fn authenticated_binding(&self, observation: &str) -> Result<Option<CaptureBinding>> {
+        Ok(self.bound_manifest(observation)?.map(|proof| proof.binding))
+    }
+
+    fn bound_manifest(&self, observation: &str) -> Result<Option<BoundManifest>> {
         let capture = match self.journal.capture(observation) {
             Ok(capture) => capture,
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-                return Ok(None);
+                return self.retained_manifest(observation);
             }
             Err(error) => return Err(error),
         };
-        // A missing binding adds no authority, so there is no seal to authenticate for inheritance.
+        // A live capture is authoritative. A broken or unsealed local capture must never fall back to a cache.
         if capture.binding.is_none()
             || capture.state == OutboxCaptureState::Evicting
             || self.journal.manifest_seal(observation)?.is_none()
@@ -87,7 +81,50 @@ impl super::CaptureStore {
             return Ok(None);
         }
         let manifest = super::attempts::read_manifest(&self.root, &self.journal, &capture)?;
-        Ok(manifest.filter(|manifest| manifest.sealed).and(capture.binding))
+        Ok(manifest.filter(|record| record.sealed).zip(capture.binding).map(|(record, binding)| BoundManifest {
+            manifest: record.manifest,
+            sha256: record.sha256,
+            binding,
+        }))
+    }
+
+    fn retained_manifest(&self, observation: &str) -> Result<Option<BoundManifest>> {
+        let Some(saved) =
+            self.journal.with_conn(|conn| super::records::diagnostics::saved_input_manifest(conn, observation))?
+        else {
+            return Ok(None);
+        };
+        let sha256 = culprit_model::plan::digest(&saved.bytes);
+        super::repository::require_manifest_digest(Some(&saved.parent.manifest_sha256), &sha256)?;
+        let envelope: ManifestRead<super::CollectionManifest> =
+            serde_json::from_slice(&saved.bytes).map_err(|_| locate_error!(problem(OutboxProblem::Integrity)))?;
+        let binding = envelope
+            .local_saved_binding
+            .ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?
+            .into_route(&saved.parent.capture)?;
+        let proof = BoundManifest { manifest: envelope.manifest, binding, sha256 };
+        proof.require_reference(&saved.parent)?;
+        Ok(Some(proof))
+    }
+}
+
+struct BoundManifest {
+    manifest: super::CollectionManifest,
+    sha256: String,
+    binding: CaptureBinding,
+}
+
+impl BoundManifest {
+    fn require_reference(&self, reference: &DiagnosticCaptureRef) -> Result<()> {
+        let source =
+            self.manifest.description.as_ref().ok_or_else(|| locate_error!(problem(OutboxProblem::Integrity)))?;
+        if self.manifest.capture != reference.capture
+            || self.sha256 != reference.manifest_sha256
+            || source.captured_range()?.scope_id != reference.source_scope_id
+        {
+            return Err(locate_error!(problem(OutboxProblem::Integrity)));
+        }
+        Ok(())
     }
 }
 

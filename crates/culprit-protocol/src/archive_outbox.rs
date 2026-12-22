@@ -2,16 +2,12 @@
 use async_trait::async_trait;
 use culprit_model::{Result, error::NamedRule};
 
-use crate::OutboxCaptureState;
-
-pub struct ArchiveCandidate {
+/// A durable remote acknowledgement for an unpinned local capture. Selection
+/// is advisory. Eviction still requires the authenticated range and a fresh pin check.
+pub struct ArchivedCapture {
     pub observation_id: String,
-    pub state: OutboxCaptureState,
-}
-
-pub struct ArchivePage {
-    pub entries: Vec<ArchiveCandidate>,
-    pub next_cursor: Option<String>,
+    pub range_id: String,
+    pub manifest_sha256: String,
 }
 
 #[async_trait]
@@ -21,8 +17,6 @@ pub trait ArchiveOutbox<Contract, Prepared, Committed>: Send + Sync {
     async fn prepare_archive(&self, observation: &str, contract: Contract) -> Result<Prepared>;
     async fn mark_archived(&self, range: &Committed) -> Result<()>;
     async fn quarantine_archive(&self, observation: &str, rule: Option<NamedRule>) -> Result<()>;
-    async fn archive_page(&self, limit: u32, cursor: Option<&str>) -> Result<ArchivePage>;
-    async fn eviction_candidate(&self, observation: &str) -> Result<Option<bool>>;
-    async fn archive_range(&self, observation: &str) -> Result<Option<String>>;
+    async fn next_eviction(&self) -> Result<Option<ArchivedCapture>>;
     async fn evict(&self, range: &Committed) -> Result<bool>;
 }

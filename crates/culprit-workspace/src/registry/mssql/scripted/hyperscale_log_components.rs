@@ -57,7 +57,7 @@ fn bind(request: &CollectionRequest, script: StreamScript) -> (Source, Arc<ReadT
 fn standalone_source(final_layout: NativeRow) -> (Source, Arc<ReadTrace>) {
     let script = StreamScript {
         replies: vec![
-            Ok(vec![cache_rows::grant_platform()]),
+            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
             Ok(vec![cache_rows::grant_authority("2020-01-01T06:02:00Z")]),
             Ok(vec![cache_rows::pressure()]),
             Ok(vec![layout_row()]),
@@ -214,7 +214,7 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
     let component = replace(&native_row(), &[("database_id", Val::Int(7))]);
     let script = StreamScript {
         replies: vec![
-            Ok(vec![cache_rows::grant_platform()]),
+            Ok(vec![NativeRow::of(&[("edition", Val::Int(5))])]),
             Ok(vec![before]),
             Ok(vec![cache_rows::pressure()]),
             Ok(vec![layout.clone()]),
@@ -256,7 +256,7 @@ async fn source_read_uses_the_same_native_stream_with_separate_logical_and_execu
     assert_eq!(point.database_id, "7");
     let calls = trace.calls();
     let expected_queries = [
-        "SERVERPROPERTY('ProductMajorVersion')",
+        culprit_mssql::query_store::reads::catalog_sql::EDITION,
         "AS selected_database_id",
         "sys.dm_db_resource_stats",
         "AS supported_columns",

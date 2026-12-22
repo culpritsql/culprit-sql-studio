@@ -384,11 +384,18 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
     )
     .unwrap();
     let mut published = false;
+    let mut checked_visibility_delay = false;
     for now in 0..16 {
+        let mut visibility_check = None;
         worker
             .work_once(now * 1000, &CancellationToken::new(), |_, result| {
                 match result {
-                    Ok(entry) => published |= matches!(entry.phase, DeliveryPhase::Published | DeliveryPhase::Retired),
+                    Ok(entry) => {
+                        published |= matches!(entry.phase, DeliveryPhase::Published | DeliveryPhase::Retired);
+                        if entry.phase == DeliveryPhase::AwaitingData {
+                            visibility_check = Some(entry.retry_at_ms.parse::<i64>().unwrap());
+                        }
+                    }
                     Err(error) => {
                         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport)))
                     }
@@ -397,10 +404,21 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
             })
             .await
             .unwrap();
+        if let Some(due) = visibility_check {
+            worker
+                .work_once(due - 1, &CancellationToken::new(), |before, result| {
+                    assert!(before.is_none() && result.is_err(), "a range waiting for visibility ran early");
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            checked_visibility_delay = true;
+        }
         if published {
             break;
         }
     }
+    assert!(checked_visibility_delay);
     assert!(
         published,
         "pending-index discovery is not a prerequisite for delivering locally registered committed work"

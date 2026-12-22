@@ -75,9 +75,11 @@ impl LogicalCapture {
             || self.focus.is_some() && self.read == LogicalRead::QueryCompilation
     }
     async fn original_authority(&self, io: &mut impl SqlServerSession) -> Result<(Authority, LogicalHeader)> {
+        // All logical captures require Azure SQL. Verify the edition before
+        // acquiring native source identity or starting a session measurement.
+        profile::ensure_supported(io).await?;
         let logical = self.needs_logical_authority();
         if !logical && self.read == LogicalRead::QueryCompilation {
-            profile::ensure_supported(io).await?;
             let (database, physical) = profile::identity(io, &self.host, self.port).await?;
             let (observed_from, visible) = native_clock(io).await?;
             if !visible {
@@ -92,22 +94,17 @@ impl LogicalCapture {
             };
             return Ok((Authority::Azure { database, physical }, header));
         }
-        let context = if logical {
-            profile::ensure_supported(io).await?;
-            crate::local_source::read_initial(
-                io,
-                &self.host,
-                self.port,
-                crate::activity::reads::IdentityDetail::AzureDatabase,
-                crate::local_source::Detail::Authority,
-            )
-            .await?
-            .0
-        } else {
-            let context = Context::read(io, &self.host, self.port).await?;
+        let (context, _) = crate::local_source::read_initial(
+            io,
+            &self.host,
+            self.port,
+            crate::activity::reads::IdentityDetail::AzureDatabase,
+            crate::local_source::Detail::Authority,
+        )
+        .await?;
+        if !logical {
             context.require_azure_primary()?;
-            context
-        };
+        }
         let actual = context.completed(&context)?;
         if let Some(focus) = &self.focus {
             if !focus.owner.matches_context(&actual) {
