@@ -8,6 +8,30 @@ use culprit_model::dialect::{
 };
 use engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
 
+/// The interruption suite holds what every engine promises about a statement that is cancelled, times out or loses its
+/// connection. This reads the sources because the roster can't depend on a provider.
+#[test]
+fn every_engine_runs_the_interruption_suite() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+    let roster = read(&root.join("crates/culprit-portable-roster/engines.toml"));
+    let portable: Vec<_> =
+        roster.lines().filter_map(|line| line.strip_prefix("path = \"")?.strip_suffix("/portable\"")).collect();
+    assert_eq!(portable.len(), builtin_roster().engines().count());
+    for engine in portable {
+        let source = root.join(engine).join("provider/src");
+        let tests = read(&source.join("interactive_tests.rs"));
+        // Engines that speak one protocol share their side of the suite.
+        let shared = tests.lines().filter_map(|line| line.strip_prefix("#[path = \"")?.strip_suffix("\"]"));
+        let runs = shared.map(|path| read(&source.join(path))).chain([tests.clone()]);
+        assert!(
+            read(&source.join("lib.rs")).contains("\n#[cfg(test)]\nmod interactive_tests;\n")
+                && runs.into_iter().any(|text| text.lines().any(|line| line.starts_with("interruptions!("))),
+            "{engine} doesn't run tests/support/interruptions.rs"
+        );
+    }
+}
+
 #[test]
 fn entra_tokens_only_go_to_azure_database_hosts() {
     let roster = builtin_roster();

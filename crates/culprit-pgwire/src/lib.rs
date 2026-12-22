@@ -4,7 +4,9 @@ pub mod rows;
 pub mod tls;
 mod transport;
 
-pub use transport::{ObservedSession, Response, SettledClient, WireClient, cancel, connect, send_read};
+pub use transport::{ObservedSession, Outcome, Response, SettledClient, WireClient, cancel, connect, send_read};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod scripted_server;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod wire_fixture;

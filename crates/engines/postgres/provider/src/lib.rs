@@ -3,6 +3,11 @@
 pub mod capture;
 mod collect;
 mod execution;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 pub(crate) use culprit_pgwire_host::connect;
 pub(crate) use culprit_pgwire_host::generic;
 use culprit_postgres_knowledge::reads::locks;
@@ -146,9 +151,13 @@ impl PostgresProvider {
     pub async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<PostgresPlan> {
         let (mut plan, session) = self.executor.explain(sql, mode, wire::decode_plan).await?;
         if let Some(session) = session {
-            let client = session.client();
-            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
-            return session.finish(Ok(plan)).await;
+            let filled = session
+                .work(async {
+                    tables::fill(&mut culprit_pgwire_host::BorrowedQuery(session.client()), &mut plan).await;
+                    Ok(plan)
+                })
+                .await;
+            return session.finish(filled).await;
         }
         Ok(plan)
     }
@@ -163,7 +172,8 @@ impl PostgresProvider {
 
     pub async fn lock_waits(&self) -> Result<Vec<culprit_protocol::activity::LockWait<std::convert::Infallible>>> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let outcome = locks::lock_waits(&mut culprit_pgwire_host::BorrowedQuery(session.client())).await;
+        let mut query = culprit_pgwire_host::BorrowedQuery(session.client());
+        let outcome = session.work(locks::lock_waits(&mut query)).await;
         session.finish(outcome).await
     }
 
@@ -182,10 +192,10 @@ impl PostgresProvider {
     }
 
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_model::waits::WaitSample> {
-        let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let client = session.client();
-        let outcome =
-            crate::pressure::sample(&mut culprit_pgwire_host::BorrowedQuery(client), seconds, tokio::time::sleep).await;
+        let sampling = std::time::Duration::from_secs(seconds.into()) + INTERACTIVE.statement_timeout;
+        let session = self.connector.connect_settled_for(INTERACTIVE, sampling).await?;
+        let mut query = culprit_pgwire_host::BorrowedQuery(session.client());
+        let outcome = session.work(crate::pressure::sample(&mut query, seconds, tokio::time::sleep)).await;
         session.finish(outcome).await
     }
 
@@ -196,16 +206,17 @@ impl PostgresProvider {
 
     pub async fn explain_hypothetical(&self, sql: &str, indexes: &[String]) -> Result<PostgresPlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let outcome = async {
-            let client = session.client();
-            let mut plan = self
-                .executor
-                .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
-                .await?;
-            tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
-            Ok(plan)
-        }
-        .await;
+        let outcome = session
+            .work(async {
+                let client = session.client();
+                let mut plan = self
+                    .executor
+                    .virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan)
+                    .await?;
+                tables::fill(&mut culprit_pgwire_host::BorrowedQuery(client), &mut plan).await;
+                Ok(plan)
+            })
+            .await;
         session.finish(outcome).await
     }
 
@@ -252,19 +263,20 @@ pub struct RunningPlan<'a> {
 impl RunningPlan<'_> {
     pub async fn explain(self) -> Result<PostgresPlan> {
         let conn = self.provider.connector.connect_settled(INTERACTIVE).await?;
-        let authorization = async {
-            let client = conn.client();
-            if !trust::elevated(client).await? {
-                return Ok(true);
-            }
-            let pid = self
-                .session
-                .trim()
-                .parse::<i32>()
-                .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
-            trust::session_is_own(client, pid).await
-        }
-        .await;
+        let authorization = conn
+            .work(async {
+                let client = conn.client();
+                if !trust::elevated(client).await? {
+                    return Ok(true);
+                }
+                let pid = self
+                    .session
+                    .trim()
+                    .parse::<i32>()
+                    .map_err(|_| Error::invalid(t!("provider.postgres.error.session_not_pid")))?;
+                trust::session_is_own(client, pid).await
+            })
+            .await;
         if !conn.finish(authorization).await? {
             return Err(trust::not_its_own());
         }

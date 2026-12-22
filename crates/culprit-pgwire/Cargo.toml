@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-native-test-support = ["tokio/io-util"]
+native-test-support = ["tokio/io-util", "tokio/net"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false }
@@ -26,4 +26,4 @@ tokio-postgres-rustls.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "net"] }

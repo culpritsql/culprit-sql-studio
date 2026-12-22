@@ -23,7 +23,7 @@ pub trait WireObserver: ReaderObserver<ClientReadMetrics> {
 }
 
 use culprit_pgwire::{
-    ObservedSession, SettledClient, WireClient,
+    ObservedSession, Outcome, SettledClient, WireClient,
     tls::{TlsFailure, Verification},
 };
 #[cfg(any(test, feature = "native-test-support"))]
@@ -34,6 +34,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 use crate::WirePolicy;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const SERVER_LIMIT_GRACE: Duration = Duration::from_secs(1);
 
 /// Timeouts applied to a session. Collectors read bigger catalogs than interactive calls.
 #[derive(Clone, Copy)]
@@ -70,6 +71,7 @@ pub struct Connector {
 #[must_use = "finish the session to confirm driver shutdown"]
 pub struct AdmittedSession {
     wire: SettledClient,
+    deadline: tokio::time::Instant,
     policy: &'static WirePolicy,
 }
 
@@ -86,8 +88,19 @@ impl AdmittedSession {
         }
     }
 
-    pub async fn finish<T>(self, result: Result<T>) -> Result<T> {
-        self.wire.finish(result).await
+    /// Do this session's work. It has one limit, counted from before the session was opened.
+    pub async fn work<T>(&self, work: impl Future<Output = Result<T>>) -> Outcome<T> {
+        self.wire.within(self.deadline, work).await
+    }
+
+    /// End a session whose work has already given its value.
+    pub async fn close<T>(self, value: T) -> Result<T> {
+        let done = self.work(async { Ok(value) }).await;
+        self.finish(done).await
+    }
+
+    pub async fn finish<T>(self, outcome: Outcome<T>) -> Result<T> {
+        self.wire.finish(outcome).await
     }
 }
 
@@ -235,15 +248,22 @@ impl Connector {
 
     /// Open a linear interactive session with Culprit's safety settings applied. Callers MUST settle it via [`AdmittedSession::finish`].
     pub async fn connect_settled(&self, limits: SessionLimits) -> Result<AdmittedSession> {
+        self.connect_settled_for(limits, limits.statement_timeout).await
+    }
+
+    /// Like [`Self::connect_settled`], for work that takes longer than any one of its statements may.
+    pub async fn connect_settled_for(&self, limits: SessionLimits, work: Duration) -> Result<AdmittedSession> {
         if let Some(observer) = &self.observation {
             observer.untracked_enrichment();
         }
-        let session = self.connect_unconfigured().await?;
-        let settled = SettledClient::from_observed(session);
-        if let Err(err) = settled.client().batch_execute(&session_setup(limits)).await.map_err(map_error) {
-            return settled.finish(Err(err)).await;
+        // The server ends a statement at its own limit, and its answer explains more than ours would.
+        let deadline = tokio::time::Instant::now() + work + SERVER_LIMIT_GRACE;
+        let wire = SettledClient::from_observed(self.connect_unconfigured().await?);
+        let setup = async { wire.client().batch_execute(&session_setup(limits)).await.map_err(map_error) };
+        if let Err(refused) = wire.within(deadline, setup).await.value() {
+            return Err(wire.finish(refused).await.unwrap_err());
         }
-        Ok(AdmittedSession { wire: settled, policy: self.policy })
+        Ok(AdmittedSession { wire, deadline, policy: self.policy })
     }
 
     /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
@@ -572,6 +592,7 @@ mod tests {
         let observed = ObservedSession::fixture(raw, None, driver, culprit_read::ReadFence::default());
         let session = AdmittedSession {
             wire: SettledClient::from_observed(observed),
+            deadline: tokio::time::Instant::now() + CONNECT_TIMEOUT,
             policy: crate::policy::fixture(engine_ids::POSTGRES),
         };
         let mut specification = spec(None);
@@ -598,7 +619,7 @@ mod tests {
                 .unwrap_err();
             let expected = culprit_model::Error::from(culprit_model::EngineRefusal::InvalidSource);
             assert_eq!((error.code, error.message), (expected.code, expected.message));
-            session.finish(Ok(())).await.unwrap();
+            session.close(()).await.unwrap();
         };
         let server = async move {
             let mut frame = [0; 5];

@@ -652,6 +652,7 @@ SELECT 1;"""
             self.test("culprit-workspace", "registry::postgres::scan::memory::live_", test_features=("postgres-native-tests",))
             self.test("culprit-workspace", "registry::postgres::scan::cleanup::live_", test_features=("postgres-native-tests",))
             self.test("culprit-postgres-provider", "wire::tests::live_table_preview")
+            self.test("culprit-postgres-provider", "interactive_tests::wire::live::")
             if fixture.name == "timescale":
                 self.test("culprit-workspace", "registry::postgres::scan::timescale::live_", test_features=("postgres-native-tests",))
                 self.test("culprit-workspace", "registry::postgres::telemetry::native_tests::jobs::compatibility::", test_features=("postgres-native-tests",))
@@ -686,6 +687,7 @@ SELECT 1;"""
             for module in YUGABYTE_SINGLE_MODULES:
                 self.test("culprit-workspace", module)
             self.test("culprit-yugabyte-provider", "wire_tests::live_ysql_")
+            self.test("culprit-yugabyte-provider", "interactive_tests::wire::live::")
             self.test("culprit-workspace", "services::live_native_", library=False)
 
     def owns_container(self, *, timeout=COMMAND_BUDGET):

@@ -1,5 +1,6 @@
 //! A loopback MySQL server for tests. It speaks enough of the protocol to answer a statement, keep it running, or lose
 //! the connection halfway: the cases a real server can't be asked for on demand.
+use crate::interruptions::{Behavior, TABLE};
 use mysql_async::consts::ColumnType;
 use std::{
     collections::BTreeMap,
@@ -14,20 +15,8 @@ use tokio::{
     sync::Notify,
 };
 
-/// Statements containing this text are the person's own. Everything else is session setup and succeeds.
-pub(crate) const STATEMENT: &str = "scripted_orders";
 const INTERRUPTED: u16 = 1317;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Behavior {
-    Answer,
-    /// The server refuses the statement: it has finished, without a result.
-    Refuse,
-    /// The connection closes after the statement was sent. Whether it still runs is unknown.
-    LoseConnection,
-    /// The statement runs until `KILL QUERY`.
-    RunUntilKilled,
-}
+const LOCK_WAIT_TIMEOUT: u16 = 1205;
 
 #[derive(Default)]
 struct State {
@@ -88,12 +77,8 @@ impl Server {
         self.until(|state| !state.running.lock().unwrap().is_empty()).await;
     }
 
-    pub async fn statement_killed(&self) {
-        self.until(|state| {
-            state.running.lock().unwrap().is_empty()
-                && state.log.lock().unwrap().iter().any(|sql| sql.contains("KILL QUERY"))
-        })
-        .await;
+    pub async fn stop_requested(&self) {
+        self.until(|state| state.log.lock().unwrap().iter().any(|sql| sql.contains("KILL QUERY"))).await;
     }
 }
 
@@ -144,6 +129,11 @@ impl Wire {
     }
     /// One row holding one text value. A prepared statement's row has a binary header first.
     async fn text_row(&mut self, column: &str, value: Option<&str>, prepared: bool) -> std::io::Result<()> {
+        self.open_row(column, value, prepared).await?;
+        self.end().await
+    }
+    /// A result that goes on after this row.
+    async fn open_row(&mut self, column: &str, value: Option<&str>, prepared: bool) -> std::io::Result<()> {
         self.write(&[1]).await?;
         self.text_columns(&[column]).await?;
         if let Some(value) = value {
@@ -153,7 +143,7 @@ impl Wire {
             row.extend(value.as_bytes());
             self.write(&row).await?;
         }
-        self.end().await
+        Ok(())
     }
 }
 
@@ -179,7 +169,7 @@ impl Session {
                 0x16 => {
                     prepared = text();
                     let parameters = prepared.matches('?').count() as u8;
-                    if self.behavior == Behavior::LoseConnection && prepared.contains(STATEMENT) && parameters > 0 {
+                    if self.behavior == Behavior::LoseConnection && prepared.contains(TABLE) && parameters > 0 {
                         return Ok(());
                     }
                     self.wire.write(&[0, 1, 0, 0, 0, 1, 0, parameters, 0, 0, 0, 0]).await?;
@@ -210,7 +200,7 @@ impl Session {
     async fn answer(&mut self, sql: &str, prepared: bool) -> std::io::Result<()> {
         self.state.log.lock().unwrap().push(format!("{}: {sql}", self.id));
         self.state.changed.notify_waiters();
-        if sql.contains(STATEMENT) {
+        if sql.contains(TABLE) {
             return self.answer_statement(sql, prepared).await;
         }
         if sql.contains("VERSION()") {
@@ -241,14 +231,22 @@ impl Session {
                 let plan = "-> Table scan on scripted_orders  (cost=1 rows=1) (actual time=0.1..0.2 rows=1 loops=1)\n";
                 self.wire.text_row("EXPLAIN", Some(plan), prepared).await
             }
-            Behavior::Answer => self.wire.text_row("id", Some("7"), prepared).await,
+            Behavior::Answer | Behavior::RefuseLimits => self.wire.text_row("id", Some("7"), prepared).await,
             Behavior::Refuse => self.wire.error(1146).await,
+            Behavior::TimeOut => self.wire.error(LOCK_WAIT_TIMEOUT).await,
             Behavior::LoseConnection => Err(std::io::ErrorKind::ConnectionAborted.into()),
-            Behavior::RunUntilKilled => {
+            Behavior::LoseAfterRow => {
+                self.wire.open_row("id", Some("7"), prepared).await?;
+                Err(std::io::ErrorKind::ConnectionAborted.into())
+            }
+            Behavior::RunUntilStopped | Behavior::NeverConfirm => {
                 let stop = Arc::new(Notify::new());
                 self.state.running.lock().unwrap().insert(self.id, (sql.to_owned(), stop.clone()));
                 self.state.changed.notify_waiters();
                 // Like a real server, this one doesn't notice while a statement runs that its client has gone.
+                if self.behavior == Behavior::NeverConfirm {
+                    std::future::pending::<()>().await;
+                }
                 stop.notified().await;
                 self.state.running.lock().unwrap().remove(&self.id);
                 self.state.changed.notify_waiters();

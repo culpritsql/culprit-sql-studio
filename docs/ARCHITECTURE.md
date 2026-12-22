@@ -270,13 +270,17 @@ preview, reloading or closing its window drops its backend future. A preview rep
 future to release its workspace permit before starting.
 Table previews use [`table_preview_sql_for_grammar`](../crates/culprit-model/src/sql/preview.rs) to keep a filter inside its WHERE expression under every supported
 quoting mode, quote identifiers and bound server rows. `Execution::preview_table` holds a workspace-wide permit,
-uses the same read-only checks as the editor, and dispatches `Provider::preview`. Built-in preview execution has its
-own budget (`PREVIEW_TIMEOUT`): PostgreSQL/YSQL statement timeouts, MySQL/MariaDB session timeouts, SQLite's VM progress guard,
-and a SQL Server worker that retains its client to send Attention on timeout or caller cancellation. MySQL/MariaDB
-also retain a control session to send KILL QUERY for the owned request; a unique leading comment guards against
-server-local IDs behind proxies. Background reads require the native timeout policy; explicitly requested previews
-also have client cancellation when the server cannot apply an optional timeout. Worker slots include cancellation
-and bounded disconnects. The client query clock starts after setup. Cancellation requires the original statement's
+uses the same read-only checks as the editor, and dispatches `Provider::preview` with its own budget (`PREVIEW_TIMEOUT`).
+
+Every engine stops a person's statement when its caller leaves or its limit passes, and waits up to
+`STOP_CONFIRMATION_TIMEOUT` for the server's confirmation. PostgreSQL and YugabyteDB send a cancel request until the
+original session has closed. SQL Server sends Attention. MySQL/MariaDB send KILL QUERY on a control session; a unique
+leading comment guards against server-local IDs behind proxies. SQLite interrupts its connection. ClickHouse stops a
+read-only request at the time limit sent with it. The [interruption suite](../tests/support/interruptions.rs) holds each
+provider to these promises with a scripted server, and the roster's tests fail for an engine that doesn't run it.
+
+Background reads require the native timeout policy; explicitly requested previews also have client cancellation
+when the server cannot apply an optional timeout. Worker slots include cancellation and bounded disconnects. The client query clock starts after setup. Cancellation requires the original statement's
 protocol completion and settlement of every dispatched control command. KILL acceptance only proves that the
 control command completed; it does not prove the target stopped. A broken socket leaves shutdown unconfirmed and
 fences further provider reads. Shared `culprit_read::ReadWork` guards preserve that fence if a native worker panics
@@ -1738,7 +1742,7 @@ recorded observations and real source behavior.
 | Register portable formats | Add the owner to [engines.toml](../crates/culprit-portable-roster/engines.toml), then run `python3 -B dev/engine-roster.py --write`. Review presentation order, comparison order and codec priorities. | The generator validates identities and priorities. `--check` detects stale generated Rust and Cargo files. Reviewers verify precedence on ambiguous input. |
 | Declare native evidence | Add `knowledge/` for declared reads, typed facts, coverage, interpretations, checks, sections, messages and replay. Use Model, Protocol and Check Kit contracts. Keep public formats in `portable/`. | The compiler checks types. Source-catalog and owner tests check registration, missing data, resets, scope and replay. |
 | Assemble native reports | Add one entry to [Core’s native registry](../crates/culprit-core/src/engines/native/registry.rs) with the native spec and its analysis policy, or classify a portable-only engine in the [registry test](../crates/culprit-core/src/engines/native/registry/tests.rs). The request roster controls admission independently. | Exhaustive matches catch missing variants. Test both live and retained inputs in the Workspace suite. |
-| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. Exercise the featureless host and test cancellation, incomplete reads and native settlement. |
+| Install a driver | Add `provider/` for credentials supplied by the host, read-only sessions, budgets and settlement. Implement `ProviderReads` and `Provider` in the Workspace adapter and wire its feature, source list, factory and recipe catalog into the [Workspace registry](../crates/culprit-workspace/src/registry.rs). | The compiler and boundary checks cover the dependency direction. The [interruption suite](../tests/support/interruptions.rs) covers cancellation, lost replies, time limits and native settlement. Exercise the featureless host and incomplete reads. |
 | Publish contracts | Refresh the owner catalogs, [TypeScript bindings](#2-the-snapshot) and [dependency page](DEPENDENCIES.md#refresh-this-page). Verify CLI, MCP, desktop and browser behavior for the supported operations. | Catalog, binding, dependency and UI checks catch drift. Review the rendered wording and qualify native reads with live fixtures. |
 
 ### Extension proof

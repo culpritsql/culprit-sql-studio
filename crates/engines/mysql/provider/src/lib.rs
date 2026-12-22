@@ -27,6 +27,9 @@ mod preview;
 use culprit_mysql_knowledge::reads::acquire::probe;
 #[cfg(test)]
 mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod progress;
 mod read;
 #[cfg(test)]

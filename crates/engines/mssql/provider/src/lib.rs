@@ -61,6 +61,9 @@ mod instance;
 mod interactive;
 #[cfg(test)]
 mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod jobs;
 #[cfg(test)]
 #[path = "../../../../../tests/support/tds.rs"]

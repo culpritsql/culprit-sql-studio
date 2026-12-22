@@ -1,5 +1,9 @@
 //! A statement a person started has finished only when SQL Server says so.
-use crate::{MssqlProvider, conn::Pool};
+use crate::{
+    MssqlProvider,
+    conn::Pool,
+    interruptions::{Behavior, Engine, Event, TABLE, interruptions},
+};
 use culprit_model::{Result, error::ErrorCode, interactive::ExplainMode};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 use std::{
@@ -14,22 +18,7 @@ use tokio::{
 
 use crate::scripted_tds::{DONE, STOPPED, batch, login, rejection, reply};
 
-const STATEMENT: &str = "scripted_orders";
 const PLAN: &str = r#"<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.5" Build="16.0"><BatchSequence><Batch><Statements><StmtSimple StatementId="1" StatementType="SELECT" StatementText="SELECT id FROM scripted_orders" StatementSubTreeCost="1"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1" EstimatedTotalSubtreeCost="1"/></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Behavior {
-    Answer,
-    Refuse,
-    /// The connection closes after the statement was sent. Whether it still runs is unknown.
-    LoseConnection,
-    /// The statement runs until the client asks to stop, and the server confirms it.
-    RunUntilStopped,
-    /// Rows keep coming, each split over two packets, until the client asks to stop.
-    StreamUntilStopped,
-    /// The statement runs, and the request to stop it gets no answer.
-    NeverConfirm,
-}
 
 #[derive(Default)]
 struct State {
@@ -114,10 +103,19 @@ async fn message(client: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
     }
 }
 
-async fn serve(mut client: TcpStream, behavior: Behavior, state: Arc<State>) {
+/// How the scripted server sends the rows of a statement that runs until it is stopped.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rows {
+    None,
+    /// Rows keep coming, each split over two packets.
+    Streaming,
+}
+
+async fn serve(mut client: TcpStream, behavior: Behavior, rows: Rows, state: Arc<State>) {
     reply(&mut client, &DONE).await;
     assert!(batch(&mut client).await.contains("SET LOCK_TIMEOUT"));
-    reply(&mut client, &DONE).await;
+    let refused = behavior == Behavior::RefuseLimits;
+    reply(&mut client, &if refused { rejection(229, "scripted refusal") } else { DONE.to_vec() }).await;
     let mut plans = false;
     let mut owed = Vec::new();
     while let Some((kind, body)) = message(&mut client).await {
@@ -134,7 +132,7 @@ async fn serve(mut client: TcpStream, behavior: Behavior, state: Arc<State>) {
             continue;
         }
         plans |= contains("_XML ON") || contains("SET STATISTICS XML ON");
-        if !contains(STATEMENT) {
+        if !contains(TABLE) {
             reply(&mut client, &DONE).await;
             continue;
         }
@@ -143,34 +141,36 @@ async fn serve(mut client: TcpStream, behavior: Behavior, state: Arc<State>) {
             Behavior::Answer if plans => {
                 reply(&mut client, &answer("Microsoft SQL Server 2005 XML Showplan", PLAN)).await;
             }
-            Behavior::Answer => reply(&mut client, &answer("id", "7")).await,
+            Behavior::Answer | Behavior::RefuseLimits => reply(&mut client, &answer("id", "7")).await,
             Behavior::Refuse => reply(&mut client, &rejection(208, "scripted refusal")).await,
+            Behavior::TimeOut => reply(&mut client, &rejection(1222, "scripted lock timeout")).await,
             Behavior::LoseConnection => return,
-            Behavior::StreamUntilStopped => owed = stream(&mut client).await,
+            Behavior::LoseAfterRow => return part(&mut client, &[column("id"), row("7")].concat()).await,
+            Behavior::RunUntilStopped if rows == Rows::Streaming => owed = stream(&mut client).await,
             Behavior::RunUntilStopped | Behavior::NeverConfirm => {}
         }
     }
     state.record("client gone");
 }
 
-struct Server {
+struct Scripted {
     provider: Arc<MssqlProvider>,
     state: Arc<State>,
 }
 
-async fn server(behavior: Behavior) -> Server {
+async fn server(behavior: Behavior, rows: Rows) -> Scripted {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let state = Arc::new(State::default());
     let shared = state.clone();
-    tokio::spawn(async move { serve(login(&listener).await, behavior, shared).await });
+    tokio::spawn(async move { serve(login(&listener).await, behavior, rows, shared).await });
     let mut config = tiberius::Config::new();
     config.host("127.0.0.1");
     config.port(port);
     config.authentication(tiberius::AuthMethod::sql_server("fixture", "fixture"));
     config.encryption(tiberius::EncryptionLevel::NotSupported);
     let pool = Arc::new(Pool::new(config, None));
-    Server { provider: Arc::new(crate::test_support::scan_provider(pool, "127.0.0.1", port)), state }
+    Scripted { provider: Arc::new(crate::test_support::scan_provider(pool, "127.0.0.1", port)), state }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,101 +183,73 @@ enum Call {
     StatementTypes,
 }
 
-const CALLS: [Call; 7] = [
-    Call::Run,
-    Call::Preview,
-    Call::Execute,
-    Call::Change,
-    Call::Explain(ExplainMode::Estimated),
-    Call::Explain(ExplainMode::Analyze),
-    Call::StatementTypes,
-];
+impl Engine for Scripted {
+    type Call = Call;
+    const CALLS: &'static [Call] = &[
+        Call::Run,
+        Call::Preview,
+        Call::Execute,
+        Call::Change,
+        Call::Explain(ExplainMode::Estimated),
+        Call::Explain(ExplainMode::Analyze),
+        Call::StatementTypes,
+    ];
 
-async fn call(provider: &MssqlProvider, call: Call) -> Result<()> {
-    let sql = format!("SELECT id FROM {STATEMENT}");
-    let change = format!("UPDATE {STATEMENT} SET id = 1");
-    match call {
-        Call::Run => provider.run(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Preview => provider.preview(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Execute => provider.execute(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Change => provider.execute(&change, 10).await.map(|_| ()),
-        Call::Explain(mode) => provider.explain(&sql, mode).await.map(|_| ()),
-        Call::StatementTypes => {
-            provider.statement_types(&sql).await.map(|types| assert_eq!(types, Some(vec!["SELECT".into()])))
-        }
+    async fn start(behavior: Behavior) -> Self {
+        server(behavior, Rows::None).await
     }
-}
 
-#[tokio::test]
-async fn an_answered_or_refused_statement_leaves_the_connection_quiet() {
-    for kind in CALLS {
-        let Server { provider, state } = server(Behavior::Answer).await;
-        call(&provider, kind).await.unwrap_or_else(|error| panic!("{kind:?}: {error:?}\n{:#?}", state.log.lock()));
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{kind:?}");
-    }
-    for kind in CALLS {
-        let Server { provider, .. } = server(Behavior::Refuse).await;
-        assert_eq!(call(&provider, kind).await.unwrap_err().code, ErrorCode::QueryFailed, "{kind:?}");
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{kind:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_lost_reply_is_never_taken_for_a_finished_statement() {
-    for kind in CALLS {
-        let Server { provider, .. } = server(Behavior::LoseConnection).await;
-        let error = call(&provider, kind).await.unwrap_err();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{kind:?}");
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "{kind:?}");
-    }
-}
-
-#[tokio::test]
-async fn cancelling_a_statement_stops_it_on_the_server() {
-    for kind in CALLS {
-        let Server { provider, state } = server(Behavior::RunUntilStopped).await;
-        let owner = provider.clone();
-        let running = tokio::spawn(async move { call(&owner, kind).await });
-        state.until("statement started").await;
-        running.abort();
-        assert!(running.await.unwrap_err().is_cancelled());
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "{kind:?}: nobody waited for the proof");
-        state.until("client gone").await;
-        assert!(state.log.lock().unwrap().iter().any(|seen| seen == "stop requested"), "{kind:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_statement_past_its_limit_counts_as_stopped_only_when_the_server_confirms_it() {
-    for (behavior, stop, shutdown) in [
-        (Behavior::RunUntilStopped, CollectionStop::TimedOut, SourceShutdown::Quiescent),
-        (Behavior::StreamUntilStopped, CollectionStop::TimedOut, SourceShutdown::Quiescent),
-        (Behavior::NeverConfirm, CollectionStop::CancellationUnconfirmed, SourceShutdown::Unconfirmed),
-    ] {
-        for kind in CALLS {
-            if behavior == Behavior::StreamUntilStopped && kind == Call::Change {
-                continue; // It returns no rows.
+    async fn call(&self, call: Call) -> Result<()> {
+        let provider = &self.provider;
+        let sql = format!("SELECT id FROM {TABLE}");
+        let rows = match call {
+            Call::Run => provider.run(&sql, 10).await?,
+            Call::Preview => provider.preview(&sql, 10).await?,
+            Call::Execute => provider.execute(&sql, 10).await?,
+            Call::Change => return provider.execute(&format!("UPDATE {TABLE} SET id = 1"), 10).await.map(|_| ()),
+            Call::Explain(mode) => return provider.explain(&sql, mode).await.map(|_| ()),
+            Call::StatementTypes => {
+                let types = provider.statement_types(&sql).await?;
+                assert_eq!(types, Some(vec!["SELECT".into()]));
+                return Ok(());
             }
-            let Server { provider, state } = server(behavior).await;
-            let owner = provider.clone();
-            let running = tokio::spawn(async move { call(&owner, kind).await });
-            state.until("statement started").await;
-            // Only the limit passes at once. The cancellation itself runs on the real clock.
-            tokio::time::pause();
-            tokio::time::advance(culprit_model::limits::QUERY_TIMEOUT + Duration::from_secs(1)).await;
-            tokio::time::resume();
-            if behavior == Behavior::NeverConfirm {
-                // Nothing arrives after this, so the wait for a confirmation can pass at once too.
-                state.until("stop requested").await;
-                tokio::time::pause();
-            }
-            let error = running.await.unwrap().unwrap_err();
-            if behavior == Behavior::NeverConfirm {
-                tokio::time::resume();
-            }
-            assert_eq!(CollectionStop::from_error(&error), stop, "{behavior:?} {kind:?}");
-            assert_eq!(provider.source_shutdown(), shutdown, "{behavior:?} {kind:?}");
-        }
+        };
+        assert_eq!(rows.rows, [["7"]]);
+        Ok(())
+    }
+
+    fn source_shutdown(&self) -> SourceShutdown {
+        self.provider.source_shutdown()
+    }
+
+    fn received(&self) -> bool {
+        self.state.log.lock().unwrap().iter().any(|event| event == "statement started")
+    }
+
+    async fn reached(&self, event: Event) {
+        self.state
+            .until(match event {
+                Event::StatementStarted => "statement started",
+                Event::StopRequested => "stop requested",
+            })
+            .await;
+    }
+}
+
+interruptions!(Scripted);
+
+/// A reply left in the middle of a row makes the driver lose its place, and then it misses SQL Server's confirmation.
+#[tokio::test]
+async fn a_statement_that_is_sending_rows_is_left_at_a_complete_row() {
+    for &call in Scripted::CALLS.iter().filter(|call| !matches!(call, Call::Change)) {
+        let engine = Arc::new(server(Behavior::RunUntilStopped, Rows::Streaming).await);
+        let owner = engine.clone();
+        let running = tokio::spawn(async move { owner.call(call).await });
+        engine.reached(Event::StatementStarted).await;
+        engine.pass_limit().await;
+        let error = running.await.unwrap().unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{call:?}");
+        assert_eq!(engine.source_shutdown(), SourceShutdown::Quiescent, "{call:?}");
     }
 }
 

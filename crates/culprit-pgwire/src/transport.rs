@@ -2,9 +2,10 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
+use std::{future::Future, time::Duration};
+use tokio::time::Instant;
 
-use culprit_model::error_detail::CollectionStop;
+use culprit_model::{Result as Settled, error_detail::CollectionStop, limits::STOP_CONFIRMATION_TIMEOUT};
 use culprit_read::ReadFence;
 use tokio_postgres::{AsyncMessage, Client, Config};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -17,7 +18,7 @@ pub async fn connect(
     suffix: Option<&'static str>,
     lease: impl Send + 'static,
 ) -> Result<ObservedSession, tokio_postgres::Error> {
-    let (raw, mut connection) = config.connect(tls).await?;
+    let (raw, mut connection) = config.connect(tls.clone()).await?;
     let notices = Arc::new(AtomicU64::new(0));
     let observed = notices.clone();
     let driver_fence = fence.clone();
@@ -37,7 +38,8 @@ pub async fn connect(
             }
         }
     });
-    Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence })
+    let stop = StopRequest { token: raw.cancel_token(), tls };
+    Ok(ObservedSession { client: WireClient { raw, suffix }, notices, connection, fence, stop })
 }
 
 pub async fn cancel(token: &tokio_postgres::CancelToken, tls: MakeRustlsConnect) -> Result<(), tokio_postgres::Error> {
@@ -70,6 +72,7 @@ pub struct ObservedSession {
     pub notices: Arc<AtomicU64>,
     connection: tokio::task::JoinHandle<()>,
     fence: ReadFence,
+    stop: StopRequest,
 }
 
 impl ObservedSession {
@@ -99,7 +102,8 @@ impl ObservedSession {
         connection: tokio::task::JoinHandle<()>,
         fence: ReadFence,
     ) -> Self {
-        Self { client: WireClient { raw: client, suffix }, notices: Default::default(), connection, fence }
+        let stop = StopRequest { token: client.cancel_token(), tls: crate::wire_fixture::tls() };
+        Self { client: WireClient { raw: client, suffix }, notices: Default::default(), connection, fence, stop }
     }
 
     pub fn notices(&self) -> u64 {
@@ -166,40 +170,114 @@ impl WireClient {
     }
 }
 
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often the server is asked to stop what a session runs, until it has.
+const STOP_INTERVAL: Duration = Duration::from_millis(500);
+/// A session whose work was stopped has already had its time to settle.
+const CLOSE_AFTER_STOP: Duration = Duration::from_secs(1);
+
+/// Asks the server to stop whatever a session runs. The request has no answer, and one that arrives before the
+/// statement does is ignored. Only the end of the original session proves that nothing runs.
+struct StopRequest {
+    token: tokio_postgres::CancelToken,
+    tls: MakeRustlsConnect,
+}
+
+impl StopRequest {
+    /// Ask until the caller has its answer.
+    async fn repeat(&self) -> std::convert::Infallible {
+        loop {
+            let _ = cancel(&self.token, self.tls.clone()).await;
+            tokio::time::sleep(STOP_INTERVAL).await;
+        }
+    }
+
+    /// Wait for the driver to read every reply it is owed and close the session. Its client must be gone by now.
+    async fn until_closed(
+        &self,
+        driver: &mut tokio::task::JoinHandle<()>,
+        patience: Duration,
+        limit: Duration,
+    ) -> bool {
+        let asking = async {
+            tokio::time::sleep(patience).await;
+            self.repeat().await
+        };
+        tokio::select! {
+            biased;
+            ended = tokio::time::timeout(limit, driver) => matches!(ended, Ok(Ok(()))),
+            never = asking => match never {},
+        }
+    }
+}
+
+/// What a session's work returned. Only [`SettledClient::within`] makes one, so no work runs without a limit.
+#[must_use = "finish the session with this outcome"]
+pub struct Outcome<T> {
+    result: Settled<T>,
+    /// The work had to be stopped, which has used up most of the time there was to settle.
+    stopped: bool,
+}
+
+impl<T> Outcome<T> {
+    /// The value, for work that goes on in the same session. A failure still has to finish it.
+    pub fn value(self) -> Result<T, Self> {
+        match self.result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(Self { result: Err(error), stopped: self.stopped }),
+        }
+    }
+}
 
 /// Linear interactive PostgreSQL-wire session. Must be consumed via [`SettledClient::finish`] so the wire
-/// `Terminate` frame and transport EOF are confirmed before returning to the caller.
+/// `Terminate` frame and transport EOF are confirmed before returning to the caller. Dropping it stops its statement
+/// on the server. Nobody waits for the proof then, so the provider stays closed.
 #[must_use = "every pgwire session must be settled with finish() so driver teardown is confirmed"]
 pub struct SettledClient {
     client: Option<WireClient>,
-    connection: Option<tokio::task::JoinHandle<()>>,
+    /// Present until the driver has ended.
+    open: Option<(tokio::task::JoinHandle<()>, StopRequest)>,
     fence: ReadFence,
 }
 
 impl SettledClient {
     pub fn from_observed(session: ObservedSession) -> Self {
-        Self { client: Some(session.client), connection: Some(session.connection), fence: session.fence }
+        Self { client: Some(session.client), open: Some((session.connection, session.stop)), fence: session.fence }
     }
 
     pub fn client(&self) -> &WireClient {
         self.client.as_ref().expect("SettledClient used after finish")
     }
 
-    pub async fn finish<T>(mut self, result: culprit_model::Result<T>) -> culprit_model::Result<T> {
-        drop(self.client.take());
-        let handle = self.connection.as_mut().expect("SettledClient connection task missing");
-        let confirmed =
-            matches!(tokio::time::timeout(CLOSE_TIMEOUT, handle).await, Ok(Ok(()))) && !self.fence.is_uncertain();
-        drop(self.connection.take());
-        if !confirmed {
-            self.fence.mark_uncertain();
-            return match result {
-                Err(error) => Err(error),
-                Ok(_) => Err(CollectionStop::CancellationUnconfirmed.error()),
-            };
+    /// Do this session's work until `deadline`, then ask the server to stop it. The server has its own limit for each
+    /// statement, which normally ends one first.
+    pub async fn within<T>(&self, deadline: Instant, work: impl Future<Output = Settled<T>>) -> Outcome<T> {
+        tokio::pin!(work);
+        if let Ok(result) = tokio::time::timeout_at(deadline, &mut work).await {
+            return Outcome { result, stopped: false };
         }
-        result
+        let (_, stop) = self.open.as_ref().expect("SettledClient used after finish");
+        let result = tokio::select! {
+            reply = tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, &mut work) => match reply {
+                // It may have committed a change, so a statement that finishes now keeps its result.
+                Ok(Ok(value)) => Ok(value),
+                _ => Err(CollectionStop::TimedOut.error()),
+            },
+            never = stop.repeat() => match never {},
+        };
+        Outcome { result, stopped: true }
+    }
+
+    pub async fn finish<T>(mut self, outcome: Outcome<T>) -> Settled<T> {
+        drop(self.client.take());
+        let (driver, stop) = self.open.as_mut().expect("SettledClient used after finish");
+        let limit = if outcome.stopped { CLOSE_AFTER_STOP } else { STOP_CONFIRMATION_TIMEOUT };
+        let closed = stop.until_closed(driver, STOP_INTERVAL, limit).await;
+        self.open = None;
+        if closed && !self.fence.is_uncertain() {
+            return outcome.result;
+        }
+        self.fence.mark_uncertain();
+        Err(CollectionStop::CancellationUnconfirmed.error())
     }
 }
 
@@ -213,10 +291,14 @@ impl std::ops::Deref for SettledClient {
 
 impl Drop for SettledClient {
     fn drop(&mut self) {
-        // Keep the handle in self until finish observes the outcome. A cancelled finish can have dropped the client
-        // already while the driver still has work to drain.
-        if self.connection.is_some() {
-            self.fence.mark_uncertain();
+        // `finish` leaves the driver here until it has ended, so a cancelled `finish` arrives here too.
+        let Some((mut driver, stop)) = self.open.take() else { return };
+        self.fence.mark_uncertain();
+        drop(self.client.take());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                stop.until_closed(&mut driver, Duration::ZERO, STOP_CONFIRMATION_TIMEOUT).await;
+            });
         }
     }
 }

@@ -1,7 +1,8 @@
 //! A statement a person started has finished only when the server says so.
 use crate::{
     MysqlProvider,
-    scripted_server::{Behavior, STATEMENT, Server},
+    interruptions::{Behavior, Engine, Event, TABLE, interruptions},
+    scripted_server::Server,
 };
 use culprit_model::{Result, error::ErrorCode, interactive::ExplainMode};
 use culprit_protocol::{CollectionStop, SourceShutdown, connection::ConnectionSpec};
@@ -15,13 +16,60 @@ enum Call {
     Explain(ExplainMode),
 }
 
-const CALLS: [Call; 5] = [
-    Call::Run,
-    Call::Preview,
-    Call::Execute,
-    Call::Explain(ExplainMode::Estimated),
-    Call::Explain(ExplainMode::Analyze),
-];
+struct Scripted {
+    provider: Arc<MysqlProvider>,
+    server: Server,
+}
+
+impl Engine for Scripted {
+    type Call = Call;
+    const CALLS: &'static [Call] = &[
+        Call::Run,
+        Call::Preview,
+        Call::Execute,
+        Call::Explain(ExplainMode::Estimated),
+        Call::Explain(ExplainMode::Analyze),
+    ];
+
+    fn can_happen(behavior: Behavior, _call: Call) -> bool {
+        // An older server can lack these settings, so a refusal is skipped. Culprit's own limit stops the statement.
+        behavior != Behavior::RefuseLimits
+    }
+
+    async fn start(behavior: Behavior) -> Self {
+        let server = Server::start(behavior).await;
+        Self { provider: provider(&server), server }
+    }
+
+    async fn call(&self, call: Call) -> Result<()> {
+        let sql = format!("SELECT id FROM {TABLE}");
+        let rows = match call {
+            Call::Run => self.provider.run(&sql, 10).await?,
+            Call::Preview => self.provider.preview(&sql, 10).await?,
+            Call::Execute => self.provider.execute(&sql, 10).await?,
+            Call::Explain(mode) => return self.provider.explain(&sql, mode).await.map(|_| ()),
+        };
+        assert_eq!(rows.rows, [["7"]]);
+        Ok(())
+    }
+
+    fn source_shutdown(&self) -> SourceShutdown {
+        self.provider.source_shutdown()
+    }
+
+    fn received(&self) -> bool {
+        self.server.log().iter().any(|sql| sql.contains(TABLE))
+    }
+
+    async fn reached(&self, event: Event) {
+        match event {
+            Event::StatementStarted => self.server.statement_started().await,
+            Event::StopRequested => self.server.stop_requested().await,
+        }
+    }
+}
+
+interruptions!(Scripted);
 
 fn provider(server: &Server) -> Arc<MysqlProvider> {
     let spec = ConnectionSpec {
@@ -35,89 +83,15 @@ fn provider(server: &Server) -> Arc<MysqlProvider> {
     Arc::new(MysqlProvider::new(&spec).unwrap())
 }
 
-async fn call(provider: &MysqlProvider, call: Call) -> Result<()> {
-    let sql = format!("SELECT id FROM {STATEMENT}");
-    match call {
-        Call::Run => provider.run(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Preview => provider.preview(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Execute => provider.execute(&sql, 10).await.map(|result| assert_eq!(result.rows, [["7"]])),
-        Call::Explain(mode) => provider.explain(&sql, mode).await.map(|_| ()),
-    }
-}
-
-#[tokio::test]
-async fn an_answered_or_refused_statement_leaves_the_connection_quiet() {
-    for kind in CALLS {
-        let server = Server::start(Behavior::Answer).await;
-        let provider = provider(&server);
-        call(&provider, kind).await.unwrap_or_else(|error| panic!("{kind:?}: {error:?}\n{:#?}", server.log()));
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{kind:?}");
-    }
-    for kind in CALLS {
-        let server = Server::start(Behavior::Refuse).await;
-        let provider = provider(&server);
-        assert_eq!(call(&provider, kind).await.unwrap_err().code, ErrorCode::QueryFailed, "{kind:?}");
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{kind:?}");
-    }
-}
-
-#[tokio::test]
-async fn a_lost_reply_is_never_taken_for_a_finished_statement() {
-    for kind in CALLS {
-        let server = Server::start(Behavior::LoseConnection).await;
-        let provider = provider(&server);
-        let error = call(&provider, kind).await.unwrap_err();
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed, "{kind:?}");
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "{kind:?}");
-    }
-}
-
 #[tokio::test]
 async fn a_recorded_statement_keeps_the_reason_its_plan_was_lost() {
-    let recorded = format!("SELECT id FROM {STATEMENT} WHERE id = ?");
+    let recorded = format!("SELECT id FROM {TABLE} WHERE id = ?");
     let server = Server::start(Behavior::LoseConnection).await;
     let error = provider(&server).explain_recorded(&recorded).await.unwrap_err();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
     let server = Server::start(Behavior::Answer).await;
     let error = provider(&server).explain_recorded(&recorded).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidInput, "without its values it can't be planned");
-}
-
-#[tokio::test]
-async fn cancelling_a_statement_stops_it_on_the_server() {
-    for kind in CALLS {
-        let server = Server::start(Behavior::RunUntilKilled).await;
-        let provider = provider(&server);
-        let owner = provider.clone();
-        let running = tokio::spawn(async move { call(&owner, kind).await });
-        server.statement_started().await;
-        running.abort();
-        assert!(running.await.unwrap_err().is_cancelled());
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Unconfirmed, "{kind:?}: nobody waited for the proof");
-        tokio::time::timeout(Duration::from_secs(5), server.statement_killed())
-            .await
-            .unwrap_or_else(|_| panic!("{kind:?} is still running on the server\n{:#?}", server.log()));
-    }
-}
-
-#[tokio::test]
-async fn a_statement_past_its_limit_is_stopped_and_the_connection_stays_usable() {
-    for kind in CALLS {
-        let server = Server::start(Behavior::RunUntilKilled).await;
-        let provider = provider(&server);
-        let owner = provider.clone();
-        let running = tokio::spawn(async move { call(&owner, kind).await });
-        server.statement_started().await;
-        // Only the limit passes at once. The cancellation itself runs on the real clock.
-        tokio::time::pause();
-        tokio::time::advance(culprit_model::limits::QUERY_TIMEOUT + Duration::from_secs(1)).await;
-        tokio::time::resume();
-        let error = running.await.unwrap().unwrap_err();
-        assert_eq!(error.code, ErrorCode::Timeout, "{kind:?}");
-        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut, "{kind:?}");
-        assert!(server.log().iter().any(|sql| sql.contains("KILL QUERY")), "{kind:?}");
-        assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent, "{kind:?}");
-    }
 }
 
 /// The same promises on real servers, in the containers dev/smoke-providers.py owns.

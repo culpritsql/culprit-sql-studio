@@ -3,6 +3,14 @@ mod client;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 mod execution;
+#[cfg(test)]
+#[path = "../../../../../tests/support/http.rs"]
+mod http_fixture;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod safety;
 pub use safety::{DeclaredRecipe, RecipeKind, SAFETY_POLICY_VERSION, declared_recipes};
 pub mod sources;

@@ -1593,6 +1593,7 @@ class YugabyteSelections(unittest.TestCase):
             ("culprit-workspace", "registry::yugabyte::native_tests::", True),
             ("culprit-workspace", "registry::yugabyte::database_tests::", True),
             ("culprit-yugabyte-provider", "wire_tests::live_ysql_", True),
+            ("culprit-yugabyte-provider", "interactive_tests::wire::live::", True),
             ("culprit-workspace", "services::live_native_", False),
         ]
         defaults = self.selections(self.database)

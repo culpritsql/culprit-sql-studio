@@ -6,6 +6,11 @@ mod capture;
 mod collect;
 mod execution;
 mod file;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 mod native;
 mod plan;
 mod read;

@@ -84,7 +84,7 @@ async fn live_native_workspace_session_progress_and_cancel() {
         .unwrap();
     let sleeping = tokio::spawn(async move {
         let stopped = session.client().batch_execute("SELECT pg_sleep(10)").await;
-        session.finish(Ok(())).await.unwrap();
+        session.close(()).await.unwrap();
         stopped
     });
     let observed = async {

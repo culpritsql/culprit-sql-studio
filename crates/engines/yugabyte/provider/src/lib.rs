@@ -1,6 +1,11 @@
 //! Native YSQL catalogs and DocDB measurements, sharing only PostgreSQL wire transport and SQL execution.
 mod collect;
 mod execution;
+#[cfg(test)]
+mod interactive_tests;
+#[cfg(test)]
+#[path = "../../../../../tests/support/interruptions.rs"]
+mod interruptions;
 use culprit_yugabyte_knowledge::plan_capture as native_plan;
 use culprit_yugabyte_knowledge::reads::{history, probe, trust};
 pub use native_plan::YugabytePlan;
@@ -110,18 +115,19 @@ impl YugabyteProvider {
     pub(crate) async fn explain_ysql(&self, sql: &str, mode: ExplainMode) -> Result<YugabytePlan> {
         let (plan, session) = self.execution.explain(sql, mode, wire::decode_plan).await?;
         match session {
-            Some(session) => session.finish(Ok(plan)).await,
+            Some(session) => session.close(plan).await,
             None => Ok(plan),
         }
     }
 
     pub(crate) async fn hypothetical_ysql(&self, sql: &str, indexes: &[String]) -> Result<YugabytePlan> {
         let session = self.connector.connect_settled(INTERACTIVE).await?;
-        let outcome = async {
-            probe::require_virtual_index_session(&mut BorrowedQuery(session.client())).await?;
-            self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan).await
-        }
-        .await;
+        let outcome = session
+            .work(async {
+                probe::require_virtual_index_session(&mut BorrowedQuery(session.client())).await?;
+                self.execution.virtual_indexes(&session, sql, indexes, &wire::VIRTUAL_INDEXES, wire::decode_plan).await
+            })
+            .await;
         session.finish(outcome).await
     }
 

@@ -43,18 +43,19 @@ impl SqlExecutor {
     pub async fn read_with_limits(&self, sql: &str, limit: usize, limits: SessionLimits) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(limits).await?;
-        let outcome = async {
-            let client = session.client();
-            let started = Instant::now();
-            client.batch_execute(&tagged("BEGIN READ ONLY")).await.map_err(map_error)?;
-            let result = run_in_transaction(client, statement, limit, true).await;
-            let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
-            let mut result = result?;
-            rollback.map_err(map_error)?;
-            result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            Ok(result)
-        }
-        .await;
+        let outcome = session
+            .work(async {
+                let client = session.client();
+                let started = Instant::now();
+                client.batch_execute(&tagged("BEGIN READ ONLY")).await.map_err(map_error)?;
+                let result = run_in_transaction(client, statement, limit, true).await;
+                let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
+                let mut result = result?;
+                rollback.map_err(map_error)?;
+                result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                Ok(result)
+            })
+            .await;
         session.finish(outcome).await
     }
 
@@ -74,16 +75,17 @@ impl SqlExecutor {
     pub async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let statement = culprit_model::sql::single_statement_for_grammar(sql, self.connector.owner().grammar())?;
         let session = self.connector.connect_settled(EXECUTION).await?;
-        let outcome = async {
-            let client = session.client();
-            let started = Instant::now();
-            client.batch_execute(&tagged("SET default_transaction_read_only = off")).await.map_err(map_error)?;
-            let mut result = run_in_transaction(client, statement, limit, false).await?;
-            result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            result.messages.push(t!("provider.pgwire.result.committed"));
-            Ok(result)
-        }
-        .await;
+        let outcome = session
+            .work(async {
+                let client = session.client();
+                let started = Instant::now();
+                client.batch_execute(&tagged("SET default_transaction_read_only = off")).await.map_err(map_error)?;
+                let mut result = run_in_transaction(client, statement, limit, false).await?;
+                result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                result.messages.push(t!("provider.pgwire.result.committed"));
+                Ok(result)
+            })
+            .await;
         session.finish(outcome).await
     }
 
@@ -99,46 +101,49 @@ impl SqlExecutor {
         match mode {
             ExplainMode::Estimated => {
                 let session = self.connector.connect_settled(INTERACTIVE).await?;
-                let outcome = async {
-                    let client = session.client();
-                    let parameterized = has_parameters(client, statement).await?;
-                    let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
-                    self.estimated(client, statement, parameterized, elevated, decoder).await
-                }
-                .await;
-                match outcome {
+                let outcome = session
+                    .work(async {
+                        let client = session.client();
+                        let parameterized = has_parameters(client, statement).await?;
+                        let elevated = trust::on_catalog(&mut crate::BorrowedQuery(client), policy.elevated).await?;
+                        self.estimated(client, statement, parameterized, elevated, decoder).await
+                    })
+                    .await;
+                match outcome.value() {
                     Ok(plan) => Ok((plan, Some(session))),
-                    Err(err) => Err(session.finish::<PlanWire<F>>(Err(err)).await.unwrap_err()),
+                    Err(failed) => Err(session.finish(failed).await.unwrap_err()),
                 }
             }
             ExplainMode::Analyze => {
                 let session = self.connector.connect_settled(EXECUTION).await?;
-                let outcome = async {
-                    let client = session.client();
-                    let begin = if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
-                    client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
-                    let result = async {
-                        if has_parameters(client, statement).await? {
-                            return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
+                let outcome = session
+                    .work(async {
+                        let client = session.client();
+                        let begin =
+                            if self.environment.is_production() { "BEGIN READ ONLY" } else { "BEGIN READ WRITE" };
+                        client.batch_execute(&tagged(begin)).await.map_err(map_error)?;
+                        let result = async {
+                            if has_parameters(client, statement).await? {
+                                return Err(Error::invalid(t!("provider.pgwire.error.analyze_parameters")));
+                            }
+                            explain_text(
+                                client,
+                                &self.connector,
+                                decoder,
+                                &(policy.actual)(statement),
+                                PlanKind::Actual,
+                                statement,
+                            )
+                            .await
                         }
-                        explain_text(
-                            client,
-                            &self.connector,
-                            decoder,
-                            &(policy.actual)(statement),
-                            PlanKind::Actual,
-                            statement,
-                        )
-                        .await
-                    }
+                        .await;
+                        let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
+                        let mut plan = result?;
+                        rollback.map_err(map_error)?;
+                        plan.facts_mut().execution_protection = Some(ExecutionProtection::RolledBackTransaction);
+                        Ok((plan, None))
+                    })
                     .await;
-                    let rollback = client.batch_execute(&tagged("ROLLBACK")).await;
-                    let mut plan = result?;
-                    rollback.map_err(map_error)?;
-                    plan.facts_mut().execution_protection = Some(ExecutionProtection::RolledBackTransaction);
-                    Ok((plan, None))
-                }
-                .await;
                 session.finish(outcome).await
             }
         }
