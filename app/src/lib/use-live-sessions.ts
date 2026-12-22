@@ -54,7 +54,10 @@ export function useLiveSessions(connection: string, active: boolean) {
     if (stopped) return;
     return pollResource({
       intervalMs: LIVE_REFRESH_MS,
-      load: async (first, signal) => (await api(signal)).live(shownConnection(connection), first && askedFor),
+      load: async (first, signal) => {
+        const target = shownConnection(connection);
+        return (await api(signal)).live(target, first && askedFor);
+      },
       classify: (reason, first) => liveFailure(reason, first && askedFor),
       publish: (result) => {
         if (result.status === "error") {

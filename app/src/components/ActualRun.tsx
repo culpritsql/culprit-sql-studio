@@ -70,7 +70,11 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
     const show = (run: Measurement) => { if (current()) setMeasured({ of: chosen, run }); };
     show({ status: "measuring" });
     try {
-      show({ status: "ready", value: await (await api()).explain(shownConnection(connection), query.text, "analyze", true, true) });
+      // This runs the statement, so it goes to the server on screen now, and not at all once nobody waits for it.
+      const target = shownConnection(connection);
+      const client = await api();
+      if (!current()) return;
+      show({ status: "ready", value: await client.explain(target, query.text, "analyze", true, true) });
     } catch (e) {
       const { error, nativeDetail } = operationError(e);
       show({ status: "error", error, nativeDetail });

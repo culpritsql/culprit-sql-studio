@@ -145,7 +145,8 @@ export default function WhatChanged({ report, request, onClose, jobComparison }:
 
   const comparison = useMemo(() => ({ connection, asked, marks, language }), [connection, asked, marks, language]);
   const state = useResource(comparison, async ({ connection, asked }, signal) => {
-    const changes = await (await api(signal)).changes(shownConnection(connection), asked);
+    const target = shownConnection(connection);
+    const changes = await (await api(signal)).changes(target, asked);
     if (asked.workload_population != null && !samePopulation(changes.population ?? null, asked.workload_population)) {
       throw { code: "invalid_input", message: t("ui.population_picker.report_scope_mismatch"), hint: null } satisfies ApiError;
     }

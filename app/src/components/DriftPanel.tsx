@@ -45,7 +45,10 @@ export function DriftPanel({ report, onClose }: { report: Report; onClose: () =>
   });
   const language = useLanguage();
   const pair = useMemo(() => other && { active, other, language }, [active, other, language]);
-  const state = useResource(pair, async ({ active, other }, signal) => (await api(signal)).drift(shownConnection(active), other));
+  const state = useResource(pair, async ({ active, other }, signal) => {
+    const target = shownConnection(active);
+    return (await api(signal)).drift(target, other);
+  });
 
   const choose = (connection: SavedConnectionTarget) => {
     setOther(connection);

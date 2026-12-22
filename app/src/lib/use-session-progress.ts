@@ -25,9 +25,10 @@ export function useSessionProgress(connection: string, session: string) {
     return pollResource({
       intervalMs: REFRESH_MS,
       load: async (_, signal) => {
+        const target = shownConnection(connection);
         const client = await api(signal);
         const read = plans.beginRead();
-        const next = await client.queryProgress(shownConnection(connection), session, read.withPlan);
+        const next = await client.queryProgress(target, session, read.withPlan);
         if (next.session !== session) throw { code: "integrity", message: t("ui.query_progress.unavailable"), hint: null };
         return { next, read };
       },

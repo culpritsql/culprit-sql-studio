@@ -31,8 +31,9 @@ export function useLiveLint(connection: string, tab: { id: string; sql: string }
   const language = useLanguage();
   const typed = useMemo(() => source && source !== placeholder().trim() && HAS_DDL.test(source) ? { connection, id, source, language } : null, [connection, id, source, language]);
   const read = useResource(typed, async ({ connection, source }, signal) => {
+    const target = shownConnection(connection);
     await abortableDelay(200, signal);
-    return (await api(signal)).lintSql(shownConnection(connection), source);
+    return (await api(signal)).lintSql(target, source);
   });
   const findings = read.status === "ready" ? read.value : NO_FINDINGS;
   useEffect(() => {

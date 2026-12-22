@@ -70,11 +70,12 @@ export default function Deadlocks({ connection, engine, takeOpenRequest }: { con
   const language = useLanguage();
   const period = useMemo(() => ({ connection, hours, language }), [connection, hours, language]);
   const load = useResource(period, async ({ connection, hours }, signal) => {
+    const target = shownConnection(connection);
     const client = await api(signal);
     const opened = takeOpenRequest();
     const askedFor = opened || requestedRange.current === hours;
     requestedRange.current = null;
-    return client.deadlocks(shownConnection(connection), hours, askedFor);
+    return client.deadlocks(target, hours, askedFor);
   });
   const history = load.status === "ready" ? load.value : null;
 

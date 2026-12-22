@@ -121,7 +121,8 @@ export function eventRange(connection: string | null, from: number, to: number):
 
 async function eventLog(range: EventRange, cloud: boolean, signal: AbortSignal) {
   const { connection, start, end } = range;
-  return (await api(signal)).events(shownConnection(connection), eventsRequest({ start, end, cloud }));
+  const target = shownConnection(connection);
+  return (await api(signal)).events(target, eventsRequest({ start, end, cloud }));
 }
 
 /** Show fast local results while cloud metrics load. Preserve those results alongside
@@ -154,8 +155,10 @@ export type CloudState = { status: "loading" } | { status: "ready"; signals: Clo
 export function useCloud(connection: string, hours: number, refresh: number): CloudState {
   const language = useLanguage();
   const request = useMemo(() => ({ connection, hours, refresh, language }), [connection, hours, refresh, language]);
-  const cloud = useResource(request, async (key, signal) =>
-    (await api(signal)).cloud(shownConnection(key.connection), eventsRequest({ hours: key.hours, refresh: key.refresh > 0 })));
+  const cloud = useResource(request, async (key, signal) => {
+    const target = shownConnection(key.connection);
+    return (await api(signal)).cloud(target, eventsRequest({ hours: key.hours, refresh: key.refresh > 0 }));
+  });
   switch (cloud.status) {
     case "ready": return { status: "ready", signals: cloud.value };
     case "error": return cloud.error.code === "unsupported" ? { status: "none" } : cloud;
