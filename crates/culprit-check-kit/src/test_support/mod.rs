@@ -5,5 +5,7 @@
 
 mod fixture;
 pub mod profile;
+mod reports;
 
 pub use fixture::{FixtureScan, ScanFixture};
+pub use reports::{assert_reports, checks_without_a_scan, findings, severity};

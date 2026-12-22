@@ -1,4 +1,7 @@
-use culprit_check_kit::{Contributed, test_support::ScanFixture};
+use culprit_check_kit::{
+    Contributed,
+    test_support::{ScanFixture, assert_reports, findings, severity},
+};
 use culprit_model::{
     FileKind, MeasurementScope, RedactionToken, Severity,
     catalog::{ConstraintIssue, ConstraintKind},
@@ -18,7 +21,6 @@ use crate::{
     operational_errors::OperationalErrorsDiagnosis,
     sequence_capacity::{CapacityEvidence, SequenceCapacityDiagnosis},
     slow_storage::SlowStorageDiagnosis,
-    test_scan::{assert_reports, findings, severity},
     untrusted_constraint::UntrustedConstraintDiagnosis,
     worker_pressure::{WordsPolicy, WorkerPressureDiagnosis},
 };

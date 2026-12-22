@@ -2,7 +2,7 @@ use culprit_check_kit::{lock_advice::LockHolder, test_support::ScanFixture};
 use culprit_model::{Severity, finding::Finding, waits::WaitStat};
 
 use super::*;
-use crate::test_scan::{assert_reports, findings, severity};
+use culprit_check_kit::test_support::{assert_reports, findings, severity};
 
 const MINUTE: f64 = 60_000.0;
 

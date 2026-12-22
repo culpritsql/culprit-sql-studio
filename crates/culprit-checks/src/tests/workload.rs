@@ -7,7 +7,7 @@ use culprit_check_kit::{
     query_health::{FailureSource, StatementPolicy},
     recorded_waits::IntervalHistoryPolicy,
     statistics::{StaleStatistics, StatisticsAssessment},
-    test_support::{FixtureScan, ScanFixture},
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
 };
 use culprit_model::{
     Counter, Fix, Severity,
@@ -26,7 +26,6 @@ use crate::{
     replica_lag::{NativeAdvice, ReplicaLagDiagnosis},
     stale_statistics::StaleStatsDiagnosis,
     temporary_work::TemporaryWorkDiagnosis,
-    test_scan::{assert_reports, findings, severity},
 };
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;

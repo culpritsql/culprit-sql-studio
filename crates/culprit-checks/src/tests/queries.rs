@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    engine_policy::PlanAnalysisPolicy, lock_advice::LockHolder, recorded_waits::IntervalHistoryPolicy,
-    test_support::ScanFixture, workload_family::FamilyPolicy,
+    engine_policy::PlanAnalysisPolicy,
+    lock_advice::LockHolder,
+    recorded_waits::IntervalHistoryPolicy,
+    test_support::{ScanFixture, assert_reports, findings, severity},
+    workload_family::FamilyPolicy,
 };
 use culprit_model::{
     Severity,
@@ -19,7 +22,6 @@ use crate::{
     query_family::QueryFamilyDiagnosis,
     repeated_request::RepeatedRequestDiagnosis,
     runtime_variation::ParameterSensitiveDiagnosis,
-    test_scan::{assert_reports, findings, severity},
     unstable_query::UnstableDiagnosis,
 };
 

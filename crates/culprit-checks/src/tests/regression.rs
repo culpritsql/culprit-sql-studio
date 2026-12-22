@@ -1,4 +1,7 @@
-use culprit_check_kit::{settings::parse_epoch_seconds, test_support::ScanFixture};
+use culprit_check_kit::{
+    settings::parse_epoch_seconds,
+    test_support::{ScanFixture, assert_reports, findings, severity},
+};
 use culprit_model::{
     Severity,
     finding::{Confidence, Finding},
@@ -6,10 +9,7 @@ use culprit_model::{
     workload::{QueryTrend, Timeline},
 };
 
-use crate::{
-    regression::RegressionDiagnosis,
-    test_scan::{assert_reports, findings, severity},
-};
+use crate::regression::RegressionDiagnosis;
 
 /// A statement that ran 100 times in each of the ten buckets before the scan, for `averages` milliseconds a run,
 /// beside `others` milliseconds of other work a bucket.

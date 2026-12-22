@@ -1,10 +1,7 @@
-use culprit_check_kit::test_support::ScanFixture;
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
 use culprit_model::{Environment, PostureSnapshot, Severity};
 
-use crate::{
-    posture::{self, PostureInput},
-    test_scan::{assert_reports, findings, severity},
-};
+use crate::posture::{self, PostureInput};
 
 /// Run one posture check on what the server's control plane said.
 macro_rules! posture {

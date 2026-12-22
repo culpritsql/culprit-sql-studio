@@ -17,7 +17,7 @@ fn severity(runs: f64) -> Severity {
         })
         .admit();
     let check = LargeRowsDiagnosis::bind(fixture.origin(), fixture.plans(), fixture.policies());
-    let findings = crate::test_scan::findings(&fixture, &check);
+    let findings = culprit_check_kit::test_support::findings(&fixture, &check);
     let [finding] = findings.as_slice() else { panic!("one table, {} findings", findings.len()) };
     assert_eq!(finding.queries.len(), 1);
     finding.severity

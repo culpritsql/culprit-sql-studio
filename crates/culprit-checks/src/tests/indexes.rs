@@ -1,13 +1,9 @@
-use culprit_check_kit::test_support::ScanFixture;
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
 use culprit_model::{Severity, finding::Finding};
 
 use super::admitted_catalog;
-use crate::{
-    indexes::{
-        CatalogCheck, CatalogRule, filter_groups::PreparedScans, foreign_keys::ForeignKeyCheck,
-        scan_heavy::ScanHeavyCheck,
-    },
-    test_scan::{assert_reports, findings, severity},
+use crate::indexes::{
+    CatalogCheck, CatalogRule, filter_groups::PreparedScans, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck,
 };
 
 const MB: f64 = 1024.0 * 1024.0;
