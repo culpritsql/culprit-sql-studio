@@ -133,7 +133,7 @@ pub struct CaptureJournal<D: CaptureDomain> {
     conn: Connection,
     id: String,
     limits: OutboxLimits,
-    _inspection_lock: Option<std::fs::File>,
+    _inspection_lock: Option<durable_fs::FileLock>,
 }
 pub struct ReservationSpace {
     request_json: String,
@@ -284,7 +284,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         path: &Path,
         id: &str,
         owner: bool,
-        inspection_lock: Option<std::fs::File>,
+        inspection_lock: Option<durable_fs::FileLock>,
         scoped: bool,
     ) -> Result<Self> {
         let preflight = crate::journal_open::read_only(path, owner || inspection_lock.is_some(), storage)?;

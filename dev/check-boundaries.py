@@ -3801,8 +3801,10 @@ REQUIRED_CLIPPY_DISALLOWED_TYPES = frozenset({
     "process_wrap::std::CommandWrap",
     "process_wrap::tokio::CommandWrap",
 })
-REQUIRED_CLIPPY_DISALLOWED_METHODS = frozenset(f"libc::{name}" for name in LIBC_PROCESS_FNS)
-DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(?:types|methods)\b")
+FILE_LOCK_OWNER = "crates/culprit-admission/src/durable_fs.rs"
+FILE_LOCKS = {f"std::fs::File::{name}" for name in ("lock", "lock_shared", "try_lock", "try_lock_shared")}
+REQUIRED_CLIPPY_DISALLOWED_METHODS = FILE_LOCKS.union(f"libc::{name}" for name in LIBC_PROCESS_FNS)
+DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(types|methods)\b")
 CORE_CUT_BRIDGE_CEILING = 0
 CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
@@ -4038,8 +4040,7 @@ def verify_process_spawn_boundary(root, rust):
     elif rust.strict:
         raise RuntimeError("missing workspace clippy.toml enforcing disallowed-types/disallowed-methods")
 
-    manifests = []
-    inherited = {}
+    manifests, inherited = [], {}
     if (root / "Cargo.toml").is_file():
         manifests.append(root / "Cargo.toml")
         workspace = tomllib.loads(manifests[0].read_text(encoding="utf-8"))
@@ -4074,11 +4075,10 @@ def verify_process_spawn_boundary(root, rust):
         for attr in ATTR.finditer(syntax):
             end = after_balanced(syntax, attr.end(), BRACKETS, "[")
             body = syntax[attr.end():end - 1]
-            if re.search(r"\b(?:allow|expect)\s*\(", body) and DISALLOWED_PROCESS_ALLOW_ATTR.search(body):
-                raise RuntimeError(
-                    location(rel, syntax, attr.start(),
-                             "only culprit-process may suppress clippy::disallowed_types or disallowed_methods")
-                )
+            owned = {"methods"} if rel.as_posix() == FILE_LOCK_OWNER else set()
+            if re.search(r"\b(?:allow|expect)\s*\(", body) and set(DISALLOWED_PROCESS_ALLOW_ATTR.findall(body)) - owned:
+                message = "only culprit-process may suppress clippy::disallowed_types or disallowed_methods"
+                raise RuntimeError(location(rel, syntax, attr.start(), message))
 
 
 def core_cut_bridge_sites(root):

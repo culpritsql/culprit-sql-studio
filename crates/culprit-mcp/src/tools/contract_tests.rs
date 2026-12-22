@@ -1921,10 +1921,9 @@ async fn round_three_mark_owner_settles_after_cancel_or_drop() {
             add_shop(&server);
             let dir = server.ws.reports().directory("shop").unwrap();
             std::fs::create_dir_all(&dir).unwrap();
-            let lock = culprit_admission::durable_fs::create_file(&dir.join("marks.json.lock")).unwrap();
-            if !committed {
-                lock.lock().unwrap();
-            }
+            let path = dir.join("marks.json.lock");
+            culprit_admission::durable_fs::create_file(&path).unwrap();
+            let lock = (!committed).then(|| culprit_admission::durable_fs::own_file(&path).ok().unwrap());
             let started = std::sync::Arc::new(tokio::sync::Notify::new());
             let finished = std::sync::Arc::new(tokio::sync::Notify::new());
             let (release, wait) = std::sync::mpsc::channel::<()>();

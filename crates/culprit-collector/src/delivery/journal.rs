@@ -127,7 +127,7 @@ impl<D: RangeDomain> PendingRange<D> {
 struct Journal {
     contract: Contract,
     connection: Connection,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
 }
 impl Journal {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
@@ -642,7 +642,7 @@ impl DeliveryJournal {
         self.state.run(|| move |journal| journal.recent_pending(limit)).await
     }
 }
-fn own(root: &Path) -> Result<durable_fs::ExclusiveFile> {
+fn own(root: &Path) -> Result<durable_fs::FileLock> {
     let path = root.join("owner.lock");
     durable_fs::own_file(&path).map_err(|error| match error {
         durable_fs::OwnershipError::InvalidFile => locate_error!(integrity()),

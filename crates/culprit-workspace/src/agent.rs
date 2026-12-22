@@ -327,7 +327,7 @@ impl Queue {
     }
 
     // A desktop decision that read the request must publish before withdrawal removes both files.
-    fn lock_decisions(&self) -> Result<fs::File> {
+    fn lock_decisions(&self) -> Result<private_fs::FileLock> {
         let path = self.dir.join("decisions");
         private_fs::lock(&path).map_err(|error| io_error(&path, error))
     }

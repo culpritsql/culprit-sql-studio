@@ -179,11 +179,10 @@ async fn scratch_ownership_survives_encoder_drop_until_the_encoded_batch_is_rele
     assert_eq!(scratch_files(temp.path()), 1);
     drop(encoder);
     let lock_path = temp.path().join("projection-owner.lock");
-    let other = std::fs::OpenOptions::new().read(true).write(true).open(lock_path).unwrap();
-    assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+    let owned = || culprit_admission::durable_fs::own_file(&lock_path).is_err();
+    assert!(owned());
     drop(batch);
-    assert!(other.try_lock().is_ok());
-    other.unlock().unwrap();
+    assert!(!owned());
     assert_eq!(scratch_files(temp.path()), 0);
     BatchEncoder::new(catalog, recovery, temp.path(), std::sync::Arc::new(culprit_core::evidence::NativePublication))
         .unwrap();

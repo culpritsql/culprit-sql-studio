@@ -66,7 +66,7 @@ pub(crate) struct RouteStore {
 }
 
 pub(crate) struct RouteCommitGuard<'a> {
-    _store: std::fs::File,
+    _store: crate::private_fs::FileLock,
     _route: &'a SavedRoute,
     #[cfg(feature = "collector")]
     _qualifications: crate::qualification_bindings::QualificationFence<'a>,

@@ -82,7 +82,7 @@ struct Journal {
     root: PathBuf,
     scope: SourceAdmissionScope,
     work: Work,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
 }
 #[derive(Clone)]
 pub struct SourceAdmission {

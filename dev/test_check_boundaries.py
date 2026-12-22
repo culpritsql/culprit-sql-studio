@@ -2568,7 +2568,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
             '  { path = "process_wrap::tokio::CommandWrap" },\n'
             ']\n'
             'disallowed-methods = [\n'
-            + "".join(f'  {{ path = "libc::{fn}" }},\n' for fn in BOUNDARIES.LIBC_PROCESS_FNS)
+            + "".join(f'  {{ path = "{fn}" }},\n' for fn in sorted(BOUNDARIES.REQUIRED_CLIPPY_DISALLOWED_METHODS))
             + "]\n",
         )
         ws_manifest = self.write("crates/culprit-workspace/Cargo.toml", '[package]\nname = "culprit-workspace"\n')
@@ -2641,6 +2641,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 prod.write_text(bad_allow)
                 with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress clippy::disallowed_types"):
                     BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+
+        # The owner of file locks may take one. That is no licence to start a process there.
+        prod.write_text("pub fn ok() {}\n")
+        locks = self.write(BOUNDARIES.FILE_LOCK_OWNER, "#[allow(clippy::disallowed_methods)]\nimpl FileLock {}\n")
+        BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        locks.write_text("#[allow(clippy::disallowed_methods, clippy::disallowed_types)]\nimpl FileLock {}\n")
+        with self.assertRaisesRegex(RuntimeError, r"only culprit-process may suppress"):
+            BOUNDARIES.verify_process_spawn_boundary(self.root, BOUNDARIES.RustSources(self.root))
+        locks.write_text("#[allow(clippy::disallowed_methods)]\nfn run() { unsafe { libc::fork() }; }\n")
+        self.assertEqual(len(BOUNDARIES.raw_process_spawn_sites(self.root, BOUNDARIES.RustSources(self.root))), 1)
+        locks.unlink()
 
         # 4b. process_wrap:: and CommandWrap:: calls/imports outside culprit-process are caught.
         for bad_wrap in (

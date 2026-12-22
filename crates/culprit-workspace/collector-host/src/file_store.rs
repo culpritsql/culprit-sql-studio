@@ -63,7 +63,7 @@ struct RecoveryFiles<P: RecoveryPolicy> {
 }
 pub struct FileOwnership {
     fence: Fence,
-    _lock: durable_fs::ExclusiveFile,
+    _lock: durable_fs::FileLock,
 }
 impl FileOwnership {
     pub fn fence(&self) -> &Fence {

@@ -36,7 +36,7 @@ pub struct ScheduleJournal<D: ScheduleDomain> {
 struct Files<D: ScheduleDomain> {
     _domain: PhantomData<fn() -> D>,
     connection: Connection,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
 }
 impl<D: ScheduleDomain> ScheduleJournal<D> {
     pub async fn open(

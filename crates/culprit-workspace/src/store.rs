@@ -564,7 +564,7 @@ impl Store {
         Generations::beside(&self.file).retire(generation)
     }
 
-    pub(crate) fn lock_current(&self, route: &crate::connection::SavedRoute) -> Result<fs::File> {
+    pub(crate) fn lock_current(&self, route: &crate::connection::SavedRoute) -> Result<private_fs::FileLock> {
         let lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
         let row = match route.agent_requirement() {
             Some(required) => self.find_granted_by_id_locked(&route.name, &route.stored.id, required)?,
@@ -710,12 +710,12 @@ impl Store {
     }
 
     /// Serialize keychain staging and cleanup independently of the connection metadata's writer lock.
-    pub(crate) fn lock_password_edits(&self) -> Result<std::fs::File> {
+    pub(crate) fn lock_password_edits(&self) -> Result<private_fs::FileLock> {
         let path = self.file.with_extension("password-edits");
         private_fs::lock(&path).map_err(|error| io_error(&path, error))
     }
 
-    pub(crate) fn try_lock_password_edits(&self) -> Result<Option<std::fs::File>> {
+    pub(crate) fn try_lock_password_edits(&self) -> Result<Option<private_fs::FileLock>> {
         let path = self.file.with_extension("password-edits");
         private_fs::try_lock(&path).map_err(|error| io_error(&path, error))
     }

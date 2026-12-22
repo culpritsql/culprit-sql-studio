@@ -96,7 +96,7 @@ pub(crate) struct Files {
     pub(crate) store: CaptureStore,
     // Declared before the lock so live approvals are fenced before another process can own this directory.
     pub(crate) extensions: Box<dyn extensions::OutboxExtensions>,
-    _owner: durable_fs::ExclusiveFile,
+    _owner: durable_fs::FileLock,
 }
 
 impl std::ops::Deref for Files {
@@ -868,7 +868,7 @@ fn read_identity(root: &Path) -> Result<Identity> {
     }
     Ok(identity)
 }
-fn lock(path: &Path) -> Result<durable_fs::ExclusiveFile> {
+fn lock(path: &Path) -> Result<durable_fs::FileLock> {
     durable_fs::own_file(path).map_err(|error| match error {
         durable_fs::OwnershipError::InvalidFile => locate_error!(problem(OutboxProblem::Integrity)),
         durable_fs::OwnershipError::Contended => locate_error!(problem(OutboxProblem::Locked)),

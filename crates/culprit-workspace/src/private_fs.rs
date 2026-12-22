@@ -1,5 +1,6 @@
 //! Connection metadata and reports (which contain query text) are readable by the current user only.
 
+pub use culprit_admission::durable_fs::FileLock;
 use culprit_admission::durable_fs::ReplacedFile;
 use std::fs;
 use std::io;
@@ -218,34 +219,25 @@ thread_local! {
 
 /// Hold this file while reading and updating a store. Keep the lock file: deleting it could split concurrent locks
 /// across two inodes. Readers need no lock because publication is atomic.
-pub fn lock(path: &Path) -> io::Result<fs::File> {
+pub fn lock(path: &Path) -> io::Result<FileLock> {
     use std::time::{Duration, Instant};
-    let file = open_lock(path)?;
     let wait = Duration::from_secs(5);
     #[cfg(test)]
     let wait = TEST_LOCK_WATCHDOG.get().unwrap_or(wait);
     let deadline = Instant::now() + wait;
     loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, culprit_model::t!("engine.private_fs.locked")));
-            }
-            Err(fs::TryLockError::Error(e)) => return Err(e),
+        if let Some(lock) = try_lock(path)? {
+            return Ok(lock);
         }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, culprit_model::t!("engine.private_fs.locked")));
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-pub fn try_lock(path: &Path) -> io::Result<Option<fs::File>> {
-    let file = open_lock(path)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(error)) => Err(error),
-    }
+pub fn try_lock(path: &Path) -> io::Result<Option<FileLock>> {
+    FileLock::try_exclusive(open_lock(path)?)
 }
 
 fn open_lock(path: &Path) -> io::Result<fs::File> {

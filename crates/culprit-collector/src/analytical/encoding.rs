@@ -29,7 +29,7 @@ pub const TEMP_PREFIX: &str = "culprit-analytical-projection-";
 
 struct SpoolOwner {
     directory: PathBuf,
-    _lock: crate::durable_fs::ExclusiveFile,
+    _lock: crate::durable_fs::FileLock,
 }
 impl SpoolOwner {
     fn open(directory: &Path) -> Result<Self> {
