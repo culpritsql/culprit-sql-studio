@@ -828,6 +828,34 @@ mod leak {
     }
 
     #[test]
+    fn a_hex_marker_is_found_everywhere_but_not_by_chance_in_a_random_id() {
+        let found = |text: &str| violation(text).is_some();
+        let (id, digest) = ("0123456789abcdef".repeat(2), "0123456789abcdef".repeat(4));
+        for end in 6..=HEX.len() {
+            let part = &HEX[end - 6..end];
+            for text in [format!("0x{part}"), format!("x'{part}'"), format!("a{part}z"), format!("{part}{id}")] {
+                assert!(found(&text), "{text}");
+            }
+            for random in [&id, &digest] {
+                let id = format!("{}{part}", &random[6..]);
+                assert!(!found(&format!("{{\"record_id\":\"{id}\"}}")), "{id}");
+            }
+        }
+        for random in [&id, &digest] {
+            assert!(
+                found(&format!("{}{HEX}", &random[HEX.len()..])),
+                "a whole value inside something shaped like an ID"
+            );
+            assert!(found(&format!("{}{}", &random[12..], &HEX[..12])), "most of a value");
+        }
+        for name in [VALUE, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
+            for end in 6..=name.len() {
+                assert!(found(&format!("a{}z", &name[end - 6..end])), "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn private_values_never_leave_an_output() {
         let mut hits = Hits::default();
         for engine in engines() {

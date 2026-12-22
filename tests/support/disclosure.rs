@@ -25,7 +25,20 @@ pub fn planted_sql() -> String {
 }
 
 pub fn window<'a>(output: &str, marker: &'a str) -> Option<&'a str> {
-    (6..=marker.len()).map(|end| &marker[end - 6..end]).find(|part| output.contains(part))
+    window_of(output, marker, 6)
+}
+
+fn window_of<'a>(output: &str, marker: &'a str, length: usize) -> Option<&'a str> {
+    (length..=marker.len()).map(|end| &marker[end - length..end]).find(|part| output.contains(part))
+}
+
+/// Random IDs (32 characters) and SHA-256 digests (64) are hex as well, so six characters of the hex marker turn up in
+/// one of them by chance. Twelve don't, so a word shaped exactly like an ID or a digest needs that many.
+fn hex_window<'a>(folded: &str, marker: &'a str) -> Option<&'a str> {
+    folded.split(|c: char| !c.is_ascii_alphanumeric()).find_map(|word| {
+        let random = matches!(word.len(), 32 | 64) && word.bytes().all(|byte| byte.is_ascii_hexdigit());
+        window_of(word, marker, if random { 12 } else { 6 })
+    })
 }
 
 /// Strip only complete, separately delimited names. Removing a marker unconditionally would hide a name joined
@@ -50,7 +63,10 @@ fn cut_name(output: &str, name: &str) -> Option<String> {
 
 pub fn violation(output: &str) -> Option<String> {
     let folded = output.to_ascii_lowercase();
-    for marker in [VALUE, HEX, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
+    if let Some(part) = hex_window(&folded, &HEX.to_ascii_lowercase()) {
+        return Some(format!("private marker {HEX} at {part}"));
+    }
+    for marker in [VALUE, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {
             return Some(format!("private marker {marker} at {part}"));
         }
