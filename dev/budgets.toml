@@ -9,7 +9,7 @@
 
 [limits]
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
-guard-lines = 9517
+guard-lines = 9515
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 38

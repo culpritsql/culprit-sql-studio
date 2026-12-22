@@ -1,6 +1,7 @@
 //! Keep the admitted finding order and mask fields before a client formats them.
 
 use culprit_core::{Finding, FindingFacts, Report};
+use culprit_model::redact::public;
 use culprit_model::{
     Fix, Metric, Severity,
     finding::{CatalogObjectRef, Category, Impact, QueryRef, Subject, SubjectKind},
@@ -37,11 +38,11 @@ pub fn project_with(
     let Finding { base } = finding;
     let culprit_model::finding::Finding {
         id,
-        check: _,
-        category: _,
-        severity: _,
-        actionability: _,
-        confidence: _,
+        check,
+        category,
+        severity,
+        actionability,
+        confidence,
         title,
         summary,
         subject,
@@ -50,12 +51,13 @@ pub fn project_with(
         queries,
         fix,
         verify,
-        verification_basis: _,
+        verification_basis,
         caveats,
-        last_seen: _,
-        inactive: _,
+        last_seen,
+        inactive,
         facts,
     } = base;
+    public((check, category, severity, actionability, confidence, verification_basis, last_seen, inactive));
 
     *id = projected_id;
     let redact_text = |text: &str| policy.opaque(text).to_owned();
@@ -94,7 +96,8 @@ pub fn project_with(
         }
     }
 
-    let Impact { score: _, db_time_share: _, time_ms_per_day: _, label, label_key: _ } = impact;
+    let Impact { score, db_time_share, time_ms_per_day, label, label_key } = impact;
+    public((score, db_time_share, time_ms_per_day, label_key));
     *label = policy.opaque(label).into();
 
     if !policy.allows_original() {
@@ -104,7 +107,8 @@ pub fn project_with(
             .metric_texts
             .retain(|&idx, _| usize::try_from(idx).ok().and_then(|i| metrics.get(i)).is_some_and(|m| m.text.is_some()));
     }
-    for (idx, Metric { label, value: _, unit: _, text, key: _ }) in metrics.iter_mut().enumerate() {
+    for (idx, Metric { label, value, unit, text, key }) in metrics.iter_mut().enumerate() {
+        public((value, unit, key));
         *label = policy.opaque(label).into();
         if !policy.allows_original()
             && text.is_some()
@@ -116,7 +120,8 @@ pub fn project_with(
             *text = text.as_deref().map(|value| policy.opaque(value).into());
         }
     }
-    for QueryRef { id: _, plan_node: _, note } in queries {
+    for QueryRef { id, plan_node, note } in queries {
+        public((id, plan_node));
         *note = note.as_deref().map(|text| policy.opaque(text).into());
     }
     if let Some(Fix { summary, sql, cost }) = fix {
@@ -160,42 +165,67 @@ pub fn project_with(
 fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let FindingFacts { base, statement_grant } = facts;
     let culprit_model::finding::FindingFacts {
-        advice: _,
-        cause: _,
-        workload_dependency: _,
+        advice,
+        cause,
+        workload_dependency,
         table,
         catalog_refs,
         histogram_columns,
         index_keys,
-        lock_wait: _,
+        lock_wait,
         deadlock_group,
-        plan_change: _,
-        plan_baseline: _,
+        plan_change,
+        plan_baseline,
         plan_timeline,
-        recommended_plan: _,
-        runtime_variation: _,
-        bloat: _,
-        log_write: _,
-        large_rows: _,
+        recommended_plan,
+        runtime_variation,
+        bloat,
+        log_write,
+        large_rows,
         storage_point,
         storage_files,
         cleanup_holder,
-        cleanup_horizon: _,
+        cleanup_horizon,
         cleanup_retention_key,
-        cleanup_visibility_complete: _,
-        cleanup_tied_holders: _,
-        nothing_to_check: _,
+        cleanup_visibility_complete,
+        cleanup_tied_holders,
+        nothing_to_check,
         statement,
-        uncosted_plan_explained: _,
-        explains_elapsed_time: _,
-        refine_role: _,
-        fix_kind: _,
-        index_advice: _,
-        signal_slot: _,
-        focuses_plan_view: _,
+        uncosted_plan_explained,
+        explains_elapsed_time,
+        refine_role,
+        fix_kind,
+        index_advice,
+        signal_slot,
+        focuses_plan_view,
         rule_id,
-        messages: _,
+        messages,
     } = base;
+    public((
+        advice,
+        cause,
+        workload_dependency,
+        lock_wait,
+        plan_change,
+        plan_baseline,
+        recommended_plan,
+        runtime_variation,
+        bloat,
+        log_write,
+        large_rows,
+        cleanup_horizon,
+        cleanup_visibility_complete,
+        cleanup_tied_holders,
+        nothing_to_check,
+        uncosted_plan_explained,
+        explains_elapsed_time,
+        refine_role,
+        fix_kind,
+        index_advice,
+        signal_slot,
+        focuses_plan_view,
+        messages,
+    ));
 
     *statement = None;
     *statement_grant = None;

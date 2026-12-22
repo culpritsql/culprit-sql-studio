@@ -3,6 +3,7 @@
 use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction, unique_scoped_finding_match};
 use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::redact::public;
 use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 use std::collections::BTreeMap;
 
@@ -79,7 +80,7 @@ pub fn redact_verification(
         }
     };
     let Verification {
-        connection: _,
+        connection,
         before_report_id,
         after_report_id,
         before_taken_at,
@@ -88,6 +89,7 @@ pub fn redact_verification(
         findings,
         new_findings,
     } = verification;
+    public(connection);
     if let Some(id) = before_report_id {
         if identities.is_some_and(|links| links.before_owned) {
             masker.mask_scan_id(id);
@@ -121,7 +123,8 @@ pub fn redact_verification(
         opaque_opt(note);
     }
     for finding in new_findings.iter_mut() {
-        let VerifiedFinding { id, title, status: _, before, after, note } = finding;
+        let VerifiedFinding { id, title, status, before, after, note } = finding;
+        public(status);
         *id = public_id(id);
         opaque(title);
         opaque_opt(before);

@@ -20,6 +20,7 @@ use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
+use culprit_model::redact::{public, withheld};
 use culprit_model::server::typed_numeric_version;
 use culprit_model::workload::{StatementActivity, StatementCost};
 use culprit_model::{NativeQueryIdentity, SectionHeader, SensitiveKind};
@@ -97,17 +98,21 @@ fn mask_strings(values: &mut [String], policy: SqlDisclosure) {
 
 fn project_definition(payload: &mut DefinitionPayload, policy: SqlDisclosure) {
     match payload {
-        DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution: _ } => {
+        DefinitionPayload::Available { text, sha256, redaction_version, recompile_on_execution } => {
+            public(recompile_on_execution);
             *text = policy.sql(text).into_owned();
             *sha256 = culprit_model::Digest::sha256(text.as_bytes());
             *redaction_version = culprit_model::plan::REDACTION_VERSION;
         }
-        DefinitionPayload::Unavailable { reason: _ } => {}
+        DefinitionPayload::Unavailable { reason } => {
+            public(reason);
+        }
     }
 }
 
 fn project_metrics(metrics: &mut [culprit_model::Metric], policy: SqlDisclosure) {
-    for culprit_model::Metric { label, value: _, unit: _, text, key: _ } in metrics {
+    for culprit_model::Metric { label, value, unit, text, key } in metrics {
+        public((value, unit, key));
         mask_string(label, policy);
         mask_opt_string(text, policy);
     }
@@ -129,16 +134,17 @@ fn project_query_store_statement(
 ) {
     let published_preview = query_store_preview(statement, policy);
     let QueryStoreStatementExplanation {
-        binding: _,
+        binding,
         definition,
-        origin: _,
+        origin,
         monitoring_template_id,
         preview,
-        preview_truncated: _,
-        unavailable: _,
+        preview_truncated,
+        unavailable,
         unavailable_explanation,
         explanation,
     } = statement;
+    public((binding, origin, preview_truncated, unavailable));
     *definition = None;
     *monitoring_template_id = masker.mask_opt(policy, SensitiveKind::NativeIdentity, monitoring_template_id.as_deref());
     *preview = published_preview;
@@ -152,7 +158,8 @@ fn project_task_space(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
-    let TaskSpaceReport { source_state: _, source_reason, title, summary, limitations, entries } = report;
+    let TaskSpaceReport { source_state, source_reason, title, summary, limitations, entries } = report;
+    public(source_state);
     project_detail_coverage(header, title, source_reason, policy, masker);
     *summary = project_report_text(summary, policy, masker);
     for limitation in limitations {
@@ -162,20 +169,22 @@ fn project_task_space(
         let TaskSpaceExplanation {
             observation_key,
             task,
-            activity: _,
+            activity,
             current_request,
             title,
             explanation,
             investigation,
             verify,
         } = entry;
+        public(activity);
         *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
         let TaskSpaceIdentity { session_id, request_id, execution_context_id } = task;
         *session_id = masker.mask_if(policy, SensitiveKind::SessionId, session_id);
         *request_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, request_id);
         *execution_context_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, execution_context_id);
         if let Some(current) = current_request {
-            let TaskSpaceCurrentRequest { request, observed_from: _, observed_until: _, statement, client } = current;
+            let TaskSpaceCurrentRequest { request, observed_from, observed_until, statement, client } = current;
+            public((observed_from, observed_until));
             *request = mask_activity_key(request, policy, masker);
             project_definition(statement, policy);
             *client = None;
@@ -193,8 +202,9 @@ fn project_page_waits(
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
 ) {
-    let PageWaitReport { source_state: _, source_reason, title, summary, recorded_incident, limitations, entries } =
+    let PageWaitReport { source_state, source_reason, title, summary, recorded_incident, limitations, entries } =
         report;
+    public(source_state);
     project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
@@ -218,17 +228,21 @@ fn project_page_waits(
         } = entry;
         *observation_key = masker.mask_if(policy, SensitiveKind::ObservationId, observation_key);
         *request_key = mask_activity_key(request_key, policy, masker);
-        if let Some(PageWaitTaskReference { task_address, execution_context_id: _ }) = task {
+        if let Some(PageWaitTaskReference { task_address, execution_context_id }) = task {
+            public(execution_context_id);
             *task_address = masker.mask_if(policy, SensitiveKind::NativeIdentity, task_address);
         }
-        let ObservedWaitResource { kind: _, native } = resource;
+        let ObservedWaitResource { kind, native } = resource;
+        public(kind);
         *native = mask_native_identity(native, SensitiveKind::NativeIdentity, policy, masker);
         *recorded_request = None;
-        let PageWaitBlockingParticipation { basis, reported_owners, contexts, context_count: _, issues: _ } = blocking;
+        let PageWaitBlockingParticipation { basis, reported_owners, contexts, context_count, issues } = blocking;
+        public((context_count, issues));
         *basis = None;
         reported_owners.clear();
         for context in contexts {
-            let PageWaitBlockingContext { reference, scope: _, state, command } = context;
+            let PageWaitBlockingContext { reference, scope, state, command } = context;
+            public(scope);
             let PageWaitActivityReference { activity, statement, evidence } = reference;
             *activity = mask_activity_key(activity, policy, masker);
             if let Some(stmt) = statement {
@@ -252,7 +266,7 @@ fn project_query_compilation(
     masker: &IdentityMasker<'_>,
 ) {
     let CompilationReport {
-        source_state: _,
+        source_state,
         source_reason,
         title,
         summary,
@@ -261,6 +275,7 @@ fn project_query_compilation(
         definition_read,
         comparison,
     } = report;
+    public(source_state);
     project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
     for limitation in limitations {
@@ -304,12 +319,12 @@ fn project_page_server_reads(
 ) {
     let PageServerReadReport {
         source,
-        availability: _,
-        read_complete: _,
-        selected_rows: _,
-        observed_rows: _,
-        presentation_limited: _,
-        source_state: _,
+        availability,
+        read_complete,
+        selected_rows,
+        observed_rows,
+        presentation_limited,
+        source_state,
         source_reason,
         title,
         summary,
@@ -319,6 +334,7 @@ fn project_page_server_reads(
         reference_coverage,
         definition_read,
     } = report;
+    public((availability, read_complete, selected_rows, observed_rows, presentation_limited, source_state));
     mask_string(source, policy);
     project_detail_coverage(header, title, source_reason, policy, masker);
     mask_string(summary, policy);
@@ -326,22 +342,14 @@ fn project_page_server_reads(
     *runtime_read = None;
     *reference_coverage = None;
     *definition_read = None;
-    // RuntimeFragment entries carry non-optional CapturedRecordReference (manifest/scope/record receipts).
-    entries.retain(|entry| match &entry.identity {
-        PageServerReadEntryIdentity::RuntimeFragment { reference: _, native: _ } => false,
-        PageServerReadEntryIdentity::RecordedPlan {
-            query_label: _,
-            plan_label: _,
-            native_plan: _,
-            native_fragment: _,
-            native_fragments: _,
-            execution_type: _,
-        } => true,
-    });
-    for entry in entries {
+    entries.retain_mut(|entry| {
         let PageServerReadEntry { identity, executions, explanation, statement } = entry;
         match identity {
-            PageServerReadEntryIdentity::RuntimeFragment { reference: _, native: _ } => {}
+            // A fragment always names the manifest and record it came from.
+            PageServerReadEntryIdentity::RuntimeFragment { reference, native } => {
+                withheld((reference, native));
+                return false;
+            }
             PageServerReadEntryIdentity::RecordedPlan {
                 query_label,
                 plan_label,
@@ -363,12 +371,14 @@ fn project_page_server_reads(
         if let Some(statement) = statement {
             project_query_store_statement(statement, policy, masker);
         }
-    }
+        true
+    });
 }
 
 fn project_page_server_read_explanation(explanation: &mut PageServerReadExplanation, policy: SqlDisclosure) {
-    let PageServerReadExplanation { availability: _, title, summary, metrics, limitations, investigate, verify } =
+    let PageServerReadExplanation { availability, title, summary, metrics, limitations, investigate, verify } =
         explanation;
+    public(availability);
     mask_string(title, policy);
     mask_string(summary, policy);
     project_metrics(metrics, policy);
@@ -384,26 +394,27 @@ fn project_summary(
     masker: &IdentityMasker<'_>,
 ) -> Result<()> {
     let Summary {
-        opportunities: _,
-        by_category: _,
-        by_severity: _,
-        top_share: _,
+        opportunities,
+        by_category,
+        by_severity,
+        top_share,
         headline,
         no_workload,
         runs_said,
         over_scans,
-        workload_assessment: _, // Numeric evidence and closed enums only, in workload order.
+        workload_assessment, // Numeric evidence and closed enums only, in workload order.
         index_notes,
         index_counting,
         foreign_key_indexes,
         table_ddls,
         index_usage,
-        no_workload_capability: _,
+        no_workload_capability,
         takeaway,
         headline_message,
         takeaway_message,
         no_workload_message,
     } = summary;
+    public((opportunities, by_category, by_severity, top_share, workload_assessment, no_workload_capability));
 
     mask_string(headline, policy);
     *headline_message = None;
@@ -411,21 +422,23 @@ fn project_summary(
     *takeaway_message = None;
     mask_opt_string(no_workload, policy);
     *no_workload_message = None;
-    for RunsSaid { query: _, runs } in runs_said {
+    for RunsSaid { query, runs } in runs_said {
+        public(query);
         mask_string(runs, policy);
     }
-    for StatementCost { query: _, share: _, runs, runs_per_day: _, counted: _, mean_ms: _, over, totals, activity } in
-        over_scans
-    {
+    for StatementCost { query, share, runs, runs_per_day, counted, mean_ms, over, totals, activity } in over_scans {
+        public((query, share, runs_per_day, counted, mean_ms));
         mask_string(runs, policy);
         mask_opt_string(over, policy);
         mask_opt_string(totals, policy);
-        if let Some(StatementActivity { runs: _, time_ms: _, incomplete: _, over }) = activity {
+        if let Some(StatementActivity { runs, time_ms, incomplete, over }) = activity {
+            public((runs, time_ms, incomplete));
             mask_string(over, policy);
         }
     }
     mask_string(index_counting, policy);
-    for IndexNote { schema, table, index, tone: _, text, finding } in index_notes {
+    for IndexNote { schema, table, index, tone, text, finding } in index_notes {
+        public(tone);
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
@@ -437,12 +450,14 @@ fn project_summary(
                 .flatten();
         }
     }
-    for ForeignKeyIndex { schema, table, name, indexed: _ } in foreign_key_indexes {
+    for ForeignKeyIndex { schema, table, name, indexed } in foreign_key_indexes {
+        public(indexed);
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         *name = masker.mask_if(policy, SensitiveKind::NativeIdentity, name);
     }
-    for TableDdl { schema, table, original: _, items } in table_ddls {
+    for TableDdl { schema, table, original, items } in table_ddls {
+        public(original);
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         for TableDdlItem { sql, note } in items {
@@ -450,7 +465,8 @@ fn project_summary(
             *note = None;
         }
     }
-    for PlanIndexUse { schema, table, index, query_id: _, ops } in index_usage {
+    for PlanIndexUse { schema, table, index, query_id, ops } in index_usage {
+        public(query_id);
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         *index = masker.mask_if(policy, SensitiveKind::NativeIdentity, index);
@@ -464,18 +480,21 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
         match section {
             ReportSection::Generic(value) => project_generic_section(value, policy, masker),
             ReportSection::Jobs(value) => project_jobs_section(value, policy, masker),
-            ReportSection::Shared { header: _, detail } => match detail {
-                SharedDetail::SourceAcquisitions(_)
-                | SharedDetail::ProviderAcquisition(_)
-                | SharedDetail::WaitCounters(_)
-                | SharedDetail::StatementWork(_)
-                | SharedDetail::NativeFailures(_)
-                | SharedDetail::MaintenanceProgress(_)
-                | SharedDetail::Replication(_)
-                | SharedDetail::ConnectionOutcomes(_)
-                | SharedDetail::Cleanup(_)
-                | SharedDetail::JobHistory(_) => return false,
-            },
+            ReportSection::Shared { header, detail } => {
+                withheld(header);
+                match detail {
+                    SharedDetail::SourceAcquisitions(_)
+                    | SharedDetail::ProviderAcquisition(_)
+                    | SharedDetail::WaitCounters(_)
+                    | SharedDetail::StatementWork(_)
+                    | SharedDetail::NativeFailures(_)
+                    | SharedDetail::MaintenanceProgress(_)
+                    | SharedDetail::Replication(_)
+                    | SharedDetail::ConnectionOutcomes(_)
+                    | SharedDetail::Cleanup(_)
+                    | SharedDetail::JobHistory(_) => return false,
+                }
+            }
             ReportSection::Native { header, detail } => match detail {
                 NativeDetail::TaskSpace(value) => project_task_space(header, value, policy, masker),
                 NativeDetail::PageWaits(value) => project_page_waits(header, value, policy, masker),
@@ -518,17 +537,20 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
 
 fn project_provenance(provenance: &mut culprit_model::analysis_provenance::AnalysisProvenance, policy: SqlDisclosure) {
     let culprit_model::analysis_provenance::AnalysisProvenance {
-        analyzer: _,
-        pipeline: _,
-        extensions: _,
-        origin: _,
-        collection: _,
-        previous_analyzer: _,
+        analyzer,
+        pipeline,
+        extensions,
+        origin,
+        collection,
+        previous_analyzer,
         baselines,
     } = provenance;
+    public((analyzer, pipeline, extensions, origin, collection, previous_analyzer));
     for baseline in baselines {
-        let culprit_model::identity::BaselineReference { purpose: _, scan, measurement, redaction_stamps } = baseline;
-        let culprit_model::identity::ScanReference { id, taken_at: _, database } = scan;
+        let culprit_model::identity::BaselineReference { purpose, scan, measurement, redaction_stamps } = baseline;
+        public(purpose);
+        let culprit_model::identity::ScanReference { id, taken_at, database } = scan;
+        public(taken_at);
         mask_opt_string(id, policy);
         *database = None;
         *measurement = None;
@@ -543,23 +565,27 @@ fn project_refinement(
     masker: &IdentityMasker<'_>,
 ) {
     for decision in decisions {
-        let RefinementDecision { rule: _, finding, outcome, queries: _, tables } = decision;
+        let RefinementDecision { rule, finding, outcome, queries, tables } = decision;
+        public((rule, queries));
         *finding = mask_finding_id_str(finding, policy, masker, Some(finding_ids));
         for table in tables {
             *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         }
         match outcome {
-            RefinementOutcome::Historical { basis: _, last_seen: _, quiet_seconds: _ }
-            | RefinementOutcome::Quiet { last_seen: _, seconds: _ }
-            | RefinementOutcome::LastExecution { last_seen: _ }
-            | RefinementOutcome::InsufficientEvidence { missing_queries: _ }
-            | RefinementOutcome::FixWithheld { basis: _ }
-            | RefinementOutcome::HistoricalVerification
-            | RefinementOutcome::Presentation { aspect: _ } => {}
+            RefinementOutcome::Historical { basis, last_seen, quiet_seconds } => {
+                public((basis, last_seen, quiet_seconds));
+            }
+            RefinementOutcome::Quiet { last_seen, seconds } => public((last_seen, seconds)),
+            RefinementOutcome::LastExecution { last_seen } => public(last_seen),
+            RefinementOutcome::InsufficientEvidence { missing_queries } => public(missing_queries),
+            RefinementOutcome::FixWithheld { basis } => public(basis),
+            RefinementOutcome::HistoricalVerification => {}
+            RefinementOutcome::Presentation { aspect } => public(aspect),
             RefinementOutcome::Absorbed { into } => {
                 *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
             }
-            RefinementOutcome::EvidenceTransferred { into, queries: _ } => {
+            RefinementOutcome::EvidenceTransferred { into, queries } => {
+                public(queries);
                 *into = mask_finding_id_str(into, policy, masker, Some(finding_ids));
             }
             RefinementOutcome::ColumnsCovered { by, columns } => {
@@ -618,11 +644,14 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     ));
 
     // `locked` holds only static check IDs and missing capability enums (no database text).
-    for LockedCheck { check: _, missing: _ } in locked.iter() {}
+    for LockedCheck { check, missing } in locked.iter() {
+        public((check, missing));
+    }
 
     project_summary(summary, &finding_ids, policy, &masker)?;
 
-    for CheckAssessment { check: _, title: _, status: _, reason, assessed_queries: _ } in assessments {
+    for CheckAssessment { check, title, status, reason, assessed_queries } in assessments {
+        public((check, title, status, assessed_queries));
         mask_opt_string(reason, policy);
     }
 
@@ -873,7 +902,8 @@ pub(crate) fn advice_query_previews(
     let candidate_queries = advice.candidates.iter_mut().flat_map(|candidate| &mut candidate.queries);
     let table_queries = advice.tables.iter_mut().flat_map(|table| &mut table.queries);
     for query in candidate_queries.chain(table_queries).chain(&mut advice.rewrites) {
-        let culprit_model::reports::advice::AdviceQuery { id: _, text, share: _, runs_per_day: _ } = query;
+        let culprit_model::reports::advice::AdviceQuery { id, text, share, runs_per_day } = query;
+        public((id, share, runs_per_day));
         *text = culprit_model::sql::scanner::one_line_template(&project(text), grammar, ADVICE_QUERY_CHARS);
     }
 }
@@ -902,9 +932,9 @@ pub use verification::{VerificationIdentities, redact_verification, verification
 pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     let culprit_core::ChangeEvent {
         id,
-        kind: _,
-        source: _,
-        action: _,
+        kind,
+        source,
+        action,
         at,
         after,
         until,
@@ -912,11 +942,12 @@ pub fn change_event(event: &mut culprit_core::ChangeEvent, policy: SqlDisclosure
         detail,
         table,
         object,
-        minor: _,
+        minor,
         by,
         mark_id,
         job_execution,
     } = event;
+    public((kind, source, action, minor));
     if !policy.allows_original() {
         *mark_id = None;
         withhold_invalid_instant(at);
@@ -952,24 +983,35 @@ pub fn changes(
     let grammar = owner.grammar();
     let keep_parts = usize::from(owner.spec().plan.plan_ident_keep_parts.max(1));
     let culprit_core::Changes {
-        connection: _,
-        engine: _,
-        source: _,
+        connection,
+        engine,
+        source,
         population,
         baseline,
         recent,
-        baseline_total: _,
-        recent_total: _,
-        baseline_coverage: _,
-        min_executions: _,
-        threshold: _,
+        baseline_total,
+        recent_total,
+        baseline_coverage,
+        min_executions,
+        threshold,
         summary,
         queries,
-        unchanged: _,
+        unchanged,
         notes,
         periods_from_scans,
         events,
     } = changes;
+    public((
+        connection,
+        engine,
+        source,
+        baseline_total,
+        recent_total,
+        baseline_coverage,
+        min_executions,
+        threshold,
+        unchanged,
+    ));
 
     withhold_invalid_instant(&mut baseline.start);
     withhold_invalid_instant(&mut baseline.end);
@@ -984,27 +1026,28 @@ pub fn changes(
 
     for query in queries {
         let culprit_model::changes::QueryChange {
-            query_id: _,
+            query_id,
             text,
             object_name,
-            status: _,
-            baseline: _,
-            recent: _,
-            ratio: _,
-            impact_ms: _,
-            recent_share: _,
+            status,
+            baseline,
+            recent,
+            ratio,
+            impact_ms,
+            recent_share,
             plan_switch,
-            same_plan: _,
+            same_plan,
             headline,
             reason,
             context,
         } = query;
+        public((query_id, status, baseline, recent, ratio, impact_ms, recent_share, same_plan));
         *text = policy.sql(text).into_owned();
         if let Some(object) = object_name {
             *object = sanitize_relation_identifier(object, grammar, 4, keep_parts);
         }
-        if let Some(culprit_model::changes::PlanSwitch { from: _, to: _, from_label, to_label, at, what }) = plan_switch
-        {
+        if let Some(culprit_model::changes::PlanSwitch { from, to, from_label, to_label, at, what }) = plan_switch {
+            public((from, to));
             mask_opt_string(from_label, policy);
             mask_opt_string(to_label, policy);
             withhold_invalid_instant_opt(at);
@@ -1012,7 +1055,8 @@ pub fn changes(
         }
         mask_string(headline, policy);
         mask_opt_string(reason, policy);
-        for culprit_model::events::EventLink { event, why, strong: _ } in context {
+        for culprit_model::events::EventLink { event, why, strong } in context {
+            public(strong);
             *event = masker.mask_if(policy, SensitiveKind::NativeIdentity, event);
             mask_string(why, policy);
         }
@@ -1039,25 +1083,25 @@ pub fn query_progress(
     }
     let culprit_core::QueryProgress {
         session,
-        engine: _,
+        engine,
         taken_at,
-        running: _,
+        running,
         state,
         wait,
-        wait_ms: _,
-        elapsed_ms: _,
-        cpu_ms: _,
-        logical_reads: _,
+        wait_ms,
+        elapsed_ms,
+        cpu_ms,
+        logical_reads,
         page_server_reads,
         page_server_reads_report,
-        rows_examined: _,
+        rows_examined,
         statement,
         plan,
-        nodes: _,
+        nodes,
         estimate,
-        hot_node: _,
+        hot_node,
         phase,
-        phase_percent: _,
+        phase_percent,
         phase_percent_basis,
         note,
         current_work,
@@ -1065,16 +1109,30 @@ pub fn query_progress(
         session_context,
         request_key,
     } = progress;
+    public((
+        engine,
+        running,
+        wait_ms,
+        elapsed_ms,
+        cpu_ms,
+        logical_reads,
+        rows_examined,
+        nodes,
+        hot_node,
+        phase_percent,
+    ));
 
     *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
     withhold_invalid_instant(taken_at);
     culprit_core::redact::redact_query_progress_fields(owner.spec(), state, wait, phase, phase_percent_basis);
     use culprit_protocol::query_progress::StatementEstimate;
     match estimate {
-        Some(StatementEstimate::Command { fraction: _, basis }) => {
+        Some(StatementEstimate::Command { fraction, basis }) => {
+            public(fraction);
             *basis = culprit_model::REDACTED_PLACEHOLDER.to_owned();
         }
-        Some(StatementEstimate::OperatorRows { fraction: _ }) | None => {}
+        Some(StatementEstimate::OperatorRows { fraction }) => public(fraction),
+        None => {}
     }
     if let Some(reads) = page_server_reads {
         bound_page_server_reads(reads);
@@ -1108,19 +1166,20 @@ pub fn cloud_signals(
         return;
     }
     let culprit_model::cloud::CloudSignals {
-        provider: _,
-        service: _,
+        provider,
+        service,
         resource,
         tier,
         start,
         end,
-        period_seconds: _,
+        period_seconds,
         series,
         episodes,
         summary,
         notes,
         fetched_at,
     } = signals;
+    public((provider, service, period_seconds));
     *resource = masker.mask_if(policy, SensitiveKind::HostEndpoint, resource);
     mask_opt_string(tier, policy);
     withhold_invalid_instant(start);
@@ -1130,17 +1189,18 @@ pub fn cloud_signals(
     mask_strings(notes, policy);
     for ep in episodes {
         let culprit_model::cloud::ThrottleEpisode {
-            kind: _,
+            kind,
             start,
             end,
-            metric: _,
-            worst: _,
+            metric,
+            worst,
             title,
             said,
             detail,
-            ongoing: _,
-            status: _,
+            ongoing,
+            status,
         } = ep;
+        public((kind, metric, worst, ongoing, status));
         withhold_invalid_instant(start);
         withhold_invalid_instant(end);
         mask_string(title, policy);
@@ -1148,16 +1208,9 @@ pub fn cloud_signals(
         mask_string(detail, policy);
     }
     for m in series {
-        let culprit_model::cloud::CloudSeries {
-            metric: _,
-            label,
-            unit: _,
-            points,
-            limit: _,
-            limit_label,
-            floor: _,
-            limit_kind: _,
-        } = m;
+        let culprit_model::cloud::CloudSeries { metric, label, unit, points, limit, limit_label, floor, limit_kind } =
+            m;
+        public((metric, unit, limit, floor, limit_kind));
         mask_string(label, policy);
         mask_opt_string(limit_label, policy);
         for p in points {

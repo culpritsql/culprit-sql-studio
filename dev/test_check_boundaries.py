@@ -3011,8 +3011,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "}\n"
             "fn project_sections(sections: &mut SectionSet) {\n"
             "    sections.retain_mut(|section| match section {\n"
-            "        ReportSection::Shared { header: _, detail } => match detail { SharedDetail::First(_) => false },\n"
-            "        ReportSection::Native { header: _, detail } => match detail { NativeDetail::Second(_) => false },\n"
+            "        ReportSection::Shared { header, detail } => match detail { SharedDetail::First(_) => false },\n"
+            "        ReportSection::Native { header, detail } => match detail { NativeDetail::Second(_) => false },\n"
             "    });\n"
             "}\n"
         )
@@ -3037,8 +3037,9 @@ class ArchitectureCeilingTests(unittest.TestCase):
         BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
 
         for before, after, error in (
-            ("sections, snapshot", "sections, ..", "Report disclosure destructuring"),
-            ("header: _, detail", "detail, ..", "disclosure destructuring"),
+            ("sections, snapshot", "sections, ..", "disclosure.rs:2 masking code must name every field"),
+            ("sections, snapshot", "sections, snapshot: _", "disclosure.rs:2 masking code must name every field"),
+            ("header, detail", "header: _header, detail", "disclosure.rs:7 masking code must name every field"),
             ("project_sections(sections);", "", "must project its section set"),
             ("NativeDetail::Second(_)", "Other::Second(_)", "missing exhaustive NativeDetail"),
             ("SharedDetail::First(_)", "Other::First(_)", "missing exhaustive SharedDetail"),
@@ -3050,6 +3051,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, error):
                     BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
         projector.write_text(projection)
+        core = self.write("crates/culprit-core/src/redact/snapshot/fields.rs", "fn f(Row { id, .. }: Row) {}\n")
+        with self.assertRaisesRegex(RuntimeError, "fields.rs:1 masking code must name every field"):
+            BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))
+        core.write_text("fn f(Row { id, name }: Row) -> Row { Row { id: mask(id), ..name } }\n")
         cli_disclosure.write_text("pub fn report(r: &ResolvedReport) -> Report { r.wire().clone() }\n")
         with self.assertRaisesRegex(RuntimeError, r"must delegate to culprit_workspace::presentation::disclosure::report"):
             BOUNDARIES.verify_report_disclosure_exit(self.root, BOUNDARIES.RustSources(self.root))

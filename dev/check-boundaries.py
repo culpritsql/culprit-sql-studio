@@ -4398,6 +4398,11 @@ def verify_front_door_window_boundary(root, rust):
             raise RuntimeError(f"{crate_rel}: front door handles window/since arguments without culprit_workspace::window")
 
 
+MASKING_FILES = ("crates/culprit-core/src/redact/**/*.rs", "crates/culprit-workspace/src/presentation/disclosure/*.rs",
+                 *(f"crates/culprit-workspace/src/presentation/{name}.rs" for name in ("disclosure", "findings", "mask")))
+UNDECIDED_FIELD = re.compile(r"[{,]\s*\.\.\s*\}|[{,]\s*\w+\s*:\s*_\w*\s*(?=[,}])")
+
+
 def verify_report_disclosure_exit(root, rust):
     projector = root / "crates/culprit-workspace/src/presentation/disclosure.rs"
     if projector.is_file():
@@ -4405,22 +4410,9 @@ def verify_report_disclosure_exit(root, rust):
         syntax = mask_tokens(code, literals=True)
         if not re.search(r"\bpub\s+fn\s+report\s*\(", syntax):
             raise RuntimeError("crates/culprit-workspace/src/presentation/disclosure.rs: missing pub fn report")
-        matches = list(re.finditer(r"\blet\s+Report\s*\{", syntax))
-        if not matches:
+        if not re.search(r"\blet\s+Report\s*\{", syntax):
             raise RuntimeError(
                 "crates/culprit-workspace/src/presentation/disclosure.rs: missing exhaustive let Report destructuring"
-            )
-        for match in matches:
-            end = after_balanced(syntax, match.end(), BRACES, "{") - 1
-            if ".." in syntax[match.end():end]:
-                raise RuntimeError(
-                    location(projector.relative_to(root), code, match.start(),
-                             "Report disclosure destructuring cannot use '..' rest pattern")
-                )
-        if rest := re.search(r"(?:\{|,)\s*\.\.\s*\}", syntax):
-            raise RuntimeError(
-                location(projector.relative_to(root), code, rest.start(),
-                         "disclosure destructuring cannot use '..' rest pattern")
             )
         if not re.search(r"\bproject_sections\s*\(", rust_function_body(syntax, "report")):
             raise RuntimeError("report disclosure must project its section set")
@@ -4434,6 +4426,12 @@ def verify_report_disclosure_exit(root, rust):
             raise RuntimeError("section disclosure must not use a catch-all match arm")
     elif rust.strict:
         raise RuntimeError("missing crates/culprit-workspace/src/presentation/disclosure.rs")
+    # rustc makes a pattern name each field. These are the ways to name one, or skip it, without a decision.
+    for path in (path for pattern in MASKING_FILES for path in root.glob(pattern) if "/tests" not in str(path)):
+        code = rust.read(path).code
+        if skipped := UNDECIDED_FIELD.search(mask_tokens(code, literals=True)):
+            raise RuntimeError(location(path.relative_to(root), code, skipped.start(),
+                                        "masking code must name every field: mask it, or pass it to `public`"))
 
     cli_disclosure = root / "crates/culprit-cli/src/output/disclosure.rs"
     if cli_disclosure.is_file():

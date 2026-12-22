@@ -17,6 +17,13 @@ use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
 
+/// Names what masking code shares unchanged. Destructure a value without `..` or `_` and pass its public fields
+/// here: a new field then stops the build until someone masks it or calls it public.
+pub fn public<T>(_: T) {}
+
+/// Names what goes with the value that holds it, which masking code drops as a whole.
+pub fn withheld<T>(_: T) {}
+
 /// Only native statuses explicitly declared for a replica role can be shared.
 #[derive(Clone, Copy, Default)]
 pub struct ReplicaStatuses {

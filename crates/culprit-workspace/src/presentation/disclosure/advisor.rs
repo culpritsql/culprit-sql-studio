@@ -5,6 +5,7 @@
 use super::{advice_query_previews, project_advice_relation, sanitize_relation_identifier, withhold_invalid_instant};
 use crate::presentation::mask::{IdentityMasker, mask_finding_id, mask_finding_id_str};
 use culprit_model::disclosure::SqlDisclosure;
+use culprit_model::redact::public;
 use culprit_model::reports::advice::{CandidateSource, CleanupKind, TableAdviceKind};
 use culprit_model::reports::advice::{IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest, TableAdvice};
 use culprit_model::{REDACTED_PLACEHOLDER, SuggestedSql, error::Result, t};
@@ -114,17 +115,8 @@ pub fn index_advice(
     project_advice_messages(advice);
     let grammar = owner.grammar();
     // Rewrite candidates carry only statements, whose text `advice_query_previews` has projected above.
-    let IndexAdvice {
-        connection: _,
-        engine: _,
-        taken_at,
-        counters: _,
-        candidates,
-        cleanups,
-        tables,
-        rewrites: _,
-        notes: _,
-    } = advice;
+    let IndexAdvice { connection, engine, taken_at, counters, candidates, cleanups, tables, rewrites, notes } = advice;
+    public((connection, engine, counters, rewrites, notes));
     withhold_invalid_instant(taken_at);
     let sanitize_ident = |raw: &mut String| {
         *raw = sanitize_relation_identifier(raw, grammar, 1, 1);
@@ -141,22 +133,23 @@ pub fn index_advice(
             table,
             keys,
             include,
-            source: _,
-            reason: _,
+            source,
+            reason,
             sql,
             filter,
             widens,
-            queries: _,
+            queries,
             requests,
-            db_time_share: _,
-            lookups: _,
-            estimated_improvement: _,
-            table_rows: _,
-            writes_per_day: _,
+            db_time_share,
+            lookups,
+            estimated_improvement,
+            table_rows,
+            writes_per_day,
             write_cost,
             verify,
             finding_id,
         } = candidate;
+        public((source, reason, queries, db_time_share, lookups, estimated_improvement, table_rows, writes_per_day));
         project_advice_relation(schema, table, policy);
         for key in keys {
             sanitize_ident(key);
@@ -171,7 +164,8 @@ pub fn index_advice(
             *write_cost = Some(t!("engine.reporting.index.write_cost"));
         }
         for request in requests {
-            let MergedRequest { equality, inequality, include, lookups: _, improvement: _ } = request;
+            let MergedRequest { equality, inequality, include, lookups, improvement } = request;
+            public((lookups, improvement));
             for col in equality {
                 sanitize_ident(col);
             }
@@ -191,21 +185,22 @@ pub fn index_advice(
     }
     for cleanup in cleanups {
         let IndexCleanup {
-            kind: _,
+            kind,
             schema,
             table,
             index,
             keys,
             other,
             other_keys,
-            size_bytes: _,
-            reads: _,
-            writes: _,
-            reason: _,
+            size_bytes,
+            reads,
+            writes,
+            reason,
             sql,
             caveats,
             finding_id,
         } = cleanup;
+        public((kind, size_bytes, reads, writes, reason));
         project_advice_relation(schema, table, policy);
         sanitize_ident(index);
         for key in keys {
@@ -225,20 +220,31 @@ pub fn index_advice(
     }
     for table in tables {
         let TableAdvice {
-            kind: _,
+            kind,
             schema,
             table,
-            reason: _,
-            rows: _,
-            indexes: _,
-            writes_per_day: _,
-            full_scans_per_day: _,
-            rows_scanned_per_day: _,
-            forwarded_per_day: _,
+            reason,
+            rows,
+            indexes,
+            writes_per_day,
+            full_scans_per_day,
+            rows_scanned_per_day,
+            forwarded_per_day,
             sql,
-            queries: _,
+            queries,
             finding_id,
         } = table;
+        public((
+            kind,
+            reason,
+            rows,
+            indexes,
+            writes_per_day,
+            full_scans_per_day,
+            rows_scanned_per_day,
+            forwarded_per_day,
+            queries,
+        ));
         project_advice_relation(schema, table, policy);
         *sql = sql.as_ref().map(|text| policy.redact_suggested(text)).transpose()?;
         if let Some(finding_id) = finding_id {

@@ -2,7 +2,9 @@
 //! Unsupported expressions remain unknown; this is not an engine's general SQL predicate evaluator.
 
 use culprit_model::GrammarProfile;
+use culprit_model::catalog::IndexFilterFacts;
 use culprit_model::dialect::{identifier_parts, quoted_end, skip_quoted_bytes};
+use culprit_model::redact::{public, redact_partition_parent};
 use culprit_model::sql::{split_top_level_and, strip_outer_parens};
 
 mod statement;
@@ -224,30 +226,63 @@ pub fn redact_index_stat<'a>(
     grammar: &GrammarProfile,
     lookup: &culprit_model::StampLookup<'_>,
 ) {
-    culprit_model::redact::redact_partition_parent(&mut index.partition_of, grammar);
+    let culprit_model::catalog::IndexStat {
+        schema,
+        table,
+        name,
+        kind,
+        columns,
+        include,
+        filter,
+        is_unique,
+        is_primary_key,
+        is_clustered,
+        is_disabled,
+        state,
+        maintained,
+        has_statistics,
+        size_bytes,
+        reads,
+        writes,
+        seeks,
+        scans,
+        lookups,
+        last_read,
+        definition,
+        created_at_latest,
+        partition_of,
+        opclasses,
+        counters_since,
+        filter_facts,
+    } = index;
+    // The caller knows whether a schema is a database, whose name is private.
+    public((schema, &table, name, kind, columns, include, is_unique, is_primary_key, is_clustered, is_disabled));
+    public((state, maintained, has_statistics, size_bytes, reads, writes, seeks, scans, lookups, last_read));
+    public((created_at_latest, opclasses, counters_since));
+    redact_partition_parent(partition_of, grammar);
     let redact_expr = |text: &str| culprit_model::sql::redact_expression_for_grammar(text, grammar);
     let redact_stmt = |text: &str| culprit_model::sql::redact_sql_for_grammar(text, grammar);
-    if let Some(facts) = &mut index.filter_facts {
-        facts.fingerprint = lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, &facts.fingerprint);
-        if let Some(equalities) = &mut facts.equalities {
-            for (_, value) in equalities {
-                *value = redact_expr(value);
-            }
+    let mask = |fingerprint: &str| lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, fingerprint);
+    if let Some(IndexFilterFacts { fingerprint, matching_queries, equalities }) = filter_facts {
+        public(matching_queries);
+        *fingerprint = mask(fingerprint);
+        for (_, value) in equalities.iter_mut().flatten() {
+            *value = redact_expr(value);
         }
-    } else if let Some(filter) = &index.filter {
-        index.filter_facts = Some(culprit_model::catalog::IndexFilterFacts {
-            fingerprint: lookup.mask(culprit_model::SensitiveKind::FilterFingerprint, filter),
+    } else if let Some(filter) = filter.as_deref() {
+        *filter_facts = Some(IndexFilterFacts {
+            fingerprint: mask(filter),
             matching_queries: queries()
                 .into_iter()
-                .filter(|(_, text)| matches(grammar, &index.table, filter, text))
+                .filter(|(_, text)| matches(grammar, table, filter, text))
                 .map(|(id, _)| id.to_owned())
                 .collect(),
             equalities: filter_equalities(filter)
                 .map(|pairs| pairs.into_iter().map(|(column, value)| (column, redact_expr(&value))).collect()),
         });
     }
-    index.filter = index.filter.as_deref().map(redact_expr);
-    index.definition = index.definition.as_deref().map(redact_stmt);
+    *filter = filter.as_deref().map(redact_expr);
+    *definition = definition.as_deref().map(redact_stmt);
 }
 
 #[cfg(test)]

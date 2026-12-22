@@ -1,5 +1,6 @@
 //! Shared identity tokenization and catalog-aware disclosure helpers across report, finding, section, and MCP projections.
 
+use culprit_model::redact::public;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::{Finding, SnapshotDraft};
@@ -24,7 +25,8 @@ pub struct IdentityMasker<'a> {
 
 enum IdentityMaskerInner<'a> {
     Unstamped,
-    Stamps { lookup: StampLookup<'a>, database: &'a str },
+    /// The saved stamps, and the name of the scanned database.
+    Stamps(StampLookup<'a>, &'a str),
     Keyed(RedactionIngress),
 }
 
@@ -103,9 +105,7 @@ impl<'a> IdentityMasker<'a> {
 
     pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
         match snapshot.redaction_stamps.as_ref() {
-            Some(stamps) => {
-                Self::new(IdentityMaskerInner::Stamps { lookup: stamps.lookup(), database: &snapshot.server.database })
-            }
+            Some(stamps) => Self::new(IdentityMaskerInner::Stamps(stamps.lookup(), &snapshot.server.database)),
             None => Self::new(IdentityMaskerInner::Unstamped),
         }
     }
@@ -117,7 +117,7 @@ impl<'a> IdentityMasker<'a> {
     pub fn stamp(&self, kind: SensitiveKind, raw: &str) -> Option<RedactionToken> {
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => Some(ingress.stamp_kind(kind, raw)),
-            IdentityMaskerInner::Stamps { .. } | IdentityMaskerInner::Unstamped => None,
+            IdentityMaskerInner::Stamps(..) | IdentityMaskerInner::Unstamped => None,
         }
     }
 
@@ -127,14 +127,14 @@ impl<'a> IdentityMasker<'a> {
         }
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
-            IdentityMaskerInner::Stamps { lookup, .. } => lookup.mask(kind, raw),
+            IdentityMaskerInner::Stamps(lookup, _) => lookup.mask(kind, raw),
             IdentityMaskerInner::Unstamped => REDACTED_PLACEHOLDER.to_owned(),
         }
     }
 
     pub(crate) fn mask_file_reference(&self, file: &mut culprit_model::resources::FileReference) {
         let selected = match &self.inner {
-            IdentityMaskerInner::Stamps { database, .. } => Some(*database),
+            IdentityMaskerInner::Stamps(_, database) => Some(*database),
             IdentityMaskerInner::Keyed(_) | IdentityMaskerInner::Unstamped => None,
         };
         file.redact_labels(selected, |kind, raw| self.mask(kind, raw));
@@ -436,7 +436,8 @@ pub fn mask_section_cell(key: &str, cell: &mut SectionCell, policy: SqlDisclosur
     }
     let identity = identity_kind_for_key(key);
     match cell {
-        SectionCell::Number { value, .. } => {
+        SectionCell::Number { value, unit } => {
+            public(unit);
             if identity.is_some() {
                 *value = None;
             }
@@ -465,17 +466,11 @@ fn project_section_source(
 }
 
 pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
-    let SectionHeader {
-        id: _,
-        title,
-        provenance,
-        status: _,
-        sources,
-        observed_rows: _,
-        unavailable_reasons,
-        limitations,
-    } = header;
-    let SectionProvenance { engine, scan_id, database, taken_at: _ } = provenance;
+    let SectionHeader { id, title, provenance, status, sources, observed_rows, unavailable_reasons, limitations } =
+        header;
+    public((id, status, observed_rows));
+    let SectionProvenance { engine, scan_id, database, taken_at } = provenance;
+    public(taken_at);
     *database = None;
     if policy.allows_original() {
         return;
@@ -484,7 +479,8 @@ pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisc
         masker.mask_scan_id(id);
     }
     mask_localized_text(title, policy, masker);
-    for culprit_model::SectionSource { source, state: _ } in sources {
+    for culprit_model::SectionSource { source, state } in sources {
+        public(state);
         project_section_source(source, engine, masker);
     }
     for SectionReason { source, message } in unavailable_reasons {
@@ -538,7 +534,8 @@ pub fn project_generic_section(section: &mut GenericSection, policy: SqlDisclosu
         project_section_entry(entry, policy, masker);
     }
     for SectionTable { columns, rows } in tables {
-        for SectionColumn { key: _, label } in columns {
+        for SectionColumn { key, label } in columns {
+            public(key);
             mask_localized_text(label, policy, masker);
         }
         for row in rows {
@@ -563,14 +560,16 @@ pub fn project_jobs_section(
     if policy.allows_original() {
         return;
     }
-    for JobEntryRow { source, job_id, observation_key, state: _, occurred_at: _, entry, metrics } in rows {
+    for JobEntryRow { source, job_id, observation_key, state, occurred_at, entry, metrics } in rows {
+        public((state, occurred_at));
         project_section_source(source, &header.provenance.engine, masker);
         if let Some(id) = job_id {
             *id = masker.mask(SensitiveKind::NativeIdentity, id);
         }
         *observation_key = masker.mask(SensitiveKind::ObservationId, observation_key);
         project_section_entry(entry, policy, masker);
-        for Metric { label, value: _, unit: _, text, key: _ } in metrics {
+        for Metric { label, value, unit, text, key } in metrics {
+            public((value, unit, key));
             *label = policy.opaque(label).to_owned();
             if let Some(raw) = text
                 && !is_exact_measurement(raw)

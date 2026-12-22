@@ -14,7 +14,6 @@ use culprit_model::redact::redact_reference;
 pub(crate) use culprit_model::redact::redact_scoped_message;
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
-mod catalog;
 mod connection_outcomes;
 #[cfg(test)]
 mod page_server_reads;
