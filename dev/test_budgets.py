@@ -37,7 +37,7 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         limits = "".join(f"{name} = {value}\n" for name, value in
-                         (("guard-lines", guard), ("timestamp-files", clocks)) if value is not None)
+                         (("guard-lines", guard), ("name-lookups", 0), ("timestamp-files", clocks)) if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
     def commit(self, **limits):
@@ -58,7 +58,7 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "guard-lines 10, timestamp-files 2\n"))
+        self.assertEqual(self.check(), (False, "guard-lines 10, name-lookups 0, timestamp-files 2\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -68,6 +68,14 @@ class BudgetHistory(unittest.TestCase):
     def test_a_new_file_counts_before_it_is_committed(self):
         (self.root / "crates/clock/src/another.rs").write_text("Rfc3339\n")
         self.assertRefused("timestamp-files: 3 now")
+
+    def test_each_lookup_by_name_counts(self):
+        source = self.root / "crates/culprit-workspace/src"
+        source.mkdir(parents=True)
+        (source / "read.rs").write_text(
+            "fn read() { a.saved_route(name)?; a.optional_saved_route(&name)?; a.capture_saved_route(name, row)?; }\n"
+            '#[test]\nfn reads() { a.saved_route("shop"); }\n')
+        self.assertRefused("name-lookups: 2 now, and the limit is 0.")
 
     def test_tests_do_not_count(self):
         (self.root / "crates/clock/src/clock_tests.rs").write_text("Rfc3339\n")

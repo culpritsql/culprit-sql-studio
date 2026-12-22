@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
 GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
+NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 TIMESTAMP = re.compile(r"parse_from_rfc3339|Rfc3339|parse_rfc3339")
 
 
@@ -33,13 +34,21 @@ def guard_lines(root):
                for name in tracked(root, "dev") if GUARD.fullmatch(name))
 
 
+def production(root, *paths):
+    """The text of each Rust file that isn't a test file."""
+    return [(root / name).read_text(encoding="utf-8") for name in tracked(root, *paths)
+            if name.endswith(".rs") and "/tests/" not in name and not name.endswith("tests.rs")]
+
+
 def timestamp_files(root):
-    return sum(name.endswith(".rs") and "/tests/" not in name and not name.endswith("tests.rs")
-               and bool(TIMESTAMP.search((root / name).read_text(encoding="utf-8")))
-               for name in tracked(root, "crates", "app/src-tauri"))
+    return sum(bool(TIMESTAMP.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
 
-COUNTS = {"guard-lines": guard_lines, "timestamp-files": timestamp_files}
+def name_lookups(root):
+    return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace"))
+
+
+COUNTS = {"guard-lines": guard_lines, "name-lookups": name_lookups, "timestamp-files": timestamp_files}
 
 
 def tightest(root):
