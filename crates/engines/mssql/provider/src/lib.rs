@@ -66,7 +66,9 @@ mod live;
 #[cfg(any(test, feature = "native-test-support"))]
 mod local_source;
 #[cfg(test)]
-mod memory_clerks;
+mod memory_clerks {
+    mod native_tests;
+}
 mod native_failures;
 mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};

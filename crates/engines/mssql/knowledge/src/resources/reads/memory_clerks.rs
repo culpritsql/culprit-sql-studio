@@ -185,3 +185,8 @@ pub fn decode(row: &NativeRow) -> Result<NativeCounterSet> {
 fn scalar(row: &NativeRow, column: &str) -> Result<Option<u64>> {
     optional_text(row, column)?.map(|value| value.parse::<u64>().map_err(|_| invalid_data())).transpose()
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

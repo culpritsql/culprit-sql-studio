@@ -132,7 +132,7 @@ pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![process()]),
         Ok(roster()),
         Ok(vec![pool_pressure()]),
-        Ok(vec![crate::test_support::archive_rows::memory_clerks_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![pool_pressure()]),
         Ok(crate::schedulers::fixture_columns()),
         Ok(vec![crate::test_support::archive_rows::schedulers_row()]),

@@ -27,7 +27,7 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![super::tests::temp_space_row()]),
         Ok(vec![crate::operations::native::test_support::temp_log_layout_row()]),
         Ok(vec![crate::operations::native::test_support::temp_log_row()]),
-        Ok(vec![crate::memory_clerks::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),

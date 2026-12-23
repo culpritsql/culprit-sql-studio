@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
-    memory_clerks::tests::row as memory_row,
     resources::test_support::FakeRead,
     schedulers::{fixture_columns, tests::row as scheduler_row},
 };
 use culprit_model::{Error, MeasurementScope, SourceState};
+use culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row as memory_row;
 
 fn successful() -> FakeRead {
     FakeRead::new(vec![Ok(vec![memory_row()]), Ok(fixture_columns()), Ok(vec![scheduler_row()])])

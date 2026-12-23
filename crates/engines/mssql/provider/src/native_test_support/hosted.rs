@@ -48,7 +48,7 @@ pub mod scripted {
         crate::operations::native::test_support::file_row()
     }
     pub fn memory_clerks_row() -> NativeRow {
-        crate::test_support::archive_rows::memory_clerks_row()
+        culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()
     }
     pub fn schedulers_row() -> NativeRow {
         crate::test_support::archive_rows::schedulers_row()

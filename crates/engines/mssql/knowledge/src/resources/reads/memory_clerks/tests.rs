@@ -1,16 +1,14 @@
-use super::*;
+use super::{fixture::row, *};
 use crate::{
-    read::SqlServerSession,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
+    resources::MSSQL_MEMORY_CLERK_OBJECT as NATIVE_OBJECT,
+    row::{Val, replace},
+    session::scripted::FakeRead,
 };
 use culprit_model::{
     Error, ErrorCode, ResetMarker,
     native_counters::{CounterNature, MeasurementValue},
 };
-use culprit_protocol::{CollectionBudget, SourceShutdown};
-
-pub(crate) use crate::test_support::archive_rows::memory_clerks_row as row;
+use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
 async fn component_allocations_are_exact_shared_gauges_without_query_ownership_or_pointer_export() {
@@ -128,38 +126,4 @@ async fn retiring_a_read_requires_the_callers_explicit_native_shutdown() {
     assert_eq!(reader.closed, 0, "the native owner must perform shutdown before admission can reopen");
     assert_eq!(reader.close().await, SourceShutdown::Unconfirmed);
     assert_eq!(reader.closed, 1);
-}
-
-#[tokio::test]
-#[ignore = "requires the owned loopback SQL Server provider fixture"]
-async fn live_native_memory_clerk_groups_preserve_scope_and_permission_failures() {
-    use crate::{
-        conn::Pool,
-        read::ReadSession,
-        test_support::{OwnedSourceFixture, config},
-    };
-    use std::sync::Arc;
-    let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
-    let mut reader = ReadSession::new(fixture.pool.clone(), CollectionBudget::default());
-    let result = read(&mut reader, MAX_CLERK_GROUPS).await;
-    let samples = reader.finish(result).await.unwrap();
-    assert!(!samples.is_empty());
-    assert!(samples.iter().any(|sample| sample.identity.id == "MEMORYCLERK_SQLBUFFERPOOL"));
-    assert!(samples.iter().all(|sample| sample.is_valid() && sample.scope == MeasurementScope::Server));
-    assert!(samples.iter().all(|sample| {
-        sample
-            .counters
-            .iter()
-            .find(|counter| counter.key == "clerk_count")
-            .and_then(|counter| counter.value.integer())
-            .is_some_and(|count| count > 0)
-    }));
-    let mut configuration = config(fixture.port, &fixture.database, fixture.password().expose_secret(), "culprit");
-    configuration.authentication(tiberius::AuthMethod::sql_server(
-        std::env::var("CULPRIT_SMOKE_LIMITED_USER").unwrap(),
-        std::env::var("CULPRIT_SMOKE_LIMITED_PASSWORD").unwrap(),
-    ));
-    let mut reader = ReadSession::new(Arc::new(Pool::new(configuration, None)), CollectionBudget::default());
-    let result = read(&mut reader, MAX_CLERK_GROUPS).await;
-    assert_eq!(reader.finish(result).await.unwrap_err().code, ErrorCode::PermissionDenied);
 }
