@@ -168,4 +168,104 @@ mod tests {
         assert!(dated(SAME_TIME) && dated(-60.0));
         assert!(!dated(120.1));
     }
+
+    fn event<'a>(kind: EventKind, action: Option<EventAction>, object: Option<&'a str>, at: &'a str) -> Evidence<'a> {
+        Evidence { kind, source: EventSource::Database, action, table: None, object, at, start: 0.0 }
+    }
+
+    /// An index can't be older than the last sign that it, or its table, was made anew.
+    #[test]
+    fn an_index_is_dated_by_what_happened_to_it_or_its_table() {
+        let (orders, invoices) = (EventTable::new("app", "orders"), EventTable::new("app", "invoices"));
+        let dated = |kind, action, object, table: Option<&EventTable>, source| {
+            let event = Evidence { table, source, ..event(kind, action, object, "2026-10-01T00:00:00Z") };
+            latest_creation(("app", "orders"), "ix_customer", &[event], Some(1_000.0)).is_some()
+        };
+        use EventAction::{Changed, Created};
+        let (database, scans) = (EventSource::Database, EventSource::Scans);
+        assert!(dated(EventKind::Index, Some(Created), Some("IX_Customer"), Some(&orders), scans));
+        assert!(!dated(EventKind::Index, Some(Created), Some("ix_other"), Some(&orders), scans));
+        assert!(!dated(EventKind::Index, Some(Changed), Some("ix_customer"), Some(&orders), scans));
+        assert!(!dated(EventKind::Index, Some(Created), Some("ix_customer"), Some(&invoices), scans));
+        assert!(!dated(EventKind::Index, Some(Created), Some("ix_customer"), None, scans));
+        assert!(dated(EventKind::Table, Some(Created), None, Some(&orders), scans));
+        assert!(!dated(EventKind::Table, Some(Created), Some("fk_customer"), Some(&orders), scans), "a key was added");
+        assert!(dated(EventKind::Table, Some(Changed), None, Some(&orders), database));
+        assert!(!dated(EventKind::Table, Some(Changed), None, Some(&orders), scans));
+        assert!(dated(EventKind::StatsReset, None, Some(USAGE), None, scans), "the whole database started over");
+        assert!(!dated(EventKind::StatsReset, None, Some("statements"), Some(&orders), scans));
+        assert!(!dated(EventKind::Setting, None, Some(USAGE), Some(&orders), scans));
+    }
+
+    #[test]
+    fn the_latest_reset_of_usage_counters_wins() {
+        let reset = |object, at| event(EventKind::StatsReset, None, Some(object), at);
+        let events = [
+            reset(USAGE, "2026-10-03T00:00:00Z"),
+            reset(USAGE, "2026-10-01T00:00:00Z"),
+            reset("statements", "2026-10-05T00:00:00Z"),
+            Evidence { kind: EventKind::Index, ..reset(USAGE, "2026-10-06T00:00:00Z") },
+        ];
+        assert_eq!(latest_usage_reset(("app", "orders"), &events).as_deref(), Some("2026-10-03T00:00:00Z"));
+        assert_eq!(latest_usage_reset(("app", "orders"), &events[2..]), None);
+    }
+
+    #[test]
+    fn an_index_is_no_older_than_its_counters() {
+        let dates = |collected: Option<&str>, observed: Option<&str>| {
+            let reset = [event(EventKind::StatsReset, None, Some(USAGE), "2026-10-03T00:00:00Z")];
+            let dates = index_dates(("app", "orders"), "ix", &reset, None, collected.map(Into::into), observed);
+            assert_eq!(dates.created_at_latest, dates.counters_since);
+            dates.counters_since.unwrap()
+        };
+        assert_eq!(dates(None, None), "2026-10-03T00:00:00Z");
+        assert_eq!(dates(Some("2026-10-02T00:00:00Z"), None), "2026-10-03T00:00:00Z");
+        assert_eq!(dates(Some("2026-10-04T00:00:00Z"), None), "2026-10-04T00:00:00Z");
+        assert_eq!(dates(Some("2026-10-04T00:00:00Z"), Some("2026-10-05T00:00:00Z")), "2026-10-05T00:00:00Z");
+    }
+
+    /// An engine that shows its counters only from the first time Culprit looked.
+    #[test]
+    fn a_period_that_culprit_watched_ends_at_the_first_gap() {
+        use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
+        use culprit_model::{Profile, Roster, profile::ReportingProfile};
+        static OBSERVED: Profile = Profile {
+            reporting: &ReportingProfile {
+                counter_start_override: |policy| {
+                    (policy.version != "1.0").then_some(CounterStartOverride::ObservedOnly(
+                        culprit_model::catalog_key!("core.engines.refusal.cant"),
+                    ))
+                },
+                ..*PROFILE.reporting
+            },
+            ..PROFILE
+        };
+        let roster = Roster::new([&OBSERVED], &[]).unwrap();
+        let engine = roster.require(OBSERVED.id).unwrap();
+        let server = |version: &str| {
+            let fixture = ScanFixture::of(&OBSERVED).with(|fields| fields.server.version = version.into()).admit();
+            fixture.base().fields().server.clone()
+        };
+        let watched = |scans: &[Option<(&str, &str)>]| {
+            let current = server("20.0");
+            let current = ResolvedServer::open(&current, engine).unwrap();
+            let prior = scans.iter().map(|scan| scan.map(|(at, version)| (ScanReference::dated(at), server(version))));
+            let mut inputs = Vec::new();
+            let since = observed_counter_start(current, "2026-10-10T00:00:00Z", prior, &mut inputs);
+            (since.unwrap()[8..10].to_owned(), inputs.len())
+        };
+        let (nine, eight, seven) =
+            (("2026-10-09T00:00:00Z", "20.0"), ("2026-10-08T00:00:00Z", "20.0"), ("2026-10-07T00:00:00Z", "20.0"));
+        assert_eq!(watched(&[]), ("10".into(), 0));
+        assert_eq!(watched(&[Some(nine), Some(eight), Some(seven)]), ("07".into(), 3));
+        assert_eq!(watched(&[Some(nine), None, Some(seven)]), ("09".into(), 1));
+        assert_eq!(watched(&[Some(nine), Some(nine)]), ("09".into(), 1), "two scans at one instant");
+        assert_eq!(watched(&[Some(nine), Some((eight.0, "1.0")), Some(seven)]), ("09".into(), 2));
+        let days: Vec<String> = (0..12).map(|day| format!("2026-09-{:02}T00:00:00Z", 28 - day)).collect();
+        let many: Vec<_> = days.iter().map(|day| Some((day.as_str(), "20.0"))).collect();
+        assert_eq!(watched(&many), ("19".into(), 10), "ten scans back at most");
+        let old = server("1.0");
+        let current = ResolvedServer::open(&old, engine).unwrap();
+        assert_eq!(observed_counter_start(current, "2026-10-10T00:00:00Z", std::iter::empty(), &mut vec![]), None);
+    }
 }

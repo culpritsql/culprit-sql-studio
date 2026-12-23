@@ -25,7 +25,7 @@ fn shop(connection: &str) -> ScanFixture {
         .setting("work_mem", "4096")
 }
 
-fn side(scan: &FixtureScan) -> DriftSnapshot<'_> {
+fn side<'a>(scan: &'a FixtureScan, layout: KeyLayout<'a>) -> DriftSnapshot<'a> {
     let fields = scan.base().fields();
     DriftSnapshot {
         connection: &fields.connection,
@@ -37,7 +37,7 @@ fn side(scan: &FixtureScan) -> DriftSnapshot<'_> {
         taken_at: fields.taken_at.as_str(),
         catalog: Catalog::new(
             fields.tables.iter(),
-            fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)),
+            fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, layout)),
         ),
         columns: &fields.columns,
         foreign_keys: &fields.foreign_keys,
@@ -47,6 +47,10 @@ fn side(scan: &FixtureScan) -> DriftSnapshot<'_> {
 }
 
 fn compare(a: ScanFixture, b: ScanFixture) -> Drift {
+    compare_layouts(a, b, [KeyLayout::Ordered; 2])
+}
+
+fn compare_layouts(a: ScanFixture, b: ScanFixture, layouts: [KeyLayout<'_>; 2]) -> Drift {
     let (a, b) = (a.admit(), b.admit());
     let create = |side: DriftSideId, position: usize| {
         let scan = if side == DriftSideId::A { &a } else { &b };
@@ -54,8 +58,8 @@ fn compare(a: ScanFixture, b: ScanFixture) -> Drift {
         Some(SuggestedSql::engine_statement(format!("CREATE INDEX {} ON {};", index.name, index.table)))
     };
     drift(DriftInput {
-        a: &side(&a),
-        b: &side(&b),
+        a: &side(&a, layouts[0]),
+        b: &side(&b, layouts[1]),
         profiles: (a.engine().spec(), b.engine().spec()),
         non_config_settings: &[],
         create_index_sql: &create,
@@ -145,4 +149,97 @@ fn server_label_avoids_repeating_product_version() {
     assert_eq!(server_label("Engine 18.6", "18.6 (Linux)"), "Engine 18.6 (Linux)");
     assert_eq!(server_label("Engine 8.4.3", "8.4.3"), "Engine 8.4.3");
     assert_eq!(server_label("Engine 2022", "16.0.4295.3"), "Engine 2022 16.0.4295.3");
+}
+
+/// The items of one comparison, as kind, presence and the last part of the subject.
+fn told(drift: &Drift) -> Vec<(DriftKind, DriftPresence, &str)> {
+    let last = |subject: &'_ str| subject.rfind('.').map_or(0, |dot| dot + 1);
+    drift.items.iter().map(|item| (item.kind, item.presence, &item.subject[last(&item.subject)..])).collect()
+}
+
+#[test]
+fn a_table_of_one_side_is_described_by_its_own_rows_and_indexes() {
+    let more = |connection| {
+        shop(connection)
+            .table("visits", |table| table.rows = Some(7.0))
+            .index("visits", "ix_visits_day", &["day"], |_| {})
+            .foreign_key("visits", "customer_id", "customers", |_| {})
+            .with(|fields| {
+                let visits = fields.tables.last_mut().unwrap();
+                visits.storage =
+                    Some(TableStorage { options: vec!["trigger=trg_visits:I".into()], ..Default::default() });
+                let (schema, table) = (visits.schema.clone(), visits.name.clone());
+                fields.constraints.push(ConstraintIssue {
+                    schema,
+                    table,
+                    name: "ck_visits".into(),
+                    kind: ConstraintKind::Check,
+                    disabled: true,
+                    inheritance_child: false,
+                });
+            })
+    };
+    let only_a = compare(more("staging"), shop("prod"));
+    assert_eq!(told(&only_a), [(DriftKind::Table, DriftPresence::OnlyA, "visits")], "its parts say nothing more");
+    assert_eq!((only_a.items[0].a.as_deref(), &only_a.items[0].b), (Some("7 rows, 1 index"), &None));
+    assert_eq!(only_a.summary, "1 difference: 1 table.");
+    let only_b = compare(shop("staging"), more("prod"));
+    assert_eq!(told(&only_b), [(DriftKind::Table, DriftPresence::OnlyB, "visits")]);
+    assert_eq!((&only_b.items[0].a, only_b.items[0].b.as_deref()), (&None, Some("7 rows, 1 index")));
+}
+
+/// Two indexes are one that changed only when they have one name, and only when both definitions are known.
+#[test]
+fn an_index_is_changed_replaced_or_not_comparable() {
+    let with = |connection, name: &str, column: &str| shop(connection).index("orders", name, &[column], |_| {});
+    let replaced = compare(with("staging", "ix_day", "day"), with("prod", "ix_week", "week"));
+    assert_eq!(
+        told(&replaced),
+        [(DriftKind::Index, DriftPresence::OnlyA, "ix_day"), (DriftKind::Index, DriftPresence::OnlyB, "ix_week")]
+    );
+    let sides = |at: usize| (replaced.items[at].a.as_deref(), replaced.items[at].b.as_deref());
+    assert_eq!([sides(0), sides(1)], [(Some("ix_day (day)"), None), (None, Some("ix_week (week)"))]);
+    assert_eq!(replaced.summary, "2 differences: 2 indexes.");
+
+    let changed = compare(with("staging", "ix_day", "day"), with("prod", "IX_DAY", "week"));
+    assert_eq!(told(&changed), [(DriftKind::Index, DriftPresence::Different, "ix_day")]);
+
+    let hashed = KeyLayout::HashGroup(&[]);
+    let unknown = compare_layouts(shop("staging"), shop("prod"), [hashed, KeyLayout::Ordered]);
+    assert_eq!(told(&unknown), [], "one side doesn't say how its keys are laid out");
+}
+
+#[test]
+fn an_index_that_only_changed_its_name_comes_after_the_differences() {
+    let with = |connection, renamed: &str| shop(connection).index("orders", renamed, &["day"], |_| {});
+    let more = |scan: ScanFixture| scan.index("orders", "ix_zone", &["zone"], |_| {});
+    let renamed = (DriftKind::Index, DriftPresence::Renamed, "aa_day");
+    let left = compare(more(with("staging", "aa_day")), with("prod", "bb_day"));
+    assert_eq!(told(&left), [(DriftKind::Index, DriftPresence::OnlyA, "ix_zone"), renamed]);
+    let right = compare(with("staging", "aa_day"), more(with("prod", "bb_day")));
+    assert_eq!(told(&right), [(DriftKind::Index, DriftPresence::OnlyB, "ix_zone"), renamed]);
+}
+
+#[test]
+fn a_definition_says_how_the_index_is_stored() {
+    let of = |clustered: bool, primary: bool| {
+        let scan = shop("staging").index("orders", "ix_day", &["day"], |index| {
+            (index.is_clustered, index.is_primary_key) = (clustered, primary);
+        });
+        compare(scan, shop("prod")).items[0].a.clone().unwrap()
+    };
+    assert_eq!(of(false, false), "ix_day (day)");
+    assert_eq!(of(true, false), "ix_day (day) CLUSTERED");
+    assert_eq!(of(true, true), "ix_day (day) PRIMARY KEY");
+}
+
+/// A side that names no delete rule uses the default one.
+#[test]
+fn a_delete_rule_differs_from_the_default() {
+    let with = |connection, rule: Option<&str>| {
+        shop(connection).with(|fields| fields.foreign_keys[0].delete_rule = rule.map(str::to_owned))
+    };
+    let differs = |a, b| compare(with("staging", a), with("prod", b)).items.len();
+    assert_eq!((differs(Some("CASCADE"), None), differs(None, Some("CASCADE"))), (1, 1));
+    assert_eq!((differs(Some("no action"), None), differs(None, None)), (0, 0));
 }

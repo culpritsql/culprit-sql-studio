@@ -411,34 +411,6 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
 }
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_missing_part_of_an_identity_has_its_own_sentence() {
-        let sentences = [
-            (MissingIdentity::Epoch, "The start time of the server was not recorded."),
-            (MissingIdentity::Member, "The server that answered could not be identified."),
-            (MissingIdentity::Role, "It was not recorded whether the database was writable or a readable copy."),
-            (MissingIdentity::Original, "The saved session row that this question needs was missing."),
-            (MissingIdentity::Session, "The session could not be told apart from a later one with the same ID."),
-            (MissingIdentity::Database, "The request could not be tied to this database."),
-            (MissingIdentity::Statement, "No active statement was recorded for the request."),
-            (MissingIdentity::Wait, "The wait that this question is about was not recorded."),
-            (MissingIdentity::Holder, "The request that held the page could not be identified."),
-        ];
-        for (part, sentence) in sentences {
-            assert_eq!(issue_message(&DiagnosticAnalysisIssue::MissingNativeIdentity { part }).render(), sentence);
-        }
-    }
-
-    #[test]
-    fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
-        assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "The follow-up is waiting for its turn.");
-        assert_eq!(
-            issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
-            "Required original evidence was unavailable."
-        );
-    }
-}
+mod tests;

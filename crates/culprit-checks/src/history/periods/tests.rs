@@ -91,6 +91,82 @@ fn a_step_whose_totals_fell_is_unknown() {
     assert_eq!(kind(1.0, -1.0), StepKind::Unknown);
 }
 
+/// Without a current scan, the request says which group of statements is compared.
+#[test]
+fn a_comparison_without_a_current_scan_keeps_to_the_requested_group() {
+    use culprit_model::identity::NativeIdentity;
+    let grouped = |group: Option<&str>| {
+        [0, 1, 2].map(|at| {
+            let mut scan = scan(at, &[("known", [10.0 * at as f64, 10.0 * at as f64])], None);
+            scan.measurement.as_mut().unwrap().population = group.map(NativeIdentity::new);
+            scan
+        })
+    };
+    let compared = |group: Option<&str>| {
+        let history: Vec<_> = grouped(None).into_iter().chain(grouped(Some("7"))).collect();
+        let request = ChangeRequest { workload_population: group.map(NativeIdentity::new), ..Default::default() };
+        let data = compare_scans(history, None, &request, epoch(SCANS[2]).unwrap()).unwrap();
+        (data.unavailable, data.population)
+    };
+    assert_eq!(compared(None), (None, None));
+    assert_eq!(compared(Some("7")), (None, Some(NativeIdentity::new("7"))));
+    assert!(compared(Some("8")).0.is_some(), "no scan of this group");
+}
+
+/// With too few scans to have a default, the periods fill the time between them, or the last day.
+#[test]
+fn periods_follow_the_scans_there_are() {
+    let now = "2026-10-12T12:00:00Z";
+    let ends = |scans: &[usize]| {
+        let history = scans.iter().map(|&at| scan(at, &[], None)).collect();
+        let data = compare_scans(history, None, &ChangeRequest::default(), epoch(now).unwrap()).unwrap();
+        assert!(data.unavailable.is_some());
+        data.recent.end
+    };
+    assert_eq!(ends(&[0, 1]), SCANS[1]);
+    assert_eq!(ends(&[1, 1]), now);
+    assert_eq!(ends(&[]), now);
+}
+
+/// Each period starts and ends at a scan. Between fewer than two of them there is nothing to compare.
+#[test]
+fn a_period_is_moved_to_its_nearest_scans() {
+    let history = [0, 1, 2].map(|at| scan(at, &[("known", [10.0 * at as f64, 10.0 * at as f64])], None));
+    let compared = |baseline: [&str; 2], recent: [&str; 2]| {
+        let period = |[start, end]: [&str; 2]| Period {
+            start: format!("2026-10-11T{start}:00Z"),
+            end: format!("2026-10-11T{end}:00Z"),
+        };
+        let data = from_scans(&history, &period(baseline), &period(recent));
+        data.unavailable.is_none().then_some([data.baseline.start, data.recent.start, data.recent.end])
+    };
+    let whole = Some(SCANS.map(str::to_owned));
+    assert_eq!(compared(["10:00", "11:00"], ["11:00", "12:00"]), whole);
+    assert_eq!(compared(["08:00", "09:00"], ["09:00", "12:00"]), whole, "both start at the first scan");
+    assert_eq!(compared(["11:50", "11:55"], ["11:55", "12:00"]), whole, "both start at the last scan");
+    assert_eq!(compared(["10:00", "10:30"], ["10:30", "11:00"]), None);
+}
+
+/// A statement that left the list stopped only if its last run came before the recent period.
+#[test]
+fn a_statement_that_left_the_list_stopped_when_its_source_says_so() {
+    let untracked = |last_seen: &str| {
+        let history = [0, 1, 2].map(|at| {
+            let queries = [("known", [10.0, 10.0]), ("early", [5.0 * at as f64, 5.0 * at as f64])];
+            let mut scan = scan(at, if at == 2 { &queries[..1] } else { &queries }, None);
+            if let Some(meta) = scan.meta.get_mut("early") {
+                meta.last_seen = Some(last_seen.into());
+            }
+            scan
+        });
+        let (baseline, recent) = default_scan_periods(&history).unwrap();
+        let data = from_scans(&history, &baseline, &recent);
+        data.queries.into_iter().find(|query| query.query_id == "early").unwrap().untracked.is_some()
+    };
+    assert!(!untracked("2026-10-11T10:59:59Z"));
+    assert!(untracked(SCANS[1]), "it was still running when the recent period began");
+}
+
 /// A scan of `shop` with these totals and statements, whose counters count since 1 October.
 fn counters(at: &str, total: [f64; 2], queries: &[(&str, f64, f64, Option<&str>)]) -> Counters {
     Counters {

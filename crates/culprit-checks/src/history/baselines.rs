@@ -149,4 +149,31 @@ mod tests {
         assert_eq!(chosen.escalations(), Some(&2));
         assert_eq!(chosen.contention(), Some(&2));
     }
+
+    #[test]
+    fn a_scan_reaches_the_window_from_four_fifths_to_five_quarters_of_it() {
+        let reached = |ages: &[f64]| {
+            let candidates = ages.iter().map(|&age| (age, age)).collect::<Vec<_>>().into_iter();
+            let proof = |_: &f64| UnchangedCounters { escalations: true, contention: true };
+            *hour().choose(candidates, |_| true, proof).unwrap().contention().unwrap()
+        };
+        assert_eq!(reached(&[600.0, 4_500.0]), 4_500.0);
+        assert_eq!(reached(&[600.0, 2_880.0, 4_501.0]), 2_880.0, "it covers enough of the hour");
+        assert_eq!(reached(&[600.0, 2_879.0, 4_501.0]), 4_501.0);
+    }
+
+    #[test]
+    fn a_scan_counts_only_from_before_this_one() {
+        let window = hour();
+        assert_eq!(window.age("2026-03-21T04:05:05Z", false), Some(1.0));
+        assert_eq!(window.age("2026-03-21T04:05:06Z", false), None);
+        assert_eq!(window.age("2026-03-21T04:05:06Z", true), Some(0.0));
+        assert_eq!(window.age("2026-03-21T04:05:07Z", true), None);
+        let now = epoch("2026-03-21T04:05:06Z").unwrap();
+        assert!(window.includes_file(now - HISTORY_SECONDS) && !window.includes_file(now - HISTORY_SECONDS - 1.0));
+        assert!(!window.includes_file(now));
+        assert!(predates("2026-03-21T04:05:05Z", "2026-03-21T04:05:06Z"));
+        assert!(!predates("2026-03-21T04:05:06Z", "2026-03-21T04:05:06Z"));
+        assert!(!predates("yesterday", "2026-03-21T04:05:06Z"));
+    }
 }

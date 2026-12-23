@@ -1,0 +1,256 @@
+//! What a recorded history says, and which saved entry belongs to which recorded revision.
+use super::*;
+use IncidentHistoryProvenance::{AuthenticatedCapture, ImportedArtifact};
+use culprit_model::{
+    ComponentVersion, MeasurementScope,
+    analysis_provenance::AnalysisOrigin,
+    derived_diagnosis::{DerivedDisplayContext, DerivedOutputCoverage, DerivedOutputCoverageSet},
+    plan::digest,
+};
+use culprit_protocol::{
+    DiagnosticRecoveryProof, TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
+    diagnostic_revision::DiagnosticInvestigationEvent,
+};
+use episode::{Question, Report, after, at, opened, reference, waiting_in};
+
+mod episode;
+
+/// The receipt of the row that holds this revision.
+fn receipt(key: &str) -> DiagnosticEvidenceRef {
+    let key = NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: key.into() };
+    reference("history", TelemetryStream::OperationalSamples, key)
+}
+
+fn imported(revision: &episode::Revision, complete: bool) -> IncidentHistoryReport {
+    explain(&[HistoryRevision { revision, original: None }], ImportedArtifact, complete).unwrap()
+}
+
+fn description() -> DerivedDiagnosisDescription {
+    DerivedDiagnosisDescription {
+        analysis_id: String::new(),
+        analyzer: ComponentVersion { component: "analyzer".into(), version: None, revision: None },
+        rules_version: "1".into(),
+        language: "en".into(),
+        display: DerivedDisplayContext { connection_alias: "orders".into(), environment: None, database_name: None },
+        recorded_at: at(5).to_string(),
+        observed_from: at(0).to_string(),
+        observed_until: at(1).to_string(),
+        inputs: Vec::new(),
+        origin: AnalysisOrigin::Collected,
+        input_read_complete: true,
+        counts: Default::default(),
+        output_coverage: DerivedOutputCoverageSet {
+            incidents: DerivedOutputCoverage::Evaluated,
+            findings: DerivedOutputCoverage::Evaluated,
+            changes: DerivedOutputCoverage::Evaluated,
+        },
+        finding_evaluations: Default::default(),
+        change_evaluations: Vec::new(),
+        context_issues: Vec::new(),
+    }
+}
+
+/// The wait after somebody asked why, and got a capture as the answer.
+fn investigated(outcome: DiagnosticInvestigationOutcome) -> episode::Revision {
+    let before = opened();
+    let answer = waiting_in("answer").capture_ref();
+    let event = DiagnosticInvestigationEvent {
+        intent: Box::new(Question::new("why-it-waits")),
+        attempt: Some(DiagnosticAttemptReceipt {
+            capture: answer.capture.clone(),
+            manifest_sha256: Some(answer.manifest_sha256.clone()),
+        }),
+        source_work: SourceWorkState::Quiescent,
+        outcome,
+    };
+    let next = before.episode.clone();
+    DiagnosticRevision::with_investigation(&before.episode, next, event, at(3).as_str()).unwrap().unwrap()
+}
+
+fn captured() -> DiagnosticInvestigationOutcome {
+    DiagnosticInvestigationOutcome::Captured { capture: waiting_in("answer").capture_ref() }
+}
+
+/// Every recorded field has to agree. One that differs belongs to another revision.
+#[test]
+fn a_saved_entry_belongs_to_one_revision() {
+    let revision = investigated(captured());
+    let original = receipt(&revision.id);
+    let item = HistoryRevision { revision: &revision, original: Some(&original) };
+    let entry = || {
+        let report = explain(std::slice::from_ref(&item), AuthenticatedCapture, true).unwrap();
+        report.entries.into_iter().next().unwrap()
+    };
+    let matches = |entry: &IncidentHistoryEntry| item.matches_recorded_entry(entry, &description()).unwrap();
+    assert!(matches(&entry()));
+    let other = digest(b"other");
+    let changes: [(&str, &dyn Fn(&mut IncidentHistoryEntry)); 22] = [
+        ("original", &|entry| entry.original = None),
+        ("controller", &|entry| entry.controller_version += 1),
+        ("revision ID", &|entry| entry.revision_id.clone_from(&other)),
+        ("episode", &|entry| entry.episode_id.clone_from(&other)),
+        ("target", &|entry| entry.target_id.clone_from(&other)),
+        ("target scope", &|entry| entry.target_scope = MeasurementScope::Cluster),
+        ("scope ID", &|entry| entry.scope_id.clone_from(&other)),
+        ("source", &|entry| entry.source = "waits".into()),
+        ("scope", &|entry| entry.scope = MeasurementScope::Server),
+        ("revision", &|entry| entry.revision = entry.revision.checked_next().unwrap()),
+        ("previous revision", &|entry| entry.previous_revision = None),
+        ("lifecycle", &|entry| entry.lifecycle = DiagnosticLifecycle::Resolved),
+        ("analysis", &|entry| entry.analysis = DiagnosticAnalysisStatus::Analyzed),
+        ("issue", &|entry| entry.issue = Some(DiagnosticAnalysisIssue::Capacity)),
+        ("first seen", &|entry| entry.first_seen_at = at(9)),
+        ("last seen", &|entry| entry.last_seen_at = at(9)),
+        ("recorded", &|entry| entry.recorded_at = at(9)),
+        ("inputs", &|entry| entry.input_references += 1),
+        ("recipe", &|entry| entry.followup_recipe = None),
+        ("recipe version", &|entry| entry.followup_recipe_version = Some(1)),
+        ("evidence", &|entry| entry.evidence.clear()),
+        ("evidence order", &|entry| entry.evidence.reverse()),
+    ];
+    for (field, change) in changes {
+        let mut changed = entry();
+        change(&mut changed);
+        assert!(!matches(&changed), "{field}");
+    }
+    let entry = entry();
+    let unsigned = HistoryRevision { revision: &revision, original: None };
+    assert!(!unsigned.matches_recorded_entry(&entry, &description()).unwrap());
+}
+
+/// The receipt has to name this very revision in the collector's own source.
+#[test]
+fn a_receipt_vouches_for_one_revision() {
+    let revision = opened();
+    let accepted = |original: Option<&DiagnosticEvidenceRef>, provenance| {
+        explain(&[HistoryRevision { revision: &revision, original }], provenance, true).is_ok()
+    };
+    let good = receipt(&revision.id);
+    assert_eq!([accepted(Some(&good), AuthenticatedCapture), accepted(None, AuthenticatedCapture)], [true, false]);
+    assert_eq!([accepted(None, ImportedArtifact), accepted(Some(&good), ImportedArtifact)], [true, false]);
+    let elsewhere = NativeRecordIdentity::Operational { source: "waits".into(), key: revision.id.clone() };
+    let mut damaged = good.clone();
+    damaged.record_id = "none".into();
+    for bad in [
+        receipt(&digest(b"another")),
+        reference("history", TelemetryStream::OperationalSamples, elsewhere),
+        waiting_in("history"),
+        damaged,
+    ] {
+        assert!(!accepted(Some(&bad), AuthenticatedCapture), "{bad:?}");
+    }
+    let mut changed = revision.clone();
+    changed.controller_version += 1;
+    let item = HistoryRevision { revision: &changed, original: None };
+    assert!(explain(&[item], ImportedArtifact, true).is_err(), "its ID no longer covers what it says");
+}
+
+#[test]
+fn a_part_of_a_history_says_so() {
+    let partial = t!("view.incident_history.limit.partial");
+    let revision = opened();
+    let original = receipt(&revision.id);
+    let read = |complete| {
+        let item = HistoryRevision { revision: &revision, original: Some(&original) };
+        let report = explain(&[item], AuthenticatedCapture, complete).unwrap();
+        (report.source_state, report.limitations.contains(&partial))
+    };
+    assert_eq!(read(true), (Some(SourceState::Collected), false));
+    assert_eq!(read(false), (Some(SourceState::Partial), true));
+    assert_eq!(imported(&revision, true).source_state, None);
+}
+
+/// What happened next is asked for only while the analysis hasn't answered it.
+#[test]
+fn the_next_step_depends_on_the_analysis() {
+    let next = |analysis| {
+        let revision = after(&opened(), |history| {
+            history.analysis = analysis;
+            history.latest = waiting_in("second");
+            history.last_seen_at = at(1);
+        });
+        imported(&revision, true).entries[0].next_step.to_string()
+    };
+    assert_eq!(next(DiagnosticAnalysisStatus::Analyzed), t!("view.incident_history.next.analyzed"));
+    assert_eq!(next(DiagnosticAnalysisStatus::Partial), t!("view.incident_history.next.incomplete"));
+    assert_eq!(next(DiagnosticAnalysisStatus::Recorded), t!("view.incident_history.next.recorded"));
+}
+
+/// Each reason is only said of a revision that has it.
+#[test]
+fn an_entry_gives_the_reasons_it_has() {
+    let reasons = |revision: &episode::Revision| {
+        let entry = imported(revision, true).entries.remove(0);
+        entry.reasons.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let said = |reasons: &[String], reason: String| reasons.contains(&reason);
+    let retained = || t!("view.incident_history.analysis_retained");
+    let earlier = || t!("view.incident_history.limit.prior_attempt");
+    let predecessor = || t!("view.incident_history.limit.predecessor");
+    let first = opened();
+    assert!(reasons(&first).is_empty());
+
+    let reported = after(&first, |history| history.report = Some(Report(waiting_in("report"))));
+    let told = reasons(&reported);
+    assert!(said(&told, retained()) && said(&told, predecessor()) && !said(&told, earlier()));
+
+    let asked = investigated(captured());
+    assert!(!said(&reasons(&asked), earlier()) && !said(&reasons(&asked), retained()));
+    let later = after(&asked, |history| history.lifecycle = DiagnosticLifecycle::Uncertain);
+    assert!(said(&reasons(&later), earlier()), "an earlier revision holds the attempt");
+}
+
+/// All evidence of a wait is listed: its first and latest sight, the worst, the recovery, the analysis and the answer.
+#[test]
+fn an_entry_lists_its_evidence() {
+    let labels = |revision: &episode::Revision| {
+        let entry = imported(revision, true).entries.remove(0);
+        entry.evidence.iter().map(|evidence| evidence.label.to_string()).collect::<Vec<_>>()
+    };
+    let both = [t!("view.incident_history.evidence.first"), t!("view.incident_history.evidence.latest")];
+    assert_eq!(labels(&opened()), both);
+    let full = after(&opened(), |history| {
+        history.peak = Some(waiting_in("peak"));
+        history.report = Some(Report(waiting_in("report")));
+        history.recovery =
+            Some(DiagnosticRecoveryProof::CompleteScope { capture: waiting_in("recovered").capture_ref() });
+        history.lifecycle = DiagnosticLifecycle::Resolved;
+    });
+    let rest = [
+        t!("view.incident_history.evidence.peak"),
+        t!("view.incident_history.evidence.recovery"),
+        t!("view.incident_history.evidence.analysis"),
+    ];
+    assert_eq!(labels(&full), [&both[..], &rest[..]].concat());
+    let answered = labels(&investigated(captured()));
+    assert_eq!(answered.last(), Some(&t!("view.incident_history.evidence.attempt")));
+    let stopped = DiagnosticInvestigationOutcome::Stopped { issue: DiagnosticAnalysisIssue::Capacity };
+    assert_eq!(labels(&investigated(stopped)), both);
+}
+
+#[test]
+fn every_missing_part_of_an_identity_has_its_own_sentence() {
+    let sentences = [
+        (MissingIdentity::Epoch, "The start time of the server was not recorded."),
+        (MissingIdentity::Member, "The server that answered could not be identified."),
+        (MissingIdentity::Role, "It was not recorded whether the database was writable or a readable copy."),
+        (MissingIdentity::Original, "The saved session row that this question needs was missing."),
+        (MissingIdentity::Session, "The session could not be told apart from a later one with the same ID."),
+        (MissingIdentity::Database, "The request could not be tied to this database."),
+        (MissingIdentity::Statement, "No active statement was recorded for the request."),
+        (MissingIdentity::Wait, "The wait that this question is about was not recorded."),
+        (MissingIdentity::Holder, "The request that held the page could not be identified."),
+    ];
+    for (part, sentence) in sentences {
+        assert_eq!(issue_message(&DiagnosticAnalysisIssue::MissingNativeIdentity { part }).render(), sentence);
+    }
+}
+
+#[test]
+fn a_question_that_waits_for_its_turn_does_not_read_as_missing_evidence() {
+    assert_eq!(issue_message(&DiagnosticAnalysisIssue::Queued).render(), "The follow-up is waiting for its turn.");
+    assert_eq!(
+        issue_message(&DiagnosticAnalysisIssue::EvidenceUnavailable).render(),
+        "Required original evidence was unavailable."
+    );
+}

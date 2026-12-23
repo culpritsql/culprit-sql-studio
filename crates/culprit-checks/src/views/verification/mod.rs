@@ -233,3 +233,6 @@ fn outcome<Facts>(
         note,
     }
 }
+
+#[cfg(test)]
+mod tests;

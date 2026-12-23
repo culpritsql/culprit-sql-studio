@@ -428,3 +428,267 @@ fn evictions_are_read_against_the_oldest_scan_a_day_back() {
     // Only scans under a day back: none (the scan before is the baseline then).
     assert_eq!(baseline(&history[2..]), None);
 }
+
+const RESET: &str = "2026-10-01T00:00:00Z";
+const MIDNIGHT: &str = "2026-10-10T00:00:00Z";
+const MORNING: &str = "2026-10-10T06:00:00Z";
+
+/// Two scans share a series when they counted the same totals of the same database.
+#[test]
+fn only_totals_of_the_same_database_are_compared() {
+    use culprit_model::{MeasurementScope, time::MeasurementPeriod};
+    let compared = |change: fn(&mut Counters)| {
+        let before = counters(MIDNIGHT, RESET, &[]);
+        let mut after = counters(MORNING, RESET, &[]);
+        change(&mut after);
+        assert_eq!(before.same_series(&after), after.same_series(&before));
+        before.same_series(&after)
+    };
+    assert!(compared(|_| {}));
+    assert!(!compared(|after| after.measurement = None));
+    assert!(!compared(|after| after.database = "billing".into()));
+    assert!(!compared(|after| after.measurement.as_mut().unwrap().scope = MeasurementScope::Server));
+    assert!(!compared(|after| {
+        after.measurement.as_mut().unwrap().period = MeasurementPeriod::Instant { at: MORNING.into() };
+    }));
+}
+
+/// A scan's reference is trusted only when it names this very scan.
+#[test]
+fn totals_refer_to_the_scan_they_came_from() {
+    let of = |change: fn(&mut Counters)| {
+        let mut scan = counters(MIDNIGHT, RESET, &[]);
+        scan.reference.as_mut().unwrap().id = Some("scan-1".into());
+        change(&mut scan);
+        scan.scan_reference().id.is_some()
+    };
+    assert!(of(|_| {}));
+    assert!(!of(|scan| scan.reference.as_mut().unwrap().taken_at = MORNING.into()));
+    assert!(!of(|scan| {
+        let elsewhere = DatabaseIdentity::server(profile::ID, "billing", "127.0.0.1", 5432, None);
+        scan.reference.as_mut().unwrap().database = Some(elsewhere);
+    }));
+}
+
+/// A reading within the current second can't show growth, and one from long ago says nothing about now.
+#[test]
+fn only_earlier_scans_of_the_last_month_are_compared() {
+    let used = |at: &str| {
+        let current = counters(MORNING, RESET, &[]);
+        let history = [counters(at, RESET, &[])];
+        let mut window = HistoryWindow::before(MORNING).unwrap();
+        window.since = epoch(MIDNIGHT).unwrap();
+        comparable_points(&history, &current, window).len()
+    };
+    assert_eq!(used("2026-10-10T05:59:58Z"), 1);
+    assert_eq!(used("2026-10-10T05:59:59Z"), 0);
+    assert_eq!(used(MIDNIGHT), 1);
+    assert_eq!(used("2026-10-09T23:59:59Z"), 0);
+}
+
+/// A statement can't run more than the whole database did, give or take a rounding.
+#[test]
+fn a_statement_runs_no_more_than_the_database() {
+    let ta = epoch(MIDNIGHT).unwrap();
+    let ran = |time: f64, runs: f64| {
+        let a = counters(MIDNIGHT, RESET, &[("q", 0.0, 0.0)]);
+        let mut b = counters(MORNING, RESET, &[("q", time, runs)]);
+        (b.total_time_ms, b.total_executions) = (100.0, 10.0);
+        query_step(StepKind::Growth, ta, &a, &b, "q", None)
+    };
+    assert_eq!(ran(100.5, 10.5), Some([100.5, 10.5]));
+    assert_eq!(ran(100.6, 10.0), None);
+    assert_eq!(ran(100.0, 10.6), None);
+
+    let step = |kind, id: &str, before: &[(&str, f64, f64)], first_seen: Option<f64>| {
+        let (a, b) = (counters(MIDNIGHT, RESET, before), counters(MORNING, RESET, &[("q", 90.0, 9.0)]));
+        query_step(kind, ta, &a, &b, id, first_seen)
+    };
+    assert_eq!(step(StepKind::Growth, "gone", &[("gone", 1.0, 1.0)], None), None);
+    assert_eq!(step(StepKind::Reset, "q", &[("q", 50.0, 5.0)], None), Some([90.0, 9.0]));
+    assert_eq!(step(StepKind::Growth, "q", &[], None), None);
+    assert_eq!(step(StepKind::Growth, "q", &[], Some(ta)), Some([90.0, 9.0]));
+    assert_eq!(step(StepKind::Growth, "q", &[], Some(ta - 60.0)), None);
+}
+
+#[test]
+fn half_a_millisecond_of_summed_time_is_no_time() {
+    let step = |after: [f64; 2]| entry_step(StepKind::Growth, [100.0, 10.0], after, 0.0, None);
+    assert_eq!(step([99.6, 11.0]), Some([0.0, 1.0]));
+    assert_eq!(step([99.5, 11.0]), None);
+    assert_eq!(step([100.5, 10.0]), Some([0.0, 0.0]));
+    assert_eq!(step([100.6, 10.0]), None);
+}
+
+/// A chart needs wide enough bars: short steps join until each bar is wide enough, the last one with the bar before.
+#[test]
+fn short_steps_join_their_neighbours() {
+    let merged = |ends: &[f64]| {
+        let mut start = 0.0;
+        let steps = ends
+            .iter()
+            .map(|&end| {
+                let step =
+                    Step { start, end, time_ms: 1.0, executions: 1.0, unknown: false, queries: vec![Some([1.0, 1.0])] };
+                start = end;
+                step
+            })
+            .collect();
+        merge(steps, 10.0, 1).iter().map(|step| (step.end, step.queries[0].unwrap()[1])).collect::<Vec<_>>()
+    };
+    assert_eq!(merged(&[10.0, 20.0]), [(10.0, 1.0), (20.0, 1.0)]);
+    assert_eq!(merged(&[9.0, 20.0]), [(20.0, 2.0)]);
+    assert_eq!(merged(&[10.0, 15.0]), [(10.0, 1.0), (15.0, 1.0)]);
+    assert_eq!(merged(&[10.0, 14.0]), [(14.0, 2.0)]);
+    assert_eq!(merged(&[4.0]), [(4.0, 1.0)]);
+
+    let known = |first: Option<[f64; 2]>, second: Option<[f64; 2]>| {
+        let step =
+            |end, queries| Step { start: end - 5.0, end, time_ms: 0.0, executions: 0.0, unknown: false, queries };
+        merge(vec![step(5.0, vec![first]), step(10.0, vec![second])], 10.0, 1)[0].queries[0]
+    };
+    assert_eq!(known(Some([1.0, 2.0]), Some([3.0, 4.0])), Some([4.0, 6.0]));
+    assert_eq!(known(None, Some([3.0, 4.0])), None);
+    assert_eq!(known(Some([1.0, 2.0]), None), None);
+}
+
+/// Totals started over when most of what was counted before counts less now.
+#[test]
+fn totals_started_over_when_most_statements_count_less() {
+    let over = |before: &[(&str, f64, f64)], after: &[(&str, f64, f64)]| {
+        let of = |rows: &[(&str, f64, f64)]| workload(RESET, rows.iter().map(|(id, t, r)| query(id, *t, *r)).collect());
+        started_over(&of(before), &of(after))
+    };
+    assert_eq!(over(&[("a", 100.0, 10.0)], &[("a", 99.5, 10.0)]), Some(false), "the same sum in another order");
+    assert_eq!(over(&[("a", 100.0, 10.0)], &[("a", 100.0, 10.0)]), Some(false));
+    assert_eq!(over(&[("a", 100.0, 10.0)], &[("b", 1.0, 1.0)]), Some(true), "nothing is left");
+    assert_eq!(over(&[("a", 60.0, 10.0), ("b", 50.0, 10.0)], &[("a", 1.0, 1.0), ("b", 51.0, 11.0)]), Some(true));
+    assert_eq!(over(&[("a", 50.0, 10.0), ("b", 50.0, 10.0)], &[("a", 1.0, 1.0), ("b", 51.0, 11.0)]), Some(false));
+    assert_eq!(over(&[("a", 100.0, 10.0), ("a", 5.0, 1.0)], &[("a", 1.0, 1.0)]), None);
+}
+
+/// The scans date a statement's last run by when its count last grew.
+#[test]
+fn the_last_run_is_dated_by_the_scan_that_saw_it() {
+    let last = |now: f64, scans: &[&[(&str, f64, f64)]]| {
+        let current = counters("2026-10-10T18:00:00Z", RESET, &[("a", now, now)]);
+        let at = ["2026-10-10T12:00:00Z", MORNING, MIDNIGHT];
+        let scans: Vec<_> = scans.iter().zip(at).map(|(rows, at)| counters(at, RESET, rows)).collect();
+        let points: Vec<_> = scans.iter().map(|scan| (epoch(&scan.taken_at).unwrap(), scan)).collect();
+        last_ran(&points, &current, "a", now, &mut Default::default()).map(|at| at[11..13].to_owned())
+    };
+    let hour = |hour: &str| Some(hour.to_owned());
+    assert_eq!(last(5.0, &[&[("a", 4.0, 4.0)]]), hour("18"));
+    assert_eq!(last(5.0, &[&[("a", 4.6, 4.6)]]), hour("12"), "a rounded count isn't a run");
+    assert_eq!(last(5.0, &[&[("a", 4.5, 4.5)]]), hour("12"));
+    assert_eq!(last(5.0, &[&[("a", 5.5, 5.5)]]), hour("12"));
+    assert_eq!(last(5.0, &[&[("a", 5.6, 5.6)]]), None, "its entry started over");
+    assert_eq!(last(5.0, &[&[("a", 5.0, 5.0)], &[("a", 5.0, 5.0)], &[("a", 5.0, 5.0)]]), hour("00"));
+    assert_eq!(last(5.0, &[&[("a", 5.0, 5.0)], &[]]), hour("12"));
+    assert_eq!(last(5.0, &[&[]]), None);
+}
+
+/// The step that takes most of a plan's time names it, and its shape tells two plans apart.
+#[test]
+fn a_plan_is_marked_by_its_steps_and_their_objects() {
+    use culprit_check_kit::test_support::{plan_of, step};
+    use culprit_model::plan::NodeKind;
+    let mark = |object: Option<&str>, index: Option<&str>| {
+        let mut plan = plan_of(profile::ID, step(NodeKind::Scan, 1.0), "app", "orders");
+        (plan.root.object, plan.root.index) = (object.map(Into::into), index.map(Into::into));
+        let (shape, hot) = plan_mark(&plan);
+        (shape, hot.object)
+    };
+    assert_eq!(mark(Some("[shop].[dbo].[orders]"), None), ("Read(orders)".into(), Some("orders".into())));
+    assert_eq!(mark(Some("app.\"orders\""), Some("ix_day")).0, "Read(orders ix_day)");
+    assert_eq!(mark(None, Some("ix_day")), ("Read".into(), None));
+}
+
+/// A replay keeps the engine's own timeline. One made of scans is made again.
+#[test]
+fn a_replay_replaces_only_a_timeline_of_scans() {
+    let replayed = |source, history: &[Counters]| {
+        let mut current = workload(RESET, vec![query("a", 30.0, 3.0)]);
+        current.timeline = Some(Timeline {
+            source,
+            starts: vec![MIDNIGHT.into()],
+            end: MORNING.into(),
+            time_ms: vec![Some(1.0)],
+            executions: vec![Some(1.0)],
+            unknown: None,
+        });
+        current.queries[0].trend =
+            Some(QueryTrend { time_ms: vec![Some(1.0)], executions: vec![Some(1.0)], ..Default::default() });
+        rebuild(&mut current, "2026-10-10T18:00:00Z", history);
+        (current.timeline.unwrap().end, current.queries[0].trend.as_ref().map(|trend| trend.time_ms.len()))
+    };
+    let history = [counters(MIDNIGHT, RESET, &[("a", 10.0, 1.0)]), counters(MORNING, RESET, &[("a", 20.0, 2.0)])];
+    assert_eq!(replayed(TimelineSource::IntervalHistory, &history), (MORNING.into(), Some(1)));
+    assert_eq!(replayed(TimelineSource::Scans, &history).0, "2026-10-10T18:00:00Z");
+    assert_eq!(replayed(TimelineSource::Scans, &[]), (MORNING.into(), Some(1)), "its scans are gone, so it stays");
+}
+
+/// A statement's activity refers to the scans that dated it, beside every other reference.
+#[test]
+fn a_dated_statement_replaces_only_its_own_references() {
+    use culprit_model::identity::{BaselinePurpose, BaselineReference};
+    let old = |purpose| BaselineReference {
+        purpose,
+        scan: ScanReference::dated("2026-10-09T00:00:00Z"),
+        measurement: None,
+        redaction_stamps: None,
+    };
+    let mut current = workload(RESET, vec![query("a", 20.0, 2.0)]);
+    current.history_inputs = vec![old(BaselinePurpose::QueryActivity), old(BaselinePurpose::WindowInference)];
+    last_seen(&mut current, "2026-10-10T18:00:00Z", &[counters(MIDNIGHT, RESET, &[("a", 10.0, 1.0)])]);
+    let kept = |purpose| {
+        let inputs = current.history_inputs.iter().filter(|input| input.purpose == purpose);
+        inputs.map(|input| input.scan.taken_at.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(kept(BaselinePurpose::QueryActivity), [MIDNIGHT]);
+    assert_eq!(kept(BaselinePurpose::WindowInference), ["2026-10-09T00:00:00Z"]);
+}
+
+/// Two scans of the same second have no known order. Their larger count is the one the next scan grew from.
+#[test]
+fn scans_of_the_same_second_are_read_together() {
+    let last = |runs: f64, scans: [(&str, f64); 2]| {
+        let current = counters("2026-10-10T18:00:00Z", MORNING, &[("a", runs, runs)]);
+        let scans = scans.map(|(reset, runs)| counters(MORNING, reset, &[("a", runs, runs)]));
+        let points: Vec<_> = scans.iter().map(|scan| (epoch(&scan.taken_at).unwrap(), scan)).collect();
+        last_ran(&points, &current, "a", runs, &mut Default::default())
+    };
+    let taken_at = Some("2026-10-10T18:00:00Z".to_owned());
+    assert_eq!(last(3.0, [(MORNING, 2.0), (MORNING, 3.0)]).as_deref(), Some(MORNING));
+    assert_eq!(last(3.0, [(MORNING, 3.0), (MORNING, 2.0)]).as_deref(), Some(MORNING));
+    assert_eq!(last(4.0, [(MORNING, 2.0), (MORNING, 3.0)]), taken_at);
+}
+
+/// Only an unknown start is inferred, and only when neither scan's source knows it.
+#[test]
+fn a_known_start_is_never_replaced() {
+    let inferred = |reset: &str, hours: Option<f64>, before: &str| {
+        let mut current = workload(reset, vec![query("a", 200.0, 20.0)]);
+        current.window_hours = hours;
+        let before = workload(before, vec![query("a", 100.0, 10.0)]);
+        let captured = captured(&current, MORNING);
+        infer_window(&mut current, &captured, Some((&before, MIDNIGHT)));
+        (current.window_start, current.window_hours, current.history_inputs.len())
+    };
+    assert_eq!(inferred(RESET, Some(1.0), RESET), (Some(RESET.into()), Some(1.0), 0));
+    assert_eq!(inferred("", None, RESET), (None, None, 0), "the scan before had a reset time, this one lost it");
+}
+
+/// Totals shrink when the time falls by more than a rounding, or any run is missing.
+#[test]
+fn totals_that_shrank_started_over() {
+    let restarted = |time: f64, runs: f64| {
+        let before = workload(RESET, vec![query("a", 100.0, 10.0)]);
+        started_over(&before, &workload(RESET, vec![query("a", time, runs)]))
+    };
+    assert_eq!(restarted(100.0, 10.0), Some(false));
+    assert_eq!(restarted(99.5, 10.0), Some(false));
+    assert_eq!(restarted(200.0, 9.0), Some(true));
+    assert_eq!(restarted(99.4, 9.0), Some(true));
+    assert_eq!(restarted(99.4, 10.0), Some(false), "it lost time, but the statement still counts on");
+}
