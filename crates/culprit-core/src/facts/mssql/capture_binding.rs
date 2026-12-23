@@ -7,6 +7,9 @@ use culprit_model::Result;
 
 pub trait CaptureBinding: Sized {
     type Frame: Send + 'static;
+    /// The bytes that a page reserves for the envelope of each record. `None` takes the pager's usual reserve. It has
+    /// no default here, because a state read that forgot its own would compile and only cut its pages elsewhere.
+    const ENVELOPE_BYTES: Option<usize>;
 
     /// Take the native question out of a valid request, or refuse one that asks something else.
     fn admit(request: &CollectionRequest) -> Result<Self>;
@@ -15,6 +18,10 @@ pub trait CaptureBinding: Sized {
 
     fn prepare(request: &CollectionRequest) -> Result<(Self, FrozenBinding<Self::Frame>)> {
         request.validate()?;
-        Ok((Self::admit(request)?, FrozenBinding::new(request.clone(), Self::bind)))
+        let question = Self::admit(request)?;
+        Ok((
+            question,
+            FrozenBinding { request: request.clone(), envelope_bytes: Self::ENVELOPE_BYTES, bind: Self::bind },
+        ))
     }
 }

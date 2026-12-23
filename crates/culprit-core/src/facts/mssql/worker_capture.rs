@@ -11,6 +11,7 @@ const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::Wo
 
 impl CaptureBinding for WorkerReadScope {
     type Frame = NativeWorkerStarvationPoint;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         let (focus, execution) = request.selection.selected_read(QUESTION)?;

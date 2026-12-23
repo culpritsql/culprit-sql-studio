@@ -27,6 +27,7 @@ const QUESTION: SourceReadQuestion = SourceReadQuestion::Mssql(MssqlQuestion::Te
 
 impl CaptureBinding for TaskSpaceRequest {
     type Frame = TaskSpaceRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         request.subject.require_database()?;

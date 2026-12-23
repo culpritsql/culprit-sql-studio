@@ -22,6 +22,7 @@ fn invalid() -> culprit_model::error::Error {
 
 impl CaptureBinding for GrantRequest {
     type Frame = GrantRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         request.subject.require_database()?;

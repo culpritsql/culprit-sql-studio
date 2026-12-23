@@ -17,6 +17,7 @@ fn invalid() -> culprit_model::error::Error {
 
 impl CaptureBinding for CompilerLookup {
     type Frame = CompilerRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         let CollectionSelection::Snapshot {

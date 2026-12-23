@@ -59,6 +59,7 @@ fn selected_page(request: &CollectionRequest) -> Option<PageSelection<'_, Activi
 
 impl CaptureBinding for PagePopulation {
     type Frame = PagePopulationRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         selected_page(request).ok_or_else(invalid_data)?.population(&request.subject)
@@ -99,6 +100,7 @@ fn bind_followup(
 
 impl CaptureBinding for HolderRequest {
     type Frame = HolderRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         request.subject.require_database()?;
@@ -123,6 +125,7 @@ fn holder_wire_size(row: &NativeHolderObservation, limit: usize) -> Result<usize
 
 impl CaptureBinding for WriterRequest {
     type Frame = WriterRead;
+    const ENVELOPE_BYTES: Option<usize> = None;
 
     fn admit(request: &CollectionRequest) -> Result<Self> {
         request.subject.require_database()?;
