@@ -10250,6 +10250,10 @@
     ],
     "no_workload": null,
     "opportunities": 13,
+    "storage": {
+      "status": "info",
+      "text": "Reads average 3 µs."
+    },
     "table_ddls": [
       {
         "items": [

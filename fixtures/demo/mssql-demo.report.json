@@ -13433,6 +13433,10 @@
     ],
     "no_workload": null,
     "opportunities": 22,
+    "storage": {
+      "status": "info",
+      "text": "tempdb log has the highest recorded average: 2.2 ms (non-durable log work)."
+    },
     "table_ddls": [
       {
         "items": [

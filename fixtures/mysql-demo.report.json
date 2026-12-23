@@ -8718,6 +8718,10 @@
     ],
     "no_workload": null,
     "opportunities": 13,
+    "storage": {
+      "status": "info",
+      "text": "Log writes average 5 µs."
+    },
     "table_ddls": [
       {
         "items": [

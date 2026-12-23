@@ -7067,6 +7067,10 @@
     "index_notes": [],
     "no_workload": null,
     "opportunities": 2,
+    "storage": {
+      "status": "unavailable",
+      "text": "PostgreSQL times reads and writes only with track_io_timing on."
+    },
     "table_ddls": [
       {
         "items": [

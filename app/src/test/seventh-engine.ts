@@ -20,7 +20,7 @@ const profile = {
   abilities,
   refusals: Object.fromEntries(Object.keys(abilities).map((ability) => [ability, { message: "ui.engines.refused", hint: null }])),
   evidence_presentation: {
-    storage_about: "ui.indexes.none", storage_untimed: "ui.indexes.none",
+    storage_about: "ui.indexes.none",
     health_empty: "ui.queries.no_history_detail", generic_plan_context: "ui.plan_objects.none",
     statistics_freshness: "unavailable", statistics_absence_known: false, workload_windowed_by_default: false,
     deadlock_source: "evidence.no_history", wait_history: "evidence.no_history",

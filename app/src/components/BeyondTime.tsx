@@ -6,7 +6,7 @@ import type { Report } from "../gen/Report";
 import { evidencePresentation, constraintLabel } from "../lib/engines";
 import { bytes, count, duration, storageLatency } from "../lib/format";
 import { t } from "../lib/i18n";
-import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, sameIoContext, storageAverage } from "../lib/file-io";
+import { commonIoContext, fileIoKey, ioContext, recordedIoDetails, sameIoContext } from "../lib/file-io";
 import { replicaState, replicaStatus, storageStatus, tableSignalWarning, worstFinding } from "../lib/health";
 import type { ReactNode } from "react";
 import type { Finding } from "../gen/Finding";
@@ -56,34 +56,6 @@ function fileName(f: FileIo): string {
   return scope ? t("ui.beyond_time.file_scope", { file: name, scope }) : name;
 }
 
-function storageLead(files: FileIo[], engine: Engine, report: Report): { text: string; status: Status } {
-  const timed = files.filter((f) => f.read_ms != null || f.write_ms != null);
-  if (timed.length === 0) {
-    return { text: t(evidencePresentation(engine).storage_untimed), status: "info" };
-  }
-  const slow = [...files].map((f) => ({ f, s: storageStatus(report, f) })).sort((a, b) => RANK[a.s] - RANK[b.s])[0];
-  if (slow && (slow.s === "bad" || slow.s === "watch")) {
-    const f = slow.f;
-    const finding = worstFinding(report, (f) => f.facts?.signal_slot === "slow-storage");
-    return { text: finding ? t("ui.beyond_time.finding_lead", { title: finding.title }) : t("ui.beyond_time.storage.recorded", { file: fileName(f) }), status: slow.s };
-  }
-  const reads = storageAverage(files.filter((file) => file.kind === "data" || file.kind === "temp"), false);
-  const logs = storageAverage(files.filter((file) => file.kind === "log"), true);
-  const kind = logs?.kind ?? "writes";
-  const read = reads == null ? null : storageLatency(reads.ms);
-  const log = logs == null ? null : storageLatency(logs.ms);
-  const text =
-    read != null && log != null
-      ? t("ui.beyond_time.storage.reads_and_log", { reads: read, kind, log })
-      : read != null
-        ? t("ui.beyond_time.storage.reads", { reads: read })
-        : log != null
-          ? t("ui.beyond_time.storage.log", { kind, log })
-          : t(files.some((file) => file.context.read !== "storage-operation" || file.context.write !== "storage-operation")
-            ? "view.dashboard.storage.native" : "view.dashboard.storage.mixed");
-  return { text, status: "info" };
-}
-
 /** One file's average time for one kind of operation (`reads`, `writes` or `flushes`), with how many it averages. */
 function Latency({ ms, n, kind }: { ms: number | null; n: number; kind: "reads" | "writes" | "flushes" }) {
   if (!Number.isFinite(n) || n <= 0) return <span className="io-cell muted">—</span>;
@@ -108,12 +80,13 @@ function NativeFileFacts({ file }: { file: FileIo }) {
 }
 
 /**
- * Average read and write time per file since startup, slowest first, under one sentence. What the counts mean is said
- * once under the table for the accounting most files share, and on a row only when that file counts differently.
+ * Average read and write time per file since startup, slowest first, under the sentence the dashboard says too. What
+ * the counts mean is said once under the table for the accounting most files share, and on a row only when that file
+ * counts differently. `compact` is the evidence of a finding, whose own title says what the times mean.
  */
 export function StorageLatency({ files, engine, report, compact }: { files: FileIo[]; engine: Engine; report: Report; compact?: boolean }) {
   if (files.length === 0) return null;
-  const lead = storageLead(files, engine, report);
+  const lead = report.summary.storage;
   const written = files.filter((f) => f.writes > 0);
   const hasFlushes = written.some((f) => f.write_operation === "flush");
   const writeHeading = hasFlushes ? (written.every((f) => f.write_operation === "flush") ? t("ui.beyond_time.flushes") : t("ui.beyond_time.writes_flushes")) : t("ui.beyond_time.writes");
@@ -127,7 +100,7 @@ export function StorageLatency({ files, engine, report, compact }: { files: File
           <InfoTip text={t(evidencePresentation(engine).storage_about)} label={t("ui.common.how_measured")} />
         </div>
       )}
-      <p className={`beyond-lead ${lead.status}`}>{lead.text}</p>
+      {lead && !compact && <p className={`beyond-lead ${lead.status}`}>{lead.text}</p>}
       <div className="io-table" role="table" aria-label={t("ui.beyond_time.storage.label")}>
         <IoRow className="io-th">
           <IoHeader>{t("ui.beyond_time.file")}</IoHeader>

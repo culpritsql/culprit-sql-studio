@@ -1069,8 +1069,6 @@ support.since.cluster_nodes
 support.since.userstat
 ui.beyond_time.storage.about
 ui.beyond_time.storage.about_postgres
-ui.beyond_time.storage.untimed
-ui.beyond_time.storage.untimed_postgres
 ui.connection_security.description.disabled
 ui.connection_security.description.mssql_required
 ui.connection_security.description.optional

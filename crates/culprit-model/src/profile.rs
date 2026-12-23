@@ -809,7 +809,6 @@ impl ConnectValues {
 
 pub struct EvidenceValues {
     pub storage_about: &'static str,
-    pub storage_untimed: &'static str,
     pub health_empty: &'static str,
     pub generic_plan_context: &'static str,
     pub statistics_freshness: StatisticsFreshness,
@@ -825,7 +824,6 @@ impl EvidenceValues {
     fn to_wire(&self) -> EvidencePresentation {
         EvidencePresentation {
             storage_about: self.storage_about.to_owned(),
-            storage_untimed: self.storage_untimed.to_owned(),
             health_empty: self.health_empty.to_owned(),
             generic_plan_context: self.generic_plan_context.to_owned(),
             statistics_freshness: self.statistics_freshness,

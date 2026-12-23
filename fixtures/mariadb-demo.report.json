@@ -5213,6 +5213,10 @@
     ],
     "no_workload": null,
     "opportunities": 7,
+    "storage": {
+      "status": "info",
+      "text": "Reads average 15 µs."
+    },
     "table_ddls": [
       {
         "items": [

@@ -6,6 +6,7 @@ import type { IndexNote } from "./IndexNote";
 import type { Message } from "./Message";
 import type { PlanIndexUse } from "./PlanIndexUse";
 import type { SeverityCount } from "./SeverityCount";
+import type { StorageReading } from "./StorageReading";
 import type { TableDdl } from "./TableDdl";
 import type { WorkloadAssessment } from "./WorkloadAssessment";
 
@@ -38,6 +39,10 @@ index_counting: string,
  * Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
  */
 foreign_key_indexes: Array<ForeignKeyIndex>, 
+/**
+ * What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
+ */
+storage: StorageReading | null, 
 /**
  * Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
  */

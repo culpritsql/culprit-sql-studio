@@ -243,7 +243,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: None,
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_sqlite"),
         generic_plan_context: key!("ui.plan_surface.generic_sqlite"),
         statistics_freshness: StatisticsFreshness::Unavailable,

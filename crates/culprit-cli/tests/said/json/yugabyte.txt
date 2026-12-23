@@ -627,6 +627,7 @@ summary.index_usage[].schema = "[redacted]"
 summary.index_usage[].table = "[redacted]"
 summary.no_workload = null
 summary.opportunities = 4
+summary.storage = null
 summary.table_ddls[].items[] = {}  (all 2)
 summary.table_ddls[].items[].sql = "CREATE TABLE \"public\".\"customers\" (\n  \"id\" integer NOT NULL,\n  \"region\" text NOT NULL,\n …  (first of 3, #454c5eba)
 summary.table_ddls[].original = false  (all 2)

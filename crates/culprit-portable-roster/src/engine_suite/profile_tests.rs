@@ -934,7 +934,6 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
         );
         for key in [
             &facts.storage_about,
-            &facts.storage_untimed,
             &facts.health_empty,
             &facts.generic_plan_context,
             &facts.deadlock_source,

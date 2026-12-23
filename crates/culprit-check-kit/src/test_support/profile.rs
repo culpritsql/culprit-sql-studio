@@ -242,7 +242,6 @@ const fn capabilities(requires_sharding_for_index_catalog: bool) -> CapabilityPr
         uuid_storage: None,
         evidence_presentation: EvidenceValues {
             storage_about: KEY_TEXT,
-            storage_untimed: KEY_TEXT,
             health_empty: KEY_TEXT,
             generic_plan_context: KEY_TEXT,
             statistics_freshness: StatisticsFreshness::Unavailable,

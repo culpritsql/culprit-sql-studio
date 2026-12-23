@@ -5,7 +5,7 @@ use culprit_check_kit::storage::{STORAGE_MIN_OPERATIONS, same_storage_population
 use culprit_model::{
     Capability, MeasurementScope, MetricKey, Profile, ServerInfo, Severity, catalog_key,
     file_kind::FileKind,
-    finding::DashboardSignalSlot,
+    finding::{DashboardSignalSlot, StorageReading},
     format, i18n,
     resources::{FileIo, FileScope, FileWriteOperation, IoAccounting, Replica, ReplicaRole, Signal, signal_id},
     t,
@@ -152,20 +152,13 @@ impl super::evidence::DashboardReadings<'_> {
         findings: &DashboardFindings<'_>,
         identities: culprit_model::resources::StorageIdentities<'_>,
     ) -> Tile {
-        let profile = self.access.profile();
-        let files = self.pressure.map_or(&[][..], |pressure| pressure.files.as_slice());
-        let missing_reason = profile.missing_storage_latency_reason(
-            self.wait_policy.io_timing_disabled(self.settings),
-            self.server.has(culprit_model::Capability::PerformanceSchema),
-            family_in(self.server, profile),
-        );
         storage(StorageTileInput {
-            files,
+            files: self.files(),
             identities,
             database: &self.server.database,
             taken_at: self.taken_at,
-            profile,
-            missing_reason,
+            profile: self.access.profile(),
+            reading: self.storage_reading(findings),
             collector_note: self.collector_note(&[
                 culprit_model::coverage::sources::FILE_LATENCY,
                 "storage",
@@ -174,6 +167,59 @@ impl super::evidence::DashboardReadings<'_> {
             ]),
             findings,
         })
+    }
+
+    fn files(&self) -> &[FileIo] {
+        self.pressure.map_or(&[][..], |pressure| pressure.files.as_slice())
+    }
+
+    /// The one sentence about storage. The dashboard's tile leads with it and [`culprit_model::finding::Summary`] carries
+    /// it to the views that list the files.
+    pub fn storage_reading(&self, findings: &DashboardFindings<'_>) -> StorageReading {
+        let profile = self.access.profile();
+        let files = self.files();
+        let timed = || files.iter().filter(|file| waited_latency(file).is_some());
+        if timed().next().is_none() {
+            let text = profile.missing_storage_latency_reason(
+                self.wait_policy.io_timing_disabled(self.settings),
+                self.server.has(culprit_model::Capability::PerformanceSchema),
+                family_in(self.server, profile),
+            );
+            return StorageReading { status: TileStatus::Unavailable, text };
+        }
+        if let Some(f) = findings.worst(DashboardSignalSlot::SlowStorage) {
+            let text = format!("{}.", f.title.trim_end_matches('.'));
+            return StorageReading { status: severity_status(f.severity), text };
+        }
+        let read = coherent_latency(files, false).map(|(average, _)| format::storage_latency(average));
+        let log = coherent_latency(files, true).map(|(average, waited)| {
+            (format::storage_latency(average), if waited == Waited::Flush { "flush" } else { "write" })
+        });
+        let text = match (read, log) {
+            (Some(read), None) => t!("view.dashboard.storage.averages_read", read = read),
+            (None, Some((log, op))) => t!("view.dashboard.storage.averages_log", op = op, log = log),
+            (Some(read), Some((log, op))) => {
+                t!("view.dashboard.storage.averages_both", read = read, op = op, log = log)
+            }
+            (None, None) if timed().any(|file| accounting(file) != IoAccounting::StorageOperation) => {
+                // The highest recorded average, as its row words it: not disk speed, so nothing here grades it.
+                let highest = timed()
+                    .filter_map(|file| latency_words(file).map(|(average, value)| (average, value, file)))
+                    .reduce(|best, next| if next.0.total_cmp(&best.0).is_gt() { next } else { best });
+                let (file, value) =
+                    highest.map_or_else(Default::default, |(_, value, file)| (file_name(file, profile), value));
+                t!("view.dashboard.storage.highest", file = file, value = value)
+            }
+            (None, None)
+                if timed().any(|file| {
+                    waited_latency(file).is_some_and(|(_, operations, _)| operations >= STORAGE_MIN_OPERATIONS)
+                }) =>
+            {
+                t!("view.dashboard.storage.mixed")
+            }
+            (None, None) => t!("view.dashboard.storage.too_little"),
+        };
+        StorageReading { status: TileStatus::Info, text }
     }
 }
 
@@ -184,15 +230,35 @@ struct StorageTileInput<'a> {
     /// When the scan ran: dates read relative to it.
     pub taken_at: &'a str,
     pub profile: &'a Profile,
-    pub missing_reason: String,
+    pub reading: StorageReading,
     pub collector_note: Option<String>,
     pub findings: &'a DashboardFindings<'a>,
 }
 
+/// A file's average as its row words it, in the file's own accounting unit.
+fn latency_words(file: &FileIo) -> Option<(f64, String)> {
+    let (average, _, operation) = waited_latency(file)?;
+    let latency = format::storage_latency(average);
+    let words = if accounting(file) == IoAccounting::StorageOperation {
+        match operation {
+            Waited::Read => t!("view.dashboard.storage.per_read", latency = latency),
+            Waited::Write => t!("view.dashboard.storage.per_write", latency = latency),
+            Waited::Flush => t!("view.dashboard.storage.per_flush", latency = latency),
+        }
+    } else {
+        t!(
+            "view.dashboard.storage.native_average",
+            latency = latency,
+            accounting = t!("core.io.accounting", accounting = accounting(file).key())
+        )
+    };
+    Some((average, words))
+}
+
 /// A file's row. `scoped`: the listed files reach differently, so each row says how far its counters reach; when
 /// they all reach as far, the coverage line says it once.
-fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, scoped: bool) -> Option<(f64, TileItem)> {
-    let (average, _, operation) = waited_latency(file)?;
+fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, scoped: bool) -> Option<TileItem> {
+    let (_, value) = latency_words(file)?;
     let label = file_name(file, input.profile);
     let scope = match reach(input, file) {
         Reach::Server => Some(MeasurementScope::Server),
@@ -206,23 +272,10 @@ fn storage_item(input: &StorageTileInput<'_>, file: &FileIo, ordinal: usize, sco
     // Detached observations still have timings. Their row ordinal is only a display key.
     let id = identity.unwrap_or_else(|| format!("file-row-{ordinal}"));
     let mut item = TileItem::new(ItemKind::Signal, id, label);
-    let latency = format::storage_latency(average);
-    item.value = Some(if accounting(file) == IoAccounting::StorageOperation {
-        match operation {
-            Waited::Read => t!("view.dashboard.storage.per_read", latency = latency),
-            Waited::Write => t!("view.dashboard.storage.per_write", latency = latency),
-            Waited::Flush => t!("view.dashboard.storage.per_flush", latency = latency),
-        }
-    } else {
-        t!(
-            "view.dashboard.storage.native_average",
-            latency = latency,
-            accounting = t!("core.io.accounting", accounting = accounting(file).key())
-        )
-    });
+    item.value = Some(value);
     item.status = Some(status.unwrap_or(TileStatus::Info));
     item.scope = scope;
-    Some((average, item))
+    Some(item)
 }
 
 /// Storage-operation averages remain separate from the other native I/O accounting visible in each source row.
@@ -230,13 +283,11 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
     let recorded = input.files;
     let files: Vec<&FileIo> = recorded.iter().filter(|file| waited_latency(file).is_some()).collect();
     if files.is_empty() {
-        let mut tile = Tile::new(TileKey::Storage, TileStatus::Unavailable, input.missing_reason);
+        let mut tile = Tile::new(TileKey::Storage, input.reading.status, input.reading.text);
         tile.detail = input.collector_note;
         return tile;
     }
     let (read, log) = (coherent_latency(recorded, false), coherent_latency(recorded, true));
-    let flush = log.is_some_and(|(_, operation)| operation == Waited::Flush);
-    let op = if flush { "flush" } else { "write" };
     // The rows shown are the four slowest files; how far their counters reach is said per row only when it differs.
     // A detached file's row key is its place among the timed files, as before ranking.
     let mut ranked: Vec<(f64, usize, &FileIo)> = files
@@ -248,44 +299,10 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
     ranked.truncate(4);
     let shown: Vec<&FileIo> = ranked.iter().map(|(_, _, file)| *file).collect();
     let reach = shared_reach(&input, &shown);
-    let rows: Vec<_> = ranked
-        .iter()
-        .filter_map(|(_, ordinal, file)| {
-            storage_item(&input, file, *ordinal, reach.is_none()).map(|(average, item)| (average, *file, item))
-        })
-        .collect();
+    let rows: Vec<_> =
+        ranked.iter().filter_map(|(_, ordinal, file)| storage_item(&input, file, *ordinal, reach.is_none())).collect();
     let native = files.iter().any(|file| accounting(file) != IoAccounting::StorageOperation);
-    let (status, takeaway) = match input.findings.worst(DashboardSignalSlot::SlowStorage) {
-        Some(f) => (severity_status(f.severity), format!("{}.", f.title.trim_end_matches('.'))),
-        None => match (
-            read.map(|(average, _)| format::storage_latency(average)),
-            log.map(|(average, _)| format::storage_latency(average)),
-        ) {
-            (None, None) => (
-                TileStatus::Info,
-                if let Some((_, file, item)) = rows.first().filter(|_| native) {
-                    // The highest recorded average, as its row words it; the line below says it isn't disk speed.
-                    t!(
-                        "view.dashboard.storage.highest",
-                        file = file_name(file, input.profile),
-                        value = item.value.clone().unwrap_or_default()
-                    )
-                } else if files.iter().any(|file| {
-                    waited_latency(file).is_some_and(|(_, operations, _)| operations >= STORAGE_MIN_OPERATIONS)
-                }) {
-                    t!("view.dashboard.storage.mixed")
-                } else {
-                    t!("view.dashboard.storage.too_little")
-                },
-            ),
-            (Some(read), None) => (TileStatus::Info, t!("view.dashboard.storage.averages_read", read = read)),
-            (None, Some(log)) => (TileStatus::Info, t!("view.dashboard.storage.averages_log", op = op, log = log)),
-            (Some(read), Some(log)) => {
-                (TileStatus::Info, t!("view.dashboard.storage.averages_both", read = read, op = op, log = log))
-            }
-        },
-    };
-    let mut tile = Tile::new(TileKey::Storage, status, takeaway);
+    let mut tile = Tile::new(TileKey::Storage, input.reading.status, input.reading.text);
     if let Some((avg, _)) = read {
         tile.metrics.push(TileMetric::measured(
             "read-ms",
@@ -294,8 +311,8 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
             MetricFormat::StorageLatency,
         ));
     }
-    if let Some((avg, _)) = log {
-        let label = if flush {
+    if let Some((avg, operation)) = log {
+        let label = if operation == Waited::Flush {
             catalog_key!("view.dashboard.storage.metric.log_flush")
         } else {
             catalog_key!("view.dashboard.storage.metric.log_write")
@@ -303,7 +320,7 @@ fn storage(input: StorageTileInput<'_>) -> Tile {
         tile.metrics.push(TileMetric::measured("log-write-ms", label, Some(avg), MetricFormat::StorageLatency));
     }
     tile.detail = Some(coverage_line(&shown, reach, native, input.taken_at));
-    tile.items = rows.into_iter().map(|(_, _, item)| item).collect();
+    tile.items = rows;
     tile
 }
 

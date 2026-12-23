@@ -337,6 +337,8 @@ pub struct Summary {
     pub index_counting: String,
     /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it.
     pub foreign_key_indexes: Vec<ForeignKeyIndex>,
+    /// What the recorded file timings say, as the dashboard's storage tile says it. `None` when the scan has no files.
+    pub storage: Option<StorageReading>,
     /// Rebuilt or captured table DDL scripts, owned by the Rust dialect so the UI maintains no parallel SQL builder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_ddls: Vec<TableDdl>,
@@ -400,6 +402,14 @@ pub struct IndexNote {
     pub text: String,
     /// The finding that says the same, to open from the note.
     pub finding: Option<FindingId>,
+}
+
+/// What a scan's file timings establish about storage, in one sentence ([`Summary::storage`]).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, crate::EngineOwners)]
+#[engine_owners(api = crate)]
+pub struct StorageReading {
+    pub status: crate::reports::dashboard::TileStatus,
+    pub text: String,
 }
 
 /// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).

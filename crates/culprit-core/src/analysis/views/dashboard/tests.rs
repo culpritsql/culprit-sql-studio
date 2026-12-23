@@ -1,4 +1,5 @@
-use super::{Capability, DashboardSignalSlot, Report, Severity, dashboard_in, finding_evidence, in_sentence, t, trend};
+use super::{Capability, DashboardSignalSlot, Severity, dashboard_in, finding_evidence, in_sentence, t, trend};
+use crate::Report;
 use culprit_checks::views::dashboard::family_in;
 use culprit_model::reports::dashboard::{Tile, TileKey, TileStatus};
 
@@ -272,7 +273,7 @@ fn the_first_of_equally_severe_findings_leads() {
     report.findings.retain(|f| f.check != "failing-query");
     report.findings.extend([make("first"), make("second")]);
     assert_eq!(
-        finding_evidence(&report).headline(DashboardSignalSlot::FailingQuery),
+        finding_evidence(&report.findings).headline(DashboardSignalSlot::FailingQuery),
         Some((Severity::High, "first fails"))
     );
 }

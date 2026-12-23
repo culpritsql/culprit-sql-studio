@@ -17,7 +17,7 @@ use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadE
 use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, Summary};
+use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, StorageReading, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::redact::{public, withheld};
@@ -403,6 +403,7 @@ fn project_summary(
         index_notes,
         index_counting,
         foreign_key_indexes,
+        storage,
         table_ddls,
         index_usage,
         no_workload_capability,
@@ -438,6 +439,10 @@ fn project_summary(
         *schema = masker.mask_if(policy, SensitiveKind::NativeIdentity, schema);
         *table = masker.mask_if(policy, SensitiveKind::NativeIdentity, table);
         *name = masker.mask_if(policy, SensitiveKind::NativeIdentity, name);
+    }
+    if let Some(StorageReading { status, text }) = storage {
+        public(status);
+        mask_string(text, policy);
     }
     for TableDdl { schema, table, original, items } in table_ddls {
         public(original);
@@ -1807,6 +1812,20 @@ mod tests {
         assert_eq!(masked.ops, ["…", "…"]);
         assert_eq!(masked.query_id, query_id);
         assert_eq!(report.summary.index_usage[0].ops[0], "private.operation");
+    }
+
+    #[test]
+    fn a_published_storage_sentence_withholds_the_file_it_names() {
+        let mut report: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/mssql-demo.report.json"
+        )))
+        .unwrap();
+        report.summary.storage.as_mut().unwrap().text = "private_file has the highest recorded average.".into();
+
+        let roster = culprit_portable_roster::builtin_roster();
+        let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
+        assert_eq!(published.summary.storage.unwrap().text, "…");
     }
 
     #[test]

@@ -2980,6 +2980,7 @@
     ],
     "no_workload": null,
     "opportunities": 5,
+    "storage": null,
     "table_ddls": [
       {
         "items": [

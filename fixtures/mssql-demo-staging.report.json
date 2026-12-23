@@ -5895,6 +5895,7 @@
       "text": "Query Store is OFF on this database."
     },
     "opportunities": 6,
+    "storage": null,
     "table_ddls": [
       {
         "items": [

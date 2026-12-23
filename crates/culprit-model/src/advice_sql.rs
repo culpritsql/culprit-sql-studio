@@ -2100,7 +2100,6 @@ mod tests {
             uuid_storage: None,
             evidence_presentation: EvidenceValues {
                 storage_about: "",
-                storage_untimed: "",
                 health_empty: "",
                 generic_plan_context: "",
                 statistics_freshness: StatisticsFreshness::Unavailable,

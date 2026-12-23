@@ -139,7 +139,6 @@
   "model.when.between": "between {from} and {to}",
   "model.when.within_day": "on {day}, {from}–{to} UTC",
   "ui.beyond_time.storage.about": "Timings come from the engine's own file statistics. Each row states its scope and replica context.",
-  "ui.beyond_time.storage.untimed": "The server counts reads and writes but doesn't time them.",
   "ui.health.empty_hint": "Re-scan with a login that can read the server's statistics views to see compiles, memory grants, cache hits and connections.",
   "ui.schema_model.generated_column_missing": "The definition of a generated column is missing. Export the original table schema from the database before recreating the table.",
   "ui.schema_model.index_definition_missing": "The native definition of {index} was unavailable; export it before recreating this index.",

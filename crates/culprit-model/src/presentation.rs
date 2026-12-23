@@ -39,7 +39,6 @@ pub enum StatisticsFreshness {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 pub struct EvidencePresentation {
     pub storage_about: String,
-    pub storage_untimed: String,
     pub health_empty: String,
     pub generic_plan_context: String,
     pub statistics_freshness: StatisticsFreshness,

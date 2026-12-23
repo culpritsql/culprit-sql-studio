@@ -8308,6 +8308,7 @@
     ],
     "no_workload": null,
     "opportunities": 4,
+    "storage": null,
     "table_ddls": [
       {
         "items": [

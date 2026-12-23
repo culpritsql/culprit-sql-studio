@@ -26,6 +26,7 @@ pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_m
         index_notes: crate::analysis::indexes::notes::index_notes(snapshot, findings, engine),
         index_counting: crate::analysis::indexes::notes::index_counting(snapshot, engine),
         foreign_key_indexes: crate::analysis::indexes::notes::foreign_key_indexes(snapshot, engine),
+        storage: crate::analysis::dashboard::storage_reading(snapshot, findings, engine),
         table_ddls: crate::snapshot_table_ddls_for(snapshot, engine),
         index_usage: culprit_checks::summary::index_usage(
             engine,

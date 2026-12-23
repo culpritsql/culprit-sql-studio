@@ -523,7 +523,6 @@ static CAPABILITIES: CapabilityProfile = CapabilityProfile {
     uuid_storage: Some(UuidStorage { data_type: "uniqueidentifier", cost_context: "mssql" }),
     evidence_presentation: EvidenceValues {
         storage_about: key!("ui.beyond_time.storage.about"),
-        storage_untimed: key!("ui.beyond_time.storage.untimed"),
         health_empty: key!("ui.health.empty_hint"),
         generic_plan_context: key!("ui.plan_surface.generic_settings"),
         statistics_freshness: StatisticsFreshness::PerObject,

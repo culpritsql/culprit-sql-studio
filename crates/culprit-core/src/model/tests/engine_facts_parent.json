@@ -4,7 +4,6 @@
     "page_size_kb": 8,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
-      "storage_untimed": "ui.beyond_time.storage.untimed",
       "health_empty": "ui.health.empty_hint",
       "generic_plan_context": "ui.plan_surface.generic_settings",
       "statistics_freshness": "per-object",
@@ -146,7 +145,6 @@
     "page_size_kb": 8,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about_postgres",
-      "storage_untimed": "ui.beyond_time.storage.untimed_postgres",
       "health_empty": "ui.health.empty_hint",
       "generic_plan_context": "ui.plan_surface.generic_settings",
       "statistics_freshness": "per-table",
@@ -330,7 +328,6 @@
     "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
-      "storage_untimed": "ui.beyond_time.storage.untimed",
       "health_empty": "ui.health.empty_hint",
       "generic_plan_context": "ui.plan_surface.generic_settings",
       "statistics_freshness": "unavailable",
@@ -512,7 +509,6 @@
     "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
-      "storage_untimed": "ui.beyond_time.storage.untimed",
       "health_empty": "ui.health.empty_hint",
       "generic_plan_context": "ui.plan_surface.generic_settings",
       "statistics_freshness": "per-table",
@@ -704,7 +700,6 @@
     "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
-      "storage_untimed": "ui.beyond_time.storage.untimed",
       "health_empty": "ui.health.empty_sqlite",
       "generic_plan_context": "ui.plan_surface.generic_sqlite",
       "statistics_freshness": "unavailable",
@@ -830,7 +825,6 @@
     "page_size_kb": null,
     "evidence_presentation": {
       "storage_about": "ui.beyond_time.storage.about",
-      "storage_untimed": "ui.beyond_time.storage.untimed",
       "health_empty": "ui.health.empty_hint",
       "generic_plan_context": "ui.plan_surface.generic_settings",
       "statistics_freshness": "unavailable",

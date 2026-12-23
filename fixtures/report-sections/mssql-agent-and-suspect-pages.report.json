@@ -79,7 +79,8 @@
     "no_workload": null,
     "index_notes": [],
     "index_counting": "",
-    "foreign_key_indexes": []
+    "foreign_key_indexes": [],
+    "storage": null
   },
   "sections": [
     {

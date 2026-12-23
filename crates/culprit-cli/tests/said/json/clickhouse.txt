@@ -292,6 +292,7 @@ summary.index_counting = ""
 summary.index_notes = []
 summary.no_workload = null
 summary.opportunities = 3
+summary.storage = null
 summary.table_ddls[].items[] = {}  (all 2)
 summary.table_ddls[].original = false  (all 2)
 summary.table_ddls[].schema = "[redacted]"  (all 2)

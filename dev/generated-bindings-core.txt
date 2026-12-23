@@ -89,6 +89,7 @@ SourceReadPrerequisite.ts SourceReadQuestion.ts
 StatementEvidence.ts
 StatementQuote.ts
 StatementRuntimeDistribution.ts
+StorageReading.ts
 Subject.ts SubjectKind.ts SuspectPageRow.ts SuspectPagesScope.ts
 TableDdl.ts TableDdlItem.ts
 TableStat.ts TableStorage.ts

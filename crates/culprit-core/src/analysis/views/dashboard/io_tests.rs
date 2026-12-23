@@ -11,9 +11,9 @@ use culprit_model::{
 fn storage(report: &Report) -> culprit_model::reports::dashboard::Tile {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let source = crate::ResolvedReport::resolve(report, &roster).unwrap();
-    let readings = super::readings(source.snapshot());
+    let readings = super::readings(&report.snapshot, source.snapshot().access());
     readings.storage(
-        &super::finding_evidence(report),
+        &super::finding_evidence(&report.findings),
         culprit_model::resources::StorageIdentities::new(
             &report.snapshot.server.database,
             report.snapshot.redaction_stamps.as_ref(),
@@ -86,6 +86,45 @@ fn bound_file() -> FileIo {
     let mut file = file("data", FileKind::Data);
     file.name_token = Some(culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
     file
+}
+
+#[test]
+fn the_summary_carries_the_storage_tiles_sentence() {
+    let quick =
+        |reads: f64, read_ms: Option<f64>| FileIo { reads, read_ms, writes: 0.0, ..file("data", FileKind::Data) };
+    let native = FileIo {
+        context: FileIoContext { read: IoAccounting::CachePage, ..FileIoContext::STORAGE },
+        ..file("cache", FileKind::Data)
+    };
+    let slow = bound_file();
+    let mut flagged = storage_report(vec![slow.clone()], &[&slow]);
+    flagged.findings[0].title = "Reads take 900 ms".into();
+    let reading = |report: &Report| {
+        let roster = culprit_portable_roster::builtin_roster();
+        let source = crate::ResolvedReport::resolve(report, &roster).unwrap();
+        crate::analysis::summarize_in(&report.snapshot, &report.findings, source.snapshot().access()).storage
+    };
+    for (report, status, text) in [
+        (report(vec![quick(200.0, Some(400.0))]), TileStatus::Info, t!("view.dashboard.storage.too_little")),
+        (
+            report(vec![quick(1_000.0, Some(2_000.0))]),
+            TileStatus::Info,
+            t!("view.dashboard.storage.averages_read", read = "2 ms"),
+        ),
+        (report(vec![quick(1_000.0, None)]), TileStatus::Unavailable, t!("view.dashboard.storage.none")),
+        (
+            report(vec![file("data", FileKind::Data), native]),
+            TileStatus::Info,
+            t!("view.dashboard.storage.highest", file = "data", value = "1 ms per read"),
+        ),
+        (flagged, TileStatus::Bad, "Reads take 900 ms.".into()),
+    ] {
+        let said = reading(&report).unwrap();
+        assert_eq!((said.status, said.text.as_str()), (status, text.as_str()));
+        let tile = storage(&report);
+        assert_eq!((tile.status, tile.takeaway), (status, text));
+    }
+    assert_eq!(reading(&report(Vec::new())), None);
 }
 
 #[test]
