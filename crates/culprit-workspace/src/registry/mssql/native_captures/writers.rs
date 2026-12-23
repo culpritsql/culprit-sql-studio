@@ -428,9 +428,16 @@ fn qualifies_roles(
 }
 
 fn require_reuse_refusals(original: &Captured, pages: &Captured, focus: &PageWaitWriterFocus) -> Result<()> {
+    // The waiter comes first. A changed waiter is refused before the frame is asked, so change another request.
+    let waiter = &focus.waiter.participant.original.key;
+    let other = focus
+        .candidates
+        .iter()
+        .position(|candidate| candidate.key != *waiter)
+        .ok_or_else(|| invalid("native writer roster holds no request beside its waiter"))?;
     original.with_activity_frame(|frame| {
         let mut reused = focus.clone();
-        let candidate = &mut reused.candidates[0];
+        let candidate = &mut reused.candidates[other];
         candidate
             .key
             .request
@@ -443,16 +450,17 @@ fn require_reuse_refusals(original: &Captured, pages: &Captured, focus: &PageWai
             return Err(invalid("a coherent recycled request claim bypassed the original frame receipt"));
         }
         let mut changed = focus.clone();
-        changed.candidates[0].statement_identity.id.push_str("-changed");
+        changed.candidates[other].statement_identity.id.push_str("-changed");
         if !changed.is_valid() || changed.matches_activity_frame(frame) {
             return Err(invalid("a changed statement borrowed its earlier original request"));
         }
         Ok(())
     })?;
+    // The wait names its own page, so a question about another one isn't valid to begin with.
     let mut changed = focus.clone();
     changed.address.page_id += 1;
     changed.target.header.page_id += 1;
-    if !changed.is_valid()
+    if changed.is_valid()
         || changed.matches_page(
             pages.source()?,
             page(pages)?.ok_or_else(|| invalid("native original page missing"))?,
