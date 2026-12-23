@@ -1,6 +1,6 @@
 use super::*;
 use crate::delivery::scripted::{Machine, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
-use culprit_evidence::analytical::test_support::FixtureDomain;
+use culprit_evidence::{analytical::test_support::FixtureDomain, delivery::object_store::state::order_key};
 use culprit_protocol::DeliveryPhase;
 use std::sync::atomic::Ordering;
 use tokio::time::{sleep, sleep_until};
@@ -324,7 +324,14 @@ async fn a_scan_reaches_what_is_behind_ranges_that_the_archive_lost() {
         let healthy = &ranges[lost as usize];
         let mut store = ScriptedStore::new();
         for (place, range) in ranges.iter().enumerate().filter(|(_, range)| *range != healthy) {
-            let problem = if place % 2 == 0 { DeliveryProblem::NotReady } else { DeliveryProblem::Integrity };
+            let problem = match place % 3 {
+                0 => DeliveryProblem::NotReady,
+                1 => DeliveryProblem::Integrity,
+                _ => {
+                    store.lost_commits.insert(place as u64 + 1);
+                    continue;
+                }
+            };
             store.lost.insert(range.range_id.clone(), problem);
         }
         ranges.iter().for_each(|range| store.commit_elsewhere(range));
@@ -348,8 +355,8 @@ async fn a_scan_reaches_what_is_behind_ranges_that_the_archive_lost() {
         drop(worker);
 
         assert_eq!(warehouse.sent(&healthy.range_id).len(), 1, "{lost} lost ranges, memory full: {memory_full}");
-        let expected =
-            if memory_full { Default::default() } else { store.lost.keys().map(|id| (id.clone(), 1)).collect() };
+        let lost_ids = store.lost.keys().cloned().chain(store.lost_commits.iter().map(|order| order_key(*order)));
+        let expected = if memory_full { Default::default() } else { lost_ids.map(|id| (id, 1)).collect() };
         assert_eq!(*reported.lock().unwrap(), expected);
         let backlog = machine.analytical.health_reader().backlog().await.unwrap();
         let known = if memory_full { crate::delivery::journal::MAX_LOST } else { 2 * lost as usize };

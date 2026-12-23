@@ -18,6 +18,7 @@ use culprit_evidence::{
         contract::Contract,
         heads::DiagnosticHeadPage,
         mutations::{CommitReceipt, Fence, PreparedCommit, RecoveryWrite, StagedBatch},
+        object_store::state::order_key,
         originals::OriginalHistoryLookup,
         pending::PendingRanges,
         receipts::ReceiptPage,
@@ -64,6 +65,8 @@ pub struct ScriptedStore {
     pub replaced: AtomicBool,
     /// Manifests that the store answers for, but can't give back.
     pub lost: BTreeMap<String, DeliveryProblem>,
+    /// Commits whose index is gone, by their number.
+    pub lost_commits: BTreeSet<u64>,
     /// How often somebody opened a manifest, or looked for one.
     pub opened: AtomicUsize,
     pub refuses_next_commit: AtomicBool,
@@ -73,9 +76,9 @@ pub struct ScriptedStore {
 #[derive(Default)]
 struct Saved {
     ranges: BTreeMap<String, Manifest>,
+    /// Every commit in its order.
+    range_ids: Vec<String>,
     pending: PendingRanges,
-    head: Option<String>,
-    order: u64,
 }
 impl ScriptedStore {
     pub fn new() -> Self {
@@ -83,6 +86,7 @@ impl ScriptedStore {
             page_takes: Duration::ZERO,
             replaced: AtomicBool::new(false),
             lost: BTreeMap::new(),
+            lost_commits: BTreeSet::new(),
             opened: AtomicUsize::new(0),
             refuses_next_commit: AtomicBool::new(false),
             id: digest(b"scripted store"),
@@ -104,14 +108,16 @@ impl ScriptedStore {
         })
     }
     pub fn commits(&self) -> u64 {
-        self.saved.lock().unwrap().order
+        self.saved.lock().unwrap().order()
     }
 }
 impl Saved {
+    fn order(&self) -> u64 {
+        self.range_ids.len() as u64
+    }
     fn append(&mut self, manifest: &Manifest) {
-        self.order += 1;
-        self.pending.insert(self.order, &manifest.range_id).unwrap();
-        self.head = Some(manifest.range_id.clone());
+        self.range_ids.push(manifest.range_id.clone());
+        self.pending.insert(self.order()).unwrap();
         self.ranges.insert(manifest.range_id.clone(), manifest.clone());
     }
 }
@@ -164,7 +170,7 @@ impl RecoveryWrite<FixtureDomain> for ScriptedStore {
         }
         let mut saved = self.saved.lock().unwrap();
         assert!(!saved.ranges.contains_key(&range.manifest().range_id), "committed twice");
-        if saved.head.as_deref() != expected_head {
+        if saved.range_ids.last().map(String::as_str) != expected_head {
             return Err(DeliveryProblem::Conflict.error());
         }
         saved.append(range.manifest());
@@ -174,7 +180,7 @@ impl RecoveryWrite<FixtureDomain> for ScriptedStore {
 #[async_trait]
 impl RecoveryStore<FixtureDomain> for ScriptedStore {
     async fn checkpoint_head(&self) -> Result<Option<String>> {
-        Ok(self.saved.lock().unwrap().head.clone())
+        Ok(self.saved.lock().unwrap().range_ids.last().cloned())
     }
     async fn captured_range(&self, _: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         unreachable!()
@@ -182,10 +188,16 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let page = {
             let saved = self.saved.lock().unwrap();
-            saved.pending.page(cursor, limit, &self.id, saved.order, order)?
+            let (orders, next_cursor) = saved.pending.page(cursor, limit, &self.id, saved.order(), order)?;
+            let (lost, found) = orders.into_iter().partition::<Vec<_>, _>(|order| self.lost_commits.contains(order));
+            PendingPage {
+                range_ids: found.into_iter().map(|order| saved.range_ids[order as usize - 1].clone()).collect(),
+                lost: lost.into_iter().map(order_key).collect(),
+                next_cursor,
+            }
         };
         pause(self.page_takes).await;
-        Ok(PendingPage { range_ids: page.0, next_cursor: page.1 })
+        Ok(page)
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
         unreachable!()
@@ -197,7 +209,9 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         if self.replaced.load(Ordering::SeqCst) {
             return Err(DeliveryProblem::Fenced.error());
         }
-        self.saved.lock().unwrap().pending.retire(&publication.receipt().range_id);
+        let mut saved = self.saved.lock().unwrap();
+        let published = saved.range_ids.iter().position(|id| *id == publication.receipt().range_id).unwrap();
+        saved.pending.retire(published as u64 + 1);
         Ok(())
     }
     async fn diagnostic_heads(&self, _: Option<&str>, _: u32) -> Result<DiagnosticHeadPage> {

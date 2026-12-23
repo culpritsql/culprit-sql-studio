@@ -385,10 +385,7 @@ impl CollectorHealth {
     }
     /// What this warehouse still has to get: what delivery holds on this machine, and how many ranges the archive says.
     pub fn backlog(&self, store: &'static str, backlog: DeliveryBacklog, undelivered: u64) -> Result<()> {
-        self.with(|state| {
-            let known = state.undelivered.get_or_insert_with(|| Undelivered::new(store));
-            known.update(backlog, undelivered, Instant::now());
-        })
+        self.with(|state| state.undelivered = Some(Undelivered { store, count: undelivered, backlog }))
     }
     pub fn archive_backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.archive_backlog = Some(backlog))

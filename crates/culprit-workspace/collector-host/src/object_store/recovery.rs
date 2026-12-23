@@ -4,6 +4,9 @@ use culprit_evidence::delivery::heads::DiagnosticHeadPage;
 use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_model::error::{FailureClass, IoFailure};
 
+/// As many requests as a transport sends side by side, so other work gets its turn between two groups.
+const READ_TOGETHER: usize = 8;
+
 #[async_trait]
 impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
     fn silence(&self) -> Option<ArchiveSilence> {
@@ -65,8 +68,18 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let (root, _) = self.root().await?;
         let committed = root.head.as_ref().map_or(0, |head| head.order);
-        let (range_ids, next_cursor) = root.pending.page(cursor, limit, self.reader.id(), committed, order)?;
-        Ok(PendingPage { range_ids, next_cursor })
+        let (orders, next_cursor) = root.pending.page(cursor, limit, self.reader.id(), committed, order)?;
+        let (mut range_ids, mut lost) = (vec![], vec![]);
+        for group in orders.chunks(READ_TOGETHER) {
+            let read = group.iter().map(|order| self.range_at(*order, &root));
+            for (order, range_id) in group.iter().zip(futures_util::future::join_all(read).await) {
+                match range_id {
+                    Err(error) if is_lost(&error) => lost.push(order_key(*order)),
+                    range_id => range_ids.push(range_id?),
+                }
+            }
+        }
+        Ok(PendingPage { range_ids, lost, next_cursor })
     }
     async fn pending_diagnostic_inputs(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
         let (root, _) = self.root().await?;
@@ -115,7 +128,7 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         }
         // Commits wait for the root, but not for this.
         let saved = self.saved_range_index(&receipt.range_id).await?;
-        self.update_root(|root| {
+        let retire = |root: &mut Root| {
             root.require_owner(fence)?;
             let index = root
                 .committed(&receipt.range_id, saved.clone())?
@@ -123,10 +136,11 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
             if index.manifest_digest != receipt.manifest_digest {
                 return Err(locate_error!(integrity(), "delivery.object_store.retire.manifest_matches"));
             }
-            root.pending.retire(&receipt.range_id);
-            Ok(())
-        })
-        .await
+            root.pending.retire(index.order);
+            Ok(index.order)
+        };
+        self.numbers.forget(self.update_root(retire).await?);
+        Ok(())
     }
 }
 #[async_trait]
@@ -224,6 +238,7 @@ impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
             append::<P>(root, manifest, range.digest())
         };
         let index = self.update_root(append).await?;
+        self.numbers.keep(index.order, &index.range_id);
         // The root already authorizes recovery even if an index write is interrupted.
         self.write_indexes(&index, Some(manifest)).await?;
         Ok(self.receipt(&index))
@@ -290,6 +305,14 @@ fn append<P: RecoveryPolicy>(
 }
 
 impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
+    async fn range_at(&self, order: u64, root: &Root) -> Result<String> {
+        if let Some(known) = self.numbers.range_id(order) {
+            return Ok(known);
+        }
+        let range_id = self.index_at(order, root).await?.range_id;
+        self.numbers.keep(order, &range_id);
+        Ok(range_id)
+    }
     async fn original_pointer(&self, hash: &str) -> Result<OriginalHistoryPointer> {
         use culprit_evidence::delivery::originals::MAX_POINTER_BYTES;
         let object = self

@@ -1930,6 +1930,7 @@ prefixes = [
   "evidence.cli.",
 ]
 keys = [
+  "evidence.archive.other_format",
   "evidence.captured_plans",
   "evidence.deadlock_sample",
   "evidence.deadlocks.database_scope",

@@ -5,6 +5,7 @@ use culprit_evidence::analytical::{
     catalog::PhysicalCatalog,
     test_support::{FixtureDomain, FixtureRecovery, JsonProjection},
 };
+use culprit_evidence::delivery::{object_store::read_json, recovery::PendingPage};
 use culprit_model::ErrorDetail;
 
 struct FixturePolicy;
@@ -48,6 +49,12 @@ fn problem<T>(result: Result<T>) -> DeliveryProblem {
         Some(ErrorDetail::Delivery(problem)) => problem,
         other => panic!("expected a delivery problem, not {other:?}"),
     }
+}
+
+async fn listed(store: &Store) -> Vec<String> {
+    let page = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
+    assert_eq!((page.lost, page.next_cursor), (vec![], None));
+    page.range_ids
 }
 
 #[tokio::test]
@@ -138,8 +145,82 @@ async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_o
     }
 
     let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    assert_eq!(listed(&store).await, [head.clone()], "the root names it");
     stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
     assert_eq!(saved(), written);
+    assert_eq!(listed(&store).await, [head.clone(), second.manifest().range_id.clone()]);
+}
+
+#[tokio::test]
+async fn a_range_is_listed_from_the_moment_that_the_root_names_it_and_only_once() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let range = prepared(root.path(), 1);
+    let (contract, batch) = (range.manifest().contract.clone(), &range.manifest().batches[0]);
+    let store = Store::create(FileObjects::at(&files), contract.clone()).await.unwrap();
+    store.acquire().await.unwrap();
+    // The process dies when the archive has everything but the new root.
+    let staged = store.stage(&batch.into(), &range.batch_path(batch)).await.unwrap();
+    store.prepare(range.manifest(), &[staged]).await.unwrap();
+    drop(store);
+
+    let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
+    assert_eq!(listed(&store).await, Vec::<String>::new(), "the queue still has it");
+    let owner = store.acquire().await.unwrap();
+    for _again in 0..2 {
+        stage_and_commit(&store, &owner, None, &range).await.unwrap();
+        assert_eq!(listed(&store).await, [range.manifest().range_id.clone()]);
+    }
+}
+
+#[tokio::test]
+async fn with_little_memory_the_list_is_only_slower_and_a_lost_index_is_named_and_hides_no_other() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let ranges = [1, 2, 3, 4, 5, 6].map(|sequence| prepared(root.path(), sequence));
+    let ids = ranges.each_ref().map(|range| range.manifest().range_id.clone());
+    let objects = FileObjects::at(&files);
+    let mut store = Store::create(objects.clone(), ranges[0].manifest().contract.clone()).await.unwrap();
+    store.numbers.room = 2;
+    let owner = store.acquire().await.unwrap();
+    for (at, range) in ranges.iter().enumerate() {
+        stage_and_commit(&store, &owner, at.checked_sub(1).map(|before| ids[before].as_str()), range).await.unwrap();
+    }
+    let key = |order: usize| format!("commits/{order:020}.json");
+    objects.take_reads();
+    assert_eq!(listed(&store).await, ids);
+    let read = [key(3), key(4), key(5), ROOT_KEY.into()].map(|key| (key, 1));
+    assert_eq!(objects.take_reads(), read, "it knows two, and the root names the newest");
+
+    // A read that fails says nothing about the range, so the whole page has to come again.
+    std::fs::remove_file(files.join(key(3))).unwrap();
+    std::fs::create_dir(files.join(key(3))).unwrap();
+    let failed = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await;
+    assert_eq!(problem(failed), DeliveryProblem::Transport);
+    std::fs::remove_dir(files.join(key(3))).unwrap();
+    std::fs::copy(files.join(key(5)), files.join(key(4))).unwrap();
+    let page = store.pending_ranges(None, 5, RecoveryOrder::NewestFirst).await.unwrap();
+    let next = page.next_cursor.clone();
+    let found = [5, 4, 1].map(|at| ids[at].clone()).to_vec();
+    assert_eq!(page, PendingPage { range_ids: found, lost: vec![key(4), key(3)], next_cursor: next.clone() });
+    let page = store.pending_ranges(next.as_deref(), 5, RecoveryOrder::NewestFirst).await.unwrap();
+    assert_eq!(page.range_ids, [ids[0].clone()]);
+}
+
+#[tokio::test]
+async fn an_archive_in_another_format_is_refused_by_name_and_left_as_it_is() {
+    let root = tempfile::tempdir().unwrap();
+    let files = root.path().join("recovery");
+    let contract = prepared(root.path(), 1).manifest().contract.clone();
+    drop(Store::create(FileObjects::at(&files), contract.clone()).await.unwrap());
+    let mut old: serde_json::Value = serde_json::from_slice(&std::fs::read(files.join(ROOT_KEY)).unwrap()).unwrap();
+    // The first format had no number.
+    old.as_object_mut().unwrap().remove("format").unwrap();
+    std::fs::write(files.join(ROOT_KEY), old.to_string()).unwrap();
+    let refused = Store::open(FileObjects::at(&files), contract).await.err().unwrap();
+    assert!(refused.message.contains("another version of the collector"), "{refused:?}");
+    assert_eq!(problem::<()>(Err(refused)), DeliveryProblem::UnsupportedSchema);
+    assert_eq!(std::fs::read(files.join(ROOT_KEY)).unwrap(), old.to_string().as_bytes());
 }
 
 #[tokio::test]
@@ -158,6 +239,41 @@ async fn the_next_range_does_not_wait_for_a_lost_manifest_whose_indexes_a_crash_
     let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
     stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
     assert_eq!(store.load(&second.manifest().range_id).await.unwrap(), *second.manifest());
+}
+
+/// An archive that has committed this many ranges, none of which the warehouse has.
+async fn after_an_outage(objects: &Arc<FileObjects>, contract: &Contract, commits: u64) -> (Store, CommitIndex) {
+    drop(Store::create(objects.clone(), contract.clone()).await.unwrap());
+    let (mut root, etag) = read_json::<Root>(&**objects, ROOT_KEY, MAX_ROOT_BYTES).await.unwrap().unwrap();
+    for order in 1..=commits {
+        root.pending.insert(order).unwrap();
+    }
+    let [range_id, manifest_digest, previous] = [commits, 0, commits - 1].map(|made_up| digest(&made_up.to_le_bytes()));
+    let head = CommitIndex {
+        store_id: root.store_id.clone(),
+        order: commits,
+        range_id,
+        manifest_digest,
+        high_sequence: commits,
+        previous: Some(previous),
+    };
+    (root.epoch, root.token) = (1, Some("before".into()));
+    (root.head, root.indexed_order, root.high_sequence) = (Some(head.clone()), commits, commits);
+    let bytes = encode(&root, MAX_ROOT_BYTES).unwrap();
+    objects.put(ROOT_KEY, bytes, WriteCondition::Matches(&etag)).await.unwrap();
+    (Store::open(objects.clone(), contract.clone()).await.unwrap(), head)
+}
+
+#[tokio::test]
+async fn an_archive_takes_the_next_capture_however_many_the_warehouse_does_not_have() {
+    let root = tempfile::tempdir().unwrap();
+    let next = prepared(root.path(), 1);
+    let objects = FileObjects::at(&root.path().join("recovery"));
+    let (store, head) = after_an_outage(&objects, &next.manifest().contract, 20_000).await;
+    let owner = store.acquire().await.unwrap();
+    stage_and_commit(&store, &owner, Some(&head.range_id), &next).await.unwrap();
+    let newest = store.pending_ranges(None, 1, RecoveryOrder::NewestFirst).await.unwrap();
+    assert_eq!(newest.range_ids, [next.manifest().range_id.clone()]);
 }
 
 #[tokio::test]

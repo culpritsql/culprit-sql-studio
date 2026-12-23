@@ -97,6 +97,41 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
 }
 
 #[tokio::test]
+async fn ranges_that_finish_out_of_order_leave_the_list_one_by_one_whatever_a_crash_interrupts() {
+    let root = tempfile::tempdir().unwrap();
+    let blobs = Arc::new(MemoryBlobs::default());
+    let mut store = Arc::new(ObjectRecoveryStore::create(blobs.clone(), contract()).await.unwrap());
+    let mut fence = store.acquire().await.unwrap();
+    let (mut head, mut ranges) = (None, vec![]);
+    for sequence in 1..=3 {
+        let range = prepared(root.path(), sequence);
+        ranges.push(stage_and_commit(&*store, &fence, head.as_deref(), &range).await.unwrap());
+        head = Some(range.manifest().range_id.clone());
+    }
+    let mut left = ranges.iter().map(|range| range.manifest().range_id.clone()).collect::<Vec<_>>();
+    // The warehouse has the second range first. Each time, one crash comes before the root's write and one after it.
+    for (at, after_write) in [(1, false), (1, true), (2, false), (2, true), (0, false), (0, true)] {
+        let warehouse = tempfile::tempdir().unwrap();
+        let publication = publish(warehouse.path(), store.clone(), &ranges[at]).await;
+        blobs.fail(ROOT_KEY, after_write);
+        store.retire(&fence, &publication).await.err().unwrap();
+        if after_write {
+            left.retain(|id| id != &ranges[at].manifest().range_id);
+        }
+        store = Arc::new(ObjectRecoveryStore::open(blobs.clone(), contract()).await.unwrap());
+        fence = store.acquire().await.unwrap();
+        assert_eq!(store.undelivered(), left.len() as u64);
+        for order in [RecoveryOrder::OldestFirst, RecoveryOrder::NewestFirst] {
+            let page = store.pending_ranges(None, 128, order).await.unwrap();
+            assert!(page.lost.is_empty());
+            assert_eq!(page.range_ids.len(), left.len());
+            assert!(left.iter().all(|id| page.range_ids.contains(id)), "{at} {after_write}");
+        }
+    }
+    assert!(left.is_empty());
+}
+
+#[tokio::test]
 async fn committed_capabilities_are_reused_within_one_process_but_not_across_stores_or_restart() {
     use crate::collector::delivery::committed_cache::CommittedRangeCache;
     let root = tempfile::tempdir().unwrap();

@@ -1252,6 +1252,7 @@ dependencies = [
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",

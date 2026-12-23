@@ -1294,8 +1294,9 @@ ends. A window above five minutes moves the next attempt to a minute after it en
 minutes.
 
 On `/metrics`, `culprit_collector_undelivered_ranges` counts the archived ranges that aren't in the warehouse. It stays
-level while delivery keeps up, and grows for as long as it falls behind. It can reach 20,000. The archive then takes no
-more captures until the warehouse has some of them.
+level while delivery keeps up, and grows for as long as it falls behind. `culprit_collector_delivery_pending_ranges`
+counts those that delivery holds on this machine: 100,000 ranges or 256 MiB of manifests at most. In a very long outage
+the others wait in the archive until there is room.
 
 To keep the Event Grid route, configure its staging identity and container explicitly:
 
@@ -2258,11 +2259,11 @@ leaves room for both. The collector doesn't check its memory limit when it start
 Native archive commits precede analytical dispatch. Successful upload alone does not publish a range: readback
 must establish exact distinct row membership and every projected field, then the exact completion record. Verified
 publication removes the range from the remote unfinished index; native history and captured-range receipts remain.
-Cold recovery therefore follows unfinished work instead of replaying years of published history. The index is bounded
-at 20,000 ranges per namespace; exhaustion stops new remote commits and eventually source admission through quota.
-Every capture counts, and so do its connection record and its diagnosis. Five databases with 23 schedules each leave
-about 79 ranges a minute, so without the warehouse the index is full after about 4 hours and 15 minutes. The default
-outbox then covers about another hour and a half. From 5,000 ranges on, `/ready` says how much time is left.
+Cold recovery therefore follows unfinished work instead of replaying years of published history. The index keeps rows
+of commit numbers, and an outage of the warehouse is one row, however long it lasts. So the collector goes on for as
+long as the archive's storage has room, and delivers the oldest ranges first afterwards. The index is bounded at 20,000
+rows per namespace. Only that many ranges that were set aside one by one can fill it; then new remote commits stop, and
+eventually source admission through quota. From 5,000 undelivered ranges on, `/ready` names the warehouse.
 One native range is limited to 100,000 exported records and 1 GiB; background configuration rejects source budgets
 that could exceed the record envelope. These are hard bounds, not measured throughput or memory guarantees.
 
@@ -2490,7 +2491,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `reads-late` | 200 | Some schedules are overdue, but the collector is still running: it reads other databases, or it waits until a read is allowed again. |
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
-| `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. At 20,000 the archive takes no more. The text names the warehouse and says how much time is left, as far as the growth of the last hour shows it. |
+| `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `analysis-failed` | 200 | Analyses have failed. |

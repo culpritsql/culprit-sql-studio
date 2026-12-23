@@ -21,7 +21,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
             culprit_core::evidence::settled_diagnostic_parent(&native.manifest().source),
         )
         .unwrap();
-    pending.retire(&native.manifest().range_id);
+    pending.retire(1);
     assert!(pending.page(None, 1, &store, 1, RecoveryOrder::OldestFirst).unwrap().0.is_empty());
     assert_eq!(pending.diagnostic_page(None, 1, &store, 1).unwrap().0, vec![native.manifest().range_id.clone()]);
     pending
@@ -38,10 +38,7 @@ fn publication_and_initial_analysis_have_distinct_views_of_one_atomic_index() {
         )
         .unwrap();
     assert!(pending.diagnostic_page(None, 1, &store, 2).unwrap().0.is_empty());
-    assert_eq!(
-        pending.page(None, 1, &store, 2, RecoveryOrder::OldestFirst).unwrap().0,
-        vec![derived.manifest().range_id.clone()]
-    );
+    assert_eq!(pending.page(None, 1, &store, 2, RecoveryOrder::OldestFirst).unwrap().0, vec![2]);
 }
 
 #[test]
@@ -87,7 +84,7 @@ fn another_controller_version_cannot_acknowledge_the_current_native_obligation()
         )
         .unwrap();
     assert!(pending.diagnostic_input_pending(&reference).unwrap());
-    pending.retire(&native.manifest().range_id);
+    pending.retire(1);
     assert_eq!(pending.diagnostic_page(None, 1, &store, 2).unwrap().0, [native.manifest().range_id.clone()]);
     pending
         .observe(

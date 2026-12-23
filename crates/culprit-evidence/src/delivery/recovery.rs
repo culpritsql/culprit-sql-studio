@@ -108,6 +108,8 @@ pub enum RecoveryOrder {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPage {
     pub range_ids: Vec<String>,
+    /// Commits whose index the archive has lost, by its key. Nothing else says which ranges these were.
+    pub lost: Vec<String>,
     pub next_cursor: Option<String>,
 }
 #[derive(Clone)]

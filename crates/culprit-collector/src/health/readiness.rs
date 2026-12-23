@@ -105,7 +105,7 @@ impl State {
             None => reasons.push(Reason::new(ReasonCode::Starting, t!("collector.ready.starting"))),
         }
         reasons.extend(self.outbox_reasons(now));
-        reasons.extend(self.undelivered.as_ref().and_then(|undelivered| undelivered.reason(now)));
+        reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
         reasons.extend(self.held_groups(now));
         reasons.extend(self.late_reads(now));
         if self.stale_input.is_some() {

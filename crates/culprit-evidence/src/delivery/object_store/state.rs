@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub const ROOT_KEY: &str = "recovery.json";
 pub const MAX_ROOT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_INDEX_BYTES: usize = 2048;
+/// Goes up whenever a collector would misread the root of the one before it.
+pub const ROOT_FORMAT: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -36,11 +38,14 @@ impl CommitIndex {
         format!("ranges/{}.json", self.range_id)
     }
     pub fn order_key(&self) -> String {
-        format!("commits/{:020}.json", self.order)
+        order_key(self.order)
     }
     pub fn manifest_key(&self) -> String {
         manifest_key(&self.manifest_digest)
     }
+}
+pub fn order_key(order: u64) -> String {
+    format!("commits/{order:020}.json")
 }
 pub fn manifest_key(digest: &str) -> String {
     format!("manifests/{digest}.json")
@@ -49,6 +54,7 @@ pub fn manifest_key(digest: &str) -> String {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
+    pub format: u32,
     pub store_id: String,
     pub contract: Contract,
     pub epoch: u64,
@@ -69,6 +75,7 @@ impl Root {
                 .map_err(|_| locate_error!(integrity()))?,
         );
         Ok(Self {
+            format: ROOT_FORMAT,
             store_id,
             contract,
             epoch: 0,

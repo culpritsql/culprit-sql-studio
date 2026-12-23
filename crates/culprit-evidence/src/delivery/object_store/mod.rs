@@ -48,15 +48,14 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
     }
     pub async fn open(transport: Arc<dyn ObjectReadTransport>, contract: Contract) -> Result<Self> {
         contract.validate()?;
-        let (root, _) = read_json::<Root>(&*transport, ROOT_KEY, MAX_ROOT_BYTES)
-            .await?
-            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
+        let (root, _) =
+            read_root(&*transport).await?.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         root.validate(&contract)?;
         Ok(Self { id: root.store_id, contract, transport, domain: std::marker::PhantomData })
     }
     /// Every other object hangs on this one. Without it the archive as a whole isn't there, so a caller waits for it.
     pub async fn root(&self) -> Result<(Root, String)> {
-        let (root, etag) = read_json::<Root>(&*self.transport, ROOT_KEY, MAX_ROOT_BYTES)
+        let (root, etag) = read_root(&*self.transport)
             .await?
             .ok_or_else(|| locate_error!(DeliveryProblem::Transport.error(), "evidence.committed_root.missing"))?;
         root.validate(&self.contract)?;
@@ -75,6 +74,16 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
         let index = read_json::<CommitIndex>(&*self.transport, key, MAX_INDEX_BYTES).await?.map(|(index, _)| index);
         index.iter().try_for_each(|index| index.validate(&self.id))?;
         Ok(index)
+    }
+    /// Which range was this commit. The newest one may still lack its index, but the root names it.
+    pub async fn index_at(&self, order: u64, root: &Root) -> Result<CommitIndex> {
+        let index = match root.head.as_ref().filter(|head| head.order == order) {
+            Some(head) => Some(head.clone()),
+            None => self.index(&order_key(order), root).await?,
+        };
+        index
+            .filter(|index| index.order == order)
+            .ok_or_else(|| locate_error!(integrity(), "evidence.commit_index.of_this_order"))
     }
     pub async fn saved_range_index(&self, range_id: &str) -> Result<Option<CommitIndex>> {
         let index = self.saved_index(&format!("ranges/{range_id}.json")).await?;
@@ -210,11 +219,37 @@ pub fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+/// The format comes first, because nothing else in the root of another collector means what it says here.
+async fn read_root(transport: &dyn ObjectReadTransport) -> Result<Option<(Root, String)>> {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(default)]
+        format: u32,
+    }
+    let Some((bytes, etag)) = read_object(transport, ROOT_KEY, MAX_ROOT_BYTES).await? else { return Ok(None) };
+    if parse::<Header>(&bytes)?.format != ROOT_FORMAT {
+        let message = culprit_model::message!("evidence.archive.other_format");
+        let refused = DeliveryProblem::UnsupportedSchema.error().with_message(message);
+        return Err(locate_error!(refused, "evidence.recovery_root.format"));
+    }
+    Ok(Some((parse(&bytes)?, etag)))
+}
 pub async fn read_json<T: DeserializeOwned>(
     transport: &dyn ObjectReadTransport,
     key: &str,
     limit: usize,
 ) -> Result<Option<(T, String)>> {
+    let Some((bytes, etag)) = read_object(transport, key, limit).await? else { return Ok(None) };
+    Ok(Some((parse(&bytes)?, etag)))
+}
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json"))
+}
+async fn read_object(
+    transport: &dyn ObjectReadTransport,
+    key: &str,
+    limit: usize,
+) -> Result<Option<(Vec<u8>, String)>> {
     let Some(value) = transport.get(key).await? else {
         return Ok(None);
     };
@@ -222,10 +257,7 @@ pub async fn read_json<T: DeserializeOwned>(
         return Err(locate_error!(integrity(), "evidence.recovery_object.etag"));
     }
     let etag = value.etag.clone();
-    let bytes = read_bytes(value, limit).await?;
-    let parsed =
-        serde_json::from_slice(&bytes).map_err(|_| locate_error!(integrity(), "evidence.recovery_object.json"))?;
-    Ok(Some((parsed, etag)))
+    Ok(Some((read_bytes(value, limit).await?, etag)))
 }
 pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> {
     if value.bytes > limit as u64 {

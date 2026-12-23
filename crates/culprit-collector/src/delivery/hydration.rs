@@ -9,8 +9,8 @@ use super::recovery::{RecoveryStore, is_lost};
 use super::worker::{Report, fatal};
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryOrder;
-use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_model::{Result, locate_error};
 use culprit_protocol::{DeliveryPhase, RangeDomain};
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
@@ -81,6 +81,10 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
             None if now < self.next_scan => return Ok(()),
             None => {
                 let mut page = store.pending_ranges(self.cursor.as_deref(), DISCOVERY_PAGE, self.order).await?;
+                for index in &page.lost {
+                    let lost = DeliveryProblem::Integrity.error();
+                    pass_over(journal, index, locate_error!(lost, "delivery.archive.commit_index"), report).await?;
+                }
                 loop {
                     let Some(id) = journal.first_unknown(page.range_ids.clone()).await? else {
                         self.finish_page(page.next_cursor, now);
@@ -89,9 +93,7 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
                     match culprit_evidence::delivery::recovery::reopen(store, &id).await {
                         // It stays on the list, so the ranges behind it can't wait for it.
                         Err(error) if is_lost(&error) => {
-                            if journal.pass_over(&id, &error).await? {
-                                report.emit(Some(&unread(&id, DeliveryPhase::Committed)), Err(error))?;
-                            }
+                            pass_over(journal, &id, error, report).await?;
                             page.range_ids.retain(|other| *other != id);
                         }
                         range => break range?,
@@ -115,6 +117,19 @@ impl<D: RangeDomain + PartialEq> Lane<D> {
             self.next_scan = now.saturating_add(DISCOVERY_INTERVAL_MS);
         }
     }
+}
+
+/// The archive can't give it back. That is said once.
+async fn pass_over(
+    journal: &DeliveryJournal,
+    id: &str,
+    error: culprit_model::Error,
+    report: &Report<'_>,
+) -> Result<()> {
+    if journal.pass_over(id, &error).await? {
+        report.emit(Some(&unread(id, DeliveryPhase::Committed)), Err(error))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -65,6 +65,7 @@
   "artifact.ui.slice": "This is a payload slice, not a complete SQL statement or plan.",
   "artifact.ui.title": "Original SQL and plans",
   "artifact.ui.unavailable": "This original payload is unavailable or restricted.",
+  "evidence.archive.other_format": "The archive was written by another version of the collector. Give this version a new, empty archive.",
   "evidence.captured_plans": "Captured plans were inspected. Actual rows, timing and runtime-only problems are assessed only where that plan records them.",
   "evidence.cli.about": "Read or analyze a committed capture without contacting a source database",
   "evidence.cli.activity_page_waits_only": "An activity range can be used only with page-wait analysis.",

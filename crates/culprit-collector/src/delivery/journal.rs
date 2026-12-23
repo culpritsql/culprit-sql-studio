@@ -24,8 +24,7 @@ const JOURNAL_VERSION: i64 = 6;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
-/// The archive lists no more unfinished ranges than this.
-pub(super) const MAX_LOST: usize = culprit_evidence::delivery::pending::MAX_PENDING_RANGES;
+pub(super) const MAX_LOST: usize = 20_000;
 // Keep room for mutable proof progress and bounded WAL work while target hydration is backpressured.
 #[doc(hidden)]
 pub const MAX_IMMUTABLE_BYTES: u64 = JOURNAL_PAGES as u64 * 4096 / 2;

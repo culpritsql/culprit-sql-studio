@@ -2,6 +2,7 @@
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod files;
+mod numbers;
 mod recovery;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,7 @@ pub struct ObjectRecoveryStore<P: RecoveryPolicy> {
     /// The newest commit has its indexes. Until this owner knows it, the next commit looks after them.
     indexed: AtomicBool,
     undelivered: AtomicU64,
+    numbers: numbers::CommitNumbers,
 }
 
 impl<P: RecoveryPolicy> std::ops::Deref for ObjectRecoveryStore<P> {
@@ -86,8 +88,8 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
 
     fn new(reader: TypedRecoveryReader<P::Domain>, transport: Arc<Watched>) -> Self {
-        let (kept_root, indexed, undelivered) = Default::default();
-        Self { reader, transport, kept_root, indexed, undelivered }
+        let (kept_root, indexed, undelivered, numbers) = Default::default();
+        Self { reader, transport, kept_root, indexed, undelivered, numbers }
     }
     /// How many ranges the warehouse didn't have when this owner last wrote the root, which it does before anything
     /// else. Asks nobody, so an archive that is silent holds nobody up.
