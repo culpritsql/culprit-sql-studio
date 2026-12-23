@@ -51,13 +51,11 @@ impl MemoryBlobs {
         self.0.lock().unwrap().objects.get_mut(&format!("diagnostic-originals/{hash}.json")).unwrap().bytes =
             b"{}".to_vec();
     }
-    #[cfg(test)]
-    pub(super) fn fail(&self, key: &str, after_write: bool) {
+    pub fn fail(&self, key: &str, after_write: bool) {
         let kind = if after_write { FaultKind::AnswerLost } else { FaultKind::NotWritten };
         self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind });
     }
-    #[cfg(test)]
-    pub(super) fn repeat_write(&self, key: &str) {
+    pub fn repeat_write(&self, key: &str) {
         self.0.lock().unwrap().fault = Some(Fault { key: key.into(), kind: FaultKind::Repeated });
     }
     fn write(&self, key: &str, bytes: Vec<u8>, condition: WriteCondition<'_>) -> Result<ObjectWrite> {
