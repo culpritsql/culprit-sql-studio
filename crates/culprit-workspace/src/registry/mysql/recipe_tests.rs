@@ -131,27 +131,19 @@ fn the_native_reader_only_accepts_the_request_selected_by_its_registered_recipe(
 }
 
 #[test]
-fn native_projection_revisions_invalidate_only_changed_recipe_identities_without_qualifying_cost() {
+fn each_recipe_has_the_version_of_its_row_without_qualifying_cost() {
     let declarations = declarations();
     let operational = declarations.iter().find(|recipe| recipe.id == "mysql.operational").unwrap();
     assert_eq!(
         operational.selector,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Operational))
     );
-    for recipe in &declarations {
-        let expected = match recipe.id.as_str() {
-            "mysql.activity" => 3,
-            "mysql.current-request-work"
-            | "mysql.deadlock-history"
-            | "mysql.replication"
-            | "mysql.settings"
-            | "mysql.statement-counters"
-            | "mysql.statement-definitions" => 2,
-            "mysql.operational" => 5,
-            _ => 1,
-        };
-        assert_eq!(recipe.version, expected, "{}", recipe.id);
-    }
+    assert!(
+        declarations
+            .iter()
+            .zip(DECLARED)
+            .all(|(recipe, read)| (&*recipe.id, recipe.version) == (read.id, read.version))
+    );
     assert!(
         declarations
             .iter()

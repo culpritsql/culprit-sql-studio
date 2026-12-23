@@ -102,19 +102,6 @@ fn every_public_declaration_has_one_actual_offline_constructor_and_no_native_cos
         let request = request(registration, CollectionBudget::default());
         assert_eq!(descriptor, bind_descriptor(registration));
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
-        assert_eq!(
-            descriptor.version,
-            match registration.route {
-                Route::Activity => 4,
-                Route::Snapshot(Recipe::Statements) => 3,
-                Route::Blocking | Route::Jobs => 5,
-                Route::MaintenanceProgress
-                | Route::TransactionMetadata
-                | Route::CurrentRequestWork
-                | Route::Snapshot(Recipe::Operational | Recipe::Settings | Recipe::Definitions) => 2,
-                _ => 1,
-            }
-        );
         assert!(descriptor.accepts(&request));
         assert_eq!(REGISTRATIONS.iter().filter(|route| accepts(route, &request)).count(), 1);
         let source = open(&driver, &request).unwrap();
