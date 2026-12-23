@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from ipaddress import IPv4Network
 import re
 import secrets
+import tempfile
 import time
 
 
@@ -85,7 +86,8 @@ class PostgresReplication:
   --create-slot --slot="$CULPRIT_REPLICATION_SLOT" --checkpoint=fast --no-password
 exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
 '''
-        standby.launch_configuration = (environment, ["-euc", bootstrap, "--", *standby_options])
+        standby.launch_configuration = (environment, ["-euc", bootstrap, "--", "-c",
+                                                      "shared_preload_libraries=pg_stat_statements", *standby_options])
 
     def __enter__(self):
         try:
@@ -97,6 +99,8 @@ exec postgres -D "$PGDATA" -c "cluster_name=$CULPRIT_REPLICATION_MARKER" "$@"
                                        "sh", "-c", 'cat >> "$PGDATA/pg_hba.conf"'],
                                       input="\nhost replication postgres all scram-sha-256\n")
             self.primary.sql("SELECT pg_reload_conf();", database="postgres")
+            # The collector reads the statement counters by default, and the standby gets the extension from the primary.
+            self.primary.sql("CREATE EXTENSION pg_stat_statements;")
             self.stack.enter_context(self.standby)
             self.wait_for_stream()
             return self
@@ -162,7 +166,9 @@ class PostgresReadableRecovery(PostgresReplication):
                 features = ("postgres-native-tests",)
                 if selection.startswith("source_host::"):
                     features += ("store-adx", "recovery-azure", "auth-azure")
-            self.primary.test(crate, selection, library=True, environment=environment, test_features=features)
+            with tempfile.TemporaryDirectory(prefix="culprit-postgres-") as directory:
+                self.primary.test(crate, selection, library=True, test_features=features,
+                                  environment=environment | {"CULPRIT_NATIVE_SAFETY_RECEIPT_DIR": directory})
 
 
 class MySqlReplication:

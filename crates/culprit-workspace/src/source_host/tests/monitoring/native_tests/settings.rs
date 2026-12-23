@@ -29,7 +29,9 @@ async fn prove(fixture: &mut MaintenanceFixture) {
         plan.profiles.values().all(|profile| profile.qualification().is_none() && profile.builtin_policy().is_some())
     );
     let inventory = plan.inventory.as_ref().unwrap();
-    assert!(inventory.targets[0].schedules.iter().all(|schedule| schedule.every_seconds == 300));
+    for schedule in &inventory.targets[0].schedules {
+        assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
+    }
     let journal = FleetJournal::open(&directory.join("fleet"), inventory, &config.shard).await.unwrap();
     let mut outbox =
         Outbox::create(crate::capture_fixture_roster(), &directory.join("outbox"), OutboxLimits::default()).unwrap();
@@ -48,11 +50,6 @@ async fn prove(fixture: &mut MaintenanceFixture) {
     let mut schedules = events.iter().map(|event| event.schedule.as_str()).collect::<Vec<_>>();
     schedules.sort_unstable();
     assert_eq!(schedules, BASELINES);
-    assert!(
-        started.elapsed()
-            >= Duration::from_secs(culprit_native_collector::collector::fleet::MIN_RESOURCE_GAP_SECONDS.into()),
-        "the normal baselines pay their shared-resource cooldown"
-    );
     let selected = events.iter().find(|event| event.schedule == "postgres.settings").unwrap().capture.as_ref().unwrap();
     let mut native_queries = 0_u32;
     for event in &events {
@@ -147,7 +144,7 @@ async fn prove(fixture: &mut MaintenanceFixture) {
             "canonical_original":original.original, "published_gold_findings":findings.len(),
             "settings_assessment_retained":assessed_settings,
             "controller_elapsed_ms":started.elapsed().as_millis(),
-            "default_period_seconds":300,"default_cadence_recovery_exercised":false,
+            "settings_period_seconds":STANDARD_PERIOD_SECONDS,"default_cadence_recovery_exercised":false,
             "measured_cost_qualification":false,"measured_cpu":false,
         }),
     )

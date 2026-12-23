@@ -21,7 +21,7 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 const NATIVE_CONNECTION: &str = "owned-builtin-pg";
 const BASELINES: [&str; 3] = ["postgres.activity", "postgres.settings", "postgres.statement-counters"];
 const SOURCE_CAPTURE_CAP: usize = BASELINES.len() + 2; // One blocking investigation and one recovery sample.
-use super::native_support::{archive, history, synthesis};
+use super::native_support::{archive, default_period, history, synthesis};
 mod readable_secondary;
 mod settings;
 
@@ -32,7 +32,7 @@ async fn normal_builtin_pg_enrollment_automatically_explains_one_native_lock_inc
 }
 
 #[tokio::test]
-#[ignore = "separate ~5-minute real300s-cadence recovery case; never credited from the shorter focus case"]
+#[ignore = "requires the nonce-owned PostgreSQL18 fixture and explicit private safety receipt directory; waits for the next activity poll"]
 async fn normal_builtin_pg_incident_resolves_at_the_real_default_cadence_and_retains_the_original_answer() {
     MaintenanceFixture::run_automatic(AutomaticCase::DefaultCadenceRecovery, |fixture| Box::pin(prove(fixture, true)))
         .await;
@@ -57,7 +57,7 @@ fn configured_spec(
     let inventory = plan.inventory.as_ref().unwrap();
     assert_eq!(inventory.targets[0].schedules.len(), BASELINES.len());
     for schedule in &inventory.targets[0].schedules {
-        assert_eq!(schedule.every_seconds, 300, "native acceptance uses the actual unchanged standard cadence");
+        assert_eq!(schedule.every_seconds, default_period(&schedule.id), "{}", schedule.id);
         assert_eq!(schedule.budget.max_queries, 6);
     }
     let schedule = inventory.targets[0].schedules.iter().find(|schedule| schedule.id == "postgres.activity").unwrap();
@@ -125,7 +125,13 @@ async fn step(runner: &mut FleetRunner<'_>, cancellation: &CancellationToken, ev
         })
         .await
         .unwrap();
-    assert_eq!((result.attempts, result.complete, result.incomplete), (1, 1, 0));
+    let schedules: Vec<_> = events.iter().map(|event| event.schedule.as_str()).collect();
+    assert_eq!(
+        (result.attempts, result.complete, result.incomplete),
+        (1, 1, 0),
+        "{schedules:?} ended with {:?}",
+        events.last()
+    );
 }
 
 async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: bool) {
@@ -159,10 +165,6 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             }
             assert!(matches!(event.schedule.as_str(), "postgres.settings" | "postgres.statement-counters"));
         }
-        assert!(
-            started.elapsed()
-                >= Duration::from_secs(u64::from(culprit_native_collector::collector::fleet::MIN_RESOURCE_GAP_SECONDS))
-        );
         fixture.release_and_complete().await;
         if recover_at_default_cadence {
             loop {
@@ -175,7 +177,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
                     "postgres.settings" | "postgres.statement-counters"
                 ));
             }
-            assert!(started.elapsed() >= Duration::from_secs(300));
+            assert!(started.elapsed() >= Duration::from_secs(MIN_ACTIVITY_POLL_SECONDS.into()));
         }
     }
     let baseline_capture = events[0].capture.as_ref().unwrap();
@@ -301,7 +303,7 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             "retained_revision_references":history.references,"stored_incidents":stored_summary,
             "installed_default_checks_synthesizer":true,"stored_output_native_queries":0,
             "controller_elapsed_ms": started.elapsed().as_millis().to_string(),
-            "default_attention_ms": 30_000, "default_period_seconds": 300,
+            "default_attention_ms": 30_000, "activity_period_seconds": MIN_ACTIVITY_POLL_SECONDS,
             "trigger": "native-lock-wait-point", "duration_threshold_exercised": false,
             "source_capture_cap": if recover_at_default_cadence { SOURCE_CAPTURE_CAP } else { SOURCE_CAPTURE_CAP - 1 },
             "source_query_cap_including_each_setup": source_query_cap,

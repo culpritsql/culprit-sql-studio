@@ -5,6 +5,11 @@ pub(super) mod archive;
 pub(super) mod history;
 pub(super) mod synthesis;
 
+/// Activity finds incidents, so the default schedule polls it each minute. Settings and counters wait longer.
+pub(super) fn default_period(schedule: &str) -> u32 {
+    if schedule.ends_with(".activity") { MIN_ACTIVITY_POLL_SECONDS } else { STANDARD_PERIOD_SECONDS }
+}
+
 mod case {
     use culprit_model::{error::Result, error_detail::CollectionStop};
 
