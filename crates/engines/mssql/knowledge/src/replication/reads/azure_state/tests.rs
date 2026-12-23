@@ -1,84 +1,15 @@
-use super::super::authority::tests::{layout, owner};
+use super::fixture::row;
 use super::*;
-use crate::read::SqlServerSession;
-use crate::{
-    read::ReadError,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::replication::reads::authority::fixture::layout;
+use crate::replication::reads::selection;
+use crate::replication::reads::selection::fixture::owner;
+use crate::replication::samples::OwnedSample;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Counter;
-use culprit_protocol::SourceShutdown;
-const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
-pub(crate) fn row() -> Rec {
-    let base = super::super::tests::availability();
-    let mut fields = base
-        .columns()
-        .filter(|(name, _)| {
-            [
-                "is_primary",
-                "state",
-                "native_state",
-                "mode",
-                "native_mode",
-                "is_commit_participant",
-                "database_state",
-                "native_database_state",
-                "is_suspended",
-                "suspend_reason",
-                "synchronization_health",
-                "native_synchronization_health",
-                "native_suspend_reason",
-                "log_send_queue_kb",
-                "redo_queue_kb",
-                "log_send_rate_kb_per_second",
-                "redo_rate_kb_per_second",
-                "secondary_lag_seconds",
-                "filestream_send_rate_kb_per_second",
-                "low_water_mark_for_ghosts",
-                "recovery_lsn",
-                "truncation_lsn",
-                "last_sent_lsn",
-                "last_received_lsn",
-                "last_hardened_lsn",
-                "last_redone_lsn",
-                "end_of_log_lsn",
-                "last_commit_lsn",
-                "last_sent_without_offset",
-                "last_received_without_offset",
-                "last_hardened_without_offset",
-                "last_redone_without_offset",
-                "last_commit_without_offset",
-                "database_id",
-                "group_id",
-                "group_database_id",
-                "replica_id",
-                "is_local",
-            ]
-            .contains(name)
-        })
-        .map(|(name, value)| (name, value.clone()))
-        .collect::<Vec<_>>();
-    fields.extend([
-        ("selected_database_id", Val::Int(7)),
-        ("observer_replica_id", Val::Text(LOCAL.into())),
-        ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("state_present", Val::Int(1)),
-    ]);
-    replace(
-        &Rec::of(&fields),
-        &[
-            ("replica_id", Val::Text(LOCAL.into())),
-            ("database_id", Val::Int(7)),
-            ("is_local", Val::Int(1)),
-            ("group_id", Val::Null),
-            ("group_database_id", Val::Null),
-            ("mode", Val::Null),
-            ("native_mode", Val::Null),
-            ("redo_queue_kb", Val::Int(0)),
-        ],
-    )
-}
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
 #[tokio::test]
 async fn original_local_rows_preserve_null_group_ids_and_exact_progress_without_ag_catalog_or_quorum_claims() {
     let owner = owner().await;
@@ -150,7 +81,7 @@ async fn native_empty_is_a_visibility_limited_read_and_null_progress_does_not_be
             (name, value)
         })
         .collect::<Vec<_>>();
-    let empty = Rec::of(&values);
+    let empty = NativeRow::of(&values);
     let mut reader = FakeRead::new(vec![Ok(vec![empty.clone()])]);
     let (part, at) = read(&mut reader, &owner, &layout, 1).await.unwrap();
     assert!(at.is_some());
@@ -165,7 +96,7 @@ async fn native_empty_is_a_visibility_limited_read_and_null_progress_does_not_be
 async fn permission_layout_and_caller_exhaustion_remain_independent_but_terminal_errors_never_continue() {
     let owner = owner().await;
     let mut layout = layout(&owner).await;
-    let mut reader = FakeRead::new(vec![Ok(vec![super::super::tests::unavailable(229)])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![crate::replication::reads::fixture::unavailable(229)])]);
     assert!(matches!(read(&mut reader, &owner, &layout, 1).await.unwrap().0, Part::Unavailable { .. }));
     assert_eq!(reader.queries(), 1);
     layout.local_state_columns = 0;

@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 pub mod authority;
 pub mod azure_state;
 mod fields;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod hyperscale;
 pub mod native;
 pub mod selection;
@@ -154,3 +156,6 @@ pub async fn local_secondary<R: SqlServerSession>(
     }
     Ok((*row, at.ok_or_else(invalid_data)?))
 }
+
+#[cfg(test)]
+mod tests;

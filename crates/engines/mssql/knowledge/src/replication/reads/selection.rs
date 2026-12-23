@@ -4,6 +4,9 @@ use crate::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
 use crate::replication::samples::MSSQL_AZURE_REPLICA_STATE_SOURCE;
 use culprit_model::{Error, ErrorCode, StateSourceCoverage};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 enum FamilySource {
     Scan(&'static culprit_model::Source),
     TelemetryOnly(&'static str),
@@ -171,3 +174,6 @@ fn scope_complete(selection: Selection, facts: &[OwnedSample]) -> bool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

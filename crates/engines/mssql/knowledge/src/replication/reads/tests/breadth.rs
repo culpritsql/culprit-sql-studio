@@ -1,11 +1,15 @@
-use super::*;
-use culprit_model::{
-    ErrorCode, SourceState,
-    catalog::{REPLICA_SETTING, Setting},
-    t,
-};
-use culprit_mssql_knowledge::resources::scan_pressure::PressureReadings;
-use culprit_protocol::{ObservationReadContext, SourceShutdown};
+use crate::replication::reads::fixture::{availability, geo, layout, observed, primary, unavailable};
+use crate::replication::reads::selection::read_selected;
+use crate::replication::reads::{Selection, read};
+use crate::replication::samples::OwnedSample;
+use crate::resources::scan_pressure::PressureReadings;
+use crate::row::{NativeRow, Val, replace};
+use crate::scan::areas::replication::collect_from;
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
+use culprit_model::catalog::{REPLICA_SETTING, Setting};
+use culprit_model::{Counter, ErrorCode, SourceState, t};
+use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 
 #[tokio::test]
 async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_and_connection_metadata() {
@@ -45,8 +49,7 @@ async fn database_group_and_replica_scopes_retain_exact_native_positions_clocks_
     assert!(!sql.contains("quorum_commit") && !sql.contains("write_lease_remaining_ticks"));
     let serialized = serde_json::to_vec(row).unwrap();
     assert_eq!(
-        serde_json::from_slice::<culprit_mssql_knowledge::replication::samples::AvailabilityReplicaSample>(&serialized)
-            .unwrap(),
+        serde_json::from_slice::<crate::replication::samples::AvailabilityReplicaSample>(&serialized).unwrap(),
         **row
     );
 }
@@ -106,8 +109,8 @@ async fn optional_versioned_columns_are_decided_before_the_native_read_without_s
     assert!(row.progress.last_sent_lsn.is_some(), "known older-layout fields remain available");
 }
 
-fn absent_context(row: &Rec, prefix: &str, except: &[&str]) -> Rec {
-    Rec::of(
+fn absent_context(row: &NativeRow, prefix: &str, except: &[&str]) -> NativeRow {
+    NativeRow::of(
         &row.columns()
             .map(|(name, value)| {
                 (name, if name.starts_with(prefix) && !except.contains(&name) { Val::Null } else { value.clone() })

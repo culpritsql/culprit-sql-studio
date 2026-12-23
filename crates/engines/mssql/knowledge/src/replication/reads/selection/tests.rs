@@ -1,12 +1,11 @@
 use super::*;
-use crate::read::SqlServerSession;
-use crate::{
-    read::ReadError,
-    replication::tests::{availability, geo, layout, primary, unavailable},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::{SourceState, resources::ReplicaRole};
+use crate::replication::reads::fixture::{availability, geo, layout, primary, unavailable};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, SqlServerSession};
+use culprit_model::SourceState;
+use culprit_model::resources::ReplicaRole;
+use culprit_protocol::CollectionStop;
 
 #[tokio::test]
 async fn native_platform_selects_the_same_bounded_ag_and_geo_families_without_error_fallback() {

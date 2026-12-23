@@ -1,10 +1,10 @@
 use super::*;
-use crate::read::SqlServerSession;
-use crate::{
-    replication::tests::{geo, unavailable},
-    resources::test_support::FakeRead,
-    value::Val,
-};
+use crate::replication::GEO;
+use crate::replication::reads::fixture::{geo, unavailable};
+use crate::row::{NativeRow, Val};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, SqlServerSession};
+use culprit_protocol::CollectionStop;
 
 #[tokio::test]
 async fn documented_availability_markers_are_results_on_the_existing_read_not_empty_replication() {
@@ -35,7 +35,7 @@ fn mixed_duplicate_malformed_and_unknown_markers_cannot_become_successful_family
         vec![unavailable(229), geo()],
         vec![geo(), unavailable(208)],
         vec![unavailable(229), unavailable(229)],
-        vec![Rec::of(&[(AVAILABILITY_ERROR, Val::Int(229)), ("extra", Val::Int(1))])],
+        vec![NativeRow::of(&[(AVAILABILITY_ERROR, Val::Int(229)), ("extra", Val::Int(1))])],
     ];
     cases.extend(
         [
@@ -48,7 +48,7 @@ fn mixed_duplicate_malformed_and_unknown_markers_cannot_become_successful_family
             Val::Int(1222),
         ]
         .into_iter()
-        .map(|value| vec![Rec::of(&[(AVAILABILITY_ERROR, value)])]),
+        .map(|value| vec![NativeRow::of(&[(AVAILABILITY_ERROR, value)])]),
     );
     for rows in cases {
         let error = availability(rows).err().expect("invalid native availability protocol");

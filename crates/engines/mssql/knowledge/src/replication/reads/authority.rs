@@ -4,6 +4,10 @@ use crate::local_source::Context;
 use crate::replication::hyperscale::MssqlReplicationScope;
 use culprit_model::Error;
 use culprit_model::time::ObservationBounds;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const HS_COLUMNS: &[(&str, i64, i64)] = &[
     ("replica_id", 36, 16),
     ("parent_replica_id", 36, 16),
@@ -194,3 +198,6 @@ fn count(object: &str, columns: &[(&str, i64, i64)]) -> String {
         .join(" OR ");
     format!("(SELECT COUNT(*) FROM sys.all_columns WHERE object_id=OBJECT_ID(N'{object}') AND ({predicates}))")
 }
+
+#[cfg(test)]
+mod tests;

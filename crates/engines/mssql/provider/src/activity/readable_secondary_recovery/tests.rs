@@ -52,7 +52,7 @@ async fn native_origin_and_scope() -> (NativeRequestOrigin, LocalResourceReadSco
 }
 
 pub(crate) fn ag(at: &str) -> Rec {
-    let original = crate::replication::tests::availability();
+    let original = culprit_mssql_knowledge::replication::reads::fixture::availability();
     let original = replace(&original, &[("database_id", Val::Int(7)), ("is_local", Val::Int(1))]);
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.push(("recovery_observed_at", Val::Text(at.into())));
@@ -80,7 +80,7 @@ pub(crate) fn redo_row(at: &str) -> Rec {
     ])
 }
 pub(crate) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
-    let layout = || crate::replication::tests::layout(Val::Int(1), 1);
+    let layout = || culprit_mssql_knowledge::replication::reads::fixture::layout(Val::Int(1), 1);
     vec![
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),

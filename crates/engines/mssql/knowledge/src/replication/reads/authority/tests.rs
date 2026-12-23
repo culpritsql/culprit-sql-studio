@@ -1,25 +1,10 @@
-pub(crate) use super::super::hyperscale::tests::owner;
+use super::fixture::{layout, metadata};
 use super::*;
-use crate::read::SqlServerSession;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_protocol::SourceShutdown;
-pub(crate) fn metadata(at: &str, local: bool) -> Rec {
-    replace(
-        &super::super::hyperscale::tests::metadata("Hyperscale", at),
-        &[("local_state_columns", Val::Int(if local { LOCAL_STATE_COLUMNS } else { 0 }))],
-    )
-}
-pub(crate) async fn layout(owner: &Context) -> Layout {
-    let mut reader = FakeRead::new(vec![Ok(vec![metadata("2020-01-01T06:00:01Z", true)])]);
-    let scope = scope(owner).unwrap();
-    let layout = read(&mut reader, owner, &scope).await.unwrap().unwrap();
-    assert_eq!(reader.queries(), 1);
-    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
-    layout
-}
+use crate::replication::reads::selection::fixture::owner;
+use crate::row::{Val, replace};
+use crate::session::SqlServerSession;
+use crate::session::scripted::FakeRead;
+
 #[test]
 fn both_fixed_native_layouts_share_one_metadata_statement_and_no_quorum_or_pool_fallback() {
     let sql = layout_sql();

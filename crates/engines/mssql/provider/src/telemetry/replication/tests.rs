@@ -2,13 +2,13 @@ use super::*;
 use crate::instance::test_support::{epoch, metadata_of};
 use crate::read::{ReadError, ReadResult};
 use crate::read::{ReadSession, SqlServerSession};
-use crate::replication::tests::{availability, geo, layout, primary, unavailable};
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
+use culprit_mssql_knowledge::replication::reads::fixture::{availability, geo, layout, primary, unavailable};
 use culprit_mssql_knowledge::replication::samples::{MSSQL_AZURE_REPLICA_STATE_SOURCE, OwnedSample};
 use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_protocol::{CollectionStop, SourcePartition, SourceShutdown};
@@ -93,9 +93,9 @@ pub(in crate::telemetry) async fn approved() -> FakeRead {
 
 /// An Azure SQL database with its geo links, its own state and its topology.
 pub(in crate::telemetry) fn azure_replies() -> Vec<ReadResult<Vec<Rec>>> {
-    use crate::replication::{
-        authority::tests::metadata, azure_state::tests::row as local, hyperscale::tests::topology,
-    };
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::authority::fixture::metadata;
+    use culprit_mssql_knowledge::replication::reads::azure_state::fixture::row as local;
     let mut replies = authority(5, BEFORE);
     replies.push(Ok(vec![pressure()]));
     replies.push(Ok(vec![geo()]));
@@ -115,7 +115,10 @@ fn completed(edition: i64, data: Vec<ReadResult<Vec<Rec>>>) -> Vec<ReadResult<Ve
     }
     replies.extend(data);
     if edition == 5 {
-        replies.push(Ok(vec![crate::replication::hyperscale::tests::metadata("General Purpose", AFTER)]));
+        replies.push(Ok(vec![culprit_mssql_knowledge::replication::reads::selection::fixture::metadata(
+            "General Purpose",
+            AFTER,
+        )]));
     }
     replies.extend(recheck(edition, AFTER));
     replies.extend(recheck(edition, FINAL));
@@ -298,7 +301,8 @@ async fn missing_native_owner_information_retains_positive_rows_only_with_partia
 
 #[tokio::test]
 async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_within_declared_total_budget() {
-    use crate::replication::hyperscale::tests::{metadata, topology};
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::selection::fixture::metadata;
     let mut replies = authority(5, BEFORE);
     replies.push(Ok(vec![pressure()]));
     replies.push(Ok(vec![geo()]));
@@ -335,7 +339,8 @@ async fn selected_hyperscale_topology_reuses_original_header_and_final_witness_w
 
 #[tokio::test]
 async fn topology_final_role_or_scope_drift_refuses_completion_without_new_read_or_healing() {
-    use crate::replication::hyperscale::tests::{metadata, topology};
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::selection::fixture::metadata;
     for changed in ["observer_replica_id", "selected_database_id", "updateability", "observed_at"] {
         let mut replies = authority(5, BEFORE);
         replies.push(Ok(vec![pressure()]));
@@ -361,7 +366,8 @@ async fn topology_final_role_or_scope_drift_refuses_completion_without_new_read_
 
 #[tokio::test]
 async fn selected_topology_intersects_stricter_total_query_caps_and_keeps_final_native_proof_mandatory() {
-    use crate::replication::hyperscale::tests::{metadata, topology};
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::selection::fixture::metadata;
     for total in [9, 10] {
         let mut replies = authority(5, BEFORE);
         replies.push(Ok(vec![pressure()]));
@@ -426,7 +432,8 @@ async fn azure_local_state_and_topology_share_one_original_schema_final_witness_
 
 #[tokio::test]
 async fn completed_local_state_permission_failure_preserves_other_replication_families_and_original_final_authority() {
-    use crate::replication::{authority::tests::metadata, hyperscale::tests::topology};
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::authority::fixture::metadata;
     let mut replies = authority(5, BEFORE);
     replies.push(Ok(vec![pressure()]));
     replies.push(Ok(vec![geo()]));
@@ -450,9 +457,9 @@ async fn completed_local_state_permission_failure_preserves_other_replication_fa
 
 #[tokio::test]
 async fn a_later_local_state_clock_cannot_regress_behind_the_preceding_topology_or_trigger_final_repair_reads() {
-    use crate::replication::{
-        authority::tests::metadata, azure_state::tests::row as local, hyperscale::tests::topology,
-    };
+    use crate::replication::hyperscale::tests::topology;
+    use culprit_mssql_knowledge::replication::reads::authority::fixture::metadata;
+    use culprit_mssql_knowledge::replication::reads::azure_state::fixture::row as local;
     let mut replies = authority(5, BEFORE);
     replies.push(Ok(vec![pressure()]));
     replies.push(Ok(vec![geo()]));

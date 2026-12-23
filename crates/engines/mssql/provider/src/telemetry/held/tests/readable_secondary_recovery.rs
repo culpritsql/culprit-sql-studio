@@ -119,7 +119,7 @@ pub(super) async fn script(read: &CaptureRead) -> Captured {
     let server = Server::ReadableSecondary(16);
     let selection = selection_on(&owner(server).await);
     let session = server.answering(vec![
-        (&["hadr_enabled"], vec![crate::replication::tests::layout(Val::Int(1), 1)]),
+        (&["hadr_enabled"], vec![culprit_mssql_knowledge::replication::reads::fixture::layout(Val::Int(1), 1)]),
         (&["recovery_observed_at"], vec![ag(AT)]),
         (&["redo_session_id"], vec![redo_row(AT)]),
         (&["@targets xml"], vec![server.reports(&fixture::point(AT))]),

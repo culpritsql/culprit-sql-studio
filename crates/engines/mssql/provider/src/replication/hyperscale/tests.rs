@@ -1,26 +1,13 @@
 use super::*;
-use crate::instance::test_support::azure_metadata as platform;
 use crate::read::SqlServerSession;
 use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::Val;
-use culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row;
+use culprit_mssql_knowledge::replication::reads::selection::fixture::{LOCAL, metadata, owner};
 use culprit_protocol::SourceShutdown;
-const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 const AT: &str = "2020-01-01T06:00:01Z";
-pub(crate) fn metadata(edition: &str, at: &str) -> Rec {
-    Rec::of(&[
-        ("selected_database_id", Val::Int(7)),
-        ("observer_replica_id", Val::Text(LOCAL.into())),
-        ("database_edition", Val::Text(edition.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("observed_at", Val::Text(at.into())),
-        ("supported_columns", Val::Int(8)),
-        ("local_state_columns", Val::Int(0)),
-    ])
-}
 pub(crate) fn topology(role: u8) -> Rec {
     Rec::of(&[
         ("selected_database_id", Val::Int(7)),
@@ -37,13 +24,6 @@ pub(crate) fn topology(role: u8) -> Rec {
         ("local_database_id", Val::Int(70)),
         ("parent_replica_id", if role == 1 { Val::Text(LOCAL.into()) } else { Val::Null }),
     ])
-}
-pub(crate) async fn owner() -> Context {
-    let mut io = FakeRead::new(vec![Ok(vec![platform()]), Ok(vec![row(5)])]);
-    let result = Context::read(&mut io, "fixture.invalid", 1433).await.unwrap();
-    assert_eq!(io.queries(), 2);
-    assert_eq!(io.close().await, SourceShutdown::Quiescent);
-    result
 }
 fn replies(rows: Vec<Rec>) -> Vec<ReadResult<Vec<Rec>>> {
     vec![Ok(vec![metadata("Hyperscale", AT)]), Ok(rows)]
@@ -114,14 +94,17 @@ async fn native_nulls_are_unknown_and_one_qualified_placeholder_is_partial_not_h
 async fn native_layout_tier_and_permission_gaps_remain_independent_and_never_fall_back_to_other_queries() {
     let owner = owner().await;
     for case in ["tier", "layout", "permission", "interface"] {
-        let data = match case {
-            "tier" => vec![Ok(vec![metadata("General Purpose", AT)])],
-            "layout" => vec![Ok(vec![replace(&metadata("Hyperscale", AT), &[("supported_columns", Val::Int(7))])])],
-            _ => vec![
-                Ok(vec![metadata("Hyperscale", AT)]),
-                Ok(vec![crate::replication::tests::unavailable(if case == "permission" { 229 } else { 208 })]),
-            ],
-        };
+        let data =
+            match case {
+                "tier" => vec![Ok(vec![metadata("General Purpose", AT)])],
+                "layout" => vec![Ok(vec![replace(&metadata("Hyperscale", AT), &[("supported_columns", Val::Int(7))])])],
+                _ => vec![
+                    Ok(vec![metadata("Hyperscale", AT)]),
+                    Ok(vec![culprit_mssql_knowledge::replication::reads::fixture::unavailable(
+                        if case == "permission" { 229 } else { 208 },
+                    )]),
+                ],
+            };
         let queries = data.len();
         let mut reader = FakeRead::new(data);
         let (part, witness) = read(&mut reader, &owner, 64).await.unwrap();

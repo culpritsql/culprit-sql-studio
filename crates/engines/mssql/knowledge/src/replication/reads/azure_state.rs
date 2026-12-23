@@ -6,6 +6,10 @@ use crate::replication::samples::MssqlAzureReplicaState;
 use crate::row::boolean;
 use culprit_model::{Error, ErrorCode};
 use culprit_protocol::NativeReadContext;
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const MAX_LOCAL_ROWS: usize = 1;
 const LOOKAHEAD_ROWS: usize = MAX_LOCAL_ROWS + 1;
 pub async fn read(
@@ -72,3 +76,6 @@ pub async fn read(
 pub fn sql(database_id: u32) -> String {
     crate::replication::azure_state_sql(database_id, &authority::local_projection(), LOOKAHEAD_ROWS)
 }
+
+#[cfg(test)]
+mod tests;
