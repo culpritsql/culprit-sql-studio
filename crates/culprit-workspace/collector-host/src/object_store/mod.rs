@@ -20,7 +20,7 @@ use culprit_model::{Result, locate_error};
 use culprit_protocol::{DiagnosticCaptureRef, RangeDomain};
 use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
@@ -140,26 +140,7 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         if value.bytes != batch.bytes {
             return Err(locate_error!(integrity(), "delivery.object_store.payload.advertised_size_matches"));
         }
-        let mut reader = value.body;
-        let mut hash = Sha256::new();
-        let mut total = 0u64;
-        let mut buffer = vec![0u8; culprit_evidence::delivery::object::RECOVERY_CHUNK_BYTES];
-        loop {
-            let count = reader.read(&mut buffer).await.map_err(|_| locate_error!(transport_error()))?;
-            if count == 0 {
-                break;
-            }
-            total = total
-                .checked_add(count as u64)
-                .filter(|total| *total <= batch.bytes)
-                .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.payload.read_size_bounded"))?;
-            hash.update(&buffer[..count]);
-        }
-        let hash = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        if total != batch.bytes || hash != batch.sha256 {
-            return Err(locate_error!(integrity(), "delivery.object_store.payload.bytes_and_digest_match"));
-        }
-        Ok(())
+        check_payload(value.body, batch).await
     }
     async fn repair_indexes(&self, root: &Root) -> Result<()> {
         let Some(head) = &root.head else {
@@ -193,6 +174,28 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
         let reader = TypedRecoveryReader::open(transport.clone(), contract).await?;
         Ok(Self::new(reader, transport))
     }
+}
+
+async fn check_payload(mut reader: impl AsyncRead + Unpin, batch: &PayloadObject) -> Result<()> {
+    let mut hash = Sha256::new();
+    let mut total = 0u64;
+    let mut buffer = vec![0u8; culprit_evidence::delivery::object::RECOVERY_CHUNK_BYTES];
+    loop {
+        let count = reader.read(&mut buffer).await.map_err(|_| locate_error!(transport_error()))?;
+        if count == 0 {
+            break;
+        }
+        total = total
+            .checked_add(count as u64)
+            .filter(|total| *total <= batch.bytes)
+            .ok_or_else(|| locate_error!(integrity(), "delivery.object_store.payload.read_size_bounded"))?;
+        hash.update(&buffer[..count]);
+    }
+    let hash = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    if total != batch.bytes || hash != batch.sha256 {
+        return Err(locate_error!(integrity(), "delivery.object_store.payload.bytes_and_digest_match"));
+    }
+    Ok(())
 }
 
 #[async_trait]

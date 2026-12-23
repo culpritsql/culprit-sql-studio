@@ -1,5 +1,6 @@
 use super::*;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::object_store::bridge::open_upload;
 use culprit_evidence::delivery::originals::OriginalGroupHeads;
 
 #[async_trait]
@@ -207,6 +208,12 @@ impl<P: RecoveryPolicy> RecoveryRead<P::Domain> for ObjectRecoveryStore<P> {
 impl<P: RecoveryPolicy> RecoveryWrite<P::Domain> for ObjectRecoveryStore<P> {
     async fn stage(&self, batch: &PayloadObject, path: &Path) -> Result<StagedBatch> {
         validate_payload(batch)?;
+        let (source, bytes) = (path.to_owned(), batch.bytes);
+        let file = tokio::task::spawn_blocking(move || open_upload(&source, bytes))
+            .await
+            .map_err(|_| locate_error!(transport_error()))??;
+        // An object is never replaced, so a damaged file must not take the key of the payload it should have been.
+        check_payload(tokio::fs::File::from_std(file), batch).await?;
         self.transport.put_file(&batch.object, path, batch.bytes).await?;
         // Content length and object metadata alone cannot establish an immutable payload receipt.
         self.verify_payload(batch).await?;

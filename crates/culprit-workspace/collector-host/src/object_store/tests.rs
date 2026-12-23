@@ -84,6 +84,23 @@ async fn a_restart_reads_the_committed_range_back_and_fences_the_replaced_owner(
 }
 
 #[tokio::test]
+async fn a_damaged_file_does_not_block_the_payload_it_should_have_been() {
+    let root = tempfile::tempdir().unwrap();
+    let range = prepared(root.path(), 1);
+    let objects = FileObjects::at(&root.path().join("recovery"));
+    let store = Store::create(objects, range.manifest().contract.clone()).await.unwrap();
+    let owner = store.acquire().await.unwrap();
+    let path = range.batch_path(&range.manifest().batches[0]);
+    let payload = std::fs::read(&path).unwrap();
+    let mut damaged = payload.clone();
+    damaged[0] ^= 1;
+    std::fs::write(&path, damaged).unwrap();
+    assert_eq!(problem(stage_and_commit(&store, &owner, None, &range).await), DeliveryProblem::Integrity);
+    std::fs::write(&path, payload).unwrap();
+    stage_and_commit(&store, &owner, None, &range).await.unwrap();
+}
+
+#[tokio::test]
 async fn file_objects_keep_the_conditions_that_the_protocol_relies_on() {
     let root = tempfile::tempdir().unwrap();
     let objects = FileObjects::at(root.path());
