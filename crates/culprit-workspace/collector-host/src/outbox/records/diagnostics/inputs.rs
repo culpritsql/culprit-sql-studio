@@ -116,6 +116,7 @@ pub fn waiting_connections(conn: &JournalRead<'_>, controller_version: u32) -> R
 pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
     capture_journal::unpin_owner(tx, &format!("input:{id}"))?;
     capture_journal::pins::unpin_from(tx, "input:", id)?;
+    capture_journal::unpin_owner(tx, &format!("original-history:{id}"))?;
     for unfinished in [
         "DELETE FROM diagnostic_inputs WHERE observation_id=?1 AND acknowledged=0",
         "DELETE FROM diagnostic_steps WHERE observation_id=?1 AND result_json IS NULL",
@@ -123,6 +124,15 @@ pub fn discard(tx: &CaptureTx<'_>, id: &str) -> Result<()> {
         tx.db().execute(unfinished, [id]).map_err(failed_here!())?;
     }
     Ok(())
+}
+pub fn is_restored(conn: &JournalRead<'_>, id: &str) -> Result<bool> {
+    conn.db()
+        .query_row("SELECT restored_json IS NOT NULL FROM diagnostic_inputs WHERE observation_id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map(|restored| restored.unwrap_or(false))
+        .map_err(failed_here!())
 }
 pub fn next_input(conn: &JournalRead<'_>, controller_version: u32) -> Result<Option<String>> {
     conn.db().query_row(

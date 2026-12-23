@@ -52,7 +52,7 @@ async fn reconcile_originals(
             for pointer in pointers {
                 reconciled.insert(pointer.group_key.clone(), Some(pointer.reference.clone()));
             }
-            outbox.cache_diagnostic_evidence(&input.connection, *evidence).await?;
+            outbox.hold_original_history(input, *evidence).await?;
         }
     }
     outbox.complete_original_history(&input.parent.capture.observation_id, reconciled, witness).await

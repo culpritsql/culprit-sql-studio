@@ -165,7 +165,7 @@ async fn a_quarantined_capture_leaves_with_its_unfinished_analysis_but_not_while
     let parent = complete(&mut outbox).await.capture.observation_id;
     let rows = format!(
         "INSERT INTO diagnostic_pins VALUES('focus:running','{id}'),('input:later','{id}'),('input:{id}','{parent}'),
-           ('derived:{id}','{parent}');
+           ('original-history:{id}','{parent}'),('derived:{id}','{parent}');
          INSERT INTO synthesis_jobs VALUES('{id}','policy','{{}}',NULL,'2020-01-01T00:00:00Z')
            ON CONFLICT(primary_id) DO NOTHING;
          INSERT INTO diagnostic_steps(observation_id,input_id,controller_key,step_id,update_digest)
@@ -190,7 +190,7 @@ async fn a_quarantined_capture_leaves_with_its_unfinished_analysis_but_not_while
         .files
         .run(|| {
             move |files: &mut Files| {
-                let count = "SELECT (SELECT count(*) FROM diagnostic_pins WHERE ?1 IN (observation_id,substr(owner,7),substr(owner,9)))
+                let count = "SELECT (SELECT count(*) FROM diagnostic_pins WHERE ?1 IN (observation_id,substr(owner,7),substr(owner,9),substr(owner,18)))
                     +(SELECT count(*) FROM diagnostic_inputs WHERE observation_id=?1)
                     +(SELECT count(*) FROM diagnostic_steps WHERE observation_id=?1)
                     +(SELECT count(*) FROM synthesis_jobs WHERE primary_id=?1)

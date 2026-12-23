@@ -19,7 +19,7 @@ use culprit_native_collector::collector::delivery::evidence::PreparedRange;
 use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use culprit_native_collector::collector::delivery::recovery::*;
 use culprit_native_collector::collector::delivery::sink::PublishedRange;
-use culprit_native_collector::collector::outbox::DiagnosticInputState;
+use culprit_native_collector::collector::outbox::{DiagnosticInputState, OutboxDelivery};
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
     CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
@@ -144,21 +144,78 @@ pub(super) struct Reads {
     metadata: AtomicU32,
     opened: AtomicU32,
     active: AtomicU32,
+    lookups: AtomicU32,
+    taken_over: AtomicU32,
 }
 pub(super) struct RecoveryProbe {
     store: Arc<ObjectRecoveryStore>,
-    object: String,
+    /// The only payload that may be read, or any of them.
+    object: Option<String>,
     reads: Arc<Reads>,
     advertised: Option<RangeManifest>,
     stall_at_eof: bool,
+    meanwhile: Option<Meanwhile>,
+}
+/// What the archive gets done while it answers. Beside every lookup and every payload it takes over one more output
+/// and clears it from the queue.
+struct Meanwhile {
+    delivery: OutboxDelivery,
+    outputs: std::sync::Mutex<Vec<CommittedRange>>,
+}
+impl Meanwhile {
+    async fn take_next(&self) -> Result<bool> {
+        let next = self.outputs.lock().unwrap().pop();
+        let Some(output) = next else { return Ok(false) };
+        ArchiveOutbox::mark_archived(&self.delivery, &output).await?;
+        assert!(self.delivery.evict(&output).await?, "a settled output leaves the queue");
+        Ok(true)
+    }
+}
+/// A real archive that never rests, so its answers arrive in a queue that keeps changing.
+pub(super) fn busy_recovery_probe(
+    store: ObjectRecoveryStore,
+    delivery: OutboxDelivery,
+    outputs: Vec<CommittedRange>,
+) -> (RecoveryProbe, Arc<Reads>) {
+    let reads = Arc::new(Reads::default());
+    let probe = RecoveryProbe {
+        store: Arc::new(store),
+        object: None,
+        reads: reads.clone(),
+        advertised: None,
+        stall_at_eof: false,
+        meanwhile: Some(Meanwhile { delivery, outputs: std::sync::Mutex::new(outputs) }),
+    };
+    (probe, reads)
+}
+impl RecoveryProbe {
+    async fn go_on(&self) -> Result<()> {
+        if let Some(meanwhile) = &self.meanwhile
+            && meanwhile.take_next().await?
+        {
+            self.reads.taken_over.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
 }
 pub(super) fn stalling_recovery_probe(store: Arc<ObjectRecoveryStore>, object: String) -> (RecoveryProbe, Arc<Reads>) {
     let reads = Arc::new(Reads::default());
-    (RecoveryProbe { store, object, reads: reads.clone(), advertised: None, stall_at_eof: true }, reads)
+    let object = Some(object);
+    (
+        RecoveryProbe { store, object, reads: reads.clone(), advertised: None, stall_at_eof: true, meanwhile: None },
+        reads,
+    )
 }
 impl Reads {
     pub(super) fn active_readers(&self) -> u32 {
         self.active.load(Ordering::SeqCst)
+    }
+    /// How often the archive was asked for earlier incidents, once for every try of an input.
+    pub(super) fn lookups(&self) -> u32 {
+        self.lookups.load(Ordering::SeqCst)
+    }
+    pub(super) fn taken_over(&self) -> u32 {
+        self.taken_over.load(Ordering::SeqCst)
     }
 }
 struct EofStall {
@@ -197,7 +254,10 @@ impl RecoveryStore<NativeRange> for RecoveryProbe {
         &self,
         keys: &[String],
     ) -> Result<culprit_evidence::delivery::originals::OriginalHistoryLookup> {
-        self.store.diagnostic_original_groups(keys).await
+        self.reads.lookups.fetch_add(1, Ordering::SeqCst);
+        let answer = self.store.diagnostic_original_groups(keys).await?;
+        self.go_on().await?;
+        Ok(answer)
     }
 
     async fn checkpoint_head(&self) -> Result<Option<String>> {
@@ -246,7 +306,10 @@ impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for Recover
         }
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
-        assert_eq!(batch.object, self.object, "hydrate only the exact archived parent payload");
+        if let Some(object) = &self.object {
+            assert_eq!(&batch.object, object, "hydrate only the exact archived parent payload");
+        }
+        self.go_on().await?;
         let input = self.store.open_object(batch).await?;
         self.reads.opened.fetch_add(1, Ordering::SeqCst);
         if !self.stall_at_eof {
@@ -313,10 +376,11 @@ async fn cancelling_a_cold_parent_read_at_eof_keeps_the_input_pending_and_never_
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
@@ -339,10 +403,11 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let processing = tokio::spawn(async move {
         let mut cold = cold;
@@ -591,10 +656,11 @@ async fn cancellation_at_an_operational_artifacts_eof_withholds_the_row_without_
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: artifact.store.clone(),
-        object: artifact.committed.manifest().batches[0].object.clone(),
+        object: Some(artifact.committed.manifest().batches[0].object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
@@ -640,10 +706,11 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads: reads.clone(),
         advertised: None,
         stall_at_eof: true,
+        meanwhile: None,
     };
     let error = resolve_evidence(
         &mut cold.harness.outbox,
@@ -687,10 +754,11 @@ async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exa
     let reads = Arc::new(Reads::default());
     let recovery = RecoveryProbe {
         store: cold.store.clone(),
-        object: cold.payload_object.clone(),
+        object: Some(cold.payload_object.clone()),
         reads,
         advertised: Some(changed),
         stall_at_eof: false,
+        meanwhile: None,
     };
     let error = resolve_evidence(
         &mut cold.harness.outbox,

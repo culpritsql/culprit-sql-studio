@@ -107,6 +107,32 @@ impl CaptureStore {
         Ok(OriginalHistorySelection { references, episodes })
     }
 
+    /// Only a change to these groups counts. The archive takes over groups of other databases all the time, and one of
+    /// them must not send this input back to the start.
+    fn history_moved(
+        &self,
+        reconciled: &BTreeMap<String, Option<DiagnosticEvidenceRef>>,
+        witness: &crate::collector::outbox::OriginalHistoryWitness,
+    ) -> Result<bool> {
+        let absence_holds = witness.still_proves_absence(&self.original_history_witness()?);
+        self.journal.with_conn(|conn| {
+            for (key, reference) in reconciled {
+                let moved = match reference {
+                    None => !absence_holds,
+                    // The archive took the local body over, and nothing restored it here.
+                    Some(reference) => {
+                        stored::original_group(conn, key)?.is_none()
+                            && !stored::is_restored(conn, &reference.capture.observation_id)?
+                    }
+                };
+                if moved {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+    }
+
     pub(super) fn complete_original_history(
         &mut self,
         observation: &str,
@@ -115,7 +141,7 @@ impl CaptureStore {
     ) -> Result<HistoryStep<DiagnosticInput>> {
         // This whole method runs under the same serialized Files owner. No archive acknowledgement or
         // newly committed group can interleave between this check, refreshing hints and the transaction.
-        if self.original_history_witness()? != witness {
+        if self.history_moved(&reconciled, &witness)? {
             let moved = locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.history.witness");
             return Ok(HistoryStep::Stale(moved));
         }
@@ -158,12 +184,17 @@ impl CaptureStore {
         self.journal.with_accounted_tx(|tx| {
             stored::attach_history(tx, observation, &json)?;
             for reference in reconciled.values().flatten() {
-                super::journal::pin(tx, &format!("original-history:{observation}"), &reference.capture.observation_id)?;
+                hold(tx, observation, &reference.capture.observation_id)?;
             }
             Ok(())
         })?;
         Ok(HistoryStep::Saved(input))
     }
+}
+
+/// Until this input is analyzed, no archive or eviction clears the capture. Its diagnosis takes the hold over.
+pub(super) fn hold(tx: &CaptureTx<'_>, input: &str, capture: &str) -> Result<()> {
+    super::journal::pin(tx, &format!("original-history:{input}"), capture)
 }
 
 /// This owner retains only the selected references/episodes, never a map of full original capture bodies.

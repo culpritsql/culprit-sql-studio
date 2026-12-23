@@ -46,17 +46,19 @@ impl Outbox {
         connection: &str,
         recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
     ) -> Result<()> {
-        let (range, rows) = recovered.into_parts();
-        let parent = culprit_evidence::delivery::heads::capture_reference(range.manifest())?;
-        let input = RestoredInput {
-            store_id: range.store_id().into(),
-            parent,
-            source: range.manifest().source.clone(),
-            investigation: range.manifest().investigation.clone(),
-            connection: connection.into(),
-            rows,
-        };
-        self.files.run(|| move |files| files.cache_diagnostic_evidence(input)).await
+        let evidence = restored_evidence(connection, recovered)?;
+        self.files.run(|| move |files| files.cache_diagnostic_evidence(evidence)).await
+    }
+
+    /// Cache an earlier incident from the archive for the input that continues it.
+    pub(crate) async fn hold_original_history(
+        &mut self,
+        input: &DiagnosticInput,
+        recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
+    ) -> Result<()> {
+        let evidence = restored_evidence(&input.connection, recovered)?;
+        let holder = input.parent.capture.observation_id.clone();
+        self.files.run(|| move |files| files.hold_original_history(evidence, &holder)).await
     }
 
     pub(crate) async fn local_original_groups(
@@ -263,4 +265,19 @@ impl Outbox {
     ) -> Result<HistoryStep<CaptureIdentity>> {
         self.files.run(|| move |files| files.commit_if_current(input, update)).await
     }
+}
+
+fn restored_evidence(
+    connection: &str,
+    recovered: delivery::diagnostic_recovery::RecoveredDiagnosticInput,
+) -> Result<RestoredInput> {
+    let (range, rows) = recovered.into_parts();
+    Ok(RestoredInput {
+        store_id: range.store_id().into(),
+        parent: culprit_evidence::delivery::heads::capture_reference(range.manifest())?,
+        source: range.manifest().source.clone(),
+        investigation: range.manifest().investigation.clone(),
+        connection: connection.into(),
+        rows,
+    })
 }

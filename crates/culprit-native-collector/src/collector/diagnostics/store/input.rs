@@ -493,12 +493,22 @@ impl CaptureStore {
         input: RestoredInput,
         generation: i64,
     ) -> Result<()> {
-        self.install_diagnostic_input(input, InputInstallation::Pending { generation })
+        self.install_diagnostic_input(input, InputInstallation::Pending { generation }, None)
     }
     pub(crate) fn cache_diagnostic_evidence(&mut self, input: RestoredInput) -> Result<()> {
-        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly)
+        self.install_diagnostic_input(input, InputInstallation::EvidenceOnly, None)
     }
-    fn install_diagnostic_input(&mut self, input: RestoredInput, installation: InputInstallation) -> Result<()> {
+    /// Every archived capture clears what nobody holds. Without this, a queue that is being cleared could take the
+    /// evidence away again while the rest of the same history is still on its way.
+    pub(crate) fn hold_original_history(&mut self, evidence: RestoredInput, holder: &str) -> Result<()> {
+        self.install_diagnostic_input(evidence, InputInstallation::EvidenceOnly, Some(holder))
+    }
+    fn install_diagnostic_input(
+        &mut self,
+        input: RestoredInput,
+        installation: InputInstallation,
+        holder: Option<&str>,
+    ) -> Result<()> {
         if !matches!(&self.authority, RevisionAuthority::Recovery {store_id} if *store_id==input.store_id) {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
@@ -567,6 +577,9 @@ impl CaptureStore {
                     Ok(())
                 },
             )?;
+            if let Some(holder) = holder {
+                super::original_history::hold(tx, holder, &input.parent.capture.observation_id)?;
+            }
             pin_restored_input(tx, &input, installation)
         })
     }

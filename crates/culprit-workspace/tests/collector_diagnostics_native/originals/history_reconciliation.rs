@@ -1,6 +1,7 @@
+use super::super::recovery::busy_recovery_probe;
 use super::*;
 use culprit_core::evidence::CommittedRange;
-use culprit_core::telemetry::original_revision;
+use culprit_core::telemetry::{DiagnosticEpisode, DiagnosticOriginalEvidence, original_revision};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -15,13 +16,23 @@ use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, ops::Range, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const GROUPS: u32 = 64;
 const WINDOWS: u32 = 65;
 fn frame(window: u32, groups: u32) -> Frame {
+    frame_of(None, window, 0..groups)
+}
+/// The failed statements of one hour. Without a name, they belong to the database of the fixture.
+fn frame_of(database: Option<&str>, window: u32, groups: Range<u32>) -> Frame {
     let (mut source, rows) = diagnostic_original_evidence(Case::HistoryException);
+    if let Some(name) = database {
+        let CollectionTarget::Database(database) = &mut source.target else { panic!() };
+        database.database = name.into();
+        database.incarnation = Some(name.into());
+    }
+    let target = source.target.clone();
     let from = chrono::DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap()
         + chrono::Duration::hours(i64::from(window));
     let until = from + chrono::Duration::hours(1);
@@ -32,6 +43,7 @@ fn frame(window: u32, groups: u32) -> Frame {
     let owner = history.acquisition_owner.as_mut().unwrap();
     owner.observed_from = (until + chrono::Duration::seconds(1)).to_rfc3339();
     owner.observed_until = (until + chrono::Duration::seconds(2)).to_rfc3339();
+    owner.target = target;
     let mut query = rows
         .iter()
         .find_map(|row| match row {
@@ -55,7 +67,7 @@ fn frame(window: u32, groups: u32) -> Frame {
         })
         .unwrap();
     let mut records = vec![TelemetryRecord::QueryDefinition(query.clone())];
-    for number in 0..groups {
+    for number in groups {
         let mut plan = plan.clone();
         plan.identity.plan_id = (number + 500).to_string();
         plan.id = plan.identity.definition_id(&source).unwrap();
@@ -120,16 +132,37 @@ impl History {
         Self { archive, objects, store, owner, contract, harness }
     }
     async fn archive(&self, capture: &CaptureIdentity) -> CommittedRange {
-        let range = super::super::recovery::archive_capture(
-            &self.harness.outbox,
-            &self.store,
-            &self.owner,
-            &self.contract,
-            capture,
-        )
-        .await;
+        let range = self.saved_in_archive(capture).await;
         ArchiveOutbox::mark_archived(&self.harness.outbox.delivery(), &range).await.unwrap();
         range
+    }
+    /// The archive has it, and the queue doesn't know that yet.
+    async fn saved_in_archive(&self, capture: &CaptureIdentity) -> CommittedRange {
+        super::super::recovery::archive_capture(&self.harness.outbox, &self.store, &self.owner, &self.contract, capture)
+            .await
+    }
+    /// The first incident of a capture, and the output that holds its diagnosis.
+    async fn analyzed(&mut self, frame: Frame) -> (DiagnosticEpisode, CaptureIdentity) {
+        let native = self.harness.capture_with_budget(frame, budget()).await;
+        self.archive(&native).await;
+        let cancellation = CancellationToken::new();
+        let (outbox, policies) = (&mut self.harness.outbox, &self.harness.policies);
+        assert_eq!(analyze_pending(outbox, policies, &cancellation, 1, Some(&self.store)).await.unwrap(), 1);
+        (self.harness.revisions(&native).await.remove(0).episode, self.harness.derived_capture(&native).await)
+    }
+    /// Finished diagnoses of other databases that the queue still has to hand over.
+    async fn others(&mut self, count: u32) -> Vec<CommittedRange> {
+        let mut outputs = vec![];
+        for number in 0..count {
+            let (_, output) = self.analyzed(frame_of(Some(&format!("other-{number}")), 0, 0..1)).await;
+            outputs.push(self.saved_in_archive(&output).await);
+        }
+        outputs
+    }
+    async fn seen_again(&mut self, groups: Range<u32>) -> CaptureIdentity {
+        let mut repeated = frame_of(None, 0, groups);
+        source_at(&mut repeated.source, 6);
+        self.harness.capture_with_budget(repeated, budget()).await
     }
     async fn process(&mut self, frame: Frame) -> (CommittedRange, CommittedRange, Vec<DiagnosticRevision>) {
         let native = self.harness.capture_with_budget(frame, budget()).await;
@@ -476,6 +509,7 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     source_at(&mut repeated.source, 6);
     let capture = fixture.harness.capture_with_budget(repeated, budget()).await;
     let before = fixture.harness.calls.counts();
+    let added = key.clone();
     let absent = [(key, None)].into_iter().collect();
     let error =
         complete_original_history(&fixture.harness.outbox, &capture.observation_id, absent, witness).await.unwrap_err();
@@ -484,6 +518,86 @@ async fn a_new_committed_group_invalidates_older_absence_even_while_local_histor
     assert_eq!(pending.parent.capture, capture);
     assert!(!has_original_history(&pending));
     assert_eq!(fixture.harness.calls.counts(), before);
+
+    // The next try finds the added group, and nothing else adds one while it runs.
+    let outbox = &fixture.harness.outbox;
+    let witness = original_history_witness(outbox).await.unwrap();
+    let known = local_original_group(outbox, &added).await.unwrap();
+    assert!(known.is_some());
+    let known = [(added, known)].into_iter().collect();
+    let attached = complete_original_history(outbox, &capture.observation_id, known, witness).await.unwrap();
+    assert!(has_original_history(&attached));
+}
+
+/// Enough for four tries of a history that needs a lookup and two payloads.
+const OTHER_DATABASES: u32 = 12;
+
+#[tokio::test]
+async fn archiving_the_diagnoses_of_other_databases_does_not_make_this_one_start_over() {
+    let mut fixture = History::new().await;
+    let mut originals = vec![];
+    for group in 0..2 {
+        let (original, output) = fixture.analyzed(frame_of(None, 0, group..group + 1)).await;
+        fixture.archive(&output).await;
+        originals.push(original.id.clone());
+    }
+    let others = fixture.others(OTHER_DATABASES).await;
+    let capture = fixture.seen_again(0..2).await;
+    let History { archive: _archive, store, mut harness, .. } = fixture;
+    let (recovery, reads) = busy_recovery_probe(store, harness.outbox.delivery(), others);
+    let cancellation = CancellationToken::new();
+    let settled = analyze_pending(&mut harness.outbox, &harness.policies, &cancellation, 1, Some(&recovery)).await;
+    assert_eq!((settled.unwrap(), reads.lookups()), (1, 1), "the first try has to succeed");
+    assert!(reads.taken_over() >= 3, "the archive took over an output beside the lookup and beside each payload");
+    let continued = harness.revisions(&capture).await.into_iter().map(|revision| revision.episode.id.clone());
+    assert_eq!(continued.collect::<BTreeSet<_>>(), originals.into_iter().collect());
+}
+
+#[tokio::test]
+async fn an_incident_that_moves_to_the_archive_during_the_lookup_costs_its_input_one_more_try() {
+    let mut fixture = History::new().await;
+    let (_, unrelated) = fixture.analyzed(frame_of(Some("other"), 0, 0..1)).await;
+    fixture.archive(&unrelated).await;
+    let (original, output) = fixture.analyzed(frame_of(None, 0, 0..1)).await;
+    let own = fixture.saved_in_archive(&output).await;
+    // The second group is new, so the archive is asked about it.
+    let capture = fixture.seen_again(0..2).await;
+    let History { archive: _archive, store, mut harness, .. } = fixture;
+    let (recovery, reads) = busy_recovery_probe(store, harness.outbox.delivery(), vec![own]);
+    let cancellation = CancellationToken::new();
+    let settled = analyze_pending(&mut harness.outbox, &harness.policies, &cancellation, 1, Some(&recovery)).await;
+    assert_eq!((settled.unwrap(), reads.lookups(), reads.taken_over()), (1, 2, 1));
+    let revisions = harness.revisions(&capture).await;
+    assert_eq!(revisions.len(), 2);
+    assert!(revisions.iter().any(|revision| revision.episode.id == original.id));
+}
+
+#[tokio::test]
+async fn the_local_list_stops_proving_absence_only_once_however_much_the_archive_takes_over() {
+    let mut fixture = History::new().await;
+    let mut others = fixture.others(4).await;
+    let capture = fixture.seen_again(0..1).await;
+    let outbox = &fixture.harness.outbox;
+    let pending = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
+    let rows = pending.original_rows();
+    let evidence = DiagnosticOriginalEvidence::new(&pending.source, &pending.parent, &rows).unwrap();
+    let absent = evidence.group_keys().unwrap().into_iter().map(|key| (key, None)).collect();
+
+    // A complete list needs no question to the archive. The first output that leaves the queue ends that.
+    let witness = original_history_witness(outbox).await.unwrap();
+    assert!(witness.is_complete());
+    ArchiveOutbox::mark_archived(&outbox.delivery(), &others.pop().unwrap()).await.unwrap();
+    let moved = complete_original_history(outbox, &capture.observation_id, absent, witness).await.unwrap_err();
+    assert!(matches!(moved.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Conflict))));
+    assert!(!original_history_witness(outbox).await.unwrap().is_complete());
+
+    // From here on the archive proves the absence, and it can go on taking over outputs meanwhile.
+    let History { archive: _archive, store, mut harness, .. } = fixture;
+    let (recovery, reads) = busy_recovery_probe(store, harness.outbox.delivery(), others);
+    let cancellation = CancellationToken::new();
+    let settled = analyze_pending(&mut harness.outbox, &harness.policies, &cancellation, 1, Some(&recovery)).await;
+    assert_eq!((settled.unwrap(), reads.lookups(), reads.taken_over()), (1, 1, 1));
+    assert!(!original_history_witness(&harness.outbox).await.unwrap().is_complete());
 }
 
 #[tokio::test]

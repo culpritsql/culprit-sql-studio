@@ -20,19 +20,20 @@ pub fn original_history(conn: &JournalRead<'_>) -> Result<OriginalHistoryWitness
 }
 
 pub fn advance_original_history(tx: &CaptureTx<'_>) -> Result<()> {
-    write_original_history(tx, original_history(tx)?.complete)
+    write_original_history(tx, original_history(tx)?.complete, 1)
 }
 
-/// Removing a local group also invalidates the completeness proof for the local index.
+/// Removing a local group invalidates the completeness proof for the local index. It adds no group, so whoever is
+/// reading the history of another group can go on.
 pub(crate) fn retire_original_history(tx: &CaptureTx<'_>) -> Result<()> {
-    write_original_history(tx, false)
+    write_original_history(tx, false, 0)
 }
 
-fn write_original_history(tx: &CaptureTx<'_>, complete: bool) -> Result<()> {
+fn write_original_history(tx: &CaptureTx<'_>, complete: bool, added: i64) -> Result<()> {
     let changed = tx.db().execute(
-        "UPDATE metadata SET original_history_generation=original_history_generation+1,original_history_complete=?1
+        "UPDATE metadata SET original_history_generation=original_history_generation+?3,original_history_complete=?1
          WHERE typeof(original_history_generation)='integer' AND original_history_generation>=0 AND original_history_generation<?2",
-        params![complete, i64::MAX],
+        params![complete, i64::MAX, added],
     ).map_err(failed_here!())?;
     require_single_generation(changed)
 }

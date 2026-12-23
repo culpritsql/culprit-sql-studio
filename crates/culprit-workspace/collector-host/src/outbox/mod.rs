@@ -49,14 +49,20 @@ pub fn storage() -> Error {
     problem(OutboxProblem::Storage)
 }
 
-/// A single journal-owned roster generation; only that owner can certify local absence.
+/// What the journal knew about local groups when a history was read. Only that owner can certify local absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OriginalHistoryWitness {
     pub(crate) complete: bool,
+    /// Changes with every added group.
     pub(crate) generation: i64,
 }
 impl OriginalHistoryWitness {
     pub fn is_complete(&self) -> bool {
         self.complete
+    }
+    /// Whether a group that was absent then is still known to be absent. An added group could be this one, and a
+    /// complete roster is the only proof when nobody asked the archive.
+    pub fn still_proves_absence(&self, now: &Self) -> bool {
+        self.generation == now.generation && (!self.complete || now.complete)
     }
 }
