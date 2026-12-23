@@ -12,8 +12,8 @@ pub mod catalog;
 pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
-#[cfg(not(culprit_browser_catalog))]
 mod client_name;
+#[cfg(not(culprit_browser_catalog))]
 pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
