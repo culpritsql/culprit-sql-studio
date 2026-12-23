@@ -86,13 +86,9 @@ async fn response(request: &str, health: CollectorHealth) -> Result<(&'static st
     Ok(match request {
         "GET /live HTTP/1.1" | "GET /live HTTP/1.0" => ("200 OK", "text/plain", b"live\n".to_vec()),
         "GET /ready HTTP/1.1" | "GET /ready HTTP/1.0" => {
-            let ready = health.ready()?;
-            if ready {
-                ("200 OK", "text/plain", b"ready\n".to_vec())
-            } else {
-                let body = format!("not ready\n{}", health.holds()?.concat());
-                ("503 Service Unavailable", "text/plain", body.into_bytes())
-            }
+            let (ready, waits) = health.readiness()?;
+            let (status, state) = if ready { ("200 OK", "ready") } else { ("503 Service Unavailable", "not ready") };
+            (status, "text/plain", format!("{state}\n{}", waits.concat()).into_bytes())
         }
         "GET /metrics HTTP/1.1" | "GET /metrics HTTP/1.0" => {
             // Keep the request task and its capacity slot until formatting finishes. A network deadline
@@ -134,6 +130,7 @@ mod tests {
         health.outbox(&crate::health::tests::status(0)).unwrap();
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 200"));
         health.outbox(&crate::health::tests::status(1)).unwrap();
+        health.source_disabled().unwrap();
         assert!(get(address, "/live").await.starts_with("HTTP/1.1 200"));
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
         let metrics = get(address, "/metrics").await;

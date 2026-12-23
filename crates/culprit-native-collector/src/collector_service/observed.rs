@@ -31,8 +31,8 @@ impl ServiceReporter for ObservedReporter<'_> {
         self.delegate.synthesis(turn)
     }
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
-        if let SourceNotice::Hold(hold) = notice {
-            self.health.source_hold(hold)?;
+        if let SourceNotice::Wait(wait) = notice {
+            self.health.group_wait(wait)?;
         }
         self.delegate.source_notice(notice)
     }

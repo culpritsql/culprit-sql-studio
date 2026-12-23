@@ -7,7 +7,7 @@ use culprit_model::{AuthKind, error_detail::CollectionStop};
 use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
     outbox::{CaptureRoute, Outbox},
-    service::{SourceHold, SourceNotice, UnreadableRecord},
+    service::{GroupWait, SourceNotice, UnreadableRecord, WaitReason},
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits};
@@ -33,12 +33,16 @@ struct Run {
 }
 
 impl Run {
-    fn hold(&self) -> &SourceHold {
+    fn hold(&self) -> &GroupWait {
         let holds = self.notices.iter().filter_map(|notice| match notice {
-            SourceNotice::Hold(hold) => Some(hold),
+            SourceNotice::Wait(wait) => Some(wait),
             SourceNotice::Unreadable(_) => None,
         });
         holds.last().expect("a group is held")
+    }
+    fn unreadable(&self) -> Option<&PathBuf> {
+        let WaitReason::MayStillRun { unreadable, .. } = &self.hold().reason;
+        unreadable.as_ref()
     }
 }
 
@@ -166,7 +170,8 @@ async fn a_lost_read_without_a_record_holds_its_group_under_the_new_name_of_its_
         assert!(run.events.iter().all(|(connection, _)| connection == "other"), "{:?}", run.events);
         let hold = run.hold();
         assert_eq!((hold.group.as_str(), hold.connection.as_str()), ("first", "renamed"));
-        assert_eq!((&hold.observation_id, &hold.unreadable), (&observation, &None));
+        let WaitReason::MayStillRun { observation_id, unreadable, .. } = &hold.reason;
+        assert_eq!((observation_id, unreadable), (&observation, &None));
     }
     // The check wrote the record again, so the one command works.
     servers.workspace.acknowledge_collection_quiescence(&observation).await.unwrap();
@@ -182,13 +187,13 @@ async fn an_unreadable_record_of_a_lost_read_holds_its_group_until_somebody_dele
         let run = servers.run("first", "other").await;
         assert_eq!(run.opened, ["other.invalid"]);
         let hold = run.hold();
-        assert_eq!((hold.connection.as_str(), hold.unreadable.as_ref()), ("first", Some(&file)));
+        assert_eq!((hold.connection.as_str(), run.unreadable()), ("first", Some(&file)));
         assert!(!run.notices.iter().any(|notice| matches!(notice, SourceNotice::Unreadable(_))));
     }
     assert!(servers.workspace.acknowledge_collection_quiescence(&observation).await.is_err());
     std::fs::remove_file(&file).unwrap();
     let run = servers.run("first", "other").await;
-    assert_eq!((run.opened.as_slice(), &run.hold().unreadable), (&["other.invalid".to_owned()][..], &None));
+    assert_eq!((run.opened.as_slice(), run.unreadable()), (&["other.invalid".to_owned()][..], None));
     servers.workspace.acknowledge_collection_quiescence(&observation).await.unwrap();
     assert!(servers.run("first", "first").await.opened.contains(&"first.invalid".to_owned()));
 }

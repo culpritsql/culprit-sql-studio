@@ -2099,11 +2099,13 @@ journals, or treat an expired storage lease as permission to resume SQL.
 
 When nobody can confirm that a read has stopped, the collector holds that connection's `admission_group`: one server or
 one pool. None of its databases is read until the workspace's record says that the read has ended, also after a restart.
-Other groups, archive delivery and analysis go on. Finite `--max-work` runs end with an error instead. The log reports
+Other groups, archive delivery and analysis go on. A finite `--max-work` run goes on with the other groups too. If only
+held groups are left, it waits about seven minutes. It ends with an error if a group is still held then. The log reports
 `source-held` with the group, the connection, the observation, how long it has been held and the next check, and
-`source-released` at the end. `/ready` answers 503 with one line for each hold, and `/metrics` has
-`culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds`. Both are open to the network,
-so they show the group as the `group_id` from the log.
+`source-released` at the end. `/ready` lists each held group with the reason. It answers 503 only if every group of the
+shard is held, or if a hold needs an operator: the engine can't be asked, its answer can't tell, or an hour has passed.
+`/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds`. Both endpoints
+are open to the network, so they show the group as the `group_id` from the log.
 
 SQL Server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
 workspace's record names every session before its first read, so this also works after the collector was killed. The
@@ -2366,7 +2368,7 @@ DNS, plus the chosen monitoring path. The examples do not install a cluster-spec
 
 Expose `/live`, `/ready` and `/metrics` only inside the monitoring network. `/live` is process liveness and stays
 independent of database/ADX availability. `/ready` reflects collector daemon readiness and safety: initialization,
-local synthesis liveness, unconfirmed source shutdown/fencing, fresh local outbox health, and initial scheduler
+local synthesis liveness, held groups that need an operator, fresh local outbox health, and initial scheduler
 liveness—staying independent of informational monitoring gaps or individual remote database failures. Do not use
 readiness to force a replacement owner.
 

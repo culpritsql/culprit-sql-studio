@@ -1141,7 +1141,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
 fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconfirmed_source_debt() {
     use culprit_native_collector::collector::{
         health::CollectorHealth,
-        service::{HoldState, SourceHold},
+        service::{GroupWait, WaitReason},
     };
     let inventory = FleetInventory {
         targets: vec![FleetTarget {
@@ -1224,7 +1224,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
         assert!(metrics.contains(independent_metric), "missing metric {independent_metric} in:\n{metrics}");
     }
 
-    // Unconfirmed native source work immediately marks readiness false and stays held until its record says that the work ended.
+    // A lost read holds the only group that this collector reads, so nothing is left that would make it ready.
     health
         .outbox(&OutboxStatus {
             quarantine_rules: Default::default(),
@@ -1241,15 +1241,13 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             next_cursor: None,
         })
         .unwrap();
-    assert!(!health.ready().unwrap());
     health
-        .source_hold(&SourceHold {
-            group: "fixture".into(),
+        .group_wait(&GroupWait {
+            group: "orders".into(),
             connection: "fixture".into(),
-            observation_id: "a".repeat(32),
-            held_for: std::time::Duration::ZERO,
-            state: HoldState::Held { next_check: std::time::Duration::from_secs(60), answer: None },
-            unreadable: None,
+            reason: WaitReason::MayStillRun { observation_id: "a".repeat(32), answer: None, unreadable: None },
+            waited: std::time::Duration::ZERO,
+            next: Some(std::time::Duration::from_secs(60)),
         })
         .unwrap();
     let fenced = health.reply().unwrap();

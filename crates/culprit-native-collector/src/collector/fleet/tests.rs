@@ -368,23 +368,6 @@ async fn assignment_changes_and_overlapping_local_owners_are_refused_without_cha
 }
 
 #[tokio::test]
-async fn a_bounded_run_ends_at_the_first_read_that_may_still_run() {
-    let root = tempfile::tempdir().unwrap();
-    let inventory = inventory(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
-    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
-    let mut outbox = outbox(&root.path().join("outbox")).await;
-    let backend = Backend::new();
-    *backend.loses.lock().unwrap() = Some("fixture".into());
-    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
-    let error = runner.run(&CancellationToken::new(), Some(3), |_| Ok(())).await.unwrap_err();
-    assert_eq!(
-        error.detail,
-        Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
-    );
-    assert_eq!(*backend.reads.lock().unwrap(), ["fixture"]);
-}
-
-#[tokio::test]
 async fn a_database_recreated_during_a_history_scan_cannot_inherit_the_old_cursor() {
     let root = tempfile::tempdir().unwrap();
     let inventory = inventory(ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 });

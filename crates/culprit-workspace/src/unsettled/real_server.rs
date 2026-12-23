@@ -6,7 +6,7 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_native_collector::collector::{
     fleet::{FleetJournal, FleetRunner},
     outbox::Outbox,
-    service::{HoldState, SourceNotice},
+    service::{SourceNotice, WaitReason},
 };
 use culprit_protocol::{CollectionBudget, CollectionSubject, FleetCollectionEvent, OutboxLimits, lost_read::ReadEnd};
 use std::{cell::Cell, sync::Arc, time::Duration};
@@ -105,11 +105,13 @@ async fn a_statement_behind_a_cut_connection_holds_its_server_until_sql_server_c
     let (stop, held, released) = (CancellationToken::new(), Cell::new(false), Cell::new(false));
     let others = Cell::new(0);
     let on_hold = |notice: &SourceNotice| {
-        let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
-        assert_eq!((hold.group.as_str(), &hold.observation_id), ("lost", &id));
-        match hold.state {
-            HoldState::Held { .. } => held.set(true),
-            HoldState::Released => released.set(true),
+        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason;
+        assert_eq!((wait.group.as_str(), observation_id), ("lost", &id));
+        if wait.next.is_some() {
+            held.set(true)
+        } else {
+            released.set(true)
         }
         Ok(())
     };

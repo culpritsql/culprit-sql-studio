@@ -363,6 +363,7 @@ impl<D: Eq> FleetHealthInventory for FleetInventory<D> {
                 visit(FleetHealthSchedule {
                     target: &target.id,
                     connection: &target.connection,
+                    admission_group: &target.admission_group,
                     schedule: &schedule.id,
                     every_seconds: schedule.every_seconds,
                     jitter_seconds: schedule.jitter_seconds,

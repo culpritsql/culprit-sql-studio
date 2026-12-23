@@ -68,7 +68,7 @@ pub trait ServiceReporter: Sync {
 /// Why something isn't read, for somebody who can change it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceNotice {
-    Hold(SourceHold),
+    Wait(GroupWait),
     Unreadable(UnreadableRecord),
 }
 
@@ -81,28 +81,61 @@ pub struct UnreadableRecord {
     pub file: PathBuf,
 }
 
-/// An earlier read of `connection` may still run, so no database of its group starts another one.
+/// A group of databases that starts no read for now. They share one server or one pool.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SourceHold {
-    /// The admission group of the fleet's configuration: one server or one pool.
+pub struct GroupWait {
+    /// The admission group of the fleet's configuration.
     pub group: String,
+    /// The connection whose read is the reason.
     pub connection: String,
-    pub observation_id: String,
-    pub held_for: Duration,
-    pub state: HoldState,
-    /// The record of this read can't be read or written. No command ends the hold before somebody deletes this file.
-    pub unreadable: Option<PathBuf>,
+    pub reason: WaitReason,
+    pub waited: Duration,
+    /// When the reason is looked at again. Without it the wait is over.
+    pub next: Option<Duration>,
 }
-impl SourceHold {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WaitReason {
+    /// An earlier read may still run on the server. `answer` is what the server said about it, once somebody asked.
+    /// Without a readable record nobody can ask, and no command can end the wait.
+    MayStillRun { observation_id: String, answer: Option<ReadEnd>, unreadable: Option<PathBuf> },
+}
+
+/// By then the server has been asked seven times, and a failover or a restart is long over.
+const OPERATOR_AFTER: Duration = Duration::from_secs(60 * 60);
+
+impl GroupWait {
     /// The label under which health shows this group. Health is open to the network, so it shows no names.
     pub fn group_id(&self) -> String {
         culprit_model::plan::digest(self.group.as_bytes())
     }
 
+    /// Whether this wait is unlikely to end before somebody looks at the server. Asking goes on in any case.
+    pub fn needs_operator(&self) -> bool {
+        let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason;
+        match answer {
+            _ if self.next.is_none() => false,
+            _ if unreadable.is_some() => true,
+            // The server is about to be asked, also about a read from before the last start.
+            None => false,
+            Some(ReadEnd::Unknown(EndUnknown::Unsupported | EndUnknown::Unnamed | EndUnknown::Hidden)) => true,
+            Some(_) => self.waited >= OPERATOR_AFTER,
+        }
+    }
+
+    /// What somebody has to do about it. It names no login, host, session or file.
+    pub fn operator_step(&self) -> Option<String> {
+        let WaitReason::MayStillRun { unreadable, .. } = &self.reason;
+        self.needs_operator().then(|| match unreadable {
+            Some(_) => t!("collector.source.operator_record"),
+            None => t!("collector.source.operator"),
+        })
+    }
+
     /// Why the group waits. It names no login, host or session.
     pub fn reason(&self) -> String {
-        let HoldState::Held { answer, .. } = self.state else { return t!("collector.source.reason.ended") };
+        let WaitReason::MayStillRun { answer, .. } = &self.reason;
         match answer {
+            _ if self.next.is_none() => t!("collector.source.reason.ended"),
             None => t!("collector.source.reason.waiting"),
             Some(ReadEnd::Ended) => t!("collector.source.reason.ended"),
             Some(ReadEnd::Running) => t!("collector.source.reason.running"),
@@ -114,15 +147,6 @@ impl SourceHold {
             Some(ReadEnd::Unknown(EndUnknown::Unrecorded)) => t!("collector.source.reason.unrecorded"),
         }
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoldState {
-    /// `answer` is what the server said about the read, once somebody asked.
-    Held {
-        next_check: Duration,
-        answer: Option<ReadEnd>,
-    },
-    Released,
 }
 
 /// Report durable state without calling the reporter that counts live operations.

@@ -5,7 +5,7 @@ use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_model::error::{Error, Result};
 use culprit_native_collector::collector::service::{
-    DeliveryJournalRole, HoldState, ServiceReporter, SourceHold, SourceNotice, UnreadableRecord,
+    DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
 };
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
@@ -176,7 +176,7 @@ fn unconfirmed_text(captures: u32) -> String {
 
 pub(crate) fn print_notice(notice: &SourceNotice, out: &Out) -> Result<()> {
     match notice {
-        SourceNotice::Hold(hold) => print_hold(hold, out),
+        SourceNotice::Wait(wait) => print_wait(wait, out),
         SourceNotice::Unreadable(record) => print_unreadable(record, out),
     }
 }
@@ -196,43 +196,44 @@ fn print_unreadable(UnreadableRecord { connection, file }: &UnreadableRecord, ou
     Ok(())
 }
 
-/// Which server waits, since when, and how to end the wait by hand.
-fn print_hold(hold: &SourceHold, out: &Out) -> Result<()> {
-    let (next_check, answer) = match hold.state {
-        HoldState::Held { next_check, answer } => (Some(next_check.as_secs()), answer),
-        HoldState::Released => (None, None),
-    };
+/// Which group waits, why and since when, and how to end the wait by hand.
+fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
+    let WaitReason::MayStillRun { observation_id, answer, unreadable } = &wait.reason;
+    let (group, connection) = (&wait.group, &wait.connection);
     if out.format() == Format::Json {
         return out.event(serde_json::json!({
-            "kind": if next_check.is_some() { "source-held" } else { "source-released" },
-            "group": hold.group, "group_id": hold.group_id(), "connection": hold.connection,
-            "observation_id": hold.observation_id, "held_seconds": hold.held_for.as_secs(),
-            "next_check_seconds": next_check, "answer": answer, "unreadable_record": hold.unreadable,
+            "kind": if wait.next.is_some() { "source-held" } else { "source-released" },
+            "group": group, "group_id": wait.group_id(), "connection": connection,
+            "observation_id": observation_id, "held_seconds": wait.waited.as_secs(),
+            "next_check_seconds": wait.next.map(|next| next.as_secs()), "answer": answer,
+            "unreadable_record": unreadable, "needs_operator": wait.needs_operator(),
         }));
     }
-    let (group, connection) = (&hold.group, &hold.connection);
-    let held = culprit_model::format::duration(hold.held_for.as_millis() as f64);
-    let next_check = next_check.map(|seconds| culprit_model::format::duration(seconds as f64 * 1000.0));
-    match (next_check, &hold.unreadable) {
-        (Some(next_check), Some(file)) => out.warning(&culprit_model::t!(
+    let Some(next) = wait.next else {
+        out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection));
+        return Ok(());
+    };
+    let held = culprit_model::format::duration(wait.waited.as_millis() as f64);
+    let next_check = culprit_model::format::duration(next.as_secs() as f64 * 1000.0);
+    out.warning(&match unreadable {
+        Some(file) => culprit_model::t!(
             "collector.source.held_unreadable",
             group = group,
             connection = connection,
             held = held,
             next_check = next_check,
             file = file.display().to_string()
-        )),
-        (Some(next_check), None) => out.warning(&culprit_model::t!(
+        ),
+        None => culprit_model::t!(
             "collector.source.held",
             group = group,
             connection = connection,
             held = held,
             next_check = next_check,
-            reason = hold.reason(),
-            observation = &hold.observation_id
-        )),
-        (None, _) => out.done(&culprit_model::t!("collector.source.released", group = group, connection = connection)),
-    }
+            reason = wait.reason(),
+            observation = observation_id
+        ),
+    });
     Ok(())
 }
 

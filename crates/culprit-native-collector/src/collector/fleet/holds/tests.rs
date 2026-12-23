@@ -54,17 +54,18 @@ async fn a_read_that_may_still_run_holds_its_pool_and_no_other_server() {
             Ok(())
         };
         let held = |notice: &SourceNotice| {
-            let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
-            changes.push((hold.group.clone(), hold.connection.clone(), hold.state));
-            waited = hold.held_for;
+            let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+            let WaitReason::MayStillRun { answer, .. } = wait.reason;
+            changes.push((wait.group.clone(), wait.connection.clone(), wait.next, answer));
+            waited = wait.waited;
             Ok(())
         };
         let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
         runner.run_reporting(&stop, None, |_| Ok(()), held, report).await.unwrap();
-        let pool = |state| ("pool".to_owned(), "first".to_owned(), state);
-        assert_eq!(changes.first(), Some(&pool(HoldState::Held { next_check: scheduler::RESOURCE_GAP, answer: None })));
-        assert_eq!(changes.last(), Some(&pool(HoldState::Released)));
-        assert_eq!(changes.iter().filter(|change| change.2 == HoldState::Released).count(), 1);
+        let pool = |next| ("pool".to_owned(), "first".to_owned(), next, None);
+        assert_eq!(changes.first(), Some(&pool(Some(scheduler::RESOURCE_GAP))));
+        assert_eq!(changes.last().map(|change| change.2), Some(None));
+        assert_eq!(changes.iter().filter(|change| change.2.is_none()).count(), 1);
         assert!(waited > Duration::ZERO, "the wait counts from its start, also without a recorded time");
     }
 }
@@ -91,8 +92,8 @@ async fn a_restart_holds_the_pool_again_before_its_first_read() {
         Ok(())
     };
     let held = |notice: &SourceNotice| {
-        let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
-        changes.push((hold.connection.clone(), hold.held_for > Duration::from_secs(3600)));
+        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        changes.push((wait.connection.clone(), wait.waited > Duration::from_secs(3600)));
         Ok(())
     };
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
@@ -157,10 +158,10 @@ async fn a_server_is_asked_ever_less_often_until_it_confirms_the_end() {
         Ok(())
     };
     let held = |notice: &SourceNotice| {
-        let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
-        match hold.state {
-            HoldState::Held { answer, .. } if answers.last() != Some(&answer) => answers.push(answer),
-            HoldState::Held { .. } | HoldState::Released => {}
+        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        let WaitReason::MayStillRun { answer, .. } = wait.reason;
+        if wait.next.is_some() && answers.last() != Some(&answer) {
+            answers.push(answer);
         }
         Ok(())
     };
@@ -210,13 +211,75 @@ async fn a_server_is_asked_only_about_a_read_that_is_recorded() {
         Ok(())
     };
     let held = |notice: &SourceNotice| {
-        if let SourceNotice::Hold(SourceHold { state: HoldState::Held { next_check, answer }, .. }) = notice {
+        let SourceNotice::Wait(wait) = notice else { panic!("the queue explains the file") };
+        if wait.next.is_some() {
+            let WaitReason::MayStillRun { answer, unreadable, .. } = &wait.reason;
             assert_eq!(*answer, Some(ReadEnd::Unknown(EndUnknown::Unrecorded)));
-            assert_eq!(*next_check, scheduler::RESOURCE_GAP);
+            assert_eq!((wait.next, wait.needs_operator()), (Some(scheduler::RESOURCE_GAP), unreadable.is_some()));
         }
         Ok(())
     };
     let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
     runner.run_reporting(&stop, None, |_| Ok(()), held, report).await.unwrap();
     assert_eq!(backend.questions.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_with_a_fixed_amount_of_work_does_not_wait_for_long_when_only_held_servers_are_left() {
+    use culprit_protocol::lost_read::EndUnknown::{NoAnswer, Unsupported};
+    let running = [ReadEnd::Running; 3];
+    let late = [ReadEnd::Running, ReadEnd::Unknown(NoAnswer), ReadEnd::Ended];
+    for (answers, questions, minutes, ends) in [
+        (&running[..], 3, 7..9, false),
+        (&late, 3, 7..9, true),
+        // Asking again can't change this answer.
+        (&[ReadEnd::Unknown(Unsupported)], 1, 1..2, false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let mut inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+        inventory.targets.truncate(2);
+        let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+        let mut outbox = outbox(&root.path().join("outbox")).await;
+        let backend = Backend::new();
+        *backend.loses.lock().unwrap() = Some("first".into());
+        *backend.answers.lock().unwrap() = answers.iter().copied().collect();
+        let (started, lost) = (tokio::time::Instant::now(), std::sync::OnceLock::new());
+        let report = |event: &FleetCollectionEvent| {
+            if event.connection == "first" {
+                _ = lost.set(tokio::time::Instant::now());
+            }
+            Ok(())
+        };
+        let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+        let result = runner.run(&CancellationToken::new(), Some(3), report).await;
+        assert_eq!(backend.questions.lock().unwrap().len(), questions);
+        let lost = *lost.get().unwrap_or(&started);
+        let last = *backend.questions.lock().unwrap().last().unwrap();
+        assert!(minutes.contains(&((last - lost).as_secs() / 60)), "{:?}", last - lost);
+        if ends {
+            assert_eq!(result.unwrap().attempts, 3);
+            continue;
+        }
+        let error = result.unwrap_err();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+        let command = format!("culprit collect admission acknowledge {}", "a".repeat(32));
+        assert!(error.message.contains("pool") && error.message.contains(&command), "{}", error.message);
+        assert_eq!(backend.reads.lock().unwrap().last().unwrap(), "first");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_with_a_fixed_amount_of_work_goes_on_with_the_other_servers_and_then_reports_the_held_one() {
+    let root = tempfile::tempdir().unwrap();
+    let inventory = servers(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+    let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
+    let mut outbox = outbox(&root.path().join("outbox")).await;
+    let backend = Backend::new();
+    *backend.loses.lock().unwrap() = Some("first".into());
+    let mut runner = FleetRunner::new(&backend, &inventory, "one", &journal, &mut outbox).unwrap();
+    let error = runner.run(&CancellationToken::new(), Some(20), |_| Ok(())).await.unwrap_err();
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
+    let reads = backend.reads.lock().unwrap();
+    let lost = reads.iter().position(|read| read == "first").unwrap();
+    assert!(reads.len() == 20 && reads[lost + 1..].iter().all(|read| read == "other"), "{reads:?}");
 }

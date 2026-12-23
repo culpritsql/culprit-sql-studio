@@ -13,7 +13,7 @@ use culprit_model::{AuthKind, Environment};
 use culprit_native_collector::collector::{
     health::CollectorHealth,
     outbox::Outbox,
-    service::{HoldState, ServiceReporter, SourceNotice},
+    service::{ServiceReporter, SourceNotice},
 };
 use culprit_native_collector::collector_service::{SourceMode, config::*, test_support::*};
 use culprit_protocol::{

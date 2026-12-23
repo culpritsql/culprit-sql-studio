@@ -9,6 +9,7 @@ use crate::{CollectionStatus, QuarantineCounts, TelemetryRange};
 pub struct FleetHealthSchedule<'a> {
     pub target: &'a str,
     pub connection: &'a str,
+    pub admission_group: &'a str,
     pub schedule: &'a str,
     pub every_seconds: u32,
     pub jitter_seconds: u32,

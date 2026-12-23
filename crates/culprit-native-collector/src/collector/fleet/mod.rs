@@ -363,6 +363,9 @@ impl<'a> FleetRunner<'a> {
                 wait(cancellation, pause, Some(&mut freed)).await;
             }
         }
+        if max_work.is_some() && !cancellation.is_cancelled() && !self.holds.is_empty() {
+            return Err(locate_error!(self.holds.unsettled()));
+        }
         Ok(summary)
     }
     fn next_delay(&self, turn: &room::Turn) -> Duration {
@@ -374,7 +377,7 @@ impl<'a> FleetRunner<'a> {
     fn take_work(&mut self, turn: &room::Turn, now: Duration) -> Result<Option<Work>> {
         self.scheduler.take_fitting(now, |job| self.investigations.route_available(job), |due| turn.fits(due))
     }
-    /// A bounded run has nobody to come back to it, so it ends instead of waiting for a server.
+    /// A run with a fixed amount of work goes on while any group can be read, and doesn't wait for long after that.
     async fn check_holds(
         &mut self,
         max_work: Option<u32>,
@@ -386,8 +389,8 @@ impl<'a> FleetRunner<'a> {
         for change in self.holds.check(self.backend, self.storage.outbox, &mut self.scheduler, lost, now).await? {
             notice(&change)?;
         }
-        if max_work.is_some() && !self.holds.is_empty() {
-            return Err(locate_error!(CollectionStop::CancellationUnconfirmed.error()));
+        if max_work.is_some() && self.scheduler.is_all_held() && self.holds.has_waited_enough() {
+            return Err(locate_error!(self.holds.unsettled()));
         }
         Ok(())
     }

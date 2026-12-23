@@ -301,6 +301,9 @@ impl<N: Clone + Eq> Scheduler<N> {
     pub fn resource_of(&self, connection: &str) -> Option<&str> {
         self.routes.values().find(|route| route.connection == connection).map(|route| route.resource.as_str())
     }
+    pub fn is_all_held(&self) -> bool {
+        self.jobs.iter().all(|pending| self.held.contains(&pending.job.resource))
+    }
     /// Start nothing on these resources until the next call leaves them out.
     pub fn hold(&mut self, resources: BTreeSet<String>) {
         self.held = resources;

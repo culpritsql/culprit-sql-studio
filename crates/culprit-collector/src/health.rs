@@ -4,7 +4,7 @@ mod synthesis;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod tests;
-use crate::service::{HoldState, SourceHold};
+use crate::service::{GroupWait, WaitReason};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
@@ -47,24 +47,29 @@ struct State {
     outbox: Option<OutboxHealth>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
-    /// By observation: servers that start nothing because an earlier read may still run there.
-    holds: BTreeMap<String, Hold>,
+    /// By observation, as last reported.
+    waits: BTreeMap<String, ReportedWait>,
     source_enabled: bool,
     monitoring_gaps: u32,
     synthesis: Option<synthesis::SynthesisHealth>,
 }
 #[derive(Clone)]
-struct Hold {
-    /// Hashed like a schedule's label. The log carries the name and this value.
-    group: String,
-    since: Instant,
-    next_check: Instant,
-    reason: String,
+struct ReportedWait {
+    at: Instant,
+    wait: GroupWait,
+}
+/// The groups that wait now.
+struct Waits {
+    /// These make the collector not ready: only an operator can end them, or no group is left that could be read.
+    blocking: Vec<GroupWait>,
+    /// These are likely to end by themselves, and the other groups go on.
+    passing: Vec<GroupWait>,
 }
 #[derive(Clone)]
 struct Schedule {
     id: String,
     connection: String,
+    group: String,
     maximum_silence: Duration,
     restored_due: Option<Instant>,
     last_attempt: Option<Instant>,
@@ -149,6 +154,7 @@ impl CollectorHealth {
                 Schedule {
                     id,
                     connection: schedule.connection.to_owned(),
+                    group: schedule.admission_group.to_owned(),
                     maximum_silence: Duration::from_millis(milliseconds),
                     restored_due: None,
                     last_attempt: None,
@@ -175,7 +181,7 @@ impl CollectorHealth {
                 outbox: None,
                 backlog: None,
                 archive_backlog: None,
-                holds: BTreeMap::new(),
+                waits: BTreeMap::new(),
                 source_enabled: true,
                 monitoring_gaps: 0,
                 synthesis: None,
@@ -207,16 +213,14 @@ impl CollectorHealth {
     pub fn initialized(&self) -> Result<()> {
         self.with(|state| state.initialized = true)
     }
-    pub fn source_hold(&self, hold: &SourceHold) -> Result<()> {
-        let now = Instant::now();
-        self.with(|state| match hold.state {
-            HoldState::Held { next_check, .. } => {
-                let since = now.checked_sub(hold.held_for).unwrap_or(state.started);
-                let (group, next_check, reason) = (hold.group_id(), now + next_check, hold.reason());
-                let held = Hold { group, since, next_check, reason };
-                state.holds.insert(hold.observation_id.clone(), held);
+    pub fn group_wait(&self, wait: &GroupWait) -> Result<()> {
+        let WaitReason::MayStillRun { observation_id, .. } = &wait.reason;
+        self.with(|state| match wait.next {
+            Some(_) => {
+                let reported = ReportedWait { at: Instant::now(), wait: wait.clone() };
+                state.waits.insert(observation_id.clone(), reported);
             }
-            HoldState::Released => _ = state.holds.remove(&hold.observation_id),
+            None => _ = state.waits.remove(observation_id),
         })
     }
     pub fn source_disabled(&self) -> Result<()> {
@@ -358,9 +362,9 @@ impl CollectorHealth {
         }
         writeln!(body, "culprit_collector_delivery_steps_total {}", state.deliveries)
             .map_err(|_| locate_error!(metric_error()))?;
-        writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.holds.is_empty()))
+        writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.waits.is_empty()))
             .map_err(|_| locate_error!(metric_error()))?;
-        for (group, (held, next_check)) in state.held_groups(now) {
+        for (group, (held, next_check)) in state.waiting_groups(now) {
             for (name, seconds) in [("held", held), ("next_check", next_check)] {
                 writeln!(body, "culprit_collector_source_{name}_seconds{{group=\"{group}\"}} {seconds}")
                     .map_err(|_| locate_error!(metric_error()))?;
@@ -407,29 +411,46 @@ impl CollectorHealth {
         update(&mut state);
         Ok(())
     }
-    /// Why a collector that isn't ready waits, with one line for each held server.
-    pub fn holds(&self) -> Result<Vec<String>> {
+    /// Whether the collector is ready, and one line for each group that waits. The ones that make it not ready come
+    /// first and say what an operator can do.
+    pub fn readiness(&self) -> Result<(bool, Vec<String>)> {
         let state = self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?;
-        let reason = |group: &str| {
-            state.holds.values().find(|hold| hold.group == group).map_or_else(String::new, |hold| hold.reason.clone())
+        let now = Instant::now();
+        let line = |wait: &GroupWait| {
+            let (waited, next) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
+            let line = format!("group {}: held {waited}s, next check in {next}s. {}", wait.group_id(), wait.reason());
+            wait.operator_step().map_or_else(|| format!("{line}\n"), |step| format!("{line} {step}\n"))
         };
-        let line = |(group, (held, next_check))| {
-            format!("group {group}: held {held}s, next check in {next_check}s. {}\n", reason(group))
-        };
-        Ok(state.held_groups(Instant::now()).into_iter().map(line).collect())
+        let waits = state.waits(now);
+        Ok((state.ready(now), waits.blocking.iter().chain(&waits.passing).map(line).collect()))
     }
     pub fn ready(&self) -> Result<bool> {
-        Ok(self.state.lock().map_err(|_| locate_error!(DeliveryProblem::Storage.error()))?.ready(Instant::now()))
+        Ok(self.readiness()?.0)
     }
 }
 impl State {
-    /// Each held group once: the seconds since its first lost read, and until the next check.
-    fn held_groups(&self, now: Instant) -> BTreeMap<&str, (u64, u64)> {
+    fn waits(&self, now: Instant) -> Waits {
+        let waiting = self.waits.values().map(|ReportedWait { at, wait }| {
+            let since_report = now.saturating_duration_since(*at);
+            GroupWait {
+                waited: wait.waited + since_report,
+                next: wait.next.map(|next| next.saturating_sub(since_report)),
+                ..wait.clone()
+            }
+        });
+        let waiting = waiting.collect::<Vec<_>>();
+        let waits = |schedule: &Schedule| waiting.iter().any(|wait| wait.group == schedule.group);
+        let nothing_left = self.schedules.values().all(waits);
+        let (blocking, passing) = waiting.into_iter().partition(|wait| nothing_left || wait.needs_operator());
+        Waits { blocking, passing }
+    }
+    /// Each waiting group once: the seconds since its first lost read, and until the next check.
+    fn waiting_groups(&self, now: Instant) -> BTreeMap<String, (u64, u64)> {
         let mut groups = BTreeMap::new();
-        for hold in self.holds.values() {
-            let held = now.duration_since(hold.since).as_secs();
-            let next_check = hold.next_check.saturating_duration_since(now).as_secs();
-            let group: &mut (u64, u64) = groups.entry(hold.group.as_str()).or_insert((held, next_check));
+        let Waits { blocking, passing } = self.waits(now);
+        for wait in blocking.iter().chain(&passing) {
+            let (held, next_check) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
+            let group: &mut (u64, u64) = groups.entry(wait.group_id()).or_insert((held, next_check));
             *group = (group.0.max(held), group.1.min(next_check));
         }
         groups
@@ -461,9 +482,11 @@ impl State {
     fn ready(&self, now: Instant) -> bool {
         self.initialized
             && self.synthesis.as_ref().is_none_or(|synthesis| synthesis.ready(now))
-            && self.holds.is_empty()
+            && self.waits(now).blocking.is_empty()
             && self.outbox.as_ref().is_some_and(|outbox| {
-                outbox.sample.unconfirmed_sources == 0 && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
+                // Without source work nobody asks the server, so a capture that may still run waits for an operator.
+                (self.source_enabled || outbox.sample.unconfirmed_sources == 0)
+                    && now.duration_since(outbox.updated_at) <= MAX_STATUS_AGE
             })
             && (!self.source_enabled
                 || self.schedules.values().all(|schedule| !schedule.unattempted_overdue(now, self.started)))

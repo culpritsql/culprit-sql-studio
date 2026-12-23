@@ -1,9 +1,9 @@
 //! While a read may still run on a server, none of the databases that share it starts another one.
 use super::{FleetBackend, schedule::Scheduler, scheduler};
 use crate::collector::outbox::Outbox;
-use culprit_collector::service::{HoldState, SourceHold, SourceNotice, UnreadableRecord};
+use culprit_collector::service::{GroupWait, SourceNotice, UnreadableRecord, WaitReason};
 use culprit_core::telemetry::BuiltinCaptureFiles;
-use culprit_model::Result;
+use culprit_model::{Error, ErrorDetail, Result, error::ErrorCode, error_detail::CollectionStop, t};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -76,6 +76,7 @@ struct Hold {
     /// by then. Each further question waits twice as long.
     ask_at: Duration,
     gap: Duration,
+    questions: u32,
     answer: Option<ReadEnd>,
 }
 const LONGEST_GAP: Duration = Duration::from_secs(15 * 60);
@@ -98,6 +99,7 @@ impl Holds {
         let due = |hold: &Hold| hold.ask_at <= now && hold.unreadable.is_none();
         for (id, hold) in self.reads.iter_mut().filter(|(_, hold)| due(hold)) {
             hold.answer = Some(backend.check_lost_read(id).await);
+            hold.questions = hold.questions.saturating_add(1);
             hold.gap = (hold.gap * 2).min(LONGEST_GAP);
             hold.ask_at = now.saturating_add(hold.gap);
         }
@@ -136,6 +138,7 @@ impl Holds {
                 unreadable,
                 ask_at: known.map_or_else(|| now.saturating_add(scheduler::RESOURCE_GAP), |known| known.ask_at),
                 gap: known.map_or(scheduler::RESOURCE_GAP, |known| known.gap),
+                questions: known.map_or(0, |known| known.questions),
                 answer: known.and_then(|known| known.answer),
             };
             if hold.unreadable.is_some() {
@@ -146,24 +149,54 @@ impl Holds {
         let ended = std::mem::replace(&mut self.reads, reads);
         self.next_check = (!self.reads.is_empty()).then(|| now.saturating_add(scheduler::RESOURCE_GAP));
         scheduler.hold(self.reads.values().map(|hold| hold.group.clone()).collect());
-        let report = |(id, hold): (&String, &Hold), state| {
-            SourceNotice::Hold(SourceHold {
-                group: hold.group.clone(),
-                connection: hold.connection.clone(),
-                observation_id: id.clone(),
-                held_for: wall.duration_since(hold.since).unwrap_or_default(),
-                state,
-                unreadable: hold.unreadable.clone(),
-            })
-        };
-        let held = self.reads.iter().map(|read| {
-            let (next_check, answer) = (read.1.ask_at.saturating_sub(now).max(scheduler::RESOURCE_GAP), read.1.answer);
-            report(read, HoldState::Held { next_check, answer })
-        });
+        let next = |hold: &Hold| hold.ask_at.saturating_sub(now).max(scheduler::RESOURCE_GAP);
+        let held = self.reads.iter().map(|(id, hold)| hold.wait(id, wall, Some(next(hold))));
         let released = ended.iter().filter(|(id, _)| !self.reads.contains_key(*id));
+        let waits = held.chain(released.map(|(id, hold)| hold.wait(id, wall, None))).map(SourceNotice::Wait);
         let new = unreadable.into_iter().filter(|record| self.reported.insert(record.file.clone()));
-        let holds = held.chain(released.map(|read| report(read, HoldState::Released)));
-        Ok(holds.chain(new.map(SourceNotice::Unreadable)).collect())
+        Ok(waits.chain(new.map(SourceNotice::Unreadable)).collect())
+    }
+
+    /// Whether a run with a fixed amount of work, which has only held groups left, should stop waiting: its first
+    /// questions are answered, about seven minutes after the read was lost, or only an operator can end the hold.
+    pub fn has_waited_enough(&self) -> bool {
+        const QUESTIONS: u32 = 3;
+        let wall = std::time::SystemTime::now();
+        let enough = |(id, hold): (&String, &Hold)| {
+            hold.questions >= QUESTIONS || hold.wait(id, wall, Some(Duration::ZERO)).needs_operator()
+        };
+        !self.is_empty() && self.reads.iter().all(enough)
+    }
+
+    /// The holds are still in the admission records, so ending here loses nothing.
+    pub fn unsettled(&self) -> Error {
+        let lines = self.reads.iter().map(|(id, Hold { group, connection, unreadable, .. })| match unreadable {
+            Some(file) => t!(
+                "collector.source.unsettled_unreadable",
+                group = group,
+                connection = connection,
+                file = file.display().to_string()
+            ),
+            None => t!("collector.source.unsettled", group = group, connection = connection, observation = id),
+        });
+        Error::new(ErrorCode::QueryFailed, lines.collect::<Vec<_>>().join(" "))
+            .with_detail(ErrorDetail::CollectionStopped(CollectionStop::CancellationUnconfirmed))
+    }
+}
+
+impl Hold {
+    fn wait(&self, observation_id: &str, wall: std::time::SystemTime, next: Option<Duration>) -> GroupWait {
+        GroupWait {
+            group: self.group.clone(),
+            connection: self.connection.clone(),
+            reason: WaitReason::MayStillRun {
+                observation_id: observation_id.into(),
+                answer: self.answer,
+                unreadable: self.unreadable.clone(),
+            },
+            waited: wall.duration_since(self.since).unwrap_or_default(),
+            next,
+        }
     }
 }
 

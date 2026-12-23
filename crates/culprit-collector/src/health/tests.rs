@@ -1,5 +1,6 @@
 use super::*;
 use culprit_protocol::FleetHealthSchedule;
+#[cfg(test)]
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 #[cfg(test)]
 use culprit_protocol::{
@@ -7,7 +8,8 @@ use culprit_protocol::{
     collector_fleet::{MAX_FLEET_TARGETS, MAX_TARGET_SCHEDULES},
 };
 
-struct Inventory;
+/// The connection and the group of each schedule.
+struct Inventory(&'static [(&'static str, &'static str)]);
 impl FleetHealthInventory for Inventory {
     fn visit_health_schedules(
         &self,
@@ -16,19 +18,24 @@ impl FleetHealthInventory for Inventory {
         visit: &mut dyn FnMut(FleetHealthSchedule<'_>) -> Result<()>,
     ) -> Result<()> {
         assert_eq!(shard, "alpha");
-        visit(FleetHealthSchedule {
-            target: "private-connection-canary",
-            connection: "private-connection-canary",
-            schedule: "private-schedule-canary",
-            every_seconds: 60,
-            jitter_seconds: 0,
-            timeout_ms: culprit_protocol::CollectionBudget::default().total_timeout_ms,
+        self.0.iter().try_for_each(|(connection, group)| {
+            visit(FleetHealthSchedule {
+                target: connection,
+                connection,
+                admission_group: group,
+                schedule: "private-schedule-canary",
+                every_seconds: 60,
+                jitter_seconds: 0,
+                timeout_ms: culprit_protocol::CollectionBudget::default().total_timeout_ms,
+            })
         })
     }
 }
 
+const ONE: Inventory = Inventory(&[("private-connection-canary", "private-group-canary")]);
+
 pub fn health() -> CollectorHealth {
-    CollectorHealth::new(&Inventory, "alpha").unwrap()
+    CollectorHealth::new(&ONE, "alpha").unwrap()
 }
 
 #[cfg(test)]
@@ -195,9 +202,10 @@ fn restored_retry_defers_only_startup_liveness_and_cannot_extend_or_invent_cover
     assert!(!metrics.contains("last_attempt_age_seconds"));
     assert!(!metrics.contains("last_completed_operation_age_seconds"));
     assert!(!metrics.contains("last_native_observation_age_seconds"));
-    health.outbox(&status(1)).unwrap();
+    let held = wait("private-group-canary", 1, None);
+    health.group_wait(&held).unwrap();
     assert!(!health.ready().unwrap(), "a saved delay cannot clear a source fence");
-    health.outbox(&status(0)).unwrap();
+    health.group_wait(&GroupWait { next: None, ..held }).unwrap();
     health
         .with(|state| {
             let schedule = state.schedules.values_mut().next().unwrap();
@@ -211,7 +219,7 @@ fn restored_retry_defers_only_startup_liveness_and_cannot_extend_or_invent_cover
 }
 
 #[test]
-fn an_operation_failure_reports_schedule_metrics_while_only_native_debt_blocks_pod_readiness() {
+fn an_operation_failure_reports_schedule_metrics_while_only_a_held_source_blocks_pod_readiness() {
     let health = health();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
@@ -231,10 +239,11 @@ fn an_operation_failure_reports_schedule_metrics_while_only_native_debt_blocks_p
             .lines()
             .any(|line| line.starts_with("culprit_collector_schedule_failed{") && line.ends_with(" 0"))
     );
-    health.outbox(&status(1)).unwrap();
+    let held = wait("private-group-canary", 1, None);
+    health.group_wait(&held).unwrap();
     assert!(!health.ready().unwrap());
     health.delivery(&Err(DeliveryProblem::Transport.error())).unwrap();
-    health.outbox(&status(0)).unwrap();
+    health.group_wait(&GroupWait { next: None, ..held }).unwrap();
     assert!(
         health.ready().unwrap(),
         "a destination outage does not claim that the process is dead or SQL collection failed"
@@ -341,51 +350,91 @@ fn delivery_only_disables_source_expectations_without_hiding_native_debt_or_fenc
     health.outbox(&status(1)).unwrap();
     assert!(!health.ready().unwrap());
     health.outbox(&status(0)).unwrap();
-    health.source_hold(&hold(HoldState::Held { next_check: Duration::from_secs(60), answer: None })).unwrap();
+    health.group_wait(&wait("private-group-canary", 2, None)).unwrap();
     assert!(!health.ready().unwrap());
 }
 
-fn hold(state: HoldState) -> SourceHold {
-    SourceHold {
-        group: "private-group-canary".into(),
+#[cfg(test)]
+/// Every group has one lost read, so its name stands for the observation too.
+fn wait(group: &str, minutes: u64, answer: Option<ReadEnd>) -> GroupWait {
+    GroupWait {
+        group: group.into(),
         connection: "private-connection-canary".into(),
-        observation_id: "a".repeat(32),
-        held_for: Duration::from_secs(120),
-        state,
-        unreadable: None,
+        reason: WaitReason::MayStillRun { observation_id: group.into(), answer, unreadable: None },
+        waited: Duration::from_secs(60 * minutes),
+        next: Some(Duration::from_secs(60)),
     }
 }
 
 #[test]
-fn a_held_server_is_shown_with_its_age_and_next_check_until_it_is_released() {
+fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     let health = health();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
-    assert!(health.holds().unwrap().is_empty());
-    let answer = Some(ReadEnd::Unknown(EndUnknown::Hidden));
-    let held = hold(HoldState::Held { next_check: Duration::from_secs(60), answer });
-    health.source_hold(&held).unwrap();
-    assert!(!health.ready().unwrap());
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+    let first = wait("private-group-canary", 2, Some(ReadEnd::Unknown(EndUnknown::Hidden)));
+    health.group_wait(&first).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-    let lines = health.holds().unwrap();
-    assert!(metrics.contains("culprit_collector_source_fenced 1\n"));
-    let id = held.group_id();
+    let (ready, lines) = health.readiness().unwrap();
+    assert!(!ready && metrics.contains("culprit_collector_source_fenced 1\n"));
+    let id = first.group_id();
     assert!(metrics.contains(&format!("culprit_collector_source_held_seconds{{group=\"{id}\"}} 12")));
     assert!(metrics.contains(&format!("culprit_collector_source_next_check_seconds{{group=\"{id}\"}} ")));
-    assert!(
-        matches!(&lines[..], [line] if line.starts_with(&format!("group {id}: ")) && line.contains("held 12") && line.contains(&held.reason()))
-    );
-    assert!(!metrics.contains("canary") && !lines[0].contains("canary"));
+    let [line] = &lines[..] else { panic!("one line for the group: {lines:?}") };
+    assert!(line.starts_with(&format!("group {id}: held 12")) && line.contains(&first.reason()), "{line}");
+    assert!(!metrics.contains("canary") && !line.contains("canary"));
     // A second lost read of the same group is no second series.
-    let second = SourceHold { observation_id: "b".repeat(32), held_for: Duration::from_secs(5), ..held };
-    health.source_hold(&second).unwrap();
+    let reason = WaitReason::MayStillRun { observation_id: "second".into(), answer: None, unreadable: None };
+    let second = GroupWait { reason, waited: Duration::from_secs(5), ..first.clone() };
+    health.group_wait(&second).unwrap();
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     assert_eq!(metrics.matches("culprit_collector_source_held_seconds{").count(), 1);
-    assert_eq!(health.holds().unwrap().len(), 1);
-    health.source_hold(&SourceHold { state: HoldState::Released, ..second }).unwrap();
+    health.group_wait(&GroupWait { next: None, ..second }).unwrap();
     assert!(!health.ready().unwrap());
-    health.source_hold(&hold(HoldState::Released)).unwrap();
-    assert!(health.ready().unwrap() && health.holds().unwrap().is_empty());
+    health.group_wait(&GroupWait { next: None, ..first }).unwrap();
+    assert_eq!(health.readiness().unwrap(), (true, vec![]));
+}
+
+#[test]
+fn only_a_wait_that_needs_somebody_or_leaves_nothing_to_read_makes_the_collector_not_ready() {
+    let running = Some(ReadEnd::Running);
+    let unknown = |reason| Some(ReadEnd::Unknown(reason));
+    for (minutes, answer, ready) in [
+        // From before a restart, and about to be asked for the first time.
+        (600, None, true),
+        (59, running, true),
+        (60, running, false),
+        (59, unknown(EndUnknown::NoAnswer), true),
+        (60, unknown(EndUnknown::NoAnswer), false),
+        (59, unknown(EndUnknown::OtherProcess), true),
+        (1, unknown(EndUnknown::Unsupported), false),
+        (1, unknown(EndUnknown::Unnamed), false),
+        (1, unknown(EndUnknown::Hidden), false),
+    ] {
+        let inventory = Inventory(&[("first", "pool"), ("second", "pool"), ("third", "server")]);
+        let health = CollectorHealth::new(&inventory, "alpha").unwrap();
+        health.initialized().unwrap();
+        // The queue remembers the lost read as well.
+        health.outbox(&status(1)).unwrap();
+        health.group_wait(&wait("pool", minutes, answer)).unwrap();
+        let (is_ready, lines) = health.readiness().unwrap();
+        assert_eq!((is_ready, lines.len()), (ready, 1), "{answer:?} after {minutes} minutes");
+        assert_eq!(lines[0].contains("culprit collect admission acknowledge"), !ready, "{lines:?}");
+        // Now nothing is left that could be read.
+        health.group_wait(&wait("server", 1, None)).unwrap();
+        let (is_ready, lines) = health.readiness().unwrap();
+        assert_eq!((is_ready, lines.len()), (false, 2));
+        health.group_wait(&GroupWait { next: None, ..wait("server", 1, None) }).unwrap();
+        assert_eq!(health.ready().unwrap(), ready);
+
+        // Without a readable record no command helps, so the line sends to the log, which names the file.
+        let mut unreadable = wait("pool", 1, unknown(EndUnknown::Unrecorded));
+        let WaitReason::MayStillRun { unreadable: file, .. } = &mut unreadable.reason;
+        *file = Some("private-file-canary".into());
+        health.group_wait(&unreadable).unwrap();
+        let (is_ready, lines) = health.readiness().unwrap();
+        assert!(!is_ready && !lines[0].contains("acknowledge") && !lines[0].contains("canary"), "{lines:?}");
+    }
 }
 
 #[test]
@@ -457,7 +506,7 @@ fn standard_enrollment_health_keeps_the_existing_successful_schedule_and_gap_cou
         gaps: vec![],
         omitted_gaps: 0,
     };
-    health.enrollment(Some(&Inventory), "alpha", &summary).unwrap();
+    health.enrollment(Some(&ONE), "alpha", &summary).unwrap();
     health.initialized().unwrap();
     health.outbox(&status(0)).unwrap();
     health.collection(&event(CollectionStatus::Complete)).unwrap();

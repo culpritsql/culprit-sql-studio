@@ -226,9 +226,9 @@ impl ServiceReporter for DeliveryObserver {
     }
 
     fn source_notice(&self, notice: &SourceNotice) -> Result<()> {
-        let SourceNotice::Hold(hold) = notice else { panic!("every record can be read") };
-        assert_eq!(hold.connection, "fixture");
-        assert!(matches!(hold.state, HoldState::Held { .. }));
+        let SourceNotice::Wait(wait) = notice else { panic!("every record can be read") };
+        assert_eq!(wait.connection, "fixture");
+        assert!(wait.next.is_some());
         self.count(&self.holds);
         Ok(())
     }
