@@ -131,8 +131,20 @@ pub(crate) fn limitations<Owner>(evidence: &WorkerStarvationEvidence<Owner>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::WorkerContribution, *};
+    use crate::{
+        activity::MssqlActivityPoint,
+        test_support::{request_memory::context, workers::request},
+    };
     use culprit_model::t;
+    use culprit_protocol::SourcePartition;
+
+    fn scope() -> SharedResourceIdentity {
+        let SourcePartition::InstanceLocal { member: Some(member), .. } = context().partition else {
+            unreachable!("the read names its server")
+        };
+        member
+    }
 
     fn partial_actor_evidence() -> WorkerStarvationEvidence<ActivityWaitOwner> {
         WorkerStarvationEvidence::<ActivityWaitOwner> {
@@ -148,6 +160,69 @@ mod tests {
             waits_limited: false,
             unqualified_requests: 1,
             unverified_worker_bindings: 0,
+        }
+    }
+
+    fn assigned(session: usize, kind: WorkerContributionKind, scheduler: Option<u32>) -> WorkerContribution {
+        let request = request::<MssqlActivityPoint>(&session.to_string()).key;
+        WorkerContribution { request, kind, queue_scheduler_id: scheduler, assigned_workers: 2 }
+    }
+
+    #[test]
+    fn only_workers_on_a_scheduler_with_a_queue_explain_it() {
+        let explained = |contributions| {
+            let mut evidence = partial_actor_evidence();
+            evidence.contributions = contributions;
+            let report = render(context(), scope(), "at".into(), SourceState::Collected, evidence);
+            report.mechanisms.into_iter().map(ReportText::into_message).collect::<Vec<_>>()
+        };
+        let named = |kind: &'static str, count: u32| {
+            message!("view.worker_starvation.mechanism", kind = MessageValue::keyword(kind), count = count)
+        };
+        let parallel = WorkerContributionKind::AssignedParallelWorkers;
+        assert_eq!(
+            explained(vec![
+                assigned(42, parallel, Some(0)),
+                assigned(43, parallel, Some(1)),
+                assigned(44, parallel, None),
+                assigned(42, WorkerContributionKind::LockWaitingAssignedWorkers, Some(0)),
+            ]),
+            [named("parallel", 4), named("blocked", 2)]
+        );
+        let nobody = message!("view.worker_starvation.no_qualified_contributor");
+        assert_eq!(explained(vec![assigned(44, parallel, None)]), [nobody]);
+    }
+
+    #[test]
+    fn a_partial_read_says_so() {
+        let limits = |state| render(context(), scope(), "at".into(), state, partial_actor_evidence()).limitations;
+        let partial = ReportText::from(message!("view.worker_starvation.partial"));
+        assert!(limits(SourceState::Partial).contains(&partial));
+        assert!(!limits(SourceState::Collected).contains(&partial));
+    }
+
+    #[test]
+    fn a_report_that_names_only_the_first_requests_says_so() {
+        let cut = message!(
+            "view.worker_starvation.presentation_limited",
+            count = MessageValue::Digits(MAX_PRESENTED_WORKER_ACTORS.to_string())
+        );
+        let holders = |count: usize| {
+            let mut evidence = partial_actor_evidence();
+            evidence.contributions =
+                (1..=count).map(|id| assigned(id, WorkerContributionKind::AssignedParallelWorkers, Some(0))).collect();
+            evidence
+        };
+        let affected = |count: usize| {
+            let mut evidence = partial_actor_evidence();
+            evidence.affected_requests =
+                (1..=count).map(|id| request::<MssqlActivityPoint>(&id.to_string()).key).collect();
+            evidence
+        };
+        let both: [&dyn Fn(usize) -> WorkerStarvationEvidence<ActivityWaitOwner>; 2] = [&holders, &affected];
+        for evidence in both {
+            assert!(!limitations(&evidence(MAX_PRESENTED_WORKER_ACTORS)).contains(&cut));
+            assert!(limitations(&evidence(MAX_PRESENTED_WORKER_ACTORS + 1)).contains(&cut));
         }
     }
 
