@@ -43,8 +43,8 @@ fn demos() -> [Snapshot; 6] {
     demos
 }
 
-fn same_bytes(scoped: impl Serialize, legacy: impl Serialize, api: &str, engine: EngineId) {
-    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&legacy).unwrap(), "{api}: {engine}");
+fn same_bytes(scoped: impl Serialize, expected: impl Serialize, api: &str, engine: EngineId) {
+    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&expected).unwrap(), "{api}: {engine}");
 }
 
 fn hottest(found: Option<(&culprit_model::plan::PlanNode, StepShare)>) -> Option<(u32, f64, Option<f64>)> {

@@ -4,11 +4,11 @@ fn fixture_engine(roster: &culprit_model::Roster, id: &culprit_model::EngineId) 
     roster.require(id).unwrap()
 }
 
+mod each_engine;
 mod inspect_tests;
 #[cfg(feature = "native-profile")]
 mod maintenance_tests;
 mod predicate_tests;
 mod preview_tests;
 mod safety_tests;
-mod scoped_parity;
 mod tests;

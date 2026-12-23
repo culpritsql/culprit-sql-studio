@@ -15,8 +15,6 @@ use culprit_model::events::in_range;
 
 use crate::{private_fs, reports};
 
-#[cfg(test)]
-use culprit_checks::views::history_diff::setting_text;
 use culprit_core::analysis::history::{EventHistory, MAX_BACKFILL};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";

@@ -2,7 +2,7 @@ use crate as culprit_portable_roster;
 use culprit_model::sql::{creates_index_for_grammar, creates_unfiltered_index_for_grammar};
 
 #[test]
-fn creates_index_matches_legacy_entry() {
+fn each_engine_finds_the_statement_that_creates_an_index() {
     let mut expected = [true, false, false, true, true].into_iter().cycle().take(30);
     for owner in culprit_portable_roster::builtin_roster().engines() {
         for sql in [
@@ -19,7 +19,7 @@ fn creates_index_matches_legacy_entry() {
 }
 
 #[test]
-fn creates_unfiltered_index_matches_legacy_entry() {
+fn each_engine_tells_an_index_with_a_filter_from_one_without() {
     let mut expected = [
         [true, false, false, false, true, false], // SQL Server
         [false, false, false, true, true, false], // PostgreSQL

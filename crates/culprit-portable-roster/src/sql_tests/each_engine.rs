@@ -15,7 +15,7 @@ fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value>
 }
 
 #[test]
-fn scoped_lexical_readers_match_saved_entries() {
+fn each_engine_reads_words_and_comments_its_own_way() {
     let answers = [
         r#"Ok([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
         r#"Some([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
@@ -101,7 +101,7 @@ fn scoped_lexical_readers_match_saved_entries() {
 }
 
 #[test]
-fn scoped_statement_admission_matches_saved_entries() {
+fn each_engine_admits_one_statement_that_only_reads() {
     let answers = [
         r#"Ok("SELECT * FROM orders")"#,
         r#"StatementCheck { reads_only: true, verb: "SELECT", warning: None, problem: None, problem_kind: None }"#,
@@ -149,7 +149,7 @@ fn scoped_statement_admission_matches_saved_entries() {
 }
 
 #[test]
-fn scoped_statement_inspection_matches_saved_entries() {
+fn each_engine_finds_limits_tables_and_quoted_names() {
     let answers = [
         "false",
         "None",
@@ -252,7 +252,7 @@ fn scoped_statement_inspection_matches_saved_entries() {
 }
 
 #[test]
-fn scoped_preview_matches_saved_entry() {
+fn each_engine_writes_a_table_preview_in_its_own_sql() {
     let answers = [
         r#"Ok("SELECT TOP (100) * FROM [app].[orders] ORDER BY [order] DESC")"#,
         r#"Ok("SELECT TOP (100) * FROM [app].[orders] WHERE (\nstatus = 'open'\n) ORDER BY [order] DESC")"#,
@@ -290,7 +290,7 @@ fn scoped_preview_matches_saved_entry() {
 
 #[test]
 #[cfg(feature = "native-profile")]
-fn scoped_maintenance_matches_saved_entry() {
+fn each_engine_recognizes_its_own_maintenance_statements() {
     use culprit_model::sql::maintenance_statement_for_grammar;
     let answers = [
         "Ok(Some(IndexCreate))",
@@ -326,7 +326,7 @@ fn scoped_maintenance_matches_saved_entry() {
 }
 
 #[test]
-fn scoped_write_target_resolution_matches_saved_entry() {
+fn each_engine_finds_the_table_that_an_update_through_a_cte_writes() {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let source: Vec<culprit_model::workload::QueryStat> =

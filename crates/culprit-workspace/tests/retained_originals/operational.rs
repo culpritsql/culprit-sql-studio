@@ -53,14 +53,14 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
     )
     .await;
     let full = culprit_portable_roster::builtin_roster();
-    let legacy = culprit_core::retained_synthesis::collected_resources::database_properties_in(
+    let owner_only = culprit_core::retained_synthesis::collected_resources::database_properties_in(
         &archive,
         &culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap(),
     )
     .unwrap();
-    let scoped =
+    let every_engine =
         culprit_core::retained_synthesis::collected_resources::database_properties_in(&archive, &full).unwrap();
-    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+    assert_eq!(serde_json::to_vec(&owner_only).unwrap(), serde_json::to_vec(&every_engine).unwrap());
 
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let error =
@@ -473,15 +473,15 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
     let full = culprit_portable_roster::builtin_roster();
     let owner = activity.source().target.engine();
     let subset = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
-    let legacy = blocking_in(&activity, &subset).unwrap();
-    let admitted = blocking_in(&activity, &full).unwrap();
-    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
-    let legacy =
+    let owner_only = blocking_in(&activity, &subset).unwrap();
+    let every_engine = blocking_in(&activity, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&owner_only).unwrap(), serde_json::to_vec(&every_engine).unwrap());
+    let owner_only =
         cached_plans_in(&cached, &culprit_portable_roster::builtin_subset(&[cached.source().target.engine()]).unwrap())
             .unwrap();
-    assert!(legacy.report.entries.iter().any(|entry| entry.plan.is_some()));
-    let admitted = cached_plans_in(&cached, &full).unwrap();
-    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
+    assert!(owner_only.report.entries.iter().any(|entry| entry.plan.is_some()));
+    let every_engine = cached_plans_in(&cached, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&owner_only).unwrap(), serde_json::to_vec(&every_engine).unwrap());
 
     let excluded = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
     assert_owner_refusal(blocking_in(&activity, &excluded).unwrap_err(), &excluded, activity.source().target.engine());

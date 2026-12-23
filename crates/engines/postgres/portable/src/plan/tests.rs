@@ -103,3 +103,23 @@ fn function_scan_text_decoder_keeps_schema_and_function_name_separate() {
     assert_eq!(plain_plan.get("Schema").and_then(serde_json::Value::as_str), Some("public"));
     assert_eq!(plain_plan.get("Function Name").and_then(serde_json::Value::as_str), Some("my_func"));
 }
+
+#[cfg(feature = "plan-codecs")]
+#[test]
+fn a_plan_value_is_checked_for_nesting_before_its_properties_are_read() {
+    use culprit_model::plan::PlanKind;
+    use serde_json::{Value, json};
+    // A small stack, so a reader that recursed first would overflow instead of refusing.
+    let reader = || {
+        let mut plan = json!({"Plan": {"Node Type": "Result", "Total Cost": 1}});
+        let read = |plan: &Value| from_value(plan, PlanKind::Estimated, None, None).map(|parsed| parsed.plan);
+        // The plan's own envelope counts toward the reader's nesting limit.
+        plan["extra"] = (0..126).fold(Value::Null, |value, _| Value::Array(vec![value]));
+        assert!(read(&plan).is_ok(), "127 containers fit the text reader's nesting limit");
+        let nested = plan["extra"].take();
+        plan["extra"] = Value::Array(vec![nested]);
+        let error = read(&plan).expect_err("a programmatic plan with 128 containers was accepted");
+        assert_eq!(error.message, culprit_model::t!("plans.parse.data"));
+    };
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(reader).unwrap().join().unwrap();
+}

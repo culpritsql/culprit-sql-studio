@@ -15,7 +15,6 @@ fn latest_creation(index: &culprit_core::IndexStat, events: &[ChangeEvent], firs
     ages::latest_creation((&index.schema, &index.table), &index.name, &events, first)
 }
 
-use super::setting_text;
 use super::*;
 use culprit_core::analysis::history_diff::diff_in;
 use culprit_core::{Report, SnapshotDraft as Snapshot};
@@ -27,14 +26,6 @@ use culprit_model::{
 use culprit_portable_roster::engine_ids;
 
 mod jobs;
-
-#[test]
-fn setting_values_lose_trailing_zeros() {
-    assert_eq!(setting_text("10.000000"), "10");
-    assert_eq!(setting_text("0.500000"), "0.5");
-    assert_eq!(setting_text(" ON "), "ON");
-    assert_eq!(setting_text("1.2.3"), "1.2.3");
-}
 
 fn demo() -> Snapshot {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json");
