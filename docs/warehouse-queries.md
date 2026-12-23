@@ -112,10 +112,14 @@ how recent the counters are. The archive in the application follows the same rul
 
 An hour that isn't listed is unknown, not quiet. Compare the number of intervals with the hours of the window.
 
-The cost depends on how far back the window starts, not on its length, because a read can be published at any time after
-its interval. To try the ADX functions before you install anything, run the `query-store-interval-standalone`,
-`query-store-runtime-standalone` and `query-store-wait-standalone` entries of the JSON output. Each is one read-only
-query that needs only the tables.
+On ADX, the cost depends on how far back the window starts, not on its length, because a read can be published at any
+time after its interval. To try the ADX functions before you install anything, run the
+`query-store-interval-standalone`, `query-store-runtime-standalone` and `query-store-wait-standalone` entries of the
+JSON output. Each is one read-only query that needs only the tables.
+
+On ClickHouse, ask for at most seven days at a time and allow the query 60 seconds. One day takes about 20 seconds,
+seven days about 30 and 14 days between 30 and 45, measured on 2026-12-23 on a server with two cores and the counters
+of five databases. For a longer period, add up windows next to each other; they never share an interval.
 
 The JSON asset output includes the closed `incident-window`, `finding-window`, `change-window`,
 `recorded-incident-alert-window`, `query-store-interval-window`, `query-store-runtime-window`,
