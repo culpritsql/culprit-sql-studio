@@ -2,7 +2,7 @@
 use culprit_model::{ActivityScopeBasis, Result, format, identity::SessionLifecycle, t};
 use culprit_protocol::activity::ActivityFrameEvidence;
 use culprit_protocol::{
-    ActivityPopulation, ActivityWaitOwner, DiagnosticEvidenceRef,
+    ActivityPopulation, DiagnosticEvidenceRef,
     activity::{ActivityCounters, ActivityFrameEntry, ActivityIdentity, ActivitySessionContext},
     reports::session_census_report::{
         SessionCensusClientGroups, SessionCensusEntry, SessionCensusField as Field, SessionCensusRecentClients,
@@ -32,8 +32,6 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
     let observed_sessions = sessions.len() as u32;
     let observed_requests = rows.keys().filter(|key| key.request.is_some()).count() as u32;
     let observed_active_sessions = frame.index().sessions_with(|row| !idle(row));
-    let observed_blocked_sessions =
-        frame.index().sessions_with(|row| row.blocking_owners().iter().any(ActivityWaitOwner::is_blocker));
     let entries = rows
         .iter()
         .take(MAX_CENSUS_PRESENTED_ROWS)
@@ -78,7 +76,6 @@ pub fn explain<'a, Row: ActivityFrameEntry + 'a, Source>(
         observed_sessions,
         observed_requests,
         observed_active_sessions,
-        observed_blocked_sessions,
         presented_rows: rows.len().min(MAX_CENSUS_PRESENTED_ROWS) as u32,
         read_complete: frame.read_complete(),
         entries_limited: limited,

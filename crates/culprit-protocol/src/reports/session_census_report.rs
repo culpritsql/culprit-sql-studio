@@ -66,7 +66,6 @@ pub struct SessionCensusReport {
     pub observed_sessions: u32,
     pub observed_requests: u32,
     pub observed_active_sessions: u32,
-    pub observed_blocked_sessions: u32,
     pub presented_rows: u32,
     pub read_complete: bool,
     pub entries_limited: bool,
