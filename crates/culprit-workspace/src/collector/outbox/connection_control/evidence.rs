@@ -41,7 +41,7 @@ impl<'a> Original<'a> {
             (Contents::Empty, _) => CollectorConnectionOriginalEvidence::NoNativeEvidence,
             (Contents::Probe { metrics, first }, CollectorCaptureOutcome::Failed { code })
                 if self.manifest.files.iter().all(|file| file.error_code.is_none_or(|recorded| recorded == code))
-                    && crate::registry::is_empty_profile_probe(engine, metrics, first, code) =>
+                    && culprit_core::telemetry::only_probed_profile(engine, metrics, first, code) =>
             {
                 CollectorConnectionOriginalEvidence::NoNativeEvidence
             }

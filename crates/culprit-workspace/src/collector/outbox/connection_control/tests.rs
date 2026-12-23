@@ -700,7 +700,6 @@ async fn only_the_owners_settled_profile_checks_retire_after_archive() {
     }
 }
 
-#[cfg(feature = "mssql")]
 #[tokio::test]
 async fn incomplete_or_conflicting_probe_receipts_keep_the_original() {
     use culprit_model::ErrorCode;
@@ -710,7 +709,6 @@ async fn incomplete_or_conflicting_probe_receipts_keep_the_original() {
     check_probe_receipt(&AUTHORITY_CHECKS, ErrorCode::PermissionDenied).await;
 }
 
-#[cfg(feature = "mssql")]
 async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode) {
     use culprit_model::ErrorCode;
     let root = tempfile::tempdir().unwrap();

@@ -20,7 +20,6 @@ mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use journal::FleetJournal;
 
-use crate::SourceProfileAdmission;
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::Outbox;
 use async_trait::async_trait;
@@ -40,7 +39,7 @@ pub struct FleetSourceAdmission {
     pub route_revision: Option<String>,
     pub investigation: Option<DiagnosticInvestigationIntent>,
     /// Authenticated standard source work, independent of any diagnostic episode.
-    pub profile: Option<SourceProfileAdmission>,
+    pub profile: Option<culprit_read::SourceProfileAdmission<RecipeSelector>>,
     /// Available only to a scheduled Query Store reader with a verified source profile.
     pub definitions: Option<culprit_protocol::query_definitions::hydration::HistoryDefinitions>,
 }

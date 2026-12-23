@@ -132,7 +132,6 @@ pub use culprit_mssql_knowledge::{
     activity::reads::held::telemetry::HeldRequest,
     capture_recipes,
     catalog::capture::CatalogRead,
-    database_identity::profile::is_empty_profile_probe,
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
     request_work,

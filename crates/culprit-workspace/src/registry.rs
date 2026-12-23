@@ -42,21 +42,6 @@ use culprit_protocol::connection::ConnectionSpec;
 ))]
 use std::sync::Arc;
 
-/// Only a registered owner can classify a preidentity read as a capability check.
-#[cfg(feature = "collector")]
-pub(crate) fn is_empty_profile_probe(
-    engine: &EngineId,
-    metrics: &culprit_core::telemetry::ReadWorkMetrics,
-    first: &culprit_protocol::ReadConnectionPhase,
-    code: culprit_model::ErrorCode,
-) -> bool {
-    match (engine.as_str(), metrics, first, code) {
-        #[cfg(feature = "mssql")]
-        ("mssql", metrics, first, code) => culprit_mssql_provider::is_empty_profile_probe(metrics, first, code),
-        _ => false,
-    }
-}
-
 /// Every source a scan reads on `engine`, as its provider declares them (`<provider>/src/sources.rs`); empty for an
 /// engine this build has no provider for.
 pub fn sources(engine: EngineId) -> &'static [Source] {

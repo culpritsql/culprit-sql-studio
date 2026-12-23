@@ -248,6 +248,7 @@ pub use observation::{
 };
 pub type OutboxEntry = culprit_protocol::OutboxEntry<CollectionRequest>;
 pub type OutboxStatus = culprit_protocol::OutboxStatus<CollectionRequest>;
+pub use read_metrics::only_probed_profile;
 pub use read_metrics::{
     MssqlQualificationReadWork, MssqlSessionReadWork, NativeSessionReadWork, NativeSessionSummary, ReadPhaseAccounting,
     ReadWorkMetrics, ReadWorkSummary,
