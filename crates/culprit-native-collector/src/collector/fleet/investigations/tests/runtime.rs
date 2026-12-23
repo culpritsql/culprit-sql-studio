@@ -9,6 +9,7 @@ use crate::collector::fleet::admission_state::FocusStatus;
 use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::journal::FocusedSettlement;
 use crate::collector::fleet::journal::FocusedStage;
+use crate::collector::fleet::schedule::Job;
 use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::schedule::Work;
 use crate::collector::fleet::scheduler::Outcome;
@@ -21,7 +22,8 @@ use culprit_core::telemetry::*;
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_protocol::{
-    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, SourceWorkState,
+    CollectionStatus, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticLifecycle, FleetCollectionEvent,
+    FleetWork, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
 use std::{path::Path, sync::atomic::Ordering};
@@ -681,23 +683,25 @@ async fn unqualified_catalog_or_refused_cost_artifact_never_enrolls_or_opens_a_f
     }
 }
 
-#[tokio::test]
-async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_matches() {
-    use culprit_protocol::{FleetCollectionEvent, FleetWork};
-    let mut runtime = Runtime::new().await;
+/// Another read of the runtime's only target, and what it came to.
+fn sibling_read(
+    runtime: &Runtime,
+    collection: ScheduledCollection,
+    work: FleetWork,
+    status: CollectionStatus,
+) -> (Job, WorkResult) {
     let mut scheduler = Scheduler::new(&runtime.fixture.inventory, "one").unwrap();
     let Work::Scheduled(mut job) = scheduler.take(std::time::Duration::ZERO).unwrap().unwrap() else {
         panic!("missing baseline")
     };
-    job.schedule.collection = ScheduledCollection::QueryHistory { lookback_seconds: 7200, reconcile_seconds: 7200 };
-    let revision = runtime.investigations.bindings.get(&job.target).unwrap().revision.clone();
-    let mut step = work::WorkResult {
+    job.schedule.collection = collection;
+    let result = WorkResult {
         event: FleetCollectionEvent {
             target: job.target.clone(),
             connection: job.connection.clone(),
-            schedule: "history".into(),
-            work: FleetWork::SkipCommitted,
-            status: CollectionStatus::Complete,
+            schedule: "sibling".into(),
+            work,
+            status,
             native_coverage: None,
             untracked_sessions: None,
             capture: None,
@@ -713,16 +717,43 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
         outcome: Outcome::More,
         refused: None,
     };
-    for (work, route, bound) in [
-        (FleetWork::SkipCommitted, None, true),
-        (FleetWork::DiscoverIntervals, Some(revision.as_str()), true),
-        (FleetWork::ReadDefinitions, Some(revision.as_str()), true),
-        (FleetWork::ReadDefinitions, Some("different-route"), false),
-        (FleetWork::SkipCommitted, None, false),
-        (FleetWork::DiscoverIntervals, Some(revision.as_str()), false),
+    (job, result)
+}
+
+#[tokio::test]
+async fn another_read_ends_a_route_only_when_it_went_another_way() {
+    let mut runtime = Runtime::new().await;
+    let target = runtime.fixture.inventory.targets[0].id.clone();
+    let binding = runtime.investigations.bindings.get(&target).unwrap();
+    let (source, revision) = (binding.source.clone(), binding.revision.clone());
+    let history = ScheduledCollection::QueryHistory { lookback_seconds: 7200, reconcile_seconds: 7200 };
+    let deadlocks = ScheduledCollection::DeadlockHistory { window_seconds: 3600, overlap_seconds: 60 };
+    let counters = ScheduledCollection::Snapshot { dataset: SnapshotDataset::StatementCounters };
+    let activity = ScheduledCollection::Activity { policy: ActivityPolicy::default() };
+    let failed = CollectionStatus::Incomplete(CollectionStop::SourceUnavailable);
+    let mut wrong = Vec::new();
+    for (collection, work) in [
+        (&history, FleetWork::SkipCommitted),
+        (&history, FleetWork::DiscoverIntervals),
+        (&history, FleetWork::ReadDefinitions),
+        (&history, FleetWork::Capture),
+        (&deadlocks, FleetWork::Capture),
+        (&counters, FleetWork::Capture),
+        (&activity, FleetWork::Capture),
     ] {
-        step.event.work = work;
-        runtime.investigations.completed_baseline(&job, &step, route, &mut runtime.fixture.outbox).await.unwrap();
-        assert_eq!(runtime.investigations.bindings.get(&job.target).is_some(), bound);
+        for status in [CollectionStatus::Complete, failed.clone()] {
+            for (route, same_way) in [(Some(revision.as_str()), true), (None, true), (Some("different-route"), false)] {
+                runtime.investigations.bindings.observe(&target, &source, &revision).unwrap();
+                let (job, result) = sibling_read(&runtime, collection.clone(), work, status.clone());
+                let outbox = &mut runtime.fixture.outbox;
+                runtime.investigations.completed_baseline(&job, &result, route, outbox).await.unwrap();
+                // A poll without a usable answer says that nothing is known about the source any more.
+                let stays = same_way && !matches!(collection, ScheduledCollection::Activity { .. });
+                if runtime.investigations.bindings.get(&target).is_some() != stays {
+                    wrong.push((collection.collection(), work, status.clone(), route.map(str::to_owned), stays));
+                }
+            }
+        }
     }
+    assert!(wrong.is_empty(), "the route has to stay where the last value is true: {wrong:#?}");
 }

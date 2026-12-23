@@ -47,8 +47,8 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mysql_knowledge::source_question::MysqlQuestion;
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_protocol::{
-    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, OutboxLimits,
-    SourcePartition, SourceShutdown, SourceWorkState,
+    CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef,
+    EventHistoryDescription, OutboxLimits, SourcePartition, SourceShutdown, SourceWorkState,
     collector_fleet::{ActivityPolicy, DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 use culprit_read::{FrozenSource, ObservationReader};
@@ -276,6 +276,18 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                 CollectionSelection::Activity { focus: None } => {
                     assert!(admission.investigation.is_none());
                     self.activity.clone()
+                }
+                CollectionSelection::DeadlockHistory { from, until } => {
+                    let mut source = self.activity.source.clone();
+                    source.observation = SourceObservation::event_history(EventHistoryDescription {
+                        from: from.clone(),
+                        until: until.clone(),
+                        observed_at: until.clone(),
+                        retained_from: None,
+                        history_complete: false,
+                        unavailable_error: None,
+                    });
+                    Frame { source, records: Vec::new() }
                 }
                 CollectionSelection::Snapshot { dataset: SnapshotDataset::Cleanup, input: None }
                     if self.activity.source.observation.collection() == request.collection() =>

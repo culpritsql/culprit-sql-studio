@@ -1,7 +1,7 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
 
 use culprit_model::{ErrorCode, error_detail::CollectionStop};
-use culprit_protocol::{CollectionStatus, CollectionSubject, FleetWork, RefusedFollowup, SourceWorkState};
+use culprit_protocol::{CollectionStatus, CollectionSubject, RefusedFollowup, SourceWorkState};
 mod evidence;
 mod execution;
 mod planning;
@@ -82,23 +82,13 @@ impl Investigations {
         if !is_baseline(job) {
             return Ok(());
         }
-        // A checkpoint skip reads no source. Successful metadata and body steps
-        // can preserve an existing route, but can never establish a new one.
-        if result.event.status == CollectionStatus::Complete {
-            match result.event.work {
-                FleetWork::SkipCommitted => return Ok(()),
-                FleetWork::DiscoverIntervals | FleetWork::ReadDefinitions
-                    if self
-                        .bindings
-                        .get(&job.target)
-                        .is_some_and(|binding| Some(binding.revision.as_str()) == route) =>
-                {
-                    return Ok(());
-                }
-                _ => {}
-            }
+        // A poll replaces what the last one knew, so a failed one leaves no route. Any other read says nothing about the
+        // route, unless it went over a different one.
+        let bound = self.bindings.get(&job.target);
+        let went_another_way = bound.zip(route).is_some_and(|(bound, route)| bound.revision != route);
+        if finds_route(job) || went_another_way {
+            self.bindings.invalidate(&job.target);
         }
-        self.bindings.invalidate(&job.target);
         if shared_owner_baseline(job)
             && result.event.status == CollectionStatus::Complete
             && let (Some(capture), Some(source), Some(revision)) = (&result.event.capture, &result.source, route)
@@ -122,9 +112,12 @@ impl Investigations {
 }
 
 pub(super) fn is_baseline(job: &Job) -> bool {
-    matches!(job.schedule.collection, ScheduledCollection::Activity { .. })
-        || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
-        || shared_owner_baseline(job)
+    finds_route(job) || DiagnosticSourceKind::supports_collection(job.schedule.collection.collection())
+}
+
+/// The read that every other question about a target depends on.
+fn finds_route(job: &Job) -> bool {
+    matches!(job.schedule.collection, ScheduledCollection::Activity { .. }) || shared_owner_baseline(job)
 }
 
 fn shared_owner_baseline(job: &Job) -> bool {

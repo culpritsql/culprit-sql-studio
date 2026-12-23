@@ -77,7 +77,7 @@ fn activity() -> Frame {
     Frame { source, records: vec![record] }
 }
 
-async fn fixture() -> Harness {
+pub(super) async fn fixture() -> Harness {
     fixture_for(activity()).await
 }
 

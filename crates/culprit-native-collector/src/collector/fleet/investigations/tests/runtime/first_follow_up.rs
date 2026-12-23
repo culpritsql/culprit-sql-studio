@@ -1,5 +1,8 @@
 //! A wait can be over in seconds. Its follow-up has to start while the wait may still be there.
-use super::super::support::{Backend, Harness};
+use super::super::{
+    current_request_work,
+    support::{Backend, Harness},
+};
 use crate::collector::fleet::{
     FleetBackend, FleetCaptureOutcome, FleetJournal, FleetMetadataResult, FleetRunner, FleetSourceAdmission,
     PlannedWait, UnsettledReads,
@@ -23,9 +26,10 @@ enum Read {
     Other,
 }
 
-/// The fixture's source beside catalogs that are always due. Each of them takes three seconds.
+/// The fixture's source beside other reads. Those that it refuses take three seconds.
 struct Busy<'a> {
     source: &'a Backend,
+    refuses_others: bool,
     started: Instant,
     reads: Mutex<Vec<(Read, Duration)>>,
     stop: CancellationToken,
@@ -99,7 +103,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Busy<'_> {
                 self.stop.cancel();
             }
         }
-        if read != Read::Other {
+        if read != Read::Other || !self.refuses_others {
             return self.source.capture(connection, request, outbox, cancellation, admission).await;
         }
         tokio::time::advance(Duration::from_secs(3)).await;
@@ -146,10 +150,8 @@ fn busy_minute(inventory: &mut FleetInventory) {
     }));
 }
 
-#[tokio::test]
-async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_always_ready() {
-    let mut harness = Harness::new(1).await;
-    busy_minute(&mut harness.inventory);
+/// Every read until the second poll starts, with its time, and how late the first questions were.
+async fn until_the_second_poll(harness: &mut Harness, refuses_others: bool) -> (Vec<(Read, Duration)>, Vec<u64>) {
     let schedule = harness._directory.path().join("busy-fleet");
     let journal = FleetJournal::open(&schedule, &harness.inventory, "one").await.unwrap();
     tokio::time::pause();
@@ -163,7 +165,8 @@ async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_
         }
     };
     let stop = CancellationToken::new();
-    let busy = Busy { source: &harness.backend, started: Instant::now(), reads: Mutex::default(), stop: stop.clone() };
+    let started = Instant::now();
+    let busy = Busy { source: &harness.backend, refuses_others, started, reads: Mutex::default(), stop: stop.clone() };
     let mut delays = Vec::new();
     let planned = |wait: PlannedWait<'_>| {
         if let PlannedWait::Turn(rest) = wait {
@@ -182,11 +185,51 @@ async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_
         () = clock => panic!("the fleet still waits"),
     }
     drop(runner);
-    let reads = busy.reads.into_inner().unwrap();
-    let at = |wanted| reads.iter().filter(|(read, _)| *read == wanted).map(|(_, at)| *at).collect::<Vec<_>>();
-    let (polls, follow_ups, others) = (at(Read::Poll), at(Read::FollowUp), at(Read::Other));
-    assert!(others.len() >= 5, "other work was ready all the time: {reads:?}");
+    tokio::time::resume();
+    (busy.reads.into_inner().unwrap(), delays)
+}
+
+fn times(reads: &[(Read, Duration)], wanted: Read) -> Vec<Duration> {
+    reads.iter().filter(|(read, _)| *read == wanted).map(|(_, at)| *at).collect()
+}
+
+#[tokio::test]
+async fn a_page_wait_is_followed_up_before_the_next_poll_although_other_work_is_always_ready() {
+    let mut harness = Harness::new(1).await;
+    busy_minute(&mut harness.inventory);
+    let (reads, delays) = until_the_second_poll(&mut harness, true).await;
+    let (polls, follow_ups) = (times(&reads, Read::Poll), times(&reads, Read::FollowUp));
+    assert!(times(&reads, Read::Other).len() >= 5, "other work was ready all the time: {reads:?}");
     assert!(polls[1] - polls[0] <= Duration::from_secs(62), "the next poll was on time: {reads:?}");
     assert!(follow_ups.first().is_some_and(|first| *first < polls[1]), "{reads:?}");
     assert_eq!(delays.len(), 1, "only the first question about a wait says how late it was");
+}
+
+/// An Azure SQL Database and MySQL read their deadlocks as polls of the same target. Such a poll goes before a question.
+#[tokio::test]
+async fn a_question_is_asked_in_the_same_minute_although_a_deadlock_poll_comes_first() {
+    let mut missed = Vec::new();
+    for (engine, refused) in [("mssql", false), ("mssql", true), ("mysql", false), ("mysql", true)] {
+        let mut harness = match engine {
+            "mssql" => Harness::new(1).await,
+            _ => current_request_work::fixture().await,
+        };
+        assert_eq!(harness.backend.activity.source.target.engine().as_str(), engine);
+        let schedules = &mut harness.inventory.targets[0].schedules;
+        schedules[0].every_seconds = 60;
+        schedules[0].budget = CollectionBudget {
+            statement_timeout_ms: 1_000,
+            total_timeout_ms: 5_000,
+            max_queries: 12,
+            ..CollectionBudget::default()
+        };
+        let collection = ScheduledCollection::DeadlockHistory { window_seconds: 3_600, overlap_seconds: 60 };
+        schedules.push(FleetSchedule { id: "deadlocks".into(), collection, ..schedules[0].clone() });
+        let (reads, _) = until_the_second_poll(&mut harness, refused).await;
+        let order: Vec<_> = reads.iter().map(|(read, _)| *read).collect();
+        if order != [Read::Poll, Read::Other, Read::FollowUp, Read::Poll] {
+            missed.push((engine, refused, reads));
+        }
+    }
+    assert!(missed.is_empty(), "no question between the deadlock poll and the next activity poll: {missed:?}");
 }
