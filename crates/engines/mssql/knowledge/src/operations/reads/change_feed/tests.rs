@@ -1,67 +1,11 @@
-use crate::value::Rec;
+use super::{
+    fixture::{error_row, scan_row},
+    *,
+};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
+    row::{Val, replace},
+    session::scripted::FakeRead,
 };
-use culprit_mssql_knowledge::operations::{
-    change_feed::MssqlChangeFeedData,
-    reads::change_feed::{errors, scans, sql},
-};
-pub(crate) fn availability_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.200Z".into())),
-        ("has_database_state", Val::Int(1)),
-        ("has_database_performance_state", Val::Int(0)),
-        ("scan_layout", Val::Int(1)),
-        ("error_layout", Val::Int(1)),
-    ])
-}
-pub(crate) fn scan_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.400Z".into())),
-        ("session_id", Val::Int(0)),
-        ("started", Val::Text("2019-12-31T23:00:00".into())),
-        ("ended", Val::Null),
-        ("batch_processing_phase", Val::Text("Aggregate".into())),
-        ("duration", Val::Int(0)),
-        ("error_count", Val::Int(1)),
-        ("batch_start_lsn", Val::Text("0".into())),
-        ("currently_processed_lsn", Val::Text("0".into())),
-        ("batch_end_lsn", Val::Null),
-        ("tran_count", Val::Int(9007199254740993)),
-        ("currently_processed_commit_lsn", Val::Null),
-        ("processed_commit", Val::Null),
-        ("log_record_count", Val::Int(8)),
-        ("schema_change_count", Val::Int(0)),
-        ("command_count", Val::Null),
-        ("latency", Val::Int(3)),
-        ("empty_scan_count", Val::Int(2)),
-        ("failed_sessions_count", Val::Int(1)),
-    ])
-}
-pub(crate) fn error_row() -> Rec {
-    Rec::of(&[
-        ("database_id", Val::Int(5)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.600Z".into())),
-        ("session_id", Val::Int(0)),
-        ("source_task", Val::Int(5)),
-        ("table_id", Val::Null),
-        ("table_group_id", Val::Null),
-        ("capture_phase_number", Val::Null),
-        ("entered", Val::Text("2019-12-31T23:00:00.999".into())),
-        ("error_number", Val::Int(2628)),
-        ("error_severity", Val::Int(16)),
-        ("error_state", Val::Int(1)),
-        ("batch_start_lsn", Val::Text("0".into())),
-        ("batch_end_lsn", Val::Text("0".into())),
-        ("tran_begin_lsn", Val::Null),
-        ("tran_commit_lsn", Val::Null),
-        ("sequence_value", Val::Text("0".into())),
-        ("command_id", Val::Null),
-    ])
-}
 #[test]
 fn change_feed_sql_is_a_separate_bounded_read_only_native_projection_without_private_error_payload() {
     for query in [sql::availability(), sql::SCANS.into(), sql::ERRORS.into()] {

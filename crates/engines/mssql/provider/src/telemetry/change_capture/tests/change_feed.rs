@@ -3,9 +3,9 @@ use culprit_mssql_knowledge::operations::change_feed::MAX_MSSQL_CHANGE_FEED_ERRO
 
 fn native_replies() -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = replies();
-    rows[3] = Ok(vec![crate::change_feed::tests::availability_row()]);
-    rows[5] = Ok(vec![crate::change_feed::tests::scan_row()]);
-    rows[7] = Ok(vec![crate::change_feed::tests::error_row()]);
+    rows[3] = Ok(vec![culprit_mssql_knowledge::operations::reads::change_feed::fixture::availability_row()]);
+    rows[5] = Ok(vec![culprit_mssql_knowledge::operations::reads::change_feed::fixture::scan_row()]);
+    rows[7] = Ok(vec![culprit_mssql_knowledge::operations::reads::change_feed::fixture::error_row()]);
     rows
 }
 
@@ -40,7 +40,7 @@ async fn either_native_permission_admits_and_unknown_denied_or_missing_layout_do
     ] {
         let mut rows = native_replies();
         rows[3] = Ok(vec![replace(
-            &crate::change_feed::tests::availability_row(),
+            &culprit_mssql_knowledge::operations::reads::change_feed::fixture::availability_row(),
             &[("has_database_state", state), ("has_database_performance_state", performance)],
         )]);
         if skip_scans {
@@ -55,7 +55,10 @@ async fn either_native_permission_admits_and_unknown_denied_or_missing_layout_do
         assert_eq!(frame.sources[2].state, expected);
     }
     let mut rows = native_replies();
-    rows[3] = Ok(vec![replace(&crate::change_feed::tests::availability_row(), &[("scan_layout", Val::Int(0))])]);
+    rows[3] = Ok(vec![replace(
+        &culprit_mssql_knowledge::operations::reads::change_feed::fixture::availability_row(),
+        &[("scan_layout", Val::Int(0))],
+    )]);
     rows.drain(4..6);
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::ChangeFeed, &CollectionBudget::default(), Some(1));
@@ -79,7 +82,10 @@ async fn independent_completed_scan_error_partial_tail_and_native_owner_or_clock
     assert_eq!(frame.records.len(), 2);
 
     let mut rows = native_replies();
-    rows[7] = Ok(vec![crate::change_feed::tests::error_row(); MAX_MSSQL_CHANGE_FEED_ERROR_ROWS + 1]);
+    rows[7] = Ok(vec![
+        culprit_mssql_knowledge::operations::reads::change_feed::fixture::error_row();
+        MAX_MSSQL_CHANGE_FEED_ERROR_ROWS + 1
+    ]);
     let (mut reader, _) =
         reader_with_replies(rows, MssqlChangeCaptureFamily::ChangeFeed, &CollectionBudget::default(), Some(1));
     let frame = reader.observe().await.unwrap();

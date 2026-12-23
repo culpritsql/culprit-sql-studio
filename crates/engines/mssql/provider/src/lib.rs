@@ -27,10 +27,6 @@ mod cached_statements;
 mod cdc {
     pub(crate) mod tests;
 }
-#[cfg(test)]
-mod change_feed {
-    pub(crate) mod tests;
-}
 mod check_constraints;
 mod collect;
 mod columns;
