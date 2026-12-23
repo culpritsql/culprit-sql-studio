@@ -4,7 +4,7 @@ use super::super::{ActivityFrame, ActivityReader, database_context};
 use crate::request_work::page_waits::{PageTargetIdentityBasis, PageWaitResolution};
 use crate::row::boolean;
 use crate::session::SqlServerSession;
-use culprit_model::{NativeIdentity, Result};
+use culprit_model::{NativeIdentity, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, SourcePartition};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -80,9 +80,9 @@ impl LookupContext {
         self.unavailable()
     }
     pub fn observed_until(&self) -> &str {
-        self.shared.as_ref().map_or(self.authority.activity.at.as_str(), |shared| {
-            shared.observed_until().max(self.authority.activity.at.as_str())
-        })
+        let at = self.authority.activity.at.as_str();
+        let shared = self.shared.as_ref().map(|shared| shared.observed_until());
+        shared.filter(|shared| ObservationBounds::new(at, shared).is_some()).unwrap_or(at)
     }
 }
 

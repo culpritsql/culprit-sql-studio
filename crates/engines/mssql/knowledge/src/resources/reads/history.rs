@@ -8,9 +8,9 @@ use crate::session::{ReadError, ReadResult, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::UtcPredicate;
 use chrono::{DateTime, Utc};
-use culprit_model::Result;
 use culprit_model::resources::DataIoAccounting;
 use culprit_model::time::canonical_time;
+use culprit_model::{Result, UtcInstant};
 use culprit_protocol::CollectionStop;
 pub mod inventory;
 pub mod managed_instance;
@@ -130,10 +130,10 @@ async fn windowed_rows<R: SqlServerSession>(
     if rows.len() > limit as usize + 1 {
         return Err(invalid_data().into());
     }
-    let mut previous = after;
+    let mut previous = after.as_deref().map(UtcInstant::parse).transpose()?;
     for row in &rows {
-        let at = canonical_time(&text(row, "sample_at")?)?;
-        if !window.contains(&at)? || previous.as_ref().is_some_and(|previous| previous >= &at) {
+        let at = UtcInstant::parse(&text(row, "sample_at")?)?;
+        if !window.contains(at.as_str())? || previous.as_ref().is_some_and(|previous| previous >= &at) {
             return Err(invalid_data().into());
         }
         previous = Some(at);
@@ -142,12 +142,13 @@ async fn windowed_rows<R: SqlServerSession>(
 }
 pub fn samples(rows: Vec<NativeRow>, after: Option<&str>) -> ReadResult<Vec<Sample>> {
     let samples = rows.iter().map(Sample::decode).collect::<Result<Vec<_>>>()?;
-    let mut before = after;
+    let mut before = after.map(UtcInstant::parse).transpose()?;
     for sample in &samples {
-        if before.is_some_and(|before| before >= sample.at.as_str()) {
+        let at = Some(UtcInstant::parse(&sample.at)?);
+        if before.is_some() && before >= at {
             return Err(invalid_data().into());
         }
-        before = Some(&sample.at);
+        before = at;
     }
     Ok(samples)
 }

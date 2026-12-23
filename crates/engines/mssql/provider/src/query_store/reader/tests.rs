@@ -33,10 +33,7 @@ async fn runtime_waits_and_display_use_one_bound_native_population_without_a_sec
     assert_eq!(reader.verify_window().await.unwrap(), WindowVerification::Unchanged);
     let observed_until = reader.window(60).await.unwrap().end.unwrap();
     let last_execution = summary[0].last_seen.as_ref().unwrap();
-    assert!(
-        chrono::DateTime::parse_from_rfc3339(&observed_until).unwrap()
-            >= chrono::DateTime::parse_from_rfc3339(last_execution).unwrap()
-    );
+    assert!(culprit_model::UtcInstant::parse(&observed_until).unwrap() >= *last_execution);
     assert_eq!(observed_until, "2020-01-01T06:00:03Z");
     assert_eq!(reader.queries(), 5);
     let native_scope = window.parameter();
@@ -78,10 +75,7 @@ async fn native_subsecond_recheck_does_not_round_the_endpoint_before_an_observed
     let window = reader.window(60).await.unwrap();
     assert_eq!(window.end.as_deref(), Some("2020-01-01T06:00:00.2000000Z"));
     assert_eq!(window.hours, 0.2 / 3600.0);
-    assert!(
-        chrono::DateTime::parse_from_rfc3339(window.end.as_deref().unwrap()).unwrap()
-            > chrono::DateTime::parse_from_rfc3339(runtime.last_seen.as_deref().unwrap()).unwrap()
-    );
+    assert!(culprit_model::UtcInstant::parse(&window.end.unwrap()).unwrap() > runtime.last_seen.unwrap());
     assert_eq!(reader.queries(), 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

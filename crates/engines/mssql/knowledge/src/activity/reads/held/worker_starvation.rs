@@ -146,7 +146,7 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let native = self.io.query(&sql, parameters, maximum).await.map_err(ReadError::into_error)?;
         let first = native.first().ok_or_else(invalid_data)?;
         let context = ActivityContext::decode(first, &self.host, self.port, self.options.identity)?;
-        if !owner.matches_frame(&context) || owner.activity.at > context.at {
+        if !owner.matches_frame(&context) || ObservationBounds::new(&owner.activity.at, &context.at).is_none() {
             return Err(CollectionStop::SourceChanged.error());
         }
         if !boolean(first, "worker_visibility")? {

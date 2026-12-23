@@ -12,7 +12,7 @@ use crate::row::invalid_data;
 use crate::session::{FrozenDeclaration, MAX_BUFFERED_FAMILY_ROWS, SqlServerSession, source_failure};
 use crate::subject::{self, observation::HeldSubject};
 use culprit_model::time::canonical_time;
-use culprit_model::{ErrorCode, Result, StateSourceCoverage};
+use culprit_model::{ErrorCode, Result, StateSourceCoverage, UtcInstant};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, NativeReadContext};
 struct Observed {
     owner: subject::Identity,
@@ -225,7 +225,7 @@ impl FrozenDeclaration for Capture {
             sources.push(match read.configured_log_rates {
                 Ok(Some(point)) => {
                     if let Some(at) = &point.observed_at
-                        && canonical_time(at)? < from
+                        && UtcInstant::parse(at)? < UtcInstant::parse(&from)?
                     {
                         from = at.clone();
                     }

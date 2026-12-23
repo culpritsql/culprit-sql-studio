@@ -1,10 +1,10 @@
 //! Compare complete supplied selections. A newly observed context is not a cache creation or a harmful variant.
-use culprit_model::locate_error;
+use culprit_model::{UtcInstant, locate_error};
 
 use super::{
     CacheEntryContextDifference, CacheEntryMemoryReport, CacheEntryPopulation, CacheEntryPopulationComparison,
-    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, canonical_time,
-    entry_words, format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
+    CacheEntryRetainedChange, Entry, Metric, MssqlCacheEntryMemory, Result, SourceOutcome, SourceState, entry_words,
+    format, invalid, key, known_keys, same_cache_keys_except, same_native_statement, set_options, t,
 };
 
 pub(super) fn compare(
@@ -90,7 +90,7 @@ fn refusal(previous: &CacheEntryPopulation<'_>, current: &CacheEntryPopulation<'
         return Some(Refusal::Scope);
     }
     let ordered = matches!(
-        (canonical_time(&before.observed_until), canonical_time(&after.observed_until)),
+        (UtcInstant::parse(&before.observed_until), UtcInstant::parse(&after.observed_until)),
         (Ok(before), Ok(after)) if before < after
     );
     if !ordered {

@@ -3,8 +3,7 @@ use crate::row::{
     NativeRow, integer, invalid_data, optional_nonnegative_number as optional_number,
     required_nonnegative_number as number,
 };
-use culprit_model::time::canonical_time;
-use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result};
+use culprit_model::{NativePlanIdentity, NativeQueryIdentity, Result, UtcInstant};
 
 pub use crate::query_store::sql::{milliseconds, relation};
 
@@ -46,8 +45,8 @@ pub struct PlanSummary {
     pub moments: Moments,
     pub costs: ExecutionCosts,
     pub page_server_reads: culprit_mssql_portable::reports::page_reads::PageServerReadSummary,
-    pub first_seen: Option<String>,
-    pub last_seen: Option<String>,
+    pub first_seen: Option<UtcInstant>,
+    pub last_seen: Option<UtcInstant>,
     pub forced: Option<bool>,
 }
 impl PlanSummary {
@@ -81,11 +80,8 @@ impl PlanSummary {
         })
     }
 }
-fn timestamp(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    match row.str(name) {
-        Some(value) => canonical_time(&value).map(Some),
-        None => Ok(None),
-    }
+fn timestamp(row: &NativeRow, name: &str) -> Result<Option<UtcInstant>> {
+    row.str(name).map(|value| UtcInstant::parse(&value)).transpose()
 }
 /// Outcomes and log volume belong to exactly the rows that supplied the runtime denominator. A later read can
 /// contain a different execution cohort after a native reset, even with the same query identity and count.

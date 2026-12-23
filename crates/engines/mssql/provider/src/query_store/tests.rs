@@ -119,7 +119,7 @@ async fn raw_fragments_and_database_aggregates_preserve_native_units_and_exact_c
     assert_eq!(summary.moments.executions, 2);
     assert_eq!(summary.population, super::replicas::Population::ReplicaGroup(7));
     assert_eq!(summary.moments.tempdb_pages, None);
-    assert_eq!(summary.first_seen.as_deref(), Some("2020-01-01T06:00:00.153333300Z"));
+    assert_eq!(summary.first_seen, culprit_model::UtcInstant::parse("2020-01-01T06:00:00.1533333Z").ok());
     let exact = 9_007_199_254_740_993i64;
     let exact = replace(&runtime_row(1000), &[("count_executions", Val::Int(exact))]);
     let QueryStoreFragment::QueryRuntime(row) =

@@ -92,7 +92,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
             self.port,
             self.options.identity,
         )?;
-        if !initial.activity.same_source(&context) || initial.activity.at > context.at {
+        if !initial.activity.same_source(&context)
+            || ObservationBounds::new(&initial.activity.at, &context.at).is_none()
+        {
             return Err(CollectionStop::SourceChanged.error());
         }
         let limited = native.len() > limit;
@@ -144,7 +146,9 @@ impl<R: SqlServerSession> ActivityReader<R> {
         let after = self.task_space_checks(&frame, &indices).await?;
         attach_requests(&mut observations, frame, &before.rows, &after.rows)?;
         let final_context = self.task_space_context(Some(&initial)).await?;
-        if !initial.same_source(&final_context) || context.at > final_context.activity.at {
+        if !initial.same_source(&final_context)
+            || ObservationBounds::new(&context.at, &final_context.activity.at).is_none()
+        {
             return Err(CollectionStop::SourceChanged.error());
         }
         let detail_error = match details {

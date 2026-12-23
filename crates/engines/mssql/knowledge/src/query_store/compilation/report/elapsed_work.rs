@@ -1,12 +1,7 @@
 //! Approximate elapsed work from matched cumulative means, after the comparison owner admits identity and clocks.
 use std::time::Duration;
 
-use culprit_model::{
-    ObservationBounds,
-    counter_rates::AdmittedCounterRate,
-    format,
-    time::{RATE_MIN_HOURS, canonical_time},
-};
+use culprit_model::{ObservationBounds, UtcInstant, counter_rates::AdmittedCounterRate, format, time::RATE_MIN_HOURS};
 use culprit_protocol::NativeReadContext;
 
 use crate::query_store::compilation::{MssqlQueryCompilation, baseline::CompilationCounterPoint};
@@ -36,7 +31,7 @@ pub(super) fn from_endpoints(
         || baseline.reset != current.reset
         || after_count.checked_sub(before_count) != Some(delta)
         || current.seconds_since_first_compile < 0
-        || canonical_time(&current.last_compile_at).ok()? <= canonical_time(&before.observed_until).ok()?
+        || UtcInstant::parse(&current.last_compile_at).ok()? <= UtcInstant::parse(&before.observed_until).ok()?
     {
         return None;
     }

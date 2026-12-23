@@ -4,10 +4,9 @@ use culprit_model::message;
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
-    Metric, Result, SourceOutcome, SourceState, format, locate_error,
+    Metric, Result, SourceOutcome, SourceState, UtcInstant, format, locate_error,
     plan::{DefinitionPayload, PayloadUnavailable},
     t,
-    time::canonical_time,
     workload::StatementOrigin,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, NativeReadContext};
@@ -273,7 +272,7 @@ fn compare_cases(
         let before_compile = instant(&before_point.last_compile_at)?;
         let last_compile = instant(&case.native.last_compile_at)?;
         if before_compile > instant(&before.observed_until)?
-            || before_compile < case.first_compile_at
+            || before_compile < instant(&case.first_compile_at)?
             || last_compile < before_compile
             || last_compile > instant(&after.observed_until)?
             || delta == 0 && last_compile != before_compile
@@ -374,8 +373,8 @@ fn readable(state: Option<SourceState>) -> bool {
     matches!(state, Some(SourceState::Collected | SourceState::Empty | SourceState::Partial))
 }
 
-fn instant(value: &str) -> Result<String> {
-    canonical_time(value).map_err(|_| locate_error!(invalid()))
+fn instant(value: &str) -> Result<UtcInstant> {
+    UtcInstant::parse(value).map_err(|_| locate_error!(invalid()))
 }
 
 fn empty_comparison(previous: &CompilationBaseline) -> CompilationComparisonReport {

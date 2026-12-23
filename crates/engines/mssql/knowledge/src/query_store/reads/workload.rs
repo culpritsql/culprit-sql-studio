@@ -15,10 +15,10 @@ use selection::{aggregate_runtime, select_queries, select_top};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::scan_workload::{PlanVariant, QueryStat, Workload};
-use culprit_model::Coverage;
 use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::waits::WaitStat;
 use culprit_model::workload::StatementTemporaryWork;
+use culprit_model::{Coverage, UtcInstant};
 
 use crate::plan_capture as mssql;
 use crate::query_store::reads::waits;
@@ -45,8 +45,8 @@ struct PlanAgg {
     tempdb_pages: Option<f64>,
     /// Σ executions × (stdev² + mean²) in µs², so the pooled variance across intervals and plans can be recovered.
     sum_sq_us: f64,
-    first_seen: Option<String>,
-    last_seen: Option<String>,
+    first_seen: Option<UtcInstant>,
+    last_seen: Option<UtcInstant>,
     forced: Option<bool>,
     runtime_costs: Option<crate::query_store::reads::runtime::ExecutionCosts>,
     page_server_reads: Option<Box<culprit_mssql_portable::reports::page_reads::PageServerReadSummary>>,
@@ -67,8 +67,8 @@ impl PlanAgg {
             reads: counts.logical_reads as f64,
             physical_reads: counts.physical_reads as f64,
             rows: counts.rows as f64,
-            first_seen: Some(summary.first_seen_utc_estimate.clone()),
-            last_seen: Some(summary.last_seen_utc_estimate.clone()),
+            first_seen: UtcInstant::parse(&summary.first_seen_utc_estimate).ok(),
+            last_seen: UtcInstant::parse(&summary.last_seen_utc_estimate).ok(),
             ..Self::default()
         }
     }
@@ -160,12 +160,10 @@ impl QueryAgg {
     /// heaviest of them leads, as before. Without run times, the heaviest.
     fn current_plan(&self) -> Option<&PlanAgg> {
         let replaced = |p: &PlanAgg| {
-            let Some(last) = p.last_seen.as_deref() else {
+            let Some(last) = &p.last_seen else {
                 return false;
             };
-            self.plans
-                .iter()
-                .any(|q| q.plan_id != p.plan_id && q.first_seen.as_deref().is_some_and(|first| first > last))
+            self.plans.iter().any(|q| q.plan_id != p.plan_id && q.first_seen.as_ref().is_some_and(|first| first > last))
         };
         self.plans
             .iter()
@@ -189,11 +187,11 @@ impl QueryAgg {
     }
 
     fn first_seen(&self) -> Option<String> {
-        self.plans.iter().filter_map(|p| p.first_seen.clone()).min()
+        self.plans.iter().filter_map(|p| p.first_seen.as_ref()).min().map(UtcInstant::canonical)
     }
 
     fn last_seen(&self) -> Option<String> {
-        self.plans.iter().filter_map(|p| p.last_seen.clone()).max()
+        self.plans.iter().filter_map(|p| p.last_seen.as_ref()).max().map(UtcInstant::canonical)
     }
 }
 

@@ -7,7 +7,7 @@ use crate::row::{boolean, integer, invalid_data, optional_text, text};
 use crate::session::{SqlServerSession, stops_remaining_reads};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
-use culprit_model::{Error, ErrorCode, NativeIdentity, Result, SharedResourceIdentity};
+use culprit_model::{Error, ErrorCode, NativeIdentity, ObservationBounds, Result, SharedResourceIdentity};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
@@ -112,8 +112,8 @@ impl Context {
         }
         let first = rows.first().ok_or_else(invalid_data)?;
         let observed_at = canonical_time(&text(first, "observed_at")?)?;
-        if self.observed_from > observed_at || self.observed_until > observed_at || authority.activity.at > observed_at
-        {
+        let earlier = [&self.observed_from, &self.observed_until, &authority.activity.at];
+        if earlier.into_iter().any(|at| ObservationBounds::new(at, &observed_at).is_none()) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let permission = boolean(first, "tempdb_page_permission")?;
