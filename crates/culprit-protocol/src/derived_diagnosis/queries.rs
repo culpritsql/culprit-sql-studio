@@ -69,6 +69,16 @@ pub struct DerivedCaller<Session> {
     pub session_context: Option<Box<ActivitySessionContext<Session>>>,
     pub evidence: DiagnosticEvidenceRef,
 }
+impl<Session> DerivedCaller<Session> {
+    pub(super) fn hide_secrets(&mut self) {
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
+        if let Some(library) = self.session_context.as_mut().and_then(|session| session.client_library.as_mut()) {
+            library.hide_secrets();
+        }
+    }
+}
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]

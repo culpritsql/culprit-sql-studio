@@ -17,4 +17,11 @@ impl ActivityClient {
             .into_iter()
             .all(|value| value.as_deref().is_none_or(|value| value.len() <= 512))
     }
+
+    /// See [`ClientName::hide_secrets`].
+    pub fn hide_secrets(&mut self) {
+        for name in [&mut self.application, &mut self.user, &mut self.host].into_iter().flatten() {
+            name.hide_secrets();
+        }
+    }
 }

@@ -83,7 +83,7 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
     pressure.oldest_transaction = Some(OpenTransaction {
         session: SESSION.into(),
         seconds: 7_200.0,
-        program: Some(reported_client().into()),
+        program: Some(stored_client()),
         database: Some(DATABASE.into()),
         ..Default::default()
     });

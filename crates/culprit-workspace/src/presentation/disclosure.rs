@@ -185,7 +185,10 @@ fn project_task_space(
         *execution_context_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, execution_context_id);
         if let Some(current) = current_request {
             let TaskSpaceCurrentRequest { request, observed_from, observed_until, statement, client } = current;
-            public((observed_from, observed_until, client));
+            public((observed_from, observed_until));
+            if let Some(client) = client {
+                client.hide_secrets();
+            }
             *request = mask_activity_key(request, policy, masker);
             project_definition(statement, policy);
         }
@@ -1138,6 +1141,7 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, 
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, wait, wait_ms, elapsed_ms, transaction_ms, cpu_ms, reads));
+    // These sessions were read just now, and a client's name is cleaned as it is read.
     public((user, application, host, maintenance, waiting_on_lock));
     *sql_context = None;
     *activity_key = None;

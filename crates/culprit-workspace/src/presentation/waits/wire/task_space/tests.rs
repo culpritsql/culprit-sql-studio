@@ -1,4 +1,5 @@
 use super::*;
+use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
 use crate::reports::fixtures::ReportFixture;
 use culprit_model::coverage::SourceState;
 use culprit_model::i18n::ReportText;
@@ -152,4 +153,14 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
         crate::presentation::waits::wire::render_redacted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(redacted["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], redacted_policy()));
     assert!(redacted.to_string().contains("reported-client"));
+}
+
+#[test]
+fn nobody_sees_the_password_in_a_stored_clients_name() {
+    let mut request = current(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    request.client.as_mut().unwrap().application = Some(stored_client());
+    for policy in [granted_policy(), redacted_policy()] {
+        let value = entry(&explanation(Some(request.clone())), policy);
+        assert_eq!(value["current_request"]["client"]["application"], SHOWN_CLIENT);
+    }
 }

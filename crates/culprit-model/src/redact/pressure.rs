@@ -44,6 +44,9 @@ impl Pressure {
         if let Some(transaction) = &mut self.oldest_transaction {
             transaction.session = labels.distinct(transaction.holder.sensitive_kind(), &transaction.session);
             labels.database(&mut transaction.database);
+            if let Some(program) = &mut transaction.program {
+                program.hide_secrets();
+            }
         }
         for signal in &mut self.signals {
             signal.redact_label(lookup, grammar, &scoped_label);

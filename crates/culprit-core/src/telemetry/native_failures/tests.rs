@@ -240,13 +240,18 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
             crate::test_support::engine(&roster, &engine).grammar(),
         )
     };
+    // A record that was stored before a client's name was cleaned as it is read.
+    let client: ActivityClient = serde_json::from_value(
+        serde_json::json!({"application": "billing;Pwd=pa55", "user": "reader", "host": "app-2"}),
+    )
+    .unwrap();
     let postgres = PostgresLogFailureObservation {
         position: 0,
         timestamp: "2026-11-13 12:00:00 UTC".into(),
         timestamp_utc: PostgresLogFailureObservation::qualified_timestamp("2026-11-13 12:00:00 UTC"),
         sql_state: "53200".into(),
         severity: Some("ERROR".into()),
-        database: Some("private-database".into()),
+        database: Some("shop".into()),
         process_id: None,
         session_id: None,
         session_start: None,
@@ -256,7 +261,7 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         query_id: None,
         leader_process_id: None,
         backend_type: None,
-        client: ActivityClient { application: None, user: None, host: None },
+        client: client.clone(),
         statement: statement(engine_ids::POSTGRES),
         deadlock: None,
     };
@@ -270,8 +275,8 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         request_id: None,
         transaction_id: None,
         database_id: None,
-        database: Some("private-database".into()),
-        client: None,
+        database: Some("shop".into()),
+        client: Some(client),
         statement: statement(engine_ids::MSSQL),
     };
     let events = [
@@ -302,6 +307,9 @@ fn every_failure_log_restores_its_own_events_and_masks_them_when_nobody_owns_the
         let mut unowned: EngineFact = serde_json::from_value(wire).unwrap();
         assert!(!unowned.project_unowned_native_failures(&engine_ids::MYSQL, AdviceDisclosure::Granted));
         assert!(unowned.project_unowned_native_failures(&engine, AdviceDisclosure::Redacted), "{engine:?}");
-        assert!(!serde_json::to_string(&unowned).unwrap().contains("private-database"), "{engine:?}");
+        let shared = serde_json::to_value(&unowned).unwrap()["fact"]["data"]["observations"][0].clone();
+        assert_eq!(shared["database"], "shop", "{engine:?}");
+        let client = serde_json::json!({"application": "billing;Pwd=…", "user": "reader", "host": "app-2"});
+        assert_eq!(shared["client"], client, "{engine:?}");
     }
 }

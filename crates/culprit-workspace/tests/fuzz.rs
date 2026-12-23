@@ -722,7 +722,7 @@ mod leak {
     /// A client also reaches a report through the request that a task works for and the session that keeps old rows.
     fn plant_clients(engine: &EngineId, snapshot: &mut SnapshotDraft) {
         let client = Some(ActivityClient {
-            application: Some(reported_client().into()),
+            application: Some(stored_client()),
             user: Some(LOGIN.into()),
             host: Some(HOST.into()),
         });

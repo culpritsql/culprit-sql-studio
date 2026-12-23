@@ -144,6 +144,7 @@ impl PostgresLogFailureObservation {
 
     pub fn redact(&mut self) {
         redact_statement(&mut self.statement);
+        self.client.hide_secrets();
         if let Some(graph) = &mut self.deadlock {
             for process in &mut graph.processes {
                 process.statement =

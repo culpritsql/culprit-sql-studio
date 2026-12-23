@@ -78,7 +78,7 @@ fn recorded_context(
 ) -> Value {
     json!({
         "historical_context":true, "observed_at":at, "request":mask_activity_key(request, policy, masker),
-        "statement":statement_json(sql, policy), "client":shown_client(client, policy),
+        "statement":statement_json(sql, policy), "client":shown_client(client),
     })
 }
 

@@ -85,6 +85,9 @@ fn redact_holder(
 ) -> Result<()> {
     holder.name = project(holder.holder.sensitive_kind(), &holder.name);
     holder.identity.id = project(Kind::NativeIdentity, &holder.identity.id);
+    if let Some(client) = &mut holder.client {
+        client.hide_secrets();
+    }
     redact_qualifiers(&mut holder.identity.qualifiers, project)?;
     if let Some(name) = &mut holder.database {
         *name = project(Kind::DatabaseName, name);

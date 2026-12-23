@@ -171,6 +171,12 @@ impl<Session, Cached> DerivedIncident<Session, Cached> {
             self.affected_queries.iter_mut().chain(&mut self.culprit_queries).chain(&mut self.candidate_queries)
         {
             query.sql.redact_for_grammar(grammar);
+            if let Some(caller) = &mut query.caller {
+                caller.hide_secrets();
+            }
+        }
+        if let Some(caller) = &mut self.caller {
+            caller.hide_secrets();
         }
         Ok(())
     }

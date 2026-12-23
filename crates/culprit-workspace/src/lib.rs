@@ -774,6 +774,11 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
 #[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
+#[cfg(test)]
+#[path = "../../../tests/support/disclosure.rs"]
+#[allow(dead_code)]
+mod disclosure_probe;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod fixture_admission;

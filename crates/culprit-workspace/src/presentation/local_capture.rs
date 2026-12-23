@@ -223,7 +223,7 @@ fn participant_with_authority(
             "scope": row.scope,
             "state": policy.opaque(&row.state),
             "command": row.command.as_deref().map(|command| policy.opaque(command)),
-            "client": super::mask::shown_client(row.client.as_ref(), policy),
+            "client": super::mask::shown_client(row.client.as_ref()),
             "database": row.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db)),
             "idle": row.idle,
             "session_generation_disqualified": !session_authority,
@@ -231,7 +231,7 @@ fn participant_with_authority(
         }),
         None => json!({
             "actor":row.key, "observed_at":observed_at, "scope":row.scope,
-            "state":row.state, "command":row.command, "client":row.client,"database":row.database,
+            "state":row.state, "command":row.command, "client":super::mask::shown_client(row.client.as_ref()),"database":row.database,
             "idle":row.idle,"session_generation_disqualified":!session_authority,
             "statement":statement,
         }),
@@ -303,4 +303,30 @@ pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
         )
         .as_bytes(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
+    use culprit_core::{ObservationBody, facts, telemetry::TelemetryRecord};
+    use culprit_model::plan::ActivityClient;
+
+    #[test]
+    fn nobody_sees_the_password_in_a_stored_clients_name() {
+        let (_, records) = crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
+        let Some(TelemetryRecord::Operational(row)) = records.into_iter().next() else { panic!("no task") };
+        let ObservationBody::Engine(facts::EngineFact::Mssql(facts::MssqlFact::TaskSpace(task))) = row.body else {
+            panic!("no task")
+        };
+        let mut request = task.request.unwrap();
+        request.client = Some(ActivityClient { application: Some(stored_client()), user: None, host: None });
+        let roster = culprit_portable_roster::builtin_roster();
+        let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        for policy in [None, Some(SqlDisclosure::redacted(engine))] {
+            let masker = IdentityMasker::unstamped();
+            let shown = participant_for_with(&request, "2026-11-13T10:00:00Z", None, &engine.id(), policy, &masker);
+            assert_eq!(shown["client"]["application"], SHOWN_CLIENT);
+        }
+    }
 }

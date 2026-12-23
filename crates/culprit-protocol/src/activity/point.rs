@@ -155,6 +155,9 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
         if !self.statement.is_available() {
             self.statement_maintenance = None;
         }
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
     }
     pub fn timing(&self) -> ActivityTiming {
         ActivityTiming {

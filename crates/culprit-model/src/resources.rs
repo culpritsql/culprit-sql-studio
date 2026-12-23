@@ -1071,7 +1071,8 @@ impl ReplicaCondition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct Replica {
-    /// Replica, application or slot name (database text).
+    /// Replica, application or slot name (database text). A saved scan can still hold a password in it.
+    #[serde(deserialize_with = "without_secrets")]
     pub name: String,
     pub role: ReplicaRole,
     /// How it stands, as a fact: what replica-lag decides on, and what [`Replica::state_words`] says.
@@ -1106,6 +1107,10 @@ pub struct Replica {
     /// The database a logical walsender or slot decodes (PostgreSQL); `None` for a physical one, which carries every
     /// database. Another database's consumer is that database's lag, though its slot keeps WAL for the whole server.
     pub database: Option<String>,
+}
+
+fn without_secrets<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<String, D::Error> {
+    Ok(crate::without_secrets(&String::deserialize(saved)?).into_owned())
 }
 
 impl Replica {
@@ -1549,6 +1554,8 @@ mod signal_tests {
         let replica = Replica::new("one", ReplicaRole::Replica);
         let mut saved = serde_json::to_value(&replica).unwrap();
         assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().condition, replica.condition);
+        saved["name"] = "App=orders;Pwd=pa55".into();
+        assert_eq!(serde_json::from_value::<Replica>(saved.clone()).unwrap().name, "App=orders;Pwd=…");
         saved.as_object_mut().unwrap().remove("condition");
         assert!(serde_json::from_value::<Replica>(saved).is_err());
     }

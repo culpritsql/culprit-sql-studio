@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 
 use culprit_core::{Finding, SnapshotDraft};
 use culprit_model::{
-    ActivityKey, ClientName, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric,
-    NativeActivityIdentity, SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity,
-    plan::ActivityClient,
+    ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
+    SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity, plan::ActivityClient,
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
@@ -393,16 +392,12 @@ pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &Iden
     }
 }
 
-/// The client as its engine reports it. An answer for less access checks each name for a password once more, because a
-/// stored record keeps the name as it was.
-pub(crate) fn shown_client(client: Option<&ActivityClient>, policy: SqlDisclosure) -> Option<ActivityClient> {
-    let client = client?.clone();
-    if policy.allows_original() {
-        return Some(client);
-    }
-    let ActivityClient { application, user, host } = client;
-    let [application, user, host] = [application, user, host].map(|name| name.map(ClientName::from));
-    Some(ActivityClient { application, user, host })
+/// The client as its engine reports it, without a password in its name. A stored record keeps the name as it was, and a
+/// password is shown to nobody.
+pub(crate) fn shown_client(client: Option<&ActivityClient>) -> Option<ActivityClient> {
+    let mut client = client?.clone();
+    client.hide_secrets();
+    Some(client)
 }
 
 pub fn mask_native_identity(

@@ -1,3 +1,4 @@
+use crate::disclosure_probe::{SHOWN_CLIENT, stored_client};
 use crate::reports::fixtures::ReportFixture;
 use crate::reports::mssql::{PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport};
 use culprit_core::Report;
@@ -346,4 +347,14 @@ fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the
     assert_eq!(value["entries"][0]["resource"]["native"]["id"], "5:1:84");
     assert_eq!(value["entries"][0]["task"]["execution_context_id"], 1);
     assert!(!serde_json::to_string(&value).unwrap().contains("earlier_marker"));
+}
+
+#[test]
+fn nobody_sees_the_password_in_a_stored_clients_name() {
+    let mut original = incident(DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected });
+    original.client.as_mut().unwrap().application = Some(stored_client());
+    let report = report(Some(original));
+    for waits in [compact(&report), compact_redacted(&report)] {
+        assert_eq!(waits["recorded_incident"]["client"]["application"], SHOWN_CLIENT);
+    }
 }

@@ -87,8 +87,13 @@ pub(crate) fn redact_activity_context_for_sharing(
     lookup: &StampLookup<'_>,
 ) {
     culprit_model::redact::redact_database_name(&mut observation.database, lookup);
-    if let Some(native) = observation.session_context.as_deref_mut().and_then(|session| session.native.as_deref_mut()) {
-        native.redact_for_sharing(lookup);
+    if let Some(session) = observation.session_context.as_deref_mut() {
+        if let Some(library) = &mut session.client_library {
+            library.hide_secrets();
+        }
+        if let Some(native) = session.native.as_deref_mut() {
+            native.redact_for_sharing(lookup);
+        }
     }
 }
 

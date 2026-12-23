@@ -53,7 +53,7 @@ fn current_request_in(request: &TaskSpaceCurrentRequest, policy: SqlDisclosure, 
         "request":mask_activity_key(&request.request, policy, masker),
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
         "statement":statement::public_json_with(&request.statement, policy),
-        "client":shown_client(request.client.as_ref(), policy),
+        "client":shown_client(request.client.as_ref()),
         "qualification":culprit_model::t!("view.task_space.current_request.qualification"),
     })
 }

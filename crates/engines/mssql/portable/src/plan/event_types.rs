@@ -120,6 +120,9 @@ impl MssqlExtendedEventObservation {
     }
     pub fn redact(&mut self) {
         self.statement.redact_for_grammar(&crate::GRAMMAR);
+        if let Some(client) = &mut self.client {
+            client.hide_secrets();
+        }
     }
 }
 
