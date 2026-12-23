@@ -12,7 +12,10 @@ use culprit_model::{
 };
 
 use super::{admitted_catalog, prepared_scans};
-use crate::indexes::{CatalogCheck, CatalogRule, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck};
+use crate::indexes::{
+    CatalogCheck, CatalogRule, catalog::CatalogReview, foreign_keys::ForeignKeyCheck, notes::index_notes,
+    scan_heavy::ScanHeavyCheck,
+};
 
 const MB: f64 = 1024.0 * 1024.0;
 
@@ -24,12 +27,15 @@ fn catalog(fixture: ScanFixture, rule: CatalogRule, watched_days: f64) -> Vec<Fi
 }
 
 /// Two indexes on the same columns, where the one to drop takes `size_bytes`.
-fn duplicate(size_bytes: f64) -> Vec<Finding> {
-    let fixture = ScanFixture::healthy()
+fn duplicated(size_bytes: f64) -> ScanFixture {
+    ScanFixture::healthy()
         .table("invoices", |_| {})
         .index("invoices", "ix_customer", &["customer_id"], |index| index.size_bytes = Some(size_bytes))
-        .index("invoices", "ix_customer_2", &["customer_id"], |index| index.size_bytes = Some(size_bytes));
-    catalog(fixture, CatalogRule::Duplicate, 10.0)
+        .index("invoices", "ix_customer_2", &["customer_id"], |index| index.size_bytes = Some(size_bytes))
+}
+
+fn duplicate(size_bytes: f64) -> Vec<Finding> {
+    catalog(duplicated(size_bytes), CatalogRule::Duplicate, 10.0)
 }
 
 /// `orders.customer_id` has no index: the table has `rows`, and its parent deletes `deletes` rows a day.
@@ -113,6 +119,39 @@ fn an_index_is_unused_only_after_a_week_of_counting() {
     assert_eq!(unread(100.0 * MB, 7.0), Some(Severity::Low));
     assert_eq!(unread(1023.0 * MB, 7.0), Some(Severity::Low));
     assert_eq!(unread(1024.0 * MB, 7.0), Some(Severity::Medium));
+}
+
+#[test]
+fn a_note_is_as_severe_as_the_finding_it_opens() {
+    let note = |fixture: ScanFixture, rule| {
+        let fixture = fixture.admit();
+        let findings = findings_prepared(&fixture, |fixture| {
+            run(fixture, &CatalogCheck::bind(admitted_catalog(fixture, 10.0), rule))
+        });
+        let (catalog, scan, fields) = (admitted_catalog(&fixture, 10.0), fixture.scan(), fixture.base().fields());
+        let review = CatalogReview::new(
+            catalog.search_indexes().collect(),
+            &fields.foreign_keys,
+            catalog.usage(),
+            fields.taken_at.as_str(),
+            scan.engine().spec(),
+        );
+        let mut notes = index_notes(&review, "in 10 days", None, &findings);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let note = notes.remove(0);
+        (note.tone, note.finding.map(culprit_model::FindingId::into_string))
+    };
+    for (size, tone) in [(511.0 * MB, Severity::Low), (512.0 * MB, Severity::Medium)] {
+        let expected = (tone, Some("duplicate-index:app.invoices.ix_customer_2".into()));
+        assert_eq!(note(duplicated(size), CatalogRule::Duplicate), expected);
+    }
+    for (size, tone) in [(1023.0 * MB, Severity::Low), (1024.0 * MB, Severity::Medium)] {
+        assert_eq!(note(unread(size), CatalogRule::Unused), (tone, Some("unused-index:app.invoices".into())));
+    }
+    let disabled = ScanFixture::healthy()
+        .table("invoices", |_| {})
+        .index("invoices", "ix_note", &["note"], |index| index.is_disabled = true);
+    assert_eq!(note(disabled, CatalogRule::Unused), (Severity::Low, None));
 }
 
 /// The plan of a statement that reads `app.orders` in full and keeps `kept` of its rows for `customer_id`.

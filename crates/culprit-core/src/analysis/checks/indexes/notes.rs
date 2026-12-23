@@ -110,7 +110,7 @@ mod tests {
         s.indexes = vec![index("ix_orders_status", &["status"])];
         let notes = notes_for(&s);
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert_eq!(notes[0].0, Severity::High);
+        assert_eq!(notes[0].0, Severity::Low);
         assert!(notes[0].1.starts_with("Never read in the 10 days since"), "{}", notes[0].1);
         assert!(notes[0].1.ends_with("yet every write to orders maintains it"), "{}", notes[0].1);
         assert_eq!(notes[0].2.as_deref(), Some("unused-index:shop.orders"), "the note opens the check's finding");
@@ -237,7 +237,7 @@ mod tests {
         // Large enough to be unused: the check flags it, and the note says what else relies on it.
         s.indexes[0].size_bytes = Some(8.0 * 1024.0 * 1024.0);
         let notes = notes_for(&s);
-        assert_eq!(notes[0].0, Severity::High);
+        assert_eq!(notes[0].0, Severity::Low);
         assert!(notes[0].1.ends_with(
             "it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it"
         ));
@@ -278,7 +278,7 @@ mod tests {
             culprit_portable_roster::engine_ids::MSSQL,
             include_str!("../../../../../../fixtures/mssql-demo.json"),
         );
-        assert_eq!(disabled, [(Severity::Medium, "Disabled: unavailable to the optimizer and not maintained".into())]);
+        assert_eq!(disabled, [(Severity::Low, "Disabled: unavailable to the optimizer and not maintained".into())]);
         let invisible = disabled_on(
             culprit_portable_roster::engine_ids::MYSQL,
             include_str!("../../../../../../fixtures/mysql-demo.json"),
@@ -328,7 +328,7 @@ mod tests {
         let covered = of("ix_status");
         assert_eq!(covered.len(), 1, "covered, so the unread note leaves it to the covering one: {covered:?}");
         assert_eq!(covered[0].text, "Covered by ix_status_created: it leads with the same keys");
-        assert_eq!(covered[0].tone, Severity::Medium);
+        assert_eq!(covered[0].tone, Severity::Low);
         assert_eq!(covered[0].finding.as_deref(), Some("duplicate-index:shop.orders.ix_status"));
         assert!(of("ix_status_created").is_empty());
     }
@@ -355,7 +355,7 @@ mod tests {
                 let owner = roster.require(&engine_id).unwrap();
                 culprit_model::engine_access::EngineAccess::admitted(owner)
             }) {
-                out.push(format!("{label} {} {:?}: {}", n.index, n.tone, n.text));
+                out.push(format!("{label} {}: {}", n.index, n.text));
             }
         };
         let mut s = snapshot(10);
@@ -423,26 +423,26 @@ mod tests {
         assert!(actual == NOTE_WORDS, "said:\n{actual}");
     }
 
-    const NOTE_WORDS: &str = r#"disabled ix_off_0 Medium: Invisible to the optimizer; still maintained by writes
-disabled ix_off_1 Medium: Ignored by the optimizer; still maintained by writes
-disabled ix_off_2 Medium: Invalid: unavailable to the optimizer; maintenance state was not recorded
-disabled ix_off_3 Medium: Invalid: unavailable to the optimizer; still maintained by writes
-disabled ix_off_4 Medium: Invalid: unavailable to the optimizer; not ready for write maintenance
-disabled ix_off_5 Medium: Disabled: unavailable to the optimizer and not maintained
-disabled ix_off_6 Medium: Disabled: unavailable to the optimizer and not maintained
-unused ix_orders_customer High: Never read in the 10 days since the server last restarted, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
-unused ix_orders_status High: Never read in the 10 days since the server last restarted, yet every write to orders maintains it
-fk ix_orders_customer_small Low: Never read in the 10 days since the server last restarted, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
-fk mysql ix_orders_customer_small Low: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: InnoDB requires it
-kept ix_new Low: Not read yet, but it may be new (it existed by Oct 9): too soon to call it unused
-kept ux_orders_number Low: Never read in the 10 days since the server last restarted; it still enforces uniqueness
-kept cx_orders Low: Never read in the 10 days since the server last restarted; it holds the table's rows
-kept ix_small Low: Never read in the 10 days since the server last restarted; at 16.0 KB it costs too little to be worth dropping
-kept ix_unsized Low: Never read in the 10 days since the server last restarted; its size isn't known, so its upkeep can't be weighed
-kept ix_status Medium: Covered by ix_status_created: it leads with the same keys
-kept ix_status_created_twin Medium: Same keys as ix_status_created: one of them is enough
-short ix_orders_status Low: No reads in the 2 days since the server last restarted; a week of counting is needed before calling it unused
-unknown ix_orders_status Low: No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused"#;
+    const NOTE_WORDS: &str = r#"disabled ix_off_0: Invisible to the optimizer; still maintained by writes
+disabled ix_off_1: Ignored by the optimizer; still maintained by writes
+disabled ix_off_2: Invalid: unavailable to the optimizer; maintenance state was not recorded
+disabled ix_off_3: Invalid: unavailable to the optimizer; still maintained by writes
+disabled ix_off_4: Invalid: unavailable to the optimizer; not ready for write maintenance
+disabled ix_off_5: Disabled: unavailable to the optimizer and not maintained
+disabled ix_off_6: Disabled: unavailable to the optimizer and not maintained
+unused ix_orders_customer: Never read in the 10 days since the server last restarted, yet every write to orders maintains it; it also backs foreign key fk_orders_customer, so deletes and updates of customers rows rely on it
+unused ix_orders_status: Never read in the 10 days since the server last restarted, yet every write to orders maintains it
+fk ix_orders_customer_small: Never read in the 10 days since the server last restarted, but it backs foreign key fk_orders_customer: without it, deleting or updating a customers row scans orders
+fk mysql ix_orders_customer_small: Never read since userstat was turned on or its statistics last flushed, but it backs foreign key fk_orders_customer: InnoDB requires it
+kept ix_new: Not read yet, but it may be new (it existed by Oct 9): too soon to call it unused
+kept ux_orders_number: Never read in the 10 days since the server last restarted; it still enforces uniqueness
+kept cx_orders: Never read in the 10 days since the server last restarted; it holds the table's rows
+kept ix_small: Never read in the 10 days since the server last restarted; at 16.0 KB it costs too little to be worth dropping
+kept ix_unsized: Never read in the 10 days since the server last restarted; its size isn't known, so its upkeep can't be weighed
+kept ix_status: Covered by ix_status_created: it leads with the same keys
+kept ix_status_created_twin: Same keys as ix_status_created: one of them is enough
+short ix_orders_status: No reads in the 2 days since the server last restarted; a week of counting is needed before calling it unused
+unknown ix_orders_status: No reads recorded over a period the counters don't establish; a week of known counting is needed before calling it unused"#;
 
     #[test]
     fn yugabyte_counters_without_a_known_period_and_a_catalog_without_sharding_say_unknown() {
