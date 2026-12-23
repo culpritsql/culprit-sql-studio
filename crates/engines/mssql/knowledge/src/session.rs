@@ -126,11 +126,20 @@ impl ReadError {
 
 pub type ReadResult<T> = std::result::Result<T, ReadError>;
 
+/// SQL Server gave up waiting for a lock. It refused one statement, and the next ones may need other objects.
+const LOCK_TIMEOUT: u32 = 1222;
+
+fn is_lock_timeout(error: &Error) -> bool {
+    let code = error.diagnostic().and_then(|diagnostic| diagnostic.native_code());
+    code == Some(culprit_model::error::DatabaseCode::Number(LOCK_TIMEOUT))
+}
+
 /// Safety, ownership and whole-read budget failures forbid follow-up SQL. A completed source-specific error
 /// remains an independent coverage gap. RowLimit can be a per-source overflow witness; the enclosing owner must
 /// separately stop when its total snapshot row budget is exhausted.
 pub fn stops_remaining_reads(error: &Error) -> bool {
-    matches!(error.code, ErrorCode::Timeout | ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
+    error.code == ErrorCode::Timeout && !is_lock_timeout(error)
+        || matches!(error.code, ErrorCode::ConnectionFailed | ErrorCode::AuthFailed)
         || matches!(
             error.detail,
             Some(ErrorDetail::CollectionStopped(

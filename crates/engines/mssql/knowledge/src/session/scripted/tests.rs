@@ -23,10 +23,12 @@ impl ReadBinding for Pinned {
 #[tokio::test]
 async fn only_a_refusal_by_the_server_keeps_the_connection() {
     let answered = |code, number| refusal(code, number);
+    let lock_timeout = answered(ErrorCode::Timeout, 1222).into_error();
     for (failure, kept) in [
         (answered(ErrorCode::PermissionDenied, 300), true),
         (answered(ErrorCode::QueryFailed, 208), true),
-        (answered(ErrorCode::Timeout, 1222), false),
+        (answered(ErrorCode::Timeout, 1222), true),
+        (ReadError::Source(CollectionStop::CancellationUnconfirmed.error().with_diagnostic_from(&lock_timeout)), false),
         (answered(ErrorCode::ConnectionFailed, 40613), false),
         (ReadError::Source(Error::new(ErrorCode::ConnectionFailed, "connection lost")), false),
         (ReadError::Source(Error::new(ErrorCode::Internal, "unreadable reply")), false),

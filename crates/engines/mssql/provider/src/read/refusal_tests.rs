@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::{net::TcpStream, sync::Notify};
 
 const DENIED: u32 = 300;
+const LOCK_TIMEOUT: u32 = 1222;
 /// How long the server takes to confirm a stop.
 const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
 const NEVER: Option<Duration> = None;
@@ -133,12 +134,18 @@ async fn read(reader: &mut ReadSession, limit: usize) -> ReadResult<usize> {
 
 #[tokio::test]
 async fn a_refused_statement_leaves_the_connection_for_the_next_one() {
-    let replies = vec![Reply::Whole(answer(1)), Reply::Whole(refused(DENIED)), Reply::Whole(answer(1))];
+    for (code, meaning) in [(DENIED, ErrorCode::PermissionDenied), (LOCK_TIMEOUT, ErrorCode::Timeout)] {
+        refuse_the_second_of_three(code, meaning).await;
+    }
+}
+
+async fn refuse_the_second_of_three(code: u32, meaning: ErrorCode) {
+    let replies = vec![Reply::Whole(answer(1)), Reply::Whole(refused(code)), Reply::Whole(answer(1))];
     let (mut reader, profile, stops) = session(replies, AT_ONCE).await;
     assert_eq!(read(&mut reader, 1).await.unwrap(), 1);
-    let denied = read(&mut reader, 1).await.unwrap_err();
-    assert_eq!(number(&denied), Some(DatabaseCode::Number(DENIED)), "{denied:?}");
-    assert_eq!(denied.into_error().code, ErrorCode::PermissionDenied);
+    let refusal = read(&mut reader, 1).await.unwrap_err();
+    assert_eq!(number(&refusal), Some(DatabaseCode::Number(code)), "{refusal:?}");
+    assert_eq!(refusal.into_error().code, meaning);
     assert_eq!(stops.load(Ordering::SeqCst), 1, "only its confirmation proves that nothing runs any more");
     assert_eq!(SqlServerSession::connection_generation(&reader), Some(1));
     profile.check_connection(Some(1)).unwrap();
@@ -152,7 +159,7 @@ async fn a_refused_statement_leaves_the_connection_for_the_next_one() {
 /// The complete answer has already proved that the statement ended, so a missing confirmation blocks nothing.
 #[tokio::test]
 async fn a_refusal_without_a_confirmed_stop_costs_only_its_connection() {
-    for (code, closed) in [(DENIED, false), (40197, true), (40613, true)] {
+    for (code, closed) in [(DENIED, false), (LOCK_TIMEOUT, false), (40197, true), (40613, true)] {
         let first = if closed { Reply::WholeThenClosed(refused(code)) } else { Reply::Whole(refused(code)) };
         let (mut reader, profile, _) = session(vec![first, Reply::Whole(answer(1))], NEVER).await;
         let error = read(&mut reader, 1).await.unwrap_err();
