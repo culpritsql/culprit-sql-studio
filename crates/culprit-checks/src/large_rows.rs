@@ -509,14 +509,14 @@ fn words<P, C, V, W, T: RefineTable>(large: &LargeTable<'_, P, C, V, W, T>) -> W
         summary.push(t!("check.large_rows.summary.dead", share = format::percent(dead)));
     }
     if let Some(below) = statements_below(large.workload, &large.statements) {
-        summary.push(match below.pages {
-            Some(p) => t!(
+        summary.push(match below.pages.zip(page_bytes(large.profile)) {
+            Some((pages, page)) => t!(
                 "check.large_rows.summary.statements_pages",
                 n = below.count,
                 verb = below.verb,
                 how_often = &below.how_often,
-                pages = format::count(p),
-                bytes = format::bytes(p * 8192.0)
+                pages = format::count(pages),
+                bytes = format::bytes(pages * page)
             ),
             None => t!(
                 "check.large_rows.summary.statements",

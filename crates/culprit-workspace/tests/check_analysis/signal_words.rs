@@ -2976,7 +2976,7 @@ verify: Between two scans, the WAL it writes per row should drop: pg_stat_statem
 
 id: log-volume:9065391607317686058
 title: An update of events writes 10.2 KB of WAL per row it changes
-summary: It wrote 200 MB of WAL since its statistics began 5 hours ago: 20% of what statements wrote, about 10.2 KB per row it changed. Every byte of WAL is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints. Up to 78% of it is full-page images: the first change to each page after a checkpoint logs the whole page, 8 KB at most.
+summary: It wrote 200 MB of WAL since its statistics began 5 hours ago: 20% of what statements wrote, about 10.2 KB per row it changed. Every byte of WAL is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints. Up to 78% of it is full-page images: the first change to each page after a checkpoint logs the whole page, 8.0 KB at most.
 impact: 200 MB of WAL
 metric: Log written
 metric: Share of log

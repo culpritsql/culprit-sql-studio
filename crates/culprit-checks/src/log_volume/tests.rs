@@ -75,7 +75,7 @@ fn advice_of(scan: ScanFixture, compression: Compression) -> String {
 /// Whole pages count from half of the log. How much of it they are is only known when they aren't compressed.
 #[test]
 fn whole_pages_are_named_from_half_of_the_log() {
-    let half = t!("check.log_volume.summary.images_share", share = format::percent(0.5));
+    let half = t!("check.log_volume.summary.images_share", share = format::percent(0.5), page = "8.0 KB");
     let counted = t!("check.log_volume.summary.images", count = format::count(HALF_IN_PAGES));
     let compressed = t!("check.log_volume.summary.images_compressed", count = format::count(HALF_IN_PAGES));
     let says = |profile: &'static Profile, pages: f64, compression: Compression| {
@@ -89,6 +89,17 @@ fn whole_pages_are_named_from_half_of_the_log() {
     assert!(!fewer.contains("full-page"), "{fewer}");
     let other_log = finding(wrote_on(&PROFILE, UPDATE, HALF_IN_PAGES), OFF).summary;
     assert!(!other_log.contains("full-page"), "{other_log}");
+}
+
+#[test]
+fn a_whole_page_is_as_large_as_its_engine_says() {
+    static LARGER_PAGES: Profile = Profile {
+        reporting: &ReportingProfile { page_size_kb: Some(16), ..*WRITES_AHEAD.reporting },
+        catalog: WRITES_AHEAD.catalog,
+        ..PROFILE
+    };
+    let said = finding(wrote_on(&LARGER_PAGES, UPDATE, HALF_IN_PAGES), OFF).summary;
+    assert!(said.contains("Up to 100% of it") && said.contains("16.0 KB at most"), "{said}");
 }
 
 #[test]

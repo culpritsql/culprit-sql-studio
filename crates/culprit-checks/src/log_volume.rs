@@ -243,8 +243,11 @@ impl Contribution {
 /// The full-page images recorded in a statement's write-ahead log.
 #[derive(Clone, Copy)]
 pub enum Images {
-    /// Upper bound on the share of the log from uncompressed pages.
-    Share(f64),
+    /// Upper bound on the share of the log from uncompressed pages of this many bytes.
+    Share {
+        share: f64,
+        page_bytes: f64,
+    },
     /// The uncompressed pages would account for at least half the bytes.
     Count {
         count: f64,
@@ -309,7 +312,9 @@ fn cases<'s>(
             // estimate only for uncompressed pages with a known size.
             let images = match (costs.log_full_pages, page_bytes) {
                 (Some(count), Some(size)) if count > 0.0 && count * size >= 0.5 * bytes => match compression {
-                    Some(ImageCompression::Disabled { .. }) => Images::Share((count * size / bytes).min(1.0)),
+                    Some(ImageCompression::Disabled { .. }) => {
+                        Images::Share { share: (count * size / bytes).min(1.0), page_bytes: size }
+                    }
                     _ => Images::Count { count, compressed: compression == Some(ImageCompression::Enabled) },
                 },
                 _ => Images::None,
@@ -336,7 +341,9 @@ fn cases<'s>(
                 LogFix::LargeValues { table, average: values.size / values.rows, share: values.large / values.size }
             } else if writes_wal {
                 LogFix::Wal(match (images, compression) {
-                    (Images::Share(_), Some(ImageCompression::Disabled { setting })) => ImagesFix::Compress { setting },
+                    (Images::Share { .. }, Some(ImageCompression::Disabled { setting })) => {
+                        ImagesFix::Compress { setting }
+                    }
                     (_, Some(ImageCompression::Enabled)) => ImagesFix::Compressed,
                     _ => ImagesFix::Unknown,
                 })
@@ -419,7 +426,11 @@ fn words(
     words.title = contribution.title(&handle, tense, log);
     let mut summary = vec![contribution.describe(log, bytes, workload_ran_phrase(Some(workload), q))];
     match w.images {
-        Images::Share(s) => summary.push(t!("check.log_volume.summary.images_share", share = format::percent(s))),
+        Images::Share { share, page_bytes } => summary.push(t!(
+            "check.log_volume.summary.images_share",
+            share = format::percent(share),
+            page = format::bytes(page_bytes)
+        )),
         Images::Count { count, compressed: false } => {
             summary.push(t!("check.log_volume.summary.images", count = format::count(count)))
         }

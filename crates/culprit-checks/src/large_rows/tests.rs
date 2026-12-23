@@ -2,7 +2,11 @@ use culprit_check_kit::{
     Check,
     test_support::{ScanFixture, profile::PROFILE},
 };
-use culprit_model::{catalog::TableStorage, finding::Finding, profile::CatalogProfile};
+use culprit_model::{
+    catalog::TableStorage,
+    finding::Finding,
+    profile::{CatalogProfile, ReportingProfile},
+};
 
 use super::*;
 
@@ -333,8 +337,18 @@ fn the_summary_says_what_the_statements_below_do() {
     expect(&[CHANGES], "The statement below writes them ");
     expect(&[CHANGES, CHANGES], "The 2 statements below write them ");
     expect(&[CHANGES, READS_ONE], "The 2 statements below read or write them ");
-    expect(&[READS_ONE], "going through about 60 pages");
+    expect(&[READS_ONE], "going through about 60 pages (480 KB) a run");
     assert!(!said(&[]).contains("below"));
+}
+
+#[test]
+fn a_page_is_as_large_as_its_engine_says() {
+    static LARGER_PAGES: Profile =
+        Profile { reporting: &ReportingProfile { page_size_kb: Some(16), ..*PROFILE.reporting }, ..PROFILE };
+    let scan = ScanFixture::of(&LARGER_PAGES)
+        .with(|fields| fields.tables = documents().admit().base().fields().tables.clone());
+    let said = finding(reads(scan, "q", READS_ONE, 9.0, 60.0)).summary;
+    assert!(said.contains("going through about 60 pages (960 KB) a run"), "{said}");
 }
 
 #[test]

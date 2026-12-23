@@ -1657,7 +1657,7 @@
   "check.log_volume.metric.written": "Log written",
   "check.log_volume.summary.images": "{count} of its records are full-page images: the first change to each page after a checkpoint logs the whole page.",
   "check.log_volume.summary.images_compressed": "{count} of its records are full-page images: the first change to each page after a checkpoint logs the whole page, compressed with wal_compression.",
-  "check.log_volume.summary.images_share": "Up to {share} of it is full-page images: the first change to each page after a checkpoint logs the whole page, 8 KB at most.",
+  "check.log_volume.summary.images_share": "Up to {share} of it is full-page images: the first change to each page after a checkpoint logs the whole page, {page} at most.",
   "check.log_volume.summary.wrote": "It wrote {bytes} of {log, select, wal {WAL} other {transaction log}} {ran}: {share} of what statements wrote. Every byte of {log, select, wal {WAL} other {transaction log}} is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints.",
   "check.log_volume.summary.wrote_per_row": "It wrote {bytes} of {log, select, wal {WAL} other {transaction log}} {ran}: {share} of what statements wrote, about {per_row} per row it changed. Every byte of {log, select, wal {WAL} other {transaction log}} is also written to backups and sent to replicas, so it drives replication lag, backup size and checkpoints.",
   "check.log_volume.summary.wrote_per_row_only": "It wrote {bytes} of {log, select, wal {WAL} other {transaction log}} {ran}, about {per_row} per row it changed. That volume adds work for replicas, backups and checkpoints.",
