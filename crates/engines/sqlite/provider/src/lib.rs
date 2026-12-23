@@ -92,7 +92,7 @@ impl SqliteProvider {
 fn open(path: &std::path::Path) -> Result<Connection> {
     let conn = read::open(path, &culprit_read::ReadFence::default().start_work()?)?;
     conn.busy_timeout(Duration::from_secs(2)).map_err(|e| map_error(&e))?;
-    conn.execute_batch("PRAGMA query_only = 1;").map_err(|e| map_error(&e))?;
+    conn.execute_batch(&read::SESSION_SETUP.join(";")).map_err(|e| map_error(&e))?;
     Ok(conn)
 }
 
