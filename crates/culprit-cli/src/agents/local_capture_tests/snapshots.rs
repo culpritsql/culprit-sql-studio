@@ -572,12 +572,10 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
         let (source, rows) = storage_evidence(case);
         let read = StorageRead::from_source(
             &source,
-            rows.iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                    row.clone()
-                })
-                .collect(),
+            rows.iter().map(|row| {
+                let TelemetryRecord::Operational(row) = row else { unreachable!() };
+                row
+            }),
             true,
         )
         .unwrap();

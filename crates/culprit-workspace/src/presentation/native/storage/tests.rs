@@ -7,13 +7,10 @@ use culprit_core::telemetry::*;
 #[test]
 fn exact_native_bytes_and_unknown_used_space_keep_the_same_shared_interpretation_without_sql_or_disk_claims() {
     let (source, rows) = crate::capture_fixtures::storage::storage_evidence(StorageCase::Unknown);
-    let rows = rows
-        .into_iter()
-        .map(|row| {
-            let TelemetryRecord::Operational(row) = row else { panic!() };
-            row
-        })
-        .collect();
+    let rows = rows.iter().map(|row| {
+        let TelemetryRecord::Operational(row) = row else { panic!() };
+        row
+    });
     let report =
         culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, rows, true).unwrap()).unwrap();
     let text = storage(&report);
@@ -38,12 +35,10 @@ fn file_summary_cli_reuses_the_canonical_census_before_entry_limits_without_refo
         let report = culprit_core::analysis::storage::explain(
             &StorageRead::from_source(
                 &source,
-                rows.into_iter()
-                    .map(|row| {
-                        let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                        row
-                    })
-                    .collect(),
+                rows.iter().map(|row| {
+                    let TelemetryRecord::Operational(row) = row else { unreachable!() };
+                    row
+                }),
                 true,
             )
             .unwrap(),
@@ -85,12 +80,10 @@ fn native_original_database_label_is_escaped_only_for_human_output_without_chang
     let report = culprit_core::analysis::storage::explain(
         &StorageRead::from_source(
             &source,
-            rows.into_iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                    row
-                })
-                .collect(),
+            rows.iter().map(|row| {
+                let TelemetryRecord::Operational(row) = row else { unreachable!() };
+                row
+            }),
             true,
         )
         .unwrap(),

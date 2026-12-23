@@ -1,5 +1,5 @@
 //! Settle each native source independently, then admit the complete storage envelope.
-use super::{FILE_CAPACITY, OperationalRows, OperationalSample, OperationalScan, SettledOperation};
+use super::{FILE_CAPACITY, OperationalRows, OperationalScan, SettledOperation};
 use crate::{
     resources::space::read::{StorageRead, recognizes},
     row::invalid_data,
@@ -9,22 +9,22 @@ use crate::{
 use culprit_model::{Coverage, Result, StateSourceCoverage, resources::SequenceCapacity};
 use culprit_protocol::CollectionStop;
 
-pub struct StorageScan<Row> {
-    pub storage: Option<StorageRead<Row>>,
+pub struct StorageScan {
+    pub storage: Option<StorageRead>,
     pub sequences: Vec<SequenceCapacity>,
     pub suspect_pages: Option<SuspectPagesRead>,
     pub coverage: Coverage,
 }
 
 impl OperationalScan {
-    pub fn into_evidence<Row: OperationalSample>(self) -> StorageScan<Row> {
+    pub fn into_evidence(self) -> StorageScan {
         let mut coverage = self.coverage;
         let mut sources = Vec::new();
         let mut observations = Vec::new();
         let mut sequences = Vec::new();
         for SettledOperation { source, result } in self.reads {
             if recognizes(source.name) {
-                let rows = result.and_then(|rows| rows.into_samples::<Row>(source.name));
+                let rows = result.and_then(|rows| rows.into_storage(source.name));
                 sources.push(storage_outcome(source.name, &rows));
                 if let Some(rows) = coverage.read_rows(source, rows) {
                     observations.extend(rows);

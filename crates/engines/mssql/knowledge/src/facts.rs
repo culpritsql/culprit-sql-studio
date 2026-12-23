@@ -132,7 +132,7 @@ pub enum MssqlFact<Request, Source, Row> {
     ExtendedEvents(Box<MssqlExtendedEventsSnapshot>),
     MemoryFailures(Box<MemoryFailureSnapshot>),
     Cleanup(Box<CleanupSnapshot<Row>>),
-    Storage(Box<StorageRead<Row>>),
+    Storage(Box<StorageRead>),
     DatabasePropertiesRead(Box<DatabasePropertiesRead>),
     PageWaits(Box<PageWaitSnapshot<Request>>),
     TaskSpaceRead(Box<TaskSpaceSnapshot<Request>>),

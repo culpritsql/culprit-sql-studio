@@ -16,6 +16,7 @@ use culprit_model::{
     time::ObservationBounds,
 };
 use culprit_mssql::resources::log_rates::CONFIGURED_LOG_RATES_SOURCE;
+use culprit_mssql::resources::space::read::StoragePoint;
 use culprit_protocol::reports::commit_pipeline::{
     CommitPipelineContextBinding, CommitPipelineCounterKind, CommitPipelineIncrease, CommitPipelineStage,
 };
@@ -97,7 +98,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
     for (index, capture) in captures[3..].iter().enumerate() {
         let original = capture.verified_original().unwrap();
         let raw = CapturedRows::<culprit_core::Observation>::reconstruct(&original).unwrap().into_read();
-        let read = StorageRead::from_source(original.source(), raw.observations, true).unwrap();
+        let read = StorageRead::from_source(original.source(), &raw.observations, true).unwrap();
         let summary = culprit_core::analysis::storage::explain(&read).unwrap().file_summary.unwrap();
         assert_eq!(summary.source_state, SourceState::Collected, "each original census is coherent before comparison");
         assert_eq!(summary.log_file_count, Some(1));
@@ -112,9 +113,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
             .observations
             .iter()
             .find_map(|row| match &row.body {
-                culprit_core::ObservationBody::OperationalSpace(space) if row.source == source_id::LOG_CAPACITY => {
-                    Some(space)
-                }
+                StoragePoint::OperationalSpace(space) if row.source == source_id::LOG_CAPACITY => Some(space),
                 _ => None,
             })
             .unwrap();
@@ -218,14 +217,10 @@ async fn role_clock_transaction_and_file_controls_are_independent_per_quantity()
     let report = explain(&captures(Case::MissingActor, 1_182_300).await);
     assert!(matches!(&report.increases[0], CommitPipelineIncrease::TransactionLogBytes { actor: None, .. }));
     let invalid = commit_pipeline_fixture(Case::DuplicateFile).originals.pop().unwrap();
-    let observations = invalid
-        .records
-        .into_iter()
-        .map(|record| {
-            let TelemetryRecord::Operational(point) = record else { panic!() };
-            point
-        })
-        .collect();
+    let observations = invalid.records.iter().map(|record| {
+        let TelemetryRecord::Operational(point) = record else { panic!() };
+        point
+    });
     assert!(StorageRead::from_source(&invalid.source, observations, true).is_err());
 }
 

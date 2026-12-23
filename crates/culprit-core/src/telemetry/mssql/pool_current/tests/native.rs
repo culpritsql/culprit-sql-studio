@@ -297,7 +297,7 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
         crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let read = StorageRead::from_source(&source, vec![row], true).unwrap();
+    let read = StorageRead::from_source(&source, &[row], true).unwrap();
     assert_eq!(read.target, source.target);
     assert_eq!(read.context.native().unwrap().database_writable, Some(true));
     assert!(serde_json::from_value::<StorageRead>(serde_json::to_value(&read).unwrap()).unwrap().is_valid());
@@ -312,7 +312,7 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
     };
     authority.before.database_writable = false;
     authority.after.database_writable = false;
-    let read = StorageRead::from_source(&readonly, vec![tempdb_row()], true).unwrap();
+    let read = StorageRead::from_source(&readonly, &[tempdb_row()], true).unwrap();
     assert_eq!(read.context.native().unwrap().database_writable, Some(false));
 }
 #[test]

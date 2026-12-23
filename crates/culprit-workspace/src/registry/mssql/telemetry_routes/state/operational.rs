@@ -110,7 +110,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
         for row in &rows {
             export_roundtrip(&description, &format!("local-file-{ed}-{writable}"), row.clone());
         }
-        let storage = StorageRead::from_source(&description, operational_rows(&rows), true).unwrap();
+        let storage = StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap();
         let report = culprit_core::analysis::storage::explain(&storage).unwrap();
         let summary = report.file_summary.as_ref().unwrap();
         assert_eq!(
@@ -131,7 +131,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let report = culprit_core::analysis::storage::explain(
-        &StorageRead::from_source(&description, operational_rows(&rows), true).unwrap(),
+        &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap();
     assert_eq!(report.file_summary.unwrap().data_file_count, None);
@@ -146,7 +146,7 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
     let description = source.describe().await.unwrap();
     let rows = drain_stream(source.as_mut(), TelemetryStream::OperationalSamples).await;
     let summary = culprit_core::analysis::storage::explain(
-        &StorageRead::from_source(&description, operational_rows(&rows), true).unwrap(),
+        &StorageRead::from_source(&description, &operational_rows(&rows), true).unwrap(),
     )
     .unwrap()
     .file_summary
@@ -198,10 +198,9 @@ async fn local_operational_files_and_families_compose_storage_report_and_byte_li
                 assert_eq!(file.reset, ResetMarker::Unknown);
             }
         }
-        let report = culprit_core::analysis::storage::explain(
-            &StorageRead::from_source(&description, obs.clone(), true).unwrap(),
-        )
-        .unwrap();
+        let report =
+            culprit_core::analysis::storage::explain(&StorageRead::from_source(&description, &obs, true).unwrap())
+                .unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
         let versions = obs.iter().find(|row| row.source == culprit_core::source_id::VERSION_STORE).unwrap();
         let ObservationBody::CounterSample(version) = &versions.body else { panic!() };
@@ -413,7 +412,7 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     assert_eq!(space.scope, FileScope::Server);
     assert_eq!(space.total_bytes, Some(Counter::new(1_048_576)));
     assert_eq!(space.used_bytes, Some(Counter::new(327_680)));
-    let read = StorageRead::from_source(&original, vec![tempdb.clone()], true).unwrap();
+    let read = StorageRead::from_source(&original, [tempdb], true).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.target, original.target);
     assert_eq!(read.sources.len(), 1);

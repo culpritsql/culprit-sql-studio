@@ -130,7 +130,7 @@ pub(crate) fn apply_operational_population(
         return Ok(());
     }
     if header.sources.iter().any(|entry| StorageRead::recognizes(&entry.source)) {
-        let storage = StorageRead::from_borrowed(original.source(), rows(), complete)?;
+        let storage = StorageRead::from_source(original.source(), rows(), complete)?;
         apply_retained_storage(snapshot, storage)?;
     }
     let Some(&(position, _)) = points.iter().find(|(_, row)| row.source == DATABASE_PROPERTIES_SOURCE) else {

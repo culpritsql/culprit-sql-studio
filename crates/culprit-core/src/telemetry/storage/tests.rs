@@ -9,6 +9,7 @@ use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_mssql::resources::space::SpaceAllocationKind;
 use culprit_mssql::resources::space::StoragePopulation;
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_mssql::resources::{
     files::{MssqlDatabaseFile, StorageFileSizeBasis},
     space::SpaceAllocation,
@@ -36,6 +37,9 @@ fn rows() -> Vec<crate::Observation> {
         ),
     ]
 }
+fn samples() -> Vec<StorageSample> {
+    rows().iter().map(|row| StorageSample::from_evidence(row).unwrap()).collect()
+}
 fn read() -> StorageRead {
     StorageRead {
         target: culprit_model::identity::DatabaseIdentity::server(
@@ -51,7 +55,7 @@ fn read() -> StorageRead {
             observed_until: "2020-01-01T12:00:01Z".into(),
         },
         sources: vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 2)],
-        observations: rows(),
+        observations: samples(),
         read_complete: true,
     }
 }
@@ -99,13 +103,13 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
         );
     }
     assert!(!open.observation.covers_request());
-    assert!(StorageRead::from_source(&open, points.clone(), true).is_err());
+    assert!(StorageRead::from_source(&open, &points, true).is_err());
     let SourceObservation::Snapshot { snapshot: completion, header: None, scope: None } = snapshot_source().observation
     else {
         panic!()
     };
     let closed = open.completed(SourceCompletion::plain_snapshot(completion)).unwrap().unwrap();
-    assert!(StorageRead::from_source(&closed, points, true).unwrap().is_valid());
+    assert!(StorageRead::from_source(&closed, &points, true).unwrap().is_valid());
 }
 
 #[test]
@@ -127,7 +131,7 @@ fn filegroups_cannot_be_rebranded_as_log_or_temp_capacity_even_with_matching_cov
 
 #[test]
 fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence() {
-    let mut read = StorageRead::from_source(&snapshot_source(), rows(), true).unwrap();
+    let mut read = StorageRead::from_source(&snapshot_source(), &rows(), true).unwrap();
     let projected = read.projected_spaces().collect::<Vec<_>>();
     let [usage] = projected.as_slice() else { panic!("native files do not add a second allocation") };
     assert_eq!(usage.name, culprit_mssql::resources::space::filegroup_name("sample", "PRIMARY"));
@@ -135,7 +139,7 @@ fn retained_charts_use_native_filegroup_names_and_do_not_invent_missing_evidence
     let origin = usage.origin.as_ref().unwrap();
     assert_eq!(origin.source, crate::source_id::FILE_CAPACITY);
     assert_eq!(origin.key, "filegroup:1");
-    let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
+    let StoragePoint::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.native_name = None;
     assert!(read.is_valid());
     assert!(read.projected_spaces().next().is_none());
@@ -164,7 +168,7 @@ fn tempdb_allocations() -> StorageRead {
         crate::ObservationBody::OperationalSpace(space),
     );
     assert_eq!(row.scope, culprit_model::MeasurementScope::Server);
-    StorageRead::from_source(&source, vec![row], true).unwrap()
+    StorageRead::from_source(&source, [&row], true).unwrap()
 }
 
 #[test]
@@ -185,7 +189,7 @@ fn a_native_storage_read_requires_its_owner_even_without_a_database_file() {
     header.records = 1;
     header.sources = vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 1)];
     let row = rows().remove(0);
-    let mut read = StorageRead::from_source(&source, vec![row.clone()], true).unwrap();
+    let mut read = StorageRead::from_source(&source, [&row], true).unwrap();
     assert!(read.is_valid());
 
     source.target = culprit_model::identity::DatabaseIdentity::server(
@@ -197,7 +201,7 @@ fn a_native_storage_read_requires_its_owner_even_without_a_database_file() {
     )
     .into();
     assert!(source.partition_is_consistent());
-    assert!(StorageRead::from_source(&source, vec![row], true).is_err());
+    assert!(StorageRead::from_source(&source, [&row], true).is_err());
     read.target = source.target;
     let ObservationReadContext::Native { context } = &mut read.context else { panic!() };
     context.target = read.target.clone();
@@ -208,7 +212,7 @@ fn a_native_storage_read_requires_its_owner_even_without_a_database_file() {
 #[test]
 fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
     let source = snapshot_source();
-    let original = StorageRead::from_source(&source, rows(), true).unwrap();
+    let original = StorageRead::from_source(&source, &rows(), true).unwrap();
     let retained: StorageRead = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(retained, original);
     assert!(retained.is_valid());
@@ -219,7 +223,7 @@ fn a_retained_native_file_stays_bound_to_the_database_that_exposed_it() {
         let mut changed = source.clone();
         changed.target =
             culprit_model::identity::DatabaseIdentity::server(engine, database, "fixture.invalid", 1433, None).into();
-        assert!(StorageRead::from_source(&changed, rows(), true).is_err());
+        assert!(StorageRead::from_source(&changed, &rows(), true).is_err());
     }
 }
 
@@ -303,7 +307,7 @@ fn exact_storage_serialization_preserves_native_values_and_each_declared_populat
     assert!(read.is_valid());
     let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(restored, read);
-    let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { panic!() };
+    let StoragePoint::OperationalSpace(space) = &restored.observations[0].body else { panic!() };
     assert_eq!(space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(space.used_bytes, Some(Counter::new(0)));
     assert!(restored.context.native().is_none());
@@ -326,24 +330,20 @@ fn unknown_values_incomplete_bodies_and_unavailable_sources_are_distinct_from_me
     assert!(read.is_valid());
 }
 #[test]
-fn duplicate_keys_foreign_namespaces_and_wrong_populations_are_refused() {
-    for invalid in ["duplicate", "foreign", "population"] {
+fn duplicate_or_borrowed_keys_foreign_namespaces_and_wrong_populations_are_refused() {
+    for invalid in ["duplicate", "key", "foreign", "population"] {
         let mut read = read();
         match invalid {
             "duplicate" => {
                 read.observations[1] = read.observations[0].clone();
             }
+            "key" => read.observations[1].key = "another-file".into(),
             "foreign" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
-                )) = &mut read.observations[1].body
-                else {
-                    panic!()
-                };
+                let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
                 file.database = "foreign".into();
             }
             _ => {
-                let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
+                let StoragePoint::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
                 space.population = StoragePopulation::SharedTempdbDataFiles;
             }
         };
@@ -354,19 +354,14 @@ fn duplicate_keys_foreign_namespaces_and_wrong_populations_are_refused() {
 #[test]
 fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() {
     let mut read = read();
-    let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
+    let StoragePoint::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.parts = vec![
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(0)) },
         SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(1)) },
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
-    read.observations = rows();
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-        file,
-    ))) = &mut read.observations[1].body
-    else {
-        panic!()
-    };
+    read.observations = samples();
+    let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { panic!() };
     file.page_size_bytes = 4096;
     assert!(!read.is_valid(), "the native shape has a documented fixed page unit");
 }
@@ -374,10 +369,9 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
 #[test]
 fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_or_projection() {
     let roster = culprit_portable_roster::builtin_roster();
-    let read = read();
     let source = snapshot_source();
     let capture = CaptureIdentity { observation_id: "native-storage-admission".into(), revision: None };
-    let original = read.observations[1].clone();
+    let original = rows().remove(1);
     assert!(
         ExportedRecord::new_in(
             &source,

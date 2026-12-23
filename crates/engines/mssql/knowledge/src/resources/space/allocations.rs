@@ -6,7 +6,7 @@ use culprit_protocol::CollectionStop;
 
 use super::{
     OperationalSpace, chart_bytes,
-    read::{StorageEvidence, StorageRead, StorageRow},
+    read::{StoragePoint, StorageRead},
 };
 use crate::pressure_checks::allocation::{AllocationBytes, AllocationMeasurement, AllocationReading};
 
@@ -17,8 +17,8 @@ pub struct AllocationEvidence<'a> {
 }
 
 impl<'a> AllocationEvidence<'a> {
-    pub fn from_read<Row: StorageEvidence>(
-        read: Option<&'a StorageRead<Row>>,
+    pub fn from_read(
+        read: Option<&'a StorageRead>,
         projected: impl IntoIterator<Item = &'a SpaceUsage>,
     ) -> Result<Vec<Self>> {
         let mut spaces = BTreeMap::new();
@@ -26,9 +26,9 @@ impl<'a> AllocationEvidence<'a> {
             if !read.is_valid() {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
-            for point in read.observations.iter().filter_map(StorageEvidence::storage_row) {
-                if let StorageRow::OperationalSpace(space) = point.row {
-                    spaces.insert((point.source, point.key), space);
+            for point in &read.observations {
+                if let StoragePoint::OperationalSpace(space) = &point.body {
+                    spaces.insert((point.source.as_str(), point.key.as_str()), space);
                 }
             }
         }

@@ -71,12 +71,10 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
         assert_eq!(analysis.context.source, source);
         let read = StorageRead::from_source(
             &source,
-            rows.into_iter()
-                .map(|row| {
-                    let TelemetryRecord::Operational(row) = row else { panic!() };
-                    row
-                })
-                .collect(),
+            rows.iter().map(|row| {
+                let TelemetryRecord::Operational(row) = row else { panic!() };
+                row
+            }),
             true,
         )
         .unwrap();
@@ -119,12 +117,10 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
         Some(Box::new(
             StorageRead::from_source(
                 &source,
-                rows.into_iter()
-                    .map(|row| {
-                        let TelemetryRecord::Operational(row) = row else { unreachable!() };
-                        row
-                    })
-                    .collect(),
+                rows.iter().map(|row| {
+                    let TelemetryRecord::Operational(row) = row else { unreachable!() };
+                    row
+                }),
                 true,
             )
             .unwrap(),

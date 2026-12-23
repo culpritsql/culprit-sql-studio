@@ -9,11 +9,11 @@ use crate::resources::{
     files::{MssqlDatabaseFile, StorageFileSizeBasis},
     space::{
         StoragePopulation,
-        read::{StorageEvidence, StorageRead, StorageRow},
+        read::{StoragePoint, StorageRead},
     },
 };
 
-impl<Sample: StorageEvidence> StorageRead<Sample> {
+impl StorageRead {
     pub fn file_census(&self) -> Option<Read<'_>> {
         let source = self
             .sources
@@ -22,9 +22,9 @@ impl<Sample: StorageEvidence> StorageRead<Sample> {
         let rows = self
             .observations
             .iter()
-            .filter(|row| row.sample_identity().source.as_str() == source.source)
-            .map(|row| match row.storage_row().map(|point| point.row) {
-                Some(StorageRow::DatabaseFile(file)) => Row::File(File {
+            .filter(|row| row.source == source.source)
+            .map(|row| match &row.body {
+                StoragePoint::DatabaseFile(file) => Row::File(File {
                     kind: file.kind,
                     observed_at: &file.observed_at,
                     database_id: &file.native_database_id,
@@ -32,7 +32,7 @@ impl<Sample: StorageEvidence> StorageRead<Sample> {
                     size_pages: file.size_pages,
                     used_pages: file.used_pages,
                 }),
-                Some(StorageRow::OperationalSpace(space))
+                StoragePoint::OperationalSpace(space)
                     if space.population == StoragePopulation::WritableOnlineDataFilegroups =>
                 {
                     Row::WritableDataFilegroups { observed_at: &space.observed_at }

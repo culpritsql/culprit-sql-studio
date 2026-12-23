@@ -23,7 +23,7 @@ fn storage_impl(
     let original = capture.verified_original()?;
     let points = CapturedState::verified_points(&original)?;
     let rows = points.into_iter().map(|(_, row)| row);
-    let read = StorageRead::from_borrowed(capture.source(), rows, capture.is_read_complete())
+    let read = StorageRead::from_source(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     if let Some(roster) = roster {
         roster.require(&capture.source().target.engine())?;

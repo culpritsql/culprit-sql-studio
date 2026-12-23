@@ -1,6 +1,12 @@
 //! Native rows from the SQL Server operational scan and selected storage sources.
 use crate::{
-    resources::{files::MssqlDatabaseFile, space::SpaceReading},
+    resources::{
+        files::MssqlDatabaseFile,
+        space::{
+            SpaceReading,
+            read::{StoragePoint, StorageSample},
+        },
+    },
     row::{NativeRow, integer, invalid_data},
     suspect_pages::SuspectPageSample,
 };
@@ -59,6 +65,26 @@ impl OperationalRows {
             Self::SuspectPages(_) => return Err(invalid_data()),
         }
         if !points.iter().all(|point| point.is_valid()) {
+            return Err(invalid_data());
+        }
+        Ok(points)
+    }
+
+    /// Capacity rows stay with their owner. Sequences and suspect pages are different reads.
+    pub fn into_storage(self, source: &str) -> Result<Vec<StorageSample>> {
+        self.require_source(source)?;
+        let (spaces, files) = match self {
+            Self::Spaces(spaces) => (spaces, Vec::new()),
+            Self::Files { spaces, files } => (spaces, files),
+            Self::Sequences(_) | Self::SuspectPages(_) => return Err(invalid_data()),
+        };
+        let sample = |key, body| StorageSample { source: source.into(), key, body };
+        let mut points: Vec<_> =
+            spaces.into_iter().map(|row| sample(row.key, StoragePoint::OperationalSpace(row.space))).collect();
+        for file in files {
+            points.push(sample(file.key()?, StoragePoint::DatabaseFile(Box::new(file))));
+        }
+        if !points.iter().all(StorageSample::is_valid) {
             return Err(invalid_data());
         }
         Ok(points)

@@ -21,7 +21,7 @@ impl OperationalSample for Observation {
 
 impl SnapshotNative {
     pub(super) fn bind_storage(&mut self, scan: OperationalScan) -> (Coverage, Option<SuspectPagesRead>) {
-        let evidence = scan.into_evidence::<Observation>();
+        let evidence = scan.into_evidence();
         if let Some(read) = &evidence.storage {
             self.observations.extend(read.projected_spaces().map(Observation::from_space));
         }

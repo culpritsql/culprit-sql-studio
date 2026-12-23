@@ -8,6 +8,7 @@ use culprit_model::{
     resources::{FileScope, StoragePointRef},
 };
 use culprit_mssql::pressure_checks::storage_capacity::{CAPACITY_ATTENTION_PERCENT, CAPACITY_WARNING_PERCENT};
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_mssql::resources::space::{OperationalSpace, StoragePopulation};
 use culprit_protocol::ObservationReadContext;
 
@@ -60,11 +61,11 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
                 observed_until: "2020-01-01T12:00:01Z".into(),
             },
             sources: vec![StateSourceCoverage::collected(crate::source_id::FILE_CAPACITY.into(), 1)],
-            observations: vec![crate::Observation::sample(
-                crate::source_id::FILE_CAPACITY,
-                "filegroup:1",
-                crate::ObservationBody::OperationalSpace(native),
-            )],
+            observations: vec![StorageSample {
+                source: crate::source_id::FILE_CAPACITY.into(),
+                key: "filegroup:1".into(),
+                body: StoragePoint::OperationalSpace(native),
+            }],
             read_complete: true,
         })),
     )
@@ -101,18 +102,18 @@ fn exact_shared_tempdb_occupancy_remains_information_for_the_shared_population()
     let mut snapshot = snapshot(1000, 999);
     let read = crate::facts::mssql::storage_read_mut(&mut snapshot).unwrap();
     read.sources[0].source = crate::source_id::TEMP_CAPACITY.into();
-    let crate::ObservationBody::OperationalSpace(mut native) = read.observations.remove(0).body else { panic!() };
+    let StoragePoint::OperationalSpace(mut native) = read.observations.remove(0).body else { panic!() };
     native.kind = FileKind::Temp;
     native.scope = FileScope::Server;
     native.population = StoragePopulation::SharedTempdbDataFiles;
     native.database = None;
     native.native_name = None;
     native.growth_enabled = None;
-    read.observations.push(crate::Observation::sample(
-        crate::source_id::TEMP_CAPACITY,
-        "shared-tempdb",
-        crate::ObservationBody::OperationalSpace(native),
-    ));
+    read.observations.push(StorageSample {
+        source: crate::source_id::TEMP_CAPACITY.into(),
+        key: "shared-tempdb".into(),
+        body: StoragePoint::OperationalSpace(native),
+    });
     assert!(read.is_valid());
     let projected = read.projected_spaces().collect();
     snapshot.set_spaces(projected);

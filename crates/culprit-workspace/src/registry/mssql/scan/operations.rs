@@ -2,8 +2,7 @@ use super::super::MssqlBinding;
 use super::harness::{binding, compose, denied, route_probe, scan_options};
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{
-    ObservationBody, SnapshotDraft as Snapshot,
-    facts::{EngineFact, MssqlFact},
+    SnapshotDraft as Snapshot,
     telemetry::{
         CollectionRead, CollectionRequest, CollectionSelection, SnapshotDataset, SourceCompletion, StorageRead,
         TelemetryRecord,
@@ -13,6 +12,7 @@ use culprit_model::{
     CheckEngines, SectionStatus, coverage::SourceState, engine_access::EngineAccess, error_detail::CollectionStop,
     time::SourceContinuity,
 };
+use culprit_mssql::resources::space::read::StoragePoint;
 use culprit_mssql::row::{NativeRow, Val};
 use culprit_mssql_provider::native_test_support::{
     OwnedSourceFixture,
@@ -282,7 +282,7 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
             row.source == culprit_core::source_id::FILE_CAPACITY
                 && matches!(
                     &row.body,
-                    ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                    StoragePoint::DatabaseFile(file)
                         if file.database == fixture.database() && file.fits_target(&scan_read.target)
                 )
         }),
@@ -320,14 +320,14 @@ async fn owned_storage_acquisition_and_operational_source_compose_valid_storage_
     }
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let stream_read = StorageRead::from_source(&description, observations, true).unwrap();
+    let stream_read = StorageRead::from_source(&description, &observations, true).unwrap();
     assert!(stream_read.is_valid(), "operational stream StorageRead must be valid: {stream_read:?}");
     assert!(stream_read.context.native().is_some());
     assert!(stream_read.observations.iter().any(|row| {
         row.source == culprit_core::source_id::FILE_CAPACITY
             && matches!(
                 &row.body,
-                ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(file)))
+                StoragePoint::DatabaseFile(file)
                     if file.database == fixture.database() && file.fits_target(&stream_read.target)
             )
     }));

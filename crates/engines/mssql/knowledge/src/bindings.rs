@@ -214,7 +214,9 @@ fn export_engine_declarations() {
     crate::query_store::compilation::capture::CompilationSnapshot::<()>::export(&config).unwrap();
     crate::request_work::compiler::snapshot::CompilerAdmissionSnapshot::<()>::export(&config).unwrap();
     crate::operations::transactions::CleanupSnapshot::<()>::export(&config).unwrap();
-    crate::resources::space::read::StorageRead::<()>::export(&config).unwrap();
+    crate::resources::space::read::StorageRead::export(&config).unwrap();
+    crate::resources::space::read::StorageSample::export(&config).unwrap();
+    crate::resources::space::read::StoragePoint::export(&config).unwrap();
     crate::operations::change_capture::history::RecordedChangeCaptureHistories::<()>::export(&config).unwrap();
     crate::resources::session_read::qualification::accounting::PhaseSessionWork::export(&config).unwrap();
     crate::resources::session_read::qualification::accounting::ReadPhaseAccounting::export(&config).unwrap();

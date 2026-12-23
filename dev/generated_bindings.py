@@ -451,7 +451,7 @@ def binding_owners():
             CurrentExecutionPrerequisite MssqlPrerequisite
             MssqlDiagnosticFocus
             RecordedChangeCaptureHistories
-            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead
+            CompilationSnapshot CompilerAdmissionSnapshot CleanupSnapshot StorageRead StorageSample StoragePoint
             MssqlPageTaskWait PageIndexOperationRelation PageIndexOperations PageWaitAddress PageWaitRecheck PageWaitResolution PageWaitObservation PageWaitSnapshot
             MssqlPageTaskHolder MssqlPageTaskHolderPoint PageTaskHolderObservation
             MssqlPageWritePlanProof PageWaitWriterCandidate PageWaitWriterObservation

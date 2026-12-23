@@ -36,37 +36,84 @@ pub trait StorageSource {
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
-pub struct StorageRead<Row> {
+pub struct StorageRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,
     pub sources: Vec<StateSourceCoverage>,
-    pub observations: Vec<Row>,
+    pub observations: Vec<StorageSample>,
     pub read_complete: bool,
 }
-impl<Row: StorageEvidence> StorageRead<Row> {
-    pub fn from_source(source: &impl StorageSource, observations: Vec<Row>, read_complete: bool) -> Result<Self> {
-        let storage = observations.into_iter().filter(Self::is_storage).collect();
-        Self::selected(source, storage, read_complete)
+
+/// One allocation or file row, with the source and key it was read under.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub struct StorageSample {
+    pub source: String,
+    pub key: String,
+    pub body: StoragePoint,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
+#[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = crate::ID)]
+pub enum StoragePoint {
+    DatabaseFile(Box<MssqlDatabaseFile>),
+    OperationalSpace(OperationalSpace),
+}
+
+impl StorageSample {
+    /// Take the native row out of its shared envelope. Any other row, or an invalid one, is refused.
+    pub fn from_evidence(row: &impl StorageEvidence) -> Option<Self> {
+        let StorageObservationRow { source, key, row: point } = row.storage_row().filter(|_| row.is_valid())?;
+        let body = match point {
+            StorageRow::DatabaseFile(file) => StoragePoint::DatabaseFile(Box::new(file.clone())),
+            StorageRow::OperationalSpace(space) => StoragePoint::OperationalSpace(space.clone()),
+        };
+        Some(Self { source: source.into(), key: key.into(), body })
     }
 
+    pub fn storage_row(&self) -> StorageObservationRow<'_> {
+        let row = match &self.body {
+            StoragePoint::DatabaseFile(file) => StorageRow::DatabaseFile(file),
+            StoragePoint::OperationalSpace(space) => StorageRow::OperationalSpace(space),
+        };
+        StorageObservationRow { source: &self.source, key: &self.key, row }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        culprit_model::ids::valid_evidence_key(&self.source)
+            && culprit_model::ids::valid_evidence_key(&self.key)
+            && match &self.body {
+                StoragePoint::DatabaseFile(file) => {
+                    self.source == crate::pressure_checks::allocation::FILE_CAPACITY_SOURCE
+                        && file.is_valid()
+                        && file.key().is_ok_and(|key| key == self.key)
+                }
+                StoragePoint::OperationalSpace(space) => space.is_valid() && space.matches_sample_source(&self.source),
+            }
+    }
+}
+
+impl StorageRead {
     /// Retain the native storage population without copying unrelated operational rows.
-    pub fn from_borrowed<'a>(
+    pub fn from_source<'a, Row: StorageEvidence + 'a>(
         source: &impl StorageSource,
         observations: impl IntoIterator<Item = &'a Row>,
         read_complete: bool,
-    ) -> Result<Self>
-    where
-        Row: Clone + 'a,
-    {
-        let storage = observations.into_iter().filter(|row| Self::is_storage(row)).cloned().collect();
+    ) -> Result<Self> {
+        let storage = observations
+            .into_iter()
+            .filter(|row| recognizes(row.sample_identity().source))
+            .map(|row| {
+                StorageSample::from_evidence(row)
+                    .ok_or_else(|| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+            })
+            .collect::<Result<_>>()?;
         Self::selected(source, storage, read_complete)
     }
 
-    fn is_storage(row: &Row) -> bool {
-        recognizes(row.sample_identity().source)
-    }
-
-    fn selected(source: &impl StorageSource, observations: Vec<Row>, read_complete: bool) -> Result<Self> {
+    fn selected(source: &impl StorageSource, observations: Vec<StorageSample>, read_complete: bool) -> Result<Self> {
         let capture = source.storage_capture()?;
         let sources = capture.sources.iter().filter(|source| recognizes(&source.source)).cloned().collect();
         let read = Self {
@@ -84,14 +131,14 @@ impl<Row: StorageEvidence> StorageRead<Row> {
     }
 
     pub fn is_valid(&self) -> bool {
-        let points = self.observations.iter().map(|row| if row.is_valid() { row.storage_row() } else { None });
+        let points = self.observations.iter().map(|row| row.is_valid().then(|| row.storage_row()));
         is_valid(&self.target, &self.context, &self.sources, points, self.read_complete)
     }
 
     pub fn source_outcomes(&self) -> Result<Vec<culprit_model::SourceOutcome>> {
         super::report::source_outcomes(
             &self.sources,
-            self.observations.iter().map(|row| row.sample_identity().source.as_str()),
+            self.observations.iter().map(|row| row.source.as_str()),
             self.read_complete,
         )
     }
@@ -100,9 +147,8 @@ impl<Row: StorageEvidence> StorageRead<Row> {
     pub fn projected_spaces(&self) -> impl Iterator<Item = SpaceUsage> {
         let database = self.target.database();
         self.observations.iter().filter_map(move |row| {
-            let point = row.storage_row()?;
-            let StorageRow::OperationalSpace(native) = point.row else { return None };
-            native.project(point.source, point.key, &database?.database)
+            let StoragePoint::OperationalSpace(native) = &row.body else { return None };
+            native.project(&row.source, &row.key, &database?.database)
         })
     }
 
@@ -110,12 +156,8 @@ impl<Row: StorageEvidence> StorageRead<Row> {
         if !self.is_valid() {
             return None;
         }
-        let point = self
-            .observations
-            .iter()
-            .filter_map(StorageEvidence::storage_row)
-            .find(|point| reference.identifies(point.source, point.key))?;
-        let StorageRow::OperationalSpace(space) = point.row else { return None };
+        let point = self.observations.iter().find(|row| reference.identifies(&row.source, &row.key))?;
+        let StoragePoint::OperationalSpace(space) = &point.body else { return None };
         Some(space)
     }
 }

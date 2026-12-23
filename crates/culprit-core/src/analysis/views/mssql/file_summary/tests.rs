@@ -6,18 +6,14 @@ use culprit_model::error_detail::CollectionStop;
 use culprit_model::t;
 use culprit_mssql::resources::files::StorageFileSizeBasis;
 use culprit_mssql::resources::files::{MssqlDatabaseFile, MssqlDatabaseFileProfile};
+use culprit_mssql::resources::space::read::{StoragePoint, StorageSample};
 use culprit_protocol::{NativeReadContext, ObservationReadContext, SourcePartition};
 
 fn read() -> StorageRead {
     crate::analysis::views::storage::tests::read()
 }
 fn file(read: &mut StorageRead) -> &mut MssqlDatabaseFile {
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-        file,
-    ))) = &mut read.observations[1].body
-    else {
-        unreachable!()
-    };
+    let StoragePoint::DatabaseFile(file) = &mut read.observations[1].body else { unreachable!() };
     file
 }
 fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: u64, used: Option<u64>) {
@@ -30,13 +26,11 @@ fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: u64, used:
     let profile = MssqlDatabaseFileProfile::from_native(native_type, 0, Some(false));
     file.kind = profile.kind;
     file.size_basis = profile.size_basis;
-    read.observations.push(crate::Observation::sample(
-        crate::source_id::FILE_CAPACITY,
-        file.key().unwrap(),
-        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-            Box::new(file),
-        ))),
-    ));
+    read.observations.push(StorageSample {
+        source: crate::source_id::FILE_CAPACITY.into(),
+        key: file.key().unwrap(),
+        body: StoragePoint::DatabaseFile(Box::new(file)),
+    });
     read.sources[0].records += 1;
 }
 #[test]
@@ -161,27 +155,15 @@ fn mixed_native_database_ids_or_census_clocks_withdraw_all_counts_while_preservi
         add_file(&mut read, "2", 0, 64, Some(0));
         match case {
             "database-id" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
-                )) = &mut read.observations[2].body
-                else {
-                    unreachable!()
-                };
+                let StoragePoint::DatabaseFile(file) = &mut read.observations[2].body else { unreachable!() };
                 file.native_database_id = "6".into();
             }
             "file-clock" => {
-                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                    crate::facts::MssqlFact::MssqlDatabaseFile(file),
-                )) = &mut read.observations[2].body
-                else {
-                    unreachable!()
-                };
+                let StoragePoint::DatabaseFile(file) = &mut read.observations[2].body else { unreachable!() };
                 file.observed_at = "2020-01-01T12:00:00.6Z".into();
             }
             _ => {
-                let crate::ObservationBody::OperationalSpace(group) = &mut read.observations[0].body else {
-                    unreachable!()
-                };
+                let StoragePoint::OperationalSpace(group) = &mut read.observations[0].body else { unreachable!() };
                 group.observed_at = "2020-01-01T12:00:00.6Z".into();
             }
         }
@@ -213,12 +195,7 @@ fn missing_local_authority_is_not_repaired_by_equal_names_or_native_file_ids() {
 fn a_different_utc_representation_at_the_same_exact_instant_is_not_a_second_census() {
     let mut read = read();
     add_file(&mut read, "2", 0, 64, Some(0));
-    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
-        file,
-    ))) = &mut read.observations[2].body
-    else {
-        unreachable!()
-    };
+    let StoragePoint::DatabaseFile(file) = &mut read.observations[2].body else { unreachable!() };
     file.observed_at = "2020-01-01T12:00:00.5000000Z".into();
     assert_eq!(explain(&read).unwrap().data_file_count, Some(2));
 }
