@@ -156,3 +156,22 @@ fn task_request_identity_is_independent_of_sql_payload_availability_and_coordina
     value.after.wait = PageWaitRelation::Unqualified;
     assert!(!focus.accepts_observation(&context, &value));
 }
+
+#[test]
+fn the_page_a_holder_was_asked_for_is_the_one_from_that_moment_and_task() {
+    let (focus, _, _) = fixture();
+    let mut original = *crate::test_support::page_waits::writer().2.page.unwrap();
+    original.resource = focus.task.resource.clone();
+    original.task_wait = Some(focus.task.clone());
+    let selected = focus.native_selection().unwrap();
+    assert!(selected.matches_page(&original));
+
+    let mut later = original.clone();
+    later.observed_until = "2026-11-13T10:00:00.9Z".into();
+    assert!(!selected.matches_page(&later));
+    let mut another_task = original.clone();
+    another_task.task_wait.as_mut().unwrap().execution_context_id += 1;
+    assert!(!selected.matches_page(&another_task));
+    original.task_wait = None;
+    assert!(!selected.matches_page(&original));
+}

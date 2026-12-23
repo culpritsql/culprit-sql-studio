@@ -83,3 +83,40 @@ impl MssqlWorkloadGroupTempdbObservation {
                 if member.kind == SharedResourceKind::Instance)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::MssqlActivityPoint, test_support::request_memory};
+
+    #[test]
+    fn the_space_of_a_group_is_shown_only_beside_a_request_of_that_group() {
+        let group = MssqlWorkloadGroupTempdbObservation {
+            group_id: "3".into(),
+            pool_id: "2".into(),
+            statistics_started_without_offset: None,
+            current_kibibytes: Some(Counter::new(64)),
+            peak_kibibytes: None,
+            limit_violations: None,
+            stored_limits: None,
+        };
+        let labelled = |id: &str, kind: &str| Some(NativeIdentity::new(id).qualified("kind", kind));
+        let (own_group, own_pool) = ("sql-server-resource-governor-group", "sql-server-resource-governor");
+        let shown = |workload_group, resource| {
+            let mut grant = request_memory::observation::<MssqlActivityPoint>("51", ExecutionGrantState::Waiting);
+            (grant.workload_group, grant.resource) = (workload_group, resource);
+            group.matches_grant(&grant)
+        };
+        assert!(shown(labelled("3", own_group), labelled("2", own_pool)));
+        assert!(!shown(labelled("4", own_group), labelled("2", own_pool)));
+        assert!(!shown(labelled("3", own_group), labelled("1", own_pool)));
+        assert!(!shown(labelled("3", own_pool), labelled("2", own_pool)), "the number of a pool");
+        assert!(!shown(labelled("3", own_group), labelled("2", own_group)), "the number of a group");
+        assert!(!shown(None, labelled("2", own_pool)) && !shown(labelled("3", own_group), None));
+
+        let mut elsewhere = request_memory::observation::<MssqlActivityPoint>("51", ExecutionGrantState::Waiting);
+        elsewhere.source = "another read".into();
+        (elsewhere.workload_group, elsewhere.resource) = (labelled("3", own_group), labelled("2", own_pool));
+        assert!(!group.matches_grant(&elsewhere));
+    }
+}

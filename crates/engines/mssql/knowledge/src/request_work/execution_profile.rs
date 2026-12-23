@@ -563,3 +563,44 @@ mod coverage_tests {
         assert!(!coverage.complete_scope);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{activity::MssqlActivityPoint, test_support::page_waits};
+
+    #[test]
+    fn a_profile_is_bound_only_to_the_request_it_was_read_for() {
+        let focus = page_waits::identified_request();
+        let context = page_waits::writer().1;
+        let bound = |asked: &ActivityRequestFocus<MssqlActivityPoint>| {
+            NativeExecutionPoint {
+                focus: Box::new(NativeExecutionFocus::from_original(&focus).unwrap()),
+                observed_at: context.observed_from.clone(),
+                checked_until: context.observed_until.clone(),
+                context: context.clone(),
+                binding: FocusedRequestBinding::Matched,
+                membership: FocusedRequestMembership::NotObserved,
+                statement: DefinitionPayload::Unavailable {
+                    reason: culprit_model::plan::PayloadUnavailable::NotCollected,
+                },
+                work: None,
+                workers_before: None,
+                workers_after: None,
+                profiles: MssqlExecutionProfiles::Unavailable {
+                    reason: MssqlExecutionProfilesUnavailable::MetadataHidden,
+                },
+                relational_inputs: None,
+            }
+            .bind_original(asked)
+            .is_ok()
+        };
+        assert!(bound(&focus));
+        let mut earlier = focus.clone();
+        earlier.original_observed_at = "2026-11-13T09:59:58Z".into();
+        assert!(earlier.is_valid() && !bound(&earlier));
+        let mut another_row = focus.clone();
+        another_row.parent.row_ordinal += 1;
+        assert!(another_row.is_valid() && !bound(&another_row));
+    }
+}

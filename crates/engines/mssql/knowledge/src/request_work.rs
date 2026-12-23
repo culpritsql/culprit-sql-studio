@@ -128,3 +128,57 @@ pub mod compiler;
 pub mod page_waits;
 
 pub mod execution_profile;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits;
+    use culprit_check_kit::request_work::ExplainRequestWork;
+    use culprit_model::{
+        ActivityScopeBasis,
+        plan::{DefinitionPayload, PayloadUnavailable},
+        t,
+    };
+
+    /// The server's time counters are signed and can wrap in a request that runs for weeks.
+    #[test]
+    fn a_negative_time_is_mentioned_and_never_shown_as_a_duration() {
+        for (elapsed, cpu, durations, mentioned) in [
+            (None, None, 0, false),
+            (Some(0), Some(7), 2, false),
+            (Some(-1), Some(7), 1, true),
+            (Some(7), Some(-1), 1, true),
+            (Some(-1), Some(-1), 0, true),
+        ] {
+            let details = observation(elapsed, cpu).explain_request_work();
+            assert_eq!(details.metrics.len(), durations, "{elapsed:?} {cpu:?}");
+            let words = t!("view.current_request_work.mssql.negative_time");
+            assert_eq!(details.explanation.as_str().contains(&words), mentioned, "{elapsed:?} {cpu:?}");
+        }
+    }
+
+    fn observation(elapsed_ms: Option<i32>, cpu_ms: Option<i32>) -> original::MssqlCurrentRequestWorkObservation {
+        original::MssqlCurrentRequestWorkObservation {
+            observed_at: "2026-11-13T10:00:00Z".into(),
+            actor: page_waits::request("42").key,
+            database: "sample".into(),
+            scope: ActivityScopeBasis::RequestDatabase,
+            statement_identity: mssql_request_statement_identity("AB12", 0, -1, 5).unwrap(),
+            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
+            work: Box::new(original::MssqlCurrentRequestWork {
+                native_database_id: 5,
+                checked_until: "2026-11-13T10:00:01Z".into(),
+                elapsed_ms,
+                cpu_ms,
+                reads: None,
+                writes: None,
+                logical_reads: None,
+                rows_returned: None,
+                request_plan: None,
+                current_plan: original::MssqlCurrentRequestPlan::Unavailable {
+                    reason: MssqlCurrentPlanUnavailable::NotObserved,
+                },
+            }),
+        }
+    }
+}

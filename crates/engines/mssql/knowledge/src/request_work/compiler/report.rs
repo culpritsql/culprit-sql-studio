@@ -146,6 +146,46 @@ mod tests {
     use culprit_model::NativeActivityIdentity;
     use culprit_model::NativeIdentity;
 
+    /// A read that found nothing has no row that could say where it came from.
+    enum NoRow {}
+
+    impl crate::facts::snapshot::SnapshotSample for NoRow {
+        type NativeFact = ();
+        fn native_fact(&self) -> Option<&()> {
+            match *self {}
+        }
+        fn sample_identity(&self) -> culprit_protocol::ObservedSample<'_> {
+            match *self {}
+        }
+        fn is_valid(&self) -> bool {
+            match *self {}
+        }
+    }
+
+    impl CompilerEvidence for NoRow {
+        type Request = crate::activity::MssqlActivityPoint;
+        fn compiler_sample(&self) -> Option<CompilerInput<'_, Self::Request>> {
+            match *self {}
+        }
+    }
+
+    #[test]
+    fn an_empty_read_is_explained_only_by_the_outcome_of_its_own_source() {
+        use culprit_model::{SourceId, SourceState};
+        let own = crate::read_sources::query_store::COMPILATION_GATEWAYS.id;
+        let explained = |source: &str, outcome: Option<&str>| {
+            let outcome = outcome.map(|source| SourceOutcome {
+                source: SourceId::parse(source).unwrap(),
+                state: SourceState::Empty,
+                reason: None,
+            });
+            from_observations::<NoRow>(source, None, [].iter(), outcome.as_ref()).is_ok()
+        };
+        assert!(explained(own, None) && explained(own, Some(own)));
+        assert!(!explained(own, Some("another-source")));
+        assert!(!explained("another-source", Some("another-source")));
+    }
+
     #[test]
     fn renders_empty_gateway_and_waiter_summaries_with_context_limitation() {
         let empty = explain_rows(&[], false, None).unwrap();

@@ -117,3 +117,35 @@ fn task_evidence_does_not_relax_the_foreign_database_or_shared_tempdb_header_gua
     row.resolution = PageWaitResolution::OutsideDatabase;
     assert!(row.is_valid(), "unmapped original wait survives without inventing shared target authority");
 }
+
+#[test]
+fn a_look_at_one_waiter_takes_neither_its_parallel_tasks_nor_another_waiter() {
+    use crate::{request_work::page_waits::focus::ActivityWaitFocusResult, test_support::page_waits::holder};
+    use culprit_mssql_portable::reports::focus::FocusSourceState;
+    use culprit_protocol::activity::ActivityWaitFocus;
+
+    let (focus, context, observed) = holder();
+    let mut page = *observed.page.unwrap();
+    let resource = page.resource.clone();
+    page.request.wait.as_mut().unwrap().identified_resources = vec![resource.clone()];
+    let mut participant = focus.participant;
+    participant.original.wait.as_mut().unwrap().identified_resources = vec![resource.clone()];
+    let result = ActivityWaitFocusResult {
+        focus: ActivityWaitFocus { participant, resource },
+        observed_from: context.observed_from,
+        observed_until: context.observed_until,
+        source: FocusSourceState::Matched,
+        request: PageWaitRequestState::SameStatement,
+        wait: PageWaitRelation::OriginalObserved,
+    };
+    assert!(page.is_valid() && !result.accepts_observation(&page), "a parallel task of the same request");
+    page.task_wait = None;
+    assert!(result.accepts_observation(&page));
+
+    let mut another = page.clone();
+    another.request.key.session.id = "43".into();
+    assert!(another.is_valid() && !result.accepts_observation(&another));
+    let mut earlier = page;
+    earlier.observed_from = "2026-11-13T10:00:59Z".into();
+    assert!(!result.accepts_observation(&earlier));
+}

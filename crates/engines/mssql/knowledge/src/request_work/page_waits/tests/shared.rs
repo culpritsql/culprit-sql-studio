@@ -181,3 +181,26 @@ fn primary_file_witness_cannot_swap_basis_owner_scope_or_native_clock() {
     swapped.target.as_mut().unwrap().identity_basis = PageTargetIdentityBasis::LocalTempdbPrimaryFileEpoch;
     assert!(!swapped.is_valid(), "a GUID-based identity cannot be relabelled as a primary-file witness");
 }
+
+#[test]
+fn a_page_of_tempdb_belongs_to_the_server_and_the_moment_it_was_read_from() {
+    let row = shared_observation();
+    let PageTargetScope::SharedResource { context } = &row.target.as_ref().unwrap().scope else { unreachable!() };
+    let (from, until) = ("2026-11-13T10:00:00.1Z", "2026-11-13T10:00:00.9Z");
+    let fits = |target: &_, partition: &_, from: &str, until: &str| {
+        row.fits_capture(target, partition, &ObservationBounds::new(from, until).unwrap())
+    };
+    assert!(fits(&context.target, &context.partition, from, until));
+
+    let mut target = context.target.clone();
+    let CollectionTarget::Shared(resource) = &mut target else { unreachable!() };
+    resource.native.id = "another-instance".into();
+    assert!(!fits(&target, &context.partition, from, until));
+    let mut partition = context.partition.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut partition else { unreachable!() };
+    *epoch = Some("another-epoch".into());
+    assert!(!fits(&context.target, &partition, from, until));
+
+    assert!(!fits(&context.target, &context.partition, "2026-11-13T10:00:00.15Z", until), "read before the capture");
+    assert!(!fits(&context.target, &context.partition, from, "2026-11-13T10:00:00.75Z"), "read after the capture");
+}
