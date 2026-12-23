@@ -5,10 +5,10 @@ use crate::collector::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
-use crate::fixture_admission::recorded::{
+use culprit_core::telemetry::NativeDataset;
+use culprit_core::telemetry::fixture::recorded::{
     native_source_overhead_read_metrics, qualification, query_compilation_evidence, replica_activity_original,
 };
-use culprit_core::telemetry::NativeDataset;
 use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop, plan::digest};

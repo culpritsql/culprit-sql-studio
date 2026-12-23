@@ -6,7 +6,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::outbox::Outbox;
-use crate::fixture_admission::{cases::*, recorded::*};
+use culprit_core::telemetry::fixture::{cases::*, recorded::*};
 use culprit_core::telemetry::*;
 use culprit_model::{coverage::StateSourceCoverage, plan::digest, time::SourceContinuity};
 use culprit_protocol::{

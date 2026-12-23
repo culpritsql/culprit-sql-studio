@@ -1,7 +1,7 @@
 //! Render controlled native replication facts with the same pure view used by scans and archived analysis.
 
 use culprit_workspace::fixture_admission;
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
 use crate::capture_fixtures::replication::ReplicationCase;

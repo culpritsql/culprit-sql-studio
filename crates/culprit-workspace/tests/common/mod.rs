@@ -6,6 +6,7 @@ use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAl
 #[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
 
+#[path = "../../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 use crate::capture_fixtures::{Recovery, fixture};
 use culprit_core::telemetry::*;

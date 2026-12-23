@@ -773,7 +773,7 @@ pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &s
 }
 
 #[cfg(test)]
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
 #[cfg(feature = "test-support")]

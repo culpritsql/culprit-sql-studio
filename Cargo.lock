@@ -1284,6 +1284,7 @@ dependencies = [
  "culprit-sqlite-portable",
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
+ "flate2",
  "futures-util",
  "serde",
  "serde_json",

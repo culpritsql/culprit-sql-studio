@@ -28,7 +28,6 @@ collector = ["dep:culprit-collector", "dep:culprit-collector-host", "evidence", 
 test-support = [
     "culprit-collector?/test-support", "culprit-collector-host?/test-support",
     "culprit-core/test-support", "dep:tempfile",
-    "dep:flate2",
 ]
 evidence = ["dep:tokio-util", "dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-store-registry"]
 warehouse-adx = ["evidence", "culprit-store-registry/warehouse-adx", "dep:culprit-store-adx"]
@@ -133,7 +132,6 @@ dirs.workspace = true
 keyring.workspace = true
 ring.workspace = true
 roxmltree.workspace = true
-flate2 = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
@@ -151,6 +149,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+flate2.workspace = true
 tokio-util.workspace = true
 culprit-core = { workspace = true, features = ["test-support"] }
 culprit-collector.workspace = true

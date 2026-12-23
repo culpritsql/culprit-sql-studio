@@ -1,7 +1,7 @@
 //! Controlled native-shaped corpus through the actual pure view, not a live measurement or source approval.
 
 use culprit_workspace::fixture_admission;
-#[path = "../tests/common/capture_fixtures/mod.rs"]
+#[path = "../../../tests/support/capture_fixtures/mod.rs"]
 pub mod capture_fixtures;
 
 use crate::capture_fixtures::storage::StorageCase;
