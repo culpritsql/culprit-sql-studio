@@ -36,7 +36,10 @@ impl RequiredAnswers for SqliteFact {
         Some((NativeSlot::Sqlite(discriminant(self)), self.singleton_envelope()))
     }
 
-    fn redact_sample(&mut self, _: &GrammarProfile) {}
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        // Counts and sizes of the file.
+        let SqliteFact::FileHealth(_) = self;
+    }
 
     fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
 

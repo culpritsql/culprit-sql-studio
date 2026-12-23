@@ -7,6 +7,10 @@ use crate::{REDACTED_PLACEHOLDER, SensitiveKind};
 mod roles;
 pub use roles::{shown_argument, shown_name, shows_argument};
 
+/// Names what masking code shares unchanged. Destructure a value without `..` or `_` and pass its public fields
+/// here: a new field then stops the build until someone masks it or calls it public.
+pub fn public<T>(_: T) {}
+
 /// Roles of catalog arguments that name something, which a shared report shows. A role belongs to the declared name,
 /// independent of how a saved value is represented or rendered.
 pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {

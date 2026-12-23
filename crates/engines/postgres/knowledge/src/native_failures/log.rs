@@ -1,6 +1,7 @@
 //! Supplied PostgreSQL structured records retain native conditions and local context, not query ownership.
 use std::collections::BTreeSet;
 
+use culprit_model::redact::public;
 use culprit_model::{
     EngineOwners, Result,
     plan::{
@@ -142,13 +143,38 @@ impl PostgresLogFailureObservation {
         }
     }
 
+    /// A new field has to say here whether it can hold a value.
     pub fn redact(&mut self) {
-        redact_statement(&mut self.statement);
-        self.client.hide_secrets();
-        if let Some(graph) = &mut self.deadlock {
-            for process in &mut graph.processes {
-                process.statement =
-                    process.statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
+        let Self {
+            position,
+            timestamp,
+            timestamp_utc,
+            sql_state,
+            severity,
+            database,
+            process_id,
+            session_id,
+            session_start,
+            session_line_number,
+            virtual_transaction_id,
+            transaction_id,
+            query_id,
+            leader_process_id,
+            backend_type,
+            client,
+            statement,
+            deadlock,
+        } = self;
+        public((position, timestamp, timestamp_utc, sql_state, severity, database, process_id, session_id));
+        public((session_start, session_line_number, virtual_transaction_id, transaction_id, query_id));
+        public((leader_process_id, backend_type));
+        redact_statement(statement);
+        client.hide_secrets();
+        if let Some(PostgresLogDeadlock { processes, resources, pattern }) = deadlock {
+            public((resources, pattern));
+            for PostgresLogDeadlockProcess { process_id, victim, wait_mode, statement } in processes {
+                public((process_id, victim, wait_mode));
+                *statement = statement.as_deref().map(|sql| redact_sql_for_grammar(sql, PROFILE.grammar()));
             }
         }
     }

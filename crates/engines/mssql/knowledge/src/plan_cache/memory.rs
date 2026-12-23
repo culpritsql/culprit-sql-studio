@@ -7,6 +7,7 @@ pub use report::{
 };
 
 use super::runtime::CachedStatementContext;
+use culprit_model::redact::public;
 use culprit_model::{
     Counter, Result,
     ids::valid_evidence_key as valid_key,
@@ -229,8 +230,24 @@ impl MssqlCacheEntryMemory {
     }
 
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
-        for statement in &mut self.statements {
-            statement.statement.redact_for_grammar(grammar);
+        let Self {
+            observed_at,
+            plan_handle,
+            sql_handle,
+            size_bytes,
+            cache_object_type,
+            object_type,
+            lookup_count,
+            reference_count,
+            cache_keys,
+            statements,
+        } = self;
+        public((observed_at, plan_handle, sql_handle, size_bytes, cache_object_type, object_type, lookup_count));
+        // The attributes of a cached plan are settings and IDs, such as `set_options` and `dbid`.
+        public((reference_count, cache_keys));
+        for CacheEntryStatement { context, statement } in statements {
+            public(context);
+            statement.redact_for_grammar(grammar);
         }
     }
 }

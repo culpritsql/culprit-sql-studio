@@ -82,11 +82,34 @@ impl ClickhouseFact {
 
     pub fn redact_sample(&mut self) {
         match self {
-            Self::Observation(point) => {
-                if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
-                    row.redact_statement();
-                }
-            }
+            Self::Observation(point) => match point.as_mut() {
+                ClickHouseObservation::QueryFamily(row) => row.redact_statement(),
+                // Names, IDs, states, clocks and counts. An exception has its name without its message.
+                ClickHouseObservation::NodeMinute(_)
+                | ClickHouseObservation::NodePressure(_)
+                | ClickHouseObservation::WorkerPoolWindow(_)
+                | ClickHouseObservation::ActivityMinute(_)
+                | ClickHouseObservation::DiskSpace(_)
+                | ClickHouseObservation::PartsMinute(_)
+                | ClickHouseObservation::QuerySample(_)
+                | ClickHouseObservation::ViewEvent(_)
+                | ClickHouseObservation::WorkerExecution(_)
+                | ClickHouseObservation::DistributedRegression(_)
+                | ClickHouseObservation::ExecutionPressure(_)
+                | ClickHouseObservation::Failure(_)
+                | ClickHouseObservation::Execution(_)
+                | ClickHouseObservation::PlanComparison(_)
+                | ClickHouseObservation::Replica(_)
+                | ClickHouseObservation::ReplicationTask(_)
+                | ClickHouseObservation::DistributedQueue(_)
+                | ClickHouseObservation::AsyncInsert(_) => {}
+                // Their rows are joined by partition and part, so the archive keeps both. A shared report hides them.
+                ClickHouseObservation::PartEvent(_)
+                | ClickHouseObservation::PartRetention(_)
+                | ClickHouseObservation::Parts(_)
+                | ClickHouseObservation::Merge(_)
+                | ClickHouseObservation::Mutation(_) => {}
+            },
             Self::CurrentRequestWork(point) => point.redact_statement(),
             Self::ClickHouseInvestigationScope { .. } => {}
         }

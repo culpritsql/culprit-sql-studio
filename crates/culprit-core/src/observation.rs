@@ -30,7 +30,6 @@ use culprit_model::{
     native_counters::{NativeCounterSample, NativeCounterSet},
     workload::StatementRuntimeDistribution,
 };
-use culprit_mssql::resources::space::OperationalSpace;
 use culprit_protocol::{DefinitionContentKind, DefinitionReference, StatementCounterSample, TelemetryStream};
 
 use culprit_model::ObservationWindow;
@@ -256,7 +255,7 @@ pub enum ObservationBody {
     ProviderAcquisition(Box<ProviderAcquisitionSummary>),
 
     // Portable captured operational sample rows
-    OperationalSpace(OperationalSpace),
+    OperationalSpace(culprit_mssql::resources::space::OperationalSpace),
     CounterSample(NativeCounterSample),
     CounterSet(Box<NativeCounterSet>),
     CatalogCounters(Box<NativeCatalogCounters>),
@@ -383,7 +382,24 @@ impl ObservationBody {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
             Self::Engine(fact) => fact.redact_sample(profile),
-            _ => {}
+            // The archive refuses these. They belong to a scan (`accepts_portable_sample`).
+            Self::Space(_)
+            | Self::Counter(_)
+            | Self::LogFailure(_)
+            | Self::IndexUsageScope(_)
+            | Self::Posture(_)
+            | Self::StatementWork(_)
+            | Self::SourceAcquisition(_)
+            | Self::ProviderAcquisition(_) => {}
+            // Names, IDs, states, clocks and counts.
+            Self::Sequence(_)
+            | Self::OperationalSpace(_)
+            | Self::CounterSample(_)
+            | Self::CounterSet(_)
+            | Self::StatementCounters(_)
+            | Self::RuntimeDistribution(_)
+            | Self::DiagnosticRevision(_)
+            | Self::DeclaredSample(DeclaredSample::SuspectPages(_)) => {}
         }
     }
 

@@ -165,7 +165,9 @@ impl MysqlErrorLogObservation {
     }
 
     pub fn redact(&mut self) {
-        self.message = None;
+        let Self { position, logged_at, thread_id, priority, error_code, subsystem, message } = self;
+        culprit_model::redact::public((position, logged_at, thread_id, priority, error_code, subsystem));
+        *message = None;
     }
 }
 

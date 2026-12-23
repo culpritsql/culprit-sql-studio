@@ -108,7 +108,7 @@ impl<'a, 's> SourceLabels<'a, 's> {
         self.inner.reason(reason, omitted);
     }
 
-    pub(super) fn outcome(&mut self, source: &mut SourceOutcome) {
+    pub(crate) fn outcome(&mut self, source: &mut SourceOutcome) {
         self.inner.outcome(source, omitted);
     }
 

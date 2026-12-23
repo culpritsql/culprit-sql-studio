@@ -82,9 +82,9 @@ impl RequiredAnswers for MysqlFact {
             Self::Galera(read) => {
                 read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), grammar);
             }
-            _ => {}
+            _ => return self.redact_for_sharing(lookup, |raw| labels.name(raw)),
         }
-        self.redact_for_sharing(lookup, |raw| labels.name(raw))
+        FactShareDisposition::Keep
     }
 
     fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {

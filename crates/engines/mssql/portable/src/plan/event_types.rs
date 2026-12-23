@@ -1,4 +1,5 @@
 //! Extended Events fields describe the supplied native event, never current request or database authority.
+use culprit_model::redact::public;
 use culprit_model::{
     Result,
     deadlock::Deadlock,
@@ -119,8 +120,24 @@ impl MssqlExtendedEventObservation {
             }
     }
     pub fn redact(&mut self) {
-        self.statement.redact_for_grammar(&crate::GRAMMAR);
-        if let Some(client) = &mut self.client {
+        let Self {
+            position,
+            kind,
+            timestamp,
+            timestamp_utc,
+            event_sequence,
+            session_id,
+            request_id,
+            transaction_id,
+            database_id,
+            database,
+            client,
+            statement,
+        } = self;
+        public((position, kind, timestamp, timestamp_utc, event_sequence, session_id, request_id, transaction_id));
+        public((database_id, database));
+        statement.redact_for_grammar(&crate::GRAMMAR);
+        if let Some(client) = client {
             client.hide_secrets();
         }
     }

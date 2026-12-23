@@ -311,7 +311,9 @@ impl CurrentRequestWork {
     }
 
     pub(super) fn redact_statement(&mut self) {
-        self.statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
+        let Self { observed_at, actor, database, scope, statement_identity, statement, work, interval } = self;
+        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work, interval));
+        statement.redact_for_grammar(culprit_clickhouse_portable::PROFILE.grammar);
     }
 
     pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> Result<()> {

@@ -10,10 +10,12 @@ use crate::telemetry::{
 };
 use crate::{Observation, ObservationBody};
 use culprit_model::MeasurementScope;
+use culprit_model::redact::public;
 use culprit_model::{
     GrammarProfile, Result, SensitiveKind, StampLookup, catalog::CatalogExpression, i18n::Message, message,
 };
 use culprit_mssql::catalog::database_properties::DATABASE_PROPERTIES_SOURCE;
+use culprit_mssql::catalog::indexes::MssqlIndexedViewCatalog;
 use culprit_mssql::operations::storage::FILE_CAPACITY;
 use culprit_mssql::read_sources::resources;
 use culprit_mssql::redact::snapshot;
@@ -104,6 +106,14 @@ impl RequiredAnswers for MssqlFact {
             MssqlFact::ProcessCpuOriginal(read) => recorded(read, message!("view.process_cpu.invalid"), grammar),
             MssqlFact::DatabasePerformanceCounters(read) => {
                 recorded(read, message!("view.performance_counters.invalid"), grammar)
+            }
+            MssqlFact::IndexedViews(catalog) => {
+                let MssqlIndexedViewCatalog { source, retained_index_rows, parent_prefix_complete, indexes } =
+                    catalog.as_mut();
+                // SQL Server allows no filter on the index of a view, so its rows hold only names and counts.
+                public((retained_index_rows, parent_prefix_complete, indexes));
+                labels.outcome(source);
+                FactShareDisposition::Keep
             }
             MssqlFact::ChangeCapture(histories) => {
                 histories.prepare_for_sharing(grammar);

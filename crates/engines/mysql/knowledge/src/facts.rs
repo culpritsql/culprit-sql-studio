@@ -123,7 +123,23 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         match self {
             Self::MysqlErrorLog(obs) => obs.redact(),
             Self::CurrentRequestWork(obs) => obs.redact(culprit_mysql_portable::PROFILE.grammar()),
-            _ => {}
+            // Names, IDs, states, clocks and counts.
+            Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_) => {}
+            // What a read was asked. The request in it comes from a row that is already in the archive.
+            Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::ClusterHealth(_)
+            | Self::SessionMemorySnapshot(_)
+            | Self::GroupReplication(_)
+            | Self::Galera(_)
+            | Self::ScheduledEvents { .. }
+            | Self::ErrorLog(_) => {}
         }
     }
 

@@ -20,7 +20,7 @@ use crate::request_work::original::MssqlCurrentRequestWorkObservation;
 use crate::request_work::page_waits::focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus};
 use crate::request_work::page_waits::{PageWaitObservation, PageWaitSnapshot};
 use crate::request_work::page_waits::{holders::PageTaskHolderObservation, writers::PageWaitWriterObservation};
-use crate::request_work::workers::MssqlWorkerStarvationPoint;
+use crate::request_work::workers::{MssqlWorkerRequest, MssqlWorkerStarvationPoint};
 use crate::request_work::{
     memory::ExecutionGrantObservation,
     task_space::{TaskSpaceObservation, TaskSpaceSnapshot},
@@ -33,6 +33,7 @@ use crate::resources::session_read::MssqlSessionReadWork;
 use crate::resources::session_read::qualification::accounting::MssqlQualificationReadWork;
 use crate::workload_advice::capture::TuningEvidence;
 use crate::workload_advice::originals::{NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation};
+use culprit_model::redact::public;
 use culprit_model::resources::FileIoCounters;
 use culprit_protocol::{
     capture_history::RecordedRead, captured_snapshot::CapturedSnapshotRead, settings::SettingObservation,
@@ -499,7 +500,98 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::CurrentRequestWork(point) => definitions::current_work(fields, &point.statement, Some(&point.work)),
             Self::MssqlTuningRecommendation(advice) => fields.add(Script, "script", &advice.script),
             Self::MssqlTuningQueryHint(advice) => fields.add(Hint, "hint", &advice.hint),
-            _ => {}
+            // Rows without a statement, a plan or an expression.
+            Self::MssqlDatabaseFile(_)
+            | Self::DatabaseProperties(_)
+            | Self::MssqlInstanceResources(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
+            | Self::MssqlBackupHistory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlTableMemory(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlCleanupHorizon(_)
+            | Self::MssqlCleanupTransaction(_)
+            | Self::MssqlPersistentVersionStore(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlTable(_)
+            | Self::MssqlStatistics(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::HyperscaleLogComponent(_)
+            | Self::MssqlCachedRuntime(_)
+            | Self::ConfiguredLogRateLimits(_)
+            | Self::Queue(_)
+            | Self::FileIo(_)
+            | Self::MssqlTuningAutomaticOption(_)
+            | Self::MssqlTuningForcedPlan(_)
+            | Self::MssqlForeignKey(_)
+            | Self::MssqlObject(_)
+            | Self::MssqlDmlTrigger(_)
+            | Self::AvailabilityGroup(_)
+            | Self::GeoLink(_)
+            | Self::HyperscaleReplica(_)
+            | Self::AzureReplicaState(_)
+            | Self::MssqlSessionReadWork(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::ManagedInstanceResources(_)
+            | Self::PoolSettings(_)
+            | Self::IndexedViewOriginal(_)
+            | Self::IndexConfiguration(_)
+            | Self::TableMemory(_)
+            | Self::ProcessCpuOriginal(_)
+            | Self::NumaNodes(_)
+            | Self::FullTextPopulation(_)
+            | Self::DatabasePerformanceCounters(_)
+            | Self::ChangeCapture(_)
+            | Self::HyperscaleLogComponents(_)
+            | Self::Storage(_)
+            | Self::TempdbMetadataMemory(_)
+            | Self::MemoryClerks(_)
+            | Self::DatabasePropertiesRead(_)
+            | Self::IndexedViews(_)
+            | Self::CachedRuntime(_)
+            | Self::QueryCompilation(_)
+            | Self::AgentJobs { .. }
+            | Self::ExtendedEvents(_)
+            | Self::MemoryFailures(_)
+            | Self::Cleanup(_)
+            | Self::PageWaits(_)
+            | Self::TaskSpaceRead(_)
+            | Self::CompilerAdmission(_) => {}
+            // What a read was asked. A request in it comes from a row that is already in the archive.
+            Self::SourceQuestion(_)
+            | Self::FocusedRequestMemoryScope { .. }
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::SuspectPagesScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlAgentJobsScope { .. }
+            | Self::CacheEntryMemoryScope { .. }
+            | Self::MssqlPoolCurrentScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. }
+            | Self::PageWaitTargetsScope { .. }
+            | Self::FocusedPageWaitScope { .. }
+            | Self::PageTaskHoldersScope { .. }
+            | Self::PageWaitWritersScope { .. }
+            | Self::FocusedCompilationAdmissionScope { .. }
+            | Self::TableMemorySelection(_)
+            | Self::ColumnstoreRowgroupsSelection(_)
+            | Self::FullTextPopulationsSelection(_)
+            | Self::CacheEntryMemorySelection(_)
+            | Self::PageWaitTasksSelection { .. }
+            | Self::PageWaitWritersSelection(_)
+            | Self::PageTaskHoldersSelection(_) => {}
         }
     }
 
@@ -673,8 +765,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     ) {
         match self {
             Self::CompilerWaiter(waiter) => redact_request(&mut waiter.request),
-            Self::MssqlQueryCompilation(compilation) => compilation.statement.redact_for_grammar(grammar),
-            _ => {}
+            _ => self.redact_sample(grammar),
         }
     }
 
@@ -705,7 +796,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
     pub fn redact_sample(&mut self, grammar: &culprit_model::GrammarProfile) {
         match self {
             Self::ReadableSecondaryRecovery(point) => point.focus.redact_original(grammar),
-            Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(grammar),
+            Self::CompilerWaiter(waiter) => {
+                let CompilerWaiterObservation { observed_at, request } = waiter.as_mut();
+                public(observed_at);
+                request.redact_for_grammar(grammar);
+            }
             Self::PageWait(obs) => obs.redact_for_grammar(grammar),
             Self::PageWaitWriters(obs) => obs.redact(),
             Self::PageTaskHolders(obs) => obs.redact_for_grammar(grammar),
@@ -713,8 +808,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::ExecutionGrant(grant) => grant.redact_for_grammar(grammar),
             Self::CurrentRequestWork(obs) => obs.redact(),
             Self::MssqlWorkerStarvation(point) => {
-                for request in &mut point.requests {
-                    request.observation.redact_for_grammar(grammar);
+                for MssqlWorkerRequest { observation, before_check, after_check } in &mut point.requests {
+                    public((before_check, after_check));
+                    observation.redact_for_grammar(grammar);
                 }
             }
             Self::MssqlIndex(index) => index.redact(grammar),
@@ -727,7 +823,106 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlQueryCompilation(compilation) => {
                 compilation.statement.redact_for_grammar(grammar);
             }
-            _ => {}
+            Self::MssqlTuningRecommendation(recommendation) => recommendation.redact_for_grammar(grammar),
+            Self::MssqlTuningQueryHint(hint) => hint.redact_for_grammar(grammar),
+            // The archive takes definitions as records of their own, which `redact_definition` masks.
+            Self::MssqlForeignKey(_)
+            | Self::MssqlColumn(_)
+            | Self::MssqlCheckConstraint(_)
+            | Self::MssqlObject(_)
+            | Self::MssqlDmlTrigger(_)
+            | Self::MssqlPartitionBoundary(_)
+            | Self::MssqlCachedDefinition(_)
+            | Self::MssqlRetainedPlan(_) => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::ManagedInstanceResources(_)
+            | Self::PoolSettings(_)
+            | Self::IndexedViewOriginal(_)
+            | Self::IndexConfiguration(_)
+            | Self::TableMemory(_)
+            | Self::ProcessCpuOriginal(_)
+            | Self::NumaNodes(_)
+            | Self::FullTextPopulation(_)
+            | Self::DatabasePerformanceCounters(_)
+            | Self::ChangeCapture(_)
+            | Self::HyperscaleLogComponents(_)
+            | Self::Storage(_)
+            | Self::TempdbMetadataMemory(_)
+            | Self::MemoryClerks(_)
+            | Self::DatabasePropertiesRead(_)
+            | Self::IndexedViews(_)
+            | Self::CachedRuntime(_)
+            | Self::QueryCompilation(_)
+            | Self::AgentJobs { .. }
+            | Self::ExtendedEvents(_)
+            | Self::MemoryFailures(_)
+            | Self::Cleanup(_)
+            | Self::PageWaits(_)
+            | Self::TaskSpaceRead(_)
+            | Self::CompilerAdmission(_) => {}
+            // What a read was asked. A request in it comes from a row that is already in the archive.
+            Self::SourceQuestion(_)
+            | Self::FocusedRequestMemoryScope { .. }
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::SuspectPagesScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlAgentJobsScope { .. }
+            | Self::CacheEntryMemoryScope { .. }
+            | Self::MssqlPoolCurrentScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. }
+            | Self::PageWaitTargetsScope { .. }
+            | Self::FocusedPageWaitScope { .. }
+            | Self::PageTaskHoldersScope { .. }
+            | Self::PageWaitWritersScope { .. }
+            | Self::FocusedCompilationAdmissionScope { .. }
+            | Self::TableMemorySelection(_)
+            | Self::ColumnstoreRowgroupsSelection(_)
+            | Self::FullTextPopulationsSelection(_)
+            | Self::CacheEntryMemorySelection(_)
+            | Self::PageWaitTasksSelection { .. }
+            | Self::PageWaitWritersSelection(_)
+            | Self::PageTaskHoldersSelection(_) => {}
+            // Names, IDs, states, clocks and counts.
+            Self::MssqlDatabaseFile(_)
+            | Self::DatabaseProperties(_)
+            | Self::MssqlInstanceResources(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
+            | Self::MssqlBackupHistory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlTableMemory(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlCleanupHorizon(_)
+            | Self::MssqlCleanupTransaction(_)
+            | Self::MssqlPersistentVersionStore(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlTable(_)
+            | Self::MssqlStatistics(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::HyperscaleLogComponent(_)
+            | Self::MssqlCachedRuntime(_)
+            | Self::ConfiguredLogRateLimits(_)
+            | Self::Queue(_)
+            | Self::FileIo(_)
+            | Self::MssqlTuningAutomaticOption(_)
+            | Self::MssqlTuningForcedPlan(_)
+            | Self::AvailabilityGroup(_)
+            | Self::GeoLink(_)
+            | Self::HyperscaleReplica(_)
+            | Self::AzureReplicaState(_)
+            | Self::MssqlSessionReadWork(_) => {}
         }
     }
 
@@ -955,13 +1150,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             Self::MssqlTuningQueryHint(v) => TuningEvidence::Hint(v),
             _ => return None,
         })
-    }
-    pub fn redact_tuning(&mut self, grammar: &culprit_model::GrammarProfile) {
-        match self {
-            Self::MssqlTuningRecommendation(v) => v.redact_for_grammar(grammar),
-            Self::MssqlTuningQueryHint(v) => v.redact_for_grammar(grammar),
-            _ => {}
-        }
     }
 }
 

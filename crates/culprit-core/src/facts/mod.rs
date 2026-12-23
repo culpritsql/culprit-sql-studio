@@ -489,7 +489,7 @@ impl EngineFact {
     }
 
     pub(crate) fn redact_tuning(&mut self, grammar: &culprit_model::dialect::grammar::GrammarProfile) {
-        ask!(tuning, self, |fact| fact.redact_tuning(grammar), ())
+        ask!(tuning, self, |fact| fact.redact_sample(grammar), ())
     }
 }
 

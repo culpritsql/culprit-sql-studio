@@ -13,6 +13,7 @@ use crate::{
         workers::{MAX_WORKER_TASKS, MssqlWorkerTask, MssqlWorkerWait},
     },
 };
+use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, Counter, NativeIdentity, Result,
     dialect::GrammarProfile,
@@ -503,9 +504,26 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
     where
         Focus: ExecutionFocusRedaction,
     {
-        self.focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
-        redact_sql(&mut self.statement);
-        if let Some(work) = &mut self.work
+        let Self {
+            context,
+            focus,
+            observed_at,
+            checked_until,
+            binding,
+            membership,
+            statement,
+            work,
+            workers_before,
+            workers_after,
+            profiles,
+            relational_inputs,
+        } = self;
+        public((context, observed_at, checked_until, binding, membership, workers_before, workers_after));
+        // Types and columns of the parameters and their digests, without a value.
+        public(relational_inputs);
+        focus.redact_original(culprit_mssql_portable::PROFILE.grammar());
+        redact_sql(statement);
+        if let Some(work) = &mut *work
             && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
@@ -514,13 +532,13 @@ impl<Focus: ExecutionFocus> MssqlCurrentExecutionProfilePoint<Focus> {
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },
             ..
-        } = &mut self.profiles
+        } = profiles
         {
             for node in nodes {
                 redact_expr(&mut node.predicate);
                 redact_expr(&mut node.seek_predicate);
             }
-            if let Some(work) = &self.work
+            if let Some(work) = work
                 && let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
                     &work.current_plan
             {

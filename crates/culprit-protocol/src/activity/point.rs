@@ -1,6 +1,7 @@
 //! One activity row before and after the host binds its session and lock evidence.
 
 use super::selection::ActivityTiming;
+use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, StatementMaintenance,
     identity::valid_activity_label,
@@ -150,12 +151,39 @@ impl<Session, Lock> ActivityPoint<Session, Lock> {
             || self.database.as_deref().is_none_or(|observed| observed == database)
     }
 
+    /// Every engine's requests pass here before they're archived. A new field has to say whether it can hold a value.
     pub fn redact_for_grammar(&mut self, grammar: &culprit_model::GrammarProfile) {
-        self.statement.redact_for_grammar(grammar);
-        if !self.statement.is_available() {
-            self.statement_maintenance = None;
+        let Self {
+            session_context,
+            blocking_status,
+            waiting_on_lock,
+            key,
+            idle,
+            scope,
+            state,
+            database,
+            command,
+            last_request_age_ms,
+            open_transactions,
+            elapsed_ms,
+            transaction_age_ms,
+            session_counters,
+            request_counters,
+            wait,
+            query_hash,
+            statement_identity,
+            client,
+            statement,
+            statement_maintenance,
+        } = self;
+        public((session_context, blocking_status, waiting_on_lock, key, idle, scope, state, database, command));
+        public((last_request_age_ms, open_transactions, elapsed_ms, transaction_age_ms, session_counters));
+        public((request_counters, wait, query_hash, statement_identity));
+        statement.redact_for_grammar(grammar);
+        if !statement.is_available() {
+            *statement_maintenance = None;
         }
-        if let Some(client) = &mut self.client {
+        if let Some(client) = client {
             client.hide_secrets();
         }
     }

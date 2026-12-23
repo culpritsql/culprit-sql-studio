@@ -86,7 +86,9 @@ impl PostgresCopyWorkObservation {
     }
 
     pub fn redact(&mut self) {
-        redact_request_statement(&mut self.statement, culprit_postgres_portable::PROFILE.grammar());
+        let Self { observed_at, actor, database, scope, statement_identity, statement, progress } = self;
+        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, progress));
+        redact_request_statement(statement, culprit_postgres_portable::PROFILE.grammar());
     }
 }
 

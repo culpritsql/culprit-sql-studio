@@ -374,7 +374,7 @@ impl<Read> YugabyteFact<Read> {
                     event.node = event.node.as_deref().map(mask_node);
                 }
             }
-            _ => {}
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::MaintenanceProgressRead(_) => {}
         }
     }
 
@@ -423,7 +423,7 @@ impl<Read> YugabyteFact<Read> {
                     }
                 }
             }
-            _ => {}
+            Self::Termination(_) | Self::MaintenanceProgress(_) | Self::MaintenanceProgressRead(_) => {}
         }
     }
 }

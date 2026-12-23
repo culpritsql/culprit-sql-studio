@@ -81,7 +81,19 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
                     };
                 }
             }
-            _ => {}
+            // Events keep their names and schedules. The host redacts the two cluster reads with its own capture types.
+            Self::ScheduledEvents { .. } | Self::ClusterHealth(_) | Self::GroupReplication(_) | Self::Galera(_) => {}
+            // They left the report before (`snapshot_disposition`).
+            Self::MysqlErrorLog(_)
+            | Self::MysqlScheduledEvent(_)
+            | Self::MysqlGroupReplication(_)
+            | Self::MariadbGalera(_)
+            | Self::SessionMemory(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MysqlEventsScope { .. }
+            | Self::GroupReplicationScope { .. }
+            | Self::GaleraScope { .. }
+            | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
     }

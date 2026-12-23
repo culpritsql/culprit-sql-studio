@@ -41,7 +41,112 @@ where
             Self::QueryCompilation(read) => {
                 visit_compilation(&read.source, read.context.as_ref(), &read.observations, compiler_row, visit)
             }
-            _ => {}
+            // The host visits these with its own capture types.
+            Self::ManagedInstanceResources(_)
+            | Self::PoolSettings(_)
+            | Self::IndexedViewOriginal(_)
+            | Self::IndexConfiguration(_)
+            | Self::TableMemory(_)
+            | Self::ProcessCpuOriginal(_)
+            | Self::NumaNodes(_)
+            | Self::FullTextPopulation(_)
+            | Self::DatabasePerformanceCounters(_)
+            | Self::ChangeCapture(_)
+            | Self::HyperscaleLogComponents(_)
+            | Self::Storage(_)
+            | Self::TempdbMetadataMemory(_)
+            | Self::MemoryClerks(_)
+            | Self::DatabasePropertiesRead(_)
+            | Self::CachedRuntime(_) => {}
+            // Names, IDs, states, clocks and counts.
+            Self::IndexedViews(_) | Self::AgentJobs { .. } | Self::Cleanup(_) => {}
+            // They left the report before (`snapshot_disposition`).
+            Self::SourceQuestion(_)
+            | Self::FocusedRequestMemoryScope { .. }
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::MssqlDatabaseFile(_)
+            | Self::DatabaseProperties(_)
+            | Self::MssqlInstanceResources(_)
+            | Self::MssqlWorkerStarvation(_)
+            | Self::MssqlCurrentExecutionProfile(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlExtendedEvent(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
+            | Self::MssqlBackupHistory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlTableMemory(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlCleanupHorizon(_)
+            | Self::MssqlCleanupTransaction(_)
+            | Self::MssqlPersistentVersionStore(_)
+            | Self::MssqlStatementGrants(_)
+            | Self::MssqlCacheEntryMemory(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlTable(_)
+            | Self::MssqlStatistics(_)
+            | Self::MssqlIndex(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::MssqlQueryCompilation(_)
+            | Self::HyperscaleLogComponent(_)
+            | Self::MssqlCachedRuntime(_)
+            | Self::CompilerWaiter(_)
+            | Self::PageWait(_)
+            | Self::PageWaitWriters(_)
+            | Self::PageTaskHolders(_)
+            | Self::TaskSpace(_)
+            | Self::ConfiguredLogRateLimits(_)
+            | Self::ExecutionGrant(_)
+            | Self::Queue(_)
+            | Self::FileIo(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MssqlTuningAutomaticOption(_)
+            | Self::MssqlTuningRecommendation(_)
+            | Self::MssqlTuningForcedPlan(_)
+            | Self::MssqlTuningQueryHint(_)
+            | Self::MssqlForeignKey(_)
+            | Self::MssqlColumn(_)
+            | Self::MssqlCheckConstraint(_)
+            | Self::MssqlObject(_)
+            | Self::MssqlDmlTrigger(_)
+            | Self::MssqlPartitionBoundary(_)
+            | Self::MssqlCachedDefinition(_)
+            | Self::MssqlRetainedPlan(_)
+            | Self::AvailabilityGroup(_)
+            | Self::GeoLink(_)
+            | Self::HyperscaleReplica(_)
+            | Self::AzureReplicaState(_)
+            | Self::MssqlSessionReadWork(_)
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::SuspectPagesScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlAgentJobsScope { .. }
+            | Self::CacheEntryMemoryScope { .. }
+            | Self::MssqlPoolCurrentScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. }
+            | Self::PageWaitTargetsScope { .. }
+            | Self::FocusedPageWaitScope { .. }
+            | Self::PageTaskHoldersScope { .. }
+            | Self::PageWaitWritersScope { .. }
+            | Self::FocusedCompilationAdmissionScope { .. }
+            | Self::TableMemorySelection(_)
+            | Self::ColumnstoreRowgroupsSelection(_)
+            | Self::FullTextPopulationsSelection(_)
+            | Self::CacheEntryMemorySelection(_)
+            | Self::PageWaitTasksSelection { .. }
+            | Self::PageWaitWritersSelection(_)
+            | Self::PageTaskHoldersSelection(_) => {}
         }
     }
 
@@ -116,7 +221,113 @@ where
                 crate::redact::redact_extended_events(evidence, lookup);
                 FactShareDisposition::Keep
             }
-            _ => FactShareDisposition::Keep,
+            // The host redacts these with its own capture types.
+            Self::ManagedInstanceResources(_)
+            | Self::PoolSettings(_)
+            | Self::IndexedViewOriginal(_)
+            | Self::IndexConfiguration(_)
+            | Self::TableMemory(_)
+            | Self::ProcessCpuOriginal(_)
+            | Self::NumaNodes(_)
+            | Self::FullTextPopulation(_)
+            | Self::DatabasePerformanceCounters(_)
+            | Self::ChangeCapture(_)
+            | Self::HyperscaleLogComponents(_)
+            | Self::Storage(_)
+            | Self::TempdbMetadataMemory(_)
+            | Self::MemoryClerks(_)
+            | Self::DatabasePropertiesRead(_)
+            | Self::CachedRuntime(_)
+            | Self::IndexedViews(_) => FactShareDisposition::Keep,
+            // Names, IDs, states, clocks and counts. A program lost its passwords when it was read.
+            Self::Cleanup(_) => FactShareDisposition::Keep,
+            // They left the report before (`snapshot_disposition`).
+            Self::SourceQuestion(_)
+            | Self::FocusedRequestMemoryScope { .. }
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::MssqlDatabaseFile(_)
+            | Self::DatabaseProperties(_)
+            | Self::MssqlInstanceResources(_)
+            | Self::MssqlWorkerStarvation(_)
+            | Self::MssqlCurrentExecutionProfile(_)
+            | Self::MssqlOutOfMemory(_)
+            | Self::MssqlExtendedEvent(_)
+            | Self::MssqlAgentJob(_)
+            | Self::MssqlAgentStep(_)
+            | Self::MssqlAgentHistory(_)
+            | Self::MssqlAgentContext(_)
+            | Self::MssqlCdc(_)
+            | Self::MssqlChangeFeed(_)
+            | Self::MssqlBackupHistory(_)
+            | Self::MssqlColumnstoreRowgroup(_)
+            | Self::MssqlTableMemory(_)
+            | Self::MssqlFullTextPopulation(_)
+            | Self::MssqlCleanupHorizon(_)
+            | Self::MssqlCleanupTransaction(_)
+            | Self::MssqlPersistentVersionStore(_)
+            | Self::MssqlStatementGrants(_)
+            | Self::MssqlCacheEntryMemory(_)
+            | Self::MssqlIndexOperations(_)
+            | Self::MssqlTable(_)
+            | Self::MssqlStatistics(_)
+            | Self::MssqlIndex(_)
+            | Self::MssqlMissingIndex(_)
+            | Self::MssqlQueryCompilation(_)
+            | Self::HyperscaleLogComponent(_)
+            | Self::MssqlCachedRuntime(_)
+            | Self::CompilerWaiter(_)
+            | Self::PageWait(_)
+            | Self::PageWaitWriters(_)
+            | Self::PageTaskHolders(_)
+            | Self::TaskSpace(_)
+            | Self::ConfiguredLogRateLimits(_)
+            | Self::ExecutionGrant(_)
+            | Self::Queue(_)
+            | Self::FileIo(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MssqlTuningAutomaticOption(_)
+            | Self::MssqlTuningRecommendation(_)
+            | Self::MssqlTuningForcedPlan(_)
+            | Self::MssqlTuningQueryHint(_)
+            | Self::MssqlForeignKey(_)
+            | Self::MssqlColumn(_)
+            | Self::MssqlCheckConstraint(_)
+            | Self::MssqlObject(_)
+            | Self::MssqlDmlTrigger(_)
+            | Self::MssqlPartitionBoundary(_)
+            | Self::MssqlCachedDefinition(_)
+            | Self::MssqlRetainedPlan(_)
+            | Self::AvailabilityGroup(_)
+            | Self::GeoLink(_)
+            | Self::HyperscaleReplica(_)
+            | Self::AzureReplicaState(_)
+            | Self::MssqlSessionReadWork(_)
+            | Self::MssqlReadableResources(_)
+            | Self::MssqlManagedInstanceResourcesScope(_)
+            | Self::SuspectPagesScope { .. }
+            | Self::BackupHistoryScope { .. }
+            | Self::MssqlAgentJobsScope { .. }
+            | Self::CacheEntryMemoryScope { .. }
+            | Self::MssqlPoolCurrentScope { .. }
+            | Self::MssqlPoolSettingsScope { .. }
+            | Self::MssqlReplicationScope { .. }
+            | Self::TableMemoryScope { .. }
+            | Self::ColumnstoreRowgroupsScope { .. }
+            | Self::FullTextPopulationsScope { .. }
+            | Self::DatabasePerformanceCountersScope { .. }
+            | Self::PageWaitTargetsScope { .. }
+            | Self::FocusedPageWaitScope { .. }
+            | Self::PageTaskHoldersScope { .. }
+            | Self::PageWaitWritersScope { .. }
+            | Self::FocusedCompilationAdmissionScope { .. }
+            | Self::TableMemorySelection(_)
+            | Self::ColumnstoreRowgroupsSelection(_)
+            | Self::FullTextPopulationsSelection(_)
+            | Self::CacheEntryMemorySelection(_)
+            | Self::PageWaitTasksSelection { .. }
+            | Self::PageWaitWritersSelection(_)
+            | Self::PageTaskHoldersSelection(_) => FactShareDisposition::OutsideSnapshot,
         }
     }
 }

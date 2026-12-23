@@ -1,6 +1,7 @@
 //! Native page writers retain only proven plan associations at their checked target.
 use super::*;
 use crate::request_work::original::redact_showplan_payload;
+use culprit_model::redact::public;
 use culprit_model::{plan::DefinitionPayload, valid_digest};
 use culprit_protocol::{DiagnosticEvidenceRef, TelemetryStream};
 
@@ -142,11 +143,13 @@ impl<Request: RequestObservation> PageWaitWriterCandidate<Request> {
     }
 
     fn redact(&mut self) {
-        if let Some(request) = &mut self.request {
+        let Self { parent, request_state, request, plan_identity, plan, relation, binding } = self;
+        public((parent, request_state, plan_identity, relation, binding));
+        if let Some(request) = request {
             request.redact_for_grammar(culprit_mssql_portable::PROFILE.grammar());
         }
-        if let DefinitionPayload::Available { text, .. } = &self.plan {
-            self.plan = redact_showplan_payload(text);
+        if let DefinitionPayload::Available { text, .. } = plan {
+            *plan = redact_showplan_payload(text);
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Native request identities, exact live work, and independently acquired Showplan evidence.
 
 use crate::{plan_cache::runtime::CachedStatementContext, request_work::participant::RequestObservation};
+use culprit_model::redact::public;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Counter, NativeIdentity, Result,
     plan::DefinitionPayload,
@@ -204,8 +205,10 @@ impl MssqlCurrentRequestWorkObservation {
     }
 
     pub fn redact(&mut self) {
-        self.work.redact();
-        redact_request_statement(&mut self.statement, culprit_mssql_portable::PROFILE.grammar());
+        let Self { observed_at, actor, database, scope, statement_identity, statement, work } = self;
+        public((observed_at, actor, database, scope, statement_identity));
+        work.redact();
+        redact_request_statement(statement, culprit_mssql_portable::PROFILE.grammar());
     }
 }
 

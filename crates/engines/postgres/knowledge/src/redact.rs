@@ -100,7 +100,23 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
                 evidence.source = source_label(&evidence.source);
                 redact_log_failures(evidence, lookup);
             }
-            _ => {}
+            // Ages of a database or a table, and progress that the host redacts with its own request types.
+            Self::MultixactFreezeAge(_) | Self::MaintenanceProgressRead(_) => {}
+            // They left the report before (`snapshot_disposition`).
+            Self::Retention(_)
+            | Self::RetentionCoverage(_)
+            | Self::PostgresTransactionMetadata(_)
+            | Self::SourceQuestion(_)
+            | Self::ReadableSecondaryRecoveryScope
+            | Self::PostgresLog(_)
+            | Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::ReadableSecondaryRecovery(_)
+            | Self::CurrentRequestWork(_)
+            | Self::MaintenanceProgress(_)
+            | Self::BlockingMaintenanceProgress(_)
+            | Self::TimescaleJobsScope { .. } => return FactShareDisposition::OutsideSnapshot,
         }
         FactShareDisposition::Keep
     }
@@ -115,7 +131,22 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
             }
             Self::ReadableSecondaryRecovery(point) => original(&mut point.focus),
             Self::CurrentRequestWork(observation) => observation.redact(),
-            _ => {}
+            // Names, IDs, states, clocks and counts. A holder's client name lost its passwords when it was read.
+            Self::Retention(_)
+            | Self::RetentionCoverage(_)
+            | Self::TimescaleJobState(_)
+            | Self::TimescaleJobRun(_)
+            | Self::TimescaleContinuousAggregate(_)
+            | Self::MaintenanceProgress(_)
+            | Self::BlockingMaintenanceProgress(_) => {}
+            // What a read was asked.
+            Self::SourceQuestion(_) | Self::ReadableSecondaryRecoveryScope | Self::TimescaleJobsScope { .. } => {}
+            // Whole reads belong to a scan. The archive takes their rows one by one.
+            Self::SettingsRead(_)
+            | Self::MultixactFreezeAge(_)
+            | Self::TimescaleJobs { .. }
+            | Self::LogFailures(_)
+            | Self::MaintenanceProgressRead(_) => {}
         }
     }
 

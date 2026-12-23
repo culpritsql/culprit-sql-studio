@@ -293,7 +293,9 @@ impl MysqlCurrentRequestWorkObservation {
     }
 
     pub fn redact(&mut self, grammar: &culprit_model::GrammarProfile) {
-        redact_request_statement(&mut self.statement, grammar);
+        let Self { observed_at, actor, database, scope, statement_identity, statement, work } = self;
+        culprit_model::redact::public((observed_at, actor, database, scope, statement_identity, work));
+        redact_request_statement(statement, grammar);
     }
 }
 

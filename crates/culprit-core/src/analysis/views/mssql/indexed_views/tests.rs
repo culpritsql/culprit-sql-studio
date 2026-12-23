@@ -109,6 +109,19 @@ fn current() -> Snapshot {
     snapshot
 }
 #[test]
+fn a_shared_scan_hides_the_servers_words_about_the_indexed_views() {
+    let mut snapshot = current();
+    let catalog = crate::facts::mssql::indexed_views_mut(&mut snapshot).unwrap();
+    catalog.source.state = SourceState::Partial;
+    catalog.source.reason = Some(culprit_model::LocalizedText::engine("Conversion failed for 'customer-804512'"));
+    let roster = culprit_portable_roster::builtin_roster();
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    let catalog = crate::facts::mssql::indexed_views(&shared).unwrap();
+    assert_eq!(catalog.indexes, [view()]);
+    assert!(catalog.source.reason.is_some());
+    assert!(!serde_json::to_string(catalog).unwrap().contains("804512"));
+}
+#[test]
 fn foreign_indexed_views_leave_the_root_coverage_unchanged() {
     use std::sync::Arc;
 
