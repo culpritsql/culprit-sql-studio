@@ -7,7 +7,7 @@ use crate::capture_fixtures::table_full_text::{TableFullTextCase, table_full_tex
 use culprit_model::{
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
     coverage::StateSourceCoverage,
-    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    plan::{DefinitionPayload, PayloadUnavailable},
 };
 use culprit_mssql::catalog::partitions::MssqlPartitionBoundary;
 use culprit_mssql::catalog::{
@@ -314,7 +314,6 @@ fn partition_boundary(table: &MssqlTableSnapshot) -> MssqlPartitionBoundary {
         boundary_id: Some(1),
         value_is_null: Some(false),
         native_value_type: Some("date".into()),
-        native_value_sha256: Some(digest(b"manufactured-native-partition-binary")),
         display_value: Some(CatalogExpression::partition_bound_for_grammar(
             "N'2020-02-01'",
             roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar(),

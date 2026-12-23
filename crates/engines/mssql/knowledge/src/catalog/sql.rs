@@ -227,7 +227,6 @@ pub fn partitions(selection: PartitionSelection, maximum_bytes: usize) -> String
  pp.system_type_id,pp.user_type_id,pp.max_length,pp.precision,pp.scale,pp.collation_name,
  prv.boundary_id,CASE WHEN prv.boundary_id IS NULL THEN NULL WHEN prv.value IS NULL THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS value_is_null,
  CONVERT(nvarchar(128),SQL_VARIANT_PROPERTY(prv.value,'BaseType')) AS native_value_type,
- CONVERT(varchar(64),HASHBYTES('SHA2_256',CASE WHEN DATALENGTH(native.value)<={MAX_NATIVE_HASH_BYTES} THEN native.value END),2) AS native_value_sha256,
  {display}
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 JOIN sys.indexes i ON i.object_id=t.object_id
@@ -287,8 +286,6 @@ pub enum PartitionSelection {
     BaseStorage,
     AllIndexes,
 }
-
-const MAX_NATIVE_HASH_BYTES: usize = 8_000; // Native HASHBYTES input ceiling on older SQL Server layouts.
 
 pub fn expression_projection(expression: &str, prefix: &str, limit: usize) -> String {
     format!(

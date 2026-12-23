@@ -38,7 +38,6 @@ pub fn row() -> NativeRow {
         ("boundary_id", Val::Int(1)),
         ("value_is_null", Val::Int(0)),
         ("native_value_type", Val::Text("datetime2".into())),
-        ("native_value_sha256", Val::Text("A".repeat(64))),
         ("boundary_bytes", Val::Int(display.encode_utf16().count() as i64 * 2)),
         ("boundary_value", Val::Text(display.into())),
     ])

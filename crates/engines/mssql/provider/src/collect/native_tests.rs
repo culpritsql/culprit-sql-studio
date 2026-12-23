@@ -96,7 +96,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
     assert!(native.iter().any(|bound| bound.definition.index_id > 1));
     let null = native.iter().find(|bound| bound.definition.value_is_null == Some(true)).unwrap();
     assert!(null.definition.boundary_id.is_some());
-    assert!(null.definition.native_value_sha256.is_none());
+    assert!(null.definition.native_value_type.is_none());
     let date = native
         .iter()
         .find(|bound| {
@@ -104,7 +104,7 @@ async fn verify_partition_boundaries(pool: &Arc<Pool>) {
         })
         .unwrap();
     assert!(date.definition.boundary_on_right);
-    assert!(date.definition.native_value_sha256.is_some());
+    assert_eq!(date.definition.native_value_type.as_deref(), Some("datetime2"));
     assert_eq!(date.definition.parameter_type, "datetime2");
     assert!(date.raw_display_value.as_deref().unwrap().contains("2026-11-10"));
     let empty = native.iter().find(|bound| bound.definition.table_name == "partition_empty_fixture").unwrap();

@@ -499,14 +499,19 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 }
 
 #[tokio::test]
-async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
+async fn an_archived_partition_boundary_has_neither_its_value_nor_a_digest_of_it() {
     let roster = culprit_portable_roster::builtin_roster();
-    for fingerprint in [true, false] {
-        let row = if fingerprint {
-            native::row(CatalogRead::Partitions)
-        } else {
-            replace(&native::row(CatalogRead::Partitions), &[("native_value_sha256", Val::Null)])
-        };
+    for typed in [true, false] {
+        let value = "N'804512'";
+        let row = replace(
+            &native::row(CatalogRead::Partitions),
+            &[
+                ("parameter_type", Val::Text("int".into())),
+                ("native_value_type", if typed { Val::Text("int".into()) } else { Val::Null }),
+                ("boundary_bytes", Val::Int(value.len() as i64 * 2)),
+                ("boundary_value", Val::Text(value.into())),
+            ],
+        );
         let (mut source, _) = azure_catalog_source(CatalogRead::Partitions, row, true, true, Default::default());
         let initial = source.describe().await.unwrap();
         let CollectionRead::Page { records, next_cursor } =
@@ -523,7 +528,14 @@ async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing
         )
         .unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
-        assert!(!encoded.contains("2026-11-10T00:00:00.1234567"));
+        assert!(!encoded.contains("804512"));
+        // The text, its UTF-16 as the server stores it, and the server's binary conversion of an int.
+        for text in ["804512", value] {
+            let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for bytes in [text.as_bytes(), &utf16, &804_512_i32.to_be_bytes()] {
+                assert!(!encoded.to_ascii_lowercase().contains(&culprit_model::plan::digest(bytes)));
+            }
+        }
         let TelemetryRecord::ObjectDefinition(definition) = &exported.record else { panic!("partition definition") };
         let ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
             culprit_core::facts::MssqlFact::MssqlPartitionBoundary(boundary),
@@ -532,13 +544,13 @@ async fn partition_exports_mask_native_dates_after_redaction_and_qualify_missing
             panic!("partition boundary")
         };
         assert!(boundary.boundary_on_right);
-        assert_eq!(boundary.native_value_sha256.is_some(), fingerprint);
+        assert_eq!(boundary.value_identity_complete(), typed);
         let DefinitionPayload::Available { text, .. } = &boundary.display_value.as_ref().unwrap().payload else {
-            panic!("date bound")
+            panic!("number bound")
         };
         assert_eq!(text, "'?'");
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
-        assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, fingerprint);
+        assert_eq!(completed.observation.snapshot().unwrap().sources[0].complete_scope, typed);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

@@ -84,8 +84,8 @@ reads! {
     // Only a scan asks for the unvalidated constraints alone.
     "yugabyte.check-constraints", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Checks)))]
         or [Route::Snapshot(Schema(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints)))], PAGES, paged::statements;
-    "yugabyte.objects", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Objects)))], PAGES, paged::statements;
+    "yugabyte.objects", 2, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Objects)))], PAGES, paged::statements;
     "yugabyte.triggers", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Triggers)))], PAGES, paged::statements;
-    "yugabyte.partitions", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Partitions)))], PAGES, paged::statements;
+    "yugabyte.partitions", 2, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Partitions)))], PAGES, paged::statements;
     "yugabyte.statistics", 1, Investigation, [Route::Snapshot(Schema(Catalog(Kind::Statistics)))], PAGES, paged::statements;
 }

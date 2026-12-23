@@ -1277,7 +1277,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.partitions",
-        version: 3,
+        version: 4,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Partitions),
         subjects: &[RecipeSubject::Database],

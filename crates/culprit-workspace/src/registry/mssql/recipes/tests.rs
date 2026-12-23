@@ -91,7 +91,7 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.cached-runtime", 4),
             ("mssql.objects", 3),
             ("mssql.triggers", 3),
-            ("mssql.partitions", 3),
+            ("mssql.partitions", 4),
             ("mssql.cached-definitions", 7),
             ("mssql.retained-plans", 9),
         ])

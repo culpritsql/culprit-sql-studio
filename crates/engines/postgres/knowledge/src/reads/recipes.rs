@@ -125,8 +125,8 @@ recipes! {
     // Only a scan asks for the unvalidated constraints alone.
     "postgres.check-constraints", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Checks))]
         or [Route::Snapshot(Catalog(Kind::UnvalidatedChecks | Kind::UnvalidatedConstraints))], false, PAGES, paged::statements;
-    "postgres.objects", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], false, PAGES, paged::statements;
+    "postgres.objects", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Objects))], false, PAGES, paged::statements;
     "postgres.triggers", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Triggers))], false, PAGES, paged::statements;
-    "postgres.partitions", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], false, PAGES, paged::statements;
+    "postgres.partitions", 2, Investigation, Database, [Route::Snapshot(Catalog(Kind::Partitions))], false, PAGES, paged::statements;
     "postgres.statistics", 1, Investigation, Database, [Route::Snapshot(Catalog(Kind::Statistics))], false, PAGES, paged::statements;
 }

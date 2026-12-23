@@ -37,7 +37,7 @@ async fn index_observation_rejects_alternate_row_key_in_one_capture() {
 }
 
 #[tokio::test]
-async fn partition_definition_version_tracks_value_fingerprint_and_masks_the_date_payload() {
+async fn a_changed_partition_function_gets_a_new_version_and_its_date_stays_hidden() {
     let TelemetryRecord::ObjectDefinition(record) =
         stream_one(CatalogRead::Partitions, native::row(CatalogRead::Partitions)).await
     else {
@@ -50,7 +50,7 @@ async fn partition_definition_version_tracks_value_fingerprint_and_masks_the_dat
         panic!("partition boundary")
     };
     let mut changed = boundary.as_ref().clone();
-    changed.native_value_sha256 = Some("b".repeat(64));
+    changed.function_modified_without_offset = "2026-11-02T09:00:00.0070000".into();
     let revised = ObjectDefinitionRecord::new(
         record.source.clone(),
         ObjectDefinitionFact::Engine(culprit_core::facts::EngineFact::Mssql(
@@ -61,7 +61,6 @@ async fn partition_definition_version_tracks_value_fingerprint_and_masks_the_dat
     assert_eq!(record.key, revised.key);
     assert_ne!(record.version, revised.version);
     assert!(boundary.boundary_on_right);
-    assert!(boundary.native_value_sha256.as_ref().is_some_and(|value| value.len() == 64));
     let DefinitionPayload::Available { text, .. } = record.fact.definition_payloads().next().unwrap().payload else {
         panic!("date bound")
     };

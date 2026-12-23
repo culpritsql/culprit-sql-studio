@@ -9,10 +9,10 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_protocol::CollectionStop;
 
 #[test]
-fn native_layout_direction_and_fingerprints_survive_export_while_dates_and_tenant_values_do_not() {
+fn a_boundary_keeps_its_layout_and_direction_while_dates_and_tenant_values_stay_hidden() {
     let native = decode(&row(), MAX_CATALOG_EXPRESSION_BYTES).unwrap();
     assert!(native.definition.boundary_on_right);
-    assert_eq!(native.definition.native_value_sha256, Some("a".repeat(64)));
+    assert_eq!(native.definition.display_value.as_ref().unwrap().native_sha256, None);
     let DefinitionPayload::Available { text, .. } = &native.definition.display_value.as_ref().unwrap().payload else {
         panic!("date bound")
     };
@@ -39,7 +39,6 @@ fn native_null_is_a_boundary_and_does_not_mean_a_function_has_no_boundaries() {
             &[
                 ("value_is_null", Val::Int(1)),
                 ("native_value_type", Val::Null),
-                ("native_value_sha256", Val::Null),
                 ("boundary_bytes", Val::Int(8)),
                 ("boundary_value", Val::Text("NULL".into())),
             ],
@@ -57,7 +56,6 @@ fn native_null_is_a_boundary_and_does_not_mean_a_function_has_no_boundaries() {
                 ("boundary_id", Val::Null),
                 ("value_is_null", Val::Null),
                 ("native_value_type", Val::Null),
-                ("native_value_sha256", Val::Null),
                 ("boundary_bytes", Val::Null),
                 ("boundary_value", Val::Null),
             ],

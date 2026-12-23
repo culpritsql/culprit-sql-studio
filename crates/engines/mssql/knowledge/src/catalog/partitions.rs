@@ -1,6 +1,6 @@
 //! Partition membership and boundary direction are native facts; converted display text is not a lossless value.
 use crate::row::{NativeRow, boolean, integer, invalid_data, optional_boolean, optional_integer, optional_text, text};
-use culprit_model::{Result, catalog::CatalogExpression, plan::digest, valid_digest};
+use culprit_model::{Result, catalog::CatalogExpression, plan::digest};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -38,17 +38,14 @@ pub struct MssqlPartitionBoundary {
     pub boundary_id: Option<u32>,
     pub value_is_null: Option<bool>,
     pub native_value_type: Option<String>,
-    /// SHA-256 of SQL Server's native binary conversion; opaque and qualified by the recorded parameter type.
-    /// Missing when no value exists or the native binary representation exceeds the hash input budget.
-    pub native_value_sha256: Option<String>,
-    /// SQL Server's converted diagnostic text, redacted with the existing partition-date policy.
-    /// Native fingerprints detect changes hidden by display rounding or redaction.
+    /// SQL Server's converted text with its value hidden. It has no digest, because a boundary is short enough to
+    /// guess: whoever tries every date or number would find it.
     pub display_value: Option<CatalogExpression>,
 }
 impl MssqlPartitionBoundary {
-    /// An observed non-NULL native value needs both its typed binary version and native type.
+    /// A boundary says whether its value is NULL and, if not, which native type it has.
     pub fn value_identity_complete(&self) -> bool {
-        self.value_is_null != Some(false) || self.native_value_sha256.is_some() && self.native_value_type.is_some()
+        self.value_is_null != Some(false) || self.native_value_type.is_some()
     }
 
     pub fn key(&self) -> Result<String> {
@@ -94,8 +91,6 @@ impl MssqlPartitionBoundary {
             && self.boundary_id.is_none_or(|id| id > 0 && id < self.fanout)
             && self.boundary_id.is_some() == self.value_is_null.is_some()
             && self.boundary_id.is_some() == self.display_value.is_some()
-            && self.native_value_sha256.as_deref().is_none_or(valid_digest)
-            && (self.value_is_null == Some(false) || self.native_value_sha256.is_none())
             && self.native_value_type.as_deref().is_none_or(name)
             && (self.value_is_null == Some(false) || self.native_value_type.is_none())
             && self.display_value.as_ref().is_none_or(CatalogExpression::is_valid)
@@ -159,7 +154,6 @@ impl Boundary {
             boundary_id,
             value_is_null: optional_boolean(row, "value_is_null")?,
             native_value_type: optional_text(row, "native_value_type")?,
-            native_value_sha256: optional_text(row, "native_value_sha256")?.map(|value| value.to_ascii_lowercase()),
             display_value: super::expression::decode_using(
                 row,
                 boundary_id.is_some(),
