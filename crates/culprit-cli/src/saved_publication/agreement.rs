@@ -315,6 +315,16 @@ fn documented_query_fields() -> BTreeSet<String> {
     rows.flat_map(|names| names.split('`').skip(1).step_by(2)).map(str::to_string).collect()
 }
 
+/// What an agent gets when it asks a tool about the saved scan.
+async fn ask(server: &CulpritMcp, tool: &str, asks: &Value) -> Value {
+    let mut args = asks.as_object().unwrap().clone();
+    args.insert("connection".into(), json!("demo"));
+    let reply = server.handle("agreement", tool, args).await;
+    let body = &reply.content[0].as_text().unwrap().text;
+    assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
+    serde_json::from_str(body).unwrap()
+}
+
 #[tokio::test]
 async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
     let tools = CulpritMcp::registered_tool_names();
@@ -364,8 +374,11 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
                 Value::Null => ["schema", "name"].map(|field| report["snapshot"]["tables"][0][field].clone()),
                 index => ["schema", "table"].map(|field| index[field].clone()),
             };
-            // By its name alone, because the shared scan of some engines hides the schema.
-            let selector = table[1].clone();
+            // By the name that the list gives it, because an agent has no other.
+            let listed = ask(&server, "schema", &json!({})).await;
+            let mut rows = listed["tables"].as_array().unwrap().iter();
+            let row = rows.find(|row| [&row["schema"], &row["name"]] == table.each_ref());
+            let selector = row.expect("the list has the table")["table"].clone();
             let report = Published { report, app: app.clone(), brief, table };
             for command in [&["top", "demo"][..], &["show", "demo", finding]].into_iter().filter(|_| !original) {
                 let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
@@ -381,13 +394,8 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
                 "waits" if original => vec![],
                 _ => vec![(tool, json!({}))],
             }) {
-                let mut args = asks.as_object().unwrap().clone();
-                args.insert("connection".into(), json!("demo"));
-                let reply = server.handle("agreement", tool, args).await;
-                let body = &reply.content[0].as_text().unwrap().text;
-                assert_ne!(reply.is_error, Some(true), "{tool}: {body}");
+                let answer = ask(&server, tool, &asks).await;
                 let cut = CUTS.iter().find(|(name, _)| name == tool).map(|(_, chars)| (policy, *chars));
-                let answer: Value = serde_json::from_str(body).unwrap();
                 let door = format!("{name}: MCP {tool}, {access:?}");
                 if *tool == "waits" {
                     let mut record = workspace.json(&["--format", "json", "waits", "demo"]).await;
