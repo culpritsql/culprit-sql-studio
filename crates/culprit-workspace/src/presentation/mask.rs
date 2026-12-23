@@ -351,8 +351,7 @@ pub fn project_jobs_section(
         *observation_key = masker.mask(SensitiveKind::ObservationId, observation_key);
         project_section_entry(entry, policy, masker);
         for Metric { label, value, unit, text, key } in metrics {
-            public((value, unit, key));
-            *label = policy.opaque(label).to_owned();
+            public((label, value, unit, key));
             if let Some(raw) = text
                 && !is_exact_measurement(raw)
                 && !is_timestamp(raw)
