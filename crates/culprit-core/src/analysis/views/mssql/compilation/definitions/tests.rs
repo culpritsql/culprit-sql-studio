@@ -365,7 +365,7 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     let mut noncanonical = fixture.definitions[0].clone();
     let text = "SELECT id FROM dbo.original_compile_input WHERE tenant_id=81724 OPTION(RECOMPILE)";
     assert_eq!(noncanonical.sql.recompile_on_execution(), Some(true));
-    crate::analysis::views::mssql::restore_raw_statement(&mut noncanonical.sql, text);
+    culprit_mssql::test_support::restore_raw_statement(&mut noncanonical.sql, text);
     assert!(noncanonical.is_valid());
     let record = TelemetryRecord::QueryDefinition(noncanonical.clone());
     let canonical = {

@@ -46,14 +46,3 @@ pub mod suspect_pages;
 pub mod table_catalog;
 pub mod tempdb_metadata_memory;
 pub mod tuning;
-
-/// Simulate a producer stamping the original SQL and matching digest without changing the ingress facts.
-#[cfg(test)]
-fn restore_raw_statement(payload: &mut culprit_model::plan::DefinitionPayload, raw: &str) {
-    let culprit_model::plan::DefinitionPayload::Available { text, sha256, .. } = payload else {
-        panic!("fixture requires an available statement")
-    };
-    assert_ne!(text.as_str(), raw, "fixture must exercise SQL redaction");
-    *text = raw.into();
-    *sha256 = culprit_model::Digest::sha256(raw.as_bytes());
-}

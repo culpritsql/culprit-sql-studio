@@ -1,23 +1,27 @@
-use super::{
-    MssqlPageTaskHolder, MssqlPageTaskHolderPoint, ObservedWaitResource, PageTaskHolderFocus,
-    PageTaskHolderObservation, SourceState, WaitResourceKind, source, t,
-};
-use culprit_model::{
-    identity::NativeIdentity,
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
-use culprit_mssql::request_work::page_waits::holders::PageTaskHolderTargetCheck;
-use culprit_mssql::request_work::page_waits::report::holders::PageTaskHolderBound;
-use culprit_mssql::request_work::page_waits::report::holders::explain_task_holders;
-use culprit_mssql::request_work::page_waits::{
+//! The task that holds the page a parallel worker waits for.
+use super::{source, writers};
+use crate::activity::MssqlActivityPoint;
+use crate::request_work::page_waits::{
     MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState,
-    holders::{MssqlPageTaskIdentity, PageTaskHolderRelation},
+    focus::holders::PageTaskHolderFocus,
+    holders::{
+        MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, NativeHolderObservation,
+        PageTaskHolderRelation, PageTaskHolderTargetCheck,
+    },
+    report::holders::explain_task_holders,
     writers::PageWriterTargetState,
 };
+use culprit_model::{
+    NativeIdentity, SourceState,
+    plan::{DefinitionPayload, PayloadUnavailable},
+    t,
+    wait_resources::{ObservedWaitResource, WaitResourceKind},
+};
+use culprit_mssql_portable::reports::page_holders::PageTaskHolderBound;
 use culprit_protocol::{NativeReadContext, NativeRecordIdentity};
 
-fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservation) {
-    let (writer, mut context, value) = super::writers::fixture();
+fn fixture() -> (PageTaskHolderFocus<MssqlActivityPoint>, NativeReadContext, NativeHolderObservation) {
+    let (writer, mut context, value) = writers::fixture();
     let mut page = *value.page.unwrap();
     let task = MssqlPageTaskWait {
         observed_at: page.observed_from.clone(),
@@ -77,7 +81,7 @@ fn fixture() -> (PageTaskHolderFocus, NativeReadContext, PageTaskHolderObservati
     after.observed_at = "2026-11-13T10:01:00.95Z".into();
     let mut after_task = task;
     after_task.observed_at = after.observed_at.clone();
-    let row = PageTaskHolderObservation {
+    let row = NativeHolderObservation {
         observed_from: context.observed_from.clone(),
         observed_until: context.observed_until.clone(),
         focus_key: focus.key().unwrap(),
@@ -118,7 +122,7 @@ fn an_owner_change_preserves_both_exact_generations_instead_of_summing_or_dedupl
     let (focus, context, mut row) = fixture();
     row.after.holder.request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "native-request-2".into();
     let report = explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
-    let incident = culprit_mssql::request_work::page_waits::report::incident::holders(
+    let incident = crate::request_work::page_waits::report::incident::holders(
         &focus,
         &context,
         &row,
@@ -127,7 +131,7 @@ fn an_owner_change_preserves_both_exact_generations_instead_of_summing_or_dedupl
     .unwrap();
     assert_eq!(incident.culprits.len(), 2);
     for (actor, entry) in incident.culprits.iter().zip(&report.entries) {
-        let culprit_mssql::request_work::participant::RequestParticipant::Actor { request, role } = actor else {
+        let crate::request_work::participant::RequestParticipant::Actor { request, role } = actor else {
             panic!("a current statement cannot establish task ownership")
         };
         assert_eq!(*role, culprit_model::derived_diagnosis::DerivedCausalRoleKind::NativeReportedTaskHolder);

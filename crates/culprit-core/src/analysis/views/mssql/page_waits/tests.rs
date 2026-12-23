@@ -1,104 +1,32 @@
 use super::explain;
-use crate::telemetry::*;
-use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_model::t;
+use crate::PageWaitActivityEvidence;
+use crate::telemetry::NativeDataset;
+use crate::telemetry::{
+    ActivityFrameEvidence, ActivityFrameRow, ActivityObservation, ActivityRequestFocus, ActivitySessionContext,
+    ActivityWaitFocus, ActivityWaitFocusResult, CollectionDescription, PageWaitObservation, SnapshotDataset,
+    SourceObservation, StateSnapshotDescription, TelemetryRecord,
+};
+use culprit_model::error::Result;
 use culprit_model::{
-    coverage::{SourceOutcome, SourceState},
-    wait_resources::{ObservedWaitResource, WaitResourceKind},
+    CaptureIdentity, CaptureRevision, NativeActivityIdentity,
+    coverage::StateSourceCoverage,
+    identity::{NativeIdentity, SessionLifecycle, SharedResourceIdentity, SharedResourceKind},
+    plan::{DefinitionPayload, PayloadUnavailable, digest},
+    time::SourceContinuity,
 };
-use culprit_mssql::request_work::page_waits::PageScopeAdmission;
+use culprit_model::{SourceOutcome, SourceState, t, wait_resources::WaitResourceKind};
+use culprit_mssql::request_work::page_waits::report::PageWaitReport;
 use culprit_mssql::request_work::page_waits::{
-    MAX_PAGE_WAIT_OBSERVATIONS, PageWaitAddress, PageWaitRecheck, PageWaitRelation, PageWaitRequestState,
-    PageWaitResolution,
+    MssqlPageTaskWait, PageWaitRelation, PageWaitRequestState, PageWaitResolution,
 };
-use culprit_mssql::request_work::page_waits::{MappedPageTarget, PageTargetScope};
-use culprit_mssql_portable::reports::page_waits::{
-    PageHeaderFacts, PageTargetIdentityBasis, PageWaitObject, PageWaitTargetKind,
+use culprit_mssql::test_support::page_waits::waiting as observation;
+use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
+use culprit_protocol::{
+    ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition,
 };
-use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
-use serde_json::json;
-mod holders;
-mod index_operations;
-mod leaf_position;
-mod participation;
-mod writers;
 
-pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObservation {
-    let resource = ObservedWaitResource {
-        kind,
-        native: NativeIdentity::new("7:1:4144").qualified("source", "native-request-wait-resource"),
-    };
-    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
-    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-    let owner = roster.require(&engine_id).unwrap();
-    let statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
-        "SELECT payload FROM app.orders WHERE customer=9264",
-        owner.grammar(),
-    );
-    let request=serde_json::from_value(json!({
-        "key":{"session":{"id":session,"generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"native-request-1"}},
-        "blocking_status":"known","idle":false,"scope":"request-database","state":"suspended","database":"shop",
-        "open_transactions":0,"session_counters":{},"request_counters":{},
-        "client":{"application":"private-app-label"},
-        "wait":{"native_type":if kind==WaitResourceKind::MemoryPage {"PAGELATCH_EX"} else {"PAGEIOLATCH_SH"},
-            "elapsed_ms":"1","owners":[{"kind":"unknown","native_id":"-5","reason":"untracked-latch"}],
-            "identified_resources":[resource.clone()]},
-        "statement":statement
-    })).unwrap();
-    let row = PageWaitObservation {
-        task_wait: None,
-        source: crate::source_id::PAGE_WAIT_TARGETS.into(),
-        observed_from: "2026-11-13T10:00:00.1Z".into(),
-        observed_until: "2026-11-13T10:00:00.9Z".into(),
-        request,
-        before_check: Some(PageWaitRecheck {
-            observed_at: "2026-11-13T10:00:00.2Z".into(),
-            request: PageWaitRequestState::SameStatement,
-            wait: PageWaitRelation::OriginalObserved,
-        }),
-        after_check: Some(PageWaitRecheck {
-            observed_at: "2026-11-13T10:00:00.8Z".into(),
-            request: PageWaitRequestState::SameStatement,
-            wait: PageWaitRelation::OriginalObserved,
-        }),
-        statement_identity: Some(NativeIdentity::new("native-handle").qualified("statement_start_offset", "0")),
-        plan_identity: None,
-        index_operations: None,
-        resource,
-        observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
-        resolution: PageWaitResolution::ObservedAtBothBounds,
-        target: Some(Box::new(MappedPageTarget {
-            scope: PageTargetScope::RequestDatabase,
-            identity_basis: PageTargetIdentityBasis::LocalDatabaseFileEpoch,
-            database: NativeIdentity::new("7").qualified("instance_epoch", "native-epoch"),
-            file: NativeIdentity::new("native-file-guid"),
-            header: PageHeaderFacts {
-                database_id: 7,
-                file_id: 1,
-                page_id: 4144,
-                header_version: Some(1),
-                page_type: Some(1),
-                level: Some(0),
-                object_id: Some("128".into()),
-                index_id: Some("1".into()),
-                partition_id: Some("9007199254740993".into()),
-                allocation_unit_id: None,
-                lsn: None,
-                next_file_id: Some(0),
-                next_page_id: Some(0),
-            },
-            kind: PageWaitTargetKind::IndexLeaf,
-            object: Some(PageWaitObject {
-                native: NativeIdentity::new("128"),
-                schema: "app".into(),
-                name: "orders".into(),
-                index_name: Some("ix_orders".into()),
-            }),
-        })),
-    };
-    assert!(row.is_valid());
-    row
-}
 fn source(state: SourceState) -> SourceOutcome {
     SourceOutcome {
         source: culprit_model::SourceId::parse(crate::source_id::PAGE_WAIT_TARGETS).expect("a valid source identifier"),
@@ -107,409 +35,713 @@ fn source(state: SourceState) -> SourceOutcome {
     }
 }
 
-#[test]
-fn same_page_waiting_requests_stay_distinct_and_never_acquire_latch_or_sql_ownership() {
-    let first = observation("61", WaitResourceKind::MemoryPage);
-    let second = observation("62", WaitResourceKind::MemoryPage);
-    let report = explain(
-        &[&first, &second],
-        Some(&source(SourceState::Partial)),
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-    )
-    .unwrap();
-    assert_eq!(report.entries.len(), 2);
-    assert_ne!(report.entries[0].observation_key, report.entries[1].observation_key);
-    assert_eq!(report.entries[0].request_key, first.request.key);
-    assert_eq!(report.entries[1].request_key, second.request.key);
-    assert_eq!(report.entries[0].resource.native.id, "7:1:4144");
-    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
-    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.bounds")));
-    assert!(report.entries[0].explanation.contains("app.orders"));
-    let rendered = serde_json::to_string(&report).unwrap();
-    for private in ["SELECT payload", "9264", "private-app-label", "9007199254740993"] {
-        assert!(!rendered.contains(private));
-    }
-    assert!(
-        first.target.as_ref().unwrap().header.partition_id.as_deref() == Some("9007199254740993"),
-        "large raw facts remain owned by the source row"
-    );
+struct OriginalFrame {
+    source: CollectionDescription,
+    rows: Vec<ActivityObservation>,
+    references: Vec<DiagnosticEvidenceRef>,
+    original: ActivityRequestFocus,
 }
 
-#[test]
-fn io_waits_do_not_become_in_memory_latch_diagnoses_or_a_storage_cause_verdict() {
-    let memory = observation("61", WaitResourceKind::MemoryPage);
-    let io = observation("62", WaitResourceKind::PageIo);
-    let report =
-        explain(&[&memory, &io], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
-    assert_eq!(report.entries[0].title, t!("view.page_waits.memory.title"));
-    assert_eq!(report.entries[1].title, t!("view.page_waits.io.title"));
-    assert!(report.entries[1].explanation.contains(&t!("view.page_waits.io.explanation")));
-    assert_eq!(report.entries[1].investigation, t!("view.page_waits.investigation.io"));
-    assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.leaf_position"));
-}
-
-#[test]
-fn typed_allocation_heap_and_unclassified_targets_permit_only_their_bounded_next_investigation() {
-    for (kind, native_type, level, index, message, investigation) in [
-        (PageWaitTargetKind::Pfs, 11, 0, "0", "view.page_waits.kind.pfs", "view.page_waits.investigation.pfs"),
-        (PageWaitTargetKind::Gam, 8, 0, "0", "view.page_waits.kind.gam", "view.page_waits.investigation.gam"),
-        (PageWaitTargetKind::Sgam, 9, 0, "0", "view.page_waits.kind.sgam", "view.page_waits.investigation.sgam"),
-        (PageWaitTargetKind::Iam, 10, 0, "0", "view.page_waits.kind.iam", "view.page_waits.investigation.iam"),
-        (PageWaitTargetKind::HeapData, 1, 0, "0", "view.page_waits.kind.heap", "view.page_waits.investigation.heap"),
-        (
-            PageWaitTargetKind::Unclassified,
-            99,
-            0,
-            "0",
-            "view.page_waits.kind.unclassified",
-            "view.page_waits.investigation.unclassified",
-        ),
-        (
-            PageWaitTargetKind::IndexBranch,
-            2,
-            1,
-            "1",
-            "view.page_waits.kind.branch",
-            "view.page_waits.investigation.branch",
-        ),
-    ] {
-        let mut row = observation("61", WaitResourceKind::MemoryPage);
-        let target = row.target.as_mut().unwrap();
-        target.kind = kind;
-        target.header.page_type = Some(native_type);
-        target.header.level = Some(level);
-        target.header.index_id = Some(index.into());
-        target.object = None;
-        let report =
-            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-                .unwrap();
-        let entry = &report.entries[0];
-        assert!(entry.explanation.contains(&culprit_model::i18n::t(message, &[])));
-        assert_eq!(entry.investigation, culprit_model::i18n::t(investigation, &[]));
-        assert!(!entry.investigation.contains("ALTER "));
-        assert!(!entry.explanation.contains("app.orders"));
-    }
-}
-
-#[test]
-fn allocation_mechanisms_remain_original_waiter_evidence_after_wait_completion_or_request_disappearance() {
-    for (kind, native_type, investigation) in [
-        (PageWaitTargetKind::Pfs, 11, "view.page_waits.investigation.pfs"),
-        (PageWaitTargetKind::Gam, 8, "view.page_waits.investigation.gam"),
-        (PageWaitTargetKind::Sgam, 9, "view.page_waits.investigation.sgam"),
-        (PageWaitTargetKind::Iam, 10, "view.page_waits.investigation.iam"),
-    ] {
-        for request in [PageWaitRequestState::SameStatement, PageWaitRequestState::Missing] {
-            let mut row = observation("61", WaitResourceKind::MemoryPage);
-            let original = row.request.clone();
-            let target = row.target.as_mut().unwrap();
-            target.kind = kind;
-            target.header.page_type = Some(native_type);
-            target.object = None;
-            let recheck = row.after_check.as_mut().unwrap();
-            recheck.request = request;
-            recheck.wait = if request == PageWaitRequestState::SameStatement {
-                PageWaitRelation::NoLongerObserved
-            } else {
-                row.statement_identity = None;
-                PageWaitRelation::Unqualified
+impl OriginalFrame {
+    fn new(page: &mut PageWaitObservation) -> Self {
+        page.request.statement_identity = page.statement_identity.clone();
+        page.request.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
+            id: "57".into(),
+            generation: Some("2020-01-01T07:00:57.1533333".into()),
+        }];
+        let waiter = page.request.clone();
+        let owners = (0..2).map(|index| {
+            let mut owner = waiter.clone();
+            owner.key.session =
+                NativeActivityIdentity { id: "57".into(), generation: "2020-01-01T07:00:57.1533333".into() };
+            owner.key.request.as_mut().unwrap().id = index.to_string();
+            owner.state = "running".into();
+            owner.command = Some(if index == 0 { "INSERT" } else { "SELECT" }.into());
+            owner.wait = None;
+            owner.statement_identity = Some(NativeIdentity::new(format!("original-owner-statement-{index}")));
+            owner.statement = {
+                let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_model::plan::DefinitionPayload::sql_with_grammar(
+                    "private owner SQL WHERE secret=8821",
+                    owner.grammar(),
+                )
             };
-            let report = explain(
-                &[&row],
-                Some(&source(SourceState::Partial)),
+            owner.request_counters.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(9_007_199_254_740_993));
+            owner
+        });
+        let rows = std::iter::once(waiter.clone()).chain(owners).collect::<Vec<_>>();
+        let source = CollectionDescription {
+            target: culprit_model::identity::DatabaseIdentity::server(
+                culprit_portable_roster::engine_ids::MSSQL,
+                "shop",
+                "fixture.invalid",
+                1433,
                 None,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
             )
-            .unwrap();
-            let entry = &report.entries[0];
-            assert_eq!(entry.request_key, original.key);
-            assert_eq!(row.request, original);
-            assert_eq!(entry.investigation, culprit_model::i18n::t(investigation, &[]));
-            assert_eq!(entry.verify, t!("view.page_waits.verify.allocation"));
-            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
-            assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.source_partial")));
-            let expected_recheck = if request == PageWaitRequestState::Missing {
-                t!("view.page_waits.recheck.missing")
-            } else {
-                t!("view.page_waits.recheck.no_longer_observed")
-            };
-            assert!(entry.explanation.contains(&expected_recheck));
-            assert!(!entry.investigation.contains("ALTER "));
+            .into(),
+            partition: SourcePartition::InstanceLocal {
+                member: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Instance,
+                    namespace: NativeIdentity::new("native-machine"),
+                    native: NativeIdentity::new("native-member"),
+                }),
+                epoch: Some("original-epoch".into()),
+            },
+            source: "original-activity".into(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
+                epoch: Some("original-epoch".into()),
+                database_writable: Some(true),
+                observed_from: "2026-11-13T10:00:00Z".into(),
+                observed_until: "2026-11-13T10:00:00.05Z".into(),
+                at: "2026-11-13T10:00:00.025Z".into(),
+                scope: culprit_model::MeasurementScope::Database,
+                population: ActivityPopulation::ActiveRequestsOpenTransactionsAndBlockers,
+                native_rows: rows.len() as u32,
+                observations: rows.len() as u32,
+                coverage: StateSourceCoverage::collected("original-activity".into(), rows.len() as u32),
+            }),
+        };
+        let capture = CaptureIdentity {
+            observation_id: "original-activity".into(),
+            revision: Some(CaptureRevision {
+                outbox_id: digest(b"outbox"),
+                owner_epoch: "1".into(),
+                sequence: "1".into(),
+            }),
+        };
+        let references = rows
+            .iter()
+            .enumerate()
+            .map(|(ordinal, row)| {
+                let exported = {
+                    let source: &crate::telemetry::CollectionDescription = &source;
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    crate::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::from(row.clone()),
+                        owner,
+                    )
+                }
+                .unwrap();
+                DiagnosticEvidenceRef::from_export(&source, &digest(b"manifest"), &exported, ordinal as u32).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let original = ActivityRequestFocus {
+            parent: references[0].clone(),
+            target: source.target.clone(),
+            partition: source.partition.clone(),
+            database_writable: Some(true),
+            source: source.source.clone(),
+            epoch: "original-epoch".into(),
+            original_observed_at: "2026-11-13T10:00:00.025Z".into(),
+            statement_identity: waiter.statement_identity.clone().unwrap(),
+            original: waiter,
+        };
+        Self { source, rows, references, original }
+    }
+
+    fn borrowed(&self) -> Vec<ActivityFrameRow<'_>> {
+        self.rows
+            .iter()
+            .zip(&self.references)
+            .map(|(observation, reference)| ActivityFrameRow { observation, reference: Some(reference) })
+            .collect()
+    }
+
+    fn page_source(&self, page: &PageWaitObservation) -> CollectionDescription {
+        CollectionDescription {
+            target: self.source.target.clone(),
+            partition: self.source.partition.clone(),
+            source: page.source.clone(),
+            continuity: SourceContinuity::Unverified,
+            observation: SourceObservation::Snapshot {
+                snapshot: StateSnapshotDescription {
+                    dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::PageWaitTargets)),
+                    observed_from: page.observed_from.clone(),
+                    observed_until: page.observed_until.clone(),
+                    records: 1,
+                    sources: vec![StateSourceCoverage::observed(page.source.clone(), 1, false)],
+                },
+                header: None,
+                scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                    database_writable: None,
+                    original_activity: None,
+                })),
+            },
         }
     }
-}
 
-#[test]
-fn page_io_on_allocation_maps_stays_a_storage_investigation_and_changed_mapping_stays_unresolved() {
-    for (kind, native_type) in [
-        (PageWaitTargetKind::Pfs, 11),
-        (PageWaitTargetKind::Gam, 8),
-        (PageWaitTargetKind::Sgam, 9),
-        (PageWaitTargetKind::Iam, 10),
-    ] {
-        let mut row = observation("61", WaitResourceKind::PageIo);
-        let target = row.target.as_mut().unwrap();
-        target.kind = kind;
-        target.header.page_type = Some(native_type);
-        let report =
-            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
+    fn rebind(&mut self) {
+        let capture = self.references[0].capture.clone();
+        let manifest = self.references[0].manifest_sha256.clone();
+        self.references = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(ordinal, row)| {
+                let exported = {
+                    let source: &crate::telemetry::CollectionDescription = &self.source;
+                    let roster = culprit_portable_roster::builtin_subset(&[source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    crate::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::from(row.clone()),
+                        owner,
+                    )
+                }
                 .unwrap();
-        assert_eq!(report.entries[0].title, t!("view.page_waits.io.title"));
-        assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.io"));
-        assert_eq!(report.entries[0].verify, t!("view.page_waits.verify"));
-
-        row.target = None;
-        row.resolution = PageWaitResolution::ChangedMetadata;
-        row.after_check.as_mut().unwrap().wait = PageWaitRelation::NoLongerObserved;
-        let report = explain(
-            &[&row],
-            Some(&source(SourceState::Partial)),
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
-        assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unresolved"));
-        assert!(report.entries[0].explanation.contains(&t!("view.page_waits.unresolved.changed_metadata")));
+                DiagnosticEvidenceRef::from_export(&self.source, &manifest, &exported, ordinal as u32).unwrap()
+            })
+            .collect();
+        self.original.parent = self.references[0].clone();
+        self.original.original = self.rows[0].clone();
+        self.original.statement_identity = self.rows[0].statement_identity.clone().unwrap();
     }
-}
 
-#[test]
-fn a_contradictory_native_header_cannot_enter_a_mechanism_specific_explanation() {
-    let mut row = observation("61", WaitResourceKind::MemoryPage);
-    row.target.as_mut().unwrap().kind = PageWaitTargetKind::Pfs;
-    assert!(
-        explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err(),
-        "an ordinary index data page cannot acquire PFS advice"
-    );
-    let target = row.target.as_mut().unwrap();
-    target.header.page_type = Some(11);
-    target.header.header_version = Some(42);
-    assert!(
-        explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err(),
-        "a future format cannot inherit the known PFS interpretation"
-    );
-    row.target.as_mut().unwrap().kind = PageWaitTargetKind::Unclassified;
-    let report =
-        explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .unwrap();
-    assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.unclassified"));
-    assert!(report.entries[0].explanation.contains(&t!("view.page_waits.kind.unclassified")));
-}
-
-#[test]
-fn later_wait_completion_or_a_changed_request_never_rewrites_original_participant_or_current_header_evidence() {
-    for (request, wait, key) in [
-        (
-            PageWaitRequestState::SameStatement,
-            PageWaitRelation::NoLongerObserved,
-            "view.page_waits.recheck.no_longer_observed",
-        ),
-        (PageWaitRequestState::SameStatement, PageWaitRelation::Different, "view.page_waits.recheck.different"),
-        (PageWaitRequestState::Missing, PageWaitRelation::Unqualified, "view.page_waits.recheck.missing"),
-        (PageWaitRequestState::Changed, PageWaitRelation::Unqualified, "view.page_waits.recheck.changed"),
-    ] {
-        let mut row = observation("61", WaitResourceKind::MemoryPage);
-        let original = row.request.clone();
-        row.after_check.as_mut().unwrap().request = request;
-        row.after_check.as_mut().unwrap().wait = wait;
-        if request != PageWaitRequestState::SameStatement {
-            row.statement_identity = None;
-        }
-        let report =
-            explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-                .unwrap();
-        assert!(report.entries[0].explanation.contains(&culprit_model::i18n::t(key, &[])));
-        assert!(report.entries[0].explanation.contains("app.orders"));
-        assert_eq!(row.request, original);
-        assert_eq!(report.entries[0].resource, row.resource);
+    fn empty_focus(
+        &self,
+        page: &PageWaitObservation,
+        request: PageWaitRequestState,
+        wait: PageWaitRelation,
+    ) -> CollectionDescription {
+        let mut source = self.page_source(page);
+        let SourceObservation::Snapshot {
+            mut snapshot,
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        } = source.observation
+        else {
+            unreachable!()
+        };
+        snapshot.records = 0;
+        snapshot.sources[0] = StateSourceCoverage::observed(page.source.clone(), 0, false);
+        let observed_from = snapshot.observed_from.clone();
+        let observed_until = snapshot.observed_until.clone();
+        source.observation = SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope {
+                result: Box::new(ActivityWaitFocusResult {
+                    focus: ActivityWaitFocus { participant: self.original.clone(), resource: page.resource.clone() },
+                    observed_from,
+                    observed_until,
+                    source: FocusSourceState::Matched,
+                    request,
+                    wait,
+                }),
+            })),
+        };
+        source
     }
-}
 
-#[test]
-fn empty_partial_unavailable_and_unknown_sources_never_establish_absence_of_parallel_waits() {
-    for state in [SourceState::Empty, SourceState::Partial, SourceState::Unavailable, SourceState::NotApplicable] {
-        let mut native = source(state);
-        native.reason = Some("native visibility unavailable".into());
-        let report = explain(
-            &[],
-            Some(&native),
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
-        )
-        .unwrap();
-        assert!(report.entries.is_empty());
-        assert_eq!(report.summary, t!("view.page_waits.summary.empty"));
-        assert_eq!(report.source_state, Some(state));
-        assert_eq!(report.source_reason.as_deref(), native.reason_text());
-    }
-    let report =
-        explain(&[], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();
-    assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.source_unknown")));
-}
-
-#[test]
-fn malformed_rows_conflicting_coverage_and_duplicate_request_resources_cannot_enter_the_view() {
-    let row = observation("61", WaitResourceKind::MemoryPage);
-    assert!(
-        explain(&[&row, &row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err()
-    );
-    for state in [SourceState::Empty, SourceState::Unavailable, SourceState::NotApplicable] {
-        assert!(
-            explain(
-                &[&row],
-                Some(&source(state)),
-                None,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err()
-        );
-    }
-    assert!(
+    fn empty_report(
+        &self,
+        page_source: &CollectionDescription,
+        rows: &[ActivityFrameRow<'_>],
+        complete: bool,
+    ) -> Result<PageWaitReport> {
+        let frame = ActivityFrameEvidence::new(&self.source, rows, complete)?;
+        let SourceObservation::Snapshot {
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
+            ..
+        } = &page_source.observation
+        else {
+            unreachable!()
+        };
         explain(
             &[],
-            Some(&source(SourceState::Collected)),
-            None,
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
+            Some(&source(SourceState::Partial)),
+            Some(PageWaitActivityEvidence::Focused {
+                source: page_source,
+                original: result.focus.participant(),
+                frame: &frame,
+            }),
+            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
         )
-        .is_err()
-    );
-    let mut wrong = source(SourceState::Partial);
-    wrong.source = culprit_model::SourceId::parse("a different native source").expect("valid fixture identifier");
-    assert!(
-        explain(&[&row], Some(&wrong), None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err()
-    );
-    let mut changed = row.clone();
-    changed.request.wait = None;
-    assert!(
-        explain(&[&changed], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err()
-    );
-    let too_many = vec![&row; MAX_PAGE_WAIT_OBSERVATIONS + 1];
-    assert!(
-        explain(&too_many, None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-            .is_err()
-    );
-}
-
-#[test]
-fn explanations_localize_without_reinterpreting_the_native_wait_or_catalog_name() {
-    let row = observation("61", WaitResourceKind::MemoryPage);
-    for language in ["en", "es", "fr", "de"] {
-        culprit_model::i18n::scope(language, || {
-            let report =
-                explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
-                    .unwrap();
-            assert_eq!(report.title, t!("view.page_waits.title"));
-            assert!(report.entries[0].explanation.contains("ix_orders"));
-            assert_eq!(report.entries[0].request_key, row.request.key);
-            assert_eq!(report.entries[0].resource, row.resource);
-        });
     }
 }
 
 #[test]
-fn another_page_header_or_missing_observed_address_cannot_be_explained_as_this_wait_target() {
-    for field in ["database", "file", "page", "missing-address"] {
-        let mut row = observation("61", WaitResourceKind::MemoryPage);
-        match field {
-            "database" => row.target.as_mut().unwrap().header.database_id = 99,
-            "file" => row.target.as_mut().unwrap().header.file_id = 99,
-            "page" => row.target.as_mut().unwrap().header.page_id = 99,
-            "missing-address" => row.observed_address = None,
-            _ => unreachable!(),
-        }
-        assert!(
-            explain(
-                &[&row],
-                Some(&source(SourceState::Collected)),
-                None,
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)
-            )
-            .is_err(),
-            "{field}"
-        );
-    }
-}
-
-#[test]
-fn undecoded_native_wait_address_preserves_the_original_participant_without_an_object_mapping() {
-    let mut row = observation("61", WaitResourceKind::MemoryPage);
-    row.resource.native.id = "opaque-unrecognized-page".into();
-    row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
-    row.observed_address = None;
-    row.target = None;
-    row.resolution = PageWaitResolution::UnrecognizedAddress;
+fn authenticated_original_frame_exposes_all_mars_commands_as_historical_session_context_without_sql_or_costs() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let original = OriginalFrame::new(&mut page);
+    let frame = ActivityFrameEvidence::new(&original.source, &original.borrowed(), true).unwrap();
+    let page_source = original.page_source(&page);
     let report = explain(
-        &[&row],
+        &[&page],
+        Some(&source(SourceState::Partial)),
+        Some(PageWaitActivityEvidence::Focused { source: &page_source, original: &original.original, frame: &frame }),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
+    let entry = &report.entries[0];
+    assert_eq!(entry.blocking.contexts.len(), 2);
+    assert_eq!(entry.blocking.references().cloned().collect::<Vec<_>>(), original.references[1..]);
+    assert_eq!(entry.blocking.contexts[0].command.as_deref(), Some("INSERT"));
+    assert_eq!(entry.blocking.contexts[1].command.as_deref(), Some("SELECT"));
+    assert!(entry.explanation.contains(&t!("view.page_waits.blocking.historical")));
+    assert!(entry.explanation.contains(&t!("view.page_waits.blocking.multiple_requests")));
+    let encoded = serde_json::to_string(&report).unwrap();
+    for raw in ["private owner SQL", "secret=8821", "9007199254740993", "private-app-label", "SELECT payload"] {
+        assert!(!encoded.contains(raw), "{raw}");
+    }
+    assert_eq!(entry.blocking.basis.as_ref().unwrap().waiter.evidence.as_ref(), Some(&original.original.parent));
+    assert_eq!(report.source_state, Some(SourceState::Partial));
+}
+
+#[test]
+fn direct_page_sample_without_original_activity_does_not_reconstruct_blocker_context_from_waiter_sql() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let _original = OriginalFrame::new(&mut page);
+    let report = explain(
+        &[&page],
         Some(&source(SourceState::Partial)),
         None,
         crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
     )
     .unwrap();
-    assert_eq!(report.entries.len(), 1);
-    assert_eq!(report.entries[0].request_key, row.request.key);
-    assert_eq!(report.entries[0].resource, row.resource);
-    assert!(!report.entries[0].explanation.contains("ix_orders"));
+    let entry = &report.entries[0];
+    assert!(entry.blocking.contexts.is_empty());
+    assert!(entry.blocking.basis.is_none());
+    assert_eq!(entry.blocking.issues, [PageWaitBlockingIssue::FrameUnavailable]);
+    assert!(entry.explanation.contains(&t!("view.page_waits.blocking.frame_unavailable")));
+    assert_eq!(entry.request_key, page.request.key);
+    assert!(report.recorded_incident.is_none());
 }
 
 #[test]
-fn shared_tempdb_system_catalog_latch_distinguishes_metadata_contention_from_leaf_and_bitmap_waits() {
-    let mut row = observation("61", WaitResourceKind::MemoryPage);
-    row.resource.native.id = "2:1:3".into();
-    row.request.wait.as_mut().unwrap().identified_resources = vec![row.resource.clone()];
-    row.observed_address = Some(PageWaitAddress { database_id: 2, file_id: 1, page_id: 3 });
-    let resource = SharedResourceIdentity {
-        engine: culprit_portable_roster::engine_ids::MSSQL,
-        kind: SharedResourceKind::Instance,
-        namespace: NativeIdentity::new("controlled-tempdb-machine"),
-        native: NativeIdentity::new("controlled-tempdb-instance"),
-    };
-    let scope = PageTargetScope::SharedResource {
-        context: Box::new(NativeReadContext {
-            target: CollectionTarget::Shared(resource.clone()),
-            partition: SourcePartition::InstanceLocal { member: Some(resource), epoch: Some("native-epoch".into()) },
-            observed_from: row.observed_from.clone(),
-            observed_until: row.observed_until.clone(),
-            database_writable: None,
-        }),
-    };
-    let (database, file) = scope
-        .bind_identities(
-            NativeIdentity::new("2").qualified("instance_epoch", "native-epoch"),
-            NativeIdentity::new("1").qualified("instance_epoch", "native-epoch"),
+fn changed_and_ended_focus_keeps_only_the_authenticated_original_waiter_and_recorded_sql() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let original = OriginalFrame::new(&mut page);
+    let retained = original.rows.clone();
+    page.request.statement = {
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
+            "SELECT replacement_current_statement_canary",
+            owner.grammar(),
         )
-        .unwrap();
-    let target = row.target.as_mut().unwrap();
-    target.scope = scope;
-    target.database = database;
-    target.file = file;
-    target.header.database_id = 2;
-    target.header.file_id = 1;
-    target.header.page_id = 3;
-    target.header.object_id = Some("34".into());
-    target.object = Some(PageWaitObject {
-        native: NativeIdentity::new("34"),
-        schema: "sys".into(),
-        name: "sysschobjs".into(),
-        index_name: Some("clst".into()),
-    });
-    assert!(row.is_valid());
-    let report = explain(
-        &[&row],
-        Some(&source(SourceState::Collected)),
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    };
+    for (request, wait) in [
+        (PageWaitRequestState::Missing, PageWaitRelation::Unqualified),
+        (PageWaitRequestState::Changed, PageWaitRelation::Unqualified),
+        (PageWaitRequestState::SameStatement, PageWaitRelation::NoLongerObserved),
+    ] {
+        let source = original.empty_focus(&page, request, wait);
+        let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
+        let incident = report.recorded_incident.as_ref().unwrap();
+        assert_eq!(incident.original, original.references[0]);
+        assert_eq!(incident.observed_at, original.original.original_observed_at);
+        assert_eq!(incident.request, original.rows[0].key);
+        assert_eq!(incident.resource, page.resource);
+        assert_eq!(incident.sql, original.rows[0].statement);
+        assert_eq!(incident.client, original.rows[0].client);
+        assert!(report.entries.is_empty());
+        assert_eq!(report.summary, t!("view.page_waits.summary.empty"));
+        assert!(report.limitations.iter().any(|text| text.as_str() == t!("view.page_waits.limit.ownership")));
+        let encoded = serde_json::to_string(&report).unwrap();
+        assert!(!encoded.contains("replacement_current_statement_canary"));
+        assert!(!encoded.contains("private owner SQL"));
+    }
+    assert_eq!(original.rows, retained);
+}
+
+#[test]
+fn recorded_incident_preserves_each_original_sql_unavailability_reason() {
+    for reason in [
+        PayloadUnavailable::NotCollected,
+        PayloadUnavailable::Missing,
+        PayloadUnavailable::Restricted,
+        PayloadUnavailable::Encrypted,
+        PayloadUnavailable::Oversized,
+        PayloadUnavailable::RedactionFailed,
+        PayloadUnavailable::SourceUnavailable,
+    ] {
+        let mut page = observation("61", WaitResourceKind::MemoryPage);
+        let mut original = OriginalFrame::new(&mut page);
+        original.rows[0].statement = DefinitionPayload::Unavailable { reason };
+        original.rebind();
+        let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+        let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
+        assert_eq!(report.recorded_incident.unwrap().sql, DefinitionPayload::Unavailable { reason });
+    }
+}
+
+#[test]
+fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_redaction_and_receipt() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let mut original = OriginalFrame::new(&mut page);
+    let text = "SELECT payload FROM app.orders WHERE customer=N'private-recorded-value-canary'";
+    let owner = crate::analysis::test_access(&original.source.target.engine()).resolved();
+    let canonical_statement = DefinitionPayload::sql_with_grammar(text, owner.grammar());
+    let mut supplied = canonical_statement.clone();
+    culprit_mssql::test_support::restore_raw_statement(&mut supplied, text);
+    original.rows[0].statement = supplied;
+    original.rebind();
+    let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+    assert!(original.empty_report(&source, &original.borrowed(), true).is_err());
+    let exported = crate::telemetry::ExportedRecord::new_in(
+        &original.source,
+        &original.references[0].capture,
+        TelemetryRecord::from(original.rows[0].clone()),
+        owner,
     )
     .unwrap();
-    assert_eq!(report.entries.len(), 1);
-    assert!(report.entries[0].explanation.contains("sys.sysschobjs"));
-    assert!(report.entries[0].explanation.contains("object-metadata latch contention"));
-    assert_eq!(report.entries[0].investigation, t!("view.page_waits.investigation.tempdb_catalog"));
-    assert_eq!(report.entries[0].verify, t!("view.page_waits.verify.tempdb_catalog"));
+    let TelemetryRecord::Activity(canonical) = exported.record else { unreachable!() };
+    original.rows[0] = *canonical;
+    original.rebind();
+    let body = original.rows[0].clone();
+    let receipt = original.references[0].clone();
+    let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+    let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
+    let incident = report.recorded_incident.unwrap();
+    assert_eq!(incident.sql, canonical_statement);
+    assert!(!serde_json::to_string(&incident).unwrap().contains("private-recorded-value-canary"));
+    assert_eq!(incident.original, receipt);
+    assert_eq!(original.rows[0], body);
+}
+
+#[test]
+fn incomplete_original_bodies_and_partial_native_populations_do_not_supply_recorded_sql() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let mut original = OriginalFrame::new(&mut page);
+    let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+    let rows = original.borrowed();
+    for retained in [&rows[..], &rows[1..], &rows[0..0]] {
+        let report = original.empty_report(&source, retained, false).unwrap();
+        assert!(report.recorded_incident.is_none());
+        assert!(report.entries.is_empty());
+    }
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut original.source.observation
+    else {
+        unreachable!()
+    };
+    native.coverage.state = SourceState::Partial;
+    native.coverage.complete_scope = false;
+    original.rebind();
+    let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+    assert!(original.empty_report(&source, &original.borrowed(), true).unwrap().recorded_incident.is_none());
+}
+
+#[test]
+fn a_negative_mars_peer_withdraws_recorded_sql_only_for_its_exact_original_session_generation() {
+    for same_session in [true, false] {
+        let mut page = observation("61", WaitResourceKind::MemoryPage);
+        let mut original = OriginalFrame::new(&mut page);
+        let mut peer = original.rows[0].clone();
+        peer.key.request.as_mut().unwrap().id = "99".into();
+        if !same_session {
+            peer.key.session.id = "99".into();
+        }
+        peer.session_context = Some(Box::new(ActivitySessionContext {
+            lifecycle: SessionLifecycle::PoolResetPrelogin,
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: None,
+        }));
+        original.rows[1] = peer;
+        original.rebind();
+        let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+        let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
+        assert_eq!(report.recorded_incident.is_none(), same_session);
+    }
+}
+
+#[test]
+fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter() {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let original = OriginalFrame::new(&mut page);
+    let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
+    for field in ["capture", "manifest", "scope", "request", "statement", "sql"] {
+        let mut changed = source.clone();
+        let SourceObservation::Snapshot {
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FocusedPageWaitScope { result, .. })),
+            ..
+        } = &mut changed.observation
+        else {
+            unreachable!()
+        };
+        let focus = result.focus.participant_mut();
+        match field {
+            "capture" => focus.parent.capture.observation_id = "foreign-original-capture".into(),
+            "manifest" => focus.parent.manifest_sha256 = digest(b"foreign manifest"),
+            "scope" => focus.parent.source_scope_id = digest(b"foreign source scope"),
+            "request" => focus.original.key.request.as_mut().unwrap().generation = "reused-native-request".into(),
+            "statement" => focus.statement_identity = NativeIdentity::new("different-native-statement"),
+            _ => {
+                focus.original.statement = {
+                    let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_model::plan::DefinitionPayload::sql_with_grammar("SELECT forged_focus_sql", owner.grammar())
+                }
+            }
+        }
+        assert!(original.empty_report(&changed, &original.borrowed(), true).is_err(), "{field}");
+    }
+}
+
+fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObservation) {
+    let mut page = observation("61", WaitResourceKind::MemoryPage);
+    let mut original = OriginalFrame::new(&mut page);
+    original.rows[0].statement = {
+        let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_model::plan::DefinitionPayload::sql_with_grammar(
+            "SELECT earlier_recorded_request WHERE account=9264",
+            owner.grammar(),
+        )
+    };
+    let wait = original.rows[0].wait.as_mut().unwrap();
+    wait.native_type = Some("LCK_M_X".into());
+    wait.identified_resources = vec![culprit_model::wait_resources::ObservedWaitResource {
+        kind: WaitResourceKind::DataLock,
+        native: NativeIdentity::new("earlier-lock-resource"),
+    }];
+    original.rebind();
+    page.resource.native =
+        page.resource.native.clone().qualified("source", "sys.dm_os_waiting_tasks.resource_description");
+    page.task_wait = Some(MssqlPageTaskWait {
+        observed_at: page.observed_from.clone(),
+        session_id: 61,
+        request_id: 0,
+        execution_context_id: 1,
+        task_address: "00000000000000AB".into(),
+        wait_type: "PAGELATCH_EX".into(),
+        wait_duration_ms: Some(culprit_model::Counter::new(0)),
+        resource: page.resource.clone(),
+        resource_address: None,
+        blocking_task_address: None,
+        blocking_session_id: None,
+        blocking_execution_context_id: None,
+    });
+    page.statement_identity = None;
+    page.request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    page.after_check.as_mut().unwrap().request = PageWaitRequestState::Changed;
+    page.after_check.as_mut().unwrap().wait = PageWaitRelation::Unqualified;
+    page.resolution = PageWaitResolution::Unavailable;
+    page.target = None;
+    let mut source = original.page_source(&page);
+    let SourceObservation::Snapshot {
+        header: None,
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity,
+                database_writable,
+                ..
+            })),
+        ..
+    } = &mut source.observation
+    else {
+        unreachable!()
+    };
+    *original_activity = Some(original.references[0].capture_ref());
+    *database_writable = Some(true);
+    assert!(crate::telemetry::page_wait_fits_source(&page, &source));
+    (original, source, page)
+}
+
+fn explain_tasks(
+    original: &OriginalFrame,
+    source_description: &CollectionDescription,
+    pages: &[&PageWaitObservation],
+    rows: &[ActivityFrameRow<'_>],
+    complete: bool,
+) -> Result<PageWaitReport> {
+    let frame = ActivityFrameEvidence::new(&original.source, rows, complete)?;
+    explain(
+        pages,
+        Some(&source(SourceState::Partial)),
+        Some(PageWaitActivityEvidence::Tasks { source: source_description, frame: &frame }),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+}
+
+#[test]
+fn native_task_context_retains_earlier_lock_wait_sql_without_changing_task_time_resource_or_ownership() {
+    for request_state in [PageWaitRequestState::Changed, PageWaitRequestState::Missing] {
+        let (original, source_description, mut page) = paired_task_context();
+        page.after_check.as_mut().unwrap().request = request_state;
+        let report = explain_tasks(&original, &source_description, &[&page], &original.borrowed(), true).unwrap();
+        assert!(report.recorded_incident.is_none());
+        let entry = &report.entries[0];
+        let recorded = entry.recorded_request.as_ref().unwrap();
+        assert_eq!(recorded.observed_at, original.source.observation.activity().unwrap().at);
+        assert_ne!(recorded.observed_at, page.task_wait.as_ref().unwrap().observed_at);
+        assert_eq!(recorded.original, original.references[0]);
+        assert_eq!(recorded.sql, original.rows[0].statement);
+        assert_eq!(recorded.client, original.rows[0].client);
+        assert_eq!(entry.resource, page.resource);
+        assert!(page.statement_identity.is_none() && page.target.is_none());
+        assert!(entry.blocking.basis.is_none());
+        assert!(entry.blocking.reported_owners.is_empty() && entry.blocking.contexts.is_empty());
+        assert_eq!(entry.blocking.issues, [PageWaitBlockingIssue::ParallelTaskUnresolved]);
+        let encoded = serde_json::to_string(&entry).unwrap();
+        for unrelated in ["earlier-lock-resource", "LCK_M_X", "private owner SQL", "request_counters"] {
+            assert!(!encoded.contains(unrelated), "{unrelated}");
+        }
+        assert!(!encoded.contains("9264"));
+    }
+}
+
+#[test]
+fn parallel_task_contexts_bind_their_own_request_receipts_in_one_original_frame() {
+    let (original, mut source_description, page) = paired_task_context();
+    let mut parallel = page.clone();
+    parallel.task_wait.as_mut().unwrap().execution_context_id = 2;
+    parallel.task_wait.as_mut().unwrap().task_address = "00000000000000AC".into();
+    let mut peer = page.clone();
+    peer.request = original.rows[1].clone();
+    peer.task_wait.as_mut().unwrap().session_id = peer.request.key.session.id.parse().unwrap();
+    peer.task_wait.as_mut().unwrap().request_id = peer.request.key.request.as_ref().unwrap().id.parse().unwrap();
+    peer.task_wait.as_mut().unwrap().task_address = "00000000000000AD".into();
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. })),
+    } = &mut source_description.observation
+    else {
+        unreachable!()
+    };
+    snapshot.records = 3;
+    snapshot.sources[0].records = 3;
+    let report =
+        explain_tasks(&original, &source_description, &[&page, &parallel, &peer], &original.borrowed(), true).unwrap();
+    assert_eq!(report.entries.len(), 3);
+    for entry in report.entries {
+        let recorded = entry.recorded_request.unwrap();
+        let index = if entry.request_key == page.request.key { 0 } else { 1 };
+        assert_eq!(recorded.original, original.references[index]);
+        assert_eq!(recorded.sql, original.rows[index].statement);
+        assert_eq!(recorded.request, entry.request_key);
+    }
+}
+
+#[test]
+fn task_recorded_sql_preserves_unavailable_reasons_and_never_uses_later_requester_sql() {
+    for reason in [PayloadUnavailable::NotCollected, PayloadUnavailable::Missing, PayloadUnavailable::Oversized] {
+        let (mut original, source_description, mut page) = paired_task_context();
+        original.rows[0].statement = DefinitionPayload::Unavailable { reason };
+        original.rebind();
+        page.request.statement = {
+            let engine_id = culprit_portable_roster::engine_ids::MSSQL;
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_model::plan::DefinitionPayload::sql_with_grammar(
+                "SELECT later_requester_sql_must_not_be_borrowed",
+                owner.grammar(),
+            )
+        };
+        let report = explain_tasks(&original, &source_description, &[&page], &original.borrowed(), true).unwrap();
+        assert_eq!(report.entries[0].recorded_request.as_ref().unwrap().sql, DefinitionPayload::Unavailable { reason });
+        assert!(!serde_json::to_string(&report).unwrap().contains("later_requester_sql_must_not_be_borrowed"));
+    }
+}
+
+#[test]
+fn task_context_requires_the_actual_complete_original_body_and_never_creates_an_incident_for_no_tasks() {
+    let (original, mut source_description, page) = paired_task_context();
+    for rows in [original.borrowed()[..1].to_vec(), original.borrowed()[1..].to_vec(), vec![]] {
+        let report = explain_tasks(&original, &source_description, &[&page], &rows, false).unwrap();
+        assert_eq!(report.entries.len(), 1);
+        assert!(report.entries[0].recorded_request.is_none());
+    }
+    let (mut limited, mut limited_source, limited_page) = paired_task_context();
+    let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut limited.source.observation
+    else {
+        unreachable!()
+    };
+    native.coverage = StateSourceCoverage::observed(limited.source.source.clone(), limited.rows.len() as u32, false);
+    limited.rebind();
+    let SourceObservation::Snapshot {
+        header: None,
+        scope:
+            Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope {
+                original_activity, ..
+            })),
+        ..
+    } = &mut limited_source.observation
+    else {
+        unreachable!()
+    };
+    *original_activity = Some(limited.references[0].capture_ref());
+    let limited_report = explain_tasks(&limited, &limited_source, &[&limited_page], &limited.borrowed(), true).unwrap();
+    assert!(limited_report.entries[0].recorded_request.is_none());
+    let SourceObservation::Snapshot {
+        snapshot,
+        header: None,
+        scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. })),
+    } = &mut source_description.observation
+    else {
+        unreachable!()
+    };
+    snapshot.records = 0;
+    snapshot.sources[0].records = 0;
+    let report = explain_tasks(&original, &source_description, &[], &original.borrowed(), true).unwrap();
+    assert!(report.entries.is_empty() && report.recorded_incident.is_none());
+}
+
+#[test]
+fn negative_later_task_peers_withdraw_only_their_observed_session_generation_without_merging_workers() {
+    for peer_context in ["same-negative", "other-generation-negative", "nonnegative-worker"] {
+        let (original, mut source_description, page) = paired_task_context();
+        let mut parallel = page.clone();
+        parallel.task_wait.as_mut().unwrap().task_address = "00000000000000AC".into();
+        parallel.task_wait.as_mut().unwrap().execution_context_id = 2;
+        let mut peer = page.clone();
+        peer.task_wait.as_mut().unwrap().task_address = "00000000000000AD".into();
+        peer.task_wait.as_mut().unwrap().request_id = 1;
+        peer.request.key.request.as_mut().unwrap().id = "1".into();
+        if peer_context != "nonnegative-worker" {
+            peer.request.session_context = Some(Box::new(ActivitySessionContext {
+                lifecycle: SessionLifecycle::Connecting,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: None,
+            }));
+        }
+        if peer_context == "other-generation-negative" {
+            peer.request.key.session.generation.push_str("-other-generation");
+        }
+        let SourceObservation::Snapshot {
+            snapshot,
+            header: None,
+            scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitTargetsScope { .. })),
+        } = &mut source_description.observation
+        else {
+            unreachable!()
+        };
+        snapshot.records = 3;
+        snapshot.sources[0].records = 3;
+        let pages = [&page, &parallel, &peer];
+        let report = explain_tasks(&original, &source_description, &pages, &original.borrowed(), true).unwrap();
+        assert_eq!(report.entries.len(), 3);
+        for entry in &report.entries {
+            let retained = pages.iter().find(|page| page.key().unwrap() == entry.observation_key).unwrap();
+            assert_eq!(entry.request_key, retained.request.key);
+            assert_eq!(entry.resource, retained.resource);
+            assert_eq!(entry.task.as_ref().unwrap().task_address, retained.task_wait.as_ref().unwrap().task_address);
+            assert!(entry.blocking.reported_owners.is_empty() && entry.blocking.contexts.is_empty());
+            if entry.request_key == page.request.key {
+                assert_eq!(entry.recorded_request.is_some(), peer_context != "same-negative", "{peer_context}");
+            } else {
+                assert!(entry.recorded_request.is_none());
+            }
+        }
+    }
 }

@@ -1,14 +1,16 @@
 //! A request that waits for a page, with the writers and the task that may hold it.
 use crate::{
-    activity::MssqlActivityPoint,
+    activity::{MssqlActivityPoint, session_context::MssqlSessionContext},
+    catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations},
     read_sources::activity::PAGE_WAIT_TARGETS,
     request_work::{
         original::redact_showplan_payload,
         page_waits::{
             MSSQL_SHARED_TEMPDB_DATABASE_KIND, MSSQL_TEMPDB_PRIMARY_FILE_KIND, MappedPageIdentity, MappedPageTarget,
-            MssqlPageTaskWait, NativePageWait, NativePageWaitSnapshot, PageHeaderFacts, PageScopeAdmission,
-            PageTargetIdentityBasis, PageTargetScope, PageWaitAddress, PageWaitObject, PageWaitRecheck,
-            PageWaitRelation, PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
+            MssqlPageTaskWait, NativePageWait, NativePageWaitSnapshot, PageHeaderFacts, PageIndexOperationRelation,
+            PageIndexOperations, PageScopeAdmission, PageTargetIdentityBasis, PageTargetScope, PageWaitAddress,
+            PageWaitObject, PageWaitObservation, PageWaitRecheck, PageWaitRelation, PageWaitRequest,
+            PageWaitRequestState, PageWaitResolution, PageWaitTargetKind,
             focus::{holders::PageTaskHolderFocus, writers::PageWaitWriterFocus},
             holders::{
                 MssqlPageTaskHolder, MssqlPageTaskHolderPoint, MssqlPageTaskIdentity, NativeHolderObservation,
@@ -22,8 +24,8 @@ use crate::{
     },
 };
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
-    SharedResourceIdentity, SharedResourceKind,
+    ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, Counter, EngineId, NativeActivityIdentity,
+    NativeIdentity, Profile, SharedResourceIdentity, SharedResourceKind,
     identity::DatabaseIdentity,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     wait_resources::{ObservedWaitResource, WaitResourceKind},
@@ -34,10 +36,12 @@ use culprit_protocol::{
     REPRESENTATION_VERSION, SourcePartition, TelemetryStream, UnknownWaitOwner,
     activity::{
         ACTIVITY_SESSIONS_SOURCE, ActivityBlockingStatus, ActivityCounters, ActivityRequestFocus, ActivityWait,
-        ActivityWaitFocus,
+        ActivityWaitFocus, RequestSession,
     },
     batch_id,
 };
+use serde::de::DeserializeOwned;
+use serde_json::json;
 
 pub const SOURCE: &str = PAGE_WAIT_TARGETS.id;
 
@@ -302,6 +306,13 @@ pub fn shared_target(target: &MappedPageTarget, from: &str, until: &str) -> Mapp
     target
 }
 
+/// A host that knows no engine but SQL Server.
+impl RequestSession for MssqlSessionContext {
+    fn profile_for_engine(engine: &EngineId) -> Option<&'static Profile> {
+        (*engine == crate::ID).then_some(&PROFILE)
+    }
+}
+
 /// Session 43 inserts into the index whose page session 42 waits for.
 pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, NativeWriterObservation) {
     let mut page = observation();
@@ -526,6 +537,84 @@ pub fn with_index_operations() -> NativePageWait {
         object: target.object.as_ref().map(|object| object.native.clone()),
         relation: PageIndexOperationRelation::CheckedTarget,
     });
+    assert!(row.is_valid());
+    row
+}
+
+/// A request of the database `shop` that waits for page 4144, with that page read between two checks of the wait.
+pub fn waiting<Request: PageWaitRequest + DeserializeOwned>(
+    session: &str,
+    kind: WaitResourceKind,
+) -> PageWaitObservation<Request> {
+    let resource = ObservedWaitResource {
+        kind,
+        native: NativeIdentity::new("7:1:4144").qualified("source", "native-request-wait-resource"),
+    };
+    let statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM app.orders WHERE customer=9264",
+        PROFILE.grammar(),
+    );
+    let request=serde_json::from_value(json!({
+        "key":{"session":{"id":session,"generation":"2020-01-01T07:00:00.1533333"},"request":{"id":"0","generation":"native-request-1"}},
+        "blocking_status":"known","idle":false,"scope":"request-database","state":"suspended","database":"shop",
+        "open_transactions":0,"session_counters":{},"request_counters":{},
+        "client":{"application":"private-app-label"},
+        "wait":{"native_type":if kind==WaitResourceKind::MemoryPage {"PAGELATCH_EX"} else {"PAGEIOLATCH_SH"},
+            "elapsed_ms":"1","owners":[{"kind":"unknown","native_id":"-5","reason":"untracked-latch"}],
+            "identified_resources":[resource.clone()]},
+        "statement":statement
+    })).unwrap();
+    let row = PageWaitObservation {
+        task_wait: None,
+        source: SOURCE.into(),
+        observed_from: "2026-11-13T10:00:00.1Z".into(),
+        observed_until: "2026-11-13T10:00:00.9Z".into(),
+        request,
+        before_check: Some(PageWaitRecheck {
+            observed_at: "2026-11-13T10:00:00.2Z".into(),
+            request: PageWaitRequestState::SameStatement,
+            wait: PageWaitRelation::OriginalObserved,
+        }),
+        after_check: Some(PageWaitRecheck {
+            observed_at: "2026-11-13T10:00:00.8Z".into(),
+            request: PageWaitRequestState::SameStatement,
+            wait: PageWaitRelation::OriginalObserved,
+        }),
+        statement_identity: Some(NativeIdentity::new("native-handle").qualified("statement_start_offset", "0")),
+        plan_identity: None,
+        index_operations: None,
+        resource,
+        observed_address: Some(PageWaitAddress { database_id: 7, file_id: 1, page_id: 4144 }),
+        resolution: PageWaitResolution::ObservedAtBothBounds,
+        target: Some(Box::new(MappedPageTarget {
+            scope: PageTargetScope::RequestDatabase,
+            identity_basis: PageTargetIdentityBasis::LocalDatabaseFileEpoch,
+            database: NativeIdentity::new("7").qualified("instance_epoch", "native-epoch"),
+            file: NativeIdentity::new("native-file-guid"),
+            header: PageHeaderFacts {
+                database_id: 7,
+                file_id: 1,
+                page_id: 4144,
+                header_version: Some(1),
+                page_type: Some(1),
+                level: Some(0),
+                object_id: Some("128".into()),
+                index_id: Some("1".into()),
+                partition_id: Some("9007199254740993".into()),
+                allocation_unit_id: None,
+                lsn: None,
+                next_file_id: Some(0),
+                next_page_id: Some(0),
+            },
+            kind: PageWaitTargetKind::IndexLeaf,
+            object: Some(PageWaitObject {
+                native: NativeIdentity::new("128"),
+                schema: "app".into(),
+                name: "orders".into(),
+                index_name: Some("ix_orders".into()),
+            }),
+        })),
+    };
     assert!(row.is_valid());
     row
 }

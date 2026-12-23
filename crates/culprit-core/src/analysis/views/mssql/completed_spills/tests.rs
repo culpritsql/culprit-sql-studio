@@ -177,7 +177,7 @@ fn a_valid_unredacted_definition_cannot_borrow_its_redacted_receipt_and_expose_o
     assert!(!preview.contains("9264") && !preview.contains("credential-canary/private/path"));
     definition.change_definition(|row| {
         assert_eq!(row.statement.payload.recompile_on_execution(), Some(false));
-        crate::analysis::views::mssql::restore_raw_statement(&mut row.statement.payload, raw);
+        culprit_mssql::test_support::restore_raw_statement(&mut row.statement.payload, raw);
     });
     assert_eq!(definition.references, canonical_references, "canonicalization retains the original receipt");
     assert!(definition.records[0].is_valid(), "the supplied body has a valid SHA and native shape");

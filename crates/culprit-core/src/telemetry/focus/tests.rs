@@ -826,7 +826,8 @@ fn sql_server_follow_ups_keep_the_request_they_started_from() {
         "the scope names the read, not the label"
     );
 
-    let page = crate::analysis::views::mssql::page_waits::tests::observation("42", WaitResourceKind::MemoryPage);
+    let page: PageWaitObservation =
+        culprit_mssql::test_support::page_waits::waiting("42", WaitResourceKind::MemoryPage);
     let writers = EngineFact::Mssql(MssqlFact::PageWaitWritersSelection(Box::new(PageWaitWriterFocus {
         waiter: wait.clone(),
         page: request.parent.clone(),

@@ -1,16 +1,28 @@
+//! Inserts that meet on the last page of an index.
 use super::{
-    MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeReadContext, PageWaitRequestState, PageWaitWriterFocus,
-    PageWaitWriterObservation, PageWriteOperation, PageWriterRelation, PageWriterTargetState, SourceState,
-    WaitResourceKind, add_candidate, digest, explain_writers, fixture, source, withdraw_generation,
+    super::{index_operations::with_point, source},
+    add_candidate, fixture, withdraw_generation,
 };
-use crate::analysis::views::mssql::page_waits::tests::index_operations;
-use culprit_model::t;
-use culprit_mssql::request_work::page_waits::MappedPageIdentity;
-use culprit_mssql::request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitTargetKind};
+use crate::{
+    activity::MssqlActivityPoint,
+    request_work::page_waits::{
+        MappedPageIdentity, PageIndexOperationRelation, PageIndexOperations, PageWaitRequestState, PageWaitTargetKind,
+        focus::writers::PageWaitWriterFocus,
+        report::writers::{PageWaitWriterReport, explain_writers},
+        writers::{
+            MssqlPageWriteAccess, MssqlPageWritePlanProof, NativeWriterObservation, PageWriteOperation,
+            PageWriterTargetState,
+        },
+    },
+    test_support::request_memory::access,
+};
+use culprit_model::{SourceState, plan::digest, t, wait_resources::WaitResourceKind};
+use culprit_mssql_portable::reports::page_writers::PageWriterRelation;
+use culprit_protocol::NativeReadContext;
 
-fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
+fn end_of_leaf() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, NativeWriterObservation) {
     let (focus, context, mut row) = fixture();
-    let mut point = index_operations::with_point(WaitResourceKind::MemoryPage).index_operations.unwrap();
+    let mut point = with_point(WaitResourceKind::MemoryPage).index_operations.unwrap();
     let page = row.page.as_mut().unwrap();
     let target = page.target.as_ref().unwrap();
     let PageIndexOperations::Observed { object, counters, .. } = &mut point else { unreachable!() };
@@ -23,26 +35,19 @@ fn end_of_leaf() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObser
 }
 
 fn report(
-    focus: &PageWaitWriterFocus,
+    focus: &PageWaitWriterFocus<MssqlActivityPoint>,
     context: &NativeReadContext,
-    row: &PageWaitWriterObservation,
-) -> culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport {
+    row: &NativeWriterObservation,
+) -> PageWaitWriterReport {
     assert!(focus.accepts_observation(context, row), "negative controls must remain valid native evidence");
-    explain_writers(
-        focus,
-        context,
-        Some(row),
-        Some(&source(SourceState::Partial)),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
-    )
-    .unwrap()
+    explain_writers(focus, context, Some(row), Some(&source(SourceState::Partial)), access().resolved()).unwrap()
 }
 
-fn has_candidate(report: &culprit_mssql::request_work::page_waits::report::writers::PageWaitWriterReport) -> bool {
+fn has_candidate(report: &PageWaitWriterReport) -> bool {
     report.entries.iter().any(|entry| entry.explanation.contains(&t!("view.page_writers.insert_hotspot.candidate")))
 }
 
-fn rebind_target(focus: &mut PageWaitWriterFocus, row: &mut PageWaitWriterObservation) {
+fn rebind_target(focus: &mut PageWaitWriterFocus<MssqlActivityPoint>, row: &mut NativeWriterObservation) {
     let page = row.page.as_mut().unwrap();
     let target = page.target.as_ref().unwrap();
     let Some(PageIndexOperations::Observed { object, counters, .. }) = &mut page.index_operations else {
@@ -115,14 +120,7 @@ fn next_links_are_observed_position_only_and_unknown_or_nonterminal_links_keep_g
 #[test]
 fn source_visibility_and_checked_index_incarnation_are_required_without_treating_totals_as_a_rate() {
     let (focus, context, row) = end_of_leaf();
-    let unknown_source = explain_writers(
-        &focus,
-        &context,
-        Some(&row),
-        None,
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
-    )
-    .unwrap();
+    let unknown_source = explain_writers(&focus, &context, Some(&row), None, access().resolved()).unwrap();
     assert!(!has_candidate(&unknown_source));
     for point in [
         None,
@@ -233,14 +231,8 @@ fn lost_current_mapping_never_promotes_historical_end_links_to_a_current_insert_
         assert_eq!(report.original_target.header.next_page_id, Some(0));
     }
     let (focus, context, _) = end_of_leaf();
-    let missing = explain_writers(
-        &focus,
-        &context,
-        None,
-        Some(&source(SourceState::Collected)),
-        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved(),
-    )
-    .unwrap();
+    let missing =
+        explain_writers(&focus, &context, None, Some(&source(SourceState::Collected)), access().resolved()).unwrap();
     assert!(!has_candidate(&missing));
     assert_eq!(missing.source_state, Some(SourceState::Partial));
 }
@@ -285,14 +277,8 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
         let (mut focus, context, row) = end_of_leaf();
         focus.target.object.as_mut().unwrap().native.qualifiers.insert("index_type".into(), index_type.into());
         assert!(
-            explain_writers(
-                &focus,
-                &context,
-                Some(&row),
-                Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
-            )
-            .is_err()
+            explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial)), access().resolved())
+                .is_err()
         );
     }
     for (kind, native_type) in [
@@ -309,14 +295,8 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
         focus.target.object = None;
         assert!(focus.target.is_valid());
         assert!(
-            explain_writers(
-                &focus,
-                &context,
-                Some(&row),
-                Some(&source(SourceState::Partial)),
-                crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
-            )
-            .is_err()
+            explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial)), access().resolved())
+                .is_err()
         );
     }
     let (mut focus, context, row) = end_of_leaf();
@@ -326,14 +306,8 @@ fn allocation_columnstore_unknown_and_io_targets_are_refused_by_the_existing_wri
     wait.native_type = Some("PAGEIOLATCH_SH".into());
     wait.identified_resources[0].kind = WaitResourceKind::PageIo;
     assert!(
-        explain_writers(
-            &focus,
-            &context,
-            Some(&row),
-            Some(&source(SourceState::Partial)),
-            crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL).resolved()
-        )
-        .is_err()
+        explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial)), access().resolved())
+            .is_err()
     );
 }
 

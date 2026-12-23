@@ -1035,7 +1035,8 @@ mod tests {
         use culprit_protocol::{NativeReadContext, SourcePartition};
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut grant = culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
+        let mut grant: crate::telemetry::ExecutionGrantObservation =
+            culprit_mssql::test_support::request_memory::observation("61", ExecutionGrantState::Granted);
         culprit_mssql::test_support::request_memory::associated(&mut grant);
         grant.request.as_mut().unwrap().database = Some(snapshot.server.database.clone());
         snapshot.pressure.get_or_insert_default().native.request_memory = Some(RequestMemorySnapshot {
@@ -1057,7 +1058,8 @@ mod tests {
             observed_at: grant.observed_at.clone(),
             observations: vec![grant.clone()],
         });
-        let mut page = crate::analysis::views::page_waits::tests::observation("61", WaitResourceKind::MemoryPage);
+        let mut page: crate::telemetry::PageWaitObservation =
+            culprit_mssql::test_support::page_waits::waiting("61", WaitResourceKind::MemoryPage);
         page.request.database = Some(snapshot.server.database.clone());
         crate::facts::mssql::set_page_waits(
             &mut snapshot,
