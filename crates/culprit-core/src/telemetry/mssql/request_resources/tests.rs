@@ -317,25 +317,6 @@ fn resource_observation() -> ExecutionGrantResourceObservation {
 }
 
 #[test]
-fn shared_resource_counters_preserve_signed_availability_exact_integers_zero_and_native_null() {
-    let observed = resource_observation();
-    assert!(observed.is_valid());
-    let restored: ExecutionGrantResourceObservation =
-        serde_json::from_value(serde_json::to_value(&observed).unwrap()).unwrap();
-    assert_eq!(restored, observed);
-    for value in [i64::MIN.to_string(), "0".into(), i64::MAX.to_string()] {
-        let mut observed = observed.clone();
-        observed.available_kibibytes = Some(value);
-        assert!(observed.is_valid());
-    }
-    for value in ["9223372036854775808", "-9223372036854775809", "NaN", "1.5", "+1", "-0"] {
-        let mut observed = observed.clone();
-        observed.available_kibibytes = Some(value.into());
-        assert!(!observed.is_valid(), "{value}");
-    }
-}
-
-#[test]
 fn nullable_resource_acquisition_is_required_and_never_defaults_missing_evidence_to_null() {
     let row = grant();
     let encoded = serde_json::to_value(&row).unwrap();

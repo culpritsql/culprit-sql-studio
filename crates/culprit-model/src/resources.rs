@@ -1686,6 +1686,24 @@ mod signal_tests {
     }
 
     #[test]
+    fn decimal38_and_descending_steps_keep_their_exact_remaining_range() {
+        let mut s = SequenceCapacity {
+            name: "items.id".into(),
+            table: None,
+            current: "99999999999999999999999999999999999998".into(),
+            increment: "1".into(),
+            minimum: "-99999999999999999999999999999999999999".into(),
+            maximum: "99999999999999999999999999999999999999".into(),
+            cycles: false,
+            allocated: true,
+        };
+        assert_eq!(s.remaining().unwrap().0, 1);
+        s.current = "-99999999999999999999999999999999999997".into();
+        s.increment = "-2".into();
+        assert_eq!(s.remaining().unwrap().0, 1);
+    }
+
+    #[test]
     fn capacity_steps_requires_matching_database_scoped_catalog_key_and_few_steps_headroom() {
         use std::collections::BTreeMap;
 

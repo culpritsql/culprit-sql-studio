@@ -332,3 +332,6 @@ impl<Request: RequestObservation> ExecutionGrantObservation<Request> {
             && self.workload_group_tempdb.as_ref().is_none_or(|group| group.matches_context(capture.context))
     }
 }
+
+#[cfg(test)]
+mod tests;
