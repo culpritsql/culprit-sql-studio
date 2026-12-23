@@ -13,8 +13,14 @@
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unread.routines": "어떤 프로시저와 함수가 생성되거나 변경되었는지 읽을 수 없었습니다",
+  "provider.mysql.change.unread.settings": "서버 설정이 마지막으로 지정된 시점을 읽을 수 없었습니다",
+  "provider.mysql.change.unread.triggers": "어떤 트리거가 생성되었는지 읽을 수 없었습니다",
   "provider.mysql.error.certificate": "서버의 TLS 인증서를 검증하지 못했습니다",
   "provider.mysql.error.timeout_hint": "잠금 대기 또는 실행 시간이 한도에 도달해 서버가 구문을 중지했습니다.",
   "provider.mysql.source.galera": "네이티브 MariaDB Galera 노드 상태",
-  "provider.mysql.source.group_replication": "Group Replication 멤버, 인증(certification) 및 트랜잭션 큐"
+  "provider.mysql.source.group_replication": "Group Replication 멤버, 인증(certification) 및 트랜잭션 큐",
+  "provider.mysql.source.partitions": "파티션",
+  "provider.mysql.source.triggers": "트리거",
+  "provider.mysql.wait_sample.instruments_unread": "performance_schema의 대기 합계를 읽을 수 없어, 이 값은 작업 중인 각 세션이 하던 일을 1초마다 샘플링한 것입니다."
 }

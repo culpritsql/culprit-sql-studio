@@ -109,8 +109,8 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
 ) -> Result<WaitSample<WaitReading>> {
     let started = Instant::now();
     let taken_at = observed_at(conn).await?;
-    let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().is_some_and(|r| r.flag("ps"));
-    let first = if instruments_on { wait_totals(conn).await.ok() } else { None };
+    let instruments_on = query_one(conn, PERFORMANCE_SCHEMA_SQL).await.ok().flatten().map(|r| r.flag("ps"));
+    let first = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
     let status_before = status(conn).await.unwrap_or_default();
     let mut observed: BTreeMap<(&'static str, String), f64> = BTreeMap::new();
     let ticks = seconds.max(1) + 1;
@@ -122,7 +122,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
             sleep(Duration::from_secs(1)).await;
         }
     }
-    let second = if instruments_on { wait_totals(conn).await.ok() } else { None };
+    let second = if instruments_on == Some(true) { wait_totals(conn).await.ok() } else { None };
     let status_after = status(conn).await.unwrap_or_default();
     Ok(Sampled {
         taken_at,
@@ -130,6 +130,7 @@ pub async fn sample<F: std::future::Future<Output = ()>>(
         elapsed: started.elapsed().as_secs_f64().max(1.0),
         ticks,
         observed,
+        instruments_on,
         first,
         second,
         status_before,

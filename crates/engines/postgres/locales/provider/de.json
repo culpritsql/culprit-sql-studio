@@ -123,6 +123,7 @@
   "provider.postgres.capability.statements.restart": "Fügen Sie pg_stat_statements zu shared_preload_libraries hinzu, starten Sie neu und führen Sie dann {sql} in dieser Datenbank aus.",
   "provider.postgres.capability.waits.hidden": "Zustand und Wartezeiten anderer Sitzungen sind für diesen Login verborgen.",
   "provider.postgres.change.index": "Index {index} auf {table} wurde erstellt oder neu aufgebaut",
+  "provider.postgres.change.indexes_unread": "Wann Indizes erstellt oder neu aufgebaut wurden, konnte nicht gelesen werden",
   "provider.postgres.change.reload": "Die Konfiguration des Servers wurde neu geladen",
   "provider.postgres.change.reload_detail": "Einstellungen, die in postgresql.conf, mit ALTER SYSTEM oder in einer Cloud-Parametergruppe geändert wurden, wirken beim Neuladen.",
   "provider.postgres.cleanup.recovery_horizon": "Die Wiederherstellung kann Transaktionshorizonte zurückhalten, die diese Sitzungsstatistiken nicht zeigen; die vollständige Bereinigungsgrenze ist unbekannt.",

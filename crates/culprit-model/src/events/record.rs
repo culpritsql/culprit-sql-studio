@@ -115,13 +115,13 @@ impl<Identity> ChangeEvent<Identity> {
             CatalogEventKind::Table => EventKind::Table,
             CatalogEventKind::Code => EventKind::Code,
             CatalogEventKind::Setting => EventKind::Setting,
+            CatalogEventKind::NotCompared => EventKind::NotCompared,
         };
-        let action = match change.action {
+        let mut event = Self::new(kind, EventSource::Database, &change.subject, &change.at, change.title);
+        event.action = change.action.map(|action| match action {
             CatalogEventAction::Created => EventAction::Created,
             CatalogEventAction::Changed => EventAction::Changed,
-        };
-        let mut event =
-            Self::new(kind, EventSource::Database, &change.subject, &change.at, change.title).action(action);
+        });
         if let Some(detail) = change.detail {
             event = event.detail(detail);
         }

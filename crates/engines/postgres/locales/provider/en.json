@@ -14,6 +14,7 @@
   "provider.postgres.capability.statements.restart": "Add pg_stat_statements to shared_preload_libraries, restart, then run {sql} in this database.",
   "provider.postgres.capability.waits.hidden": "Other sessions' state and waits are hidden from this login.",
   "provider.postgres.change.index": "Index {index} on {table} was created or rebuilt",
+  "provider.postgres.change.indexes_unread": "Couldn't read when indexes were created or rebuilt",
   "provider.postgres.change.reload": "The server's configuration was reloaded",
   "provider.postgres.change.reload_detail": "Settings changed in postgresql.conf, with ALTER SYSTEM or in a cloud parameter group take effect at a reload.",
   "provider.postgres.cleanup.recovery_horizon": "Recovery can retain transaction horizons that these session statistics do not expose; the complete cleanup boundary is unknown.",

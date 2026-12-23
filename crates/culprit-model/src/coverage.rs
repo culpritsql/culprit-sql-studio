@@ -20,6 +20,7 @@ pub mod sources {
     pub const FOREIGN_KEYS: &str = "foreign_keys";
     pub const CHECK_CONSTRAINTS: &str = "check_constraints";
     pub const TRIGGERS: &str = "triggers";
+    pub const PARTITIONS: &str = "partitions";
     pub const STATISTICS: &str = "statistics";
     pub const TABLE_STORAGE: &str = "table storage";
     pub const WORKLOAD: &str = "workload";

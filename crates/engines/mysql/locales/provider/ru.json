@@ -13,8 +13,14 @@
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unread.routines": "Не удалось прочитать, какие процедуры и функции были созданы или изменены",
+  "provider.mysql.change.unread.settings": "Не удалось прочитать, когда параметры сервера были заданы в последний раз",
+  "provider.mysql.change.unread.triggers": "Не удалось прочитать, какие триггеры были созданы",
   "provider.mysql.error.certificate": "Не удалось проверить TLS-сертификат сервера",
   "provider.mysql.error.timeout_hint": "Сервер остановил инструкцию после истечения времени ожидания блокировки или времени выполнения.",
   "provider.mysql.source.galera": "Собственное состояние узла MariaDB Galera",
-  "provider.mysql.source.group_replication": "Участники Group Replication, сертификация и очереди транзакций"
+  "provider.mysql.source.group_replication": "Участники Group Replication, сертификация и очереди транзакций",
+  "provider.mysql.source.partitions": "секции",
+  "provider.mysql.source.triggers": "триггеры",
+  "provider.mysql.wait_sample.instruments_unread": "Не удалось прочитать суммарные ожидания performance_schema, поэтому эти данные получены ежесекундной выборкой того, что делал каждый занятый сеанс."
 }

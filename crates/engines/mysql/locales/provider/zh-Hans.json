@@ -13,8 +13,14 @@
       "provider.mysql.wait_sample.instruments_unread": "27c3e40555a031291b380100be850c330a3ee88810c9d4f597235c77f875312f"
     }
   },
+  "provider.mysql.change.unread.routines": "无法读取哪些存储过程和函数被创建或修改",
+  "provider.mysql.change.unread.settings": "无法读取服务器设置的最近设置时间",
+  "provider.mysql.change.unread.triggers": "无法读取哪些触发器被创建",
   "provider.mysql.error.certificate": "无法验证服务器的 TLS 证书",
   "provider.mysql.error.timeout_hint": "锁等待或执行时间达到上限后，服务器停止了该语句。",
   "provider.mysql.source.galera": "原生 MariaDB Galera 节点状态",
-  "provider.mysql.source.group_replication": "Group Replication 成员、认证及事务队列"
+  "provider.mysql.source.group_replication": "Group Replication 成员、认证及事务队列",
+  "provider.mysql.source.partitions": "分区",
+  "provider.mysql.source.triggers": "触发器",
+  "provider.mysql.wait_sample.instruments_unread": "无法读取 performance_schema 的等待总计，因此这些数据来自每秒对各忙碌会话正在执行的操作进行一次采样。"
 }

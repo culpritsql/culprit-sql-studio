@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 BUDGET = "dev/budgets.toml"
 GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
+# A read that failed, taken for one that found nothing.
+SWALLOWED_READ = re.compile(r"\.await\s*\.unwrap_or_default\(\)")
 # A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
 CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?097\b|\b719_?(?:468|162|163)\b")
 # The packages every engine shares, below Workspace. Storage packages are left out: they use SQLite and ClickHouse too.
@@ -60,6 +62,10 @@ def clock_files(root):
 
 def name_lookups(root):
     return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace", "crates/culprit-native-collector"))
+
+
+def swallowed_reads(root):
+    return sum(len(SWALLOWED_READ.findall(text)) for text in production(root, "crates/engines"))
 
 
 def engines(root):
@@ -136,7 +142,8 @@ def one_engine_settings(root):
 
 
 COUNTS = {"clock-files": clock_files, "guard-lines": guard_lines, "name-lookups": name_lookups,
-          "one-engine-code": one_engine_code, "one-engine-settings": one_engine_settings}
+          "one-engine-code": one_engine_code, "one-engine-settings": one_engine_settings,
+          "swallowed-reads": swallowed_reads}
 
 
 def tightest(root):

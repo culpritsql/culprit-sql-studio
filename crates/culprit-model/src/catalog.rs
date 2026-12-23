@@ -681,6 +681,8 @@ pub enum CatalogEventKind {
     Table,
     Code,
     Setting,
+    /// A list that the database dates, and that couldn't be read.
+    NotCompared,
 }
 
 #[cfg(not(culprit_browser_catalog))]
@@ -695,11 +697,28 @@ pub enum CatalogEventAction {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogChangeEvent {
     pub kind: CatalogEventKind,
-    pub action: CatalogEventAction,
+    pub action: Option<CatalogEventAction>,
     pub subject: String,
     pub at: String,
     pub title: Message,
     pub detail: Option<Message>,
     pub table: Option<crate::events::EventTable>,
     pub object: Option<String>,
+}
+
+#[cfg(not(culprit_browser_catalog))]
+impl CatalogChangeEvent {
+    /// `list` couldn't be read, so what changed in it since `since` is unknown.
+    pub fn unread(list: &str, since: String, title: Message, reason: Message) -> Self {
+        Self {
+            kind: CatalogEventKind::NotCompared,
+            action: None,
+            subject: list.into(),
+            at: since,
+            title,
+            detail: Some(reason),
+            table: None,
+            object: Some(list.into()),
+        }
+    }
 }

@@ -90,7 +90,7 @@ impl CatalogChange {
             CatalogChangeKind::Trigger { table } => (CatalogEventKind::Code, table, Some(self.object.name)),
             CatalogChangeKind::Code => (CatalogEventKind::Code, None, Some(subject.clone())),
         };
-        CatalogChangeEvent { kind, action, subject, at: self.at, title, detail: None, table, object }
+        CatalogChangeEvent { kind, action: Some(action), subject, at: self.at, title, detail: None, table, object }
     }
 }
 impl CatalogChangeAction {
@@ -177,7 +177,7 @@ mod tests {
         table_created.action = CatalogChangeAction::Created;
         let event = table_created.into_event();
         assert_eq!(event.kind, CatalogEventKind::Table);
-        assert_eq!(event.action, CatalogEventAction::Created);
+        assert_eq!(event.action, Some(CatalogEventAction::Created));
         assert_eq!(event.subject, "sales.obj");
         assert_eq!(event.table, Some(EventTable::new("sales", "obj")));
         assert_eq!(event.object, None);
@@ -185,21 +185,21 @@ mod tests {
 
         let trigger_with_parent = change("TR", Some(("sales", "orders"))).into_event();
         assert_eq!(trigger_with_parent.kind, CatalogEventKind::Code);
-        assert_eq!(trigger_with_parent.action, CatalogEventAction::Changed);
+        assert_eq!(trigger_with_parent.action, Some(CatalogEventAction::Changed));
         assert_eq!(trigger_with_parent.table, Some(EventTable::new("sales", "orders")));
         assert_eq!(trigger_with_parent.subject, "sales.obj");
         assert_eq!(trigger_with_parent.object.as_deref(), Some("obj"));
 
         let trigger_without_parent = change("TR", None).into_event();
         assert_eq!(trigger_without_parent.kind, CatalogEventKind::Code);
-        assert_eq!(trigger_without_parent.action, CatalogEventAction::Changed);
+        assert_eq!(trigger_without_parent.action, Some(CatalogEventAction::Changed));
         assert_eq!(trigger_without_parent.table, None);
         assert_eq!(trigger_without_parent.subject, "sales.obj");
         assert_eq!(trigger_without_parent.object.as_deref(), Some("obj"));
 
         let proc_event = change("P", None).into_event();
         assert_eq!(proc_event.kind, CatalogEventKind::Code);
-        assert_eq!(proc_event.action, CatalogEventAction::Changed);
+        assert_eq!(proc_event.action, Some(CatalogEventAction::Changed));
         assert_eq!(proc_event.table, None);
         assert_eq!(proc_event.object.as_deref(), Some("sales.obj"));
     }

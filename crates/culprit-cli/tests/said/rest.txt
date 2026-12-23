@@ -311,6 +311,8 @@ MySQL
   signals                   the signals' connection · adds detail
   query errors              statement errors · adds detail
   histograms                column statistics · adds detail
+  triggers                  triggers · adds detail
+  partitions                partitions · adds detail
   file latency              file latency · adds detail
   connections               connection counters · adds detail
   server variables          server variables · adds detail

@@ -151,6 +151,8 @@ pub struct Sampled {
     pub ticks: u32,
     /// Busy sessions seen, by (category, what they were doing).
     pub observed: BTreeMap<(&'static str, String), f64>,
+    /// Whether performance_schema is on. `None` when that couldn't be read.
+    pub instruments_on: Option<bool>,
     pub first: Option<HashMap<String, (f64, f64)>>,
     pub second: Option<HashMap<String, (f64, f64)>>,
     pub status_before: HashMap<String, f64>,
@@ -159,7 +161,18 @@ pub struct Sampled {
 
 impl Sampled {
     pub fn summary(self) -> WaitSample<WaitReading> {
-        let Sampled { taken_at, seconds, elapsed, ticks, observed, first, second, status_before, status_after } = self;
+        let Sampled {
+            taken_at,
+            seconds,
+            elapsed,
+            ticks,
+            observed,
+            instruments_on,
+            first,
+            second,
+            status_before,
+            status_after,
+        } = self;
         let instrumented = match (&first, &second) {
             (Some(first), Some(second)) => fold(second.iter().filter_map(|(event, (ms, n))| {
                 let (ms0, n0) = first.get(event).copied().unwrap_or((0.0, 0.0));
@@ -195,9 +208,10 @@ impl Sampled {
                 })
                 .collect();
             sampled.sort_by(|a, b| b.compare_duration(a));
-            notes.push(match first {
-                Some(_) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
-                None => t!("provider.mysql.wait_sample.performance_schema_off"),
+            notes.push(match (instruments_on, &first, &second) {
+                (Some(false), ..) => t!("provider.mysql.wait_sample.performance_schema_off"),
+                (_, Some(_), Some(_)) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
+                _ => t!("provider.mysql.wait_sample.instruments_unread"),
             });
             (sampled, t!("provider.mysql.wait_sample.method.process_list", span = &span))
         };
@@ -523,7 +537,8 @@ mod tests {
                             They do not establish pressure in the selected database.";
         let observed: BTreeMap<(&'static str, String), f64> =
             [(("Lock", "row lock wait (updating)".to_string()), 3.0)].into();
-        let sampled = |first: Option<HashMap<String, (f64, f64)>>,
+        let sampled = |instruments_on: Option<bool>,
+                       first: Option<HashMap<String, (f64, f64)>>,
                        second: Option<HashMap<String, (f64, f64)>>,
                        observed: BTreeMap<(&'static str, String), f64>| {
             Sampled {
@@ -532,6 +547,7 @@ mod tests {
                 elapsed: 6.0,
                 ticks: 6,
                 observed,
+                instruments_on,
                 first,
                 second,
                 status_before: map(&[("Questions", 100.0), ("Innodb_row_lock_waits", 1.0)]),
@@ -540,6 +556,7 @@ mod tests {
             .summary()
         };
         let timed = sampled(
+            Some(true),
             Some([("wait/lock/table/sql/handler".to_string(), (10.0, 1.0))].into()),
             Some([("wait/lock/table/sql/handler".to_string(), (30.0, 3.0))].into()),
             observed.clone(),
@@ -557,7 +574,7 @@ mod tests {
                 ("row-lock-waits".into(), "Row-lock waits during sample (whole server)".into(), None),
             ]
         );
-        let untimed = sampled(Some(HashMap::new()), Some(HashMap::new()), observed.clone());
+        let untimed = sampled(Some(true), Some(HashMap::new()), Some(HashMap::new()), observed.clone());
         assert_eq!(
             untimed.method,
             "The whole server's process list sampled once a second for 5 s; observations are weighted over the \
@@ -572,7 +589,18 @@ mod tests {
             ]
         );
         assert_eq!(untimed.categories[0].top_wait, "row lock wait (updating)");
-        let off = sampled(None, None, BTreeMap::new());
+        for (instruments_on, second) in [(None, None), (Some(true), None)] {
+            let unread = sampled(instruments_on, instruments_on.map(|_| HashMap::new()), second, observed.clone());
+            assert_eq!(
+                unread.notes,
+                [
+                    whole_server,
+                    "performance_schema's wait totals couldn't be read, so these come from sampling what each busy \
+                     session was doing once a second."
+                ]
+            );
+        }
+        let off = sampled(Some(false), None, None, BTreeMap::new());
         assert_eq!(
             off.notes,
             [

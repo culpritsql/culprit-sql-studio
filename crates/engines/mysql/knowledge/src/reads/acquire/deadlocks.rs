@@ -10,7 +10,7 @@ use crate::lock_capture::{
 };
 use crate::reads::session::Value;
 use culprit_model::{
-    Coverage, GrammarProfile, MeasurementScope, Result, UtcInstant, plan::deadlock::DeadlockReport,
+    Coverage, ErrorCode, GrammarProfile, MeasurementScope, Result, UtcInstant, plan::deadlock::DeadlockReport,
     wait_resources::ObservedWaitResource, workload::StatementOrigin,
 };
 
@@ -107,10 +107,11 @@ pub async fn last_statements(
 pub async fn recent(conn: &mut impl crate::reads::session::QueryRead, since_hours: f64) -> Result<DeadlockReport> {
     let seconds = cutoff_seconds(since_hours)?;
     let mut report = DeadlockReport { source: "InnoDB status".into(), since_hours, ..Default::default() };
-    let status = query_one(conn, LATEST_SQL)
-        .await
-        .ok()
-        .flatten()
+    let status = match query_one(conn, LATEST_SQL).await {
+        Err(error) if error.code != ErrorCode::PermissionDenied => return Err(error),
+        read => read.ok().flatten(),
+    };
+    let status = status
         .and_then(|row| row.text("Status").or_else(|| row.text("status")))
         .filter(|status| !status.trim().is_empty());
     let Some(status) = status else {
@@ -192,7 +193,7 @@ mod tests {
         crate::reads::testing::complete(async {
             use crate::reads::testing::Read;
             for reply in [
-                Err(culprit_model::Error::invalid("native status is unavailable")),
+                Err(culprit_model::Error::new(ErrorCode::PermissionDenied, "access denied")),
                 Ok(vec![]),
                 Ok(vec![Rec::from_values(vec![("Status", Value::Null)])]),
                 Ok(vec![Rec::from_values(vec![("Status", Value::from(" "))])]),
@@ -206,6 +207,15 @@ mod tests {
                 assert_eq!(io.closed, 0, "the caller retains lifecycle ownership");
             }
         });
+    }
+
+    #[test]
+    fn a_failure_that_no_privilege_would_repair_is_reported_as_it_is() {
+        use crate::reads::testing::{Read, complete};
+        use culprit_protocol::CollectionStop;
+        let mut reader = Read::with(vec![Err(CollectionStop::TimedOut.error())]);
+        let error = complete(recent(&mut reader, 24.0)).err().unwrap();
+        assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     }
 
     #[test]

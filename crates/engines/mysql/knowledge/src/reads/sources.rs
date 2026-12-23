@@ -117,6 +117,18 @@ pub const HISTOGRAMS: Source = Source {
     reads: culprit_model::catalog_key!("provider.mysql.source.histograms"),
     delivers: &[],
 };
+/// information_schema.TRIGGERS: the triggers of each table.
+pub const TRIGGERS: Source = Source {
+    name: culprit_model::coverage::sources::TRIGGERS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.triggers"),
+    delivers: &[],
+};
+/// information_schema.PARTITIONS: the partitions of each table.
+pub const PARTITIONS: Source = Source {
+    name: culprit_model::coverage::sources::PARTITIONS,
+    reads: culprit_model::catalog_key!("provider.mysql.source.partitions"),
+    delivers: &[],
+};
 /// performance_schema's file I/O summaries: read and write latency.
 pub const FILE_LATENCY: Source = Source {
     name: culprit_model::coverage::sources::FILE_LATENCY,
@@ -146,6 +158,8 @@ pub const MISC: &[Source] = &[SETTINGS, WAITS, GLOBAL_STATUS, OPEN_TRANSACTIONS]
 pub const SIGNAL_READS: &[Source] = &[
     QUERY_ERRORS,
     HISTOGRAMS,
+    TRIGGERS,
+    PARTITIONS,
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,
@@ -180,6 +194,8 @@ pub const ALL: &[Source] = &[
     SIGNALS,
     QUERY_ERRORS,
     HISTOGRAMS,
+    TRIGGERS,
+    PARTITIONS,
     FILE_LATENCY,
     CONNECTIONS,
     SERVER_VARIABLES,

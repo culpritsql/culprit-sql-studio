@@ -49,6 +49,8 @@ fn the_scan_reports_the_existing_coverage_names() {
             "signals",
             "query errors",
             "histograms",
+            "triggers",
+            "partitions",
             "file latency",
             "connections",
             "server variables",

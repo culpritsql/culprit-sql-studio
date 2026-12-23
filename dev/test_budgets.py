@@ -37,7 +37,7 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         values = {"clock-files": clocks, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
-                  "one-engine-settings": 0}
+                  "one-engine-settings": 0, "swallowed-reads": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -60,7 +60,7 @@ class BudgetHistory(unittest.TestCase):
 
     def test_exact_counts_pass(self):
         self.assertEqual(self.check(), (False, "clock-files 2, guard-lines 10, name-lookups 0, "
-                                               "one-engine-code 0, one-engine-settings 0\n"))
+                                               "one-engine-code 0, one-engine-settings 0, swallowed-reads 0\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -78,6 +78,14 @@ class BudgetHistory(unittest.TestCase):
             "fn read() { a.saved_route(name)?; a.optional_saved_route(&name)?; a.capture_saved_route(name, row)?; }\n"
             '#[test]\nfn reads() { a.saved_route("shop"); }\n')
         self.assertRefused("name-lookups: 2 now, and the limit is 0.")
+
+    def test_a_failed_read_that_looks_empty_counts(self):
+        source = self.root / "crates/engines/shop/knowledge/src"
+        source.mkdir(parents=True)
+        (source / "reads.rs").write_text(
+            "fn reads() { query(conn, SQL).await.unwrap_or_default(); query(conn, SQL)\n    .await\n"
+            "    .unwrap_or_default(); coverage.read_rows(&TRIGGERS, query(conn, SQL).await).unwrap_or_default(); }\n")
+        self.assertRefused("swallowed-reads: 2 now, and the limit is 0.")
 
     def test_each_way_to_read_a_clock_counts(self):
         source = self.root / "crates/clock/src"

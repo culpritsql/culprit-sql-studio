@@ -276,24 +276,25 @@ pub async fn attach_table_metadata(
     if let Err(error) = &result {
         coverage.partial(&sources::TABLES, error.message_source());
     }
-    let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) else { return };
-    let mut incomplete = false;
-    for trigger in triggers {
-        incomplete |= !trigger.event_metadata_complete();
-        let Some(option) = trigger.table_storage_option() else {
-            incomplete = true;
-            continue;
-        };
-        if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
-            tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
-        } else {
-            incomplete = true;
+    if let Some(triggers) = coverage.read_rows(&sources::TRIGGERS, result) {
+        let mut incomplete = false;
+        for trigger in triggers {
+            incomplete |= !trigger.event_metadata_complete();
+            let Some(option) = trigger.table_storage_option() else {
+                incomplete = true;
+                continue;
+            };
+            if let Some(index) = positions.get(&(trigger.parent_schema, trigger.parent_name)) {
+                tables[*index].row.storage.get_or_insert_with(Default::default).options.push(option);
+            } else {
+                incomplete = true;
+            }
         }
-    }
-    if incomplete {
-        let error = crate::catalog::visibility::unavailable();
-        coverage.partial(&sources::TRIGGERS, error.message_source());
-        coverage.partial(&sources::TABLES, error.message_source());
+        if incomplete {
+            let error = crate::catalog::visibility::unavailable();
+            coverage.partial(&sources::TRIGGERS, error.message_source());
+            coverage.partial(&sources::TABLES, error.message_source());
+        }
     }
     let result = crate::catalog::reads::partitions::application(client).await;
     if let Err(error) = &result {

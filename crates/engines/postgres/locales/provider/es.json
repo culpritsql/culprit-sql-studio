@@ -123,6 +123,7 @@
   "provider.postgres.capability.statements.restart": "Añade pg_stat_statements a shared_preload_libraries, reinicia y ejecuta después {sql} en esta base de datos.",
   "provider.postgres.capability.waits.hidden": "El estado y las esperas de otras sesiones están ocultos para este inicio de sesión.",
   "provider.postgres.change.index": "Se creó o se reconstruyó el índice {index} de {table}",
+  "provider.postgres.change.indexes_unread": "No se pudo leer cuándo se crearon o reconstruyeron los índices",
   "provider.postgres.change.reload": "Se recargó la configuración del servidor",
   "provider.postgres.change.reload_detail": "Los ajustes cambiados en postgresql.conf, con ALTER SYSTEM o en un grupo de parámetros de la nube surten efecto al recargar.",
   "provider.postgres.cleanup.recovery_horizon": "La recuperación puede retener horizontes de transacciones que estas estadísticas de sesión no muestran; se desconoce el límite completo de limpieza.",

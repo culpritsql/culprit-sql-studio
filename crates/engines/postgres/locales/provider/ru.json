@@ -4,5 +4,6 @@
       "provider.postgres.change.indexes_unread": "58c2d38f4c76bf53d9f9067359013b054831b6dbcc91e772965a1262cd9ea7ac",
       "provider.postgres.source.query_families": "985333287c3c025c47b2994261c83582431a0e715d3d86da1595b18aa2c06b85"
     }
-  }
+  },
+  "provider.postgres.change.indexes_unread": "Не удалось прочитать, когда индексы были созданы или перестроены"
 }

@@ -90,18 +90,22 @@ async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage()
     for failed_read in [1, 2] {
         let mut tables = vec![projected_table()];
         let table_count = tables.len();
-        let mut replies = Vec::new();
-        if failed_read == 2 {
-            replies.push(Ok(vec![]));
-        }
-        replies.push(Err(ReadError::Stopped(culprit_protocol::CollectionStop::TimedOut)));
+        let stopped = || Err(ReadError::Stopped(culprit_protocol::CollectionStop::TimedOut));
+        let replies = if failed_read == 1 { vec![stopped(), Ok(vec![])] } else { vec![Ok(vec![]), stopped()] };
         let mut reader = FakeRead::new(replies);
         let mut coverage = Coverage::default();
         coverage.completed(&sources::TABLES, table_count);
         attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;
         assert_eq!(tables.len(), table_count);
-        assert_eq!(reader.calls.len(), failed_read);
+        assert_eq!(reader.calls.len(), 2);
         let outcomes = coverage.outcomes();
+        let state = |source: &str| outcomes.iter().find(|outcome| outcome.source == source).unwrap().state;
+        let (failed, read) = match failed_read {
+            1 => (sources::TRIGGERS, sources::PARTITIONS),
+            _ => (sources::PARTITIONS, sources::TRIGGERS),
+        };
+        assert_eq!(state(failed.name), culprit_model::SourceState::Unavailable);
+        assert_eq!(state(read.name), culprit_model::SourceState::Empty);
         let tables = outcomes.iter().find(|outcome| outcome.source == sources::TABLES.name).unwrap();
         assert_eq!(tables.state, culprit_model::SourceState::Partial);
         assert!(tables.reason.is_some());
