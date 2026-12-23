@@ -7,6 +7,8 @@ pub mod indexed_views;
 pub mod log_rates;
 pub mod managed_instance;
 pub mod memory_failures;
+#[cfg(test)]
+pub mod origin;
 pub mod page_waits;
 pub mod process_cpu;
 pub mod request_memory;

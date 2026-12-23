@@ -1,23 +1,26 @@
 //! What a read was about: its dataset, its database and the rows its header may claim.
 use super::{Fact, Header, header, page_waits, rows};
 use crate::{
-    activity::MssqlActivityPoint, authority::fixture, columnstore_rowgroups::ColumnstoreSelection,
-    dataset::MssqlDataset, operations::full_text_populations::FullTextSelection,
-    plan_cache::memory::CacheEntryMemoryFocus, request_work::memory::focused::ActivityRequestMemoryFocusResult,
-    test_support::activity::ActivitySource,
+    activity::MssqlActivityPoint,
+    authority::fixture,
+    columnstore_rowgroups::ColumnstoreSelection,
+    dataset::MssqlDataset,
+    operations::full_text_populations::FullTextSelection,
+    plan_cache::memory::CacheEntryMemoryFocus,
+    request_work::memory::focused::ActivityRequestMemoryFocusResult,
+    test_support::{activity::ActivitySource, origin::Origin},
 };
-use culprit_model::{NativeIdentity, SourceContinuity};
+use culprit_model::NativeIdentity;
 use culprit_mssql_portable::reports::{
     focus::{FocusSourceState, RequestMemoryMembership},
     full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget},
     table_memory::MssqlTableMemoryMetadata,
 };
 use culprit_protocol::{
-    ActivityWaitClass, CollectionSubject, CollectionTarget,
+    ActivityWaitClass, CollectionSubject,
     DatasetFields::{self, Native},
-    NativeReadContext, SourcePartition,
+    SourcePartition,
     activity::{ActivityRequestFocus, SnapshotSelectionFocus},
-    source_observation::CollectionSource,
 };
 
 const TIMES: (&str, &str) = ("2026-10-01T12:00:00Z", "2026-10-01T12:00:05Z");
@@ -368,31 +371,6 @@ fn a_memory_read_of_one_request_counts_only_for_it_and_where_it_ran() {
     let mut earlier = focus.clone();
     earlier.original_observed_at = "2026-11-13T09:59:58Z".into();
     assert!(earlier.is_valid() && !selected(&here, &earlier), "the same request at another moment");
-}
-
-/// Where a read came from.
-struct Origin {
-    source: &'static str,
-    context: NativeReadContext,
-}
-
-impl CollectionSource for Origin {
-    type Observation = ();
-    fn observation(&self) -> &() {
-        &()
-    }
-    fn source_name(&self) -> &str {
-        self.source
-    }
-    fn continuity(&self) -> &SourceContinuity {
-        &SourceContinuity::Unverified
-    }
-    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
-        (&self.context.target, &self.context.partition)
-    }
-    fn partition_is_consistent(&self) -> bool {
-        true
-    }
 }
 
 #[test]

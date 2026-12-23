@@ -173,6 +173,30 @@ mod tests {
     }
 
     #[test]
+    fn pool_settings_are_taken_only_from_the_view_of_the_pool() {
+        use crate::resources::pool::settings::setting_fits_membership;
+        let at = "2020-01-01T00:00:02Z";
+        let inside = membership(None, Some(MssqlPoolSettingsPoint { database_id: 5, observed_at: at.into() }));
+        let records = MSSQL_POOL_SETTING_NAMES.len() as u32;
+        let taken = |source: &str| {
+            let coverage = StateSourceCoverage::collected(source.into(), records);
+            inside.matches_read(&coverage, records, "2020-01-01T00:00:01Z", "2020-01-01T00:00:03Z")
+        };
+        assert!(taken(MSSQL_POOL_SETTINGS_SOURCE) && !taken("another read"));
+
+        let setting = |catalog, name: &str, value: &str| {
+            let row = SettingRow::new(catalog, name.into(), OptionNature::Configuration, Some(value.into()));
+            SettingObservation::from(row)
+        };
+        let of_the_pool = setting(SettingsCatalog::Pool, "max_cpu", "50");
+        let of_the_database = setting(SettingsCatalog::Scoped, "MAXDOP", "8");
+        assert!(setting_fits_membership(&of_the_pool, Some(&inside)));
+        assert!(!setting_fits_membership(&of_the_pool, None), "nobody said which pool it belongs to");
+        assert!(setting_fits_membership(&of_the_database, None));
+        assert!(!setting_fits_membership(&of_the_database, Some(&inside)));
+    }
+
+    #[test]
     fn renders_pooled_unpooled_partial_and_unavailable_summaries() {
         let pool = SharedResourceIdentity {
             engine: crate::ID,

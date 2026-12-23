@@ -293,6 +293,32 @@ mod tests {
     }
 
     #[test]
+    fn a_storage_read_names_each_of_its_own_sources_once() {
+        use crate::pressure_checks::allocation::{FILE_CAPACITY_SOURCE, LOG_CAPACITY_SOURCE};
+        let accepted = |target: CollectionTarget, sources: &[StateSourceCoverage], rows: &[&str]| {
+            let space = log_space();
+            let rows = rows.iter().map(|&source| {
+                Some(StorageObservationRow { source, key: "1", row: StorageRow::OperationalSpace(&space) })
+            });
+            crate::resources::space::read::is_valid(&target, &context(), sources, rows, true)
+        };
+        let collected = |source: &str, rows| StateSourceCoverage::collected(source.into(), rows);
+        let own = collected(LOG_CAPACITY_SOURCE, 1);
+        assert!(accepted(target(), std::slice::from_ref(&own), &[LOG_CAPACITY_SOURCE]));
+        assert!(accepted(target(), &[own.clone(), collected(FILE_CAPACITY_SOURCE, 0)], &[LOG_CAPACITY_SOURCE]));
+        assert!(!accepted(target(), &[], &[]));
+        assert!(!accepted(target(), &[own.clone(), own.clone()], &[LOG_CAPACITY_SOURCE]));
+        assert!(!accepted(target(), &[own.clone(), collected("another-source", 0)], &[LOG_CAPACITY_SOURCE]));
+        let mut damaged = own.clone();
+        damaged.complete_scope = false;
+        assert!(!accepted(target(), &[damaged], &[LOG_CAPACITY_SOURCE]), "it can't be collected and incomplete");
+        assert!(!accepted(target(), std::slice::from_ref(&own), &[]), "a row is missing from a finished read");
+        assert!(!accepted(target(), std::slice::from_ref(&own), &[FILE_CAPACITY_SOURCE]));
+        let another = DatabaseIdentity::server(crate::ID, "orders", "sql.internal", 1433, None).into();
+        assert!(!accepted(another, &[own], &[LOG_CAPACITY_SOURCE]));
+    }
+
+    #[test]
     fn a_source_that_could_not_be_read_is_not_an_empty_one() {
         let log = |rows| StateSourceCoverage::collected("log-space".into(), rows);
         let denied = |source: &str| StateSourceCoverage::unavailable(source.into(), ErrorCode::PermissionDenied, None);

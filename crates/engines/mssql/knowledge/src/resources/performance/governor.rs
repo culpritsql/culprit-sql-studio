@@ -179,3 +179,81 @@ fn optional_id(sample: &NativeCounterSet, key: &str) -> Result<Option<String>> {
 fn invalid() -> culprit_model::Error {
     CollectionStop::InvalidPage.error()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::{
+        MeasurementScope, NativeIdentity, ResetMarker,
+        native_counters::{CounterNature, CounterUnit, NativeCounterSample},
+        runtime_measurement::MeasurementValue,
+    };
+
+    /// What one workload group finished, with the numbers and the start of its statistics.
+    fn group() -> NativeCounterSet {
+        let name = "reporting";
+        let properties = [
+            (PERFORMANCE_COUNTER_PROFILE_PROPERTY, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE),
+            (PERFORMANCE_COUNTER_CLOCK_PROPERTY, "2020-01-01T12:00:00.500000000Z"),
+            ("resource_name", name),
+            ("group_id", "3"),
+            ("pool_id", "2"),
+            ("statistics_started_without_offset", "2019-12-31T22:00:00.0000000"),
+        ];
+        NativeCounterSet {
+            identity: NativeIdentity::new(digest(name.as_bytes()))
+                .qualified("kind", MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND)
+                .qualified("native_object", "sys.dm_os_performance_counters")
+                .qualified("resource_kind", "workload-group")
+                .qualified("resource_governor_instance_id", digest(b"instance"))
+                .qualified("resource_governor_instance_epoch", digest(b"epoch")),
+            scope: MeasurementScope::Server,
+            counters: vec![NativeCounterSample {
+                key: "completed".into(),
+                value: MeasurementValue::count(7),
+                unit: CounterUnit::Count,
+                nature: CounterNature::Cumulative,
+                scope: MeasurementScope::Server,
+                reset: ResetMarker::Unknown,
+                native_object: "SQLServer:Workload Group Stats".into(),
+                native_name: "Requests completed/sec".into(),
+                native_instance: Some(name.into()),
+                native_type: Some("272696576".into()),
+            }],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: properties.map(|(key, value)| (key.into(), value.into())).into(),
+        }
+    }
+
+    #[test]
+    fn the_counters_of_a_group_are_its_own_and_start_at_a_time_it_can_have() {
+        let accepted = |change: &dyn Fn(&mut NativeCounterSet)| {
+            let mut sample = group();
+            change(&mut sample);
+            MssqlResourceGovernorCounterSet::from_sample(&sample).is_ok()
+        };
+        let started = |value: &'static str| {
+            accepted(&|sample| {
+                sample.properties.insert("statistics_started_without_offset".into(), value.into());
+            })
+        };
+        let without = |property: &'static str| {
+            accepted(&|sample| {
+                sample.properties.remove(property);
+            })
+        };
+        assert!(accepted(&|_| ()));
+        assert!(started("1753-01-01T00:00:00.0000000"));
+        assert!(!started("1752-12-31T23:59:59.0000000"), "earlier than any time the server can store");
+        assert!(!started("2019-12-31T22:00:00") && !started("2019-12-31T25:00:00.0000000"));
+        assert!(!without("pool_id") && !without("group_id"), "a group is known with its pool or not at all");
+
+        assert!(!accepted(&|sample| sample.counters[0].native_instance = Some("another group".into())));
+        assert!(!accepted(&|sample| sample.counters[0].native_object = "SQLServer:Resource Pool Stats".into()));
+        assert!(!accepted(&|sample| sample.counters[0].reset = ResetMarker::Generation(digest(b"start"))));
+        assert!(!accepted(&|sample| {
+            sample.properties.insert("resource_name".into(), "another group".into());
+        }));
+    }
+}

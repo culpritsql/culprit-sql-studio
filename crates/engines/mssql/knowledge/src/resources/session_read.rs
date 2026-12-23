@@ -416,3 +416,49 @@ fn required_summary_field<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>
 ) -> std::result::Result<Option<T>, D::Error> {
     Option::<T>::deserialize(reader)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A closed session on a server whose own counters can't be told apart from those of others.
+    fn unobserved() -> MssqlSessionReadWork<()> {
+        MssqlSessionReadWork {
+            qualification_work: None,
+            settlement: NativeReadSettlement::Quiescent,
+            issue: Some(NativeReadWorkIssue::NativeScopeUnqualified),
+            interval: None,
+        }
+    }
+
+    #[test]
+    fn a_session_left_nothing_behind_only_when_it_closed_and_measured_nothing() {
+        let accepted = |change: fn(&mut MssqlSessionReadWork<()>)| {
+            let mut work = unobserved();
+            change(&mut work);
+            work.has_no_observation()
+        };
+        assert!(accepted(|_| ()));
+        assert!(!accepted(|work| work.settlement = NativeReadSettlement::Unconfirmed));
+        assert!(!accepted(|work| work.issue = Some(NativeReadWorkIssue::MissingSession)));
+        assert!(!accepted(|work| work.issue = None));
+        assert!(!accepted(|work| work.qualification_work = Some(Box::new(()))));
+        assert!(!accepted(|work| {
+            let initial = MssqlSessionReadPoint {
+                query_ordinal: 0,
+                cpu_ms: Some(Counter::new(1)),
+                reads: None,
+                logical_reads: None,
+                dirty_marks: None,
+                memory_pages: None,
+            };
+            work.interval = Some(Box::new(MssqlSessionReadInterval {
+                context: crate::test_support::request_memory::context(),
+                session: NativeActivityIdentity { id: "51".into(), generation: "2020-01-01T07:00:00.1533333".into() },
+                reader_generation: "1".into(),
+                initial,
+                latest: None,
+            }));
+        }));
+    }
+}

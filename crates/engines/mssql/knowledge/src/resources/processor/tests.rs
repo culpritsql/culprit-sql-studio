@@ -4,7 +4,7 @@ use crate::resources::processor::{
 };
 use crate::test_support::cpu_pools::{context, pool, sample};
 use crate::test_support::process_cpu::original;
-use culprit_model::native_counters::{CounterUnit, NativeCounterSet};
+use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet};
 use culprit_model::plan::digest;
 use culprit_model::runtime_measurement::MeasurementValue;
 use culprit_model::time::ResetMarker;
@@ -185,4 +185,21 @@ fn changed_member_process_epoch_database_scope_and_outside_clock_cannot_borrow_o
     let mut unknown = context.clone();
     unknown.partition = SourcePartition::Target;
     assert!(MssqlProcessCpuPoint::from_original(&sample, &unknown).is_err());
+}
+
+#[test]
+fn a_process_counter_is_a_total_of_this_process_since_it_started() {
+    let refused = |change: fn(&mut NativeCounterSample)| {
+        let (_, mut sample) = original();
+        change(&mut sample.counters[0]);
+        MssqlProcessCpuPoint::from_sample(&sample).is_err()
+    };
+    assert!(!refused(|_| ()));
+    assert!(refused(|counter| counter.native_name = "another counter".into()));
+    assert!(refused(|counter| counter.native_object = "sys.dm_os_performance_counters".into()));
+    assert!(refused(|counter| counter.unit = CounterUnit::Count));
+    assert!(refused(|counter| counter.nature = CounterNature::Gauge));
+    assert!(refused(|counter| counter.reset = ResetMarker::Generation(digest(b"another process"))));
+    assert!(refused(|counter| counter.native_instance = Some("shop".into())));
+    assert!(refused(|counter| counter.native_type = Some("272696576".into())));
 }
