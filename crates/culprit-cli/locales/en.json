@@ -109,6 +109,7 @@
   "cli.environment": "{environment, select, production {production} staging {staging} local {local} other {development}}",
   "cli.error": "error:",
   "cli.error.class": "Failure class: {class}",
+  "cli.error.database_code": "Database error {code}",
   "cli.error.locator": "Rule: {locator}",
   "cli.error.os_code": "OS error {code}",
   "cli.error.pressure": "{metric} is {value} on {scope, select, database {the database} pool {the elastic pool} other {the server}}. Reads wait from {limit} on. The sample is {age} old.",

@@ -228,7 +228,10 @@ mod tests {
 
     #[test]
     fn a_read_that_was_put_off_shows_the_load_that_decided_and_the_next_attempt() {
-        use culprit_model::{MeasurementScope, error::PressureReading};
+        use culprit_model::{
+            MeasurementScope,
+            error::{DatabaseCode, DatabaseFailure, PressureReading},
+        };
         let reading = PressureReading {
             scope: MeasurementScope::Server,
             metric: Some("avg_instance_cpu_percent".into()),
@@ -236,8 +239,7 @@ mod tests {
             limit: Some(70.0),
             sample_age_seconds: Some(12),
         };
-        let line = |reading: PressureReading| {
-            let error = reading.refusal();
+        let shown = |error: culprit_model::Error| {
             let event = FleetCollectionEvent {
                 target: "database".into(),
                 connection: "shop".into(),
@@ -255,6 +257,7 @@ mod tests {
             };
             event_line(&event, Format::Text).unwrap()
         };
+        let line = |reading: PressureReading| shown(reading.refusal());
         let busy = line(reading.clone());
         for part in ["avg_instance_cpu_percent", "78", "70", "the server", "12.0 s", "2 min"] {
             assert!(busy.contains(part), "{part}: {busy}");
@@ -264,6 +267,13 @@ mod tests {
         assert!(line(PressureReading::without_sample(MeasurementScope::Pool, Some(300))).contains("5 min"));
         let absent = line(PressureReading::without_sample(MeasurementScope::Pool, None));
         assert!(absent.contains("the elastic pool") && !absent.contains(" 0"), "{absent}");
+
+        // The server itself had no room for the read, so its number takes the place of a load.
+        let (kind, code) = (DatabaseFailure::Unavailable, DatabaseCode::Number(10928));
+        let full = culprit_model::Error::database(culprit_model::ErrorCode::ConnectionFailed, kind, Some(code))
+            .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::Pressure));
+        let full = shown(full);
+        assert!(full.contains("\nDatabase error 10928\n") && full.contains("2 min"), "{full}");
     }
 
     #[test]

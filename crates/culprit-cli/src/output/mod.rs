@@ -66,6 +66,9 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
                 }
             }
         }),
+        diagnostic
+            .and_then(ErrorDiagnostic::native_code)
+            .map(|code| t!("cli.error.database_code", code = code.to_string())),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
         diagnostic.and_then(|diagnostic| diagnostic.pressure.as_ref()).map(pressure_line),
     ]
