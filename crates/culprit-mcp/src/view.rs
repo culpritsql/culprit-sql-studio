@@ -10,7 +10,6 @@ use culprit_model::{
     Severity,
     error::{Error, Result},
     finding::Category,
-    format,
     interactive::ResultSet,
     plan::PlanNode,
 };
@@ -378,16 +377,30 @@ pub fn tables(report: &ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Valu
     }
     let mut tables: Vec<_> = s.tables.iter().collect();
     tables.sort_by(|a, b| b.total_bytes.unwrap_or(0.0).total_cmp(&a.total_bytes.unwrap_or(0.0)));
-    Ok(json!({
+    let mut answer = json!({
         "scan": records::scan(&published)?,
-        "tables": tables.into_iter().take(300).map(|t| json!({
-            "table": qualified_subject(&t.schema, &t.name),
-            "rows": t.rows,
-            "size": t.total_bytes.map(format::bytes),
-            "indexes": indexes.get(&(t.schema.as_str(), t.name.as_str())).copied().unwrap_or(0),
-            "primary_key": t.has_primary_key,
-        })).collect::<Vec<_>>(),
-    }))
+        "tables": tables.into_iter().map(|t| {
+            let mut row = records::table(t, false)?;
+            row["table"] = json!(qualified_subject(&t.schema, &t.name));
+            row["indexes"] = json!(indexes.get(&(t.schema.as_str(), t.name.as_str())).copied().unwrap_or(0));
+            Ok(row)
+        }).collect::<Result<Vec<_>>>()?,
+    });
+    records::cut(&mut answer, "/tables", 300);
+    Ok(answer)
+}
+
+/// The scan's rows that belong to a table, each with its published form. The scan's rows choose them, because a published
+/// row may hide its schema. If publishing left a row out, the others would be paired wrongly.
+fn published_rows<'a, T>(
+    scan: &'a [T],
+    published: &'a [T],
+    belongs: impl Fn(&T) -> bool,
+) -> Result<Vec<(&'a T, &'a T)>> {
+    if scan.len() != published.len() {
+        return Err(Error::invalid(culprit_model::t!("collection.invalid_source")));
+    }
+    Ok(scan.iter().zip(published).filter(|rows| belongs(rows.0)).collect())
 }
 
 pub fn table_at_publication(
@@ -419,74 +432,38 @@ pub fn table_at_publication(
         }
     };
     let mine = |schema: &str, table: &str| schema == t.schema && table == t.name;
+    let published = records::published(source, policy)?;
+    let shown = &published.snapshot;
     let usage = index_usage(report, t, policy);
     let columns: Vec<Value> = {
-        let mut cols: Vec<_> = s.columns.iter().filter(|c| mine(&c.schema, &c.table)).collect();
-        cols.sort_by_key(|c| c.ordinal);
-        cols.into_iter()
-            .map(|c| json!({ "name": c.name, "type": policy.expression(&c.data_type), "nullable": c.nullable, "default": c.default.as_deref().map(|sql| policy.expression(sql)), "generated": c.generated.then_some(true) }))
-            .collect()
+        let mut cols = published_rows(&s.columns, &shown.columns, |c| mine(&c.schema, &c.table))?;
+        cols.sort_by_key(|rows| rows.1.ordinal);
+        cols.into_iter().map(|rows| records::column(rows.1)).collect::<Result<_>>()?
     };
-    let indexes: Vec<Value> = s
-        .indexes
-        .iter()
-        .filter(|i| mine(&i.schema, &i.table))
-        .map(|i| -> Result<Value> {
-            let configuration = culprit_core::analysis::index_configuration::explain_index(s, i)?
-                .as_ref()
-                .map(|config| culprit_workspace::presentation::waits::wire::index_configuration::value_with(config, policy, masker));
+    let indexes: Vec<Value> = published_rows(&s.indexes, &shown.indexes, |i| mine(&i.schema, &i.table))?
+        .into_iter()
+        .map(|(i, printed)| -> Result<Value> {
+            let configuration =
+                culprit_core::analysis::index_configuration::explain_index(s, i)?.as_ref().map(|config| {
+                    culprit_workspace::presentation::waits::wire::index_configuration::value_with(
+                        config, policy, masker,
+                    )
+                });
             let used_by = usage.get(i.name.as_str()).map(Vec::as_slice).unwrap_or_default();
-            Ok(json!({
-                "name": i.name,
-                "kind": i.kind,
-                "persisted_configuration":configuration,
-                "columnstore_configuration": native_catalog.as_ref().and_then(|catalog| catalog.columnstore_configuration(i)),
-                "columns": i.columns,
-                "include": (!i.include.is_empty()).then_some(&i.include),
-                "filter": i.filter.as_deref().map(|sql| policy.expression(sql)),
-                "unique": i.is_unique,
-                "primary_key": i.is_primary_key.then_some(true),
-                "disabled": i.is_disabled.then_some(true),
-                "size": i.size_bytes.map(format::bytes),
-                "reads": i.reads,
-                "writes": i.writes,
-                "last_read": i.last_read,
-                "used_by_captured_plans": used_by,
-            }))
+            let mut row = records::index(printed)?;
+            row["persisted_configuration"] = json!(configuration);
+            row["columnstore_configuration"] =
+                json!(native_catalog.as_ref().and_then(|catalog| catalog.columnstore_configuration(i)));
+            row["used_by_captured_plans"] = json!(used_by);
+            Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    let foreign_keys: Vec<Value> = s
-        .foreign_keys
-        .iter()
-        .filter(|f| mine(&f.schema, &f.table))
-        .map(|f| {
-            let mut obj = json!({
-                "name": f.name,
-                "columns": f.columns,
-                "references": format!("{}.{}({})", f.ref_schema, f.ref_table, f.ref_columns.join(", ")),
-            });
-            if let Some(rule) = &f.delete_rule {
-                obj["delete_rule"] = json!(rule);
-            }
-            obj
-        })
-        .collect();
-    let referenced_by: Vec<Value> = s
-        .foreign_keys
-        .iter()
-        .filter(|f| mine(&f.ref_schema, &f.ref_table))
-        .map(|f| {
-            let mut obj = json!({
-                "name": f.name,
-                "from": format!("{}.{}({})", f.schema, f.table, f.columns.join(", ")),
-                "columns": f.ref_columns,
-            });
-            if let Some(rule) = &f.delete_rule {
-                obj["delete_rule"] = json!(rule);
-            }
-            obj
-        })
-        .collect();
+    let foreign_keys = |of: &dyn Fn(&culprit_model::catalog::ForeignKey) -> bool| {
+        let keys = published_rows(&s.foreign_keys, &shown.foreign_keys, of)?;
+        keys.into_iter().map(|rows| records::foreign_key(rows.1)).collect::<Result<Vec<_>>>()
+    };
+    let referenced_by = foreign_keys(&|key| mine(&key.ref_schema, &key.ref_table))?;
+    let foreign_keys = foreign_keys(&|key| mine(&key.schema, &key.table))?;
     let triggers: Vec<Value> = t
         .storage
         .as_ref()
@@ -497,17 +474,19 @@ pub fn table_at_publication(
     let partition_bounds: Vec<&str> =
         t.storage.as_ref().map(|st| st.parsed_options().partition_bounds().collect()).unwrap_or_default();
     let planned = s.workload.as_ref().map(|w| w.queries.iter().filter(|q| q.plan.is_some()).count()).unwrap_or(0);
-    let mut out = json!({
-        "scan": records::scan(&records::published(source, policy)?)?,
-        "table": qualified_subject(&t.schema, &t.name),
-        "rows": t.rows,
-        "size": t.total_bytes.map(format::bytes),
-        "writes": json!({ "inserts": t.inserts, "updates": t.updates, "deletes": t.deletes }),
-        "columns": columns,
-        "indexes": indexes,
-        "foreign_keys": foreign_keys,
-        "note": culprit_model::t!("mcp.table.captured_plans_note", planned = planned.to_string()),
-    });
+    // `t` is one of the scan's tables, so there is one.
+    let (_, table) = published_rows(&s.tables, &shown.tables, |table| mine(&table.schema, &table.name))?[0];
+    let mut out = records::table(table, true)?;
+    for (name, value) in [
+        ("scan", records::scan(&published)?),
+        ("table", json!(qualified_subject(&t.schema, &t.name))),
+        ("columns", json!(columns)),
+        ("indexes", json!(indexes)),
+        ("foreign_keys", json!(foreign_keys)),
+        ("note", json!(culprit_model::t!("mcp.table.captured_plans_note", planned = planned.to_string()))),
+    ] {
+        out[name] = value;
+    }
     if let Some(configuration) = native_catalog.as_ref().and_then(|catalog| catalog.table_configuration(t)) {
         out["storage_configuration"] = configuration;
     }
@@ -532,9 +511,6 @@ pub fn table_at_publication(
     }
     if !triggers.is_empty() {
         out["triggers"] = json!(triggers);
-    }
-    if let Some(parent) = &t.partition_of {
-        out["partition_of"] = json!(parent);
     }
     if !partition_bounds.is_empty() {
         out["partition_bounds"] = json!(partition_bounds.iter().map(|sql| policy.expression(sql)).collect::<Vec<_>>());
@@ -708,6 +684,14 @@ mod tests {
     use culprit_portable_roster::BuiltinPlan as Plan;
 
     use super::*;
+
+    #[test]
+    fn a_published_list_without_one_of_its_rows_is_refused() {
+        let rows = [1, 2, 3];
+        assert_eq!(published_rows(&rows, &rows, |row| *row > 1).unwrap(), [(&2, &2), (&3, &3)]);
+        let error = published_rows(&rows, &rows[..2], |row| *row > 1).unwrap_err();
+        assert_eq!(error.message, culprit_model::t!("collection.invalid_source"));
+    }
 
     #[test]
     fn imported_query_selection_refuses_blank_and_ambiguous_ids_without_exposing_them() {

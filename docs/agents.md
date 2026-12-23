@@ -43,7 +43,7 @@ Culprit's CLI is designed to be driven by agents: JSON output, stable ids, no pr
 | `analyze_event_xel` | Explain an Extended Events file supplied as Base64 in `xel_base64` |
 | `waits` | Wait categories with the queries behind each, or a live sample (`now: true`) |
 | `analyze_capture` | When explicitly enabled: explain bounded native facts from one verified local capture using the shared report |
-| `schema` | Tables; or one table's columns, indexes and which captured plans use each index |
+| `schema` | The 300 largest tables, with `tables_total` when there are more; or one table's columns, indexes and which captured plans use each index |
 | `drift` | Schema, index, setting and version differences between two connections |
 | `index_advice` | The index advisor: indexes to add, indexes to clean up, and table storage guidance |
 | `verify` | Re-scan and check whether each finding is fixed, still present or unknown |

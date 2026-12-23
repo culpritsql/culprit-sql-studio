@@ -172,6 +172,41 @@ pub fn cut(record: &mut Value, list: &str, limit: usize) {
     }
 }
 
+/// A table's size, and with `writes` also what was written to it.
+pub fn table(table: &culprit_core::TableStat, writes: bool) -> Result<Value> {
+    const TABLE: &[&str] = &["schema", "name", "rows", "total_bytes", "has_primary_key"];
+    const WRITES: &[&str] = &["inserts", "updates", "deletes", "partition_of"];
+    let fields = if writes { [TABLE, WRITES].concat() } else { TABLE.to_vec() };
+    Ok(Value::Object(keep(value(table)?, &fields)))
+}
+
+pub fn column(column: &culprit_model::catalog::ColumnInfo) -> Result<Value> {
+    Ok(Value::Object(keep(value(column)?, &["name", "data_type", "nullable", "default", "generated"])))
+}
+
+/// An index of the table that was asked for.
+pub fn index(index: &culprit_core::IndexStat) -> Result<Value> {
+    const INDEX: &[&str] = &[
+        "name",
+        "kind",
+        "columns",
+        "include",
+        "filter",
+        "is_unique",
+        "is_primary_key",
+        "is_disabled",
+        "size_bytes",
+        "reads",
+        "writes",
+        "last_read",
+    ];
+    Ok(Value::Object(keep(value(index)?, INDEX)))
+}
+
+pub fn foreign_key(key: &culprit_model::catalog::ForeignKey) -> Result<Value> {
+    value(key)
+}
+
 /// What changed between two periods, without each side's totals. The caller adds the events.
 pub fn changes(changes: &culprit_core::Changes) -> Result<Value> {
     const CHANGES: &[&str] = &[
