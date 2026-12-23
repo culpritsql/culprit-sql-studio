@@ -65,7 +65,7 @@ jobs:
           cargo check --locked -p culprit-workspace --no-default-features --features notify-all --lib
       - name: Test what a build without a provider or a login service answers
         if: runner.os == 'Linux'
-        run: cargo test --locked -p culprit-workspace --no-default-features --features sqlite -- disabled_ unavailable_rds_bundle_ fail_closed_without_collector scan_admits_an_engine_without_a_driver
+        run: cargo test --locked -p culprit-workspace --no-default-features --features sqlite -- ::disabled_ unavailable_rds_bundle_ fail_closed_without_collector scan_admits_an_engine_without_a_driver
       - name: Test plugins without bundled providers
         run: "cargo test --locked -p culprit-workspace --no-default-features --test all plugin::"
       - name: Test

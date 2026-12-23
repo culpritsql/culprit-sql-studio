@@ -504,15 +504,10 @@ async fn scan_admits_an_engine_without_a_driver_as_a_distinct_refusal() {
     let root = tempfile::tempdir().unwrap();
     let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let workspace = Workspace::open_in(root.path(), roster);
-    workspace
-        .connections()
-        .add(NewConnection {
-            name: "no-driver".into(),
-            input: "postgres://127.0.0.1/orders".into(),
-            auth: Some(AuthKind::NONE),
-            ..Default::default()
-        })
-        .unwrap();
+    // This build refuses to add such a connection, but another build can have saved it.
+    let saved =
+        "[connections.no-driver]\nengine = 'postgres'\nhost = '127.0.0.1'\nenvironment = 'local'\nauth = 'none'\n";
+    std::fs::write(workspace.paths().connections_file(), saved).unwrap();
     assert!(matches!(
         workspace.resolve_driver(&engine_ids::POSTGRES),
         Err(culprit_workspace::registry::DriverAdmissionError::Refused(
