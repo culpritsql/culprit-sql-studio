@@ -52,16 +52,12 @@ pub(super) fn maintenance(_: &Registration, version: u32) -> Result<Vec<String>>
     Ok(statements)
 }
 
-/// The reader refuses a login without full visibility, but the signed policy has always covered that text too.
 pub(super) fn recovery(_: &Registration, version: u32) -> Result<Vec<String>> {
     let Selected { mut statements, database, actor } = Selected::on(version)?;
-    for full_visibility in [false, true] {
-        for pause in ReplayPauseAccess::ALL {
-            let (sql, _) =
-                secondary_recovery::recovery_query(version, true, &database, full_visibility, pause, &actor)?;
-            if !statements.contains(&sql) {
-                statements.push(sql);
-            }
+    for pause in ReplayPauseAccess::ALL {
+        let (sql, _) = secondary_recovery::recovery_query(version, true, &database, pause, &actor)?;
+        if !statements.contains(&sql) {
+            statements.push(sql);
         }
     }
     Ok(statements)

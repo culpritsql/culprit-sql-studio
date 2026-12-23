@@ -291,15 +291,15 @@ fn recovery(version: u32, common: &str, pause_access: ReplayPauseAccess) -> Stri
     )
 }
 
+/// Only a login that sees every session gets this far, so the row says so.
 pub(crate) fn selected_recovery(
     version: u32,
     database: u32,
-    full_visibility: bool,
     pause_access: ReplayPauseAccess,
     observed_at: &str,
 ) -> String {
     let common = format!(
-        "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',{full_visibility}",
+        "'server_version_num','{version}','read_database_oid','{database}','read_standby',pg_catalog.pg_is_in_recovery(),'observed_at',{observed_at},'full_visibility',true",
     );
     recovery(version, &common, pause_access)
 }

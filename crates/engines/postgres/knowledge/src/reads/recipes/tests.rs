@@ -365,9 +365,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             let undeclared: Vec<_> = sent.difference(&declared).collect();
             assert!(undeclared.is_empty(), "{} sends {version} what its row leaves out: {undeclared:#?}", read.id);
             if finished_here {
-                // The recovery row also has the text for a login that the reader refuses.
-                let unsent: Vec<_> =
-                    declared.difference(&sent).filter(|sql| !sql.contains("'full_visibility',false")).collect();
+                let unsent: Vec<_> = declared.difference(&sent).collect();
                 assert!(unsent.is_empty(), "{} never sends {version} a statement of its row: {unsent:#?}", read.id);
             }
             finished |= finished_here;

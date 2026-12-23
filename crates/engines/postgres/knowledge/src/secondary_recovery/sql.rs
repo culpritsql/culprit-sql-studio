@@ -15,7 +15,6 @@ pub fn recovery_query(
     version: u32,
     standby: bool,
     database_oid: &str,
-    full_visibility: bool,
     pause: ReplayPauseAccess,
     actor: &ActivityKey,
 ) -> Result<(String, Vec<String>)> {
@@ -24,8 +23,7 @@ pub fn recovery_query(
     }
     let database =
         database_oid.parse::<u32>().ok().filter(|id| *id > 0 && id.to_string() == database_oid).ok_or_else(invalid)?;
-    let replay =
-        replication::selected_recovery(version, database, full_visibility, pause, "(SELECT at_text FROM stamp)");
+    let replay = replication::selected_recovery(version, database, pause, "(SELECT at_text FROM stamp)");
     let process_cap = MAX_RECOVERY_PROCESSES + 1;
     let (lock_ctes, lock_columns, params) = recovery_projection(actor)?;
     // Both database views fetch the same PgStat_StatDBEntry in cache/snapshot mode. Its reset sets
@@ -106,14 +104,14 @@ mod tests {
             transaction: None,
         };
         let pause = ReplayPauseAccess { requested: false, state: false };
-        let (sql, params) = recovery_query(180_000, true, "16384", true, pause, &actor).unwrap();
+        let (sql, params) = recovery_query(180_000, true, "16384", pause, &actor).unwrap();
         assert!(sql.contains("WHERE c.datid=16384"));
         assert!(sql.contains("r.pid=42 AND r.backend_start=(($1::text[])[1])::timestamptz"));
         assert_eq!(params, ["2026-01-02T03:04:05.000001Z", "2026-01-02T03:05:05.000000Z"]);
         assert!(sql.matches("(SELECT at_text FROM stamp)").count() >= 2);
         assert!(!sql.contains("pg_catalog.pg_is_wal_replay_paused()"));
         assert!(!sql.contains("pg_catalog.pg_stat_replication"));
-        assert!(recovery_query(180_000, false, "16384", true, pause, &actor).is_err());
-        assert!(recovery_query(170_000, true, "16384", true, pause, &actor).is_err());
+        assert!(recovery_query(180_000, false, "16384", pause, &actor).is_err());
+        assert!(recovery_query(170_000, true, "16384", pause, &actor).is_err());
     }
 }

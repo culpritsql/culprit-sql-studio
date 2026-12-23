@@ -6,7 +6,6 @@ pub(super) fn query(meta: &Metadata, focus: &ActivityKey) -> Result<(String, Vec
         meta.version,
         meta.standby,
         &meta.database_oid_string(),
-        meta.full_visibility,
         meta.replay_pause_access,
         focus,
     )
