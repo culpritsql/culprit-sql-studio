@@ -29,6 +29,19 @@ impl NativeEngineSpec for Postgres {
         statements: NativeStatementCounters,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        operational: NativeOperationalReports,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        samples: NativeSamples,
+        snapshot_redaction: NativeSnapshotRedaction,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_postgres_knowledge::family::catalog::EDITOR_CATALOG)
     }
@@ -51,6 +64,10 @@ impl NativeEngineSpec for Postgres {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_postgres_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

@@ -22,6 +22,23 @@ impl NativeEngineSpec for Yugabyte {
         statements: NativeStatementCounters,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        cleanup: NativeCleanup,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        requests: NativeRequests,
+        samples: NativeSamples,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_yugabyte_knowledge::family::catalog::EDITOR_CATALOG)
     }
@@ -38,8 +55,16 @@ impl NativeEngineSpec for Yugabyte {
         &super::postgres_family::SessionCensus
     }
 
+    fn settings(&self) -> Option<&dyn super::NativeSettings> {
+        None
+    }
+
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_yugabyte_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

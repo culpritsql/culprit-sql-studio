@@ -30,6 +30,20 @@ impl NativeEngineSpec for Mysql {
         source_vocabulary: NativeSourceVocabulary,
     }
 
+    super::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        history: NativeHistory,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        snapshot_redaction: NativeSnapshotRedaction,
+        statements: NativeStatementCounters,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_mysql_knowledge::catalog::EDITOR_CATALOG)
     }
@@ -48,6 +62,10 @@ impl NativeEngineSpec for Mysql {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mysql_knowledge::sql_lint::CONTRIBUTION
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

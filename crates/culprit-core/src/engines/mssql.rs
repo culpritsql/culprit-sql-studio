@@ -45,6 +45,10 @@ impl NativeEngineSpec for Mssql {
         source_vocabulary: NativeSourceVocabulary,
     }
 
+    super::decline_policies! {
+        statements: NativeStatementCounters,
+    }
+
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
         Some(culprit_mssql::catalog::EDITOR_CATALOG)
     }
@@ -63,6 +67,10 @@ impl NativeEngineSpec for Mssql {
 
     fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
         &culprit_mssql::sql_lint::CONTRIBUTION
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
     }
 
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {

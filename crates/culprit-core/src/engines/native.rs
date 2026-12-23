@@ -3,142 +3,56 @@ use culprit_protocol::editor::EditorCatalogQueries;
 
 /// The native policies installed for an engine. Resolve this registration at setup
 /// and pass only the selected policies to the operation. Inputs and decisions
-/// belong to those policies. Portable engines inherit conservative defaults.
+/// belong to those policies. None has a default here, so a new policy doesn't compile until
+/// every engine provides or declines it.
 pub trait NativeEngineSpec: Send + Sync {
-    fn cached_plans(&self) -> &dyn NativeCachedPlans {
-        &Portable
-    }
-
-    fn catalog(&self) -> &dyn NativeCatalogPolicy {
-        &Portable
-    }
-
-    fn checks(&self) -> &dyn NativeChecks {
-        &Portable
-    }
-
-    fn cleanup(&self) -> &dyn NativeCleanup {
-        &Portable
-    }
-
-    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline {
-        &Portable
-    }
-
-    fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs {
-        &Portable
-    }
+    fn cached_plans(&self) -> &dyn NativeCachedPlans;
+    fn catalog(&self) -> &dyn NativeCatalogPolicy;
+    fn checks(&self) -> &dyn NativeChecks;
+    fn cleanup(&self) -> &dyn NativeCleanup;
+    fn commit_pipeline(&self) -> &dyn NativeCommitPipeline;
+    fn diagnostic_inputs(&self) -> &dyn NativeDiagnosticInputs;
 
     /// Engines with native event or index evidence supply their digest policy here.
-    fn digest(&self) -> &dyn NativeDigest {
-        &Portable
-    }
-
-    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
-        None
-    }
-
-    fn evidence(&self) -> &dyn NativeCheckEvidence {
-        &Portable
-    }
-
-    fn history(&self) -> &dyn NativeHistory {
-        &Portable
-    }
-
-    fn incidents(&self) -> &dyn NativeIncidentReports {
-        &Portable
-    }
-
-    fn operational(&self) -> &dyn NativeOperationalReports {
-        &Portable
-    }
-
-    fn pressure(&self) -> &dyn NativePressure {
-        &Portable
-    }
-
-    fn publication(&self) -> &dyn NativeOperationalPublication {
-        &Portable
-    }
-
-    fn query_history(&self) -> &dyn NativeQueryHistory {
-        &Portable
-    }
+    fn digest(&self) -> &dyn NativeDigest;
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries>;
+    fn evidence(&self) -> &dyn NativeCheckEvidence;
+    fn history(&self) -> &dyn NativeHistory;
+    fn incidents(&self) -> &dyn NativeIncidentReports;
+    fn operational(&self) -> &dyn NativeOperationalReports;
+    fn pressure(&self) -> &dyn NativePressure;
+    fn publication(&self) -> &dyn NativeOperationalPublication;
+    fn query_history(&self) -> &dyn NativeQueryHistory;
 
     /// Portable policy for canonical reconstruction of original native records.
     #[doc(hidden)]
-    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
-        None
-    }
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile>;
 
     /// An owner must explicitly claim its replication views and their native vocabulary.
-    fn replication(&self) -> &dyn NativeReplication {
-        &Portable
-    }
-
-    fn requests(&self) -> &dyn NativeRequests {
-        &Portable
-    }
+    fn replication(&self) -> &dyn NativeReplication;
+    fn requests(&self) -> &dyn NativeRequests;
 
     /// Create the native projector for one authenticated set of retained catalogs.
-    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
-        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
-    }
-
-    fn retained_settings(&self) -> &dyn NativeRetainedSettings {
-        &Portable
-    }
-
-    fn samples(&self) -> &dyn NativeSamples {
-        &Portable
-    }
-
-    fn scan(&self) -> &dyn NativeScan {
-        &Portable
-    }
-
-    fn sections(&self) -> &dyn NativeSections {
-        &Portable
-    }
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection>;
+    fn retained_settings(&self) -> &dyn NativeRetainedSettings;
+    fn samples(&self) -> &dyn NativeSamples;
+    fn scan(&self) -> &dyn NativeScan;
+    fn sections(&self) -> &dyn NativeSections;
 
     /// Census fields are portable unless this owner supplies native session evidence.
-    fn session_census(&self) -> &dyn NativeCensus {
-        &Portable
-    }
+    fn session_census(&self) -> &dyn NativeCensus;
 
     /// Header-qualified setting observations are independent of plain setting snapshots.
-    fn settings(&self) -> Option<&dyn NativeSettings> {
-        None
-    }
-
-    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction {
-        &Portable
-    }
-
-    fn source_scope(&self) -> &dyn NativeSourceScope {
-        &Portable
-    }
-
-    fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary {
-        &Portable
-    }
+    fn settings(&self) -> Option<&dyn NativeSettings>;
+    fn snapshot_redaction(&self) -> &dyn NativeSnapshotRedaction;
+    fn source_scope(&self) -> &dyn NativeSourceScope;
+    fn source_vocabulary(&self) -> &dyn NativeSourceVocabulary;
 
     /// Engine-declared DDL lint syntax facts, type aliases, and single-engine rules.
-    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
-        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
-    }
-
-    fn statements(&self) -> &dyn NativeStatementCounters {
-        &Portable
-    }
-
-    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
-        None
-    }
-
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution;
+    fn statements(&self) -> &dyn NativeStatementCounters;
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording>;
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules;
-
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy;
 }
 
@@ -223,9 +137,61 @@ pub(crate) fn native_spec_for_id(id: &culprit_model::EngineId) -> &'static dyn N
 }
 
 /// Default behavior for an admitted portable engine with no native registration.
-struct Portable;
+pub(super) struct Portable;
 
 impl NativeEngineSpec for Portable {
+    super::provide_policies! {
+        cached_plans: NativeCachedPlans,
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        evidence: NativeCheckEvidence,
+        history: NativeHistory,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        pressure: NativePressure,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        replication: NativeReplication,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        samples: NativeSamples,
+        scan: NativeScan,
+        sections: NativeSections,
+        session_census: NativeCensus,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+        source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
+    }
+
+    fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
+        None
+    }
+
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        None
+    }
+
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
+    fn settings(&self) -> Option<&dyn NativeSettings> {
+        None
+    }
+
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
+    }
+
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         &culprit_protocol::wait_semantics::WaitRules::NONE
     }

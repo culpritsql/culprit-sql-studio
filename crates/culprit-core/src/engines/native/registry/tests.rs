@@ -24,14 +24,65 @@ static POLICY: EngineAnalysisPolicy =
 struct Seventh;
 
 impl NativeEngineSpec for Seventh {
+    crate::engines::provide_policies! { sections: NativeSections }
+
+    crate::engines::decline_policies! {
+        cached_plans: NativeCachedPlans,
+        catalog: NativeCatalogPolicy,
+        checks: NativeChecks,
+        cleanup: NativeCleanup,
+        commit_pipeline: NativeCommitPipeline,
+        diagnostic_inputs: NativeDiagnosticInputs,
+        digest: NativeDigest,
+        evidence: NativeCheckEvidence,
+        history: NativeHistory,
+        incidents: NativeIncidentReports,
+        operational: NativeOperationalReports,
+        pressure: NativePressure,
+        publication: NativeOperationalPublication,
+        query_history: NativeQueryHistory,
+        replication: NativeReplication,
+        requests: NativeRequests,
+        retained_settings: NativeRetainedSettings,
+        samples: NativeSamples,
+        scan: NativeScan,
+        session_census: NativeCensus,
+        snapshot_redaction: NativeSnapshotRedaction,
+        source_scope: NativeSourceScope,
+        source_vocabulary: NativeSourceVocabulary,
+        statements: NativeStatementCounters,
+    }
+
+    fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
+        None
+    }
+
+    fn record_profile(&self) -> Option<&'static culprit_model::Profile> {
+        None
+    }
+
+    fn retained_catalog(&self) -> Box<dyn crate::retained_synthesis::collected_evidence::catalogs::CatalogProjection> {
+        Box::new(crate::retained_synthesis::collected_evidence::catalogs::SettingsOnly)
+    }
+
+    fn settings(&self) -> Option<&dyn crate::NativeSettings> {
+        None
+    }
+
+    fn sql_lint_contribution(&self) -> &'static culprit_check_kit::sql_lint::SqlLintContribution {
+        &culprit_check_kit::sql_lint::SqlLintContribution::EMPTY
+    }
+
+    fn terminal_history_wording(&self) -> Option<culprit_model::workload::TerminalHistoryWording> {
+        None
+    }
+
     fn wait_rules(&self) -> &'static culprit_protocol::wait_semantics::WaitRules {
         super::super::Portable.wait_rules()
     }
+
     fn waits(&self) -> &'static culprit_check_kit::wait_policy::WaitPolicy {
         super::super::Portable.waits()
-    }
-    fn sections(&self) -> &dyn crate::NativeSections {
-        self
     }
 }
 
