@@ -1847,7 +1847,7 @@ mod tests {
         .unwrap();
         let caller = DerivedCaller {
             client: Some(ActivityClient {
-                application: Some(disclosure_probe::reported_client().into()),
+                application: Some(disclosure_probe::stored_client()),
                 user: Some("canary_user".into()),
                 host: Some("canary_host".into()),
             }),

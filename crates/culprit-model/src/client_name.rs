@@ -8,13 +8,21 @@ use ts_rs::TS;
 /// The application or the host that a client reports. The client chooses the text, and some report their whole
 /// connection string. A password in it is replaced here, so no new record, ID or finding holds it.
 ///
-/// Reading a stored record keeps the name as it is, because the record's digest covers it.
+/// Reading a stored record keeps the name as it is, because the record's digest covers it. A shared copy of the record
+/// calls [`ClientName::hide_secrets`].
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS, crate::EngineOwners,
 )]
 #[engine_owners(api = crate)]
 #[ts(type = "string")]
 pub struct ClientName(String);
+
+impl ClientName {
+    /// Takes the passwords out of a name that was read from a stored record.
+    pub fn hide_secrets(&mut self) {
+        *self = Self::from(&self.0);
+    }
+}
 
 impl<T: AsRef<str>> From<T> for ClientName {
     fn from(name: T) -> Self {
@@ -321,5 +329,8 @@ mod tests {
     fn a_stored_name_is_read_as_it_was_written() {
         let stored: ClientName = serde_json::from_str("\"password=pa55\"").unwrap();
         assert_eq!(&*stored, "password=pa55");
+        let mut shared = stored;
+        shared.hide_secrets();
+        assert_eq!(&*shared, "password=…");
     }
 }

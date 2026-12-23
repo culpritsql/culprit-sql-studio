@@ -528,7 +528,8 @@ fn a_shared_graph_names_its_participants_and_hides_its_values() {
         process.session = Some(format!("5{index}"));
         process.login = Some(format!("reader{index}").into());
         process.host = Some(format!("app-{index}").into());
-        process.application = Some(format!("billing-{index};Pwd=PRIVATE_password").into());
+        // As a record has it that was stored before a client's name was cleaned as it is read.
+        process.application = serde_json::from_value(format!("billing-{index};Pwd=PRIVATE_password").into()).unwrap();
         process.database = Some("shop".into());
         process.isolation = Some("PRIVATE_isolation".into());
         process.wait_mode = Some("PRIVATE_wait".into());

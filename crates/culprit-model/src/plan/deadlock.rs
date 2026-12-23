@@ -891,6 +891,9 @@ fn redact_processes(processes: &mut [DeadlockProcess], grammar: &crate::dialect:
             .procedure
             .as_deref()
             .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar));
+        for name in [&mut process.login, &mut process.host, &mut process.application].into_iter().flatten() {
+            name.hide_secrets();
+        }
     }
 }
 

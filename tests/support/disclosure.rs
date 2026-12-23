@@ -33,6 +33,11 @@ pub const ROLE: &str = "3987654321";
 pub fn reported_client() -> String {
     format!("Server=tcp:zz;App={APPLICATION};Pwd={PASSWORD}")
 }
+/// That name as a record has it that was stored before a client's name was cleaned as it is read.
+#[allow(dead_code)]
+pub fn stored_client() -> culprit_model::ClientName {
+    serde_json::from_value(reported_client().into()).unwrap()
+}
 /// Not every package that shares this file plants a client.
 #[allow(dead_code)]
 pub const SHOWN_CLIENT: &str = "Server=tcp:zz;App=QqAppl9sKw3t;Pwd=…";

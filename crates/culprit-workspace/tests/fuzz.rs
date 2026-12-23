@@ -510,7 +510,7 @@ mod leak {
             statement: Some(sql.into()),
             login: Some(LOGIN.into()),
             host: Some(HOST.into()),
-            application: Some(reported_client().into()),
+            application: Some(stored_client()),
             database: Some(DATABASE.into()),
             ..Default::default()
         };
