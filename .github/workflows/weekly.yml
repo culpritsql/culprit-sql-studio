@@ -44,3 +44,17 @@ jobs:
           toolchain: 1.100.1
           components: clippy
       - run: python3 -B dev/new_engine_trial.py "$RUNNER_TEMP" --steps
+
+  collector-first-minutes:
+    name: Collector start with every standard read
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.1
+      - name: Read, archive and deliver what five databases have due at the start
+        run: "cargo test --locked -p culprit-workspace --features adapter-conformance --lib -- --ignored first_minutes::"

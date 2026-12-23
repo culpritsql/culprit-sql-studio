@@ -9,10 +9,15 @@ use culprit_evidence::analytical::write_store::DeliveryAttempt;
 use culprit_evidence::delivery::object_store::transport::{
     ObjectRead, ObjectReadTransport, ObjectTransport, ObjectWrite, WriteCondition,
 };
-use culprit_evidence::delivery::{contract::Contract, receipts::ReceiptPage, recovery::CommittedRange};
+use culprit_evidence::delivery::{
+    contract::Contract,
+    receipts::ReceiptPage,
+    recovery::{CommittedRange, RecoveryOrder},
+};
 use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
 use culprit_native_collector::collector::delivery::file_sink::FileTelemetrySink;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_native_collector::collector::delivery::sink::{Publication, Submission, TelemetrySink, VerifiedRange};
 use culprit_native_collector::collector_service::OpenSink;
 use culprit_portable_roster::engine_ids;
@@ -23,6 +28,7 @@ use culprit_protocol::{
 };
 use std::{
     collections::BTreeMap,
+    net::SocketAddr,
     ops::Range,
     path::PathBuf,
     sync::{
@@ -30,7 +36,11 @@ use std::{
         atomic::{AtomicBool, AtomicU64},
     },
 };
-use tokio::time::Instant;
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    net::TcpStream,
+    time::Instant,
+};
 
 /// A store in the same region.
 const ROUND_TRIP: Duration = Duration::from_millis(30);
@@ -423,6 +433,39 @@ pub(super) async fn during<T>(
     let every = before.iter().zip(&after).all(|(before, after)| after > before);
     assert!(every, "a database had no complete sample in this run: {before:?}, then {after:?}");
     result
+}
+
+/// For the health output, which a test can ask only when it knows the port.
+pub(super) fn free_address() -> SocketAddr {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+}
+
+/// None while the service starts.
+pub(super) async fn metrics(address: SocketAddr) -> Option<String> {
+    let mut socket = TcpStream::connect(address).await.ok()?;
+    socket.write_all(b"GET /metrics HTTP/1.1\r\n\r\n").await.ok()?;
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).await.ok()?;
+    reply.contains("culprit_collector_uptime_seconds").then_some(reply)
+}
+
+/// Without new samples nothing is on its way any more after a while.
+pub(super) async fn everything_is_delivered(
+    runtime: &CollectorRuntime,
+    config: &CollectorConfig,
+    log: &impl ServiceReporter,
+) {
+    let stop = CancellationToken::new();
+    let deliver = runtime.run(config, SourceMode::DeliveryOnly, &stop, None, log);
+    let wait = async {
+        tokio::time::sleep(Duration::from_secs(900)).await;
+        stop.cancel();
+    };
+    tokio::join!(deliver, wait).0.unwrap();
+    let adapters = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, runtime).unwrap();
+    let recovery = adapters.open(RecoveryStart::Open).await.unwrap().recovery;
+    let undelivered = recovery.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap().range_ids;
+    assert_eq!(undelivered.len(), 0, "the archive still lists them");
 }
 
 /// A whole collector with an archive that can go away. The test chooses what it listens to.

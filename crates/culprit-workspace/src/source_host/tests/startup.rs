@@ -9,6 +9,8 @@ use std::time::Duration;
 
 mod archive_outage;
 mod collection;
+#[cfg(feature = "mssql")]
+mod first_minutes;
 mod full_queue;
 mod lost_history;
 mod server_clock;

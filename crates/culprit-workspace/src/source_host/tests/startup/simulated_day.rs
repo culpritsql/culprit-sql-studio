@@ -1,11 +1,9 @@
 //! Hours of the collector on a paused clock. The login has rights in its database only, one part after the other is
 //! slow or away, and the service restarts in the middle of that. None of it may need an operator.
 
-use super::shard::{self, Accepted, Archive, Reads, Warehouse, schedule};
+use super::shard::{self, Accepted, Archive, Reads, Warehouse, metrics, schedule};
 use super::*;
-use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::ErrorCode;
-use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::{CollectionStatus, HeldCaptures};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,11 +11,7 @@ use std::{
     ops::Range,
     sync::Mutex,
 };
-use tokio::{
-    io::{AsyncReadExt as _, AsyncWriteExt as _},
-    net::TcpStream,
-    time::Instant,
-};
+use tokio::time::Instant;
 
 const HOUR: Duration = Duration::from_secs(3_600);
 
@@ -97,15 +91,6 @@ impl Health {
     }
 }
 
-/// None while the service starts.
-async fn metrics(address: SocketAddr) -> Option<String> {
-    let mut socket = TcpStream::connect(address).await.ok()?;
-    socket.write_all(b"GET /metrics HTTP/1.1\r\n\r\n").await.ok()?;
-    let mut reply = String::new();
-    socket.read_to_string(&mut reply).await.ok()?;
-    reply.contains("culprit_collector_uptime_seconds").then_some(reply)
-}
-
 #[derive(Default)]
 struct Diary {
     samples: Mutex<BTreeMap<String, Vec<Instant>>>,
@@ -162,7 +147,7 @@ fn day_config(root: &Path) -> CollectorConfig {
         schedule("refused", 1_800, ScheduledCollection::Snapshot { dataset: SnapshotDataset::Jobs }),
     ];
     let mut config = shard::config(root, &DATABASES, &schedules);
-    config.health_listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    config.health_listen = shard::free_address();
     // The pool is sampled less often, which keeps the test short.
     for target in config.inventory.targets.iter_mut().filter(|target| target.admission_group == "pool") {
         target.schedules[0].every_seconds = 300;
@@ -226,18 +211,7 @@ async fn live(hours: Hours) -> Lived {
     // Whatever is left was made in the last minutes.
     let queue = Outbox::inspect(&config.state.join("outbox"), 256, None).await.unwrap();
     assert!(queue.captures < 20, "{} captures are left", queue.captures);
-    // Without new samples nothing is on its way any more after a while.
-    let stop = CancellationToken::new();
-    let deliver = runtime.run(&config, SourceMode::DeliveryOnly, &stop, None, &diary);
-    let wait = async {
-        tokio::time::sleep(HOUR / 4).await;
-        stop.cancel();
-    };
-    tokio::join!(deliver, wait).0.unwrap();
-    let adapters = ConfiguredAdapters::new(&config, SourceMode::DeliveryOnly, &runtime).unwrap();
-    let recovery = adapters.open(RecoveryStart::Open).await.unwrap().recovery;
-    let undelivered = recovery.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap().range_ids;
-    assert_eq!(undelivered.len(), 0, "the archive still lists them");
+    shard::everything_is_delivered(&runtime, &config, &diary).await;
     let quiet = diary.longest_gap("quiet");
     assert!(quiet <= LONGEST_GAP, "{quiet:?} without a sample");
     Lived { start, length, diary, health }

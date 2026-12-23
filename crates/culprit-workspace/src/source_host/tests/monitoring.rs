@@ -31,9 +31,9 @@ use culprit_protocol::RecipeQualificationState;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, FleetCollectionEvent, FleetSummary, MonitoringGapReason, NativeReadContext,
-    SourcePartition, SourceShutdown, TelemetryStream,
-    collector_fleet::{MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
+    CollectionBudget, CollectionSubject, CollectionTarget, FleetCollectionEvent, FleetSummary, MonitoringGapReason,
+    NativeReadContext, SourcePartition, SourceShutdown, TelemetryStream,
+    collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest, MIN_ACTIVITY_POLL_SECONDS, MonitoringPolicy},
 };
 use std::collections::BTreeSet;
 use std::sync::{
@@ -92,6 +92,24 @@ impl TelemetryProvider for NativeProvider {
                 native: self.native.clone(),
             })),
         }
+    }
+    /// No hour of query history has closed yet.
+    async fn telemetry_intervals(
+        &self,
+        request: &IntervalDiscoveryRequest,
+        _: Option<culprit_read::NativeProfileGuard>,
+    ) -> Result<IntervalDiscoveryPage> {
+        let context = self.native.context.lock().unwrap();
+        let CollectionTarget::Database(database) = &context.target else { panic!("not a database") };
+        Ok(IntervalDiscoveryPage {
+            database: database.clone(),
+            partition: SourcePartition::Target,
+            source: "query_store".into(),
+            observed_at: culprit_collector::clock::now().to_rfc3339(),
+            metadata_from: Some(request.from.clone()),
+            intervals: vec![],
+            next_cursor: None,
+        })
     }
 }
 #[async_trait::async_trait]
@@ -991,6 +1009,14 @@ fn five_databases(root: &Path, groups: &[&str]) -> (CollectorConfig, Workspace, 
         });
     }
     (config, workspace, calls)
+}
+
+/// What each of these databases is read for.
+#[cfg(feature = "mssql")]
+pub(super) fn standard_schedules(groups: &[&str]) -> Vec<FleetSchedule> {
+    let root = tempfile::tempdir().unwrap();
+    let (config, workspace, _) = five_databases(root.path(), groups);
+    Enrollment::resolve(&workspace, &config).unwrap().inventory.unwrap().targets.remove(0).schedules
 }
 
 #[cfg(feature = "mssql")]
