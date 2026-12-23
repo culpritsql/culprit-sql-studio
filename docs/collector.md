@@ -2187,8 +2187,8 @@ held groups are left, it waits about seven minutes. It ends with an error if a g
 `source-held` with the group, the connection, the observation, how long it has been held and the next check, and
 `source-released` at the end. `/ready` lists each held group with the reason. It answers 503 only if every group of the
 shard is held, or if a hold needs an operator: the engine can't be asked, its answer can't tell, or an hour has passed.
-`/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds`. Both endpoints
-are open to the network, so they show the group as the `group_id` from the log.
+`/metrics` has `culprit_collector_source_held_seconds` and `culprit_collector_source_next_check_seconds` with the group
+as their label.
 
 SQL Server is asked about the lost read: one minute later, then after twice the time, up to every 15 minutes. The
 workspace's record names every session before its first read, so this also works after the collector was killed. The
@@ -2595,18 +2595,18 @@ others go on. Both lines are absent when analysis isn't stuck in this way.
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
-Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
-`[target,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
-not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
-`culprit_collector_schedule_untracked_sessions{schedule,missing}` is 1 for a database whose activity polls open no
-session incidents. `missing="epoch"` means that the server's start time couldn't be read, and `missing="member"` means
-that the server that answered couldn't be identified. Without them the collector can't tell whether a session in the
-next poll is still the same one. The polls keep their rows, and the CLI says the same after each poll. Each database is
-checked by itself, so the others keep their session incidents.
+Unknown completion age is absent. Each line of a schedule has the names from the configuration as its labels:
+`connection`, `target` and `schedule`. A password inside a name is hidden, and no metric contains SQL. An operation
+completing a historical backfill is not proof that current database telemetry is fresh: use the archived native
+coverage and measurement times for that. `culprit_collector_schedule_untracked_sessions{…,missing}` is 1 for a
+database whose activity polls open no session incidents. `missing="epoch"` means that the server's start time couldn't
+be read, and `missing="member"` means that the server that answered couldn't be identified. Without them the collector
+can't tell whether a session in the next poll is still the same one. The polls keep their rows, and the CLI says the
+same after each poll. Each database is checked by itself, so the others keep their session incidents.
 
-`culprit_collector_followup_delay_milliseconds{schedule}` is the time from the poll that first saw a wait to the start
-of the first read about it. It shows the latest such follow-up of each target and recipe, and the label takes the
-recipe's ID as the schedule. The JSON event of that follow-up has the same number as `followup_delay_ms`. The poll's time
+`culprit_collector_followup_delay_milliseconds` is the time from the poll that first saw a wait to the start
+of the first read about it. It shows the latest such follow-up of each target and recipe, and the `schedule` label is
+the recipe's ID. The JSON event of that follow-up has the same number as `followup_delay_ms`. The poll's time
 comes from the database's clock and the start of the read from the collector's, so a difference between the two shows up
 in it.
 

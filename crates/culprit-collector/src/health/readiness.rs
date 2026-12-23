@@ -156,7 +156,8 @@ impl State {
                 false => ReasonCode::GroupHeld,
             };
             let (waited, next) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
-            let text = format!("group {}: held {waited}s, next check in {next}s. {}", wait.group_id(), wait.reason());
+            let group = culprit_model::without_secrets(&wait.group);
+            let text = format!("group {group}: held {waited}s, next check in {next}s. {}", wait.reason());
             Reason::new(code, wait.operator_step().map_or_else(|| text.clone(), |step| format!("{text} {step}")))
         };
         waits.iter().map(reason).collect()

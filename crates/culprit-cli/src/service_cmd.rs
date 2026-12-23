@@ -225,7 +225,7 @@ fn print_wait(wait: &GroupWait, out: &Out) -> Result<()> {
     if out.format() == Format::Json {
         return out.event(serde_json::json!({
             "kind": if wait.next.is_some() { "source-held" } else { "source-released" },
-            "group": group, "group_id": wait.group_id(), "connection": connection,
+            "group": group, "connection": connection,
             "observation_id": observation_id, "held_seconds": wait.waited.as_secs(),
             "next_check_seconds": wait.next.map(|next| next.as_secs()), "answer": answer,
             "unreadable_record": unreadable, "needs_operator": wait.needs_operator(),

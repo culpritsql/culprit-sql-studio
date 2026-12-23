@@ -128,11 +128,6 @@ pub enum WaitReason {
 const OPERATOR_AFTER: Duration = Duration::from_secs(60 * 60);
 
 impl GroupWait {
-    /// The label under which health shows this group. Health is open to the network, so it shows no names.
-    pub fn group_id(&self) -> String {
-        culprit_model::plan::digest(self.group.as_bytes())
-    }
-
     /// Whether this wait is unlikely to end before somebody looks at the server. Asking goes on in any case.
     pub fn needs_operator(&self) -> bool {
         let WaitReason::MayStillRun { answer, unreadable, .. } = &self.reason;

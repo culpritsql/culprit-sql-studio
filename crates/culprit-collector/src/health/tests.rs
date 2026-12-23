@@ -209,8 +209,9 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
             state.schedules.clear();
             for ordinal in 0..schedules {
                 let mut schedule = template.clone();
-                schedule.id = digest(&ordinal.to_le_bytes());
-                state.schedules.insert((ordinal.to_string(), "work".into()), schedule);
+                let key = (format!("{ordinal:064}"), "standard-query-history".to_owned());
+                schedule.labels = labels(&key.0, &key);
+                state.schedules.insert(key, schedule);
             }
         })
         .unwrap();
@@ -218,7 +219,6 @@ fn the_largest_supported_schedule_population_can_report_all_native_observations(
     assert!(reply.metrics.len() < MAX_METRICS_BYTES);
     let metrics = String::from_utf8(reply.metrics).unwrap();
     assert_eq!(metrics.matches("culprit_collector_schedule_native_coverage{").count(), schedules);
-    assert!(!metrics.contains("private-connection-canary"));
 }
 
 #[test]
@@ -233,8 +233,6 @@ fn missing_attempts_unknown_completion_and_overdue_expected_work_do_not_claim_su
     health.outbox(&active).unwrap();
     assert!(health.ready().unwrap(), "an owned active read is distinct from an unconfirmed shutdown");
     let body = String::from_utf8(health.reply().unwrap().metrics).unwrap();
-    assert!(!body.contains("private-connection-canary"));
-    assert!(!body.contains("private-schedule-canary"));
     assert!(!body.contains("last_completed_operation_age_seconds"));
     health.with(|s| s.started = Instant::now() - Duration::from_secs(3600)).unwrap();
     assert!(!health.ready().unwrap());
@@ -479,15 +477,13 @@ fn a_group_that_waits_is_shown_with_its_age_and_next_check_until_it_goes_on() {
     let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
     let (ready, lines) = health.readiness().unwrap();
     assert!(!ready && metrics.contains("culprit_collector_source_fenced 1\n"));
-    let id = first.group_id();
-    assert!(metrics.contains(&format!("culprit_collector_source_held_seconds{{group=\"{id}\"}} 12")));
-    assert!(metrics.contains(&format!("culprit_collector_source_next_check_seconds{{group=\"{id}\"}} ")));
+    assert!(metrics.contains("culprit_collector_source_held_seconds{group=\"private-group-canary\"} 12"));
+    assert!(metrics.contains("culprit_collector_source_next_check_seconds{group=\"private-group-canary\"} "));
     let [line] = &lines[..] else { panic!("one line for the group: {lines:?}") };
     assert!(
-        line.starts_with(&format!("group-needs-operator: group {id}: held 12")) && line.contains(&first.reason()),
+        line.starts_with("group-needs-operator: group private-group-canary: held 12") && line.contains(&first.reason()),
         "{line}"
     );
-    assert!(!metrics.contains("canary") && !line.contains("canary"));
     // A second lost read of the same group is no second series.
     let reason = WaitReason::MayStillRun { observation_id: "second".into(), answer: None, unreadable: None };
     let second = GroupWait { reason, waited: Duration::from_secs(5), ..first.clone() };
@@ -561,7 +557,13 @@ fn successful_capture_operations_do_not_claim_unavailable_native_sources_are_hea
     assert!(metrics.lines().any(|line| line.starts_with("culprit_collector_schedule_native_coverage{")
         && line.contains("state=\"unavailable\"")));
     assert!(!metrics.contains("state=\"collected\""));
-    assert!(!metrics.contains("private-connection-canary"));
+}
+
+#[test]
+fn a_label_shows_the_name_without_its_password_and_keeps_the_line_whole() {
+    let key = ("orders\"eu\\1".to_owned(), "nightly\nhistory".to_owned());
+    let expected = r#"connection="Server=db1;Password=…",target="orders\"eu\\1",schedule="nightly\nhistory""#;
+    assert_eq!(labels("Server=db1;Password=pa55", &key), expected);
 }
 
 #[test]
@@ -604,7 +606,7 @@ fn a_database_without_session_incidents_is_named_with_the_part_its_login_could_n
     health.collection(&poll).unwrap();
     let line = untracked().unwrap();
     assert!(line.ends_with(",missing=\"epoch\"} 1"), "{line}");
-    assert!(!line.contains("canary"), "{line}");
+    assert!(line.contains("connection=\"private-connection-canary\""), "{line}");
     // Neither a failed poll nor work that reads no activity shows that sessions can be followed again.
     let mut metadata = event(CollectionStatus::Complete);
     metadata.work = FleetWork::SkipCommitted;
@@ -633,7 +635,7 @@ fn the_latest_delay_of_a_first_follow_up_is_shown_for_its_recipe_until_the_next_
         followup.followup_delay_ms = delay;
         health.collection(&followup).unwrap();
         let [line] = delays().try_into().unwrap();
-        assert!(line.ends_with(shown) && !line.contains("canary"), "{line}");
+        assert!(line.ends_with(shown) && line.contains("schedule=\"private-recipe-canary\""), "{line}");
     }
     followup.target = "unknown".into();
     health.collection(&followup).unwrap();
@@ -702,11 +704,11 @@ fn wire_locators_are_validated_and_failure_metrics_have_a_cardinality_cap() {
         event
     };
     for bad in [
-        serde_json::json!("canary\nprivate/path"),
+        serde_json::json!("hostile\nprivate/path"),
         serde_json::json!("a.a".repeat(43)),
         serde_json::json!("core::fleet:0001"),
         serde_json::json!("core::fleet:4294967296"),
-        serde_json::json!({"private": "canary"}),
+        serde_json::json!({"private": "hostile"}),
         serde_json::Value::Null,
     ] {
         let event = record(bad);
@@ -729,5 +731,5 @@ fn wire_locators_are_validated_and_failure_metrics_have_a_cardinality_cap() {
     assert!(body.contains("locator=\"core::fleet:42\",class=\"\"} 2\n"));
     assert!(body.contains("locator=\"unknown\",class=\"\"} 6\n"));
     assert!(!body.contains("fixture.excess"));
-    assert!(!body.contains("canary"));
+    assert!(!body.contains("hostile"));
 }

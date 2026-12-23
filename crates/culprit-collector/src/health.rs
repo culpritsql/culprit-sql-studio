@@ -11,11 +11,10 @@ use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
-use culprit_model::plan::digest;
 use culprit_model::{
     Error, Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
-    parse_utc_instant,
+    parse_utc_instant, without_secrets,
 };
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
@@ -31,8 +30,8 @@ use std::{
 use tokio::time::Instant;
 use undelivered::Undelivered;
 
-// The maximum inventory has 32,768 schedules. Each can expose eleven bounded, hashed-label metric lines.
-const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
+// The maximum inventory has 32,768 schedules, and each can have eleven lines with its names in them.
+const MAX_METRICS_BYTES: usize = 128 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
 const MAX_STATUS_AGE: Duration = Duration::from_secs(30);
@@ -79,7 +78,7 @@ struct ReportedWait {
 }
 #[derive(Clone)]
 struct Schedule {
-    id: String,
+    labels: String,
     connection: String,
     group: String,
     maximum_silence: Duration,
@@ -158,7 +157,7 @@ fn rest_after(event: &FleetCollectionEvent, now: Instant) -> Option<Instant> {
 }
 #[derive(Clone)]
 struct FollowupDelay {
-    id: String,
+    labels: String,
     milliseconds: u64,
 }
 #[derive(Clone)]
@@ -193,14 +192,14 @@ impl CollectorHealth {
         let mut schedules = BTreeMap::new();
         inventory.visit_health_schedules(shard, require_schedules, &mut |schedule| {
             let key = (schedule.target.to_owned(), schedule.schedule.to_owned());
-            let id = schedule_id(&key)?;
+            let labels = labels(schedule.connection, &key);
             let milliseconds = 2 * u64::from(schedule.every_seconds) * 1000
                 + u64::from(schedule.jitter_seconds) * 1000
                 + u64::from(schedule.timeout_ms);
             schedules.insert(
                 key,
                 Schedule {
-                    id,
+                    labels,
                     connection: schedule.connection.to_owned(),
                     group: schedule.admission_group.to_owned(),
                     maximum_silence: Duration::from_millis(milliseconds),
@@ -311,7 +310,7 @@ impl CollectorHealth {
         let followup = match event.followup_delay_ms {
             Some(milliseconds) => {
                 let key = (event.target.clone(), event.schedule.clone());
-                Some((FollowupDelay { id: schedule_id(&key)?, milliseconds }, key))
+                Some((FollowupDelay { labels: labels(&event.connection, &key), milliseconds }, key))
             }
             None => None,
         };
@@ -414,7 +413,7 @@ impl CollectorHealth {
                 ("failed", u64::from(failed)),
                 ("overdue", u64::from(overdue)),
             ] {
-                writeln!(body, "culprit_collector_schedule_{name}{{schedule=\"{}\"}} {count}", schedule.id)
+                writeln!(body, "culprit_collector_schedule_{name}{{{}}} {count}", schedule.labels)
                     .map_err(|_| locate_error!(metric_error()))?;
             }
             // An absent timestamp remains unknown, rather than an invented successful age of zero.
@@ -426,8 +425,8 @@ impl CollectorHealth {
                 if let Some(at) = at {
                     writeln!(
                         body,
-                        "culprit_collector_schedule_{name}{{schedule=\"{}\"}} {}",
-                        schedule.id,
+                        "culprit_collector_schedule_{name}{{{}}} {}",
+                        schedule.labels,
                         now.duration_since(at).as_secs()
                     )
                     .map_err(|_| locate_error!(metric_error()))?;
@@ -441,26 +440,22 @@ impl CollectorHealth {
                     SourceState::Unavailable => "unavailable",
                     SourceState::NotApplicable => "not-applicable",
                 };
-                writeln!(
-                    body,
-                    "culprit_collector_schedule_native_coverage{{schedule=\"{}\",state=\"{state}\"}} 1",
-                    schedule.id
-                )
-                .map_err(|_| locate_error!(metric_error()))?;
+                writeln!(body, "culprit_collector_schedule_native_coverage{{{},state=\"{state}\"}} 1", schedule.labels)
+                    .map_err(|_| locate_error!(metric_error()))?;
             }
             if let Some(part) = schedule.untracked_sessions {
                 let part = serde_json::to_value(part).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
                 let part = part.as_str().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
                 writeln!(
                     body,
-                    "culprit_collector_schedule_untracked_sessions{{schedule=\"{}\",missing=\"{part}\"}} 1",
-                    schedule.id
+                    "culprit_collector_schedule_untracked_sessions{{{},missing=\"{part}\"}} 1",
+                    schedule.labels
                 )
                 .map_err(|_| locate_error!(metric_error()))?;
             }
         }
-        for FollowupDelay { id, milliseconds } in state.followup_delays.values() {
-            writeln!(body, "culprit_collector_followup_delay_milliseconds{{schedule=\"{id}\"}} {milliseconds}")
+        for FollowupDelay { labels, milliseconds } in state.followup_delays.values() {
+            writeln!(body, "culprit_collector_followup_delay_milliseconds{{{labels}}} {milliseconds}")
                 .map_err(|_| locate_error!(metric_error()))?;
         }
         for (problem, count) in &state.delivery_errors {
@@ -492,6 +487,7 @@ impl CollectorHealth {
         writeln!(body, "culprit_collector_source_fenced {}", u8::from(!state.waits.is_empty()))
             .map_err(|_| locate_error!(metric_error()))?;
         for (group, (held, next_check)) in state.waiting_groups(now) {
+            let group = label(&group);
             for (name, seconds) in [("held", held), ("next_check", next_check)] {
                 writeln!(body, "culprit_collector_source_{name}_seconds{{group=\"{group}\"}} {seconds}")
                     .map_err(|_| locate_error!(metric_error()))?;
@@ -524,7 +520,7 @@ impl CollectorHealth {
             write_oldest(&mut body, "diagnosis", "pending", input.collected_until_ms)?;
         }
         for ((connection, refusal), samples) in &state.refused_diagnoses {
-            let connection = connection.replace('\\', "\\\\").replace('"', "\\\"");
+            let connection = label(connection);
             writeln!(
                 body,
                 "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
@@ -591,7 +587,7 @@ impl State {
         let mut groups = BTreeMap::new();
         for wait in self.waits(now) {
             let (held, next_check) = (wait.waited.as_secs(), wait.next.unwrap_or_default().as_secs());
-            let group: &mut (u64, u64) = groups.entry(wait.group_id()).or_insert((held, next_check));
+            let group: &mut (u64, u64) = groups.entry(wait.group).or_insert((held, next_check));
             *group = (group.0.max(held), group.1.min(next_check));
         }
         groups
@@ -620,8 +616,14 @@ impl State {
         }
     }
 }
-fn schedule_id(key: &(String, String)) -> Result<String> {
-    Ok(digest(&serde_json::to_vec(key).map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?))
+/// A database and its pool can use one connection and have a schedule of the same name, so the target tells them apart.
+fn labels(connection: &str, (target, schedule): &(String, String)) -> String {
+    let (connection, target, schedule) = (label(connection), label(target), label(schedule));
+    format!("connection=\"{connection}\",target=\"{target}\",schedule=\"{schedule}\"")
+}
+/// This name as the value of a label, without a password that somebody put into it.
+fn label(name: &str) -> String {
+    without_secrets(name).replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
 }
 /// Counted from the end of the capture for every owner, so the ages of one capture line up.
 fn write_oldest(body: &mut impl std::io::Write, owner: &str, waits: &str, oldest: Option<i64>) -> Result<()> {

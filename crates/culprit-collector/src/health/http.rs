@@ -138,7 +138,7 @@ mod tests {
         assert!(get(address, "/ready").await.starts_with("HTTP/1.1 503"));
         let metrics = get(address, "/metrics").await;
         assert!(metrics.contains("culprit_collector_outbox_source_debts 1"));
-        assert!(!metrics.contains("private-connection-canary"));
+        assert!(metrics.contains("{connection=\"private-connection-canary\","));
         assert!(get(address, "/not-a-route").await.starts_with("HTTP/1.1 404"));
         cancellation.cancel();
         tokio::time::timeout(REQUEST_TIMEOUT * 2, worker).await.unwrap().unwrap().unwrap();
