@@ -22,8 +22,7 @@ impl RetainedActualPlan {
 
     /// A valid retained plan is still independent evidence until its native selectors match this lookup.
     pub fn matches_request(&self, request: &RetainedActualPlanRequest) -> bool {
-        self.is_valid()
-            && <dyn crate::NativeCachedPlans>::for_owner(&self.plan.engine).matches_request(&self.provenance, request)
+        self.is_valid() && self.provenance.matches_request(request)
     }
 }
 

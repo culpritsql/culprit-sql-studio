@@ -29,8 +29,13 @@ SHARED = [f"crates/culprit-{name}/src" for name in
 # Where the shared packages declare what an engine says about itself. Every engine fills these structs in.
 SETTINGS = ("crates/culprit-model/src/profile.rs", "crates/culprit-model/src/policy_values.rs",
             "crates/culprit-model/src/dialect/grammar.rs", "crates/culprit-check-kit/src/engine_policy.rs")
+# Core asks each engine through the traits in native/. The engines answer beside it.
+QUESTIONS = "crates/culprit-core/src/engines"
 FOR_TESTS = re.compile("test|fixture")
 ITEM = re.compile(r"(?<!')\b(fn|struct|enum|type|const|static)\s+(?!fn\b|mut\b)(\w+)")
+TRAIT = re.compile(r"\btrait\s+(\w+)[^{;]*\{")
+ANSWERS = re.compile(r"\bimpl\s+(?:\w+::)*(\w+)\s+for\s[^{;]*\{")
+FUNCTION = re.compile(r"\bfn\s+(\w+)")
 USE = re.compile(r"\buse\s+([^;]+);")
 FIELD = re.compile(r"\s*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*(:(?!:)|$)")
 
@@ -72,12 +77,16 @@ def engines(root):
     return sorted({name.split("/")[2] for name in tracked(root, "crates/engines") if "/provider/" in name})
 
 
+def engine_name(root):
+    """Finds a word that names an engine. A family of engines, such as postgres-family, is shared."""
+    return re.compile(rf"\w*?({'|'.join(engines(root))})(?!_family)\w*", re.I)
+
+
 def one_engine_code(root):
     """Struct fields, functions, enums, types and constants that name one engine and no other."""
     if not engines(root):
         return 0
-    # A family of engines, such as postgres-family, is shared.
-    named = re.compile(rf"\w*?({'|'.join(engines(root))})(?!_family)\w*", re.I)
+    named = engine_name(root)
     found = 0
     for name in tracked(root, *SHARED):
         inside = name.split("/src/", 1)[1]
@@ -102,6 +111,40 @@ def one_engine_code(root):
                 parts = [part for _, part in rust.comma_separated(parts[0].split("{", 1)[1][:-1])]
             found += sum(map(names_one, parts))
     return found
+
+
+def one_engine_lines(root):
+    """Lines of code in Core's files named after an engine, without comments and tests."""
+    if not engines(root):
+        return 0
+    named = engine_name(root)
+    inside = lambda name: name.split("/src/", 1)[1]
+    return sum(bool(line.strip()) for name in tracked(root, SHARED[-1])
+               if name.endswith(".rs") and named.search(inside(name)) and not FOR_TESTS.search(inside(name))
+               for line in rust.production_source((root / name).read_text(encoding="utf-8")).splitlines())
+
+
+def one_engine_questions(root):
+    """Functions of Core's native traits that one engine answers itself, while every other keeps the default."""
+    def functions(blocks, code):
+        for block in blocks.finditer(code):
+            body = code[block.end():rust.after_balanced(code, block.end(), rust.BRACES, "{")]
+            yield from ((block[1], function) for function in FUNCTION.findall(body))
+
+    known = set(engines(root))
+    asked, answered = set(), defaultdict(set)
+    for name in tracked(root, QUESTIONS) if known else []:
+        inside = name.removeprefix(QUESTIONS)
+        if not name.endswith(".rs") or FOR_TESTS.search(inside):
+            continue
+        code = rust.mask_tokens(rust.production_source((root / name).read_text(encoding="utf-8")), literals=True)
+        if inside.startswith("/native/"):
+            asked.update(functions(TRAIT, code))
+            continue
+        engine = engine_name(root).search(inside)
+        for question in functions(ANSWERS, code):
+            answered[question].add(engine[1].lower() if engine else inside)
+    return sum(len(owners) == 1 and owners <= known for question, owners in answered.items() if question in asked)
 
 
 def one_engine_settings(root):
@@ -142,7 +185,8 @@ def one_engine_settings(root):
 
 
 COUNTS = {"clock-files": clock_files, "guard-lines": guard_lines, "name-lookups": name_lookups,
-          "one-engine-code": one_engine_code, "one-engine-settings": one_engine_settings,
+          "one-engine-code": one_engine_code, "one-engine-lines": one_engine_lines,
+          "one-engine-questions": one_engine_questions, "one-engine-settings": one_engine_settings,
           "swallowed-reads": swallowed_reads}
 
 

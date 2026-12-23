@@ -19,8 +19,33 @@ guard-lines = 7975
 name-lookups = 36
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
-# Files named after an engine don't count: they are that engine's own.
-one-engine-code = 316
+# Files named after an engine don't count here. In Core, one-engine-lines counts them.
+one-engine-code = 315
+# Lines of code, without comments and tests, in Core's files named after an engine. Code that only needs its own
+# engine's types belongs in that engine's Knowledge package. What stays needs a type that Core puts together from all
+# engines:
+# - facts: one engine's rows inside the row, scan and recording that all engines share.
+# - telemetry, read_adapter: what a collector asks and gets back, kept in the request and answer all engines share.
+# - analysis: takes one engine's readings out of a whole scan and hands them to the check its Knowledge package owns.
+# - retained_synthesis, reports, local_capture_analysis, warehouse_projection: the same from stored rows.
+# - engines: the answers that one-engine-questions counts, and those that several engines give.
+# - model: the parts of a saved scan that only one engine fills in.
+one-engine-lines = 18189
+# Functions of Core's native traits that one engine answers itself while every other keeps the default. The default is
+# silent, so a new engine isn't told about the question. Why these stay:
+# - NativeSamples, NativeSourceScope, NativeSettings, NativeDiagnosticInputs, NativeOperationalReports,
+#   NativeOperationalPublication, NativeQueryHistory, NativeIncidentReports: whether a stored row may be used and
+#   what it adds. The default refuses the row or adds nothing. Two defaults let a row through, and an engine with shared
+#   pools or incident rows of its own has to answer them: requires_operational_scope and validate_dataset.
+# - NativeSnapshotRedaction: the default withholds the value.
+# - NativeChecks, NativeCheckEvidence, NativePressure, NativeCommitPipeline, NativeDigest, NativeHistory,
+#   NativeCensus, NativeRequests, NativeReplication, NativeSections: a reading that only one engine offers today, such
+#   as SQL Server's worker queue or its plan cache. Without it the report has one part less.
+# - NativeCachedPlans: SQL Server keeps statements with their cached plans. Shared code may name an engine's data set
+#   or call its code only through a question.
+# - NativeCatalogPolicy, NativeCleanup, NativeRetainedSettings, NativeSourceVocabulary, NativeStatementCounters: one
+#   engine differs from the rule all others share, such as YugabyteDB's hash keys.
+one-engine-questions = 70
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 one-engine-settings = 155

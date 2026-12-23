@@ -122,10 +122,6 @@ impl NativeChecks for Mssql {
 }
 
 impl NativeCommitPipeline for Mssql {
-    fn is_log_space(&self, point: &culprit_mssql::resources::space::OperationalSpace) -> bool {
-        culprit_mssql::commit_evidence::is_log_space(point)
-    }
-
     fn log_increases<'a>(
         &self,
         context: &culprit_protocol::NativeReadContext,

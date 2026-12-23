@@ -37,7 +37,7 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         values = {"clock-files": clocks, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
-                  "one-engine-settings": 0, "swallowed-reads": 0}
+                  "one-engine-lines": 0, "one-engine-questions": 0, "one-engine-settings": 0, "swallowed-reads": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -60,7 +60,8 @@ class BudgetHistory(unittest.TestCase):
 
     def test_exact_counts_pass(self):
         self.assertEqual(self.check(), (False, "clock-files 2, guard-lines 10, name-lookups 0, "
-                                               "one-engine-code 0, one-engine-settings 0, swallowed-reads 0\n"))
+                                               "one-engine-code 0, one-engine-lines 0, one-engine-questions 0, "
+                                               "one-engine-settings 0, swallowed-reads 0\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -196,6 +197,32 @@ class OneEngine(unittest.TestCase):
             self.assertEqual(self.code(item), 0, item)
         self.assertEqual(self.code("fn oak() {}", "oak/leaves.rs"), 0)
         self.assertEqual(self.code("fn oak() {}", "leaves_tests.rs"), 0)
+
+    def test_code_in_a_file_named_after_an_engine_counts(self):
+        text = "//! Leaves.\n\nfn leaves() {\n    // One.\n    1\n}\n#[cfg(test)]\nmod tests {\n    fn oak() {}\n}\n"
+        for name, lines in (("oak.rs", 3), ("views/oak/leaves.rs", 6), ("leaves.rs", 6), ("oak_family.rs", 6),
+                            ("oak/leaves_tests.rs", 6)):
+            self.write(f"crates/culprit-core/src/{name}", text)
+            self.assertEqual(budgets.one_engine_lines(self.root), lines, name)
+
+    def test_a_question_only_one_engine_answers_counts(self):
+        engines = budgets.QUESTIONS
+        self.write(f"{engines}/native/growth.rs", "pub trait NativeGrowth: Send {\n    fn rings(&self) -> u8 { 0 }\n"
+                                                  "    fn leaves(&self) -> u8;\n}\nimpl NativeGrowth for Portable {}\n")
+
+        def questions(oak="", elm="", family=""):
+            for name, answers in (("oak/growth", oak), ("elm", elm), ("oak_family", family)):
+                self.write(f"{engines}/{name}.rs", f"impl super::NativeGrowth for Tree {{ {answers} }}\n")
+            return budgets.one_engine_questions(self.root)
+
+        rings, leaves = "fn rings(&self) -> u8 { 9 }", "fn leaves(&self) -> u8 { 5 }"
+        self.assertEqual(questions(), 0)
+        self.assertEqual(questions(oak=rings), 1)
+        self.assertEqual(questions(oak=rings + leaves), 2)
+        self.assertEqual(questions(oak=rings + leaves, elm=leaves), 1)
+        self.assertEqual(questions(oak=rings, elm=rings), 0)
+        self.assertEqual(questions(elm=rings, family=rings), 0)
+        self.assertEqual(questions(family=rings), 0)
 
     def test_a_setting_only_one_engine_fills_in_differently_counts(self):
         self.write(budgets.SETTINGS[0], "pub struct Profile { pub port: u16, pub deep_roots: bool, pub words: Words }\n"

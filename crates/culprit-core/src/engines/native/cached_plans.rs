@@ -1,14 +1,6 @@
-//! Qualify stored plan requests and explain the matching retained statements.
+//! Explain statements that were kept with their cached plan.
 
 pub trait NativeCachedPlans: Send + Sync {
-    fn matches_request(
-        &self,
-        _provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
-        _request: &culprit_protocol::RetainedActualPlanRequest,
-    ) -> bool {
-        false
-    }
-
     /// Whether this engine recognizes a native plan-definition snapshot dataset beyond portable `RetainedPlans`.
     fn accepts_dataset(&self, _dataset: crate::telemetry::SnapshotDataset) -> bool {
         false
@@ -31,9 +23,3 @@ pub trait NativeCachedPlans: Send + Sync {
 }
 
 impl NativeCachedPlans for super::Portable {}
-
-impl dyn NativeCachedPlans {
-    pub(crate) fn for_owner(engine: &culprit_model::EngineId) -> &'static dyn NativeCachedPlans {
-        super::registry::builtin().select(engine, |entry| entry.cached_plans())
-    }
-}

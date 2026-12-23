@@ -13,23 +13,18 @@ use culprit_protocol::{
     reports::commit_pipeline::{CommitPipelineCounter, CommitPipelineOriginal},
 };
 
-struct ScopedObservation<'a> {
-    samples: &'static dyn crate::NativeCommitPipeline,
-    body: &'a crate::ObservationBody,
-}
-
-impl<'a> OperationalSample<'a> for ScopedObservation<'a> {
+impl<'a> OperationalSample<'a> for &'a crate::ObservationBody {
     type Fact = CommitPipelineFact;
 
     fn counters(&self) -> Option<&'a NativeCounterSet> {
-        match self.body {
+        match self {
             crate::ObservationBody::CounterSet(set) => Some(set),
             _ => None,
         }
     }
 
     fn file_reset(&self) -> Option<&'a ResetMarker> {
-        self.body.log_file_reset()
+        (*self).log_file_reset()
     }
 
     fn counter_fact(original: CommitPipelineOriginal, values: Vec<CommitPipelineCounter>) -> Self::Fact {
@@ -37,8 +32,8 @@ impl<'a> OperationalSample<'a> for ScopedObservation<'a> {
     }
 
     fn native_fact(&self, original: CommitPipelineOriginal) -> Option<Self::Fact> {
-        match self.body {
-            crate::ObservationBody::OperationalSpace(point) if self.samples.is_log_space(point) => {
+        match self {
+            crate::ObservationBody::OperationalSpace(point) if culprit_mssql::commit_evidence::is_log_space(point) => {
                 Some(CommitPipelineFact::Allocation { original, point: Box::new(point.clone()) })
             }
             crate::ObservationBody::Engine(fact) => fact.commit_observation(original),
@@ -87,13 +82,7 @@ pub(super) fn observe(
                 }
                 frames.observe(
                     &capture,
-                    points.iter().map(|(receipt, point)| {
-                        (
-                            receipt,
-                            point.source.as_str(),
-                            ScopedObservation { samples: policy.samples, body: &point.body },
-                        )
-                    }),
+                    points.iter().map(|(receipt, point)| (receipt, point.source.as_str(), &point.body)),
                     |source, set, sample| policy.waits.commit_counter(source, set, sample),
                     report,
                 )?;

@@ -97,14 +97,6 @@ impl NativeQueryHistory for Mssql {
 }
 
 impl NativeCachedPlans for Mssql {
-    fn matches_request(
-        &self,
-        provenance: &culprit_mssql::plan_cache::retained::RetainedPlanProvenance,
-        request: &culprit_protocol::RetainedActualPlanRequest,
-    ) -> bool {
-        provenance.matches_request(request)
-    }
-
     fn accepts_dataset(&self, dataset: crate::telemetry::SnapshotDataset) -> bool {
         matches!(
             dataset,
