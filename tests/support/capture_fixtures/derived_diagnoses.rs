@@ -4,11 +4,12 @@ use crate::capture_fixtures::{
     diagnostics::{diagnostic_evidence, diagnostic_evidence_cases},
     fixture,
 };
-use culprit_core::evidence::NativeCaptureRows;
 use culprit_core::{
     ChangeEvent, DerivedChange, DerivedDiagnosis, DerivedFinding, DerivedIncident, DerivedIncidentQuery,
+    evidence::{EvidenceCapture, NativeRange},
     finding::Finding,
 };
+use culprit_evidence::reader_contract::archive::{ArchiveDomain, ArchivedRow};
 use culprit_model::ComponentVersion;
 use culprit_model::{
     Severity,
@@ -448,5 +449,39 @@ mod first_observation_tests {
                 _ => unreachable!(),
             }
         }
+    }
+}
+
+/// The rows that a synthesis wrote, as a reader returns them.
+pub trait DerivedRows {
+    fn derived_description(&self) -> Option<&DerivedDiagnosisDescription>;
+    fn derived_incidents(&self) -> impl Iterator<Item = &DerivedIncident>;
+    fn derived_findings(&self) -> impl Iterator<Item = &DerivedFinding>;
+    fn derived_changes(&self) -> impl Iterator<Item = &DerivedChange>;
+}
+
+impl DerivedRows for EvidenceCapture {
+    /// The header describes the synthesis, not which families this caller selected or read completely.
+    fn derived_description(&self) -> Option<&DerivedDiagnosisDescription> {
+        self.source().observation.envelope().diagnosis()
+    }
+    /// No row doesn't mean an evaluated, empty output. The read gaps and the header's coverage say that.
+    fn derived_incidents(&self) -> impl Iterator<Item = &DerivedIncident> {
+        self.records().iter().filter_map(|row| match NativeRange::published(&row.row().record)? {
+            ArchivedRow::Incident(row) => Some(row),
+            _ => None,
+        })
+    }
+    fn derived_findings(&self) -> impl Iterator<Item = &DerivedFinding> {
+        self.records().iter().filter_map(|row| match NativeRange::published(&row.row().record)? {
+            ArchivedRow::Finding(row) => Some(row),
+            _ => None,
+        })
+    }
+    fn derived_changes(&self) -> impl Iterator<Item = &DerivedChange> {
+        self.records().iter().filter_map(|row| match NativeRange::published(&row.row().record)? {
+            ArchivedRow::Change(row) => Some(row),
+            _ => None,
+        })
     }
 }
