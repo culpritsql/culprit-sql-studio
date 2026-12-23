@@ -4,10 +4,8 @@ use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
 use culprit_protocol::{recipes::RecipeSubject, scan_sources::same_id};
 
-use culprit_protocol::CollectionSubject;
-use culprit_protocol::RecipePurpose;
-mod profiles;
 use super::builtin_safety;
+use crate::SourceProfileAdmission;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_provider::capture_budgets::declared_budget;
@@ -16,9 +14,7 @@ use culprit_mssql_provider::{
     CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
     ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
 };
-#[cfg(feature = "collector")]
-pub(crate) use profiles::profile_selectors;
-pub(super) use profiles::profile_source;
+use culprit_protocol::{CollectionStop, CollectionSubject, RecipePurpose};
 #[derive(Clone, Copy)]
 pub(super) enum Constructor {
     Declared(&'static CaptureRead),
@@ -30,19 +26,6 @@ pub(super) enum Constructor {
     Cache(CacheRead),
     Catalog(CatalogRead),
     Frozen(MssqlFrozenKind),
-}
-
-/// The registry has checked the subject, selection and budget before either reader can be constructed.
-pub(super) enum MssqlCollectionPlan {
-    Declared(&'static CaptureRead, CollectionRequest),
-    QueryHistory(HistorySelection),
-    ResourceHistory(ResourceHistorySelection),
-    ManagedInstance(ManagedInstanceSelection),
-    Deadlocks(DeadlockSelection),
-    Logical(LogicalRead, CollectionRequest),
-    Cache(CacheRead, CollectionRequest),
-    Catalog(CatalogRead, CollectionRequest),
-    Frozen(MssqlFrozenKind, CollectionRequest),
 }
 
 #[derive(Clone, Copy)]
@@ -544,10 +527,6 @@ fn registrations() -> impl Iterator<Item = &'static Registration> {
     REGISTRATIONS.iter().chain(ROWS.iter())
 }
 
-pub(super) fn declared(id: &str) -> Option<&'static CaptureRead> {
-    DECLARED.iter().find(|read| read.id == id)
-}
-
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
     registered_declarations().to_vec()
 }
@@ -605,24 +584,47 @@ pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySe
     HistorySelection::new(from, until, request.budget.clone())
 }
 
-pub(super) fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPlan> {
+/// The recipe that answers a request, and the request within the recipe's budget.
+pub(super) fn ordinary(request: &CollectionRequest) -> Result<(Constructor, CollectionRequest)> {
     request.validate()?;
     let recipe = registrations().find(|recipe| recipe.accepts(request)).ok_or_else(|| {
         culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
     })?;
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
-    Ok(match recipe.constructor {
-        Constructor::Declared(read) => MssqlCollectionPlan::Declared(read, bounded),
-        Constructor::Deadlocks => MssqlCollectionPlan::Deadlocks(deadlock_selection(&bounded, false)?),
-        Constructor::ManagedInstance => MssqlCollectionPlan::ManagedInstance(managed_instance_selection(&bounded)?),
-        Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),
-        Constructor::QueryHistory => MssqlCollectionPlan::QueryHistory(history_selection(&bounded)?),
-        Constructor::Logical(read) => MssqlCollectionPlan::Logical(read, bounded),
-        Constructor::Cache(read) => MssqlCollectionPlan::Cache(read, bounded),
-        Constructor::Catalog(read) => MssqlCollectionPlan::Catalog(read, bounded),
-        Constructor::Frozen(kind) => MssqlCollectionPlan::Frozen(kind, bounded),
-    })
+    Ok((recipe.constructor, bounded))
+}
+
+/// The recipe that a profile admits. A built-in policy names it. A measured one, which has no policy, covers a
+/// baseline recipe.
+pub(super) fn profiled(request: &CollectionRequest, profile: &SourceProfileAdmission) -> Result<Constructor> {
+    let selector = profile.selector();
+    let policy = profile.builtin_policy();
+    let purpose = policy.map_or(RecipePurpose::Baseline, |policy| policy.purpose);
+    registrations()
+        .find(|recipe| {
+            recipe.purpose == purpose
+                && recipe.selector == selector
+                && policy.is_none_or(|policy| recipe.native.id == policy.recipe_id && recipe.native.guard.is_some())
+                && recipe.accepts(request)
+        })
+        .map(|recipe| recipe.constructor)
+        .ok_or_else(|| CollectionStop::SourceChanged.error())
+}
+
+/// What the collector can keep collecting under a built-in profile.
+#[cfg(feature = "collector")]
+pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
+    let mut selectors = Vec::new();
+    for recipe in registered_declarations() {
+        if recipe.purpose == RecipePurpose::Baseline
+            && matches!(recipe.admission, RecipeAdmission::BuiltinSafety(_))
+            && !selectors.contains(&recipe.selector)
+        {
+            selectors.push(recipe.selector.clone());
+        }
+    }
+    selectors
 }
 
 #[cfg(test)]

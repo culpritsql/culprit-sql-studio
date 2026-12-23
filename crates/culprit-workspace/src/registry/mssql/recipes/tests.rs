@@ -569,11 +569,8 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
         budget: CollectionBudget::default(),
     };
     assert!(matches!(
-        plan_collection(&request).unwrap(),
-        MssqlCollectionPlan::Frozen(
-            MssqlFrozenKind::LocalPoint(culprit_mssql::local_point::LocalPoint::DatabasePerformanceCounters),
-            _
-        )
+        ordinary(&request).unwrap().0,
+        Constructor::Frozen(MssqlFrozenKind::LocalPoint(LocalPoint::DatabasePerformanceCounters))
     ));
     let source = unused_provider("original.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);
@@ -589,11 +586,8 @@ fn shared_memory_failures_select_the_native_counter_reader() {
         budget: CollectionBudget::default(),
     };
     assert!(matches!(
-        plan_collection(&request).unwrap(),
-        MssqlCollectionPlan::Frozen(
-            MssqlFrozenKind::Counters(culprit_mssql::resources::counter_capture::CounterRead::MemoryFailures),
-            _
-        )
+        ordinary(&request).unwrap().0,
+        Constructor::Frozen(MssqlFrozenKind::Counters(CounterRead::MemoryFailures))
     ));
 }
 
