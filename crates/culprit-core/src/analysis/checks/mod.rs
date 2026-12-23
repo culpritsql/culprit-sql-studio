@@ -63,6 +63,8 @@ pub(crate) mod yugabyte;
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
 
+    /// The check as the shipped engines run it.
+    #[cfg(test)]
     fn info_in(&self, engines: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
         self.declaration().info(engines.roster().engines(), crate::engines::builtin_analysis_policies())
     }
