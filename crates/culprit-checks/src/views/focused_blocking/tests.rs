@@ -1,0 +1,203 @@
+//! What a look at one waiting request says, and which gaps it admits.
+use super::*;
+use crate::views::activity_fixture::{Point, frame, owner, quiet, receipts, running, source, waiting};
+use culprit_model::{coverage::StateSourceCoverage, error::ErrorCode};
+use culprit_protocol::activity::{ActivityRequestFocus, BlockingClosureDescription};
+
+type Report<Progress = ()> = BlockingReport<(), Progress, (), ()>;
+
+struct Look {
+    binding: FocusedRequestBinding,
+    membership: FocusedRequestMembership,
+    request_end: BlockingRequestState,
+    closure: BlockingClosureStatus,
+    edges: Vec<BlockingObservation>,
+    complete: bool,
+    denied: bool,
+    progress: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            binding: FocusedRequestBinding::Matched,
+            membership: FocusedRequestMembership::Observed,
+            request_end: BlockingRequestState::SameStatement,
+            closure: BlockingClosureStatus::Observed,
+            edges: vec![edge(owner("8"), true)],
+            complete: true,
+            denied: false,
+            progress: false,
+        }
+    }
+}
+
+fn edge(owner: ActivityWaitOwner, owner_observed: bool) -> BlockingObservation {
+    BlockingObservation { waiter: running("7").key, owner, owner_observed }
+}
+
+fn prepared(native_id: &str) -> BlockingObservation {
+    let owner = ActivityWaitOwner::Transaction { owner: TransactionWaitOwner::Prepared, native_id: native_id.into() };
+    edge(owner, false)
+}
+
+/// A request, and the idle session it waits for.
+fn two() -> [Point; 2] {
+    [waiting(running("7"), vec![owner("8")]), quiet("8")]
+}
+
+impl Look {
+    fn report(self) -> Report {
+        self.report_on(&two())
+    }
+
+    fn report_on(self, rows: &[Point]) -> Report {
+        let progress = self.progress.then(|| Box::new(()));
+        self.report_with(rows, progress)
+    }
+
+    fn report_with<Progress>(self, rows: &[Point], progress: Option<Box<Progress>>) -> Report<Progress> {
+        let mut source = source(rows.len());
+        if self.denied {
+            let name = source.snapshot.coverage.source.clone();
+            source.snapshot.coverage = StateSourceCoverage {
+                error_code: Some(ErrorCode::PermissionDenied),
+                ..StateSourceCoverage::observed(name, rows.len() as u32, false)
+            };
+        }
+        let seen = if self.complete { rows } else { &rows[..1] };
+        let frame = frame(&source, seen, self.complete);
+        let original = rows[0].clone();
+        let result = ActivityBlockingFocusResult {
+            focus: ActivityRequestFocus {
+                parent: receipts(&source, rows).remove(0),
+                target: source.target.clone(),
+                partition: source.partition.clone(),
+                database_writable: Some(true),
+                source: "fixture-activity".into(),
+                epoch: "started".into(),
+                original_observed_at: source.snapshot.at.clone(),
+                statement_identity: original.statement_identity.clone().unwrap(),
+                original,
+            },
+            binding: self.binding,
+            membership: self.membership,
+            request_end: self.request_end,
+            closure: BlockingClosureDescription {
+                status: self.closure,
+                max_lookups: 4,
+                max_depth: 3,
+                max_participants: 2,
+            },
+        };
+        let maintenance = crate::views::maintenance::explain(&frame, seen).unwrap();
+        let closure = FocusedClosure { frame: &frame, result: &result };
+        closure.report(self.edges, None, maintenance, progress, (), ()).unwrap()
+    }
+
+    fn admits(self, limit: &ReportText) -> bool {
+        self.report().limitations.contains(limit)
+    }
+}
+
+#[test]
+fn each_gap_is_admitted_only_where_it_is() {
+    let bounds = message!(
+        "view.blocking.limit.bounds",
+        lookups = MessageValue::Digits("4".into()),
+        depth = MessageValue::Digits("3".into()),
+        participants = MessageValue::Digits("2".into())
+    );
+    let limits: [(culprit_model::i18n::Message, fn(&mut Look)); 9] = [
+        (message!("view.blocking.limit.original_scope"), |look| {
+            look.binding = FocusedRequestBinding::UnverifiedOriginalScope;
+        }),
+        (message!("view.blocking.limit.read"), |look| look.complete = false),
+        (message!("view.blocking.limit.visibility"), |look| look.denied = true),
+        (bounds, |look| look.closure = BlockingClosureStatus::DepthLimit),
+        (message!("view.blocking.limit.owner_context"), |look| look.edges = vec![edge(owner("8"), false)]),
+        (message!("view.blocking.limit.self_session"), |look| look.edges = vec![edge(owner("7"), true)]),
+        (message!("view.blocking.limit.prepared"), |look| look.edges.push(prepared("0"))),
+        (message!("view.blocking.limit.request_end"), |look| look.request_end = BlockingRequestState::Changed),
+        (message!("view.maintenance_progress.limit.point"), |look| look.progress = true),
+    ];
+    for (limit, change) in limits {
+        let limit = ReportText::from(limit);
+        assert!(!Look::default().admits(&limit), "{limit:?}");
+        let mut look = Look::default();
+        change(&mut look);
+        assert!(look.admits(&limit), "{limit:?}");
+    }
+    let mut named = Look::default();
+    named.edges.push(prepared("42"));
+    assert!(!named.admits(&message!("view.blocking.limit.prepared").into()), "its number says which one it is");
+}
+
+/// The summary says what is known about the request before it says what blocks it.
+#[test]
+fn the_summary_says_how_far_the_look_got() {
+    use FocusedRequestMembership::{NotObserved, Unavailable};
+    let binding = |binding| Look { binding, ..Look::default() };
+    let membership = |membership| Look { membership, ..Look::default() };
+    let observed = message!("view.blocking.summary.observed", n = 1, count = MessageValue::Digits("1".into()));
+    for (look, summary) in [
+        (Look::default(), observed),
+        (binding(FocusedRequestBinding::ParticipantMissing), message!("view.blocking.summary.missing")),
+        (binding(FocusedRequestBinding::ParticipantChanged), message!("view.blocking.summary.changed")),
+        (Look { complete: false, ..Look::default() }, message!("view.blocking.summary.read_gap")),
+        (membership(Unavailable), message!("view.blocking.summary.unavailable")),
+        (membership(NotObserved), message!("view.blocking.summary.not_observed")),
+        (
+            Look { closure: BlockingClosureStatus::NotRead, ..Look::default() },
+            message!("view.blocking.summary.not_read"),
+        ),
+        (Look { edges: Vec::new(), ..Look::default() }, message!("view.blocking.summary.no_relationships")),
+    ] {
+        assert_eq!(look.report().summary, ReportText::from(summary));
+    }
+}
+
+/// Maintenance is part of the report only when one of the requests is maintenance.
+#[test]
+fn a_report_shows_maintenance_only_when_there_is_some() {
+    use culprit_model::dialect::{MaintenanceKind, StatementMaintenance};
+    let blocker = |work| {
+        let mut point = running("8");
+        point.statement_maintenance = Some(work);
+        let rows = [waiting(running("7"), vec![owner("8")]), point];
+        Look::default().report_on(&rows).maintenance.map(|report| report.maintenance_observations)
+    };
+    assert_eq!(blocker(StatementMaintenance::OtherStatement), None);
+    let rebuild = StatementMaintenance::Maintenance { kind: MaintenanceKind::IndexRebuild };
+    assert_eq!(blocker(rebuild), Some(1));
+}
+
+/// Two reads that belong together admit an unproven owner of either.
+#[test]
+fn a_pair_of_reads_admits_an_unproven_owner_of_either() {
+    use FocusedRequestBinding::{Matched, UnverifiedOriginalScope};
+    let admits = |maintenance, blocking| {
+        let look = Look { binding: blocking, ..Look::default() };
+        let plain: Report<MaintenanceProgressEntry<(), ()>> = look.report_with(&two(), None);
+        let progress: MaintenanceProgressReport<(), ()> = MaintenanceProgressReport {
+            source: "fixture-progress".into(),
+            context: plain.context.clone(),
+            source_state: plain.source_state,
+            source_reason: None,
+            read_complete: true,
+            native_rows: 0,
+            observed_rows: 0,
+            binding: maintenance,
+            membership: FocusedRequestMembership::Observed,
+            title: message!("view.blocking.title").into(),
+            summary: String::new(),
+            limitations: Vec::new(),
+            entries: Vec::new(),
+        };
+        let original = plain.original.clone();
+        let pair = paired_report(original, None, progress, plain);
+        pair.limitations.contains(&t!("view.blocking.limit.original_scope"))
+    };
+    assert!(!admits(Matched, Matched));
+    assert!(admits(UnverifiedOriginalScope, Matched) && admits(Matched, UnverifiedOriginalScope));
+}

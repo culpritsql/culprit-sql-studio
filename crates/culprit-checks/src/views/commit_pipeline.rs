@@ -223,24 +223,4 @@ fn invalid() -> Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_denied_or_empty_read_supports_no_commit_stage() {
-        let partial = |error_code| StateSourceCoverage {
-            error_code,
-            ..StateSourceCoverage::observed("fixture-activity".into(), 1, false)
-        };
-        for (coverage, supports) in [
-            (StateSourceCoverage::collected("fixture-activity".into(), 1), true),
-            (partial(None), true),
-            (partial(Some(ErrorCode::Timeout)), true),
-            (partial(Some(ErrorCode::PermissionDenied)), false),
-            (StateSourceCoverage::collected("fixture-activity".into(), 0), false),
-            (StateSourceCoverage::unavailable("fixture-activity".into(), ErrorCode::Timeout, None), false),
-        ] {
-            assert_eq!(supports_a_stage(&coverage), supports, "{coverage:?}");
-        }
-    }
-}
+mod tests;

@@ -116,3 +116,6 @@ fn explain_idle_transaction<L, Q>(
         profile.reporting.idle_in_transaction_prevention_advice.to_message(),
     ]));
 }
+
+#[cfg(test)]
+mod tests;

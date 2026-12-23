@@ -172,3 +172,6 @@ pub fn paired_report<Lock, Command, Wait, Queue, Output>(
         limitations,
     }
 }
+
+#[cfg(test)]
+mod tests;

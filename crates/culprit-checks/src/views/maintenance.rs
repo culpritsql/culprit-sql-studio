@@ -282,3 +282,6 @@ fn metrics(elapsed_ms: Option<&str>, counters: Option<&ActivityCounters>) -> Vec
     }
     metrics
 }
+
+#[cfg(test)]
+mod tests;

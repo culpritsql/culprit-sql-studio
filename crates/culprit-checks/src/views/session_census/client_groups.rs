@@ -301,23 +301,4 @@ fn time_fields<R>(sessions: &[&ClientSession<'_, R>]) -> Vec<Field> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{UtcInstant, complete_time};
-    use std::cmp::{max, min};
-
-    #[test]
-    fn one_missing_clock_withholds_both_extremes_in_either_session_order() {
-        // As text, the later one sorts first.
-        let [earliest, latest] =
-            ["2025-01-03T07:00:00Z", "2025-01-03T07:00:00.5Z"].map(|at| UtcInstant::parse(at).ok());
-        for values in [[earliest.clone(), latest.clone()], [latest.clone(), earliest.clone()]] {
-            assert_eq!(complete_time(values.clone().into_iter(), min), earliest);
-            assert_eq!(complete_time(values.into_iter(), max), latest);
-        }
-        for values in [[earliest, None], [None, latest]] {
-            let values = || values.clone().into_iter();
-            assert!(complete_time(values(), min).is_none());
-            assert!(complete_time(values(), max).is_none());
-        }
-    }
-}
+mod tests;
