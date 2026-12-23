@@ -78,10 +78,11 @@ jobs:
         working-directory: app
         run: bun run check
 
-  # Checking the whole workspace together turns on every feature, which hides a package whose tests need one it
-  # doesn't ask for. Rules are tested in their owner's package, so each must compile alone. The `app` job covers the app.
+  # Checking the whole workspace together turns on every feature, which hides a package that needs one it doesn't ask
+  # for. Its own tests can turn that feature on too, so its code is also checked without them. Rules are tested in their
+  # owner's package, so each must compile alone. The `app` job covers the app.
   alone:
-    name: Each package's tests compile alone
+    name: Each package compiles alone
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -98,11 +99,11 @@ jobs:
           failed=()
           for package in $packages; do
             echo "::group::$package"
-            cargo check --locked -p "$package" --all-targets || failed+=("$package")
+            cargo check --locked -p "$package" && cargo check --locked -p "$package" --all-targets || failed+=("$package")
             echo "::endgroup::"
           done
           if [ ${#failed[@]} -gt 0 ]; then
-            echo "::error::Tests that don't compile when their package is built alone: ${failed[*]}"
+            echo "::error::Packages that don't compile when built alone: ${failed[*]}"
             exit 1
           fi
       - name: TLS settings reach every driver as shown
