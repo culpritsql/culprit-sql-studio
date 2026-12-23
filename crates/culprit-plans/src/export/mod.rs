@@ -296,19 +296,20 @@ fn share_notes<'a>(options: &'a ExportOptions, grammar: &culprit_model::GrammarP
     if !options.redacts() {
         return Cow::Borrowed(&options.notes);
     }
+    Cow::Owned(author_notes(&options.notes, grammar))
+}
+
+fn author_notes(notes: &[ExportNote], grammar: &culprit_model::GrammarProfile) -> Vec<ExportNote> {
     let project = |text: &str| author_text(text, grammar);
-    Cow::Owned(
-        options
-            .notes
-            .iter()
-            .map(|note| ExportNote {
-                title: project(&note.title),
-                detail: note.detail.as_deref().map(project),
-                fix: note.fix.as_deref().map(project),
-                node: note.node,
-            })
-            .collect(),
-    )
+    notes
+        .iter()
+        .map(|note| ExportNote {
+            title: project(&note.title),
+            detail: note.detail.as_deref().map(project),
+            fix: note.fix.as_deref().map(project),
+            node: note.node,
+        })
+        .collect()
 }
 
 /// Borrowed identity of one comparison. This is neither serialized state nor native execution authority.
@@ -381,35 +382,6 @@ fn render_diff_file(
     })
 }
 
-/// Mask free-form prose in a [`PlanDiff`] under `policy` before unauthenticated or redacted publication.
-pub fn diff_for_publication(mut diff: PlanDiff, policy: culprit_model::disclosure::SqlDisclosure) -> PlanDiff {
-    for line in &mut diff.headlines {
-        *line = policy.opaque(line).into();
-    }
-    for change in &mut diff.changes {
-        change.title = policy.opaque(&change.title).into();
-        change.detail = change.detail.as_deref().map(|text| policy.opaque(text).into());
-    }
-    for scenario in &mut diff.scenarios {
-        scenario.title = policy.opaque(&scenario.title).into();
-        scenario.detail = scenario.detail.as_deref().map(|text| policy.opaque(text).into());
-    }
-    diff
-}
-
-/// Mask caller-supplied export notes for an already-published plan projection ([`ExportOptions::of_masked`]).
-pub fn projected_options(
-    mut options: ExportOptions,
-    policy: culprit_model::disclosure::SqlDisclosure,
-) -> ExportOptions {
-    for note in &mut options.notes {
-        note.title = policy.opaque(&note.title).into();
-        note.detail = note.detail.as_deref().map(|text| policy.opaque(text).into());
-        note.fix = note.fix.as_deref().map(|text| policy.opaque(text).into());
-    }
-    ExportOptions::of_masked(options.notes)
-}
-
 /// Export a single plan under unauthenticated/redacted publication rules (refusing `ExportFormat::Native`).
 pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
     plan: &PlanWire<F>,
@@ -425,14 +397,10 @@ pub fn export_published_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 
     }
     let policy = culprit_model::disclosure::SqlDisclosure::redacted(admitted.policy());
     let published = culprit_model::disclosure::publish_plan(plan, policy)?;
-    crate::export_plan_in(
-        &published,
-        policy.opaque(title),
-        format,
-        &projected_options(options, policy),
-        exported_at,
-        scope,
-    )
+    // The caller's options can ask for the values, and this export never shows them.
+    let notes = author_notes(&options.notes, policy.grammar());
+    let title = author_text(title, policy.grammar());
+    crate::export_plan_in(&published, &title, format, &ExportOptions::of_masked(notes), exported_at, scope)
 }
 
 /// Published comparison summary rendered to HTML or Markdown without retaining the two source plans.
@@ -501,21 +469,20 @@ pub fn export_published_diff_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 
             return Err(Error::invalid(t!("engine.share.no_native")).with_hint(t!("engine.share.no_native_hint")));
         }
     };
-    let a_policy = culprit_model::disclosure::SqlDisclosure::redacted(a.policy());
-    let b_policy = culprit_model::disclosure::SqlDisclosure::redacted(b.policy());
-    let before = a_policy.opaque(name_a);
-    let after = b_policy.opaque(name_b);
-    let diff = crate::compare_in((before_plan, before), (after_plan, after), crate::CompareCatalogs::default(), scope)?;
-    let diff = diff_for_publication(diff, a_policy);
+    let before = share_title(name_a, a.policy(), true);
+    let after = share_title(name_b, b.policy(), true);
+    // The comparison reads the plans without their values, so its sentences hold none.
+    let diff =
+        crate::compare_in((before_plan, &before), (after_plan, &after), crate::CompareCatalogs::default(), scope)?;
     let summary = ComparisonSummary {
-        title: t!("engine.export.plan_comparison", a = before, b = after),
+        title: t!("engine.export.plan_comparison", a = before.as_ref(), b = after.as_ref()),
         headlines: diff.headlines,
         changes: diff
             .changes
             .into_iter()
             .map(|change| format!("{} · {}", markdown::change_word(change.kind), change.title))
             .collect(),
-        notes: options.notes.iter().map(|note| a_policy.opaque(&note.title).to_owned()).collect(),
+        notes: author_notes(&options.notes, a.policy().grammar()).into_iter().map(|note| note.title).collect(),
     };
     Ok(ExportFile { name: name.into(), contents: render(&summary, exported_at), format })
 }

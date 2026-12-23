@@ -8,8 +8,7 @@ use culprit_model::{
     error::{Error, Result},
     error_detail::DeliveryProblem,
 };
-use culprit_plans::PlanDiff;
-use culprit_plans::export::{diff_for_publication, export_published_diff_in, export_published_plan_in};
+use culprit_plans::export::{export_published_diff_in, export_published_plan_in};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 use crate::{ExportDiffBody, ExportPlanBody, decode_plan_pair, exported_at, plan_scope};
@@ -33,12 +32,6 @@ pub(crate) fn artifact_plans(
         *stored = plan(stored, roster)?;
     }
     Ok(())
-}
-
-pub(crate) fn diff(diff: PlanDiff, a: &Plan, roster: &Roster) -> Result<PlanDiff> {
-    let scope = plan_scope(roster);
-    let policy = SqlDisclosure::redacted(scope.open(a)?.policy());
-    Ok(diff_for_publication(diff, policy))
 }
 
 pub(crate) fn export_plan(request: ExportPlanBody, roster: &Roster) -> Result<culprit_model::plan::export::ExportFile> {

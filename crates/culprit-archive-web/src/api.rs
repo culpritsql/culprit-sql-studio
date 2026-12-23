@@ -80,13 +80,12 @@ pub(super) fn parse(request: ParsePlanBody, roster: &Roster) -> Result<Plan> {
 pub(super) fn compare(request: DiffPlansBody, roster: &Roster) -> Result<PlanDiff> {
     let plans = plan_scope(roster);
     let [a, b] = decode_plan_pair(&plans, &request.a, &request.b)?;
-    let diff = culprit_plans::compare_in(
+    culprit_plans::compare_in(
         (&a, &request.name_a),
         (&b, &request.name_b),
         culprit_plans::CompareCatalogs::default(),
         plans,
-    )?;
-    disclosure::diff(diff, &a, roster)
+    )
 }
 
 pub(super) enum ApiFailure {
