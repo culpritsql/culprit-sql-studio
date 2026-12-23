@@ -29,6 +29,8 @@ use tokio_util::sync::CancellationToken;
 const DISCOVERY_PAGE_ROWS: u32 = 8;
 /// Shorter intervals can close faster than they are read. Always starting from the newest would lose the older ones.
 const SHORTEST_NEWEST_FIRST: TimeDelta = TimeDelta::minutes(30);
+/// A full pool gives a database few turns. If each of them found a newer interval first, none would read one.
+const FOUND_IS_READ_AFTER: TimeDelta = TimeDelta::minutes(30);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,8 +110,12 @@ impl Scan {
     /// has nothing new is asked once.
     fn is_outdated(&self, now: DateTime<Utc>) -> Result<bool> {
         let Some(newest) = self.page.as_ref().and_then(|page| page.intervals.last()) else { return Ok(false) };
+        let looked_at = parse_time(&self.request.until)?;
         // The newest interval's own turn ends before the next one closes, and only its last capture may be left.
-        if self.request.cursor.is_none() && self.next == 0 && matches!(self.stage, Stage::Definitions(_)) {
+        if self.request.cursor.is_none()
+            && self.next == 0
+            && (matches!(self.stage, Stage::Definitions(_)) || now - looked_at >= FOUND_IS_READ_AFTER)
+        {
             return Ok(false);
         }
         let end = parse_time(&newest.until)?;
@@ -118,7 +124,7 @@ impl Scan {
             return Ok(false);
         }
         let closed_by = |at: DateTime<Utc>| (at - end).num_seconds().div_euclid(length.num_seconds());
-        Ok(closed_by(now) > closed_by(parse_time(&self.request.until)?))
+        Ok(closed_by(now) > closed_by(looked_at))
     }
 
     fn next_discovery(&self) -> Option<IntervalDiscoveryRequest> {
