@@ -94,7 +94,7 @@ fn existing_message_arguments_retain_nested_authority_without_interpreting_raw_k
     let nested = Message::paragraph(vec![Message::from(&text), Message::from(LocalizedText::engine("raw-key"))]);
     assert!(scope("fr", || nested.render()).contains(if cfg!(feature = "locales") { "1,2K" } else { "1.2K" }));
     assert!(scope("fr", || nested.render()).ends_with("raw-key"));
-    let english = scope("en", || crate::t!("model.source.failed", error = &text));
-    let french = scope("fr", || crate::t!("model.source.failed", error = &text));
+    let english = scope("en", || crate::t!("insight.parameter_lookup.fix", covering = &text));
+    let french = scope("fr", || crate::t!("insight.parameter_lookup.fix", covering = &text));
     assert_eq!(english != french, cfg!(feature = "locales"));
 }

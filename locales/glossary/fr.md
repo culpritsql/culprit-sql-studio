@@ -37,7 +37,7 @@ accent: « État », « Événements étendus ».
 - Two short moments from code (`{from}`, `{to}` from `when().short`) read « entre {from} et {to} », never « du {from}
   au {to} », which breaks on « aujourd'hui ». A full date (`when().full`, « samedi 8 novembre 2026 à 12:13 ») takes
   « du … au … ».
-- A period phrase (`{window}`, `{span}` from `ui.rates.window.*` and `ui.format.window.*`) starts with its article
+- A period phrase (`{window}`, `{span}` from `ui.rates.window.*`) starts with its article
   (« les 7 derniers jours », « la période que couvre le journal… »): put it after « sur », « couvre » or a colon, never
   after « de » or « à », which would need « des » or « aux ». A bare length (`{span}` = « 7 jours », « 5 h ») has no
   gender to agree with: « sur {span} », « les {span} précédant l'analyse ».
