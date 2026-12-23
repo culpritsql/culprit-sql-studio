@@ -950,10 +950,6 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row, Session>
         matches!(self, Self::MssqlAgentJobsScope { .. })
     }
 
-    pub fn is_operational_health(&self) -> bool {
-        false
-    }
-
     pub fn agent_row(&self) -> Option<AgentRowRef<'_>> {
         match self {
             Self::MssqlAgentJob(point) => Some(AgentRowRef::Job(point)),

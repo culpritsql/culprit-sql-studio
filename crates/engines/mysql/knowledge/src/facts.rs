@@ -94,13 +94,6 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         matches!(self, Self::MysqlEventsScope { .. })
     }
 
-    pub fn as_cluster_health(&self) -> Option<&ClusterHealth> {
-        match self {
-            Self::ClusterHealth(c) => Some(c),
-            _ => None,
-        }
-    }
-
     /// Only the registered instance sources produce these live samples. A retained
     /// error log can also be qualified by its enclosing import, outside this path.
     pub fn instance_record(&self) -> culprit_model::Result<(&'static str, String)> {

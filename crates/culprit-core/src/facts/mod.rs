@@ -354,12 +354,10 @@ impl EngineFact {
 
     pub fn is_operational_health(&self) -> bool {
         match self {
-            Self::Mssql(fact) => fact.is_operational_health(),
             Self::Postgres(fact) => fact.is_operational_health(),
             Self::Mysql(fact) => fact.is_operational_health(),
-            Self::Yugabyte(fact) => fact.is_operational_health(),
-            Self::Clickhouse(fact) => fact.is_operational_health(),
             Self::Sqlite(fact) => fact.is_operational_health(),
+            Self::Mssql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) => false,
         }
     }
 
@@ -423,13 +421,6 @@ impl EngineFact {
         match self {
             Self::Postgres(fact) => fact.as_multixact(),
             Self::Mssql(_) | Self::Mysql(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
-        }
-    }
-
-    pub fn as_cluster_health(&self) -> Option<&ClusterHealth> {
-        match self {
-            Self::Mysql(fact) => fact.as_cluster_health(),
-            Self::Mssql(_) | Self::Postgres(_) | Self::Yugabyte(_) | Self::Clickhouse(_) | Self::Sqlite(_) => None,
         }
     }
 

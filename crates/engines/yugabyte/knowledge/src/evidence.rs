@@ -248,10 +248,6 @@ impl<Read> YugabyteFact<Read> {
         }
     }
 
-    pub fn is_operational_health(&self) -> bool {
-        false
-    }
-
     pub fn commit_context_summary(&self) -> Option<ReportText> {
         matches!(self, Self::MaintenanceProgress(_)).then(crate::maintenance_progress::commit_context)
     }
@@ -498,7 +494,6 @@ mod tests {
         assert!(replayed.matches_sample_key(key));
         assert!(replayed.valid_sample_from(YB_TERMINATED_QUERIES_SOURCE));
         assert!(!replayed.valid_sample_from(YB_SERVERS_METRICS_SOURCE));
-        assert!(!replayed.is_operational_health());
         assert!(replayed.commit_context_summary().is_none());
 
         let maintenance: YugabyteFact<()> =

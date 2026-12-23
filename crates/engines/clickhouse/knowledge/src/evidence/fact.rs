@@ -39,10 +39,6 @@ enum PublishedScope<Snapshot> {
 }
 
 impl ClickhouseFact {
-    pub fn is_operational_health(&self) -> bool {
-        false
-    }
-
     pub fn investigation(&self) -> Option<&ClickHouseInvestigation> {
         match self {
             Self::ClickHouseInvestigationScope { focus } => Some(focus.as_ref()),
@@ -288,7 +284,6 @@ mod tests {
         assert_eq!(OwnerVisitor::walk(&fact, &mut |_| false), Err(OwnerWalkError::Refused));
         assert_eq!(fact.capture_key(CLICKHOUSE_LIVE).unwrap(), expected_key);
         assert!(fact.capture_key("system.query_log").is_err());
-        assert!(!fact.is_operational_health());
 
         let mut wire = serde_json::to_value(&fact).unwrap();
         assert_eq!(wire["kind"], "current-request-work");
