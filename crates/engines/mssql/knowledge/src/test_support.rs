@@ -15,7 +15,7 @@ pub mod request_memory;
 pub mod type_schema;
 pub mod workers;
 
-use culprit_model::{Digest, plan::DefinitionPayload};
+use culprit_model::{Digest, Engine, Roster, plan::DefinitionPayload};
 
 /// Put the statement back as its producer sent it, before its values were hidden.
 pub fn restore_raw_statement(payload: &mut DefinitionPayload, raw: &str) {
@@ -25,4 +25,9 @@ pub fn restore_raw_statement(payload: &mut DefinitionPayload, raw: &str) {
     assert_ne!(text.as_str(), raw, "fixture must exercise SQL redaction");
     *text = raw.into();
     *sha256 = Digest::sha256(raw.as_bytes());
+}
+
+/// SQL Server without any other engine beside it.
+pub fn engine() -> Engine {
+    Roster::new([&culprit_mssql_portable::PROFILE], &[&crate::ID]).unwrap().require(&crate::ID).unwrap()
 }
