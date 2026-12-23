@@ -16,6 +16,12 @@ pub struct PayloadObject {
     pub sha256: String,
     pub bytes: u64,
 }
+impl PayloadObject {
+    /// Its digest says all there is to know about it, so a store neither keeps it nor asks for it.
+    pub fn is_empty(&self) -> bool {
+        self.bytes == 0
+    }
+}
 impl From<&BatchManifest> for PayloadObject {
     fn from(batch: &BatchManifest) -> Self {
         Self { object: batch.object.clone(), sha256: batch.sha256.clone(), bytes: batch.bytes }

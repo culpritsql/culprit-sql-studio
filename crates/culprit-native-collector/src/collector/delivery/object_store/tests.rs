@@ -206,6 +206,28 @@ async fn restores_exact_committed_payloads_and_checkpoints_after_local_capture_l
 }
 
 #[tokio::test]
+async fn an_empty_payload_reads_back_empty_and_the_archive_never_hears_of_it() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (blobs, store, fence) = fixture().await;
+    let range = crate::collector::delivery::batch_tests::empty_query_history(temp.path());
+    let payloads = range.manifest().payloads().collect::<Vec<_>>();
+    assert!(payloads.len() > 1 && payloads.iter().all(PayloadObject::is_empty));
+    stage_and_commit(&store, &fence, None, &range).await.unwrap();
+    for payload in &payloads {
+        let mut bytes = Vec::new();
+        store.open_object(payload).await.unwrap().read_to_end(&mut bytes).await.unwrap();
+        assert!(bytes.is_empty());
+    }
+    let memory = blobs.0.lock().unwrap();
+    let asked = memory.objects.keys().chain(memory.reads.keys()).any(|key| key.starts_with("payloads/"));
+    assert!(!asked, "its digest says it all");
+    drop(memory);
+    let sha256 = digest(b"rows");
+    let lied_about = PayloadObject { object: format!("payloads/{sha256}.ndjson"), sha256, bytes: 0 };
+    assert_eq!(failure(store.open_object(&lied_about).await), DeliveryProblem::Integrity);
+}
+
+#[tokio::test]
 async fn stale_owner_wrong_stream_cursor_and_wrong_head_cannot_commit() {
     let temp = tempfile::TempDir::new().unwrap();
     let (_, store, stale) = fixture().await;

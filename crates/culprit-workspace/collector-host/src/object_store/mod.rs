@@ -137,6 +137,9 @@ impl<P: RecoveryPolicy> ObjectRecoveryStore<P> {
     }
     async fn verify_payload(&self, batch: &PayloadObject) -> Result<()> {
         validate_payload(batch)?;
+        if batch.is_empty() {
+            return Ok(());
+        }
         let value = self
             .transport
             .get(&batch.object)

@@ -183,7 +183,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange<NativeRange> {
     writer.confirm_source(SourceCompletion::Verified).unwrap();
     crate::collector::outbox::prepare_native_range(&path, &writer.finish(4).unwrap(), contract(), vec![]).unwrap()
 }
-fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
+pub(super) fn empty_query_history(root: &Path) -> PreparedRange<NativeRange> {
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::QueryHistory {

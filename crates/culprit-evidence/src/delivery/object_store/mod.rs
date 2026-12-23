@@ -157,6 +157,9 @@ impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
     }
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader> {
         validate_payload(batch)?;
+        if batch.is_empty() {
+            return Ok(Box::pin(tokio::io::empty()));
+        }
         let value = self
             .transport
             .get(&batch.object)
@@ -173,6 +176,7 @@ pub fn validate_payload(batch: &PayloadObject) -> Result<()> {
     if !valid_digest(&batch.sha256)
         || batch.object != format!("payloads/{}.ndjson", batch.sha256)
         || batch.bytes > MAX_RANGE_BYTES
+        || (batch.is_empty() && batch.sha256 != digest(b""))
     {
         return Err(locate_error!(integrity(), "evidence.recovery_object.payload_shape"));
     }
