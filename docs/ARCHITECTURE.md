@@ -1560,8 +1560,9 @@ unassessed, and a length its bounds contradict unknown.
 Cumulative query evidence keeps its dates. `Workload::over_scans` uses complete intervals for shares and averages;
 when those intervals have gaps or end before the latest scan, `ScanSpan::phrase` dates them explicitly. A more recent
 interval with known query-counter growth but incomplete database totals is separate `StatementActivity`: observed
-calls (a lower bound after evictions), never an inferred daily rate, average or share. The UI and briefs read this
-same `StatementCost` rather than dividing a new entry's calls by years since the global reset.
+calls (a lower bound after evictions), never an inferred daily rate, average or share. `StatementAssessment::cost`
+holds this `StatementCost` for every statement. The UI, the command line, MCP and the briefs all read it, and none of
+them divides a total by itself.
 
 Storage counters carry their own `FileIo::context`, `scope`, `stats_reset` and `write_operation`. PostgreSQL before 16 measures
 data reads per database, while `pg_stat_io` and WAL are shared server sources. WAL syncs are flushes, not writes.

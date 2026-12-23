@@ -17,12 +17,11 @@ use culprit_core::page_server_read_report::{PageServerReadEntry, PageServerReadE
 use culprit_core::{NativeDetail, Report, ReportSection, ResolvedReport, SectionSet, SharedDetail};
 use culprit_model::catalog::{TableDdl, TableDdlItem};
 use culprit_model::disclosure::SqlDisclosure;
-use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid, Summary};
+use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, Summary};
 use culprit_model::i18n::ReportText;
 use culprit_model::plan::DefinitionPayload;
 use culprit_model::redact::{public, withheld};
 use culprit_model::server::typed_numeric_version;
-use culprit_model::workload::{StatementActivity, StatementCost};
 use culprit_model::{NativeQueryIdentity, SectionHeader, SensitiveKind};
 use culprit_model::{
     check_evidence::CheckAssessment,
@@ -400,9 +399,7 @@ fn project_summary(
         top_share,
         headline,
         no_workload,
-        runs_said,
-        over_scans,
-        workload_assessment, // Numeric evidence and closed enums only, in workload order.
+        workload_assessment, // `report` says each cost again from the published numbers.
         index_notes,
         index_counting,
         foreign_key_indexes,
@@ -422,20 +419,6 @@ fn project_summary(
     *takeaway_message = None;
     mask_opt_string(no_workload, policy);
     *no_workload_message = None;
-    for RunsSaid { query, runs } in runs_said {
-        public(query);
-        mask_string(runs, policy);
-    }
-    for StatementCost { query, share, runs, runs_per_day, counted, mean_ms, over, totals, activity } in over_scans {
-        public((query, share, runs_per_day, counted, mean_ms));
-        mask_string(runs, policy);
-        mask_opt_string(over, policy);
-        mask_opt_string(totals, policy);
-        if let Some(StatementActivity { runs, time_ms, incomplete, over }) = activity {
-            public((runs, time_ms, incomplete));
-            mask_string(over, policy);
-        }
-    }
     mask_string(index_counting, policy);
     for IndexNote { schema, table, index, tone, text, finding } in index_notes {
         public(tone);
@@ -649,6 +632,13 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
     }
 
     project_summary(summary, &finding_ids, policy, &masker)?;
+    // A cost's sentences hold only counts, durations and dates. Saying them again from the published workload keeps
+    // them readable without copying text out of a saved report.
+    if let (Some(workload), Some(assessment)) = (&snapshot.workload, &mut summary.workload_assessment) {
+        for (statement, query) in assessment.statements.iter_mut().zip(&workload.queries) {
+            statement.cost = workload.cost_of(query);
+        }
+    }
 
     for CheckAssessment { check, title, status, reason, assessed_queries } in assessments {
         public((check, title, status, assessed_queries));

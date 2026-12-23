@@ -585,6 +585,19 @@ fn evictions_keep_recent_observed_calls_separate_from_complete_shares() {
 }
 
 #[test]
+fn a_run_costs_only_what_the_source_measured() {
+    let (w, mut q) = running_totals(800.0, 3000.0);
+    let each = |q: &QueryStat| {
+        let cost = w.cost_of(q);
+        [cost.cpu_ms_per_run, cost.rows_per_run, cost.reads_per_run]
+    };
+    (q.executions, q.cpu_time_ms, q.rows, q.logical_reads) = (4.0, Some(10.0), Some(0.0), None);
+    assert_eq!(each(&q), [Some(2.5), Some(0.0), None], "a zero was measured, a missing counter was not");
+    q.executions = 0.0;
+    assert_eq!(each(&q), [None; 3], "no runs to divide by");
+}
+
+#[test]
 fn server_versions_compare_by_number() {
     assert!(!version_at_least("5.7.44", [8, 0, 18]));
     assert!(!version_at_least("8.0.17-log", [8, 0, 18]));

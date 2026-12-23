@@ -13433,13 +13433,6 @@
     ],
     "no_workload": null,
     "opportunities": 22,
-    "over_scans": [],
-    "runs_said": [
-      {
-        "query": "35",
-        "runs": "2 runs on Oct 11, 11:54–12:13 UTC"
-      }
-    ],
     "table_ddls": [
       {
         "items": [
@@ -13608,9 +13601,20 @@
       "per_day": null,
       "statements": [
         {
+          "cost": {
+            "counted": 1200.0,
+            "cpu_ms_per_run": 18.47002833333333,
+            "mean_ms": 18.470993333333332,
+            "over": null,
+            "reads_per_run": 890.0,
+            "rows_per_run": 1.0,
+            "runs": "1.2K runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.06577964676947273,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.06577964676947273,
+          "runs_in_words": false,
           "share_band": "medium",
           "signals": [
             {
@@ -13625,9 +13629,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 600.0,
+            "cpu_ms_per_run": 57.16070333333333,
+            "mean_ms": 11.237656666666666,
+            "over": null,
+            "reads_per_run": 7993.0,
+            "rows_per_run": 1.51,
+            "runs": "600 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.020009998182283568,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.020009998182283568,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13642,9 +13657,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 4010.0,
+            "cpu_ms_per_run": 1.4470511221945137,
+            "mean_ms": 1.4473511221945137,
+            "over": null,
+            "reads_per_run": 3102.9910224438904,
+            "rows_per_run": 972.5685785536159,
+            "runs": "4.0K runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.017224170435027764,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.017224170435027764,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13659,9 +13685,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 300.0,
+            "cpu_ms_per_run": 92.50737,
+            "mean_ms": 16.599239999999998,
+            "over": null,
+            "reads_per_run": 7694.0,
+            "rows_per_run": 3283.2,
+            "runs": "300 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.014778470818232064,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.014778470818232064,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13684,9 +13721,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 60000.0,
+            "cpu_ms_per_run": 0.013570166666666668,
+            "mean_ms": 0.01370395,
+            "over": null,
+            "reads_per_run": 2.0,
+            "rows_per_run": 1.0,
+            "runs": "60K runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.002440152984950049,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.002440152984950049,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13701,9 +13749,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 4000.0,
+            "cpu_ms_per_run": 0.05800225,
+            "mean_ms": 0.05814425,
+            "over": null,
+            "reads_per_run": 18.0275,
+            "rows_per_run": 5.004,
+            "runs": "4.0K runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.0006902188308002774,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.0006902188308002774,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13718,23 +13777,56 @@
           ]
         },
         {
+          "cost": {
+            "counted": 2.0,
+            "cpu_ms_per_run": 0.1685,
+            "mean_ms": 0.1685,
+            "over": null,
+            "reads_per_run": 0.0,
+            "rows_per_run": 0.0,
+            "runs": "2 runs on Oct 11, 11:54–12:13 UTC",
+            "runs_per_day": null,
+            "share": 1.0001149983863128e-06,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 1.0001149983863128e-06,
+          "runs_in_words": true,
           "share_band": "low",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 771.0,
+            "cpu_ms_per_run": 3.3596822308690015,
+            "mean_ms": 3.360639429312581,
+            "over": null,
+            "reads_per_run": 1381.0674448767834,
+            "rows_per_run": 1.0,
+            "runs": "771 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.007689468744551486,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.007689468744551486,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 4.0,
+            "cpu_ms_per_run": 1.12175,
+            "mean_ms": 28743.0075,
+            "over": null,
+            "reads_per_run": 5.25,
+            "rows_per_run": 1.0,
+            "runs": "4 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.34120252699679854,
+            "totals": null
+          },
           "lead": 1,
-          "runs_per_day": null,
-          "share": 0.34120252699679854,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": [
             {
@@ -13766,9 +13858,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 3.0,
+            "cpu_ms_per_run": 1.9729999999999999,
+            "mean_ms": 23899.592333333338,
+            "over": null,
+            "reads_per_run": 5.0,
+            "rows_per_run": 1.0,
+            "runs": "3 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.21278048143517983,
+            "totals": null
+          },
           "lead": 1,
-          "runs_per_day": null,
-          "share": 0.21278048143517983,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": [
             {
@@ -13791,9 +13894,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 4.0,
+            "cpu_ms_per_run": 1.317,
+            "mean_ms": 601.31325,
+            "over": null,
+            "reads_per_run": 3.0,
+            "rows_per_run": 0.75,
+            "runs": "4 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.007138070030307638,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.007138070030307638,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13825,9 +13939,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 200.0,
+            "cpu_ms_per_run": 0.045475,
+            "mean_ms": 0.04556,
+            "over": null,
+            "reads_per_run": 3.0,
+            "rows_per_run": 0.75,
+            "runs": "200 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 2.7041685060225765e-05,
+            "totals": null
+          },
           "lead": 0,
-          "runs_per_day": null,
-          "share": 2.7041685060225765e-05,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13842,9 +13967,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 300.0,
+            "cpu_ms_per_run": 132.60914000000002,
+            "mean_ms": 45.29762666666666,
+            "over": null,
+            "reads_per_run": 16033.066666666668,
+            "rows_per_run": 1.0,
+            "runs": "300 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.040328933964958874,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.040328933964958874,
+          "runs_in_words": false,
           "share_band": "medium",
           "signals": [
             {
@@ -13859,9 +13995,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 1.0,
+            "cpu_ms_per_run": 528.263,
+            "mean_ms": 528.407,
+            "over": null,
+            "reads_per_run": 15057.0,
+            "rows_per_run": 30000.0,
+            "runs": "1 run over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.0015681536081671112,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.0015681536081671112,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {
@@ -13885,9 +14032,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 6.0,
+            "cpu_ms_per_run": 12491.677666666668,
+            "mean_ms": 15015.279166666667,
+            "over": null,
+            "reads_per_run": 759186.1666666666,
+            "rows_per_run": 0.0,
+            "runs": "6 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.2673650901995407,
+            "totals": null
+          },
           "lead": 0,
-          "runs_per_day": null,
-          "share": 0.2673650901995407,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": [
             {
@@ -13902,9 +14060,20 @@
           ]
         },
         {
+          "cost": {
+            "counted": 25.0,
+            "cpu_ms_per_run": 5.06888,
+            "mean_ms": 13.16272,
+            "over": null,
+            "reads_per_run": 108.0,
+            "rows_per_run": 20000.0,
+            "runs": "25 runs over the last 5 hours",
+            "runs_per_day": null,
+            "share": 0.0009765751996705851,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.0009765751996705851,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": [
             {

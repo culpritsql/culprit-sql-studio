@@ -76,7 +76,7 @@ ReplicationObservation.ts
 ReplicationReadContext.ts ReplicationSnapshot.ts Report.ts
 ResourceSampleRecord.ts
 RetainedActualPlan.ts
-RunsSaid.ts RuntimeDistribution.ts
+RuntimeDistribution.ts
 RuntimeDistributionIssue.ts RuntimeDistributionOrigin.ts
 RuntimeDuration.ts RuntimeHistogramBucket.ts
 RuntimePopulation.ts RuntimePopulationCatalog.ts

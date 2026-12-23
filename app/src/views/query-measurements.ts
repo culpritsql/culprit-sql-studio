@@ -49,9 +49,11 @@ export function hasStorageEntries(query: QueryStat): boolean {
   return queryStorageEntries(query) != null;
 }
 
-export function readsPerRun(query: Pick<QueryStat, "costs" | "executions" | "logical_reads">): number | null {
-  const reads = queryStorageEntries(query) ?? query.logical_reads;
-  return reads != null && query.executions > 0 ? reads / query.executions : null;
+/** The storage entries of an average run where the engine counts those, otherwise its reads as the report states them. */
+export function readsPerRun(query: Pick<QueryStat, "costs" | "executions">, stated: Pick<Figures, "readsPerRun">): number | null {
+  const entries = queryStorageEntries(query);
+  if (entries == null) return stated.readsPerRun;
+  return query.executions > 0 ? entries / query.executions : null;
 }
 
 /**

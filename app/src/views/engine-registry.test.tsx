@@ -108,7 +108,6 @@ test("query measures retain portable counters without registered native selector
   const query = partial<QueryStat>({
     cpu_time_ms: 10,
     executions: 2,
-    logical_reads: 12,
     costs: {
       clickhouse: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] },
       docdb: { rows_scanned: 0 },
@@ -118,7 +117,7 @@ test("query measures retain portable counters without registered native selector
   try {
     expect(resourceValue(query, "cpu")).toBe(10);
     expect(resourceValue(query, "bytes_read")).toBeNull();
-    expect(readsPerRun(query)).toBe(6);
+    expect(readsPerRun(query, { readsPerRun: 6 })).toBe(6);
   } finally {
     ENGINES.splice(0, ENGINES.length, ...roster);
   }

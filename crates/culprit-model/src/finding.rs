@@ -3,10 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{
-    Capability, CheckId, EngineId, FindingId, Fix, Metric, MetricKey, Severity, catalog::TableDdl, t,
-    workload::StatementCost,
-};
+use crate::{Capability, CheckId, EngineId, FindingId, Fix, Metric, MetricKey, Severity, catalog::TableDdl, t};
 
 mod brief;
 mod facts;
@@ -327,16 +324,6 @@ pub struct Summary {
     /// Why the scan has no statement statistics ("Query Store is OFF on this database."), `None` when it has them: one
     /// sentence every surface shows instead of deciding for itself which capability explains it.
     pub no_workload: Option<String>,
-    /// How the runs of the statements a rate a day would misstate are said ([`crate::workload::Workload::cadence`]): those that
-    /// came in bursts, and in a window of a day or more those that ran fewer times than it has days. Every surface
-    /// that lists statements says these instead of a rate a day ("750 runs on Oct 11, 15:51–15:55 UTC"); the others'
-    /// runs came a day at a time, or are counted in a window under a day.
-    pub runs_said: Vec<RunsSaid>,
-    /// What Culprit's own scans measured of the statements they did, on a source of running totals with a day or more
-    /// of them ([`crate::workload::Workload::scans_of`]): their share, runs a day and average as every surface states them
-    /// ([`crate::workload::Workload::cost_of`]). A surface that lists statements (the app) says these; the others' figures are
-    /// their totals over the window.
-    pub over_scans: Vec<StatementCost>,
     /// One assessment per query in workload order. Absent only when there is no workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -425,16 +412,6 @@ pub struct ForeignKeyIndex {
     pub name: String,
     /// `None` where the index catalog can't establish it (a source failed, or native sharding metadata is missing).
     pub indexed: Option<bool>,
-}
-
-/// How one statement's runs are said where a rate a day would misstate them ([`Summary::runs_said`]).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
-#[engine_owners(api = crate)]
-pub struct RunsSaid {
-    /// The statement's id in the workload.
-    pub query: String,
-    /// "750 runs on Oct 11, 15:51–15:55 UTC", "120K runs on Oct 11 and Oct 17", "3 runs in the last 6 days".
-    pub runs: String,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]

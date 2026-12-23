@@ -12,6 +12,7 @@ pub mod mask;
 pub mod native;
 pub mod plan_schema;
 pub mod query_history;
+pub mod records;
 pub mod sections;
 pub mod statement;
 pub mod text;

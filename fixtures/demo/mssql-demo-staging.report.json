@@ -5702,8 +5702,6 @@
       "text": "Query Store is OFF on this database."
     },
     "opportunities": 6,
-    "over_scans": [],
-    "runs_said": [],
     "table_ddls": [
       {
         "items": [

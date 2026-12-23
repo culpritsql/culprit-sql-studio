@@ -471,7 +471,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
     let top_stats = success(&s, "top_queries", json!({"connection": "replay-demo"})).await;
-    assert_eq!(top_stats["note"], "…");
+    assert_eq!(top_stats["no_workload"], "…");
     assert!(!top_stats.to_string().contains(CANARY));
     let conns_stats = success(&s, "list_connections", json!({})).await;
     let demo_stats =
@@ -481,7 +481,7 @@ async fn no_workload_note_is_masked_on_stats_and_disclosed_on_query() {
 
     f.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
     let top_query = success(&s, "top_queries", json!({"connection": "replay-demo"})).await;
-    assert_eq!(top_query["note"], CANARY);
+    assert_eq!(top_query["no_workload"], CANARY);
     let conns_query = success(&s, "list_connections", json!({})).await;
     let demo_query =
         conns_query["connections"].as_array().unwrap().iter().find(|c| c["name"] == "replay-demo").unwrap();
@@ -506,22 +506,22 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let mut original = success(&s, "query", args.clone()).await;
-    assert_base_response(&original, "35f124ce069d6bfa72e215f3b7badcdae599e800563629b77fe4880df46a1c69");
+    assert_base_response(&original, "d33f5c47fcc228ef814f39a1285b806292b04f09625412b89e78f31f04bc45eb");
     let mut exact = args.clone();
     exact["report_id"] = json!(f.ws.reports().history(CONNECTION).unwrap()[0].id);
     assert_eq!(success(&s, "query", exact).await, original);
     let row = &mut original["query"];
     assert_eq!(row["text"], SQL);
     assert_eq!(row["parameters"], PARAMETERS);
-    assert_eq!(row["plan_variants"][0]["compiled_for"], COMPILED);
-    assert_eq!(row["captured_plan"]["hottest"], "Nested Loops");
-    row["captured_plan"]["hottest"] = json!("Join");
+    assert_eq!(row["plans"][0]["compiled"], COMPILED);
+    // The engine's own word for a step. Masking keeps it only when the engine declares it.
+    assert_eq!(row["hottest_operator"]["op"], "Nested Loops");
     row["text"] = json!(MASKED);
     row["parameters"] = json!("?");
-    for variant in row["plan_variants"].as_array_mut().unwrap() {
-        variant["compiled_for"] = Value::Null;
+    for variant in row["plans"].as_array_mut().unwrap() {
+        variant["compiled"] = Value::Null;
     }
-    for finding in row["findings"].as_array_mut().unwrap() {
+    for finding in original["findings"].as_array_mut().unwrap() {
         finding["title"] = json!("…");
     }
     assert_eq!(original["scan"]["database"], "culprit_demo");

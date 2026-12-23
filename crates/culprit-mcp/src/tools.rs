@@ -1005,17 +1005,16 @@ impl CulpritMcp {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
                 let report = source.report(window, a.report_id.as_deref())?;
-                let engine = self.roster().require(&source.read.engine())?;
+                let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let policy = source.policy()?;
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::top_queries(
-                    &report,
-                    engine,
+                    &admitted,
                     a.by.unwrap_or_default(),
                     a.limit.unwrap_or(15).clamp(1, 50),
                     policy,
                     &masker,
-                ))
+                )?)
             }
             Some(ToolId::Query) => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;

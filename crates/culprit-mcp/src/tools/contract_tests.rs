@@ -723,7 +723,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
             "query" => {
                 assert!(full["query"]["text"].as_str().unwrap().contains(CANARY));
                 assert!(!limited["query"]["text"].as_str().unwrap().contains("TRUE"));
-                for key in ["id", "executions", "total_ms", "costs"] {
+                for key in ["id", "executions", "total_time_ms", "costs", "cost"] {
                     assert_eq!(limited["query"][key], full["query"][key]);
                 }
             }

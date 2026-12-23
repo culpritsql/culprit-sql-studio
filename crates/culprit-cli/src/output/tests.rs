@@ -1483,9 +1483,9 @@ fn assert_rejected_detail_title(report: &Report, id: &str, title: &str) {
 fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapshot_canaries() {
     use culprit_model::CaptureIdentity;
     use culprit_model::catalog::{TableDdl, TableDdlItem};
-    use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse, RunsSaid};
+    use culprit_model::finding::{ForeignKeyIndex, IndexNote, PlanIndexUse};
     use culprit_model::i18n::Message;
-    use culprit_model::workload::{StatementActivity, StatementCost};
+    use culprit_model::workload::StatementActivity;
     use culprit_model::{
         ActivityKey, ActivityScopeBasis, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps,
         RedactionToken, SensitiveKind, Severity, plan::DefinitionPayload,
@@ -1546,23 +1546,16 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     r.summary.takeaway_message = Some(Message::from("CANARY_TAKEAWAY_MSG"));
     r.summary.no_workload = Some("No workload for secret_customer_db".into());
     r.summary.no_workload_message = Some(Message::from("CANARY_NO_WORKLOAD_MSG"));
-    r.summary.runs_said = vec![RunsSaid { query: "q-1".into(), runs: "CANARY_RUNS_SAID_TEXT".into() }];
-    r.summary.over_scans = vec![StatementCost {
-        query: "q-1".into(),
-        share: 0.4,
-        runs: "CANARY_OVERSCAN_RUNS".into(),
-        runs_per_day: Some(12.0),
-        counted: 12.0,
-        mean_ms: 5.0,
-        over: Some("CANARY_OVERSCAN_OVER".into()),
-        totals: Some("CANARY_OVERSCAN_TOTALS".into()),
-        activity: Some(StatementActivity {
-            runs: 3.0,
-            time_ms: 15.0,
-            incomplete: false,
-            over: "CANARY_OVERSCAN_ACTIVITY_OVER".into(),
-        }),
-    }];
+    let cost = &mut r.summary.workload_assessment.as_mut().expect("fixture assessment").statements[0].cost;
+    cost.runs = "CANARY_COST_RUNS".into();
+    cost.over = Some("CANARY_COST_OVER".into());
+    cost.totals = Some("CANARY_COST_TOTALS".into());
+    cost.activity = Some(StatementActivity {
+        runs: 3.0,
+        time_ms: 15.0,
+        incomplete: false,
+        over: "CANARY_COST_ACTIVITY_OVER".into(),
+    });
     r.summary.index_notes = vec![IndexNote {
         schema: "canary_note_schema".into(),
         table: "canary_note_table".into(),
@@ -1893,11 +1886,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "secret_customer_table",
         "CANARY_TAKEAWAY_MSG",
         "CANARY_NO_WORKLOAD_MSG",
-        "CANARY_RUNS_SAID_TEXT",
-        "CANARY_OVERSCAN_RUNS",
-        "CANARY_OVERSCAN_OVER",
-        "CANARY_OVERSCAN_TOTALS",
-        "CANARY_OVERSCAN_ACTIVITY_OVER",
+        "CANARY_COST_RUNS",
+        "CANARY_COST_OVER",
+        "CANARY_COST_TOTALS",
+        "CANARY_COST_ACTIVITY_OVER",
         "canary_note_schema",
         "canary_note_table",
         "ix_canary_note_index",

@@ -13,7 +13,7 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 
 use clap::ValueEnum;
-use culprit_core::{Finding, QueryStat, Report};
+use culprit_core::{Finding, Report};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
@@ -23,7 +23,11 @@ use culprit_model::{
 };
 use culprit_protocol::SessionActionOutcome;
 use culprit_workspace::{
-    ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport, presentation::sections::ReportSections,
+    ConnectionInfo, DiscoveredDatabase, ImportCandidate, SkippedImport,
+    presentation::{
+        records::{self, QueryDetail},
+        sections::ReportSections,
+    },
 };
 use serde_json::{Value, json};
 
@@ -845,14 +849,18 @@ impl Out {
             finding.summary
         );
         if self.format == Format::Json {
+            let published = records::published(admitted, policy)?;
+            let published = culprit_workspace::resolve_report(&published, admitted.snapshot().roster())?;
+            let workload = published.wire().snapshot.workload.as_ref();
             let queries = finding
                 .queries
                 .iter()
-                .filter_map(|r| report.snapshot.workload.as_ref()?.query(&r.id))
-                .map(|q| query_json_in(admitted, q))
+                .filter_map(|named| workload?.query(&named.id))
+                .map(|query| records::query(&published, query, QueryDetail::Whole))
                 .collect::<culprit_model::error::Result<Vec<_>>>()?;
+            let workload = records::workload(published.wire());
             let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
-            self.json(&json!({ "finding": finding, "queries": queries, "brief": brief }));
+            self.json(&json!({ "finding": finding, "workload": workload, "queries": queries, "brief": brief }));
         } else {
             self.text(format_args!("{brief}"));
         }
@@ -865,23 +873,19 @@ impl Out {
         by: QueryOrder,
         limit: usize,
     ) -> culprit_model::error::Result<()> {
+        if self.format == Format::Json {
+            let published = records::published(admitted, SqlDisclosure::redacted(admitted.snapshot().engine()))?;
+            let published = culprit_workspace::resolve_report(&published, admitted.snapshot().roster())?;
+            self.json(&records::top_queries(&published, by, limit, QueryDetail::Whole)?);
+            return Ok(());
+        }
         let report = admitted.wire();
         let Some(w) = &report.snapshot.workload else {
             let why = report.summary.no_workload.clone().unwrap_or_else(|| t!("cli.top.no_history"));
-            if self.format == Format::Json {
-                self.json(&json!({ "queries": [], "note": why }));
-                return Ok(());
-            }
             self.line(format_args!("{why}"));
             return Ok(());
         };
         let queries = by.ranked(w, limit);
-        if self.format == Format::Json {
-            let list =
-                queries.iter().map(|q| query_json_in(admitted, q)).collect::<culprit_model::error::Result<Vec<_>>>()?;
-            self.json(&json!({ "source": w.source, "window_hours": w.measurement_hours(), "queries": list }));
-            return Ok(());
-        }
         let daily_hours = w.measurement_hours().filter(|hours| *hours >= culprit_model::workload::PER_DAY_MIN_HOURS);
         // On a source of running totals, what Culprit's scans measured of the statements they did, as every surface
         // states it; the source's totals for the rest.
@@ -969,98 +973,6 @@ impl Out {
         }
         Ok(())
     }
-}
-
-#[derive(serde::Serialize)]
-struct QueryOperator<'a> {
-    op: &'static str,
-    object: Option<String>,
-    index: Option<String>,
-    predicate: Option<std::borrow::Cow<'a, str>>,
-    cost_share: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    time_share: Option<f64>,
-    warnings: &'a [culprit_model::plan::PlanWarning],
-}
-
-fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> culprit_model::error::Result<Value> {
-    let policy = SqlDisclosure::redacted(admitted.snapshot().engine());
-    let report = admitted.wire();
-    let w = report.snapshot.workload.as_ref();
-    let view = q
-        .plan
-        .as_ref()
-        .map(|plan| culprit_portable_roster::PlanView::resolve(plan, admitted.snapshot().roster()))
-        .transpose()?;
-    let hot = view.and_then(|view| {
-        use culprit_plans::view::{StepShare, hottest_step_in};
-        let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
-        let (node, share) = hottest_step_in(input.portable())?;
-        let plan_policy = policy.for_owner(view.policy());
-        let (object, index) = plan_policy.plan_labels(node);
-        let (cost_share, time_share) = match share {
-            StepShare::EstimatedCost(cost) => (Some(cost), None),
-            StepShare::MeasuredTime { share, .. } => (input.step_share(node), Some(share)),
-        };
-        Some(QueryOperator {
-            op: node.kind.public_operator(),
-            object,
-            index,
-            predicate: node.predicate.as_deref().map(|sql| plan_policy.expression(sql)),
-            cost_share,
-            time_share,
-            warnings: &node.warnings,
-        })
-    });
-    Ok(json!({
-        "id": q.id,
-        "text": policy.sql(&q.text),
-        "object_name": q.object_name.as_deref().and_then(|name| policy.object_name(name)),
-        // Share, runs a day and average as every surface states them: over Culprit's scans where they measured it
-        // (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
-        "db_time_share": w.map(|w| w.statement_share(q)),
-        // Per day only from a day's worth of history (20 hours); `runs` and `window_hours` are what was measured.
-        // Null for a burst or fewer runs than days, said in `how_often` by when it ran.
-        "runs_per_day": w.and_then(|w| w.cost_of(q).runs_per_day),
-        "how_often": w.map(|w| w.cost_of(q).runs),
-        "window_hours": w.and_then(|w| w.measurement_hours()),
-        "measured_over": w.and_then(|w| w.scans_of(q)).map(|s| s.phrase()),
-        "totals": w.and_then(|w| w.cost_of(q).totals),
-        "mean_time_ms": w.map_or(q.mean_time_ms, |w| w.statement_mean_ms(q)),
-        "max_time_ms": q.max_time_ms,
-        "cpu_time_ms": q.cpu_time_ms,
-        "rows_per_run": q.rows_per_execution(),
-        "reads_per_run": q.reads_per_execution(),
-        "runs": q.executions,
-        "plans": q.plans.len(),
-        // Fastest run and, where the engine keeps them, percentiles and a run-time histogram.
-        "spread": q.spread,
-        // Failed and cancelled runs, planning and JIT time, log bytes, estimated row width: null where not kept.
-        "costs": q.costs,
-        "variant_family": q.variant_family,
-        // Per plan, when there are several: how each one's run times spread and what values it was compiled for.
-        "plan_spread": (q.plans.len() > 1).then(|| {
-            q.plans
-                .iter()
-                .map(|p| {
-                    json!({
-                        "plan_id": p.id,
-                        "runs": p.executions,
-                        "mean_ms": p.mean_time_ms,
-                        "min_ms": p.min_time_ms,
-                        "max_ms": p.max_time_ms,
-                        "stddev_ms": p.stddev_time_ms,
-                        "compiled": Option::<String>::None,
-                    })
-                })
-                .collect::<Vec<_>>()
-        }),
-        "hottest_operator": hot,
-        // Average duration per run in each timeline bucket (null where it didn't run or the source can't tell).
-        "trend_mean_ms": q.trend.as_ref().map(|t| {
-            (0..t.time_ms.len()).map(|i| t.mean_ms(i).map(|m| (m * 100.0).round() / 100.0)).collect::<Vec<_>>()
-        }),
-    }))
 }
 
 pub(super) fn markdown_report(report: &Report) -> String {

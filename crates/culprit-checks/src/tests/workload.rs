@@ -26,7 +26,7 @@ use crate::{
     planning_time::PlanningTimeDiagnosis,
     replica_lag::{NativeAdvice, ReplicaLagDiagnosis},
     stale_statistics::StaleStatsDiagnosis,
-    summary::{runs_said, workload::assess},
+    summary::workload::assess,
     temporary_work::TemporaryWorkDiagnosis,
 };
 
@@ -284,9 +284,10 @@ fn runs_are_counted_until_the_window_supports_a_day() {
             .query("report", LOOKUP, |query| query.executions = 5.0)
             .workload(|workload| workload.window_hours = Some(hours))
             .admit();
-        runs_said(fixture.base().fields().workload.as_ref()).len()
+        let workload = fixture.base().fields().workload.as_ref().unwrap();
+        assess(workload, [].iter(), |facts| facts, fixture.engine().spec(), &[]).statements[0].runs_in_words
     };
-    assert_eq!((said(240.0), said(10.0)), (1, 0));
+    assert_eq!((said(240.0), said(10.0)), (true, false));
 }
 
 #[test]

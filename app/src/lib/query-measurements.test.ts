@@ -6,11 +6,12 @@ import type { Figures } from "./rates";
 import type { StatementActivity } from "../gen/StatementActivity";
 
 test("a statement with CPU but no execution log exposes only its measured CPU", () => {
-  const query = { cpu_time_ms: 0, costs: null, executions: 2, logical_reads: 10 };
+  const query = { cpu_time_ms: 0, costs: null, executions: 2 };
   expect(resourceValue(query, "cpu")).toBe(0);
   expect(resourceValue(query, "memory")).toBeNull();
   expect(resourceValue(query, "p95")).toBeNull();
-  expect(readsPerRun(query)).toBe(5);
+  expect(readsPerRun(query, { readsPerRun: 5 })).toBe(5);
+  expect(readsPerRun(query, { readsPerRun: null })).toBeNull();
 });
 
 test("an execution window preserves zero bytes and a missing latency percentile", () => {
@@ -22,9 +23,9 @@ test("an execution window preserves zero bytes and a missing latency percentile"
 });
 
 test("DocDB storage entries take precedence over logical reads, including zero", () => {
-  const query = partial<QueryStat>({ costs: { docdb: { rows_scanned: 0 } }, executions: 2, logical_reads: 12 });
-  expect(readsPerRun(query)).toBe(0);
-  expect(readsPerRun({ ...query, executions: 0 })).toBeNull();
+  const query = partial<QueryStat>({ costs: { docdb: { rows_scanned: 0 } }, executions: 2 });
+  expect(readsPerRun(query, { readsPerRun: 6 })).toBe(0);
+  expect(readsPerRun({ ...query, executions: 0 }, { readsPerRun: 6 })).toBeNull();
 });
 
 const runs = (f: Partial<Figures>): Pick<Figures, "runs" | "perDay" | "said" | "activity"> =>

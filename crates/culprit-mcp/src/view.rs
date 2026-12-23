@@ -3,12 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, Workload};
+use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
 use culprit_model::events::qualified_subject;
-use culprit_model::{
-    SensitiveKind,
-    disclosure::{SqlDisclosure, SqlFragment},
-};
+use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_model::{
     Severity,
     error::{Error, Result},
@@ -24,6 +21,7 @@ use culprit_workspace::AgentAccess;
 use culprit_workspace::presentation::{
     catalog::NativeCatalog,
     mask::{IdentityMasker, mask_finding_id},
+    records::{self, QueryDetail},
     statement::bounded_template,
     text::compact_label as clip,
 };
@@ -51,17 +49,6 @@ fn pct(ratio: f64) -> f64 {
     round(ratio * 100.0, 1)
 }
 
-fn window(w: &Workload) -> Value {
-    json!({
-        "source": w.source,
-        "hours": w.measurement_hours().map(|hours| round(hours, 1)),
-        "cumulative_since_stats_reset": !w.is_windowed(),
-        "application_log": w.log,
-        "start": w.window_start,
-        "end": w.window_end,
-    })
-}
-
 fn scan_header(
     report: &Report,
     engine: culprit_model::Engine,
@@ -81,7 +68,6 @@ fn scan_header(
         ),
         "database": masker.mask_if(policy, SensitiveKind::DatabaseName, &s.server.database),
         "scanned_at": s.taken_at,
-        "window": s.workload.as_ref().map(window),
         "headline": policy.opaque(&report.summary.headline),
     })
 }
@@ -124,6 +110,7 @@ pub fn findings(
         .collect();
     json!({
         "scan": scan_header(report, engine, policy, masker),
+        "workload": records::workload(report),
         "total": matching.len(),
         "findings": shown,
         "locked_checks": (!locked.is_empty()).then_some(locked),
@@ -194,57 +181,19 @@ pub fn finding_in(
     }))
 }
 
-fn query_row(w: &Workload, q: &QueryStat, policy: SqlDisclosure) -> Value {
-    // Share, runs a day and average as every surface states them (`Workload::cost_of`): over Culprit's scans where they
-    // measured it (`measured_over`), with the source's totals beside them where those differ twofold (`totals`).
-    let cost = w.cost_of(q);
-    let scans = w.scans_of(q).filter(|_| w.statement_time_per_day(q).is_some());
-    json!({
-        "id": q.id,
-        "db_time_pct": pct(cost.share),
-        // Per day only where its runs came that way, over 20 hours or more; null for a burst or a few runs, with the
-        // measured runs and their window.
-        "runs_per_day": cost.runs_per_day.map(|v| round(v, 1)),
-        "runs": round(q.executions, 0),
-        // How often it ran in words, as the brief says it: a burst by when it ran ("750 runs on Oct 11, 15:51–15:55
-        // UTC"), never a rate a day.
-        "how_often": cost.runs,
-        "window_hours": w.measurement_hours().map(|hours| round(hours, 2)),
-        "measured_over": scans.map(|s| s.phrase()),
-        "totals": cost.totals,
-        "avg_ms": round(cost.mean_ms, 3),
-        "max_ms": q.max_time_ms.map(|v| round(v, 3)),
-        "cpu_ms_per_run": q.cpu_time_ms.filter(|_| q.executions > 0.0).map(|c| round(c / q.executions, 3)),
-        "rows_per_run": q.rows_per_execution().map(|v| round(v, 1)),
-        "reads_per_run": q.reads_per_execution().map(|v| round(v, 1)),
-        "variant_family": q.variant_family,
-        "plans": q.plans.len().max(usize::from(q.plan.is_some())),
-        "object": q.object_name.as_deref().and_then(|name| policy.object_name(name)),
-        "text": bounded_template(&policy.sql(&q.text), policy, TEXT_SHORT),
-    })
-}
-
 pub fn top_queries(
-    report: &Report,
-    engine: culprit_model::Engine,
+    report: &ResolvedReport<'_>,
     by: QueryOrder,
     limit: usize,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> Value {
-    let Some(w) = report.snapshot.workload.as_ref() else {
-        let note = report
-            .summary
-            .no_workload
-            .as_deref()
-            .map(|text| policy.opaque(text).to_owned())
-            .unwrap_or_else(|| culprit_model::t!("model.no_query_history"));
-        return json!({ "scan": scan_header(report, engine, policy, masker), "queries": [], "note": note });
-    };
-    json!({
-        "scan": scan_header(report, engine, policy, masker),
-        "queries": by.ranked(w, limit).into_iter().map(|q| query_row(w, q, policy)).collect::<Vec<_>>(),
-    })
+) -> Result<Value> {
+    let published = records::published(report, policy)?;
+    let published = culprit_workspace::resolve_report(&published, report.snapshot().roster())?;
+    let mut answer = records::top_queries(&published, by, limit, QueryDetail::Listed)?;
+    records::shorten(&mut answer, policy, TEXT_SHORT);
+    answer["scan"] = scan_header(report.wire(), report.snapshot().engine(), policy, masker);
+    Ok(answer)
 }
 
 pub(super) fn no_query_history() -> Error {
@@ -269,76 +218,25 @@ pub fn query_at_publication(
     roster: &culprit_model::Roster,
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
-    let (w, q) = select_query(report, id, policy.opaque(id))?;
-    let engine = culprit_workspace::resolve_report(report, roster)?.snapshot().engine();
+    select_query(report, id, policy.opaque(id))?;
+    let source = culprit_workspace::resolve_report(report, roster)?;
+    let engine = source.snapshot().engine();
     let policy = policy.for_owner(engine);
-    let mut row = query_row(w, q, policy);
-    row["text"] = json!(bounded_template(&policy.sql(&q.text), policy, TEXT_FULL));
-    row["parameters"] = json!(q.parameters.as_deref().map(|text| policy.project(SqlFragment::Literal(text))));
-    row["executions"] = json!(q.executions);
-    row["total_ms"] = json!(round(q.total_time_ms, 1));
-    row["stddev_ms"] = json!(q.stddev_time_ms.map(|v| round(v, 3)));
-    row["first_seen"] = json!(q.first_seen);
-    row["last_seen"] = json!(q.last_seen);
-    // Fastest run and, where the engine keeps them (MySQL), percentiles, a run-time histogram and lock time.
-    row["spread"] = json!(q.spread);
-    // Failed and cancelled runs, planning and JIT time, log bytes and estimated row width, where the engine keeps them.
-    row["costs"] = json!(q.costs);
-    let ms = |v: Option<f64>| v.map(|v| round(v, 3));
-    row["plan_variants"] = json!(
-        q.plans
-            .iter()
-            .map(|p| json!({
-                "plan_id": p.id,
-                "executions": p.executions,
-                "avg_ms": round(p.mean_time_ms, 3),
-                "min_ms": ms(p.min_time_ms),
-                "max_ms": ms(p.max_time_ms),
-                "stddev_ms": ms(p.stddev_time_ms),
-                "compiled_for": p.compiled.as_deref().filter(|_| policy.allows_original()),
-                "last_seen": p.last_seen,
-                "forced": p.is_forced,
-            }))
-            .collect::<Vec<_>>()
-    );
-    let summary = q
-        .plan
-        .as_ref()
-        .map(|plan| PlanView::resolve(plan, roster).map(|view| plan_summary_in(view, policy)))
-        .transpose()?;
-    row["captured_plan"] = json!(summary);
-    row["findings"] = json!(
-        report
-            .findings
-            .iter()
-            .filter(|f| f.queries.iter().any(|r| r.id == id))
-            .map(|f| json!({ "id": mask_finding_id(f, policy, masker), "title": policy.opaque(&f.title), "severity": f.severity }))
-            .collect::<Vec<_>>()
-    );
-    Ok(json!({ "scan": scan_header(report, engine, policy, masker), "query": row }))
-}
-
-fn plan_summary_in(view: PlanView<'_>, policy: SqlDisclosure) -> Value {
-    plan_summary_with(
-        view.wire(),
-        culprit_plans::view::hottest_step_in(
-            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
-        ),
-        plan_disclosure(view, policy),
-    )
-}
-
-fn plan_summary_with(
-    plan: &Plan,
-    hot: Option<(&PlanNode, culprit_plans::view::StepShare)>,
-    policy: SqlDisclosure,
-) -> Value {
-    json!({
-        "kind": plan.kind,
-        "hottest": hot.map(|(node, _)| node_label(node, policy)),
-        "hottest_cost_pct": hot.map(|(_, share)| pct(share.fraction())),
-        "warnings": warnings(plan),
-    })
+    let published = records::published(&source, policy)?;
+    let published = culprit_workspace::resolve_report(&published, roster)?;
+    let wire = published.wire();
+    let (_, query) = select_query(wire, id, policy.opaque(id))?;
+    let about_it = wire.findings.iter().filter(|finding| finding.queries.iter().any(|named| named.id == id));
+    let mut answer = json!({
+        "workload": records::workload(wire),
+        "query": records::query(&published, query, QueryDetail::Whole)?,
+        "findings": about_it
+            .map(|finding| json!({ "id": finding.id, "title": finding.title, "severity": finding.severity }))
+            .collect::<Vec<_>>(),
+    });
+    records::shorten(&mut answer, policy, TEXT_FULL);
+    answer["scan"] = scan_header(report, engine, policy, masker);
+    Ok(answer)
 }
 
 fn warnings(plan: &Plan) -> Vec<String> {
@@ -1054,7 +952,7 @@ mod tests {
         let admitted = query_in(&report, id, AgentAccess::Stats, &full).unwrap();
         assert_eq!(admitted["query"]["id"], "7");
         assert_eq!(admitted["query"]["executions"], 1200.0);
-        assert!(admitted["query"]["captured_plan"].is_object());
+        assert!(admitted["query"]["hottest_operator"].is_object());
 
         let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
         let missing = missing_query(culprit_model::REDACTED_PLACEHOLDER);
@@ -1180,9 +1078,9 @@ mod tests {
                 plan.is_forced = state;
             }
             let value = query_in(&report, &id, AgentAccess::Query, &culprit_portable_roster::builtin_roster()).unwrap();
-            let variants = value["query"]["plan_variants"].as_array().unwrap();
+            let variants = value["query"]["plans"].as_array().unwrap();
             assert!(!variants.is_empty());
-            assert!(variants.iter().all(|plan| plan["forced"] == json!(state)));
+            assert!(variants.iter().all(|plan| plan["is_forced"] == json!(state)));
         }
     }
 
@@ -1231,8 +1129,6 @@ mod tests {
         let tree = plan_tree_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query));
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
-        let summary = plan_summary_in(view, SqlDisclosure::redacted(view.policy()));
-        assert!(summary["hottest"].is_null() && summary["hottest_cost_pct"].is_null(), "{summary}");
     }
 
     #[test]
@@ -1317,40 +1213,6 @@ mod tests {
         invalid.items[0].fix_sql = Some(sql.build());
         assert!(plan_insights_with(view, &invalid, stats, |_| None).is_err());
         assert!(project_insights(&mut invalid, stats).is_err());
-    }
-
-    #[test]
-    fn captured_plan_share_is_stable_at_the_mcp_rounding_boundary() {
-        let children: Vec<_> = [59.95, 0.1, 0.2, 39.75]
-            .into_iter()
-            .enumerate()
-            .map(|(index, ms)| {
-                json!({
-                    "Node Type": "Seq Scan", "Relation Name": format!("part_{index}"), "Alias": format!("part_{index}"),
-                    "Plan Width": 8, "Plan Rows": 10000, "Total Cost": 100,
-                    "Actual Total Time": ms, "Actual Rows": 10000, "Actual Loops": 1
-                })
-            })
-            .collect();
-        let native = json!([{
-            "Execution Time": 100,
-            "Plan": {
-                "Node Type": "Append", "Plan Width": 8, "Plan Rows": 40000, "Total Cost": 401,
-                "Actual Total Time": 100, "Actual Rows": 40000, "Actual Loops": 1, "Plans": children
-            }
-        }]);
-
-        let roster = culprit_portable_roster::builtin_roster();
-        let plan = culprit_workspace::plan_io::read(&native.to_string(), &roster).unwrap();
-        let expected =
-            json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
-        let view = PlanView::resolve(&plan, &roster).unwrap();
-        for _ in 0..256 {
-            assert_eq!(
-                plan_summary_in(view, test_policy(roster.require(&view.id()).unwrap(), AgentAccess::Query)),
-                expected
-            );
-        }
     }
 
     #[test]

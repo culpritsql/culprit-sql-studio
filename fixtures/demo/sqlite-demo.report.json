@@ -2783,8 +2783,6 @@
     ],
     "no_workload": null,
     "opportunities": 5,
-    "over_scans": [],
-    "runs_said": [],
     "table_ddls": [
       {
         "items": [
@@ -2903,37 +2901,92 @@
       "per_day": null,
       "statements": [
         {
+          "cost": {
+            "counted": 1116.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 19.897491039426537,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "1.1K runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.5001159886398701,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.5001159886398701,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 558.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 23.949820788530452,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "558 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.3009848899459243,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.3009848899459243,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 90.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 92.5866666666667,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "90 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.18767187151611794,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.18767187151611794,
+          "runs_in_words": false,
           "share_band": "high",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 1674.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 0.2003584229390671,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "1.7K runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.00755390093444048,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.00755390093444048,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": []
         },
         {
+          "cost": {
+            "counted": 36.0,
+            "cpu_ms_per_run": null,
+            "mean_ms": 0.5722222222222223,
+            "over": null,
+            "reads_per_run": null,
+            "rows_per_run": null,
+            "runs": "36 runs over the 90 minutes the Rails log covers",
+            "runs_per_day": null,
+            "share": 0.00046395455947965015,
+            "totals": null
+          },
           "lead": null,
-          "runs_per_day": null,
-          "share": 0.00046395455947965015,
+          "runs_in_words": false,
           "share_band": "low",
           "signals": []
         }

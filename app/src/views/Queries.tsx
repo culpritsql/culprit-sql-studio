@@ -162,9 +162,9 @@ function value(entry: QueryEntry, key: SortKey): number {
     case "max":
       return q.max_time_ms ?? 0;
     case "rows":
-      return q.executions > 0 ? (q.rows ?? 0) / q.executions : 0;
+      return entry.figures.rowsPerRun ?? 0;
     case "reads":
-      return readsPerRun(q) ?? 0;
+      return readsPerRun(q, entry.figures) ?? 0;
   }
 }
 
@@ -316,8 +316,8 @@ export default function Queries({ report }: { report: Report }) {
                     <td className="r"><RunsCell f={f} perDay={rates.perDay} /></td>
                     <td className="r">{duration(f.mean)}</td>
                     <td className="r col-optional">{duration(q.max_time_ms)}</td>
-                    <td className="r col-optional">{q.rows != null && q.executions > 0 ? count(q.rows / q.executions) : "—"}</td>
-                    <td className="r col-optional">{count(readsPerRun(q))}</td>
+                    <td className="r col-optional">{count(f.rowsPerRun)}</td>
+                    <td className="r col-optional">{count(readsPerRun(q, f))}</td>
                   </tr>
                 );
               })}
@@ -377,15 +377,14 @@ function runsMetric(stated: Figures, rates: Honest): { value: string; label: str
 /** Share, runs, average, slowest and per-run work, each a number over a short label. */
 function QueryMetrics({ query, stated, rates, readsLabel }: { query: QueryStat; stated: Figures; rates: Honest; readsLabel: string }) {
   const runs = runsMetric(stated, rates);
-  const perRun = (total: number) => count(total / Math.max(1, query.executions));
   return (
     <div className="qd-metrics">
       <Metric value={percent(stated.share)} label={t("ui.queries.metric.share")} />
       <Metric value={runs.value} label={runs.label} />
       <Metric value={duration(stated.mean)} label={t("ui.queries.metric.average")} />
       <Metric value={duration(query.max_time_ms)} label={t("ui.queries.metric.slowest")} />
-      {query.rows != null && <Metric value={perRun(query.rows)} label={t("ui.queries.metric.rows")} />}
-      {query.logical_reads != null && <Metric value={perRun(query.logical_reads)} label={readsLabel} />}
+      {stated.rowsPerRun != null && <Metric value={count(stated.rowsPerRun)} label={t("ui.queries.metric.rows")} />}
+      {stated.readsPerRun != null && <Metric value={count(stated.readsPerRun)} label={readsLabel} />}
     </div>
   );
 }

@@ -38,7 +38,7 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    /// Public operator labels in redacted plans, CLI JSON and MCP summaries.
+    /// Public operator labels in the plans that `publish_plan` masks.
     /// These identifiers predate the lower-case node kind used on the plan wire.
     pub const fn public_operator(self) -> &'static str {
         match self {

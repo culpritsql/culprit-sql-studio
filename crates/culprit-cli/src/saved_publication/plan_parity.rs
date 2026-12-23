@@ -116,16 +116,8 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         let node = plan.nodes().into_iter().find(|node| node.id == operator).unwrap();
         let cost_share =
             culprit_core::analysis::plan_presentation::PlanInput::from_view(admitted).step_share(node).unwrap();
-        // Both public projections word the admitted operator kind.
-        let op = node.kind.public_operator();
-        let mut label = op.to_owned();
-        if let Some(object) = &node.object {
-            label.push(' ');
-            label.push_str(object);
-        }
-        if let Some(index) = &node.index {
-            label.push_str(&format!(" ({index})"));
-        }
+        // Both doors print the step as the published plan names it.
+        let op = node.op.clone();
         let source = if plan.engine == culprit_portable_roster::engine_ids::MSSQL {
             include_str!("../../../../fixtures/mssql-demo.json")
         } else {
@@ -146,14 +138,14 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         let result = server.handle("test-agent", "query", args.as_object().unwrap().clone()).await;
         let mcp: Value = serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
         assert_ne!(result.is_error, Some(true), "{name}: {mcp}");
-        let captured = &mcp["query"]["captured_plan"];
-        assert_eq!(captured["hottest"], label, "{name}: {captured}");
-        assert_eq!(captured["hottest_cost_pct"], (time_share.unwrap_or(cost_share) * 1000.0).round() / 10.0, "{name}");
-
         let cli = saved.json(&["--format", "json", "top", &connection]).await;
         let hottest = &cli["queries"][0]["hottest_operator"];
         assert_eq!(hottest["op"], op, "{name}");
         assert!((hottest["cost_share"].as_f64().unwrap() - cost_share).abs() < 1e-12, "{name}: {hottest}");
         assert_eq!(hottest.get("time_share").and_then(Value::as_f64), time_share, "{name}: {hottest}");
+        let agent = &mcp["query"]["hottest_operator"];
+        for field in ["id", "op", "object", "index", "predicate", "warnings"] {
+            assert_eq!(agent[field], hottest[field], "{name}: {field}");
+        }
     }
 }

@@ -6,10 +6,6 @@ import type { StatementActivity } from "./StatementActivity";
  */
 export type StatementCost = { 
 /**
- * The statement's id in the workload.
- */
-query: string, 
-/**
  * Its share of database time ([`Workload::statement_share`]).
  */
 share: number, 
@@ -30,6 +26,11 @@ counted: number,
  * Its average run ([`Workload::statement_mean_ms`]).
  */
 mean_ms: number, 
+/**
+ * CPU time, rows returned and logical reads of an average run, over the source's own totals. `None` where the
+ * source doesn't measure one, or counted no runs to divide by.
+ */
+cpu_ms_per_run: number | null, rows_per_run: number | null, reads_per_run: number | null, 
 /**
  * What these figures are over where Culprit's scans measured them: "72 hours of Culprit's scans". `None`: the
  * workload's window.

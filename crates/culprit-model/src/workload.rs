@@ -634,12 +634,14 @@ impl<P, C, V, W> Workload<P, C, V, W> {
             scans.as_ref().map(|s| s.per_day(s.runs)).or_else(|| self.runs_per_day_of(q))
         };
         StatementCost {
-            query: q.id.clone(),
             share: self.statement_share(q),
             runs: activity.as_ref().map_or(runs, StatementActivity::runs_phrase),
             runs_per_day,
             counted: activity.as_ref().map_or(counted, |a| a.runs),
             mean_ms: self.statement_mean_ms(q),
+            cpu_ms_per_run: q.cpu_ms_per_execution(),
+            rows_per_run: q.rows_per_execution(),
+            reads_per_run: q.reads_per_execution(),
             over: scans.map(|s| s.phrase()),
             totals: scans.and_then(|s| self.totals_beside(q, &s)),
             activity,
@@ -899,8 +901,6 @@ fn apart(now: f64, all: f64) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
 #[engine_owners(api = crate)]
 pub struct StatementCost {
-    /// The statement's id in the workload.
-    pub query: String,
     /// Its share of database time ([`Workload::statement_share`]).
     pub share: f64,
     /// How often it ran: "about 1.7K runs a day over 72 hours of Culprit's scans", or [`Workload::how_often_of`].
@@ -912,6 +912,11 @@ pub struct StatementCost {
     pub counted: f64,
     /// Its average run ([`Workload::statement_mean_ms`]).
     pub mean_ms: f64,
+    /// CPU time, rows returned and logical reads of an average run, over the source's own totals. `None` where the
+    /// source doesn't measure one, or counted no runs to divide by.
+    pub cpu_ms_per_run: Option<f64>,
+    pub rows_per_run: Option<f64>,
+    pub reads_per_run: Option<f64>,
     /// What these figures are over where Culprit's scans measured them: "72 hours of Culprit's scans". `None`: the
     /// workload's window.
     pub over: Option<String>,
@@ -1239,6 +1244,11 @@ impl<P, C, V, W> QueryStat<P, C, V, W> {
     pub fn rows_handled_per_execution(&self) -> Option<f64> {
         let rows = if self.writes_rows() { self.rows_affected.or(self.rows)? } else { self.rows? };
         (self.executions > 0.0).then(|| rows / self.executions)
+    }
+
+    pub fn cpu_ms_per_execution(&self) -> Option<f64> {
+        let cpu = self.cpu_time_ms?;
+        (self.executions > 0.0).then(|| cpu / self.executions)
     }
 
     pub fn reads_per_execution(&self) -> Option<f64> {

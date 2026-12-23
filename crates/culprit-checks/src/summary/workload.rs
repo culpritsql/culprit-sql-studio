@@ -10,7 +10,7 @@ use culprit_model::sql::{ReadDestination, read_destination_for_grammar};
 use culprit_model::workload::assessment::{
     DailyWorkload, StatementAssessment, StatementMetric, StatementSignal, WorkloadAssessment,
 };
-use culprit_model::workload::{QueryCosts, Workload};
+use culprit_model::workload::{PER_DAY_MIN_HOURS, QueryCosts, Workload};
 use culprit_model::{Profile, Severity, WaitClass, catalog::Setting, waits::RecordedWait};
 
 use crate::failing_query::{client_timeout, every_run};
@@ -53,6 +53,7 @@ pub fn assess<'a, P, C: AsRef<QueryCosts>, V, W: RecordedWait, F: 'a>(
         .as_deref()
         .and_then(|name| Setting::named(settings, name))
         .is_some_and(Setting::is_off);
+    let a_day_measured = workload.measurement_hours().is_some_and(|hours| hours >= PER_DAY_MIN_HOURS);
     let statements = workload
         .queries
         .iter()
@@ -66,11 +67,13 @@ pub fn assess<'a, P, C: AsRef<QueryCosts>, V, W: RecordedWait, F: 'a>(
                 lock_ms: if metrics.lock_time { query.observed_wait_ms(WaitClass::Lock) } else { None },
             };
             let signals = inputs.signals(query.executions, query.total_time_ms, query.rows, warnings);
-            let share = workload.statement_share(query);
+            let cost = workload.cost_of(query);
             StatementAssessment {
-                share,
-                share_band: severity_for_share(share),
-                runs_per_day: workload.runs_per_day_of(query).filter(measured),
+                share_band: severity_for_share(cost.share),
+                runs_in_words: cost.activity.is_some()
+                    || workload.cadence(query).is_burst()
+                    || (a_day_measured && workload.runs_per_day_of(query).is_none()),
+                cost,
                 lead: leading_warning(&signals),
                 signals,
             }

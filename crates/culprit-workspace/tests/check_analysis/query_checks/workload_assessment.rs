@@ -41,9 +41,9 @@ fn daily_rates_require_a_sufficient_horizon_and_account_for_sparse_statements() 
         workload.queries[1].executions = 1.0;
         let assessment = assessment(&scan, &[]).unwrap();
         assert_eq!(assessment.per_day, expected.map(|runs| DailyWorkload { time_ms: runs * 10.0, runs }));
-        assert_eq!(assessment.statements[0].runs_per_day, expected);
+        assert_eq!(assessment.statements[0].cost.runs_per_day, expected);
         if hours == Some(48.0) {
-            assert_eq!(assessment.statements[1].runs_per_day, None);
+            assert_eq!(assessment.statements[1].cost.runs_per_day, None);
         }
     }
 }
@@ -55,8 +55,8 @@ fn rates_and_share_follow_observed_scans_instead_of_lifetime_counters() {
     let assessment = assessment(&scan, &[]).unwrap();
     let position = scan.queries().iter().position(|q| q.id == id).unwrap();
     let statement = &assessment.statements[position];
-    assert_eq!(statement.runs_per_day, Some(100.0));
-    assert_eq!(statement.share, 0.05);
+    assert_eq!(statement.cost.runs_per_day, Some(100.0));
+    assert_eq!(statement.cost.share, 0.05);
     assert_eq!(statement.share_band, Severity::Medium);
 }
 
