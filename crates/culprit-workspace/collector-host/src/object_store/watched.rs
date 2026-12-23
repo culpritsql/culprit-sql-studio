@@ -2,42 +2,61 @@
 use super::*;
 use culprit_collector::delivery::recovery::{ArchiveSilence, unreachable};
 use std::sync::{Mutex, PoisonError};
-use tokio::time::Instant;
+use tokio::time::{Duration, Instant};
+
+/// Shorter than the time that a diagnosis gives all its reads together.
+const LONG_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Watched {
     transport: Arc<dyn ObjectTransport>,
-    silence: Mutex<Option<ArchiveSilence>>,
+    heard: Mutex<Heard>,
 }
 
-/// A caller that gives up drops its request, and that is no answer either.
+#[derive(Default)]
+struct Heard {
+    last_answer: Option<Instant>,
+    silence: Option<ArchiveSilence>,
+}
+
+/// None for `answered` when the caller dropped the request before its end.
 struct Request<'a> {
-    silence: &'a Mutex<Option<ArchiveSilence>>,
-    answered: bool,
+    heard: &'a Mutex<Heard>,
+    asked: Instant,
+    answered: Option<bool>,
 }
 impl Drop for Request<'_> {
     fn drop(&mut self) {
-        let mut silence = self.silence.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
-        *silence = (!self.answered)
-            .then(|| ArchiveSilence { since: silence.map_or(now, |silence| silence.since), last_asked: now });
+        // When one of several requests fails, the others are dropped at once. That says nothing about the archive, and
+        // neither does a slow request while the archive answers another one.
+        let gave_up = || {
+            now.duration_since(self.asked) >= LONG_WAIT && heard.last_answer.is_none_or(|answer| answer <= self.asked)
+        };
+        if self.answered == Some(true) {
+            *heard = Heard { last_answer: Some(now), silence: None };
+        } else if self.answered.is_some() || gave_up() {
+            let since = heard.silence.map_or(now, |silence| silence.since);
+            heard.silence = Some(ArchiveSilence { since, last_asked: now });
+        }
     }
 }
 
 impl Watched {
     pub fn new(transport: Arc<dyn ObjectTransport>) -> Self {
-        Self { transport, silence: Mutex::default() }
+        Self { transport, heard: Mutex::default() }
     }
     pub fn silence(&self) -> Option<ArchiveSilence> {
-        *self.silence.lock().unwrap_or_else(PoisonError::into_inner)
+        self.heard.lock().unwrap_or_else(PoisonError::into_inner).silence
     }
     /// A store without the archive's root answers for nobody.
     async fn ask<T>(&self, answer: impl Future<Output = Result<T>>, has_archive: impl Fn(&T) -> bool) -> Result<T> {
-        let mut request = Request { silence: &self.silence, answered: false };
+        let mut request = Request { heard: &self.heard, asked: Instant::now(), answered: None };
         let answer = answer.await;
-        request.answered = match &answer {
+        request.answered = Some(match &answer {
             Ok(object) => has_archive(object),
             Err(error) => !unreachable(error),
-        };
+        });
         answer
     }
 }
@@ -66,7 +85,6 @@ impl ObjectTransport for Watched {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU8, Ordering};
-    use std::time::Duration;
 
     /// Answers with an object that isn't there, with an error, or never.
     struct Archive(AtomicU8);
@@ -122,5 +140,27 @@ mod tests {
         assert!(watched.silence().is_none());
         watched.get(ROOT_KEY).await.unwrap();
         assert!(watched.silence().is_some(), "without its root there is no archive");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_request_says_nothing_unless_nobody_got_an_answer_for_a_while() {
+        let archive = Arc::new(Archive(AtomicU8::new(HANGS)));
+        let watched = Watched::new(archive.clone());
+        let waits = |seconds| tokio::time::timeout(Duration::from_secs(seconds), watched.get("key"));
+        waits(1).await.err().unwrap();
+        assert!(watched.silence().is_none(), "dropped at once");
+
+        let mut slow = watched.get("slow");
+        tokio::time::timeout(Duration::from_secs(30), &mut slow).await.err().unwrap();
+        archive.0.store(ANSWERS, Ordering::SeqCst);
+        watched.get("key").await.unwrap();
+        drop(slow);
+        assert!(watched.silence().is_none(), "another request got an answer");
+
+        archive.0.store(HANGS, Ordering::SeqCst);
+        waits(30).await.err().unwrap();
+        let silence = watched.silence().unwrap();
+        waits(1).await.err().unwrap();
+        assert_eq!(watched.silence().map(|now| now.last_asked), Some(silence.last_asked), "still the same silence");
     }
 }
