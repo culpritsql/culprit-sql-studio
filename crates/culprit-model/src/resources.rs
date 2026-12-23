@@ -907,52 +907,6 @@ impl FileIo {
     }
 }
 
-/// The captured files represented by an aggregate log or a single file.
-pub fn merged_from(merged: &FileIo, files: &[FileIo]) -> Vec<FileReference> {
-    if merged.kind != FileKind::Log {
-        return vec![merged.reference()];
-    }
-    files.iter().filter(|f| f.same_log(merged)).map(FileIo::reference).collect()
-}
-
-impl FileIo {
-    /// Comparable pieces of the same log have the same accounting and counter epoch.
-    pub fn same_log(&self, other: &Self) -> bool {
-        self.kind == FileKind::Log
-            && other.kind == FileKind::Log
-            && self.database == other.database
-            && self.scope == other.scope
-            && self.stats_reset == other.stats_reset
-            && self.write_operation == other.write_operation
-            && self.context == other.context
-    }
-
-    /// Combine comparable measurements, leaving the display name to the caller.
-    pub fn merge_log(&mut self, other: &Self) -> bool {
-        if !self.same_log(other) {
-            return false;
-        }
-        // Unknown timing or bytes for part of the log cannot become a zero and dilute its average.
-        let sum = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a + b);
-        self.reads += other.reads;
-        self.writes += other.writes;
-        self.read_ms = sum(self.read_ms, other.read_ms);
-        self.write_ms = sum(self.write_ms, other.write_ms);
-        self.queued_read_ms = sum_exact(self.queued_read_ms, other.queued_read_ms);
-        self.queued_write_ms = sum_exact(self.queued_write_ms, other.queued_write_ms);
-        self.read_bytes = sum(self.read_bytes, other.read_bytes);
-        self.write_bytes = sum(self.write_bytes, other.write_bytes);
-        // File configuration does not describe the aggregate of independently configured files.
-        self.logical_size = None;
-        self.maximum_size = None;
-        true
-    }
-}
-
-fn sum_exact(left: Option<Counter>, right: Option<Counter>) -> Option<Counter> {
-    left?.get().checked_add(right?.get()).map(Counter::new)
-}
-
 impl FileIo {
     pub fn has_recorded_details(&self) -> bool {
         self.queued_read_ms.is_some()
@@ -1368,32 +1322,6 @@ mod tests {
         assert_eq!(baseline.bytes("sales.Unknown"), None);
         assert_eq!(baseline.bytes("sales.Empty"), Some(0.0));
     }
-
-    #[test]
-    fn log_merge_preserves_exact_counters_and_does_not_infer_timings() {
-        let mut log: FileIo = serde_json::from_value(serde_json::json!({
-            "name": "orders",
-            "kind": "log",
-            "context": { "read": "storage-operation", "write": "storage-operation", "replica_id": null },
-            "reads": 0.0,
-            "writes": 3.0,
-            "write_ms": 6.0,
-            "queued_write_ms": "9007199254740993"
-        }))
-        .unwrap();
-        let mut other = log.clone();
-        other.stats_reset = Some("2025-01-01T00:00:00Z".into());
-        assert!(!log.merge_log(&other));
-        assert_eq!(log.writes, 3.0);
-
-        other.stats_reset = None;
-        other.write_ms = None;
-        other.queued_write_ms = Some(Counter::new(1));
-        assert!(log.merge_log(&other));
-        assert_eq!(log.writes, 6.0);
-        assert_eq!(log.avg_write_ms(), None);
-        assert_eq!(log.queued_write_ms, Some(Counter::new(9_007_199_254_740_994)));
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -1672,7 +1600,7 @@ mod signal_tests {
     }
 
     #[test]
-    fn logs_from_different_accounting_domains_or_replicas_never_merge() {
+    fn logs_from_different_accounting_domains_or_replicas_have_their_own_identity() {
         let physical = log(FileIoContext::STORAGE);
         let contexts = [
             FileIoContext { write: IoAccounting::LogServiceWrite, ..FileIoContext::UNKNOWN },
@@ -1683,10 +1611,6 @@ mod signal_tests {
         for context in contexts {
             let other = log(context);
             let files = [physical.clone(), other.clone()];
-            let merged = crate::signals::merge_logs_with(&files, |_| None);
-            assert_eq!(merged.len(), 2);
-            assert_eq!(merged_from(&merged[0], &files), [physical.reference()]);
-            assert_eq!(merged_from(&merged[1], &files), [other.reference()]);
             let stamps = StorageIdentities::fixture_stamps("shop", &files);
             let identities = StorageIdentities::new("shop", Some(&stamps));
             assert_ne!(identities.key(&physical.reference()).unwrap(), identities.key(&other.reference()).unwrap());

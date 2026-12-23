@@ -1120,7 +1120,7 @@ fn sharing_file_evidence_keeps_finding_links_and_the_path() {
     let identities = culprit_model::resources::StorageIdentities::new(&s.server.database, s.redaction_stamps.as_ref());
     let original_file = &s.pressure.as_ref().unwrap().files[0];
     let key = identities.key(&original_file.reference()).unwrap();
-    assert_eq!(culprit_model::signals::file_reference_key(&reference).unwrap(), key);
+    assert_eq!(reference.custody_key().unwrap(), key);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let source = culprit_core::ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let published = culprit_core::redact::redact_finding_in(finding, &source).unwrap();

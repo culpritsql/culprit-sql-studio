@@ -91,7 +91,6 @@ mod coverage_tests;
 pub mod events;
 pub mod session;
 #[cfg(not(culprit_browser_catalog))]
-pub mod signals;
 #[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
 #[cfg(not(culprit_browser_catalog))]

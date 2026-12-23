@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(p.files[0].stats_reset.as_deref(), Some("2026-03-01T10:00:00Z"));
         assert!(p.files[0].context.is_valid());
         assert!(!p.files[2].context.is_valid());
-        assert!(!p.files[0].same_log(&p.files[1]));
+        assert_ne!(p.files[0].reference(), p.files[1].reference());
         assert_eq!(p.signals[0].key, signal_id::CONNECTIONS);
         assert_eq!(p.signals[0].label, culprit_model::t!("provider.postgres.signal.connections"));
         assert_eq!(p.signals[1].value, 23.0);
