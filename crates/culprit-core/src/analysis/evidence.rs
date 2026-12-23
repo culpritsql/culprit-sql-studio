@@ -102,6 +102,7 @@ impl ScanEvidenceSource for Snapshot {
         self.tables.iter().all(|t| {
             let facts = TableMeasureFacts {
                 rows: t.rows,
+                planner_rows: t.storage.as_ref().and_then(|v| v.planner_rows),
                 is_heap: t.is_heap,
                 dead_rows: t.dead_rows,
                 xid_age: t.xid_age,

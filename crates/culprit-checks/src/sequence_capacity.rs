@@ -1,6 +1,6 @@
 //! Interpret finite sequence bounds and qualified 32-bit catalog keys using the recorded values.
 
-use culprit_check_kit::evidence::requirements::{Observation, Requirement};
+use culprit_check_kit::evidence::requirements::{Observation, Requirement, TableMeasure};
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
@@ -29,7 +29,11 @@ pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     let mut declaration = CheckDecl::new(
         SharedCheck::SequenceCapacity,
         Category::Maintenance,
-        &[Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY])],
+        &[
+            Requirement::Observed(Observation::Sequences, &[culprit_model::coverage::sources::SEQUENCE_CAPACITY]),
+            Requirement::IndexCatalog,
+            Requirement::Tables(TableMeasure::Capacity),
+        ],
         || culprit_check_kit::CheckText {
             title: culprit_model::t!("check.sequence_capacity.info.title"),
             description: culprit_model::t!("check.sequence_capacity.info.description"),

@@ -238,7 +238,13 @@ fn five_native_gates_distinguish_measured_zero_missing_bindings_and_partial_read
     let mut cluster = snapshot_with(MYSQL);
     crate::facts::mysql::set_cluster_health(
         &mut cluster,
-        Some(ClusterHealth { ready: Some(true), flow_control_paused: Some(0.0), ..Default::default() }),
+        Some(ClusterHealth {
+            ready: Some(true),
+            connected: Some(true),
+            primary_component: Some(true),
+            flow_control_paused: Some(0.0),
+            ..Default::default()
+        }),
     )
     .unwrap();
     verify_native_observation(cluster, &culprit_mysql_knowledge::checks::CLUSTER_HEALTH);

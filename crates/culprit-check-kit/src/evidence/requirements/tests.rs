@@ -583,6 +583,7 @@ fn snapshot_base_assesses_tables_statistics_foreign_keys_pressure_settings_deadl
         TableMeasure::Scans,
         TableMeasure::Writes,
         TableMeasure::Changes,
+        TableMeasure::Capacity,
     ] {
         assert!(
             matches!(assess_in(&[Requirement::Tables(measure)], &base, access), CheckEvidence::Available),

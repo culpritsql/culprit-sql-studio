@@ -120,6 +120,8 @@ pub enum TableMeasure {
     Writes,
     /// Rows changed since the table's statistics were updated.
     Changes,
+    /// How many rows a table has, by its counters or the planner, and where its last partition ends.
+    Capacity,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -284,6 +286,7 @@ pub fn parameter_spread_is_measured(spread: Option<&Spread>) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub struct TableMeasureFacts {
     pub rows: Option<f64>,
+    pub planner_rows: Option<f64>,
     pub is_heap: Option<bool>,
     pub dead_rows: Option<f64>,
     pub xid_age: Option<f64>,
@@ -302,6 +305,7 @@ impl From<&TableStat> for TableMeasureFacts {
     fn from(table: &TableStat) -> Self {
         Self {
             rows: table.rows,
+            planner_rows: table.storage.as_ref().and_then(|v| v.planner_rows),
             is_heap: table.is_heap,
             dead_rows: table.dead_rows,
             xid_age: table.xid_age,
@@ -333,6 +337,7 @@ pub fn table_is_measured(
         TableMeasure::Scans => table.rows.is_some() && table.seq_rows_read.is_some(),
         TableMeasure::Writes => has_measured_writes(),
         TableMeasure::Changes => table.rows.is_some() && table.modifications_since_analyze.is_some(),
+        TableMeasure::Capacity => table.rows.or(table.planner_rows).is_some(),
     }
 }
 
@@ -781,6 +786,11 @@ fn tables<S: ScanEvidenceSource + ?Sized>(measure: TableMeasure, s: &S) -> Check
     let storage = matches!(measure, TableMeasure::Bloat | TableMeasure::HotUpdates);
     if storage && let Some(reason) = source_failed(s, &[sources::TABLE_STORAGE]) {
         return Unavailable(reason);
+    }
+    if matches!(measure, TableMeasure::Capacity)
+        && let Some(reason) = source_failed(s, &[sources::PARTITIONS])
+    {
+        return Insufficient(reason);
     }
     let complete = !s.tables_empty() && s.all_tables_measured(measure);
     let uptime_hours = s.pressure().and_then(|pressure| pressure.uptime_hours);

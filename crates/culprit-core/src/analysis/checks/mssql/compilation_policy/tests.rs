@@ -13,13 +13,19 @@ use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 fn recorded() -> Snapshot {
     let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     snapshot.workload = None;
+    install(&mut snapshot);
+    snapshot
+}
+
+/// Query Store saw one statement compile every time it ran.
+pub(crate) fn install(snapshot: &mut Snapshot) {
     let mut database = snapshot.database_identity();
     database.incarnation = Some("synthetic-query-store-namespace".into());
     snapshot.identity = Some(database.clone());
     let mut row = measured_recompile();
     row.source = source_id::QUERY_COMPILATION.into();
     crate::facts::mssql::set_query_compilation(
-        &mut snapshot,
+        snapshot,
         Some(CompilationSnapshot {
             context: Some(NativeReadContext {
                 target: database.into(),
@@ -40,7 +46,6 @@ fn recorded() -> Snapshot {
         state: SourceState::Collected,
         reason: None,
     });
-    snapshot
 }
 
 #[test]

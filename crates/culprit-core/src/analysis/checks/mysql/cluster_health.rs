@@ -7,8 +7,12 @@ use culprit_model::SnapshotBase;
 
 use culprit_mysql_knowledge::checks::ClusterHealthDiagnosis;
 
+/// Any one of them can be what is wrong, so finding nothing proves nothing until all are known.
 fn has_cluster_health(snapshot: &Snapshot) -> bool {
-    crate::facts::mysql::cluster_health(snapshot).is_some()
+    crate::facts::mysql::cluster_health(snapshot).is_some_and(|health| {
+        [health.ready, health.connected, health.primary_component].iter().all(Option::is_some)
+            && health.flow_control_paused.is_some()
+    })
 }
 
 check!(ClusterHealthCheck: culprit_mysql_knowledge::checks::CLUSTER_HEALTH, kit = run, observes = has_cluster_health);

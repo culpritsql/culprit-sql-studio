@@ -1,8 +1,9 @@
 //! Missing evidence never raises a severity, clears a problem or creates a finding.
 //!
-//! Every demo scan is analyzed again without one thing it measured: first each number, time and yes-or-no, blanked in
-//! every row that has it, then each source, read in part and not at all. No list says what a check reads. A check that
-//! reads more than it declares gives itself away: it loses its finding and still says that it looked.
+//! Every demo scan, and a small scan for each problem no demo has, is analyzed again without one thing it measured:
+//! first each number, time and yes-or-no, blanked in every row that has it, then each source, read in part and not at
+//! all. No list says what a check reads. A check that reads more than it declares gives itself away: it loses its
+//! finding and still says that it looked.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,34 +24,10 @@ use serde_json::{Value, json};
 
 use crate::{Finding, Report, SnapshotDraft};
 
+mod fixtures;
+
 /// Few, so the other tests of a run aren't slowed down.
 const THREADS: usize = 4;
-
-/// Checks that report nothing in any demo scan and read evidence that their small scans never lose: what only an owner
-/// holds, or a value that every shared row must have. So nothing tells whether they read more than they declare. Add a
-/// demo scan that one of them reports on and take it off.
-const NEVER_REPORT: [&str; 20] = [
-    "audit-disabled",
-    "backup-retention-short",
-    "cluster-health",
-    "compilation-policy",
-    "integrity-check-overdue",
-    "internal-retries",
-    "log-reuse-blocked",
-    "logged-errors",
-    "memory-grant",
-    "multixact-age",
-    "operational-errors",
-    "parameter-sensitive",
-    "password-auth-enabled",
-    "public-endpoint",
-    "query-family",
-    "sequence-capacity",
-    "sqlite-wal",
-    "storage-capacity",
-    "tuning-advice",
-    "unencrypted-connections",
-];
 
 /// A check that keeps quiet about what another finding already explains. It decides that before refinement, so no merge
 /// is recorded. Its own finding may appear when the other one goes.
@@ -67,11 +44,19 @@ const JOINS_FAILED_INSERTS: [&str; 3] = [
     "system.query_log.exceptions",
 ];
 
-/// Values whose absence doesn't mean "not measured".
-const NOT_A_MEASUREMENT: [(&str, &str); 1] = [(
-    ".indexes[].contention",
-    "an index unused since the server loaded it has no counters, and their source says if they were read",
-)];
+/// Values of one engine whose absence doesn't mean "not measured".
+const NOT_A_MEASUREMENT: [(&str, &str, &str); 2] = [
+    (
+        "mssql",
+        ".indexes[].contention",
+        "an index unused since the server loaded it has no counters, and their source says if they were read",
+    ),
+    (
+        "mysql",
+        ".tables[].storage",
+        "a table without triggers and partitions has none, and their sources say if they were read",
+    ),
+];
 
 /// A measurement kept in two places is lost in both.
 const KEPT_TWICE: [(&str, &str); 1] = [(".tables[].rows", ".workload.queries[].plan.root.table_rows")];
@@ -81,11 +66,14 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
     Some(match source {
         "workload" | "query_store" | "query log" => &[".workload"],
         "system.query_log.timeline" => &[".workload.timeline"],
-        "query costs" | "system.query_log.exceptions" => &[".workload.queries[].costs"],
+        "query costs" | "query errors" | "system.query_log.exceptions" => &[".workload.queries[].costs"],
         "query_waits" => &[".workload.queries[].waits"],
         "catalog" => &[".tables", ".indexes", ".columns", ".foreign_keys"],
         "tables" => &[".tables"],
-        "table storage" => &[".tables[].storage"],
+        "query_families" => &[".query_families"],
+        "tuning" => &[".native.facts.tuning.recommendations"],
+        "memory grants per query" => &[".pressure.grants"],
+        "table storage" | "partitions" => &[".tables[].storage"],
         "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
         "indexes" => &[".indexes"],
         "index contention" => &[".indexes[].contention"],
@@ -104,25 +92,33 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "database statistics" | "checkpoints" => &[".pressure.signals"],
         // Observations only, a part of other rows, or nothing in the demos: then only the outcome of the read is lost.
         "archiver"
+        | "checksum_failures"
+        | "cluster_health"
+        | "file_capacity"
+        | "log_capacity"
         | "multixacts"
+        | "posture"
+        | "query compilation"
         | "sequence_capacity"
         | "standby_conflicts"
         | "subscription_errors"
         | "cleanup prepared"
         | "cleanup slots"
-        | "memory grants per query"
-        | "sessions" => &[],
+        | "sessions"
+        | "temp_capacity"
+        | "wal_file" => &[],
         _ if source.starts_with("docdb-") || source.starts_with("timescale-") => &[],
         _ if OBSERVATION_SOURCES.iter().any(|(_, name)| *name == source) => &[],
         _ => return None,
     })
 }
 
-/// An observation names its source, except an archiver's count and a ClickHouse row, which only say what they are.
+/// An observation names its source, except a count of failures and a ClickHouse row, which only say what they are.
 fn is_read_by(observation: &Value, source: &str) -> bool {
     let data = &observation["body"]["data"];
     observation["source"] == source
         || (source == "archiver" && data["kind"] == "archive-failures")
+        || (source == "checksum_failures" && data["kind"] == "checksum-failures")
         || OBSERVATION_SOURCES.iter().any(|(kind, name)| *name == source && json!(kind) == data["fact"]["data"]["kind"])
 }
 
@@ -167,12 +163,15 @@ struct Demo {
 }
 
 impl Demo {
-    /// Every demo scan in `fixtures/`, alone or in its report.
+    /// Every demo scan in `fixtures/`, alone or in its report, and the small ones.
     fn all() -> Vec<Self> {
         let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures")).unwrap();
         let mut paths: Vec<_> = files.map(|file| file.unwrap().path()).collect();
         paths.sort();
-        paths.iter().filter_map(|path| Self::open(path.file_name()?.to_str()?.strip_suffix(".json")?, path)).collect()
+        let demos =
+            paths.iter().filter_map(|path| Self::open(path.file_name()?.to_str()?.strip_suffix(".json")?, path));
+        let small = fixtures::all().into_iter().map(|(name, scan)| Self::of(name, serde_json::to_value(scan).unwrap()));
+        demos.chain(small).collect()
     }
 
     fn open(name: &str, path: &Path) -> Option<Self> {
@@ -183,7 +182,11 @@ impl Demo {
         if let Some(snapshot) = scan.get_mut("snapshot") {
             scan = snapshot.take();
         }
-        Some(Self { name: name.to_owned(), report: analyze(scan.clone()).unwrap(), places: places(&scan), scan })
+        Some(Self::of(name, scan))
+    }
+
+    fn of(name: &str, scan: Value) -> Self {
+        Self { name: name.to_owned(), report: analyze(scan.clone()).unwrap(), places: places(&scan), scan }
     }
 
     fn losses(&self) -> Vec<Loss> {
@@ -320,6 +323,12 @@ fn unfounded(more: &Report, less: &Report, loss: &Loss, used: &mut BTreeSet<&'st
             continue;
         }
         let mut causes = merged_into(more, finding.id.as_str(), &queries_of(finding));
+        // Some IDs hold where the evidence was read. Without it, the same finding has another ID.
+        causes.extend(more.findings.iter().filter(|before| {
+            before.check == finding.check
+                && before.title == finding.title
+                && !less.findings.iter().any(|now| now.id == before.id)
+        }));
         causes.extend(left_to(more, loss, finding, used));
         if !causes.iter().any(|cause| finding.severity <= cause.severity) {
             problems.push(format!("{} appears, {:?}", finding.id, finding.severity));
@@ -359,10 +368,11 @@ fn less_evidence_never_makes_a_report_say_more() {
                     analyzed.fetch_add(1, Ordering::Relaxed);
                     let mut exceptions = BTreeSet::new();
                     let found = unfounded(&demo.report, &report, loss, &mut exceptions);
-                    let listed =
-                        NOT_A_MEASUREMENT.iter().find(|(path, _)| matches!(loss, Loss::Value(lost) if lost == path));
+                    let listed = NOT_A_MEASUREMENT.iter().find(|(engine, path, _)| {
+                        demo.scan["server"]["engine"] == *engine && matches!(loss, Loss::Value(lost) if lost == path)
+                    });
                     match listed {
-                        Some((path, _)) if !found.is_empty() => {
+                        Some((_, path, _)) if !found.is_empty() => {
                             used.lock().unwrap().insert(*path);
                         }
                         _ => {
@@ -385,7 +395,8 @@ fn less_evidence_never_makes_a_report_say_more() {
     let problems = problems.into_inner().unwrap();
     let problems: Vec<_> = problems.iter().map(|(problem, scans)| format!("{problem} {scans:?}")).collect();
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
-    let listed = LEAVES_IT_TO.iter().map(|(check, ..)| *check).chain(NOT_A_MEASUREMENT.iter().map(|(path, _)| *path));
+    let listed =
+        LEAVES_IT_TO.iter().map(|(check, ..)| *check).chain(NOT_A_MEASUREMENT.iter().map(|(_, path, _)| *path));
     let listed = listed.chain(JOINS_FAILED_INSERTS);
     assert_eq!(listed.collect::<BTreeSet<_>>(), used.into_inner().unwrap(), "exceptions listed, and used");
 }
@@ -403,7 +414,7 @@ fn every_source_a_demo_reads_has_its_rows_placed() {
 }
 
 #[test]
-fn the_checks_that_never_report_are_known() {
+fn every_check_reports_in_some_scan() {
     let mut silent: BTreeSet<String> = super::builtins()
         .map(|check| check.declaration())
         .filter(|declaration| !is_blanked(declaration.requires))
@@ -415,6 +426,6 @@ fn the_checks_that_never_report_are_known() {
             silent.remove(finding.split(':').next().unwrap());
         }
     }
-    eprintln!("{} checks never report: {silent:?}", silent.len());
-    assert_eq!(silent, NEVER_REPORT.map(str::to_owned).into());
+    // Nothing would tell whether such a check reads more than it declares. Give it a scan in `fixtures.rs`.
+    assert!(silent.is_empty(), "{} checks report in no scan: {silent:?}", silent.len());
 }

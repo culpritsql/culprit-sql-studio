@@ -40,7 +40,7 @@ pub const ID: &str = MssqlCheck::TuningAdvice.name();
 pub const SOURCE: &str = "tuning";
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    declaration(MssqlCheck::TuningAdvice, FindingRole::TuningAdvice, &[Requirement::Source(SOURCE)], || {
+    declaration(MssqlCheck::TuningAdvice, FindingRole::TuningAdvice, &[Requirement::Additional(&[SOURCE])], || {
         culprit_check_kit::CheckText {
             title: culprit_model::t!("check.tuning_advice.info.title"),
             description: culprit_model::t!("check.tuning_advice.info.description"),

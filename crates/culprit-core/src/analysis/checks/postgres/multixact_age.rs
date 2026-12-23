@@ -6,8 +6,10 @@ use culprit_check_kit::Contributed;
 
 use culprit_postgres_knowledge::multixact::{AgeReading, MultixactAgeDiagnosis};
 
+/// An age below the default limit may still be past the server's own, so an unread limit proves nothing.
 fn has_multixacts(s: &Snapshot) -> bool {
-    crate::facts::postgres::multixacts(s).next().is_some()
+    let mut ages = crate::facts::postgres::multixacts(s).peekable();
+    ages.peek().is_some() && ages.all(|age| age.freeze_max_age.is_some())
 }
 
 check!(MultixactAgeCheck: culprit_postgres_knowledge::multixact::DECLARATION, kit = run, observes = has_multixacts);
