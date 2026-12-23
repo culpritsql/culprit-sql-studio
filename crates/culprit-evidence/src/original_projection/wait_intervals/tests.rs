@@ -13,10 +13,10 @@ fn reading(name: &str, scope: MeasurementScope, count: u64) -> WaitCounterObserv
         mechanism: None,
         scope,
         reset: ResetMarker::Generation("process".into()),
-        waiting_tasks_count: count.to_string(),
-        wait_time_ms: count.to_string(),
-        signal_wait_time_ms: "1".into(),
-        max_wait_time_ms: "2".into(),
+        waiting_tasks_count: culprit_model::Counter::new(count),
+        wait_time_ms: culprit_model::Counter::new(count),
+        signal_wait_time_ms: culprit_model::Counter::new(1),
+        max_wait_time_ms: culprit_model::Counter::new(2),
     }
 }
 

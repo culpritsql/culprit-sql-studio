@@ -1,5 +1,5 @@
 use super::*;
-use culprit_model::ErrorCode;
+use culprit_model::{Counter, ErrorCode};
 
 const SOURCE: &str = "waits";
 
@@ -10,10 +10,10 @@ fn counter(wait_type: &str, total: u64, signal: u64) -> WaitCounterObservation {
         wait_type: wait_type.into(),
         scope: MeasurementScope::Server,
         reset: ResetMarker::Unknown,
-        waiting_tasks_count: "3".into(),
-        wait_time_ms: total.to_string(),
-        signal_wait_time_ms: signal.to_string(),
-        max_wait_time_ms: total.to_string(),
+        waiting_tasks_count: Counter::new(3),
+        wait_time_ms: Counter::new(total),
+        signal_wait_time_ms: Counter::new(signal),
+        max_wait_time_ms: Counter::new(total),
     }
 }
 
@@ -69,6 +69,6 @@ fn a_wait_without_a_resource_share_says_so() {
         let said = entry.explanation.contains(&t!("view.wait_counters.issue.signal_exceeds_total"));
         (entry.resource_wait_time_ms, entry.issues, said)
     };
-    assert_eq!(entry(50, 50), (Some("0".into()), Vec::new(), false));
+    assert_eq!(entry(50, 50), (Some(Counter::new(0)), Vec::new(), false));
     assert_eq!(entry(50, 51), (None, vec![WaitCounterIssue::SignalExceedsTotal], true));
 }

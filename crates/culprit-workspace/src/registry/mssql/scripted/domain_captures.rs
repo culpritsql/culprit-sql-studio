@@ -799,7 +799,7 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         .collect();
     for name in rbio_names {
         let row = db_counters.iter().find(|row| row.wait_type == name).unwrap();
-        assert_eq!(row.wait_time_ms, "9007199254740993");
+        assert_eq!(row.wait_time_ms, Counter::new(9_007_199_254_740_993));
         assert!(row.mechanism.is_some(), "{name}");
     }
     assert_eq!(db_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
@@ -862,16 +862,16 @@ async fn wait_counters_capture_binds_database_server_and_pool_mechanisms_through
         })
         .collect();
     let writelog = server_counters.iter().find(|row| row.wait_type == "WRITELOG").unwrap();
-    assert_eq!(writelog.wait_time_ms, "9007199254740993");
-    assert_eq!(writelog.waiting_tasks_count, "9007199254740993");
+    assert_eq!(writelog.wait_time_ms, Counter::new(9_007_199_254_740_993));
+    assert_eq!(writelog.waiting_tasks_count, Counter::new(9_007_199_254_740_993));
     let output_wait = server_counters.iter().find(|row| row.wait_type == "ASYNC_NETWORK_IO").unwrap();
     assert_eq!(output_wait.mechanism, Some(WaitMechanism::ClientResultOutput));
-    assert_eq!(output_wait.wait_time_ms, "100");
+    assert_eq!(output_wait.wait_time_ms, Counter::new(100));
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "NET_WAIT").unwrap().mechanism, None);
     assert_eq!(server_counters.iter().find(|row| row.wait_type == "LCK_M_S").unwrap().mechanism, None);
     let inconsistent = server_counters.iter().find(|row| row.wait_type == "BACKGROUND_NATIVE_WAIT").unwrap();
-    assert_eq!(inconsistent.wait_time_ms, "1");
-    assert_eq!(inconsistent.signal_wait_time_ms, "2");
+    assert_eq!(inconsistent.wait_time_ms, Counter::new(1));
+    assert_eq!(inconsistent.signal_wait_time_ms, Counter::new(2));
     assert_eq!(inconsistent.resource_wait_time_ms(), None);
     assert!(description.wait_counter_snapshot(server_counters, true).unwrap().is_valid());
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);

@@ -1151,10 +1151,10 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
         4,
     );
     let records = [
-        ("ALPHA_WAIT", "9007199254740992", "7"),
-        ("ZETA_WAIT", "9007199254740993", "0"),
-        ("BETA_WAIT", "9007199254740992", "2"),
-        ("LAZYWRITER_SLEEP", "9907199254740993", "9"),
+        ("ALPHA_WAIT", 9007199254740992, 7),
+        ("ZETA_WAIT", 9007199254740993, 0),
+        ("BETA_WAIT", 9007199254740992, 2),
+        ("LAZYWRITER_SLEEP", 9907199254740993, 9),
     ]
     .into_iter()
     .map(|(name, total, tasks)| {
@@ -1164,10 +1164,10 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
             wait_type: name.into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: tasks.into(),
-            wait_time_ms: total.into(),
-            signal_wait_time_ms: "0".into(),
-            max_wait_time_ms: "0".into(),
+            waiting_tasks_count: culprit_model::Counter::new(tasks),
+            wait_time_ms: culprit_model::Counter::new(total),
+            signal_wait_time_ms: Counter::new(0),
+            max_wait_time_ms: Counter::new(0),
         })
     })
     .collect();
@@ -1184,7 +1184,7 @@ async fn retained_database_waits_preserve_measured_zero_and_sort_exactly_before_
     assert_eq!(native.observations.len(), 4);
     assert_eq!(
         native.observations.iter().find(|row| row.wait_type == "ZETA_WAIT").unwrap().wait_time_ms,
-        "9007199254740993"
+        Counter::new(9_007_199_254_740_993)
     );
 }
 
@@ -1202,10 +1202,10 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
             wait_type: "WAIT_ON_SYNC_STATISTICS_REFRESH".into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: "18".into(),
-            wait_time_ms: "12000".into(),
-            signal_wait_time_ms: "120".into(),
-            max_wait_time_ms: "2400".into(),
+            waiting_tasks_count: Counter::new(18),
+            wait_time_ms: Counter::new(12_000),
+            signal_wait_time_ms: Counter::new(120),
+            max_wait_time_ms: Counter::new(2400),
         }),
         TelemetryRecord::WaitCounter(WaitCounterObservation {
             mechanism: None,
@@ -1213,10 +1213,10 @@ async fn database_wait_counters_capture_synthesizes_sync_stats_refresh_in_gold()
             wait_type: "SLEEP_TASK".into(),
             scope: MeasurementScope::Database,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: "500".into(),
-            wait_time_ms: "900000".into(),
-            signal_wait_time_ms: "10".into(),
-            max_wait_time_ms: "5000".into(),
+            waiting_tasks_count: Counter::new(500),
+            wait_time_ms: Counter::new(900_000),
+            signal_wait_time_ms: Counter::new(10),
+            max_wait_time_ms: Counter::new(5000),
         }),
     ];
     let fixture = Fixture::new(source, records).await;

@@ -408,10 +408,10 @@ fn wait_counter_projection_preserves_unknown_reset_and_exact_cumulative_totals()
         wait_type: "LCK_M_X".into(),
         scope: culprit_model::MeasurementScope::Database,
         reset: culprit_model::time::ResetMarker::Unknown,
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "101".into(),
-        signal_wait_time_ms: "7".into(),
-        max_wait_time_ms: "23".into(),
+        waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+        wait_time_ms: culprit_model::Counter::new(101),
+        signal_wait_time_ms: culprit_model::Counter::new(7),
+        max_wait_time_ms: culprit_model::Counter::new(23),
     };
     assert!(native.is_valid());
     let projected = wire(

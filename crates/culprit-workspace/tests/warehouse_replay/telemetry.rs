@@ -98,10 +98,10 @@ async fn wait_capture<'a>(
                 wait_type: name.into(),
                 mechanism: waits.mechanism(name),
                 reset: ResetMarker::Generation("shared-generation".into()),
-                wait_time_ms: total_ms.to_string(),
-                waiting_tasks_count: "2".into(),
-                signal_wait_time_ms: "1".into(),
-                max_wait_time_ms: max_ms.to_string(),
+                wait_time_ms: culprit_model::Counter::new(total_ms),
+                waiting_tasks_count: culprit_model::Counter::new(2),
+                signal_wait_time_ms: culprit_model::Counter::new(1),
+                max_wait_time_ms: culprit_model::Counter::new(max_ms),
             })
         })
         .collect::<Vec<_>>();

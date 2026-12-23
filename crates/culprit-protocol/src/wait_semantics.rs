@@ -14,6 +14,7 @@ pub const MAX_NATIVE_WAIT_CATEGORIES: usize = 256;
 pub const MAX_NATIVE_WAIT_CATEGORY_BYTES: usize = 128;
 pub const MAX_NATIVE_WAIT_NAME_BYTES: usize = 256;
 
+use culprit_model::Counter;
 use culprit_model::waits::{WaitClass, WaitMechanism};
 
 /// A native nonzero counter row. Absence does not establish an observed zero or an unchanged reset epoch.
@@ -25,10 +26,10 @@ pub struct WaitCounterObservation {
     pub wait_type: String,
     pub scope: culprit_model::MeasurementScope,
     pub reset: culprit_model::ResetMarker,
-    pub waiting_tasks_count: String,
-    pub wait_time_ms: String,
-    pub signal_wait_time_ms: String,
-    pub max_wait_time_ms: String,
+    pub waiting_tasks_count: Counter,
+    pub wait_time_ms: Counter,
+    pub signal_wait_time_ms: Counter,
+    pub max_wait_time_ms: Counter,
 }
 impl WaitCounterObservation {
     pub fn matches_mechanism(&self, rules: &WaitRules) -> bool {
@@ -37,9 +38,9 @@ impl WaitCounterObservation {
 
     /// Resource waiting is the checked difference of this original row's millisecond totals. A contradictory
     /// native point remains inspectable; neither input is clamped or replaced with a synthetic zero.
-    pub fn resource_wait_time_ms(&self) -> Option<String> {
+    pub fn resource_wait_time_ms(&self) -> Option<Counter> {
         let values = self.checked_counts()?;
-        values.wait_ms.checked_sub(values.signal_wait_ms).map(|value| value.to_string())
+        values.wait_ms.checked_sub(values.signal_wait_ms).map(Counter::new)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -50,12 +51,11 @@ impl WaitCounterObservation {
         if !valid_key(&self.source) || !valid_key(&self.wait_type) || !culprit_model::time::valid_reset(&self.reset) {
             return None;
         }
-        let count = |value: &str| culprit_model::Counter::from_native_decimal(value).map(culprit_model::Counter::get);
         Some(counters::WaitCounterValues {
-            waiting_tasks: count(&self.waiting_tasks_count)?,
-            wait_ms: count(&self.wait_time_ms)?,
-            signal_wait_ms: count(&self.signal_wait_time_ms)?,
-            max_wait_ms: count(&self.max_wait_time_ms)?,
+            waiting_tasks: self.waiting_tasks_count.get(),
+            wait_ms: self.wait_time_ms.get(),
+            signal_wait_ms: self.signal_wait_time_ms.get(),
+            max_wait_ms: self.max_wait_time_ms.get(),
         })
     }
 }

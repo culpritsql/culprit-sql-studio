@@ -183,10 +183,10 @@ pub(crate) fn waits(destination: &str, schema: &str, sequence: u64, empty: bool,
         wait_type: "LCK_M_X".into(),
         scope: culprit_model::MeasurementScope::Database,
         reset: culprit_model::ResetMarker::Unknown,
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "9223372036854775807".into(),
-        signal_wait_time_ms: "0".into(),
-        max_wait_time_ms: "7".into(),
+        waiting_tasks_count: Counter::new(9_007_199_254_740_993),
+        wait_time_ms: Counter::new(9_223_372_036_854_775_807),
+        signal_wait_time_ms: Counter::new(0),
+        max_wait_time_ms: Counter::new(7),
     });
     Recovery::capture(destination, schema, manifest.source, if empty { vec![] } else { vec![row] }, sequence)
 }

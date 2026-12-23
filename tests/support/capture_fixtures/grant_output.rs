@@ -105,10 +105,10 @@ pub fn assert_grant_output_capture(
             assert_eq!(counter.mechanism, Some(WaitMechanism::ClientResultOutput));
             assert_eq!(counter.scope, culprit_model::MeasurementScope::Database);
             assert_eq!(counter.reset, culprit_model::ResetMarker::Unknown);
-            assert_eq!(counter.waiting_tasks_count, "9007199254740993");
-            assert_eq!(counter.wait_time_ms, "9007199254740993");
-            assert_eq!(counter.signal_wait_time_ms, "0");
-            assert_eq!(counter.max_wait_time_ms, "7");
+            assert_eq!(counter.waiting_tasks_count, Counter::new(9_007_199_254_740_993));
+            assert_eq!(counter.wait_time_ms, Counter::new(9_007_199_254_740_993));
+            assert_eq!(counter.signal_wait_time_ms, Counter::new(0));
+            assert_eq!(counter.max_wait_time_ms, Counter::new(7));
         }
         TelemetryRecord::Operational(_) => {
             assert_memory_participants_capture(capture, source, records);

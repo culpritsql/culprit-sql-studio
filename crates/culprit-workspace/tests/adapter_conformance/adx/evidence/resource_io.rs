@@ -47,9 +47,9 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
             let original = ExportedRecord::new(&source, capture.capture(), native.clone()).unwrap();
             assert_eq!(actual.row(), &original);
             if let TelemetryRecord::WaitCounter(point) = &actual.row().record {
-                assert_eq!(point.waiting_tasks_count, "9007199254740993");
-                assert_eq!(point.wait_time_ms, "9007199254740993");
-                assert_eq!(point.signal_wait_time_ms, "0");
+                assert_eq!(point.waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
+                assert_eq!(point.wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
+                assert_eq!(point.signal_wait_time_ms, culprit_model::Counter::new(0));
                 assert_eq!(point.reset, culprit_model::time::ResetMarker::Unknown);
                 assert_eq!(
                     point.mechanism,
@@ -317,8 +317,8 @@ async fn exact_wait_carriers_preserve_all_native_rows_and_independent_visibility
         }
         if case == crate::capture_fixtures::wait_counters::WaitCounterCase::InconsistentSignal {
             assert_eq!(read.observations[0].resource_wait_time_ms(), None);
-            assert_eq!(read.observations[0].wait_time_ms, "1");
-            assert_eq!(read.observations[0].signal_wait_time_ms, "2");
+            assert_eq!(read.observations[0].wait_time_ms, culprit_model::Counter::new(1));
+            assert_eq!(read.observations[0].signal_wait_time_ms, culprit_model::Counter::new(2));
         }
         assert_eq!(fixture.recovery.object_reads.load(Ordering::SeqCst), opened);
         assert_eq!(capture.metrics().recovery_objects, 0);

@@ -20,10 +20,10 @@ fn read() -> Box<WaitCounterSnapshot> {
         mechanism: None,
         scope: culprit_model::MeasurementScope::Server,
         reset: ResetMarker::Generation("private-reset-canary".into()),
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "9007199254740994".into(),
-        signal_wait_time_ms: "1".into(),
-        max_wait_time_ms: "7".into(),
+        waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+        wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_994),
+        signal_wait_time_ms: culprit_model::Counter::new(1),
+        max_wait_time_ms: culprit_model::Counter::new(7),
     };
     Box::new(WaitCounterSnapshot {
         pool_current: None,

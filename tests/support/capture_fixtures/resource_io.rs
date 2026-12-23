@@ -97,10 +97,10 @@ pub fn rbio_wait_evidence() -> (CollectionDescription, Vec<TelemetryRecord>) {
                 wait_type: name.into(),
                 scope: culprit_model::MeasurementScope::Database,
                 reset: culprit_model::ResetMarker::Unknown,
-                waiting_tasks_count: "9007199254740993".into(),
-                wait_time_ms: "9007199254740993".into(),
-                signal_wait_time_ms: "0".into(),
-                max_wait_time_ms: "7".into(),
+                waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+                wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_993),
+                signal_wait_time_ms: culprit_model::Counter::new(0),
+                max_wait_time_ms: culprit_model::Counter::new(7),
             })
         })
         .collect();

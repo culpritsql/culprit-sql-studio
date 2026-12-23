@@ -16,19 +16,19 @@ pub fn wait_counter_evidence(case: WaitCounterCase) -> (CollectionDescription, V
     let (mut source, mut rows) = rbio_wait_evidence();
     let TelemetryRecord::WaitCounter(template) = &rows[0] else { panic!() };
     let template = template.clone();
-    for (name, total, signal) in [("SLEEP_TASK", "2", "0"), ("WRITELOG", "3", "1")] {
+    for (name, total, signal) in [("SLEEP_TASK", 2, 0), ("WRITELOG", 3, 1)] {
         rows.push(TelemetryRecord::WaitCounter(WaitCounterObservation {
             wait_type: name.into(),
             mechanism: None,
-            wait_time_ms: total.into(),
-            signal_wait_time_ms: signal.into(),
+            wait_time_ms: culprit_model::Counter::new(total),
+            signal_wait_time_ms: culprit_model::Counter::new(signal),
             ..template.clone()
         }));
     }
     if case == WaitCounterCase::InconsistentSignal {
         let TelemetryRecord::WaitCounter(row) = &mut rows[0] else { panic!() };
-        row.wait_time_ms = "1".into();
-        row.signal_wait_time_ms = "2".into();
+        row.wait_time_ms = culprit_model::Counter::new(1);
+        row.signal_wait_time_ms = culprit_model::Counter::new(2);
     }
     if matches!(case, WaitCounterCase::Empty | WaitCounterCase::Denied) {
         rows.clear();

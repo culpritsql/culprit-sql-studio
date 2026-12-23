@@ -271,7 +271,7 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
                     assert_eq!(json["report"]["native_rows"], analysis.report.native_rows);
                     assert_eq!(
                         json["report"]["entries"][0]["waiting_tasks_count"],
-                        analysis.report.entries[0].observation.waiting_tasks_count
+                        analysis.report.entries[0].observation.waiting_tasks_count.to_string()
                     );
                     for key in ["capture_manifest_sha256", "recovery_manifest_sha256", "native_payload_sha256"] {
                         assert!(!json.to_string().contains(key), "{json}");

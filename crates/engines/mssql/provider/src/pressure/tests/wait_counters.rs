@@ -35,8 +35,8 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         assert!(matches!(context, ObservationReadContext::Collector { .. }));
         assert_eq!(read.sources[0].records, 4);
         assert_eq!(read.observations.len(), 4);
-        assert_eq!(read.observations[0].wait_time_ms, "9007199254740993");
-        assert_eq!(read.observations[0].waiting_tasks_count, "9007199254740993");
+        assert_eq!(read.observations[0].wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
+        assert_eq!(read.observations[0].waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
         assert!(read.observations.iter().all(|row| row.reset == ResetMarker::Unknown));
         assert!(
             read.observations
@@ -132,8 +132,8 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     let captured = project_history(&lifetimes::probe(None), history);
     let read = captured.pressure.wait_counters.unwrap();
     assert_eq!(read.sources.len(), 1);
-    assert_eq!(read.observations[0].wait_time_ms, "1");
-    assert_eq!(read.observations[0].signal_wait_time_ms, "2");
+    assert_eq!(read.observations[0].wait_time_ms, culprit_model::Counter::new(1));
+    assert_eq!(read.observations[0].signal_wait_time_ms, culprit_model::Counter::new(2));
     assert_eq!(read.observations[0].scope, MeasurementScope::Server);
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);
     assert_eq!(read.observations[0].reset, ResetMarker::Unknown);

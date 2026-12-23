@@ -17,10 +17,10 @@ fn row() -> WaitCounterObservation {
         mechanism: None,
         scope: MeasurementScope::Server,
         reset: ResetMarker::Unknown,
-        waiting_tasks_count: "9007199254740993".into(),
-        wait_time_ms: "18446744073709551615".into(),
-        signal_wait_time_ms: "9007199254740993".into(),
-        max_wait_time_ms: "7".into(),
+        waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+        wait_time_ms: culprit_model::Counter::new(18_446_744_073_709_551_615),
+        signal_wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_993),
+        max_wait_time_ms: culprit_model::Counter::new(7),
     }
 }
 fn read() -> WaitCounterSnapshot {
@@ -62,20 +62,20 @@ fn exact_counts_and_checked_resource_time_survive_roundtrip_without_a_native_clo
     let mut missing = serde_json::to_value(&original).unwrap();
     assert!(missing.as_object_mut().unwrap().remove("pool_current").unwrap().is_null());
     assert!(serde_json::from_value::<WaitCounterSnapshot>(missing).is_err());
-    assert_eq!(decoded.observations[0].waiting_tasks_count, "9007199254740993");
-    assert_eq!(decoded.observations[0].resource_wait_time_ms().as_deref(), Some("18437736874454810622"));
+    assert_eq!(decoded.observations[0].waiting_tasks_count, culprit_model::Counter::new(9_007_199_254_740_993));
+    assert_eq!(
+        decoded.observations[0].resource_wait_time_ms(),
+        Some(culprit_model::Counter::new(18437736874454810622))
+    );
     assert_eq!(decoded.observations[0].reset, ResetMarker::Unknown);
 }
 
 #[test]
 fn contradictory_raw_signal_is_preserved_without_a_clamped_or_invented_resource_time() {
     let mut read = read();
-    read.observations[0].wait_time_ms = "1".into();
-    read.observations[0].signal_wait_time_ms = "2".into();
+    read.observations[0].wait_time_ms = culprit_model::Counter::new(1);
+    read.observations[0].signal_wait_time_ms = culprit_model::Counter::new(2);
     assert!(read.is_valid());
-    assert_eq!(read.observations[0].resource_wait_time_ms(), None);
-    read.observations[0].wait_time_ms = "18446744073709551616".into();
-    assert!(!read.is_valid());
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);
 }
 

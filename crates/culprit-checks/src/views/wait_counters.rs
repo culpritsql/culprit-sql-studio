@@ -1,5 +1,5 @@
 //! Exact native wait inputs remain independent of category summaries, current pressure and query attribution.
-use culprit_model::{MeasurementScope, Metric, Result, format, t};
+use culprit_model::{Counter, MeasurementScope, Metric, Result, format, t};
 use culprit_model::{
     coverage::{SourceOutcome, SourceState, StateSourceCoverage},
     time::ResetMarker,
@@ -86,18 +86,15 @@ fn entry(row: &WaitCounterObservation) -> WaitCounterEntry {
         explanation.push(' ');
         explanation.push_str(&t!("view.wait_counters.issue.signal_exceeds_total"));
     }
-    let number = |key, label, value: &str| Metric::text(label, format::digits(value.to_owned())).keyed(key);
+    let number = |key, label, value: Counter| Metric::text(label, format::digits(value.into())).keyed(key);
     let mut metrics = vec![
-        number("view.wait_counters.metric.tasks", t!("view.wait_counters.metric.tasks"), &row.waiting_tasks_count),
-        number("view.wait_counters.metric.total", t!("view.wait_counters.metric.total"), &row.wait_time_ms),
-        number("view.wait_counters.metric.signal", t!("view.wait_counters.metric.signal"), &row.signal_wait_time_ms),
-        number("view.wait_counters.metric.maximum", t!("view.wait_counters.metric.maximum"), &row.max_wait_time_ms),
+        number("view.wait_counters.metric.tasks", t!("view.wait_counters.metric.tasks"), row.waiting_tasks_count),
+        number("view.wait_counters.metric.total", t!("view.wait_counters.metric.total"), row.wait_time_ms),
+        number("view.wait_counters.metric.signal", t!("view.wait_counters.metric.signal"), row.signal_wait_time_ms),
+        number("view.wait_counters.metric.maximum", t!("view.wait_counters.metric.maximum"), row.max_wait_time_ms),
         Metric::text(
             t!("view.wait_counters.metric.resource"),
-            resource
-                .as_deref()
-                .map(|value| format::digits(value.to_owned()))
-                .unwrap_or_else(|| t!("view.wait_counters.unknown")),
+            resource.map(|value| format::digits(value.into())).unwrap_or_else(|| t!("view.wait_counters.unknown")),
         )
         .keyed("view.wait_counters.metric.resource"),
         Metric::text(t!("view.wait_counters.metric.scope"), scope(row.scope)).keyed("view.wait_counters.metric.scope"),

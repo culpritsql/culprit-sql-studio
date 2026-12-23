@@ -140,10 +140,10 @@ impl From<WaitSample> for culprit_protocol::wait_semantics::WaitCounterObservati
             reset: sample.reset_marker(),
             wait_type: sample.name,
             scope: sample.scope,
-            waiting_tasks_count: sample.waiting_tasks_count.get().to_string(),
-            wait_time_ms: sample.wait_time_ms.get().to_string(),
-            signal_wait_time_ms: sample.signal_wait_time_ms.get().to_string(),
-            max_wait_time_ms: sample.max_wait_time_ms.get().to_string(),
+            waiting_tasks_count: sample.waiting_tasks_count,
+            wait_time_ms: sample.wait_time_ms,
+            signal_wait_time_ms: sample.signal_wait_time_ms,
+            max_wait_time_ms: sample.max_wait_time_ms,
         }
     }
 }

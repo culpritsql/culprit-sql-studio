@@ -251,7 +251,7 @@ async fn instance_and_pool_wait_counters_compose_snapshot_and_semantics() {
                 row
             })
             .collect::<Vec<_>>();
-        assert_eq!(counters[0].wait_time_ms, "9007199254740993");
+        assert_eq!(counters[0].wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_993));
         assert!(original.wait_counter_snapshot(counters, true).unwrap().is_valid());
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 7);

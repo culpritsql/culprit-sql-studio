@@ -22,10 +22,10 @@ fn read() -> WaitCounterSnapshot {
             .mechanism(name),
             scope: MeasurementScope::Server,
             reset: ResetMarker::Unknown,
-            waiting_tasks_count: "9007199254740993".into(),
-            wait_time_ms: "9007199254740994".into(),
-            signal_wait_time_ms: "1".into(),
-            max_wait_time_ms: "2".into(),
+            waiting_tasks_count: culprit_model::Counter::new(9_007_199_254_740_993),
+            wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_994),
+            signal_wait_time_ms: culprit_model::Counter::new(1),
+            max_wait_time_ms: culprit_model::Counter::new(2),
         })
         .collect::<Vec<_>>();
     WaitCounterSnapshot {
@@ -47,7 +47,7 @@ fn all_native_rows_survive_without_category_filtering_float_rounding_or_current_
     assert_eq!((report.native_rows, report.observed_rows, report.presented_rows), (3, 3, 3));
     for (entry, original) in report.entries.iter().zip(&read.observations) {
         assert_eq!(&entry.observation, original);
-        assert_eq!(entry.resource_wait_time_ms.as_deref(), Some("9007199254740993"));
+        assert_eq!(entry.resource_wait_time_ms, Some(culprit_model::Counter::new(9007199254740993)));
         assert!(entry.issues.is_empty());
         assert_eq!(entry.metrics[0].text.as_deref().unwrap().replace(',', ""), "9007199254740993");
     }
@@ -101,12 +101,12 @@ fn native_visibility_and_missing_archive_bodies_cannot_become_empty_or_healthy()
 #[test]
 fn inconsistent_signal_keeps_both_original_values_and_withholds_only_derived_resource_time() {
     let mut read = read();
-    read.observations[0].signal_wait_time_ms = "9007199254740995".into();
+    read.observations[0].signal_wait_time_ms = culprit_model::Counter::new(9_007_199_254_740_995);
     let report = explain(&read, culprit_portable_roster::engine_ids::MSSQL).unwrap();
     let entry = &report.entries[0];
     assert_eq!(entry.issues, vec![WaitCounterIssue::SignalExceedsTotal]);
-    assert_eq!(entry.observation.wait_time_ms, "9007199254740994");
-    assert_eq!(entry.observation.signal_wait_time_ms, "9007199254740995");
+    assert_eq!(entry.observation.wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_994));
+    assert_eq!(entry.observation.signal_wait_time_ms, culprit_model::Counter::new(9_007_199_254_740_995));
     assert_eq!(entry.resource_wait_time_ms, None);
     assert_eq!(entry.metrics[4].text.as_deref(), Some(t!("view.wait_counters.unknown").as_str()));
 }

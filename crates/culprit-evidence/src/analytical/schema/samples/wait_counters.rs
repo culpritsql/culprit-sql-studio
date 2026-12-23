@@ -40,10 +40,10 @@ impl WaitCounter {
             wait_type: row.wait_type.text()?.into(),
             scope,
             reset,
-            waiting_tasks_count: row.waiting_tasks.text()?.into(),
-            wait_time_ms: row.wait_time_ms.text()?.into(),
-            signal_wait_time_ms: row.signal_wait_time_ms.text()?.into(),
-            max_wait_time_ms: row.max_wait_time_ms.text()?.into(),
+            waiting_tasks_count: row.waiting_tasks.decode()?,
+            wait_time_ms: row.wait_time_ms.decode()?,
+            signal_wait_time_ms: row.signal_wait_time_ms.decode()?,
+            max_wait_time_ms: row.max_wait_time_ms.decode()?,
         })
     }
 }
@@ -67,10 +67,10 @@ mod tests {
                 wait_type: "lock".into(),
                 scope: MeasurementScope::Database,
                 reset,
-                waiting_tasks_count: "123".into(),
-                wait_time_ms: "9007199254740993".into(),
-                signal_wait_time_ms: "1".into(),
-                max_wait_time_ms: "9007199254740992".into(),
+                waiting_tasks_count: culprit_model::Counter::new(123),
+                wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_993),
+                signal_wait_time_ms: culprit_model::Counter::new(1),
+                max_wait_time_ms: culprit_model::Counter::new(9_007_199_254_740_992),
             };
             let mut row = ProjectedRow::default();
             WaitCounter::from_observation(&original).unwrap().append_to(&mut row).unwrap();

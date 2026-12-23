@@ -65,10 +65,10 @@ fn row() -> WaitCounterObservation {
         mechanism: None,
         scope: MeasurementScope::Pool,
         reset: ResetMarker::Unknown,
-        waiting_tasks_count: "1".into(),
-        wait_time_ms: "5".into(),
-        signal_wait_time_ms: "1".into(),
-        max_wait_time_ms: "5".into(),
+        waiting_tasks_count: culprit_model::Counter::new(1),
+        wait_time_ms: culprit_model::Counter::new(5),
+        signal_wait_time_ms: culprit_model::Counter::new(1),
+        max_wait_time_ms: culprit_model::Counter::new(5),
     }
 }
 #[test]
