@@ -8,11 +8,25 @@ use culprit_model::{
     locate_error,
 };
 use culprit_protocol::collector_diagnostics::RetainedRoute;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy};
+use culprit_protocol::{
+    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticEvidenceRef, capture_digest, collector_fleet::ActivityPolicy,
+};
 use std::collections::BTreeMap;
 
 pub type DiagnosticUpdate =
     culprit_protocol::collector_diagnostics::DiagnosticUpdate<DiagnosticEpisode, DiagnosticInvestigationIntent>;
+
+/// The update to commit, and why it has no findings when the sample couldn't be used.
+pub struct Diagnosis {
+    pub update: DiagnosticUpdate,
+    pub refusal: Option<DiagnosisRefusal>,
+}
+
+impl From<DiagnosticUpdate> for Diagnosis {
+    fn from(update: DiagnosticUpdate) -> Self {
+        Self { update, refusal: None }
+    }
+}
 
 pub struct DiagnosticAnalysisInput<'a> {
     /// Authenticated by the storage owner for observations tied to an earlier activity frame.
@@ -53,7 +67,7 @@ impl DiagnosticAnalysisInput<'_> {
         ))
     }
 
-    pub fn analyze(self, policy: &ActivityPolicy, analyzed_at: &str) -> Result<DiagnosticUpdate> {
+    pub fn analyze(self, policy: &ActivityPolicy, analyzed_at: &str) -> Result<Diagnosis> {
         if self.controller_version != DIAGNOSTIC_CONTROLLER_VERSION {
             return Err(locate_error!(CollectionStop::InvalidPage.error()));
         }
@@ -90,13 +104,19 @@ impl DiagnosticAnalysisInput<'_> {
             // The result needs its original basis, which only the source-read path can supply.
             DiagnosticRoute::SourceRead => return Err(locate_error!(CollectionStop::InvalidPage.error())),
         };
-        Ok(DiagnosticUpdate {
-            step_id,
-            analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)
-                .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
-            revisions: update.revisions,
-            historical_episodes: self.historical_episodes.to_vec(),
-            checkpoint: update.checkpoint,
+        // An earlier incident that this sample can't be compared with isn't part of the update.
+        let continued =
+            |episode: &&DiagnosticEpisode| update.revisions.iter().any(|revision| revision.episode.id == episode.id);
+        Ok(Diagnosis {
+            refusal: update.refusal,
+            update: DiagnosticUpdate {
+                step_id,
+                analyzed_at: culprit_model::UtcInstant::parse(analyzed_at)
+                    .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
+                historical_episodes: self.historical_episodes.iter().filter(continued).cloned().collect(),
+                revisions: update.revisions,
+                checkpoint: update.checkpoint,
+            },
         })
     }
 }

@@ -2443,6 +2443,16 @@ reads no database, because only the archive can confirm that no other collector 
 every five seconds, reports the event with `collecting` set to `false`, and `/ready` answers
 `not ready: waiting for the archive`.
 
+A sample that can't be diagnosed doesn't hold back the next one. Its diagnosis ends without an answer, the sample stays
+in the archive, and the service reports the event `diagnosis-refused` with the connection and the reason, once a day at
+most for each of them. `culprit_collector_diagnosis_refused_total{connection,reason}` counts these samples.
+
+- `clock-went-back`: the server's clock is behind the last sample, for example after a failover. The sample opens and
+  extends no incident. Ongoing blocking and long-running sessions still end as soon as a complete sample no longer shows
+  them. Other incidents go on once the clock has caught up. An incident that such a sample shows for the first time
+  isn't recorded; if a later sample still shows it, it starts there.
+- Any other reason is the rule that the sample broke.
+
 Three ages show where evidence is stuck. All three count from the end of the capture, so a capture keeps its age when it
 moves on:
 

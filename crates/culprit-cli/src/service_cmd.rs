@@ -10,7 +10,7 @@ use culprit_native_collector::collector::service::{
 use culprit_native_collector::collector_service::SourceMode;
 use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiscardedQuarantine, FleetCollectionEvent,
+    DeliveryBacklog, DeliveryEntry, DeliveryPhase, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent,
     FleetSummary, HeldCaptures, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason, QuarantineCounts,
     RecoveredQuarantine,
 };
@@ -350,6 +350,22 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
+    fn diagnosis_refused(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({
+                "kind":"diagnosis-refused","connection":connection,"reason":refusal.reason(),"samples":samples
+            }));
+        }
+        self.out.warning(&match refusal {
+            DiagnosisRefusal::ClockWentBack => {
+                culprit_model::t!("outbox.diagnosis_refused_clock", connection = connection)
+            }
+            DiagnosisRefusal::Content { .. } => {
+                culprit_model::t!("outbox.diagnosis_refused_content", connection = connection, rule = refusal.reason())
+            }
+        });
+        Ok(())
+    }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
         if self.out.format() == Format::Json {
             return self.out.event(match outage {
@@ -671,6 +687,18 @@ mod tests {
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);
         assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
+    }
+
+    #[test]
+    fn a_refused_diagnosis_names_its_database_and_the_reason() {
+        use super::*;
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).diagnosis_refused("orders", &DiagnosisRefusal::ClockWentBack, 1).unwrap();
+        let expected = serde_json::json!({
+            "kind":"diagnosis-refused","connection":"orders","reason":"clock-went-back","samples":1
+        });
+        assert_eq!(read_events(output), [expected]);
     }
 
     #[test]

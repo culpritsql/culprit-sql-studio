@@ -18,7 +18,7 @@ pub async fn set_analysis(
 }
 
 pub fn analyze(input: &DiagnosticInput, policy: &ActivityPolicy, at: &str) -> Result<DiagnosticUpdate> {
-    super::analyze(input, policy, at, None)
+    Ok(super::analyze(input, policy, at, None)?.update)
 }
 
 pub fn qualify_questions(
@@ -53,7 +53,11 @@ pub async fn reconcile(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Result<Option<Box<DiagnosticInput>>> {
-    original_history::reconcile(outbox, input, recovery, cancellation).await?.map(HistoryStep::saved).transpose()
+    let groups = original_history::groups(&input)?;
+    original_history::reconcile(outbox, input, groups, recovery, cancellation)
+        .await?
+        .map(HistoryStep::saved)
+        .transpose()
 }
 
 pub fn historical_episodes(input: &DiagnosticInput) -> &[DiagnosticEpisode] {

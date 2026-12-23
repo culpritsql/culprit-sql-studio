@@ -9,10 +9,9 @@ use super::{
     SourceObservation, SourceReadStages, TS, TelemetryRecord,
 };
 use culprit_model::{
-    ActivityKey,
+    ActivityKey, UtcInstant,
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, NativeIdentity},
-    time::ObservationBounds,
 };
 
 pub type NativeDiagnosticReport = culprit_mssql::diagnostic_report::MssqlDiagnosticReport;
@@ -153,7 +152,7 @@ impl DiagnosticEpisode {
             | DiagnosticRecoveryProof::ReplicationGaugeReturned { .. } => false,
             DiagnosticRecoveryProof::CompleteScope { .. } => source.observation.activity().is_some_and(|snapshot| {
                 snapshot.is_valid()
-                    && ObservationBounds::new(self.last_seen_at.as_str(), &snapshot.at).is_some()
+                    && UtcInstant::parse(&snapshot.at).is_ok_and(|at| self.history().is_ended_by(proof, &at))
                     && source.diagnostic_scope().is_ok_and(|scope| scope.same_scope(&self.scope))
                     && self.scope.can_resolve_activity(&snapshot.coverage)
             }),

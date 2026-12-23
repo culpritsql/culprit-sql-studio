@@ -79,4 +79,29 @@ impl DiagnosticEpisode {
         };
         DiagnosticRevision::between(Some(self), next, at)
     }
+
+    /// The result arrived but can't be used. Another read would bring the same, so the question ends without an answer.
+    pub fn leave_unanswered(
+        &self,
+        intent: &DiagnosticInvestigationIntent,
+        at: &str,
+    ) -> Result<Option<DiagnosticRevision>> {
+        let issue = Issue::EvidenceUnavailable;
+        let next = if let DiagnosticFocus::SourceRead { focus } = &intent.focus {
+            if !self.source_reads.get_focus(focus).is_some_and(|stage| stage.needs_work()) {
+                return Ok(None);
+            }
+            self.transition_source_read(focus, SourceReadStageState::Stopped { issue })?
+        } else {
+            if !self.source_reads.is_empty() || !self.analysis.needs_work() {
+                return Ok(None);
+            }
+            let mut next = self.clone();
+            next.analysis = Status::Unresolved;
+            next.issue = Some(issue);
+            next
+        };
+        let owner = intent.shared_owner.as_deref().map(|owner| [intent.focus.parent(), owner]);
+        DiagnosticRevision::with_inputs(Some(self), next, at, owner.as_ref().map_or(&[], |inputs| &inputs[..]))
+    }
 }

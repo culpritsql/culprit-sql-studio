@@ -36,13 +36,19 @@ pub use history::{
 pub struct DiagnosticCommit<Episode, Intent, Focuses = ()> {
     pub revisions: Vec<DiagnosticRevision<Episode, Intent>>,
     pub checkpoint: crate::DiagnosticCheckpoint<Episode>,
+    pub refusal: Option<crate::DiagnosisRefusal>,
     pub focuses: Focuses,
 }
 
 impl<Episode, Intent, Focuses> DiagnosticCommit<Episode, Intent, Focuses> {
     /// Planning state is transient. Only authenticated revisions and the checkpoint go into the journal.
     pub fn into_commit(self) -> DiagnosticCommit<Episode, Intent> {
-        DiagnosticCommit { revisions: self.revisions, checkpoint: self.checkpoint, focuses: () }
+        self.with(())
+    }
+
+    fn with<Other>(self, focuses: Other) -> DiagnosticCommit<Episode, Intent, Other> {
+        let Self { revisions, checkpoint, refusal, .. } = self;
+        DiagnosticCommit { revisions, checkpoint, refusal, focuses }
     }
 }
 
@@ -51,7 +57,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         self,
         focuses: Vec<(String, Focus)>,
     ) -> DiagnosticCommit<Episode, Intent, Vec<(String, Focus)>> {
-        DiagnosticCommit { revisions: self.revisions, checkpoint: self.checkpoint, focuses }
+        self.with(focuses)
     }
 
     /// Seal a checkpoint only after validating all retained episode owners and original receipts together.
@@ -73,7 +79,7 @@ impl<Episode: crate::CheckpointEpisode, Intent> DiagnosticCommit<Episode, Intent
         if !checkpoint.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Self { revisions, checkpoint, focuses: () })
+        Ok(Self { revisions, checkpoint, refusal: None, focuses: () })
     }
 }
 

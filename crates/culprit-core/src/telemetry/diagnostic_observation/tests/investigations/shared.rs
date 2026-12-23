@@ -673,3 +673,12 @@ fn admitted_and_failed_shared_events_pin_both_authorities_and_replay_without_dup
     tampered.id = tampered.expected_id().unwrap();
     assert!(!tampered.is_valid());
 }
+
+#[test]
+fn a_shared_result_that_cannot_be_used_still_names_the_owner_that_allowed_the_read() {
+    let shared = shared_scenario();
+    let intent = shared.intent();
+    let revision = shared.scenario.episode.leave_unanswered(&intent, "2020-01-01T01:00:00Z").unwrap().unwrap();
+    assert!(revision.is_valid());
+    assert!([intent.focus.parent(), &shared.owner].iter().all(|input| revision.inputs.contains(input)));
+}

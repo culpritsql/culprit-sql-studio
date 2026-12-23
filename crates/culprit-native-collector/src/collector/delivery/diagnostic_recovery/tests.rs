@@ -187,6 +187,7 @@ impl CapturedInvestigation {
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+                refusal: None,
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent: self.original.capture_ref(),
                 step_id: step_id.clone(),

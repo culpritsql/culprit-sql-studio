@@ -8,7 +8,7 @@ use crate::collector::{
         Outbox,
     },
 };
-use culprit_core::telemetry::*;
+use culprit_core::{collector_diagnostics::Diagnosis, telemetry::*};
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem};
 use culprit_model::{Result, locate_error};
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
@@ -279,12 +279,21 @@ impl Outbox {
     }
 
     /// For an analysis that released the lock after reading its input.
-    pub(crate) async fn commit_if_current(
+    pub(crate) async fn commit_or_refuse(
         &mut self,
-        input: DiagnosticInput,
-        update: DiagnosticUpdate,
-    ) -> Result<HistoryStep<CaptureIdentity>> {
-        self.files.run(|| move |files| files.commit_if_current(input, update)).await
+        input: Box<DiagnosticInput>,
+        diagnosis: Diagnosis,
+    ) -> Result<HistoryStep<()>> {
+        let connection = input.connection.clone();
+        Ok(match self.files.run(|| move |files| files.commit_or_refuse(&input, diagnosis)).await? {
+            HistoryStep::Saved(refusal) => {
+                if let Some(refusal) = refusal {
+                    self.refused_diagnosis(connection, refusal);
+                }
+                HistoryStep::Saved(())
+            }
+            HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
+        })
     }
 }
 

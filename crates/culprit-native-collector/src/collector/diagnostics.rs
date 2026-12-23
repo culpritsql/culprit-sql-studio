@@ -19,21 +19,21 @@ use crate::collector::delivery::recovery::{RecoveryStore, unreachable};
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::DiagnosticUpdate;
 use crate::collector::outbox::Outbox;
-use culprit_core::collector_diagnostics::DiagnosticAnalysisInput;
+use culprit_core::collector_diagnostics::{Diagnosis, DiagnosticAnalysisInput};
 // Concrete receipt and policy types supplied by the existing Outbox and fleet.
 use culprit_core::telemetry::{
     ActivityFrameEvidence, ActivityRequestFocus, CollectionDescription, CollectionRequest,
     DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticEpisode, DiagnosticFocus, DiagnosticFocusPlan,
     DiagnosticInvestigationEvent, DiagnosticInvestigationIntent, DiagnosticInvestigationOutcome,
-    DiagnosticOriginalEvidence, DiagnosticOriginalRow, DiagnosticReport, DiagnosticRevision, DiagnosticSignal,
-    DiagnosticSourceKind, ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission,
-    RecipeDescriptor, RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
+    DiagnosticOriginalEvidence, DiagnosticReport, DiagnosticRevision, DiagnosticSignal, DiagnosticSourceKind,
+    ExportedRecord, FleetInventory, FocusedRecipeKind, MAX_DIAGNOSTIC_INPUTS, RecipeAdmission, RecipeDescriptor,
+    RecipeSelector, RecordedExecutionFocus, ScheduledCollection, SourceObservation, SourceReadFocus,
     SourceReadQuestion, SourceReadStage, SourceReadStageState, TelemetryRecord, diagnostic_original_source_kind,
     plan_page_task_holder_focus,
 };
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
 use culprit_model::locate_error;
-use culprit_model::{Error, ErrorCode, ErrorDetail, Result};
+use culprit_model::{Error, ErrorDetail, Result};
 use culprit_protocol::collector_diagnostics::RetainedRoute;
 use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
 use culprit_protocol::{
@@ -200,7 +200,8 @@ impl DiagnosticQueue for NativeQueue<'_> {
 
     fn turn_ended(&mut self) {
         self.passed = 0;
-        let oldest = std::mem::take(&mut self.aside).into_iter().next();
+        // The service reports a silent archive for all databases at once.
+        let oldest = std::mem::take(&mut self.aside).into_iter().find(|(_, error)| !unreachable(error));
         self.outbox.left_stale(oldest.map(|(input, moved)| (input.observation, moved)));
     }
 }
@@ -236,7 +237,12 @@ async fn analyze_input(
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Result<DiagnosticTurn> {
-    let input = match Box::pin(original_history::reconcile(outbox, input, recovery, cancellation)).await? {
+    let now = || culprit_collector::clock::now().to_rfc3339();
+    let groups = match original_history::groups(&input) {
+        Ok(groups) => groups,
+        Err(error) => return save(outbox, input, Err(error)).await,
+    };
+    let input = match Box::pin(original_history::reconcile(outbox, input, groups, recovery, cancellation)).await? {
         Some(HistoryStep::Saved(input)) => input,
         Some(HistoryStep::Stale(moved)) => return Ok(DiagnosticTurn::Stale(moved)),
         None => return Ok(DiagnosticTurn::Waiting),
@@ -245,10 +251,10 @@ async fn analyze_input(
         let Some(original) = source_reads::parents(outbox, &input, recovery, cancellation).await? else {
             return Ok(DiagnosticTurn::Waiting);
         };
-        let Some(update) = source_reads::analyze(&input, &original, &chrono::Utc::now().to_rfc3339())? else {
+        let Some(update) = source_reads::analyze(&input, &original, &now()).transpose() else {
             return Ok(DiagnosticTurn::Waiting);
         };
-        return save(outbox, *input, update).await;
+        return save(outbox, input, update.map(Diagnosis::from)).await;
     }
     if let Some(focus) = input.source.focus()
         && !verify_focus_parent(outbox, &input.connection, focus, recovery, cancellation).await?
@@ -266,22 +272,61 @@ async fn analyze_input(
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
     }
-    let mut update = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
+    let analyzed = match native_follow_up(outbox, &input, policies, recovery, cancellation).await? {
         FollowUp::WaitingForParent => return Ok(DiagnosticTurn::Waiting),
-        FollowUp::Analyzed(update) => *update,
-        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &chrono::Utc::now().to_rfc3339(), None)?,
+        FollowUp::Analyzed(analyzed) => *analyzed,
+        FollowUp::Standard => analyze(&input, &policies.for_input(&input)?, &now(), None),
     };
-    planning::qualify_questions(&input, policies.assignment(&input)?, &mut update)?;
-    planning::settle_original_observations(&input, &mut update)?;
-    save(outbox, *input, update).await
+    let assignment = policies.assignment(&input)?;
+    let planned = analyzed.and_then(|mut diagnosis| {
+        planning::qualify_questions(&input, assignment, &mut diagnosis.update)?;
+        planning::settle_original_observations(&input, &mut diagnosis.update)?;
+        Ok(diagnosis)
+    });
+    save(outbox, input, planned).await
 }
 
-/// Analysis can wait on recovery reads, so it holds no lock and its input may be out of date by now.
-async fn save(outbox: &mut Outbox, input: DiagnosticInput, update: DiagnosticUpdate) -> Result<DiagnosticTurn> {
-    Ok(match outbox.commit_if_current(input, update).await? {
-        HistoryStep::Saved(_) => DiagnosticTurn::Committed,
+/// Analysis can wait on recovery reads, so it holds no lock and its input may be out of date by now. It reads nothing
+/// itself, so its error is about the content of this input. That must not stop the diagnosis of other databases.
+async fn save(outbox: &mut Outbox, input: Box<DiagnosticInput>, analyzed: Result<Diagnosis>) -> Result<DiagnosticTurn> {
+    let diagnosis = match analyzed {
+        Ok(diagnosis) => diagnosis,
+        Err(error) => refuse(&input, &error, &culprit_collector::clock::now().to_rfc3339())?,
+    };
+    Ok(match outbox.commit_or_refuse(input, diagnosis).await? {
+        HistoryStep::Saved(()) => DiagnosticTurn::Committed,
         HistoryStep::Stale(moved) => DiagnosticTurn::Stale(moved),
     })
+}
+
+/// Finish an input that can't be analyzed. No incident changes, and a question that it was to answer ends without one.
+fn refuse(input: &DiagnosticInput, error: &Error, at: &str) -> Result<Diagnosis> {
+    let rule = error.diagnostic().and_then(|diagnostic| diagnostic.locator()).map(str::to_owned);
+    let refusal = DiagnosisRefusal::Content { rule };
+    let mut checkpoint = DiagnosticCheckpoint {
+        controller_version: input.controller_version,
+        target: input.controller_target()?.clone(),
+        input: input.parent.clone(),
+        episodes: input.checkpoint.as_ref().map(|checkpoint| checkpoint.episodes.clone()).unwrap_or_default(),
+    };
+    let mut revisions = Vec::new();
+    if let Some(intent) = input.investigation_intent()?
+        && let Some(episode) = checkpoint.episodes.iter_mut().find(|episode| episode.id == intent.episode_id)
+        && let Some(revision) = episode.leave_unanswered(intent, at)?
+    {
+        *episode = revision.episode.clone();
+        revisions.push(revision);
+    }
+    checkpoint.episodes.retain(DiagnosticEpisode::retained_in_checkpoint);
+    let update = DiagnosticUpdate {
+        step_id: capture_digest(&("diagnosis-refused-v1", &input.parent, &refusal, &input.checkpoint))?,
+        analyzed_at: culprit_model::UtcInstant::parse(at)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?,
+        revisions,
+        historical_episodes: Vec::new(),
+        checkpoint,
+    };
+    Ok(Diagnosis { update, refusal: Some(refusal) })
 }
 
 enum FollowUp {
@@ -418,8 +463,7 @@ pub(crate) async fn read_recovery<T>(
     tokio::select! { biased;
         _ = cancellation.cancelled() => Ok(None),
         result = tokio::time::timeout(RECOVERY_READ_TIMEOUT, read) =>
-            result.map_err(|_| locate_error!(Error::new(ErrorCode::Timeout, culprit_model::t!("delivery.storage"))
-                .with_detail(ErrorDetail::Delivery(DeliveryProblem::Storage))))?.map(Some),
+            result.map_err(|_| locate_error!(DeliveryProblem::Transport.error(), "diagnostic.archive.deadline"))?.map(Some),
     }
 }
 

@@ -158,6 +158,10 @@ fn exact_question_key_matches_actual_intent_and_keeps_changed_focus_from_replaci
     );
     let collecting = enrolled.transition_source_read(&compiler.focus, SourceReadStageState::Collecting).unwrap();
     assert!(collecting.has_owed_question());
+    let unanswered = collecting.leave_unanswered(&intent, "2020-01-01T01:00:00Z").unwrap().unwrap().episode;
+    assert!(!unanswered.has_owed_question());
+    let stopped = &unanswered.source_reads.get(compiler.focus.question).unwrap().state;
+    assert!(matches!(stopped, SourceReadStageState::Stopped { .. }), "{stopped:?}");
     assert!(matches!(
         collecting
             .plan_source_read_for_execution(

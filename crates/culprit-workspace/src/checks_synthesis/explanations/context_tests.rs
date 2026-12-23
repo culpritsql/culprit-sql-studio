@@ -134,6 +134,7 @@ async fn history_revision(revision: DiagnosticRevision, sequence: u64) -> Eviden
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(b"incident-context-original-step"),

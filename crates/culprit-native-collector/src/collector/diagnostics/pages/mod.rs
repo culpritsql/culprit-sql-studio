@@ -28,6 +28,6 @@ pub(super) async fn follow_up(route: RetainedRoute<'_>, context: FollowUpContext
         return Ok(FollowUp::WaitingForParent);
     };
     let frame = original.activity_frame()?;
-    let update = super::analyze(input, &policies.for_input(input)?, &chrono::Utc::now().to_rfc3339(), Some(&frame))?;
-    Ok(FollowUp::Analyzed(Box::new(update)))
+    let now = culprit_collector::clock::now().to_rfc3339();
+    Ok(FollowUp::Analyzed(Box::new(super::analyze(input, &policies.for_input(input)?, &now, Some(&frame)))))
 }

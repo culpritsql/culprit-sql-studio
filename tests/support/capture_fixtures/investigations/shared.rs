@@ -64,6 +64,7 @@ pub fn shared_investigation_evidence() -> (CollectionDescription, Vec<TelemetryR
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            refusal: None,
         }),
     };
     let row = TelemetryRecord::Operational(culprit_core::Observation::sample(

@@ -4,16 +4,16 @@ use super::restore::Journals;
 use crate::collector::{
     delivery::{journal::DeliveryHealthReader, object_store::ObjectRecoveryStore, recovery::RecoveryStore as _},
     health::CollectorHealth,
-    outbox::{OutboxDelivery},
+    outbox::{OutboxDelivery, RefusedDiagnoses},
     service::{ArchiveOutage, ServiceReporter},
 };
 use culprit_collector::service::SourceNotice;
 use culprit_model::Result;
 use culprit_protocol::{
-    DeliveryEntry, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
+    DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetScheduleRetry, HeldCaptures,
     MonitoringEnrollmentSummary,
 };
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -36,6 +36,25 @@ impl ArchiveNotice {
         }
         self.told = outage.map(|_| tokio::time::Instant::now());
         observed.delegate.archive(outage)
+    }
+}
+
+/// Tells the operator once per connection and reason, and again after ten minutes if there are more by then.
+#[derive(Default)]
+struct RefusalNotice {
+    told: BTreeMap<(String, DiagnosisRefusal), (u64, tokio::time::Instant)>,
+}
+impl RefusalNotice {
+    fn update(&mut self, observed: &ObservedReporter<'_>, refused: RefusedDiagnoses) -> Result<()> {
+        for (key, samples) in refused {
+            let (connection, refusal) = &key;
+            observed.health.refused_diagnosis(connection, refusal, samples)?;
+            if self.told.get(&key).is_none_or(|(told, at)| *told != samples && at.elapsed() >= REMINDER) {
+                observed.delegate.diagnosis_refused(connection, refusal, samples)?;
+                self.told.insert(key, (samples, tokio::time::Instant::now()));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -96,7 +115,7 @@ impl HealthSources {
     pub async fn refresh(&self, observed: &ObservedReporter<'_>, cancellation: &CancellationToken) -> Result<()> {
         let health = observed.health;
         let (mut reported, mut unconfirmed) = (None::<(_, tokio::time::Instant)>, 0);
-        let mut archive = ArchiveNotice::default();
+        let (mut archive, mut refusals) = (ArchiveNotice::default(), RefusalNotice::default());
         while !cancellation.is_cancelled() {
             let silence = self.recovery.silence();
             let outage = silence.map(|silence| ArchiveOutage { lasted: silence.since.elapsed(), collecting: true });
@@ -116,6 +135,7 @@ impl HealthSources {
             }
             health.outbox(&status)?;
             health.stale_input(self.outbox.stale_input().await?)?;
+            refusals.update(observed, self.outbox.refused_diagnoses())?;
             health.archive_backlog(self.archive.backlog().await?)?;
             health.backlog(self.analytical.backlog().await?)?;
             tokio::select! {

@@ -10,6 +10,9 @@ use std::time::Duration;
 mod archive_outage;
 mod collection;
 mod full_queue;
+mod server_clock;
+mod shard;
+mod simulated_day;
 
 async fn provision(config: &CollectorConfig) -> (CollectorRuntime, OpenAdapters<Workspace>) {
     let runtime = CollectorRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))

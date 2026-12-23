@@ -129,7 +129,7 @@ impl<Signal: RevisionSignal, Verdict: Copy + PartialEq> OriginalGroups<Signal, V
         &self.input
     }
 
-    pub(super) fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
+    pub fn observed_at(&self) -> Result<&culprit_model::UtcInstant> {
         self.acquisition.observed_at()
     }
 

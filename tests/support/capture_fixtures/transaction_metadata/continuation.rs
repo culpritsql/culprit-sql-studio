@@ -270,6 +270,7 @@ pub fn transaction_metadata_continuation_history(
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            refusal: None,
         }),
     };
     let records = vec![

@@ -9,6 +9,7 @@ fn staged_refusals_distinguish_manifest_checkpoint_intent_and_transition_rules()
     let fixture = investigation_fixture();
     let parent = fixture.episode.first.capture_ref();
     let mut description = DiagnosticCaptureDescription {
+        refusal: None,
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),

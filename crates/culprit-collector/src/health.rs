@@ -16,9 +16,9 @@ use culprit_model::{
     parse_utc_instant,
 };
 use culprit_protocol::{
-    CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
-    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, StaleInput, TelemetryRange,
-    collector_fleet::MissingIdentity,
+    CollectionStatus, DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, FleetCollectionEvent, FleetHealthInventory,
+    FleetScheduleRetry, FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, StaleInput,
+    TelemetryRange, collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
 use std::{
@@ -50,6 +50,7 @@ struct State {
     outbox: Option<OutboxHealth>,
     archive_silent_since: Option<Instant>,
     stale_input: Option<StaleInput>,
+    refused_diagnoses: BTreeMap<(String, DiagnosisRefusal), u64>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
@@ -211,6 +212,7 @@ impl CollectorHealth {
                 outbox: None,
                 archive_silent_since: None,
                 stale_input: None,
+                refused_diagnoses: BTreeMap::new(),
                 backlog: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
@@ -314,6 +316,12 @@ impl CollectorHealth {
     }
     pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
         self.with(|state| state.stale_input = input)
+    }
+    /// How many samples of this connection ended without findings, and why.
+    pub fn refused_diagnosis(&self, connection: &str, refusal: &DiagnosisRefusal, samples: u64) -> Result<()> {
+        self.with(|state| {
+            state.refused_diagnoses.insert((connection.to_owned(), refusal.clone()), samples);
+        })
     }
     pub fn backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.backlog = Some(backlog))
@@ -443,6 +451,15 @@ impl CollectorHealth {
             writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")
                 .map_err(|_| locate_error!(metric_error()))?;
             write_oldest(&mut body, "diagnosis", input.collected_until_ms)?;
+        }
+        for ((connection, refusal), samples) in &state.refused_diagnoses {
+            let connection = connection.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(
+                body,
+                "culprit_collector_diagnosis_refused_total{{connection=\"{connection}\",reason=\"{}\"}} {samples}",
+                refusal.reason()
+            )
+            .map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(OutboxHealth { sample: outbox, updated_at }) = &state.outbox {
             // A queue that can't be read has no line here. A count of zero always means an empty queue.

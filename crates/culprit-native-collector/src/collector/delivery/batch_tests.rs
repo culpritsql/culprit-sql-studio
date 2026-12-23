@@ -254,6 +254,7 @@ pub(super) fn empty_diagnostics_for_version(
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             parent: parent.clone(),
             controller_version,
             step_id,

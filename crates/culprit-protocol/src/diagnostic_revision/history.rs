@@ -133,6 +133,22 @@ fn observed_lifecycle(signal: &impl RevisionSignal) -> DiagnosticLifecycle {
 }
 
 impl<Source, Signal: RevisionSignal, Report, Stages> EpisodeHistory<Source, Signal, Report, Stages> {
+    /// The server's clock can go back. A sample with an earlier time can't extend the incident.
+    pub(super) fn was_seen_after(&self, at: &UtcInstant) -> bool {
+        self.lifecycle != DiagnosticLifecycle::Resolved && self.last_seen_at > *at
+    }
+
+    /// A complete scope without the participant ends the incident even while the server's clock is behind, because the
+    /// collector knows which capture is the later one. Every other proof is only as good as its time.
+    pub fn is_ended_by(&self, proof: &DiagnosticRecoveryProof, at: &UtcInstant) -> bool {
+        self.last_seen_at <= *at
+            || matches!(
+                proof,
+                DiagnosticRecoveryProof::CompleteScope { capture }
+                    if capture.capture.was_taken_after(&self.latest.capture)
+            )
+    }
+
     pub fn observe(&mut self, at: &UtcInstant, reference: &DiagnosticEvidenceRef) -> culprit_model::Result<()> {
         if self.lifecycle == DiagnosticLifecycle::Resolved
             || self.last_seen_at > *at

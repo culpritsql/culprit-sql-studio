@@ -163,6 +163,7 @@ fn diagnostic_evidence_partition(
             records: 1,
             checkpoint_records: 1,
             scope_bindings,
+            refusal: None,
         }),
     };
     (source, vec![row, TelemetryRecord::DiagnosticCheckpoint(checkpoint)])

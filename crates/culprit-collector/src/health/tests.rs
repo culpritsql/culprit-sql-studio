@@ -82,6 +82,25 @@ fn a_diagnosis_that_cannot_be_saved_names_what_moved_and_how_long_it_has_been_pe
 }
 
 #[test]
+fn a_refused_diagnosis_names_its_database_and_the_reason() {
+    use culprit_protocol::DiagnosisRefusal;
+    let health = health();
+    health.refused_diagnosis("orders", &DiagnosisRefusal::ClockWentBack, 1).unwrap();
+    let content = DiagnosisRefusal::Content { rule: Some("diagnostic.history.groups".into()) };
+    health.refused_diagnosis("a \"quoted\" one", &content, 1).unwrap();
+    health.refused_diagnosis("a \"quoted\" one", &content, 3).unwrap();
+    let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+    let lines = metrics.lines().filter(|line| line.contains("diagnosis_refused")).collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            r#"culprit_collector_diagnosis_refused_total{connection="a \"quoted\" one",reason="diagnostic.history.groups"} 3"#,
+            r#"culprit_collector_diagnosis_refused_total{connection="orders",reason="clock-went-back"} 1"#,
+        ]
+    );
+}
+
+#[test]
 fn an_empty_queue_and_a_queue_that_could_not_be_read_look_different() {
     let health = health();
     let waiting = || {

@@ -57,6 +57,7 @@ pub use qualification_types::{
 };
 mod room;
 mod runtime;
+pub(crate) use runtime::RefusedDiagnoses;
 pub use runtime::{CaptureLease, CapturePublication, Outbox, OutboxDelivery};
 pub(crate) mod saved_binding;
 pub use culprit_collector::capture_binding::is_capture_binding_mismatch;

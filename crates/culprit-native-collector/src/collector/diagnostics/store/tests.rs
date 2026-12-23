@@ -20,6 +20,7 @@ mod canonical_rows;
 mod events;
 mod focus;
 mod page_writers;
+mod refused;
 mod request_memory;
 mod retirement;
 mod session_authority;

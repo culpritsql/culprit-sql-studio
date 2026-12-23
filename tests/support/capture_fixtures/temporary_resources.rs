@@ -197,6 +197,7 @@ pub fn temporary_resource_history(partial: bool) -> (CollectionDescription, Vec<
             records: 1,
             checkpoint_records: 1,
             scope_bindings: [(revision.episode.scope.key().unwrap(), revision.episode.scope.clone())].into(),
+            refusal: None,
         }),
     };
     let record = TelemetryRecord::Operational(culprit_core::Observation::sample(

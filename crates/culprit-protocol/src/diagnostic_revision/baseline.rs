@@ -4,8 +4,8 @@ use super::{
     RevisionEpisode, RevisionSignal,
 };
 use crate::{
-    DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticLifecycle, DiagnosticRecoveryProof,
-    collector_fleet::DiagnosticAnalysisIssue, diagnostic_scope::DiagnosticScope, invalid_page,
+    DiagnosisRefusal, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, DiagnosticLifecycle,
+    DiagnosticRecoveryProof, collector_fleet::DiagnosticAnalysisIssue, diagnostic_scope::DiagnosticScope, invalid_page,
 };
 use culprit_model::{Result, UtcInstant};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +21,8 @@ pub struct ObservationBatch<'a, Episode: RevisionEpisode> {
     input: &'a DiagnosticCaptureRef,
     scope: &'a DiagnosticScope<Episode::Source>,
     historical: &'a [Episode],
+    /// The server's clock when the sample was taken.
+    at: &'a UtcInstant,
     analyzed_at: &'a str,
     prior: BTreeMap<&'a str, &'a Episode>,
     active: BTreeMap<String, &'a Episode>,
@@ -39,6 +41,7 @@ where
         historical: &'a [Episode],
         scope: &'a DiagnosticScope<Episode::Source>,
         input: &'a DiagnosticCaptureRef,
+        at: &'a UtcInstant,
         analyzed_at: &'a str,
     ) -> Result<Self>
     where
@@ -68,6 +71,7 @@ where
             input,
             scope,
             historical,
+            at,
             analyzed_at,
             prior,
             active,
@@ -80,12 +84,14 @@ where
     pub fn observe(
         &mut self,
         signal: &Episode::Signal,
-        at: &UtcInstant,
         reference: &DiagnosticEvidenceRef,
         plan: impl FnOnce(&mut Episode, Option<&Episode>) -> Result<()>,
     ) -> Result<()> {
         let before = self.active.get(&signal.key()?).copied();
-        let mut next = self.observed(before, signal, at, reference)?;
+        if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
+            return Ok(());
+        }
+        let mut next = self.observed(before, signal, reference)?;
         plan(&mut next, before)?;
         self.record(next)
     }
@@ -94,7 +100,6 @@ where
         &self,
         before: Option<&Episode>,
         signal: &Episode::Signal,
-        at: &UtcInstant,
         reference: &DiagnosticEvidenceRef,
     ) -> Result<Episode> {
         if !reference.belongs_to(self.input) {
@@ -102,17 +107,21 @@ where
         }
         if let Some(before) = before {
             let mut next = before.clone();
-            next.history_mut().observe(at, reference)?;
+            next.history_mut().observe(self.at, reference)?;
             return Ok(next);
         }
-        Episode::from_history(EpisodeHistory::start(self.scope.clone(), signal.clone(), at.clone(), reference.clone())?)
+        let history = EpisodeHistory::start(self.scope.clone(), signal.clone(), self.at.clone(), reference.clone())?;
+        Episode::from_history(history)
     }
 
     /// The inventory supplies the recovery proof. A change in the selection policy alone only records uncertainty.
     pub fn review_absences(&mut self, assess: impl Fn(&Episode) -> Option<Absence>) -> Result<()> {
+        let refused = self.clock_went_back();
         for episode in self.unobserved() {
             if let Some(absence) = assess(episode) {
-                self.mark_absent(episode, absence.recovery, absence.issue)?;
+                let recovery =
+                    absence.recovery.filter(|proof| !refused && episode.history().is_ended_by(proof, self.at));
+                self.mark_absent(episode, recovery, absence.issue)?;
             }
         }
         Ok(())
@@ -148,11 +157,13 @@ where
         if groups.input() != self.input {
             return Err(invalid_page());
         }
-        let at = groups.observed_at()?;
         groups.check_history(self.historical, self.scope)?;
         for (key, signal, report) in groups.reports() {
             let before = self.active.get(key).copied();
-            let mut episode = self.observed(before, signal, at, report.evidence())?;
+            if before.is_some_and(|episode| episode.history().was_seen_after(self.at)) {
+                continue;
+            }
+            let mut episode = self.observed(before, signal, report.evidence())?;
             episode.history_mut().report = Some(report);
             self.record(episode)?;
         }
@@ -188,13 +199,33 @@ where
         Ok(())
     }
 
-    pub fn finish(self) -> Result<DiagnosticCommit<Episode, Episode::Intent>> {
+    /// The first sample after the clock went back only makes the ongoing incidents uncertain that have a later time. The
+    /// samples after it are diagnosed again. These incidents then end when they are gone, and go on when the clock has
+    /// caught up.
+    fn clock_went_back(&self) -> bool {
+        self.active.values().any(|episode| {
+            let history = episode.history();
+            history.lifecycle == DiagnosticLifecycle::Active && history.was_seen_after(self.at)
+        })
+    }
+
+    pub fn finish(mut self) -> Result<DiagnosticCommit<Episode, Episode::Intent>> {
+        let refusal = self.clock_went_back().then_some(DiagnosisRefusal::ClockWentBack);
+        if refusal.is_some() {
+            let (at, prior) = (self.at, &self.prior);
+            self.revisions.retain(|revision| {
+                prior
+                    .get(revision.episode.history().id.as_str())
+                    .is_some_and(|before| before.history().was_seen_after(at))
+            });
+        }
         let mut current = self.prior;
         for revision in &self.revisions {
             current.insert(revision.episode.history().id.as_str(), &revision.episode);
         }
         let episodes: Vec<_> =
             current.into_values().filter(|episode| episode.checkpoint_identity().is_some()).cloned().collect();
-        DiagnosticCommit::publish(&self.scope.target, self.input, episodes, self.revisions)
+        let commit = DiagnosticCommit::publish(&self.scope.target, self.input, episodes, self.revisions)?;
+        Ok(DiagnosticCommit { refusal, ..commit })
     }
 }

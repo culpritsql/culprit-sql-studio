@@ -216,6 +216,7 @@ fn diagnostic_analysis_time_remains_typed_context_and_never_becomes_a_native_obs
         source_scope_id: manifest.source.captured_range().unwrap().scope_id,
     };
     let description = DiagnosticCaptureDescription {
+        refusal: None,
         controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
         parent,
         step_id: digest(b"step"),

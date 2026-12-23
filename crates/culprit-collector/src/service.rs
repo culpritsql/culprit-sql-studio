@@ -4,7 +4,7 @@ use culprit_model::t;
 use culprit_model::{Error, Result};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
-    DeliveryBacklog, DeliveryEntry, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
+    DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
     HeldCaptures, MonitoringEnrollmentSummary, QuarantineCounts, RangeDomain, RecoveredQuarantine,
 };
 use std::{path::PathBuf, time::Duration};
@@ -42,6 +42,10 @@ pub trait ServiceReporter: Sync {
     /// New work waits until delivery frees room. The error names the limit that was reached. The `_held` captures
     /// don't leave with it.
     fn outbox_full(&self, _error: &Error, _held: HeldCaptures) -> Result<()> {
+        Ok(())
+    }
+    /// Samples of this connection stay in the archive but have no findings.
+    fn diagnosis_refused(&self, _connection: &str, _refusal: &DiagnosisRefusal, _samples: u64) -> Result<()> {
         Ok(())
     }
     /// The archive doesn't answer, or answers again.

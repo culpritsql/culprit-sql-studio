@@ -460,6 +460,7 @@ fn export_protocol_declarations() {
     DiagnosticRecoveryProof::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticScope::<()>::export(&config).unwrap();
     crate::diagnostic_scope::DiagnosticPopulation::<()>::export(&config).unwrap();
+    DiagnosisRefusal::export(&config).unwrap();
     DiagnosticAnalysisStatus::export(&config).unwrap();
     DiagnosticCaptureDescription::<()>::export(&config).unwrap();
     source_read::SourceReadExecutionScope::<()>::export(&config).unwrap();

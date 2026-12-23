@@ -25,12 +25,16 @@ use std::{path::Path, sync::Arc};
 /// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
+/// How many samples ended without findings, by connection and reason. The rules in our code bound the reasons.
+pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, culprit_protocol::DiagnosisRefusal), u64>;
+
 pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     root: Arc<Path>,
     room: Room,
     stale_input: StaleSlot,
+    refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -41,6 +45,7 @@ pub struct OutboxDelivery {
     pub(super) root: Arc<Path>,
     room: Room,
     stale_input: StaleSlot,
+    refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -122,6 +127,7 @@ impl Outbox {
             root,
             room: Room::default(),
             stale_input: StaleSlot::new(None),
+            refused_diagnoses: Default::default(),
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
@@ -136,6 +142,9 @@ impl Outbox {
         self.stale_input.send_replace(input.map(|(observation, moved)| {
             (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
         }));
+    }
+    pub(crate) fn refused_diagnosis(&self, connection: String, refusal: culprit_protocol::DiagnosisRefusal) {
+        self.refused_diagnoses.send_modify(|refused| *refused.entry((connection, refusal)).or_default() += 1);
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -162,6 +171,7 @@ impl Outbox {
             root: self.root.clone(),
             room: self.room.clone(),
             stale_input: self.stale_input.clone(),
+            refused_diagnoses: self.refused_diagnoses.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -408,6 +418,9 @@ impl OutboxDelivery {
     #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
+    }
+    pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
+        self.refused_diagnoses.borrow().clone()
     }
     /// The input that analysis can't get past, until a turn does.
     pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {

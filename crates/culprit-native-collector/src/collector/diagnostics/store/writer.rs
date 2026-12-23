@@ -12,7 +12,8 @@ use culprit_protocol::{
     diagnostic_revision::RevisionEvidence,
 };
 mod originals;
-use culprit_protocol::DiagnosticEvidenceRef;
+use culprit_core::collector_diagnostics::Diagnosis;
+use culprit_protocol::{DiagnosisRefusal, DiagnosticEvidenceRef};
 use originals::CommitOriginals;
 use std::collections::HashSet;
 
@@ -119,11 +120,43 @@ impl Files {
         input: DiagnosticInput,
         update: DiagnosticUpdate,
     ) -> Result<HistoryStep<CaptureIdentity>> {
+        match self.commit(&input, &update.into())? {
+            Commit::Refused(error) => Err(error),
+            Commit::Step(step) => Ok(step),
+        }
+    }
+
+    /// A diagnosis over a fixed limit would be over it at every try, so its input ends without findings instead.
+    pub(crate) fn commit_or_refuse(
+        &mut self,
+        input: &DiagnosticInput,
+        mut diagnosis: Diagnosis,
+    ) -> Result<HistoryStep<Option<DiagnosisRefusal>>> {
+        let step = match self.commit(input, &diagnosis)? {
+            Commit::Step(step) => step,
+            Commit::Refused(error) if diagnosis.refusal.is_some() => return Err(error),
+            Commit::Refused(error) => {
+                let at = diagnosis.update.analyzed_at;
+                diagnosis = crate::collector::diagnostics::refuse(input, &error, at.as_str())?;
+                match self.commit(input, &diagnosis)? {
+                    Commit::Step(step) => step,
+                    Commit::Refused(error) => return Err(error),
+                }
+            }
+        };
+        Ok(match step {
+            HistoryStep::Saved(_) => HistoryStep::Saved(diagnosis.refusal),
+            HistoryStep::Stale(moved) => HistoryStep::Stale(moved),
+        })
+    }
+
+    fn commit(&mut self, input: &DiagnosticInput, diagnosis: &Diagnosis) -> Result<Commit> {
+        let update = &diagnosis.update;
         self.finish_leftovers()?;
         let existing = self
             .journal
             .with_conn(|conn| stored::existing_step(conn, &input.parent.capture.observation_id, &update.step_id))?;
-        let replay_digest = replay_digest(&update)?;
+        let replay_digest = replay_digest(update)?;
         let retry = if let Some(stored) = existing {
             if !valid_digest(&stored.update_digest) || stored.update_digest != replay_digest {
                 return Err(locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.replay_digest"));
@@ -134,12 +167,12 @@ impl Files {
                 if !receipt.is_valid() || receipt.capture.observation_id != id {
                     return Err(locate_error!(integrity()));
                 }
-                return Ok(HistoryStep::Saved(receipt.capture));
+                return Ok(Commit::Step(HistoryStep::Saved(receipt.capture)));
             }
             let capture = self.journal.capture(&id)?;
             if capture.state == OutboxCaptureState::Ready {
                 self.validated(&id)?;
-                return Ok(HistoryStep::Saved(capture.identity));
+                return Ok(Commit::Step(HistoryStep::Saved(capture.identity)));
             }
             if capture.state == OutboxCaptureState::Capturing {
                 return Err(locate_error!(problem(OutboxProblem::RecoveryRequired)));
@@ -149,13 +182,15 @@ impl Files {
             None
         };
         let current = self.diagnostic_input(&input.parent.capture.observation_id, input.controller_version)?;
-        if let Some(moved) = moved_history(&current, &input)? {
-            return Ok(HistoryStep::Stale(moved));
+        if let Some(moved) = moved_history(&current, input)? {
+            return Ok(Commit::Step(HistoryStep::Stale(moved)));
         }
-        let originals = self.validate_diagnostic_update(current, &input, &update)?;
+        let (request, parts) = match sized(input, update) {
+            Err(error) => return Ok(Commit::Refused(error)),
+            Ok(sized) => sized,
+        };
+        let originals = self.validate_diagnostic_update(current, input, update)?;
         let controller_target = input.controller_target()?.clone();
-        let request = diagnostic_request(&input, &update, &controller_target)?;
-        let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
         let binding = self
             .inherited_binding(originals)?
             // An allocation-only attempt is useful in trusted history but cannot convey saved-route authority.
@@ -186,9 +221,10 @@ impl Files {
                     .chain(update.revisions.iter().map(|revision| &revision.episode.scope))
                     .map(|scope| Ok((scope.key()?, scope.clone())))
                     .collect::<Result<_>>()?,
+                refusal: diagnosis.refusal.clone(),
             }),
         };
-        let encoded_update = encode(&update)?;
+        let encoded_update = encode(update)?;
         let reservation = self.reserve_local_bound(&input.connection, &request, binding.as_ref(), |tx, identity| {
             stored::enroll_step(
                 tx,
@@ -233,7 +269,7 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         self.finish(reservation)?;
-        Ok(HistoryStep::Saved(identity))
+        Ok(Commit::Step(HistoryStep::Saved(identity)))
     }
 
     fn validate_diagnostic_update(
@@ -247,14 +283,10 @@ impl Files {
         let acknowledged = self.journal.with_conn(|conn| {
             stored::acknowledged(conn, &input.parent.capture.observation_id, input.controller_version)
         })?;
-        // A later investigation advances one episode from an acknowledged baseline. Closed siblings from that
-        // same baseline still authenticate its input, but only the episodes being revised belong to this commit.
-        let revised = acknowledged
-            .then(|| update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>());
-        let expected_history = input
-            .historical_episodes
-            .iter()
-            .filter(|prior| revised.as_ref().is_none_or(|ids| ids.contains(prior.id.as_str())));
+        // Closed incidents still authenticate the input, but only those that this update continues belong to it. A later
+        // investigation continues one of them, and a sample from before their last sighting none.
+        let revised = update.revisions.iter().map(|revision| revision.episode.id.as_str()).collect::<BTreeSet<_>>();
+        let expected_history = input.historical_episodes.iter().filter(|prior| revised.contains(prior.id.as_str()));
         if !update.historical_episodes.iter().eq(expected_history) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
@@ -287,15 +319,16 @@ impl Files {
             };
         let original_frame = paired_original.as_ref().map(DiagnosticInput::activity_frame).transpose()?;
         let mut recovery_frame = None;
-        let original_source = if diagnostic_original_source_kind(&current.source).is_some() {
-            Some(
-                DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
-                    .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
-                    .with_counter_predecessors(&current.counter_predecessors)?,
-            )
-        } else {
-            None
-        };
+        let original_source =
+            if !update.revisions.is_empty() && diagnostic_original_source_kind(&current.source).is_some() {
+                Some(
+                    DiagnosticOriginalEvidence::new(&current.source, &current.parent, &current.original_rows())?
+                        .with_replication_history(current.checkpoint.as_ref(), &current.replication_predecessors)?
+                        .with_counter_predecessors(&current.counter_predecessors)?,
+                )
+            } else {
+                None
+            };
         for revision in &update.revisions {
             let source_read_result = revision
                 .investigation
@@ -513,6 +546,33 @@ impl Files {
     }
 }
 
+enum Commit {
+    Step(HistoryStep<CaptureIdentity>),
+    /// The diagnosis is over a fixed limit, and nothing was reserved for it.
+    Refused(Error),
+}
+
+/// Room for what the file adds to each row. The encoder still admits every final row.
+const ENVELOPE_ALLOWANCE_BYTES: usize = 2048;
+
+/// What the diagnosis needs beside its evidence. It reads nothing, so an error is about the diagnosis alone.
+fn sized(
+    input: &DiagnosticInput,
+    update: &DiagnosticUpdate,
+) -> Result<(CollectionRequest, Vec<DiagnosticCheckpointPart>)> {
+    let size = culprit_model::serialization::json_size;
+    if size(update, stored::MAX_UPDATE_BYTES).is_err() || size(&update.checkpoint, MAX_CHECKPOINT_BYTES).is_err() {
+        return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.size"));
+    }
+    let request = diagnostic_request(input, update, input.controller_target()?)?;
+    let page = (request.budget.page_bytes as usize).saturating_sub(ENVELOPE_ALLOWANCE_BYTES);
+    if update.revisions.iter().any(|revision| size(revision, page).is_err()) {
+        return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.commit.revision_size"));
+    }
+    let parts = checkpoint_parts(&update.checkpoint, &request.budget)?;
+    Ok((request, parts))
+}
+
 pub(super) fn checkpoint_parts(
     checkpoint: &DiagnosticCheckpoint,
     budget: &CollectionBudget,
@@ -527,8 +587,6 @@ pub(super) fn checkpoint_parts(
         parts: MAX_DIAGNOSTIC_EPISODES as u32,
         episodes: vec![],
     };
-    // Reserve bounded envelope space; the actual ObservationFiles encoder still admits every final row.
-    const ENVELOPE_ALLOWANCE_BYTES: usize = 2048;
     let limit =
         (budget.page_bytes as usize).checked_sub(ENVELOPE_ALLOWANCE_BYTES).ok_or_else(|| locate_error!(integrity()))?;
     for episode in &checkpoint.episodes {

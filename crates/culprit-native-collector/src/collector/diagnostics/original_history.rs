@@ -7,33 +7,38 @@ use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
 use tokio_util::sync::CancellationToken;
 
+/// The native groups whose earlier incidents this input still has to find. Nothing is read for it.
+pub(super) fn groups(input: &DiagnosticInput) -> Result<Vec<String>> {
+    if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
+        return Ok(Vec::new());
+    }
+    let keys = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &input.original_rows())?.group_keys()?;
+    if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
+        return Err(locate_error!(DeliveryProblem::Capacity.error(), "diagnostic.history.groups"));
+    }
+    Ok(keys)
+}
+
 pub(super) async fn reconcile(
     outbox: &mut Outbox,
     input: Box<DiagnosticInput>,
+    groups: Vec<String>,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &CancellationToken,
 ) -> Result<Option<HistoryStep<Box<DiagnosticInput>>>> {
     if diagnostic_original_source_kind(&input.source).is_none() || input.original_history.is_some() {
         return Ok(Some(HistoryStep::Saved(input)));
     }
-    let operation = Box::pin(reconcile_originals(outbox, &input, recovery));
+    let operation = Box::pin(reconcile_originals(outbox, &input, groups, recovery));
     read_recovery(operation, cancellation).await.map_err(deferred)
 }
 
 async fn reconcile_originals(
     outbox: &mut Outbox,
     input: &DiagnosticInput,
+    keys: Vec<String>,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<HistoryStep<Box<DiagnosticInput>>> {
-    let rows = input
-        .rows
-        .iter()
-        .map(|row| DiagnosticOriginalRow { reference: &row.reference, record: &row.row.record })
-        .collect::<Vec<_>>();
-    let keys = DiagnosticOriginalEvidence::new(&input.source, &input.parent, &rows)?.group_keys()?;
-    if keys.len() > MAX_ORIGINAL_HISTORY_LOOKUP_GROUPS {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
-    }
     let witness = outbox.original_history_witness().await?;
     let mut reconciled = outbox.local_original_groups(&keys).await?;
     let missing =
@@ -79,11 +84,13 @@ mod storage_tests {
     type Args = (
         &'static mut Outbox,
         &'static DiagnosticInput,
+        Vec<String>,
         Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     );
     type CallerArgs = (
         &'static mut Outbox,
         Box<DiagnosticInput>,
+        Vec<String>,
         Option<&'static dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
         &'static CancellationToken,
     );
@@ -100,8 +107,8 @@ mod storage_tests {
     fn actual_reconciliation_future_and_output_types_bound_the_unpolled_construction_storage() {
         // These are the actual concrete future types and outputs, not Pin<Box<_>> or dyn handles.
         // No reference is fabricated and neither constructor closure is invoked or future polled.
-        let inner = storage(|args: Args| reconcile_originals(args.0, args.1, args.2));
-        let caller = storage(|args: CallerArgs| reconcile(args.0, args.1, args.2, args.3));
+        let inner = storage(|args: Args| reconcile_originals(args.0, args.1, args.2, args.3));
+        let caller = storage(|args: CallerArgs| reconcile(args.0, args.1, args.2, args.3, args.4));
         eprintln!(
             "Original history storage: inner={}B caller={}B outputs={}B/{}B body={}B",
             inner.0,

@@ -64,7 +64,7 @@ pub fn observe_diagnostic_activity(
     let native = frame.native();
     let at = culprit_model::UtcInstant::parse(&native.at).map_err(|_| culprit_model::locate_error!(invalid()))?;
     let scope = source.diagnostic_scope()?;
-    let mut batch = Baseline::admit(previous, &[], &scope, input, analyzed_at)?;
+    let mut batch = Baseline::admit(previous, &[], &scope, input, &at, analyzed_at)?;
     let mut focuses = Vec::new();
     let classified = ActivityEvidence::select_frame(&frame, policy)?;
     let uncertain_blocking = ActivityEvidence::context_for_frame(&frame, &classified.uncertain);
@@ -83,7 +83,7 @@ pub fn observe_diagnostic_activity(
             policy,
             source.target.engine(),
         ) {
-            batch.observe(&signal, &at, row.reference, |episode, before| {
+            batch.observe(&signal, row.reference, |episode, before| {
                 match episode.plan_focus(source, row.observation, row.reference)? {
                     DiagnosticFocusPlan::Ready(focus) => focuses.push((episode.id.clone(), *focus)),
                     DiagnosticFocusPlan::Unavailable(issue) if before.is_none() => {

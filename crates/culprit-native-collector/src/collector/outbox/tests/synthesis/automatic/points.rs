@@ -942,6 +942,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             parent,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             step_id: step.clone(),

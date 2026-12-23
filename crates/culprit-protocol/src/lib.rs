@@ -52,7 +52,7 @@ mod delivery;
 mod diagnostic_capture;
 mod diagnostic_inputs;
 pub use diagnostic_capture::{
-    CheckpointEpisode, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
+    CheckpointEpisode, DiagnosisRefusal, DiagnosticAnalysisStatus, DiagnosticCaptureDescription, DiagnosticCheckpoint,
     DiagnosticCheckpointPart, DiagnosticInputIneligibility, DiagnosticInputQualification, DiagnosticLifecycle,
     DiagnosticRecoveryProof, DiagnosticScopeKey,
 };

@@ -41,6 +41,7 @@ fn derived_page_and_whole_output_limits_reject_before_appending_the_oversized_pa
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+                refusal: None,
                 parent: parent.clone(),
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 step_id: step_id.clone(),

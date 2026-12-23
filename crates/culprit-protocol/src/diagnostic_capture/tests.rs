@@ -29,6 +29,7 @@ fn scope_keys_survive_round_trip_but_cannot_be_substituted() {
     let scope = Scope("original".into());
     let key = scope.scope_key().unwrap();
     let original = DiagnosticCaptureDescription {
+        refusal: None,
         controller_version: 1,
         parent: parent(),
         step_id: digest(b"step"),

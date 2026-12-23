@@ -837,6 +837,7 @@ async fn revision_capture() -> EvidenceCapture {
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: revision.controller_version,
             parent: parent.clone(),
             step_id: digest(b"retained-revision-step"),

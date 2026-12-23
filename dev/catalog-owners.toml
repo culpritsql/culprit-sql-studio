@@ -1808,6 +1808,8 @@ keys = [
   "outbox.bytes_full",
   "outbox.capacity",
   "outbox.captures_full",
+  "outbox.diagnosis_refused_clock",
+  "outbox.diagnosis_refused_content",
   "outbox.unconfirmed",
   "outbox.integrity",
   "outbox.invalid_limits",

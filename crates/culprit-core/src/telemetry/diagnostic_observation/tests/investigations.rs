@@ -805,3 +805,15 @@ fn builtin_admission_retains_the_exact_original_scope_and_caller_limits_without_
     assert!(!intent.matches_episode(&foreign));
     assert!(std::mem::size_of::<RecipeExecutionAdmission>() <= 128, "actual authority enum storage must stay bounded");
 }
+
+#[test]
+fn a_result_that_cannot_be_used_ends_its_question_without_an_answer() {
+    let (scenario, at) = (scenario(), "2020-01-01T01:00:00Z");
+    let intent = scenario.intent();
+    let unanswered = scenario.episode.leave_unanswered(&intent, at).unwrap().unwrap().episode;
+    assert_eq!(unanswered.analysis, DiagnosticAnalysisStatus::Unresolved);
+    assert_eq!(unanswered.issue, Some(DiagnosticAnalysisIssue::EvidenceUnavailable));
+    assert_eq!((&unanswered.lifecycle, &unanswered.latest), (&scenario.episode.lifecycle, &scenario.episode.latest));
+    assert!(!unanswered.has_owed_question());
+    assert!(unanswered.leave_unanswered(&intent, at).unwrap().is_none());
+}

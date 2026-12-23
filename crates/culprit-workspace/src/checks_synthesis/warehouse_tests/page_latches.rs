@@ -117,6 +117,7 @@ async fn seal_diagnostics(episode: DiagnosticEpisode, seq: u64) -> EvidenceCaptu
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent,
             step_id: digest(format!("page-latch-step-{seq}").as_bytes()),

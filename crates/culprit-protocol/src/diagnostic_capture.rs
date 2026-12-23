@@ -207,6 +207,28 @@ pub trait DiagnosticScopeKey: PartialEq {
     fn scope_key(&self) -> Result<String>;
 }
 
+/// Why the diagnosis of a sample ended without findings. The sample itself stays in the archive.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model)]
+pub enum DiagnosisRefusal {
+    /// The server's clock was behind the last sighting of an ongoing incident.
+    ClockWentBack,
+    /// The content broke a rule of the analysis.
+    Content { rule: Option<String> },
+}
+
+impl DiagnosisRefusal {
+    /// A stable name for logs and metrics.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::ClockWentBack => "clock-went-back",
+            Self::Content { rule } => rule.as_deref().unwrap_or("unknown"),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -222,6 +244,9 @@ pub struct DiagnosticCaptureDescription<Scope> {
     /// Private recovery bindings for every native scope referenced by this update, including older epochs.
     /// Warehouse projections expose only these keys; exact native identities remain authenticated here.
     pub scope_bindings: BTreeMap<String, Scope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<DiagnosisRefusal>,
 }
 impl<Scope: DiagnosticScopeKey> DiagnosticCaptureDescription<Scope> {
     pub fn accepts_scope(&self, scope: &Scope) -> bool {

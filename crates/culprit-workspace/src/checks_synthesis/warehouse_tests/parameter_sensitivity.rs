@@ -455,6 +455,7 @@ async fn synthesize_scalar_episode(case: ScalarCase, seq_base: u64) -> DerivedDi
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+            refusal: None,
             controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
             parent: basis.capture_ref(),
             step_id: digest(format!("scalar-parameter-step-{seq_base}").as_bytes()),
@@ -781,6 +782,7 @@ async fn recycled_incarnations_vanished_plans_and_compilation_followups_preserve
             source: DIAGNOSTICS_SOURCE.into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {
+                refusal: None,
                 controller_version: DIAGNOSTIC_CONTROLLER_VERSION,
                 parent: basis.capture_ref(),
                 step_id: digest(format!("compilation-followup-step-{seq}").as_bytes()),

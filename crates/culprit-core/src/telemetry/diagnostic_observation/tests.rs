@@ -106,9 +106,21 @@ fn frame_for(
     engine: EngineId,
     port: u16,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    frame_at(sequence, sequence, rows, complete, engine, port)
+}
+
+/// The server's clock doesn't have to agree with the order of the captures.
+fn frame_at(
+    minute: u64,
+    sequence: u64,
+    rows: Vec<ActivityObservation>,
+    complete: bool,
+    engine: EngineId,
+    port: u16,
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
     let owner = crate::test_support::engine(&roster, &engine);
-    let at = format!("2020-01-01T00:{:02}:00Z", sequence);
+    let at = format!("2020-01-01T00:{minute:02}:00Z");
     let source = CollectionDescription {
         partition: culprit_protocol::SourcePartition::Target,
         target: DatabaseIdentity::server(engine.clone(), "app", "fixture.invalid", port, Some("native-db".into()))
@@ -176,6 +188,7 @@ fn analyze_capture(
         replication_predecessors: &[],
     }
     .analyze(&ActivityPolicy::default(), "2020-01-01T01:00:00Z")
+    .map(|diagnosis| diagnosis.update)
 }
 
 fn observe(
@@ -198,9 +211,10 @@ fn the_observation_batch_rejects_a_valid_row_from_another_capture_before_plannin
     let episode = &observed.checkpoint.episodes[0];
     let (_, other, _) = frame(2, vec![actor()], true);
     for input in [&source.1, &other] {
-        let mut batch = super::Baseline::admit(None, &[], &episode.scope, input, "2020-01-01T01:00:00Z").unwrap();
+        let at = &episode.first_seen_at;
+        let mut batch = super::Baseline::admit(None, &[], &episode.scope, input, at, "2020-01-01T01:00:00Z").unwrap();
         let mut planned = false;
-        let result = batch.observe(&episode.signal, &episode.first_seen_at, &episode.first, |_, _| {
+        let result = batch.observe(&episode.signal, &episode.first, |_, _| {
             planned = true;
             Ok(())
         });
@@ -545,6 +559,56 @@ fn recovery_keeps_original_evidence_and_pending_analysis_and_recurrence_is_a_new
     let active =
         recurrence.checkpoint.episodes.iter().find(|episode| episode.lifecycle == DiagnosticLifecycle::Active).unwrap();
     assert_ne!(active.id, episode.id);
+}
+
+/// The minute on the server's clock, the place in the collector's order, and the sessions.
+fn sample_at(
+    minute: u64,
+    sequence: u64,
+    sessions: &[&str],
+) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let rows = sessions.iter().map(|session| {
+        let mut row = actor();
+        row.key.session.id = (*session).into();
+        row
+    });
+    frame_at(minute, sequence, rows.collect(), true, culprit_portable_roster::engine_ids::MSSQL, 1433)
+}
+
+#[test]
+fn a_clock_that_goes_back_changes_no_incident_and_the_next_sample_is_diagnosed_while_it_is_still_behind() {
+    let first = observe(&sample_at(10, 1, &["50"]), None);
+    let [open] = &first.checkpoint.episodes[..] else { panic!("one incident") };
+    let refused = observe(&sample_at(4, 2, &["50", "60"]), Some(&first.checkpoint));
+    assert_eq!(refused.refusal, Some(culprit_protocol::DiagnosisRefusal::ClockWentBack));
+    let [left] = &refused.checkpoint.episodes[..] else { panic!("the refused sample opens nothing") };
+    assert_eq!(left.lifecycle, DiagnosticLifecycle::Uncertain);
+    assert_eq!((&left.id, &left.latest, &left.last_seen_at), (&open.id, &open.latest, &open.last_seen_at));
+
+    let next = observe(&sample_at(5, 3, &["50", "60"]), Some(&refused.checkpoint));
+    assert_eq!(next.refusal, None);
+    let of_first = |episodes: &[DiagnosticEpisode]| episodes.iter().find(|episode| episode.id == open.id).cloned();
+    assert_eq!(next.checkpoint.episodes.len(), 2, "the other incident opens although the clock is behind");
+    assert_eq!(of_first(&next.checkpoint.episodes).as_ref(), Some(left));
+
+    let caught_up = observe(&sample_at(11, 4, &["50", "60"]), Some(&next.checkpoint));
+    let same = of_first(&caught_up.checkpoint.episodes).unwrap();
+    assert_eq!(same.lifecycle, DiagnosticLifecycle::Active);
+    assert!(same.last_seen_at > open.last_seen_at);
+}
+
+#[test]
+fn an_incident_that_is_gone_ends_although_the_clock_never_catches_up() {
+    let first = observe(&sample_at(10, 2, &["50"]), None);
+    let refused = observe(&sample_at(4, 3, &[]), Some(&first.checkpoint));
+    assert_eq!(refused.checkpoint.episodes.len(), 1);
+    let next = observe(&sample_at(5, 4, &[]), Some(&refused.checkpoint));
+    let [ended] = &next.revisions[..] else { panic!("one incident ends") };
+    assert_eq!(ended.episode.id, first.checkpoint.episodes[0].id);
+    assert_eq!(ended.episode.lifecycle, DiagnosticLifecycle::Resolved);
+    // A sample that was also collected earlier proves nothing.
+    let earlier = observe(&sample_at(5, 1, &[]), Some(&refused.checkpoint));
+    assert_eq!(earlier.checkpoint.episodes[0].lifecycle, DiagnosticLifecycle::Uncertain);
 }
 
 #[test]
@@ -1000,6 +1064,7 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
     part.id = part.expected_id().unwrap();
     let episode_scope = &revision.episode.scope;
     let header = DiagnosticCaptureDescription {
+        refusal: None,
         controller_version: part.controller_version,
         parent: part.input.clone(),
         step_id: digest(b"step"),

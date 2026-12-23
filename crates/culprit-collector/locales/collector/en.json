@@ -73,6 +73,8 @@
   "outbox.bytes_full": "The telemetry outbox has reached its byte limit.",
   "outbox.capacity": "This entry exceeds a fixed limit of the telemetry outbox.",
   "outbox.captures_full": "The telemetry outbox has reached its capture limit.",
+  "outbox.diagnosis_refused_clock": "The server clock of {connection} went back. This sample stays in the archive but changes no incident. Ongoing incidents continue once the clock has caught up.",
+  "outbox.diagnosis_refused_content": "A sample of {connection} could not be analyzed (rule {rule}). It stays in the archive without a diagnosis.",
   "outbox.integrity": "The telemetry outbox failed integrity checks. Inspect its retained files before collecting again.",
   "outbox.invalid_limits": "Outbox limits must allow 1 MiB to 1 TiB and between 1 and 10,000 captures.",
   "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",

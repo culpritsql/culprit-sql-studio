@@ -195,7 +195,8 @@ impl DiagnosticOriginalEvidence {
         if previous.is_some_and(|checkpoint| checkpoint.target != self.scope.target) {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let batch = Baseline::admit(previous, historical, &self.scope, self.groups.input(), analyzed_at)?;
+        let (input, at) = (self.groups.input(), self.groups.observed_at()?);
+        let batch = Baseline::admit(previous, historical, &self.scope, input, at, analyzed_at)?;
         Ok(batch.originals(&self.groups, |trigger| self.pressure.as_ref()?.recovery(trigger))?.with_focuses(Vec::new()))
     }
 }
