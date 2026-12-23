@@ -30,6 +30,7 @@ pub(super) struct Backend {
     pub(super) database: Mutex<DatabaseIdentity>,
     pub(super) target_override: Mutex<Option<CollectionTarget>>,
     pub(super) resource_bounds: Mutex<Option<(String, String)>>,
+    pub(super) observed_at: Mutex<String>,
     pub(super) status: Mutex<CollectionStatus>,
     pub(super) state_sources: Mutex<Option<Vec<StateSourceCoverage>>>,
     pub(super) reference_coverage: Mutex<ReferenceCoverage>,
@@ -75,6 +76,7 @@ impl Backend {
             )),
             target_override: Mutex::new(None),
             resource_bounds: Mutex::new(None),
+            observed_at: Mutex::new("2026-11-10T12:00:00Z".into()),
             status: Mutex::new(CollectionStatus::Complete),
             state_sources: Mutex::new(None),
             reference_coverage: Mutex::new(
@@ -188,7 +190,7 @@ impl FleetBackend<BuiltinCaptureFiles> for Backend {
                     SourceObservation::retained_samples(SampleHistoryDescription {
                         from: from.clone(),
                         until: until.clone(),
-                        observed_at: "2026-11-10T12:00:00Z".into(),
+                        observed_at: self.observed_at.lock().unwrap().clone(),
                         available_from: Some(available_from),
                         available_until: Some(available_until),
                         expected_samples: 0,

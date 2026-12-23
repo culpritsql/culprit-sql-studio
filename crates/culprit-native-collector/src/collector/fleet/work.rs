@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 mod progress;
+mod retained;
 use progress::Refusal;
+use retained::Retained;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +32,8 @@ pub struct Checkpoint {
     pub(super) last_until: Option<String>,
     pub(super) pending: Option<CollectionRequest>,
     pub(super) pending_gap: Option<TelemetryRange>,
+    /// What the source last said about how far back its resource history reaches.
+    pub(super) retained: Option<Retained>,
     pub(super) history: Option<history::Scan>,
     pub(super) recent: history::Reconciliations,
 }
@@ -104,7 +108,11 @@ pub(super) async fn execute(
     };
     let on_complete = progress.on_complete();
     journal.save_progress(&job.key, &progress.next, progress.durable_gaps).await?;
-    completed_for(job.into(), capture, backend.source_work(), progress.event_gap, on_complete)
+    let mut result = completed_for(job.into(), capture, backend.source_work(), progress.event_gap, on_complete)?;
+    if let Some(expired) = progress.expired {
+        result.outcome = expired;
+    }
+    Ok(result)
 }
 
 impl Checkpoint {
@@ -246,6 +254,7 @@ pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     mod checkpoints;
+    mod expiry;
 
     use culprit_model::{
         error::DatabaseFailure,

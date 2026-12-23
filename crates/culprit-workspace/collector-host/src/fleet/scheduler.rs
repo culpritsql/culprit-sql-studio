@@ -84,6 +84,11 @@ pub enum Outcome {
     /// The outbox was full, so nothing was attempted. The job keeps its turn and its source owes no rest.
     NoRoom,
     Failed,
+    /// Part of the source's history was gone before it was read. The next window is past it, so this is progress.
+    /// `resume` asks for what survives soon.
+    Expired {
+        resume: bool,
+    },
     Pressure,
     Skipped {
         more: bool,
@@ -146,7 +151,9 @@ impl Outcome {
 
     fn kind(&self) -> OutcomeKind {
         match self {
-            Self::Complete | Self::More | Self::ContinueBatch | Self::FocusedComplete { .. } => OutcomeKind::Complete,
+            Self::Complete | Self::More | Self::ContinueBatch | Self::Expired { .. } | Self::FocusedComplete { .. } => {
+                OutcomeKind::Complete
+            }
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
             Self::ReadUnavailable | Self::FocusedRetry { reason: FocusRetry::ReadUnavailable, .. } => {
                 OutcomeKind::ReadUnavailable
@@ -588,7 +595,7 @@ impl<N> ScheduledJob<N> {
         if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
             return Duration::ZERO;
         }
-        if self.continuation {
+        if self.continuation || matches!(outcome, Outcome::Expired { resume: true }) {
             return cadence::CONTINUATION_DELAY;
         }
         failure_delay(self.job.schedule.every_seconds, self.failures) + jitter(&self.job, self.attempts)

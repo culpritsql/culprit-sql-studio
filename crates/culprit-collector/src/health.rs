@@ -5,6 +5,7 @@ mod synthesis;
 #[doc(hidden)]
 pub mod tests;
 use crate::service::{GroupWait, WaitReason};
+use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
@@ -12,10 +13,11 @@ use culprit_model::plan::digest;
 use culprit_model::{
     Result,
     error::{ErrorDiagnostic, FailureClass, StorageCode},
+    parse_utc_instant,
 };
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
-    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts,
+    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, TelemetryRange,
 };
 pub use http::HealthServer;
 use std::{
@@ -24,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// The maximum inventory has 32,768 schedules. Each can expose eight bounded, hashed-label metric lines.
+// The maximum inventory has 32,768 schedules. Each can expose ten bounded, hashed-label metric lines.
 const MAX_METRICS_BYTES: usize = 64 * 1024 * 1024;
 // Limit the labeled series even when a peer sends many valid-looking locators.
 const MAX_FAILURE_DIAGNOSTICS: usize = 2_048;
@@ -80,6 +82,8 @@ struct Schedule {
     attempts: u64,
     complete: u64,
     incomplete: u64,
+    lost_seconds: u64,
+    lost_until: Option<DateTime<Utc>>,
 }
 impl Schedule {
     fn record(&mut self, event: &FleetCollectionEvent, now: Instant) {
@@ -99,10 +103,25 @@ impl Schedule {
             }
             CollectionStatus::Incomplete(stopped) => {
                 self.incomplete = self.incomplete.saturating_add(1);
-                if *stopped != CollectionStop::SourceNotReady {
+                // An expired window is a loss, not a failure. The schedule has moved past it.
+                let expired = *stopped == CollectionStop::RetentionGap && event.gap.is_some();
+                if *stopped != CollectionStop::SourceNotReady && !expired {
                     self.last_failed = true;
                 }
             }
+        }
+        if let Some(gap) = &event.gap {
+            self.lose(gap);
+        }
+    }
+    /// The attempts of one window repeat its gap, so only what lies past the last one is new.
+    fn lose(&mut self, gap: &TelemetryRange) {
+        let TelemetryRange::TimeWindow { from, until } = gap else { return };
+        let (Ok(from), Ok(until)) = (parse_utc_instant(from), parse_utc_instant(until)) else { return };
+        let from = self.lost_until.map_or(from, |counted| from.max(counted));
+        if from < until {
+            self.lost_seconds = self.lost_seconds.saturating_add((until - from).num_seconds().unsigned_abs());
+            self.lost_until = Some(until);
         }
     }
     fn overdue(&self, now: Instant, started: Instant) -> bool {
@@ -165,6 +184,8 @@ impl CollectorHealth {
                     attempts: 0,
                     complete: 0,
                     incomplete: 0,
+                    lost_seconds: 0,
+                    lost_until: None,
                 },
             );
             Ok(())
@@ -298,6 +319,7 @@ impl CollectorHealth {
                 ("attempts_total", schedule.attempts),
                 ("completed_operations_total", schedule.complete),
                 ("incomplete_operations_total", schedule.incomplete),
+                ("lost_history_seconds_total", schedule.lost_seconds),
                 ("failed", u64::from(failed)),
                 ("overdue", u64::from(overdue)),
             ] {

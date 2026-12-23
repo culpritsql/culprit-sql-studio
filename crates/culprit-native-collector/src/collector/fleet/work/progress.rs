@@ -1,7 +1,7 @@
 //! Decide progress from the exact journaled request and a settled scheduled capture.
 //! Query history has its own discovery cursor and interval receipts.
 
-use super::{Checkpoint, Job, Outcome, state_failed};
+use super::{Checkpoint, Job, Outcome, Retained, parse_time, state_failed};
 use chrono::{DateTime, Utc};
 use culprit_core::telemetry::{CollectionManifest, CollectionRequest, CollectionSelection, TelemetryCollection};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::CollectionStop, locate_error, plan::digest};
@@ -9,9 +9,11 @@ use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, TelemetryRang
 
 pub(super) struct Progress {
     pub(super) next: Checkpoint,
-    /// The event carries the requested window when it expired. The journal keeps both causes.
+    /// Everything that this step gave up, as one range. The journal keeps the causes apart.
     pub(super) event_gap: Option<TelemetryRange>,
     pub(super) durable_gaps: Vec<FleetGap>,
+    /// Set when the window had expired before this capture could read it.
+    pub(super) expired: Option<Outcome>,
 }
 
 impl Progress {
@@ -51,24 +53,60 @@ impl Checkpoint {
         let gap = |range: &TelemetryRange, reason| {
             record_gap(job, range, reason, &manifest.capture, now).map_err(Refusal::Checkpoint)
         };
+        let after_expiry = self.retained.as_ref().is_some_and(|before| before.expired.is_some());
         let mut durable_gaps = Vec::new();
         let mut event_gap = self.pending_gap.clone();
         if let Some(range) = &event_gap {
-            durable_gaps.push(gap(range, FleetGapReason::BackfillLimit)?);
+            let reason = if after_expiry { FleetGapReason::NativeRetention } else { FleetGapReason::BackfillLimit };
+            durable_gaps.push(gap(range, reason)?);
         }
+        let mut expired = None;
         if action != Action::Retry {
             if let Some((from, until)) = history_window(request) {
-                self.last_until = Some(until.to_owned());
+                let expired_at = (action == Action::NativeRetention).then_some(now);
+                let history = manifest.description.as_ref().and_then(|source| source.observation.sample_history());
+                let retained = history
+                    .map(|history| Retained::answered(history, self.retained.as_ref(), expired_at))
+                    .transpose()
+                    .map_err(Refusal::Capture)?
+                    .flatten();
+                let mut read_until = until.to_owned();
                 if action == Action::NativeRetention {
-                    let range = TelemetryRange::TimeWindow { from: from.to_owned(), until: until.to_owned() };
-                    durable_gaps.push(gap(&range, FleetGapReason::NativeRetention)?);
-                    event_gap = Some(range);
+                    let begins = retained.as_ref().map(|retained| retained.begins.as_str());
+                    let (start, end) = self.lost(from, until, begins).map_err(Refusal::Checkpoint)?;
+                    read_until = end.to_rfc3339();
+                    if start < end {
+                        let lost = |from| TelemetryRange::TimeWindow { from, until: read_until.clone() };
+                        durable_gaps.push(gap(&lost(start.to_rfc3339()), FleetGapReason::NativeRetention)?);
+                        event_gap = Some(lost(match event_gap {
+                            Some(TelemetryRange::TimeWindow { from: skipped, .. }) => skipped,
+                            _ => start.to_rfc3339(),
+                        }));
+                    }
+                    // What survives expires too, so it's read soon. A second expiry in a row waits its turn.
+                    expired = Some(Outcome::Expired { resume: retained.is_some() && !after_expiry });
                 }
+                self.last_until = Some(read_until);
+                self.retained = retained;
             }
             self.pending = None;
             self.pending_gap = None;
         }
-        Ok(Progress { next: self, event_gap, durable_gaps })
+        Ok(Progress { next: self, event_gap, durable_gaps, expired })
+    }
+
+    /// The part of an expired window that nobody read: from the end of the last read to where the source's history
+    /// begins. When the source doesn't say where that is, the rest of the window is lost.
+    fn lost(&self, from: &str, until: &str, begins: Option<&str>) -> Result<(DateTime<Utc>, DateTime<Utc>)> {
+        let mut start = parse_time(from)?;
+        if let Some(read_until) = &self.last_until {
+            start = start.max(parse_time(read_until)?);
+        }
+        let mut end = parse_time(until)?;
+        if let Some(begins) = begins {
+            end = end.min(parse_time(begins)?);
+        }
+        Ok((start, end.max(start)))
     }
 }
 

@@ -237,6 +237,28 @@ fn work_that_was_put_off_says_when_it_may_start_again() {
 }
 
 #[test]
+fn an_expired_history_is_read_again_soon_and_never_counts_as_a_failure() {
+    let mut inventory = inventory();
+    inventory.targets.truncate(1);
+    let schedule = &mut inventory.targets[0].schedules[0];
+    schedule.every_seconds = 300;
+    schedule.collection = ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 };
+    for (resume, wait) in [(true, 60), (false, 300)] {
+        let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
+        // Two failures double the wait. The expiry ends the streak.
+        for time in [0, 300] {
+            assert!(scheduler.take(seconds(time)).unwrap().is_some());
+            scheduler.finish(seconds(time), Outcome::Failed).unwrap();
+        }
+        assert!(scheduler.take(seconds(900)).unwrap().is_some());
+        scheduler.finish(seconds(900), Outcome::Expired { resume }).unwrap();
+        assert_eq!(scheduler.jobs[0].failures, 0);
+        assert!(scheduler.take(seconds(900 + wait - 1)).unwrap().is_none());
+        assert!(scheduler.take(seconds(900 + wait)).unwrap().is_some());
+    }
+}
+
+#[test]
 fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     let mut value = inventory();
     value.targets.truncate(2);

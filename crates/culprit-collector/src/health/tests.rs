@@ -337,6 +337,32 @@ fn expected_waits_preserve_prior_errors_and_cannot_hide_stale_completed_work() {
 }
 
 #[test]
+fn an_expired_window_counts_the_history_it_lost_once_and_is_no_failure() {
+    let health = health();
+    let report = |stopped, gap: Option<(&str, &str)>| {
+        let mut event = event(CollectionStatus::Incomplete(stopped));
+        event.gap = gap.map(|(from, until)| TelemetryRange::TimeWindow {
+            from: format!("2026-11-10T{from}Z"),
+            until: format!("2026-11-10T{until}Z"),
+        });
+        health.collection(&event).unwrap();
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let read = |name: &str| {
+            let prefix = format!("culprit_collector_schedule_{name}{{");
+            let line = metrics.lines().find(|line| line.starts_with(&prefix)).unwrap();
+            line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap()
+        };
+        (read("lost_history_seconds_total"), read("failed"))
+    };
+    let expired = CollectionStop::RetentionGap;
+    assert_eq!(report(expired, Some(("11:50:00", "11:52:00"))), (120, 0));
+    // The next window skips a little more. Its first attempt fails, and the second one finds that it has expired too.
+    assert_eq!(report(CollectionStop::TimedOut, Some(("11:52:00", "11:53:30"))), (210, 1));
+    assert_eq!(report(expired, Some(("11:52:00", "11:54:00"))), (240, 1));
+    assert_eq!(report(expired, None), (240, 1));
+}
+
+#[test]
 fn delivery_only_disables_source_expectations_without_hiding_native_debt_or_fencing() {
     let health = health();
     health.initialized().unwrap();

@@ -209,8 +209,10 @@ async fn failed_pending_write_prevents_dispatch_and_the_second_gap_rolls_back_wi
     let saved = journal.load(&job.key).await.unwrap();
     assert!(saved.pending.is_none() && saved.pending_gap.is_none());
     assert_eq!(saved.last_until.as_ref(), Some(&until));
+    let TelemetryRange::TimeWindow { from: skipped, .. } = gap.clone() else { unreachable!() };
+    let given_up = TelemetryRange::TimeWindow { from: skipped, until: until.clone() };
+    assert_eq!(retried.event.gap.as_ref(), Some(&given_up));
     let expired = TelemetryRange::TimeWindow { from, until };
-    assert_eq!(retried.event.gap.as_ref(), Some(&expired));
     let gaps = journal.gaps(None, 10).await.unwrap().gaps;
     let [backfill, native] = gaps.as_slice() else { panic!("retry must persist both gaps once") };
     assert_eq!(backfill.reason, FleetGapReason::BackfillLimit);

@@ -1491,9 +1491,23 @@ the source has closed it; it neither advances the checkpoint nor records a reten
 lower history bound permits a native-retention gap. Waiting does not count as a completed capture.
 
 A schedule can skip older history at its backfill limit and then find that the database has expired the
-requested window. The collection event reports the expired window. The journal saves both gaps with their
-separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries the
-original window after restart.
+requested window. The collection event reports everything that the read gave up as one range. The journal saves both
+gaps with their separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries
+the original window after restart.
+
+When part of a resource history has expired, the gap covers only what no read has collected: from the end of the last
+read to where the database says that its history begins. A first read has no earlier one, so its gap starts with its own
+window. An expiry isn't a failure and doesn't lengthen the wait. The schedule reads what survives soon after:
+
+- A full history keeps losing its oldest samples, so that read starts later by the time that has passed, plus 30
+  seconds. The gap includes them, because no read collects them.
+- A history that began anew, for example after a failover, loses nothing yet. That read starts exactly where it begins.
+- A second expiry in a row waits for the schedule's next turn.
+
+The schedule only stays ahead if the history is longer than its period plus one minute, because a read leaves out the
+last minute. With a shorter history, every other read finds that part of its window has expired. Shorten the period then.
+
+A deadlock history doesn't say where it begins, so everything unread in an expired window is recorded as lost.
 
 | Native route | Discovery | Capture | Meaning and limits |
 |---|---|---|---|
@@ -2393,7 +2407,9 @@ not full. If the collector can't confirm the end itself, check the server and ac
 in the [guide](guide.md#collect-native-telemetry-to-files).
 
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
-gaps and per-schedule operations (`failed`, `overdue`, attempts and completions). Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
+gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
+`culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.
+Unknown completion age is absent. Schedule labels are SHA-256 of compact UTF-8 JSON
 `[connection,schedule]`; metrics contain neither raw names nor SQL. An operation completing a historical backfill is
 not proof that current database telemetry is fresh: use the archived native coverage and measurement times for that.
 When the collector has a rule or failure class, the CLI reports it with the event. A storage class also carries the

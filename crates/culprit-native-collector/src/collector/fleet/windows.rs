@@ -51,17 +51,24 @@ pub(super) fn request(
         | ScheduledCollection::DeadlockHistory { window_seconds, overlap_seconds } => {
             let window = TimeDelta::seconds(i64::from(*window_seconds));
             let overlap = TimeDelta::seconds(i64::from(*overlap_seconds));
-            let earliest = now - TimeDelta::seconds(i64::from(MAX_HISTORY_LOOKBACK_SECONDS)) + overlap;
+            let mut oldest = now - TimeDelta::seconds(i64::from(MAX_HISTORY_LOOKBACK_SECONDS));
             let end = match schedule.collection {
                 ScheduledCollection::ResourceHistory { .. } => now - RESOURCE_PUBLICATION_MARGIN,
                 ScheduledCollection::DeadlockHistory { .. } => now - EVENT_PUBLICATION_MARGIN,
                 _ => now,
             };
-            let mut boundary = checkpoint.last_until.as_deref().map(parse_time).transpose()?.unwrap_or(end - window);
-            if boundary < earliest {
-                gap = Some(TelemetryRange::TimeWindow { from: boundary.to_rfc3339(), until: earliest.to_rfc3339() });
-                boundary = earliest;
+            if let Some(retained) = &checkpoint.retained
+                && let Some(survives) = retained.survives(now)?
+                // A history that only just began has nothing to read yet.
+                && survives + overlap < end
+            {
+                oldest = oldest.max(survives);
             }
+            let mut boundary = checkpoint.last_until.as_deref().map(parse_time).transpose()?.unwrap_or(end - window);
+            if boundary < oldest {
+                gap = Some(TelemetryRange::TimeWindow { from: boundary.to_rfc3339(), until: oldest.to_rfc3339() });
+            }
+            boundary = boundary.max(oldest + overlap);
             if boundary >= end {
                 return Err(locate_error!(CollectionStop::InvalidPage.error()));
             }
