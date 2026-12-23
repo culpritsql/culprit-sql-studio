@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 3;
+const JOURNAL_VERSION: i64 = 4;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
@@ -50,6 +50,9 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
+const LONGEST_DUE_QUERY: &str = "SELECT id FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
+/// Looks at a fixed number of ranges, whatever the size of a backlog. The other query reaches the rest.
+const NEWEST_DUE_QUERY: &str = "SELECT id FROM (SELECT ordinal,id,state FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT 128) WHERE json_extract(state,'$.retry_at_ms')<=?1 ORDER BY ordinal DESC LIMIT ?2";
 fn storage() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
@@ -154,7 +157,8 @@ impl Journal {
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
           CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')));
           CREATE INDEX retired_delivery ON deliveries(phase,ordinal);
-          CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+          CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);
+          CREATE INDEX due_delivery ON deliveries(json_extract(state,'$.retry_at_ms'),ordinal) WHERE phase NOT IN ('retired','quarantined');").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute("INSERT INTO identity VALUES(?1,NULL)", [encode(&contract)?])
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.pragma_update(None, "user_version", JOURNAL_VERSION)
@@ -392,7 +396,7 @@ impl Journal {
         }
         Ok(result)
     }
-    fn scheduled_entry(&self, id: &str) -> Result<(DeliveryEntry, i64)> {
+    fn entry(&self, id: &str) -> Result<DeliveryEntry> {
         if !valid_digest(id) {
             return Err(locate_error!(integrity()));
         }
@@ -412,7 +416,7 @@ impl Journal {
         let (phase, attempt, retry, problem, quarantine_rule) =
             row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
-        let entry = DeliveryEntry {
+        Ok(DeliveryEntry {
             range_id: id.into(),
             phase: serde_json::from_value(decode_enum(phase)).map_err(|_| locate_error!(integrity()))?,
             attempt: attempt.unwrap_or(0),
@@ -421,8 +425,7 @@ impl Journal {
             problem: problem
                 .map(|value| serde_json::from_value(decode_enum(value)).map_err(|_| locate_error!(integrity())))
                 .transpose()?,
-        };
-        Ok((entry, retry))
+        })
     }
     fn quarantine_page(&self, after: i64) -> Result<Vec<(i64, DeliveryEntry)>> {
         let mut statement = self
@@ -442,8 +445,7 @@ impl Journal {
                 row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let id: String =
                 row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            let (entry, _) = self.scheduled_entry(&id)?;
-            entries.push((ordinal, entry));
+            entries.push((ordinal, self.entry(&id)?));
         }
         Ok(entries)
     }
@@ -475,21 +477,29 @@ impl Journal {
         }
         Ok((ids, next))
     }
-    fn recent_pending(&self, limit: u32) -> Result<Vec<String>> {
+    /// The newest half first, then those that have waited longest since they were due. So neither a cold backlog nor a
+    /// steady stream of new ranges holds up the other, and a range that isn't due takes nobody's place.
+    fn due(&self, now: i64, limit: u32) -> Result<Vec<DeliveryEntry>> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT id FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT ?1",
-            )
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        statement
-            .query_map([limit], |row| row.get(0))
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            .collect::<std::result::Result<_, _>>()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
+        let mut entries: Vec<DeliveryEntry> = Vec::new();
+        for (query, rows) in [(NEWEST_DUE_QUERY, limit / 2), (LONGEST_DUE_QUERY, limit)] {
+            let mut statement = self
+                .connection
+                .prepare_cached(query)
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let ids = statement
+                .query_map([now, i64::from(rows)], |row| row.get::<_, String>(0))
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            for id in ids {
+                let id = id.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                if entries.len() < limit as usize && entries.iter().all(|entry| entry.range_id != id) {
+                    entries.push(self.entry(&id)?);
+                }
+            }
+        }
+        Ok(entries)
     }
 }
 /// Runtime journal I/O is serialized on an owned blocking worker. Retiring an async caller cannot release the
@@ -583,24 +593,18 @@ impl DeliveryJournal {
             .await
     }
     pub async fn status(&self, id: &str) -> Result<DeliveryEntry> {
-        let (entry, _) = self.scheduled_entry(id).await?;
-        Ok(entry)
+        self.state
+            .run(|| {
+                let id = id.to_owned();
+                move |journal| journal.entry(&id)
+            })
+            .await
     }
 
     /// Scheduling uses only the small mutable row. The driver still verifies
     /// the complete immutable manifest and deadline before each operation.
-    pub(super) async fn due_status(&self, id: &str, now: i64) -> Result<Option<DeliveryEntry>> {
-        let (entry, retry_at) = self.scheduled_entry(id).await?;
-        Ok((retry_at <= now).then_some(entry))
-    }
-
-    async fn scheduled_entry(&self, id: &str) -> Result<(DeliveryEntry, i64)> {
-        self.state
-            .run(|| {
-                let id = id.to_owned();
-                move |journal| journal.scheduled_entry(&id)
-            })
-            .await
+    pub(super) async fn due(&self, now: i64, limit: u32) -> Result<Vec<DeliveryEntry>> {
+        self.state.run(|| move |journal| journal.due(now, limit)).await
     }
     pub async fn compact_retired(&self, limit: u32) -> Result<()> {
         if limit == 0 || limit > 128 {
@@ -637,9 +641,6 @@ impl DeliveryJournal {
     }
     pub async fn pending(&self, after: u64, limit: u32) -> Result<(Vec<String>, Option<u64>)> {
         self.state.run(|| move |journal| journal.pending(after, limit)).await
-    }
-    pub(super) async fn recent_pending(&self, limit: u32) -> Result<Vec<String>> {
-        self.state.run(|| move |journal| journal.recent_pending(limit)).await
     }
 }
 fn own(root: &Path) -> Result<durable_fs::FileLock> {
@@ -725,20 +726,25 @@ mod health_tests {
             (expected.clone(), None),
             "finished work cannot hide the first live range"
         );
-        assert_eq!(journal.recent_pending(1).unwrap(), expected);
+        let due = journal.due(0, 1).unwrap();
+        assert_eq!(due.into_iter().map(|entry| entry.range_id).collect::<Vec<_>>(), expected);
         assert_eq!(
             backlog.oldest_pending_collection_ms,
             Some(culprit_model::parse_utc_instant(&captures[2].manifest().collected_until).unwrap().timestamp_millis())
         );
-        let mut statement = journal.connection.prepare(&format!("EXPLAIN QUERY PLAN {BACKLOG_QUERY}")).unwrap();
-        let plan = statement
-            .query_map([], |row| row.get::<_, String>(3))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap()
-            .join("\n");
-        assert!(plan.contains("COVERING INDEX delivery_backlog"), "{plan}");
-        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        for (query, index, parameters) in
+            [(BACKLOG_QUERY, "COVERING INDEX delivery_backlog", 0), (LONGEST_DUE_QUERY, "INDEX due_delivery", 2)]
+        {
+            let mut statement = journal.connection.prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
+            let plan = statement
+                .query_map(rusqlite::params_from_iter(vec![1; parameters]), |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+                .join("\n");
+            assert!(plan.contains(index), "{plan}");
+            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        }
     }
 }
 

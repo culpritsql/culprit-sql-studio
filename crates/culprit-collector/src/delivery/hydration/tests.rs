@@ -6,6 +6,7 @@ use crate::delivery::{
     worker::{DeliveryJournals, DeliveryWorker},
 };
 use culprit_evidence::{analytical::test_support::FixtureDomain, delivery::recovery::reopen};
+use culprit_protocol::DeliveryPhase;
 use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
 use tokio_util::sync::CancellationToken;
 
@@ -34,6 +35,11 @@ impl Machine {
             let range = reopen(store, &range.range_id).await.unwrap();
             self.analytical.restore(&range, HydrationPriority::Current).await.unwrap();
         }
+    }
+    async fn wait_until(&self, range: &Manifest, retry_at_ms: i64) {
+        let mut entry = self.analytical.load::<FixtureDomain>(&range.range_id).await.unwrap();
+        entry.state.retry_at_ms = retry_at_ms;
+        self.analytical.save(&mut entry).await.unwrap();
     }
     fn worker<'a>(
         &'a mut self,
@@ -119,4 +125,23 @@ async fn a_range_that_never_reached_delivery_is_found_by_a_scan_and_sent_once() 
         let times_sent = ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>();
         assert_eq!(times_sent, [1; 100], "restarted: {restart}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_is_due_never_waits_behind_ranges_that_are_not() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let warehouse = ScriptedWarehouse::arriving_after(NEVER);
+    let mut machine = Machine::new(root.path());
+    let ranges = captures(1..=301);
+    let due = &ranges[150];
+    machine.holds(&store, &ranges).await;
+    for waiting in ranges.iter().filter(|range| *range != due) {
+        machine.wait_until(waiting, NEVER).await;
+    }
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    deliver(&mut worker, &warehouse, 0).await;
+    drop(worker);
+    assert_eq!(machine.analytical.status(&due.range_id).await.unwrap().phase, DeliveryPhase::DispatchPending);
 }

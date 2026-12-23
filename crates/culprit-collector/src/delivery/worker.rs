@@ -20,8 +20,6 @@ use culprit_protocol::{ArchiveOutbox, DeliveryEntry};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 const WORK_PAGE: u32 = 32;
-const HISTORY_WORK_PAGE: u32 = WORK_PAGE / 2;
-const RECENT_WORK_PAGE: u32 = WORK_PAGE - HISTORY_WORK_PAGE;
 const TURN_DELAY: Duration = Duration::from_millis(250);
 type ReportDelivery<'a> = dyn Fn(Option<&DeliveryEntry>, Result<DeliveryEntry>) -> Result<()> + Sync + 'a;
 
@@ -47,7 +45,6 @@ struct AnalyticalWorker<'a, D: RangeDomain + PartialEq> {
     sink: &'a dyn TelemetrySink<D>,
     fence: Fence,
     policy: DeliveryPolicy,
-    after: u64,
     capabilities: CommittedRangeCache<D>,
     hydration: Hydration<D>,
 }
@@ -83,7 +80,6 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
                 sink,
                 fence,
                 policy,
-                after: 0,
                 capabilities: CommittedRangeCache::default(),
                 hydration,
             },
@@ -175,21 +171,12 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
         if hydration.as_ref().err().is_some_and(fatal) {
             return hydration;
         }
-        // Reserve progress for old work while admitting current observations ahead of a cold backlog.
-        let (historical, next) = self.journal.pending(self.after, HISTORY_WORK_PAGE).await?;
-        let mut ids = self.journal.recent_pending(RECENT_WORK_PAGE).await?;
-        for id in historical {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        for id in ids {
+        for before in self.journal.due(now, WORK_PAGE).await? {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            let Some(before) = self.journal.due_status(&id, now).await? else { continue };
             let result = DeliveryDriver::new(self.journal, self.store, self.sink, &mut self.capabilities, self.policy)?
-                .step(&id, &self.fence, now)
+                .step(&before.range_id, &self.fence, now)
                 .await;
             let error = result.as_ref().err().filter(|error| fatal(error)).cloned();
             report.emit(Some(&before), result)?;
@@ -197,7 +184,6 @@ impl<D: RangeDomain + PartialEq> AnalyticalWorker<'_, D> {
                 return Err(error);
             }
         }
-        self.after = next.unwrap_or(0);
         hydration
     }
 }
