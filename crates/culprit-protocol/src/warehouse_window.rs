@@ -162,6 +162,10 @@ pub enum WarehouseWindowGap {
     IncompletePublishedAnalysis {
         analysis: DiagnosticCaptureRef,
     },
+    /// What is missing from this original, or from the inputs of this analysis, only waits for its publication.
+    NotVisibleYet {
+        capture: DiagnosticCaptureRef,
+    },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -274,6 +278,11 @@ impl WarehouseWindowGap {
             Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
             Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
             Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::PublicationDiscovery { gaps }
+                if gaps.iter().all(|gap| *gap == PublishedResourceGap::NotPublished) =>
+            {
+                culprit_model::t!("window.reader.not_visible_yet")
+            }
             Self::PublicationDiscovery { .. } => culprit_model::t!("window.reader.discovery_gap"),
             Self::OriginalLimit => culprit_model::t!("window.reader.original_limit"),
             Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
@@ -286,6 +295,7 @@ impl WarehouseWindowGap {
             }
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
+            Self::NotVisibleYet { .. } => culprit_model::t!("window.reader.not_visible_yet"),
         }
     }
 }

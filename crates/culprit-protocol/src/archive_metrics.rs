@@ -26,6 +26,12 @@ pub struct EvidenceGap {
     pub row_ordinal: Option<u32>,
     pub reason: EvidenceGapReason,
 }
+impl EvidenceGap {
+    /// Whether everything that is missing only waits for its publication, so a later read shows it.
+    pub fn not_visible_yet(gaps: &[Self]) -> bool {
+        !gaps.is_empty() && gaps.iter().all(|gap| gap.reason == EvidenceGapReason::NotPublished)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]

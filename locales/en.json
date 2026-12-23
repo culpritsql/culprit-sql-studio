@@ -14660,6 +14660,7 @@
   "window.reader.no_answers": "No published diagnosis was found in the bounded selection; this does not establish a healthy database.",
   "window.reader.no_intervals": "No compatible native runtime intervals are available for workload reconstruction.",
   "window.reader.no_originals": "No published original was found in the bounded selection; native health remains unknown.",
+  "window.reader.not_visible_yet": "Some collected data is not visible in the warehouse yet. Refresh later to see it.",
   "window.reader.original_limit": "The bounded original-selection limit was reached; this is a partial window.",
   "window.reader.other_rules": "This stored analysis uses a different rules policy; it has not been reanalyzed for this request.",
   "window.reader.overlap": "Overlapping native intervals remain separate; their running work is not added together.",

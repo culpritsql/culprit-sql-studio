@@ -1,12 +1,11 @@
 //! One reader projection words typed qualifications; no displayed text determines availability or authority.
 use super::WarehouseWindowReport;
-use culprit_protocol::WindowPublishedRules;
+use culprit_protocol::{WarehouseWindowGap, WindowPublishedRules};
 pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     report.qualifications.clear();
-    let mut gap_kinds = std::collections::HashSet::new();
-    for gap in &report.gaps {
-        if gap_kinds.insert(std::mem::discriminant(gap)) {
-            report.qualifications.push(gap.explanation());
+    for text in report.gaps.iter().map(WarehouseWindowGap::explanation) {
+        if !report.qualifications.contains(&text) {
+            report.qualifications.push(text);
         }
     }
     if !report.discovery_complete {
@@ -38,7 +37,12 @@ pub fn prepare_window_report_for_reader(report: &mut WarehouseWindowReport) {
     for published in &mut report.published {
         published.limitations = published.context.description.limitations();
         if !published.read_complete {
-            published.limitations.push(culprit_model::t!("window.reader.incomplete"));
+            let analysis = &published.context.capture;
+            let waits = |gap: &WarehouseWindowGap| matches!(gap, WarehouseWindowGap::NotVisibleYet { capture } if capture == analysis);
+            published.limitations.push(match report.gaps.iter().any(waits) {
+                true => culprit_model::t!("window.reader.not_visible_yet"),
+                false => culprit_model::t!("window.reader.incomplete"),
+            });
         }
         if matches!(published.rules, WindowPublishedRules::OtherRules { .. }) {
             published.limitations.push(culprit_model::t!("window.reader.other_rules"));

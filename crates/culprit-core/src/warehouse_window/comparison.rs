@@ -33,7 +33,12 @@ pub fn compare_archived_windows(
     // Only query history was asked for, so an original that no published answer covers takes nothing from this one.
     let reads = baseline.gaps.iter().chain(&recent.gaps);
     let reads = reads.filter(|gap| !matches!(gap, WarehouseWindowGap::RawWithoutPublishedAnalysis { .. }));
-    let mut qualifications: Vec<_> = once_per_kind(reads).map(WarehouseWindowGap::explanation).collect();
+    let mut qualifications: Vec<String> = Vec::new();
+    for text in reads.map(WarehouseWindowGap::explanation) {
+        if !qualifications.contains(&text) {
+            qualifications.push(text);
+        }
+    }
     if !(baseline.discovery_complete && recent.discovery_complete) {
         qualifications.push(t!("window.reader.partial"));
     }
