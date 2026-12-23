@@ -147,7 +147,7 @@ impl Registration {
             purpose: self.purpose,
             selector: self.selector.clone(),
             subjects: self.subjects.to_vec(),
-            admission: builtin_safety::policy(&self.native, self.selector.clone(), &budget)
+            admission: builtin_safety::policy(&self.native, self.purpose, self.selector.clone(), &budget)
                 .map(|policy| RecipeAdmission::BuiltinSafety(Box::new(policy)))
                 .unwrap_or(RecipeAdmission::Unqualified),
             budget,

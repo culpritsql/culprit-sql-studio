@@ -1,5 +1,4 @@
-//! Recipe identity and purpose are available without installing native SQL readers.
-use culprit_protocol::RecipePurpose;
+//! The reads a built-in profile can admit. `safety` resolves each one to its SQL templates.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GuardedRead {
@@ -40,49 +39,4 @@ pub enum GuardedRead {
     SystemHealthDeadlocks,
     SharedOperational,
     InstanceWaitCounters,
-}
-
-impl GuardedRead {
-    pub fn purpose(self) -> RecipePurpose {
-        use GuardedRead::*;
-        match self {
-            Activity
-            | Catalog(_)
-            | MissingIndexes
-            | PlanCacheSummary
-            | Replication
-            | QueryHistory
-            | ResourceHistory
-            | PoolResourceHistory
-            | PoolOperational
-            | DeadlockHistory
-            | SystemHealthDeadlocks
-            | Settings
-            | Cleanup
-            | Operational
-            | SharedOperational
-            | MemoryFailures
-            | WaitCounters
-            | InstanceWaitCounters => RecipePurpose::Baseline,
-            Blocking
-            | CacheEntryMemory
-            | CurrentExecutionProfile
-            | ReadableSecondaryRecovery
-            | FocusedCompilerAdmission
-            | FocusedSharedCompilerAdmission
-            | FocusedRequestMemory
-            | CurrentRequestMemory
-            | FocusedPageWait
-            | FocusedSharedTempDbPageWait
-            | FocusedPageTaskHolders
-            | FocusedPageWaitWriters
-            | PageWaitTasks
-            | HyperscaleLogComponents
-            | CurrentRequestWork
-            | RetainedPlans
-            | TaskSpace
-            | QueryCompilation
-            | WorkerStarvation => RecipePurpose::Investigation,
-        }
-    }
 }

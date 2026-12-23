@@ -592,58 +592,7 @@ mod builtin_safety_tests {
                 })
                 .collect::<Vec<_>>();
             admitted.sort_unstable();
-            assert_eq!(
-                admitted,
-                [
-                    "mssql.activity",
-                    "mssql.blocking",
-                    "mssql.cache-entry-memory",
-                    "mssql.check-constraints",
-                    "mssql.cleanup",
-                    "mssql.columns",
-                    "mssql.current-execution-profile",
-                    "mssql.current-request-memory",
-                    "mssql.current-request-work",
-                    "mssql.deadlock-history",
-                    "mssql.focused-compiler-admission",
-                    "mssql.focused-page-task-holders",
-                    "mssql.focused-page-wait",
-                    "mssql.focused-page-wait-writers",
-                    "mssql.focused-request-memory",
-                    "mssql.focused-shared-compiler-admission",
-                    "mssql.focused-shared-tempdb-page-wait",
-                    "mssql.foreign-keys",
-                    "mssql.hyperscale-log-components",
-                    "mssql.index-operations",
-                    "mssql.indexes",
-                    "mssql.instance-wait-counters",
-                    "mssql.memory-failures",
-                    "mssql.missing-indexes",
-                    "mssql.objects",
-                    "mssql.operational",
-                    "mssql.page-wait-tasks",
-                    "mssql.partitions",
-                    "mssql.plan-cache-summary",
-                    "mssql.pool-operational",
-                    "mssql.pool-resource-history",
-                    "mssql.pool-wait-counters",
-                    "mssql.query-compilation",
-                    "mssql.query-history",
-                    "mssql.readable-secondary-recovery",
-                    "mssql.replication",
-                    "mssql.resource-history",
-                    "mssql.retained-plans",
-                    "mssql.settings",
-                    "mssql.shared-operational",
-                    "mssql.statistics",
-                    "mssql.system-health-deadlocks",
-                    "mssql.tables",
-                    "mssql.task-space",
-                    "mssql.triggers",
-                    "mssql.wait-counters",
-                    "mssql.worker-starvation",
-                ]
-            );
+            assert_eq!(admitted, mssql::builtin_safety::BUILTIN_SAFETY_IDS);
         }
     }
 }
