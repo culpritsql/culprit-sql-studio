@@ -391,13 +391,13 @@ async fn a_read_whose_original_sample_is_lost_ends_its_question_and_other_databa
         let mut cold = ColdCapture::with_question(true).await;
         let archive = cold.archive.path().join("recovery");
         let original = cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap();
+        let sequence = cold.store.recover(None, 1).await.unwrap().high_sequence;
         let object = match fault {
             "deleted manifest" => archive.join(format!("manifests/{}.json", original.digest().unwrap())),
             _ => archive.join(&cold.payload_object),
         };
         if fault.starts_with("deleted") { std::fs::remove_file(object) } else { std::fs::write(object, b"{}\n") }
             .unwrap();
-        let sequence = cold.store.recover(None, 1).await.unwrap().high_sequence;
         cold.harness.outbox.begin_remote_epoch(&cold.owner, sequence).await.unwrap();
         let mut request = participant();
         request.database = Some("other".into());
