@@ -36,7 +36,7 @@ async fn actual_selected_owner_known_updateability_and_eleven_dispatches_remain_
         };
         assert!(culprit_core::telemetry::columnstore_point_fits_source(point, &description));
         assert_eq!(point.context.database_writable, Some(writable));
-        assert_eq!(point.size_bytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(point.size_bytes, Some(culprit_model::Counter::new(9_007_199_254_740_993)));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 11);
         assert_eq!(source.close().await, SourceShutdown::Quiescent);

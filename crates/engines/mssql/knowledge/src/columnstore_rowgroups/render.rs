@@ -104,9 +104,9 @@ impl<'a> ColumnstoreRowgroupRead<'a> {
                             }
                         ),
                     ),
-                    quantity(culprit_model::key!("view.columnstore_rowgroups.rows"), &point.total_rows),
-                    quantity(culprit_model::key!("view.columnstore_rowgroups.deleted"), &point.deleted_rows),
-                    quantity(culprit_model::key!("view.columnstore_rowgroups.bytes"), &point.size_bytes),
+                    quantity(culprit_model::key!("view.columnstore_rowgroups.rows"), point.total_rows),
+                    quantity(culprit_model::key!("view.columnstore_rowgroups.deleted"), point.deleted_rows),
+                    quantity(culprit_model::key!("view.columnstore_rowgroups.bytes"), point.size_bytes),
                 ],
             })
             .collect();
@@ -131,13 +131,10 @@ impl<'a> ColumnstoreRowgroupRead<'a> {
     }
 }
 
-fn quantity(key: &str, value: &Option<String>) -> Metric {
+fn quantity(key: &str, value: Option<culprit_model::Counter>) -> Metric {
     Metric::said_text(
         key,
-        value
-            .as_ref()
-            .map(|value| format::digits(value.clone()))
-            .unwrap_or_else(|| t!("view.columnstore_rowgroups.unknown")),
+        value.map(|value| format::digits(value.into())).unwrap_or_else(|| t!("view.columnstore_rowgroups.unknown")),
     )
 }
 pub use culprit_mssql_portable::reports::columnstore::ColumnstoreRowgroupEntry;

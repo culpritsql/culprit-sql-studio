@@ -166,8 +166,7 @@ fn assert_rowgroups(
             metric["text"],
             point
                 .size_bytes
-                .as_ref()
-                .map(|value| culprit_model::format::digits(value.clone()))
+                .map(|value| culprit_model::format::digits(value.into()))
                 .unwrap_or_else(|| culprit_model::t!("view.columnstore_rowgroups.unknown"))
         );
     }

@@ -54,9 +54,9 @@ fn original() -> (CollectionDescription, crate::Observation) {
         index_type: 5,
         delta_store_hobt_id: None,
         state: 3,
-        total_rows: Some("2".into()),
-        deleted_rows: Some("0".into()),
-        size_bytes: Some("9007199254740993".into()),
+        total_rows: Some(culprit_model::Counter::new(2)),
+        deleted_rows: Some(culprit_model::Counter::new(0)),
+        size_bytes: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
     };
     let row = crate::Observation::sample(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
@@ -209,7 +209,7 @@ fn saved_rowgroup_admission_refuses_inconsistent_native_quantities_and_keeps_zer
     else {
         panic!("native columnstore row");
     };
-    point.deleted_rows = Some("3".into());
+    point.deleted_rows = Some(culprit_model::Counter::new(3));
     assert!(roster.admit_value(&admitted).is_err());
     assert!(report(&source, &[&admitted], true).is_err());
 }

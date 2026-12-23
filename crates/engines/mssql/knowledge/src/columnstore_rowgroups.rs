@@ -121,14 +121,14 @@ pub struct MssqlColumnstoreRowgroup {
     pub delta_store_hobt_id: Option<String>,
     /// Native state: 0 invisible, 1 open, 2 closed, 3 compressed, 4 tombstone.
     pub state: u8,
-    /// Native bigint quantities remain exact strings. NULL is an unknown value, never a measured zero.
+    /// NULL is an unknown value, never a measured zero.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub total_rows: Option<String>,
+    pub total_rows: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub deleted_rows: Option<String>,
+    pub deleted_rows: Option<Counter>,
     /// Excludes metadata and shared dictionaries. NCCI deleted rows also omit the separate delete buffer.
     #[serde(deserialize_with = "Option::deserialize")]
-    pub size_bytes: Option<String>,
+    pub size_bytes: Option<Counter>,
 }
 impl MssqlColumnstoreRowgroup {
     fn validate_admission(&self, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
@@ -144,7 +144,6 @@ impl MssqlColumnstoreRowgroup {
     }
 
     fn native_row(&self) -> Result<ColumnstoreRowgroup> {
-        let count = |value: &Option<String>| value.as_deref().map(Counter::parse).transpose();
         Ok(ColumnstoreRowgroup {
             database_id: self.target.table.database_id,
             object_id: self.target.table.object_id,
@@ -153,11 +152,11 @@ impl MssqlColumnstoreRowgroup {
             row_group_id: self.row_group_id,
             index_type: self.index_type,
             observed_at: UtcInstant::parse(&self.observed_at)?,
-            delta_store_hobt_id: count(&self.delta_store_hobt_id)?,
+            delta_store_hobt_id: self.delta_store_hobt_id.as_deref().map(Counter::parse).transpose()?,
             state: self.state,
-            total_rows: count(&self.total_rows)?,
-            deleted_rows: count(&self.deleted_rows)?,
-            size_bytes: count(&self.size_bytes)?,
+            total_rows: self.total_rows,
+            deleted_rows: self.deleted_rows,
+            size_bytes: self.size_bytes,
         })
     }
 
@@ -351,9 +350,9 @@ impl ColumnstoreWitness {
             index_type: row.index_type,
             delta_store_hobt_id: row.delta_store_hobt_id.map(String::from),
             state: row.state,
-            total_rows: row.total_rows.map(String::from),
-            deleted_rows: row.deleted_rows.map(String::from),
-            size_bytes: row.size_bytes.map(String::from),
+            total_rows: row.total_rows,
+            deleted_rows: row.deleted_rows,
+            size_bytes: row.size_bytes,
         })
     }
 

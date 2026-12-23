@@ -69,9 +69,10 @@ pub fn columnstore_rowgroup_evidence(case: ColumnstoreRowgroupCase) -> (Collecti
                 index_type: if case == ColumnstoreRowgroupCase::Nonclustered { 6 } else { 5 },
                 delta_store_hobt_id: None,
                 state,
-                total_rows: (case != ColumnstoreRowgroupCase::NativeNull).then(|| "2".into()),
-                deleted_rows: (case != ColumnstoreRowgroupCase::NativeNull).then(|| "0".into()),
-                size_bytes: (case != ColumnstoreRowgroupCase::NativeNull).then(|| "9007199254740993".into()),
+                total_rows: (case != ColumnstoreRowgroupCase::NativeNull).then(|| culprit_model::Counter::new(2)),
+                deleted_rows: (case != ColumnstoreRowgroupCase::NativeNull).then(|| culprit_model::Counter::new(0)),
+                size_bytes: (case != ColumnstoreRowgroupCase::NativeNull)
+                    .then(|| culprit_model::Counter::new(9_007_199_254_740_993)),
             };
             TelemetryRecord::Operational(culprit_core::Observation::sample(
                 MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
