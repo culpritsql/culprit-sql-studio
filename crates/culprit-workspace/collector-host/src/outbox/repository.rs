@@ -1073,6 +1073,14 @@ impl<D: CaptureDomain> CaptureJournal<D> {
         tx.commit().map_err(failed_here!())
     }
 
+    pub fn collected_until_ms(&self, id: &str) -> Result<Option<i64>> {
+        self.conn
+            .query_row("SELECT collected_until_ms FROM captures WHERE observation_id=?1", [id], |row| row.get(0))
+            .optional()
+            .map(Option::flatten)
+            .map_err(failed_here!())
+    }
+
     // --- Archive and eviction capture-table mutations ---
     pub fn next_archive(&self) -> Result<Option<String>> {
         self.conn

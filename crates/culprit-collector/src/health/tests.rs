@@ -59,6 +59,29 @@ pub(super) fn status(debts: u32) -> culprit_protocol::OutboxStatus<()> {
 }
 
 #[test]
+fn a_diagnosis_that_cannot_be_saved_names_what_moved_and_how_long_it_has_been_pending() {
+    let health = health();
+    let lines = || {
+        let metrics = String::from_utf8(health.reply().unwrap().metrics).unwrap();
+        let lines = metrics.lines().filter(|line| line.starts_with("culprit_collector_diagnosis_"));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let error = culprit_model::locate_error!(DeliveryProblem::Conflict.error(), "diagnostic.commit.head");
+    let moved = error.diagnostic().unwrap().code_rule();
+    let hour_ago = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    health.stale_input(Some(StaleInput { moved: moved.clone(), collected_until_ms: Some(hour_ago) })).unwrap();
+    let [stale, ahead, age] = &lines()[..] else { panic!("{:?}", lines()) };
+    assert_eq!(stale, "culprit_collector_diagnosis_stale{moved=\"diagnostic.commit.head\"} 1");
+    assert_eq!(ahead, "culprit_collector_diagnosis_oldest_pending_clock_ahead 0");
+    let age = age.strip_prefix("culprit_collector_diagnosis_oldest_pending_age_seconds ").unwrap();
+    assert!((3_600..3_660).contains(&age.parse::<i64>().unwrap()), "{age}");
+    health.stale_input(Some(StaleInput { moved, collected_until_ms: None })).unwrap();
+    assert_eq!(lines().len(), 1, "an unknown age has no line");
+    health.stale_input(None).unwrap();
+    assert!(lines().is_empty());
+}
+
+#[test]
 fn an_empty_queue_and_a_queue_that_could_not_be_read_look_different() {
     let health = health();
     let waiting = || {

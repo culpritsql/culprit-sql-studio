@@ -132,6 +132,9 @@ struct NativeQueue<'a> {
     policies: &'a DiagnosticPolicies,
     recovery: Option<&'a dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
     cancellation: &'a CancellationToken,
+    selected: String,
+    /// What this turn could not settle, oldest first.
+    aside: Vec<(String, Error)>,
 }
 
 impl DiagnosticQueue for NativeQueue<'_> {
@@ -143,8 +146,17 @@ impl DiagnosticQueue for NativeQueue<'_> {
     }
 
     async fn process(&mut self, input: Self::Input) -> Result<DiagnosticTurn> {
+        self.selected.clone_from(&input.parent.capture.observation_id);
         self.outbox.queue_room().await?.admit_diagnosis()?;
         Box::pin(analyze_input(self.outbox, Box::new(input), self.policies, self.recovery, self.cancellation)).await
+    }
+
+    fn set_aside(&mut self, moved: Error) {
+        self.aside.push((std::mem::take(&mut self.selected), moved));
+    }
+
+    fn turn_ended(&mut self) {
+        self.outbox.left_stale(std::mem::take(&mut self.aside).into_iter().next());
     }
 }
 
@@ -155,7 +167,7 @@ pub async fn analyze_pending(
     limit: u32,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<u32> {
-    let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
+    let mut queue = NativeQueue { outbox, policies, recovery, cancellation, selected: String::new(), aside: vec![] };
     analyze_pending_in(&mut queue, cancellation, limit).await
 }
 
@@ -165,7 +177,7 @@ pub async fn drain_pending(
     cancellation: &CancellationToken,
     recovery: Option<&dyn RecoveryStore<culprit_core::evidence::NativeRange>>,
 ) -> Result<()> {
-    let mut queue = NativeQueue { outbox, policies, recovery, cancellation };
+    let mut queue = NativeQueue { outbox, policies, recovery, cancellation, selected: String::new(), aside: vec![] };
     drain_pending_in(&mut queue, cancellation).await
 }
 

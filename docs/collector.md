@@ -2437,6 +2437,11 @@ archive.
 An empty outbox has a count of 0 and no age. An outbox that couldn't be read for 30 seconds has neither line, and the
 collector isn't ready.
 
+`culprit_collector_diagnosis_stale{moved}` is 1 while analysis can't get past a capture because its saved history keeps
+changing under it. `moved` names what changed, and `culprit_collector_diagnosis_oldest_pending_age_seconds` counts
+from the end of that capture. Nothing behind it is analyzed until a turn succeeds, so new incidents come late. Both
+lines are absent when analysis isn't stuck in this way.
+
 Metrics show pending/quarantined deliveries, oldest backlog age and clock skew, local quota, native debts, monitoring
 gaps and per-schedule operations (`failed`, `overdue`, attempts and completions).
 `culprit_collector_schedule_lost_history_seconds_total` adds up the history that expired before a schedule read it.

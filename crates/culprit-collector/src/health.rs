@@ -17,7 +17,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStatus, DeliveryBacklog, DeliveryEntry, FleetCollectionEvent, FleetHealthInventory, FleetScheduleRetry,
-    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, TelemetryRange,
+    FleetWork, MonitoringEnrollmentSummary, OutboxHealthStatus, QuarantineCounts, StaleInput, TelemetryRange,
     collector_fleet::MissingIdentity,
 };
 pub use http::HealthServer;
@@ -48,6 +48,7 @@ struct State {
     failure_diagnostics: BTreeMap<FailureLabels, u64>,
     failure_diagnostics_overflow: u64,
     outbox: Option<OutboxHealth>,
+    stale_input: Option<StaleInput>,
     backlog: Option<DeliveryBacklog>,
     archive_backlog: Option<DeliveryBacklog>,
     /// By observation, as last reported.
@@ -207,6 +208,7 @@ impl CollectorHealth {
                 failure_diagnostics: BTreeMap::new(),
                 failure_diagnostics_overflow: 0,
                 outbox: None,
+                stale_input: None,
                 backlog: None,
                 archive_backlog: None,
                 waits: BTreeMap::new(),
@@ -299,6 +301,9 @@ impl CollectorHealth {
     pub fn outbox(&self, status: &dyn OutboxHealthStatus) -> Result<()> {
         let sample = status.health_sample();
         self.with(|state| state.outbox = Some(OutboxHealth { sample, updated_at: Instant::now() }))
+    }
+    pub fn stale_input(&self, input: Option<StaleInput>) -> Result<()> {
+        self.with(|state| state.stale_input = input)
     }
     pub fn backlog(&self, backlog: DeliveryBacklog) -> Result<()> {
         self.with(|state| state.backlog = Some(backlog))
@@ -419,6 +424,12 @@ impl CollectorHealth {
                 .map_err(|_| locate_error!(metric_error()))?;
             write_quarantines(&mut body, owner, &backlog.quarantine_rules)?;
             write_oldest(&mut body, owner, backlog.oldest_pending_collection_ms)?;
+        }
+        if let Some(input) = &state.stale_input {
+            let moved = input.moved.as_ref().map_or("unknown", |rule| rule.as_str());
+            writeln!(body, "culprit_collector_diagnosis_stale{{moved=\"{moved}\"}} 1")
+                .map_err(|_| locate_error!(metric_error()))?;
+            write_oldest(&mut body, "diagnosis", input.collected_until_ms)?;
         }
         if let Some(OutboxHealth { sample: outbox, updated_at }) = &state.outbox {
             // A queue that can't be read has no line here. A count of zero always means an empty queue.

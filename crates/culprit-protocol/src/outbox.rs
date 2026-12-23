@@ -154,6 +154,14 @@ pub struct HeldCaptures {
     pub quarantined: u32,
 }
 
+/// An input whose saved history moves on during every analysis. Nothing behind it is analyzed either.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaleInput {
+    pub moved: Option<culprit_model::error::NamedRule>,
+    /// When its capture ended. Unknown for an input that was restored without one.
+    pub collected_until_ms: Option<i64>,
+}
+
 impl<Req> crate::OutboxHealthStatus for OutboxStatus<Req> {
     fn health_sample(&self) -> crate::OutboxHealthSample {
         crate::OutboxHealthSample {

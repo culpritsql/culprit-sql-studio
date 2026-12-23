@@ -22,11 +22,15 @@ use culprit_protocol::{
 };
 use std::{path::Path, sync::Arc};
 
+/// The observation that analysis can't get past and what moved under it. Health reads it beside the writer.
+type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
+
 pub struct Outbox {
     pub(crate) files: BlockingState<Files>,
     recovery_store_id: Option<String>,
     root: Arc<Path>,
     room: Room,
+    stale_input: StaleSlot,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -36,6 +40,7 @@ pub struct OutboxDelivery {
     recovery_store_id: Option<String>,
     pub(super) root: Arc<Path>,
     room: Room,
+    stale_input: StaleSlot,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -116,6 +121,7 @@ impl Outbox {
             recovery_store_id,
             root,
             room: Room::default(),
+            stale_input: StaleSlot::new(None),
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
@@ -125,6 +131,11 @@ impl Outbox {
     /// True when the queue is only full for now, so the caller can keep its work and try again.
     pub(crate) fn refused_for_room(&self, error: &Error) -> bool {
         self.room.refused(error)
+    }
+    pub(crate) fn left_stale(&self, input: Option<(String, Error)>) {
+        self.stale_input.send_replace(input.map(|(observation, moved)| {
+            (observation, moved.diagnostic().and_then(|diagnostic| diagnostic.code_rule()))
+        }));
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()
@@ -150,6 +161,7 @@ impl Outbox {
             recovery_store_id: self.recovery_store_id.clone(),
             root: self.root.clone(),
             room: self.room.clone(),
+            stale_input: self.stale_input.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -396,6 +408,12 @@ impl OutboxDelivery {
     #[cfg(any(test, feature = "analytical-delivery"))]
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
+    }
+    /// The input that analysis can't get past, until a turn does.
+    pub(crate) async fn stale_input(&self) -> Result<Option<culprit_protocol::StaleInput>> {
+        let Some((observation, moved)) = self.stale_input.borrow().clone() else { return Ok(None) };
+        let collected_until_ms = self.files.run(|| move |files| files.journal.collected_until_ms(&observation)).await?;
+        Ok(Some(culprit_protocol::StaleInput { moved, collected_until_ms }))
     }
     #[cfg(feature = "analytical-delivery")]
     pub(crate) fn free_room(&self) {

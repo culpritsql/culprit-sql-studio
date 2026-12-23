@@ -27,6 +27,12 @@ pub trait DiagnosticQueue: Send {
 
     /// An error stops the host. Everything a later turn can settle is an outcome instead.
     fn process(&mut self, input: Self::Input) -> impl std::future::Future<Output = Result<DiagnosticTurn>> + Send;
+
+    /// The last input can't be settled in this turn. The error names what kept moving under it.
+    fn set_aside(&mut self, moved: Error);
+
+    /// Everything that was set aside is pending again.
+    fn turn_ended(&mut self);
 }
 
 /// Process a bounded queue prefix inside the host's existing turn. Cancellation stops between atomic commits.
@@ -47,12 +53,20 @@ pub async fn analyze_pending_in<Q: DiagnosticQueue>(
         if cancellation.is_cancelled() {
             break;
         }
-        match queue.process(input).await? {
+        match queue.process(input).await.inspect_err(|_| queue.turn_ended())? {
             DiagnosticTurn::Committed => (processed, stale) = (processed + 1, 0),
             // Selecting again reads the same input with its current history.
             DiagnosticTurn::Stale(_) if stale < STALE_RELOADS => stale += 1,
-            DiagnosticTurn::Waiting | DiagnosticTurn::Stale(_) => break,
+            DiagnosticTurn::Stale(moved) => {
+                queue.set_aside(moved);
+                break;
+            }
+            DiagnosticTurn::Waiting => break,
         }
+    }
+    // A cancelled turn learned nothing new about what an earlier one set aside.
+    if !cancellation.is_cancelled() {
+        queue.turn_ended();
     }
     Ok(processed)
 }
@@ -71,7 +85,7 @@ pub async fn drain_pending_in<Q: DiagnosticQueue>(queue: &mut Q, cancellation: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::error_detail::DeliveryProblem;
+    use culprit_model::{ErrorDetail, error_detail::DeliveryProblem};
 
     #[derive(Default)]
     struct Queue {
@@ -81,6 +95,8 @@ mod tests {
         waiting: bool,
         stale: u32,
         cancel_on_selection: Option<CancellationToken>,
+        aside: Option<ErrorDetail>,
+        turns: Vec<Option<ErrorDetail>>,
     }
 
     impl DiagnosticQueue for Queue {
@@ -107,6 +123,14 @@ mod tests {
             self.remaining -= 1;
             self.committed += 1;
             Ok(DiagnosticTurn::Committed)
+        }
+
+        fn set_aside(&mut self, moved: Error) {
+            self.aside = moved.detail;
+        }
+
+        fn turn_ended(&mut self) {
+            self.turns.push(self.aside.take());
         }
     }
 
@@ -153,5 +177,28 @@ mod tests {
         queue.stale = 0;
         drain_pending_in(&mut queue, &cancellation).await.unwrap();
         assert_eq!(queue.remaining, 0);
+    }
+
+    #[tokio::test]
+    async fn every_turn_says_what_keeps_moving_until_one_gets_past_it() {
+        let cancellation = CancellationToken::new();
+        let mut queue = Queue { remaining: 3, stale: u32::MAX, ..Default::default() };
+        for _ in 0..3 {
+            assert_eq!(analyze_pending_in(&mut queue, &cancellation, 2).await.unwrap(), 0);
+        }
+        assert_eq!(queue.remaining, 3, "the inputs behind it wait as well");
+        assert_eq!(queue.turns, vec![Some(ErrorDetail::Delivery(DeliveryProblem::Conflict)); 3]);
+        // A cancelled turn learned nothing new, so the reason stays.
+        let cancelled = CancellationToken::new();
+        queue.cancel_on_selection = Some(cancelled.clone());
+        analyze_pending_in(&mut queue, &cancelled, 2).await.unwrap();
+        assert_eq!(queue.turns.len(), 3);
+        // Missing evidence isn't moving history.
+        queue.waiting = true;
+        analyze_pending_in(&mut queue, &cancellation, 2).await.unwrap();
+        assert_eq!(queue.turns.split_off(3), [None]);
+        (queue.waiting, queue.stale) = (false, 0);
+        assert_eq!(analyze_pending_in(&mut queue, &cancellation, 2).await.unwrap(), 2);
+        assert_eq!(queue.turns.split_off(3), [None]);
     }
 }
