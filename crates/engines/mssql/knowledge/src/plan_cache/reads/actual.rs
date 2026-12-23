@@ -129,3 +129,6 @@ fn metadata_unavailable() -> Error {
     Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.actual.metadata_unavailable"))
         .with_hint("GRANT VIEW DEFINITION TO [<user>];")
 }
+
+#[cfg(test)]
+mod tests;

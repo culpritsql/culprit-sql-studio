@@ -1,24 +1,14 @@
+use super::fixture::{decode, module_row, row};
 use super::*;
-use crate::{cached_statements, value::Rec};
-use crate::{resources::test_support::replace, value::Val};
-use culprit_model::Result;
-use culprit_model::{
-    DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
-    plan::{DefinitionPayload, PayloadUnavailable},
-};
-use culprit_mssql_knowledge::{
-    plan_cache::definitions::{MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MssqlCachedDefinition},
-    plan_capture::PlanInputOrigin,
-};
+use crate::plan_cache::definitions::MAX_MSSQL_RELATIONAL_INPUT_BINDINGS;
+use crate::plan_cache::reads::cached_statements;
+use crate::plan_capture::PlanInputOrigin;
+use crate::row::{NativeRow, Val, replace};
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
+use culprit_model::{DatabaseIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionTarget, SourcePartition};
-pub(crate) fn decode(row: &Rec, limits: &Limits, origin: Option<PlanInputOrigin<'_>>) -> Result<MssqlCachedDefinition> {
-    Ok(original(row, limits, origin, crate::conn::standalone_owner())?.definition)
-}
-pub(crate) use culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row;
 
-pub(crate) use super::fixture::module_row;
-
-pub(crate) fn joined_parameter_row(count: usize) -> Rec {
+pub(crate) fn joined_parameter_row(count: usize) -> NativeRow {
     let mut sql = "SELECT p0.id FROM @Rows p0".to_owned();
     for at in 1..count {
         sql.push_str(&format!(" CROSS JOIN @Rows p{at}"));
@@ -58,7 +48,7 @@ pub(crate) fn joined_parameter_row(count: usize) -> Rec {
 #[test]
 fn the_native_binding_limit_retains_payloads_when_optional_classification_exceeds_its_envelope() {
     let target = CollectionTarget::Database(DatabaseIdentity::server(
-        culprit_mssql_knowledge::ID,
+        crate::ID,
         "shop",
         "controlled-fixture.invalid",
         1433,
@@ -66,7 +56,7 @@ fn the_native_binding_limit_retains_payloads_when_optional_classification_exceed
     ));
     let partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: culprit_mssql_knowledge::ID,
+            engine: crate::ID,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("controlled-test"),
             native: NativeIdentity::new("instance"),
@@ -77,7 +67,7 @@ fn the_native_binding_limit_retains_payloads_when_optional_classification_exceed
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
     for count in [MAX_MSSQL_RELATIONAL_INPUT_BINDINGS, MAX_MSSQL_RELATIONAL_INPUT_BINDINGS + 1] {
         let row = joined_parameter_row(count);
-        let read = original(&row, &limits, Some(origin()), crate::conn::standalone_owner()).unwrap();
+        let read = original(&row, &limits, Some(origin()), crate::test_support::engine()).unwrap();
         assert!(read.definition.statement.payload.is_available());
         assert!(read.definition.estimated_plan.payload.is_available());
         assert!(read.definition.module_parameters.is_some());
@@ -100,7 +90,7 @@ fn the_native_binding_limit_retains_payloads_when_optional_classification_exceed
                 &replace(&row, &[("plan_bytes", Val::Int(2))]),
                 &limits,
                 Some(origin()),
-                crate::conn::standalone_owner()
+                crate::test_support::engine()
             )
             .is_err()
         );
@@ -150,6 +140,6 @@ fn a_single_record_fits_the_page_policy_and_unavailable_bodies_are_not_truncated
 fn original_cache_observation_validates_the_native_plan_hash_before_host_binding() {
     let limits = Limits::from_budget(&CollectionBudget::default()).unwrap();
     let row = replace(&row(), &[("query_plan_hash", Val::Text("bad-hash".into()))]);
-    let result = original(&row, &limits, None, crate::conn::standalone_owner());
+    let result = original(&row, &limits, None, crate::test_support::engine());
     assert!(matches!(result,Err(error) if CollectionStop::from_error(&error)==CollectionStop::InvalidPage));
 }

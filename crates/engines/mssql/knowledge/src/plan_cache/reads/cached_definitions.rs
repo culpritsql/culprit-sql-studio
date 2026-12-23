@@ -100,3 +100,6 @@ pub fn original(
     }
     Ok(DefinitionRead { definition, evidence })
 }
+
+#[cfg(test)]
+mod tests;

@@ -72,3 +72,6 @@ impl Detail {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,15 +1,15 @@
+use super::fixture::{body, read, row, with_body};
 use super::*;
-use crate::{resources::test_support::replace, value::Val};
-use culprit_mssql_knowledge::plan_cache::definitions::MssqlCurrentTypeSchemaExt;
-use culprit_mssql_knowledge::plan_cache::reads::relational_inputs::type_schema::fixture::{body, read, row, with_body};
+use crate::plan_cache::definitions::MssqlCurrentTypeSchemaExt;
+use crate::row::{Val, replace};
 use culprit_mssql_portable::plan::MssqlCurrentTypeSchemaStatus;
 use serde_json::json;
 
 #[test]
 fn native_heap_type_requires_an_explicit_empty_index_array_without_loosening_the_decoder() {
     let row = row();
-    let context = crate::cached_statements::context(&row).unwrap();
-    let original = crate::relational_inputs::parameters(&row, &context).unwrap();
+    let context = crate::plan_cache::reads::cached_statements::context(&row).unwrap();
+    let original = crate::plan_cache::reads::relational_inputs::parameters(&row, &context).unwrap();
     // SQL Server 16.0.4325.4 returned this heap shape with the indexes member omitted. Native identity/time
     // remains supplied by the shared fixture; the column facts and absence match the owned native payload.
     let mut native = body(&row);
@@ -32,13 +32,13 @@ fn native_heap_type_requires_an_explicit_empty_index_array_without_loosening_the
     assert_eq!(schema.types[0].columns[0].max_length, 4);
     assert_eq!(schema.types[0].columns[0].precision, 10);
     assert_eq!(schema.types[0].columns[0].collation, None);
-    let cached = crate::cached_definitions::decode(
+    let cached = crate::plan_cache::reads::cached_definitions::fixture::decode(
         &corrected,
-        &crate::cached_definitions::Limits { sql: 128 * 1024, plan: 128 * 1024 },
+        &crate::plan_cache::reads::cached_definitions::Limits { sql: 128 * 1024, plan: 128 * 1024 },
         None,
     )
     .unwrap();
-    let retained = crate::actual::retained::decode(&corrected, 128 * 1024, 128 * 1024).unwrap();
+    let retained = crate::plan_cache::reads::actual::retained::decode(&corrected, 128 * 1024, 128 * 1024).unwrap();
     assert_eq!(cached.current_type_schema.as_ref(), Some(&schema));
     assert_eq!(retained.current_type_schema.as_ref(), Some(&schema));
 }
@@ -46,19 +46,19 @@ fn native_heap_type_requires_an_explicit_empty_index_array_without_loosening_the
 #[test]
 fn current_catalog_context_reuses_shared_cached_and_retained_decoders_without_queries() {
     let row = row();
-    let cached = crate::cached_definitions::decode(
+    let cached = crate::plan_cache::reads::cached_definitions::fixture::decode(
         &row,
-        &crate::cached_definitions::Limits { sql: 128 * 1024, plan: 128 * 1024 },
+        &crate::plan_cache::reads::cached_definitions::Limits { sql: 128 * 1024, plan: 128 * 1024 },
         None,
     )
     .unwrap();
-    let retained = crate::actual::retained::decode(&row, 128 * 1024, 128 * 1024).unwrap();
+    let retained = crate::plan_cache::reads::actual::retained::decode(&row, 128 * 1024, 128 * 1024).unwrap();
     assert_eq!(cached.current_type_schema, retained.current_type_schema);
     assert_eq!(cached.current_type_schema.as_ref().unwrap().status, MssqlCurrentTypeSchemaStatus::Available);
     assert!(cached.statement.payload.is_available());
     assert!(retained.payload.text().is_some());
     let restricted = replace(&row, &[("current_type_visibility", Val::Int(0))]);
-    let retained = crate::actual::retained::decode(&restricted, 128 * 1024, 128 * 1024).unwrap();
+    let retained = crate::plan_cache::reads::actual::retained::decode(&restricted, 128 * 1024, 128 * 1024).unwrap();
     assert!(retained.module_parameters.is_some());
     assert!(retained.payload.text().is_some());
     assert_eq!(retained.current_type_schema.unwrap().status, MssqlCurrentTypeSchemaStatus::Restricted);

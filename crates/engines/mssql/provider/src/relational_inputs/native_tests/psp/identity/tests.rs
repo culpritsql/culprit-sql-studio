@@ -8,11 +8,18 @@ fn xml(text: &str, plan_hash: &str, variant: &str) -> String {
 }
 fn point(text: &str, hash: &str) -> NamedDefinition {
     let row = replace(
-        &cached_definitions::tests::module_row(text, &xml(text, hash, "QueryVariantID=\"1\"")),
+        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::module_row(
+            text,
+            &xml(text, hash, "QueryVariantID=\"1\""),
+        ),
         &[("query_plan_hash", Val::Text(hash.into()))],
     );
     let limits = cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
-    NamedDefinition { fact: cached_definitions::decode(&row, &limits, None).unwrap(), original_statement: text.into() }
+    NamedDefinition {
+        fact: culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::decode(&row, &limits, None)
+            .unwrap(),
+        original_statement: text.into(),
+    }
 }
 #[test]
 fn variants_with_the_same_query_hash_require_the_exact_native_statement_and_plan() {

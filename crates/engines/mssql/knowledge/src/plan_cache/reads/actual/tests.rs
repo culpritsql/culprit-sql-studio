@@ -1,6 +1,8 @@
+use super::fixture::retained_row;
 use super::*;
+use crate::plan_cache::reads::actual::retained;
+use crate::plan_capture as mssql;
 use culprit_model::Counter;
-use culprit_mssql_knowledge::plan_cache::reads::actual::fixture::retained_row;
 
 #[test]
 fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
@@ -9,7 +11,7 @@ fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their
     assert!(row.last_start_without_offset.is_some());
     let plan = plan_from_retained(
         retained::Read { setting_on: Some(false), plan: Some(row) },
-        &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
+        &crate::plan_capture::fixture::test_read_context("app"),
     )
     .unwrap();
     assert_eq!(plan.kind, PlanKind::Actual);
@@ -22,11 +24,12 @@ fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their
 #[test]
 fn an_unverified_retained_payload_does_not_suggest_enabling_statistics() {
     let mut row = retained_row();
-    row.payload =
-        crate::query_store::payload::Payload::Unavailable(culprit_model::plan::PayloadUnavailable::SourceUnavailable);
+    row.payload = crate::query_store::reads::payload::Payload::Unavailable(
+        culprit_model::plan::PayloadUnavailable::SourceUnavailable,
+    );
     let error = plan_from_retained(
         retained::Read { setting_on: Some(true), plan: Some(row) },
-        &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
+        &crate::plan_capture::fixture::test_read_context("app"),
     )
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
@@ -36,7 +39,7 @@ fn an_unverified_retained_payload_does_not_suggest_enabling_statistics() {
 #[test]
 fn retained_type_metadata_keeps_its_point_inside_the_original_native_read() {
     use culprit_mssql_portable::plan::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
-    let context = culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app");
+    let context = crate::plan_capture::fixture::test_read_context("app");
     for (clock, accepted) in
         [("2026-11-14T11:59:59Z", false), ("2026-11-14T12:00:00.5Z", true), ("2026-11-14T12:00:02Z", false)]
     {
@@ -56,7 +59,7 @@ fn retained_type_metadata_keeps_its_point_inside_the_original_native_read() {
 fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_non_zero_times() {
     let mut plan = plan_from_retained(
         retained::Read { setting_on: Some(true), plan: Some(retained_row()) },
-        &culprit_mssql_knowledge::plan_capture::fixture::test_read_context("app"),
+        &crate::plan_capture::fixture::test_read_context("app"),
     )
     .unwrap();
     plan.edit_portable(|plan| {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::read::Parameter;
 use culprit_model::plan_facts::{RelationalInputKind, RelationalInputProvenance};
+use culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::{cache, guard};
 use culprit_mssql_knowledge::request_work::{
     execution_profile::execution_relational_inputs_match, mssql_request_statement_identity,
 };

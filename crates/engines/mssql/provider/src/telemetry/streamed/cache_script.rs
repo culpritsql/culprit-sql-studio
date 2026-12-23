@@ -25,7 +25,7 @@ pub fn binding_sql() -> &'static str {
     crate::relational_inputs::binding_check_sql()
 }
 pub fn feature(visible: i64, present: i64) -> NativeRow {
-    crate::retained_definitions::fixture::feature(visible, present)
+    culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::feature(visible, present)
 }
 pub fn pressure() -> NativeRow {
     fixture_stream::pressure()
@@ -56,7 +56,7 @@ pub fn with_role(base: &NativeRow, writable: bool) -> NativeRow {
     )
 }
 pub fn module_row(sql: &str, xml: &str) -> NativeRow {
-    crate::cached_definitions::fixture::module_row(sql, xml)
+    culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::module_row(sql, xml)
 }
 pub fn statement_context(row: NativeRow) -> culprit_mssql_knowledge::plan_cache::runtime::CachedStatementContext {
     crate::cached_statements::context(&row).unwrap()

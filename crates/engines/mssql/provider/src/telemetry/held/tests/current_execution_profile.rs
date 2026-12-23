@@ -106,7 +106,7 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
         let times = [("observed_at", Val::Text(AT.into())), ("profiles_observed_from", Val::Text(AT.into()))];
         server.reports(&replace(&row, &times))
     };
-    let plan = native::cache(AT, 4);
+    let plan = culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::cache(AT, 4);
     let module = culprit_mssql_knowledge::plan_cache::reads::relational_inputs::fixture::binding_row(
         &crate::cached_statements::context(&plan).unwrap(),
     );
@@ -114,7 +114,11 @@ pub(super) async fn script(read: &CaptureRead, server: Server) -> Captured {
         (&["AS metadata_visibility"], vec![now(native::layout(true, true))]),
         (
             &["FROM sys.dm_exec_query_profiles p"],
-            vec![now(native::profile(1, 1)), now(native::profile(2, 9)), now(native::guard())],
+            vec![
+                now(native::profile(1, 1)),
+                now(native::profile(2, 9)),
+                now(culprit_mssql_knowledge::activity::reads::held::current_execution_profile_fixture::guard()),
+            ],
         ),
         (&["worker.worker_address=task.worker_address"], vec![now(native::task(AT, 1)), now(native::task(AT, 2))]),
         (&["sys.dm_exec_query_stats"], vec![plan]),

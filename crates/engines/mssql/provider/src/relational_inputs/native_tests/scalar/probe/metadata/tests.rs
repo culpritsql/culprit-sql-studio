@@ -10,7 +10,7 @@ pub(in super::super) fn row() -> Rec {
     let prefix = "CREATE PROCEDURE dbo.scalar_probe @bucket int AS ";
     let header = format!("{prefix}{STATEMENT}");
     let native = replace(
-        &crate::cached_definitions::tests::module_row(
+        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::module_row(
             STATEMENT,
             culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::XML,
         ),

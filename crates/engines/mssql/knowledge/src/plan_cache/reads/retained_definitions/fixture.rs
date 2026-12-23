@@ -126,3 +126,12 @@ pub fn row(sql: Option<&str>, xml: &str) -> NativeRow {
         ],
     )
 }
+
+pub fn feature(visible: i64, present: i64) -> NativeRow {
+    NativeRow::of(&[
+        ("metadata_visibility", Val::Int(visible)),
+        ("last_actual", Val::Int(present)),
+        ("live_xml", Val::Int(1)),
+        ("profiles", Val::Int(1)),
+    ])
+}

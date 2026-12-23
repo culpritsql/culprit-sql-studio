@@ -8,17 +8,9 @@ pub(crate) mod progress;
 pub(crate) use culprit_mssql_knowledge::plan_cache::reads::actual::*;
 pub(crate) use progress::query_progress;
 #[cfg(test)]
-mod layout;
-#[cfg(test)]
 mod native_tests;
 #[cfg(test)]
 pub(crate) mod retained;
-#[cfg(test)]
-use culprit_model::{ErrorCode, plan::PlanKind};
-#[cfg(test)]
-use culprit_mssql_knowledge::plan_capture as mssql;
-#[cfg(test)]
-use culprit_protocol::CollectionStop;
 /// Read the retained actual plan independently of Query Store's runtime population or observation window.
 pub(crate) async fn last_actual_plan(
     pool: &Arc<Pool>,
@@ -37,6 +29,3 @@ pub(crate) async fn last_actual_plan(
 /// Why a running statement shows no per-operator progress.
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::request_work::progress::reads::no_profiling;
-
-#[cfg(test)]
-mod tests;

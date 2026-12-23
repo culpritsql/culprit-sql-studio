@@ -1,18 +1,16 @@
+use super::fixture::{feature, original, tvp_row};
+use super::retained_definitions_fixture::select_sql;
 use super::*;
-use crate::{
-    read::ReadError,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use crate::row::{Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 
-fn decode_native(row: &Rec, layout: &Layout) -> Result<MssqlRetainedPlanDefinition> {
-    original(row, layout, None, crate::conn::standalone_owner()).map(|read| read.definition)
+fn decode_native(row: &NativeRow, layout: &Layout) -> Result<MssqlRetainedPlanDefinition> {
+    original(row, layout, None, crate::test_support::engine()).map(|read| read.definition)
 }
-
-pub(crate) use super::fixture::feature;
-use culprit_mssql_knowledge::plan_cache::reads::retained_definitions::fixture::{original, tvp_row};
 
 #[tokio::test]
 async fn unsupported_hidden_and_failed_feature_reads_cannot_masquerade_as_an_empty_plan_cache() {
@@ -35,7 +33,7 @@ fn retained_exports_share_native_decoding_and_do_not_claim_a_batch_execution_cou
         database_setting: Some(false),
     };
     let row = replace(
-        &culprit_mssql_knowledge::plan_cache::reads::cached_definitions::fixture::row(),
+        &crate::plan_cache::reads::cached_definitions::fixture::row(),
         &[("execution_count", Val::Int(9_007_199_254_740_993))],
     );
     let native = decode_native(&row, &layout).unwrap();
@@ -79,7 +77,7 @@ fn retained_statement_prefix_requires_known_clear_encryption() {
 #[tokio::test]
 async fn statement_retention_intersects_the_existing_budget_and_never_adds_a_native_read() {
     let budget = CollectionBudget { max_sql_bytes: 16, ..Default::default() };
-    let mut io = FakeRead::new(vec![Ok(vec![feature(1, 1)]), Ok(vec![Rec::of(&[("value", Val::Int(1))])])]);
+    let mut io = FakeRead::new(vec![Ok(vec![feature(1, 1)]), Ok(vec![NativeRow::of(&[("value", Val::Int(1))])])]);
     let layout = layout(&mut io, &budget).await.unwrap().unwrap();
     assert_eq!(io.calls.len(), 2);
     assert_eq!(layout.maximum_statement_bytes, 16);

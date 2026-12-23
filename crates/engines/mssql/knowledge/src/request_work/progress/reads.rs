@@ -252,3 +252,12 @@ pub fn no_profiling() -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod operator_tests;
+
+#[cfg(test)]
+mod selected_tests;
+
+#[cfg(test)]
+mod read_tests;

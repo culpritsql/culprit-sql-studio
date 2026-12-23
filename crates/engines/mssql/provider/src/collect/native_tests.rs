@@ -348,7 +348,13 @@ async fn verify_cached_definitions(pool: &Arc<Pool>) {
     let layout = retained_definitions::layout(&mut reader, &CollectionBudget::default()).await.unwrap().unwrap();
     assert_eq!(layout.database_setting, Some(true));
     let rows = reader
-        .query(&retained_definitions::select_sql(&layout), vec![Parameter::Integer(501)], 501)
+        .query(
+            &culprit_mssql_knowledge::plan_cache::reads::retained_definitions::retained_definitions_fixture::select_sql(
+                &layout,
+            ),
+            vec![Parameter::Integer(501)],
+            501,
+        )
         .await
         .map_err(ReadError::into_error)
         .unwrap();

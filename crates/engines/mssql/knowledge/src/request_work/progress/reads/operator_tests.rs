@@ -1,21 +1,21 @@
-use crate::activity::current_execution_profile::tests as native;
-use culprit_model::plan::DefinitionPayload;
-use culprit_mssql_knowledge::request_work::{
-    execution_profile::{
-        MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlOperatorThreadProfile, projection::selected,
-    },
-    original::MssqlCurrentRequestPlan,
+use crate::request_work::execution_profile::projection::selected;
+use crate::request_work::execution_profile::{
+    MssqlExecutionOperators, MssqlExecutionOperatorsUnavailable, MssqlOperatorThreadProfile,
 };
+use crate::request_work::original::MssqlCurrentRequestPlan;
+use culprit_model::plan::DefinitionPayload;
 
 fn plan(xml: &str) -> MssqlCurrentRequestPlan {
     MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T06:00:00.2Z".into(),
         observed_until: "2020-01-01T06:00:00.7Z".into(),
-        context: Box::new(crate::cached_statements::context(&native::cache("2020-01-01T06:00:00.2Z", 4)).unwrap()),
-        plan: culprit_mssql_knowledge::request_work::original::redact_showplan_payload_in(
-            xml,
-            crate::conn::standalone_owner().grammar(),
+        context: Box::new(
+            crate::plan_cache::reads::cached_statements::context(
+                &crate::activity::reads::held::current_execution_profile_fixture::cache("2020-01-01T06:00:00.2Z", 4),
+            )
+            .unwrap(),
         ),
+        plan: crate::request_work::original::redact_showplan_payload_in(xml, crate::test_support::engine().grammar()),
     }
 }
 fn rows() -> Vec<MssqlOperatorThreadProfile> {
@@ -34,8 +34,8 @@ fn rows() -> Vec<MssqlOperatorThreadProfile> {
 }
 #[test]
 fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or_raw_literals() {
-    let native = plan(native::XML);
-    let result = selected(&native, Some("0123456789ABCDEF"), &rows(), crate::conn::standalone_owner().grammar());
+    let native = plan(crate::activity::reads::held::current_execution_profile_fixture::XML);
+    let result = selected(&native, Some("0123456789ABCDEF"), &rows(), crate::test_support::engine().grammar());
     let MssqlExecutionOperators::Observed { context, plan_sha256, nodes } = result else { panic!() };
     assert_eq!(context.identity.plan_generation, "4");
     assert_eq!(nodes.len(), 1);
@@ -63,26 +63,42 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
 fn unknown_or_foreign_query_and_ambiguous_native_statement_or_node_never_choose_a_representative() {
     for query in [None, Some("0000000000000000"), Some("FEDCBA9876543210")] {
         assert!(matches!(
-            selected(&plan(native::XML), query, &rows(), crate::conn::standalone_owner().grammar()),
+            selected(
+                &plan(crate::activity::reads::held::current_execution_profile_fixture::XML),
+                query,
+                &rows(),
+                crate::test_support::engine().grammar()
+            ),
             MssqlExecutionOperators::Unavailable { .. }
         ));
     }
     let mut wrong = rows();
     wrong[0].node_id = 1;
     assert!(matches!(
-        selected(&plan(native::XML), Some("0123456789ABCDEF"), &wrong, crate::conn::standalone_owner().grammar()),
+        selected(
+            &plan(crate::activity::reads::held::current_execution_profile_fixture::XML),
+            Some("0123456789ABCDEF"),
+            &wrong,
+            crate::test_support::engine().grammar()
+        ),
         MssqlExecutionOperators::Unavailable { reason: MssqlExecutionOperatorsUnavailable::AmbiguousNode }
     ));
-    let duplicate = native::XML.replace(
+    let duplicate = crate::activity::reads::held::current_execution_profile_fixture::XML.replace(
         "</Statements>",
         &format!(
             "{}{}",
-            native::XML.split("<Statements>").nth(1).unwrap().split("</Statements>").next().unwrap(),
+            crate::activity::reads::held::current_execution_profile_fixture::XML
+                .split("<Statements>")
+                .nth(1)
+                .unwrap()
+                .split("</Statements>")
+                .next()
+                .unwrap(),
             "</Statements>"
         ),
     );
     assert!(matches!(
-        selected(&plan(&duplicate), Some("0123456789ABCDEF"), &rows(), crate::conn::standalone_owner().grammar()),
+        selected(&plan(&duplicate), Some("0123456789ABCDEF"), &rows(), crate::test_support::engine().grammar()),
         MssqlExecutionOperators::Unavailable { .. }
     ));
 }

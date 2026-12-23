@@ -141,5 +141,13 @@ pub fn decode_original(
     Ok(DefinitionRead { definition, evidence })
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod retained_definitions_fixture;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod diagnostics_tests;
+
+#[cfg(test)]
+mod read_tests;

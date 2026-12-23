@@ -171,3 +171,6 @@ pub fn decode_family(row: &NativeRow, source: FamilySource) -> culprit_model::Re
         query_ids,
     })
 }
+
+#[cfg(test)]
+mod tests;

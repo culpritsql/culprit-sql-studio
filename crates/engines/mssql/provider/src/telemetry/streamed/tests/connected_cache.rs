@@ -13,7 +13,9 @@ fn native_frame_role_is_observed_once_and_does_not_change_the_existing_scan_sql(
         (crate::cached_runtime::select_sql(&runtime), crate::cached_runtime::acquisition_sql(&runtime)),
         (crate::cached_definitions::select_sql(&cached), crate::cached_definitions::acquisition_sql(&cached)),
         (
-            crate::retained_definitions::select_sql(&retained),
+            culprit_mssql_knowledge::plan_cache::reads::retained_definitions::retained_definitions_fixture::select_sql(
+                &retained,
+            ),
             crate::retained_definitions::acquisition_sql_for(&retained, false),
         ),
     ] {
