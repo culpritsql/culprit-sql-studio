@@ -169,7 +169,8 @@ pub fn query_at_publication(
     Ok(answer)
 }
 
-fn warnings(plan: &Plan) -> Vec<String> {
+/// The codes of the record, of the plan and of its steps, each once.
+fn warnings(plan: &Plan) -> Vec<culprit_model::plan::PlanWarning> {
     let mut all = plan.warnings.clone();
     for node in plan.nodes() {
         for w in &node.warnings {
@@ -178,7 +179,7 @@ fn warnings(plan: &Plan) -> Vec<String> {
             }
         }
     }
-    all.into_iter().map(|w| w.label()).collect()
+    all
 }
 
 fn node_label(node: &PlanNode, policy: SqlDisclosure) -> String {
@@ -684,6 +685,38 @@ mod tests {
     use culprit_portable_roster::BuiltinPlan as Plan;
 
     use super::*;
+
+    #[test]
+    fn a_plans_warnings_are_the_codes_of_its_record() {
+        fn collect<'a>(record: &'a Value, codes: &mut std::collections::BTreeSet<&'a str>) {
+            match record {
+                Value::Object(fields) => {
+                    let warnings = fields.get("warnings").and_then(Value::as_array).into_iter().flatten();
+                    codes.extend(warnings.map(|code| code.as_str().unwrap()));
+                    fields.values().for_each(|value| collect(value, codes));
+                }
+                Value::Array(rows) => rows.iter().for_each(|row| collect(row, codes)),
+                _ => {}
+            }
+        }
+        let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&report.snapshot.server.engine).unwrap());
+        let mut warned = 0;
+        for plan in report.snapshot.queries().iter().filter_map(|query| query.plan.as_ref()) {
+            let (record, mut codes) = (json!(plan), Default::default());
+            collect(&record, &mut codes);
+            let answer = plan_in(PlanView::resolve(plan, &roster).unwrap(), policy).unwrap();
+            let printed = answer["warnings"].as_array().unwrap();
+            assert_eq!(printed.len(), codes.len());
+            assert_eq!(
+                printed.iter().map(|code| code.as_str().unwrap()).collect::<std::collections::BTreeSet<_>>(),
+                codes
+            );
+            warned += usize::from(!codes.is_empty());
+        }
+        assert!(warned > 0);
+    }
 
     #[test]
     fn a_published_list_without_one_of_its_rows_is_refused() {
