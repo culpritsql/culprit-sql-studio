@@ -70,6 +70,10 @@ pub struct FleetCollectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub diagnostic: Option<ErrorDiagnostic>,
+    /// Work that didn't finish may start again after this time at the earliest. Other reads of its server can come first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_allowed_seconds: Option<u32>,
     /// Failed or missed work remains visible even when no rows arrived at a destination.
     pub gap: Option<TelemetryRange>,
     /// Only on the attempt that was refused. The incidents that follow record the reason without another attempt.

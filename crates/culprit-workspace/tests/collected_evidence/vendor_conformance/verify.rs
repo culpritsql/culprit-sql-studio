@@ -1172,6 +1172,7 @@ fn collector_health_exposes_independent_freshness_stages_and_never_clears_unconf
             capture: None,
             error_code: None,
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
         })

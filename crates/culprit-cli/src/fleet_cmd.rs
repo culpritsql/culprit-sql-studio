@@ -85,6 +85,11 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
         line.push('\n');
         line.push_str(&diagnostic);
     }
+    if let Some(seconds) = event.next_allowed_seconds {
+        let delay = culprit_model::format::duration(f64::from(seconds) * 1_000.0);
+        line.push('\n');
+        line.push_str(&culprit_model::t!("fleet.cli.next_allowed", delay = delay));
+    }
     Ok(line)
 }
 
@@ -172,6 +177,7 @@ mod tests {
             capture: None,
             error_code: Some(failure.code),
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
         };
@@ -201,6 +207,7 @@ mod tests {
             capture: None,
             error_code: Some(culprit_model::ErrorCode::PermissionDenied),
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
         };
@@ -209,6 +216,45 @@ mod tests {
             "shop refused mssql.worker-starvation because the login lacks a right. The collector won't send it to this \
              connection again for 24 hours.\nIt needs a role."
         );
+    }
+
+    #[test]
+    fn a_read_that_was_put_off_shows_the_load_that_decided_and_the_next_attempt() {
+        use culprit_model::{MeasurementScope, error::PressureReading};
+        let reading = PressureReading {
+            scope: MeasurementScope::Server,
+            metric: Some("avg_instance_cpu_percent".into()),
+            value: Some(78.4),
+            limit: Some(70.0),
+            sample_age_seconds: Some(12),
+        };
+        let line = |reading: PressureReading| {
+            let error = reading.refusal();
+            let event = FleetCollectionEvent {
+                target: "database".into(),
+                connection: "shop".into(),
+                schedule: "health".into(),
+                work: FleetWork::Capture,
+                status: CollectionStatus::Incomplete(CollectionStop::from_error(&error)),
+                native_coverage: None,
+                capture: None,
+                error_code: Some(error.code),
+                diagnostic: error.diagnostic().cloned(),
+                next_allowed_seconds: Some(120),
+                gap: None,
+                refused_followup: None,
+            };
+            event_line(&event, Format::Text).unwrap()
+        };
+        let busy = line(reading.clone());
+        for part in ["avg_instance_cpu_percent", "78", "70", "the server", "12.0 s", "2 min"] {
+            assert!(busy.contains(part), "{part}: {busy}");
+        }
+        let unknown = line(PressureReading { value: None, ..reading });
+        assert!(unknown.contains("gave no value for avg_instance_cpu_percent"), "{unknown}");
+        assert!(line(PressureReading::without_sample(MeasurementScope::Pool, Some(300))).contains("5 min"));
+        let absent = line(PressureReading::without_sample(MeasurementScope::Pool, None));
+        assert!(absent.contains("the elastic pool") && !absent.contains(" 0"), "{absent}");
     }
 
     #[test]
@@ -223,6 +269,7 @@ mod tests {
             capture: None,
             error_code: None,
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
         };

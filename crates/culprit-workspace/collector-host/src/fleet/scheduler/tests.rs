@@ -218,6 +218,25 @@ fn a_full_queue_costs_a_job_neither_its_turn_nor_its_source_a_rest() {
     assert!(scheduler.take(seconds(9)).unwrap().is_none(), "a read that ran still rests its shared source");
 }
 #[test]
+fn work_that_was_put_off_says_when_it_may_start_again() {
+    let mut scheduler = Scheduler::new(&inventory(), "one").unwrap();
+    let mut now = Duration::ZERO;
+    for _ in 0..4 {
+        now += scheduler.wait(now);
+        scheduler.take(now).unwrap().unwrap();
+        now += Duration::from_millis(1_500);
+        scheduler.finish(now, Outcome::Pressure).unwrap();
+        let rest = scheduler.rest(now).unwrap();
+        assert!(rest >= MIN_RESOURCE_GAP_SECONDS);
+        // The same work can't start a second earlier, and the answer is rounded up.
+        let key = scheduler.completed.clone().unwrap();
+        let WorkKey::Scheduled { key } = key else { panic!("periodic work") };
+        let ready = scheduler.periodic_ready_at(&scheduler.jobs[scheduler.static_index(&key).unwrap()]);
+        assert!(ready > now + seconds(u64::from(rest) - 1) && ready <= now + seconds(u64::from(rest)));
+    }
+}
+
+#[test]
 fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     let mut value = inventory();
     value.targets.truncate(2);

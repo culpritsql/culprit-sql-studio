@@ -83,6 +83,7 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
         capture: None,
         error_code: None,
         diagnostic: None,
+        next_allowed_seconds: None,
         gap: None,
         refused_followup: None,
     }

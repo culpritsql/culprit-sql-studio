@@ -147,6 +147,8 @@ impl Servers {
             Ok(())
         };
         let report = |event: &culprit_protocol::FleetCollectionEvent| {
+            let unfinished = event.status != CollectionStatus::Complete;
+            assert_eq!(event.next_allowed_seconds.is_some(), unfinished, "{event:?}");
             events.push((event.connection.clone(), event.status.clone()));
             if event.connection == until {
                 stop.cancel();

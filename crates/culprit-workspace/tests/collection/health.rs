@@ -125,6 +125,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         capture: None,
         error_code: None,
         diagnostic: None,
+        next_allowed_seconds: None,
         gap: None,
         refused_followup: None,
     };

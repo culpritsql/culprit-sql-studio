@@ -55,6 +55,7 @@
   "fleet.cli.inventory": "Path to the validated static fleet inventory JSON.",
   "fleet.cli.limit": "Stop after this many work items; otherwise continue until shutdown. If an earlier read may still run on every server that is left, the run waits about 7 minutes and then ends with an error.",
   "fleet.cli.native_coverage": "{state, select, partial {Collection finished for {connection} ({schedule}) with incomplete native evidence.} unavailable {Collection finished for {connection} ({schedule}), but its native sources were unavailable.} other {Collection finished for {connection} ({schedule}); its native sources do not apply to this target.}}",
+  "fleet.cli.next_allowed": "The next attempt can start in {delay} at the earliest.",
   "fleet.cli.shard": "Static shard to collect; every shared resource must belong to one shard.",
   "fleet.cli.skipped": "Previously captured interval skipped for {connection} ({schedule}).",
   "fleet.cli.state": "Directory for exclusive background scheduling state.",

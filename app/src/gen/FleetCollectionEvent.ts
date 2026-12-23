@@ -18,6 +18,10 @@ native_coverage?: SourceState, capture: CaptureIdentity | null, error_code: Erro
  */
 diagnostic?: ErrorDiagnostic, 
 /**
+ * Work that didn't finish may start again after this time at the earliest. Other reads of its server can come first.
+ */
+next_allowed_seconds?: number, 
+/**
  * Failed or missed work remains visible even when no rows arrived at a destination.
  */
 gap: TelemetryRange | null, 

@@ -416,6 +416,14 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.completed = Some(active);
         Ok(())
     }
+    /// The seconds that the work which has just finished has to wait at least, for itself and for its resource.
+    pub fn rest(&self, now: Duration) -> Option<u32> {
+        let at = match self.completed.as_ref()? {
+            WorkKey::Scheduled { key } => self.periodic_ready_at(&self.jobs[self.static_index(key).ok()?]),
+            WorkKey::Focused { key } => self.focus_ready_at(self.focused.get(key)?),
+        };
+        u32::try_from(at.saturating_sub(now).as_millis().div_ceil(1000)).ok()
+    }
     fn elapsed(&self, now: Duration) -> Result<Duration> {
         let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
         now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))

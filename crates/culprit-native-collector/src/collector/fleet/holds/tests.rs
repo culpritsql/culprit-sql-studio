@@ -35,6 +35,8 @@ async fn a_read_that_may_still_run_holds_its_pool_and_no_other_server() {
         let report = |event: &FleetCollectionEvent| {
             if event.connection == "first" && of("first") == 1 {
                 assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+                // Its group waits until the read is settled, so there is no time to name.
+                assert_eq!(event.next_allowed_seconds, None);
             }
             if of("other") == 2
                 && let Some(read) = backend.unsettled.lock().unwrap().first_mut()
@@ -115,6 +117,7 @@ async fn a_connection_that_the_queue_refuses_never_ends_the_run_and_waits_longer
     let report = |event: &FleetCollectionEvent| {
         if event.connection == "first" {
             assert_eq!(event.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
+            assert_eq!(event.next_allowed_seconds, None);
             refused.push(tokio::time::Instant::now());
         } else {
             assert_eq!(event.status, CollectionStatus::Complete);

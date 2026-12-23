@@ -670,6 +670,7 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
             capture: None,
             error_code: None,
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
         },

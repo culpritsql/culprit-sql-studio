@@ -231,6 +231,7 @@ fn metadata_result(job: &Job, work: FleetWork, more: bool) -> WorkResult {
             capture: None,
             error_code: None,
             diagnostic: None,
+            next_allowed_seconds: None,
             gap: None,
             refused_followup: None,
         },

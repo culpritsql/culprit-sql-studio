@@ -17,7 +17,7 @@ use culprit_core::{Finding, Report};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     AuthKind, Engine, Environment, ResolvedServer, ServerInfo, Severity,
-    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
+    error::{Error, ErrorDiagnostic, FailureClass, HttpFailure, PressureReading, StorageCode},
     finding::{CheckInfo, LockedCheck},
     format, t,
 };
@@ -67,9 +67,34 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
             }
         }),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
+        diagnostic.and_then(|diagnostic| diagnostic.pressure.as_ref()).map(pressure_line),
     ]
     .into_iter()
     .flatten()
+}
+
+/// The load that put off a read. A number that the server didn't give is named as missing.
+fn pressure_line(reading: &PressureReading) -> String {
+    use culprit_model::MeasurementScope;
+    let scope = match reading.scope {
+        MeasurementScope::Database => "database",
+        MeasurementScope::Pool => "pool",
+        _ => "server",
+    };
+    let age = reading.sample_age_seconds.map(|age| format::duration(f64::from(age) * 1_000.0));
+    match (&reading.metric, reading.value.zip(reading.limit), age) {
+        (Some(metric), Some((value, limit)), Some(age)) => t!(
+            "cli.error.pressure",
+            metric = metric.as_str(),
+            value = format::count(value),
+            limit = format::count(limit),
+            scope = scope,
+            age = age
+        ),
+        (Some(metric), None, _) => t!("cli.error.pressure.no_value", metric = metric.as_str(), scope = scope),
+        (_, _, Some(age)) => t!("cli.error.pressure.old_sample", scope = scope, age = age),
+        (_, _, None) => t!("cli.error.pressure.no_sample", scope = scope),
+    }
 }
 
 /// "just now", "7 min ago", "2 h 5 min ago": how long ago a scan was taken, as the app says it.
