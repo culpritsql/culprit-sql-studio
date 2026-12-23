@@ -3,9 +3,9 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
-    PortablePlan as Plan, is_hex_hash, is_server_version, is_valid_decoded_plan_ident, is_valid_subplan_name,
-    plan_redaction_codes as codes, redact_json_prop_for_profile, redact_plan_expression_for_grammar,
-    sanitize_plan_index_hint, sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
+    PortablePlan as Plan, PropKeyRole, is_hex_hash, is_server_version, is_valid_decoded_plan_ident,
+    is_valid_subplan_name, redact_json_prop_for_profile, redact_plan_expression_for_grammar, sanitize_plan_index_hint,
+    sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
 use culprit_model::{
     PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile, redact::is_valid_timestamp,
@@ -95,62 +95,60 @@ fn is_sample_sentence(value: &str) -> bool {
 fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<String> {
     if let Some((_, role)) = policy.plan.plan_prop_keys.iter().find(|(k, _)| *k == key) {
         return Some(match *role {
-            role if culprit_model::plan::matches_plan_metric(role, value) => value.to_owned(),
-            codes::PROP_IDENT => {
+            PropKeyRole::Metric(metric) => {
+                if culprit_model::plan::matches_plan_metric(metric, value) {
+                    value.to_owned()
+                } else {
+                    "…".into()
+                }
+            }
+            PropKeyRole::Ident => {
                 sanitize_scanner_identifier_keep(value, policy.grammar, 4, policy.ident_keep_parts, true)
                     .unwrap_or_else(|| "…".into())
             }
-            codes::PROP_TIMESTAMP => {
+            PropKeyRole::Timestamp => {
                 if is_valid_timestamp(value) {
                     value.to_owned()
                 } else {
                     "…".into()
                 }
             }
-            codes::PROP_EXPR => redact_plan_text(value, policy),
-            codes::PROP_BOOL => {
+            PropKeyRole::Expr => redact_plan_text(value, policy),
+            PropKeyRole::Bool => {
                 if matches!(value.trim(), "true" | "false" | "TRUE" | "FALSE" | "0" | "1") {
                     value.to_owned()
                 } else {
                     "…".into()
                 }
             }
-            codes::PROP_PRUNING_RATIO => {
-                if is_pruning_ratio(value) {
-                    value.to_owned()
-                } else {
-                    "…".into()
-                }
-            }
-            codes::PROP_SIGNED_INT => {
+            PropKeyRole::SignedInt => {
                 if culprit_model::plan::is_signed_int(value) {
                     value.to_owned()
                 } else {
                     "…".into()
                 }
             }
-            codes::PROP_HEX_HASH => {
+            PropKeyRole::HexHash => {
                 if is_hex_hash(value) {
                     value.to_owned()
                 } else {
                     "…".into()
                 }
             }
-            codes::PROP_VERSION => {
+            PropKeyRole::Version => {
                 if is_server_version(value, policy.plan.fact_values("server_version_suffix")) {
                     value.to_owned()
                 } else {
                     "…".into()
                 }
             }
-            codes::PROP_JSON => {
+            PropKeyRole::Json => {
                 if value.is_empty() {
                     String::new()
                 } else {
                     redact_json_prop_for_profile(value, policy.plan, policy.grammar).unwrap_or_else(|| "…".into())
                 }
             }
-            _ => "…".into(),
         });
     }
     if let Some((_, allowed)) = policy.plan.plan_prop_enums.iter().find(|(k, _)| *k == key) {
@@ -515,7 +513,8 @@ mod tests {
         PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
     };
     use culprit_model::plan::{
-        NodeKind, PlanFacts, PlanKind, PlanNode, PlanNodeFacts, PlanNodeNames, PlanRelationName, PortablePlan, SqlIdent,
+        JsonKeyRole, NodeKind, PlanFacts, PlanKind, PlanMetric, PlanNode, PlanNodeFacts, PlanNodeNames,
+        PlanRelationName, PortablePlan, SqlIdent,
     };
     use culprit_model::plan_facts::{
         PlanParameter, PlanParameterComparison, PlanParameterContext, PlanParameterValueState,
@@ -659,10 +658,7 @@ mod tests {
         plan_trailing_metric_keys: &["cost", "rows", "width", "time", "loops"],
         plan_json_keys: &[],
         plan_json_enums: &[],
-        plan_prop_keys: &[
-            ("Rows", culprit_model::plan::plan_redaction_codes::METRIC_UINT),
-            ("Filter", culprit_model::plan::plan_redaction_codes::PROP_EXPR),
-        ],
+        plan_prop_keys: &[("Rows", PropKeyRole::Metric(PlanMetric::Uint)), ("Filter", PropKeyRole::Expr)],
         plan_prop_enums: &[],
         plan_fact_enums: &[],
         plan_fact_catalog_keys: &[],
@@ -787,7 +783,7 @@ mod tests {
                 },
                 is_document: |raw| raw == "<Plan redacted='true'/>",
             }),
-            plan_json_keys: &[("Filter", codes::JSON_EXPR), ("Rows", codes::METRIC_UINT)],
+            plan_json_keys: &[("Filter", JsonKeyRole::Expr), ("Rows", JsonKeyRole::Metric(PlanMetric::Uint))],
             ..TEST_PLAN_PROFILE
         };
         let policy = PlanPolicy { plan: &XML_PROFILE, ..test_policy() };

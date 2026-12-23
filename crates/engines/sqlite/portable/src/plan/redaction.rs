@@ -1,6 +1,13 @@
 //! Closed EXPLAIN QUERY PLAN and plan-tree redaction vocabularies for SQLite.
 
-use culprit_model::{i18n::CatalogKey, plan::plan_redaction_codes as c};
+use culprit_model::{
+    i18n::CatalogKey,
+    plan::{
+        JsonKeyRole,
+        PlanMetric::{Duration, Uint},
+        PropKeyRole, TextMeasure,
+    },
+};
 
 pub const TRAILING_METRIC_KEYS: &[&str] = &[];
 
@@ -42,24 +49,24 @@ pub const OPERATORS: &[&str] = &[
 ];
 
 pub const TEXT_LABELS: &[&str] = &[];
-pub const TEXT_MEASURES: &[(&str, u8)] = &[];
-pub const JSON_KEYS: &[(&str, u8)] = &[];
+pub const TEXT_MEASURES: &[(&str, TextMeasure)] = &[];
+pub const JSON_KEYS: &[(&str, JsonKeyRole)] = &[];
 pub const JSON_ENUMS: &[(&str, &[&str])] = &[];
 
-pub const PROP_KEYS: &[(&str, u8)] = &[
-    ("Alias", c::PROP_IDENT),
-    ("Automatic Index", c::PROP_EXPR),
-    ("Columns changed since capture", c::PROP_EXPR),
-    ("Covering", c::PROP_BOOL),
-    ("ElapsedMs", c::METRIC_DURATION),
-    ("Filter", c::PROP_EXPR),
-    ("Indexes on the table (catalog)", c::PROP_EXPR),
-    ("LIMIT rows (sample)", c::METRIC_UINT),
-    ("LastRunAt", c::PROP_TIMESTAMP),
-    ("LimitRows", c::METRIC_UINT),
-    ("Rows", c::METRIC_UINT),
-    ("Table Missing", c::PROP_IDENT),
-    ("Table not in the catalog", c::PROP_IDENT),
+pub const PROP_KEYS: &[(&str, PropKeyRole)] = &[
+    ("Alias", PropKeyRole::Ident),
+    ("Automatic Index", PropKeyRole::Expr),
+    ("Columns changed since capture", PropKeyRole::Expr),
+    ("Covering", PropKeyRole::Bool),
+    ("ElapsedMs", PropKeyRole::Metric(Duration)),
+    ("Filter", PropKeyRole::Expr),
+    ("Indexes on the table (catalog)", PropKeyRole::Expr),
+    ("LIMIT rows (sample)", PropKeyRole::Metric(Uint)),
+    ("LastRunAt", PropKeyRole::Timestamp),
+    ("LimitRows", PropKeyRole::Metric(Uint)),
+    ("Rows", PropKeyRole::Metric(Uint)),
+    ("Table Missing", PropKeyRole::Ident),
+    ("Table not in the catalog", PropKeyRole::Ident),
 ];
 
 pub const PROP_ENUMS: &[(&str, &[&str])] = &[

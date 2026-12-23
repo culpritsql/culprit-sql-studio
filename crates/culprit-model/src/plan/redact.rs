@@ -1,7 +1,9 @@
 //! Allow-list, fail-closed redaction of portable JSON and text plan formats.
 
 mod qualifiers;
+mod roles;
 use self::qualifiers::compute_qualifier_edits;
+pub use self::roles::{JsonKeyRole, PlanMetric, PropKeyRole, TextMeasure};
 use crate::sql::qualifiers::apply_qualifier_edits;
 use crate::{
     GrammarProfile, PlanPolicy, PlanProfile,
@@ -14,58 +16,8 @@ use crate::{
 
 pub use crate::dialect::{MAX_IDENTIFIER_COMPONENT_BYTES, is_unicode_format_char, is_valid_quoted_identifier_content};
 
-/// Primitive grammar and role codes shared between engine-declared [`PlanProfile`] vocabularies
-/// and the portable plan redactors without adding new types to the profile boundary surface.
+/// Operator-line syntax codes for [`PlanProfile::plan_text_syntax`].
 pub mod plan_redaction_codes {
-    // EXPLAIN text measure value grammars.
-    pub const MEASURE_COUNT: u8 = 1;
-    pub const MEASURE_SIGNED_INT: u8 = 2;
-    pub const MEASURE_NUMBER: u8 = 3;
-    pub const MEASURE_TIME_MS: u8 = 4;
-    pub const MEASURE_SIZE: u8 = 5;
-    pub const MEASURE_BUFFERS: u8 = 6;
-    pub const MEASURE_SORT_METHOD: u8 = 7;
-    pub const MEASURE_HEAP_BLOCKS: u8 = 8;
-    pub const MEASURE_BATCHES: u8 = 9;
-    pub const MEASURE_IO_TIMINGS: u8 = 10;
-    pub const MEASURE_JIT_OPTIONS: u8 = 11;
-    pub const MEASURE_JIT_TIMING: u8 = 12;
-    pub const MEASURE_CACHE_STATS: u8 = 13;
-    pub const MEASURE_WAL: u8 = 14;
-    pub const MEASURE_STORAGE_TIME: u8 = 15;
-    pub const MEASURE_EMPTY: u8 = 16;
-
-    // JSON and display properties use the same value grammars. Codes are distinct from
-    // both tables' structural roles so a key cannot change type by changing its carrier.
-    pub const METRIC_UINT: u8 = 17;
-    pub const METRIC_DECIMAL: u8 = 18;
-    pub const METRIC_SIZE: u8 = 19;
-    pub const METRIC_PERCENT: u8 = 20;
-    pub const METRIC_DURATION: u8 = 21;
-
-    // EXPLAIN JSON key roles.
-    pub const JSON_CONTAINER: u8 = 1;
-    pub const JSON_IDENT: u8 = 3;
-    pub const JSON_PRODUCT_ID: u8 = 4;
-    pub const JSON_EXPR: u8 = 5;
-    pub const JSON_ENUM_OP: u8 = 6;
-    pub const JSON_BOOL: u8 = 7;
-    pub const JSON_DESCRIPTION: u8 = 8;
-    pub const JSON_PRODUCT_IDS: u8 = 9;
-    pub const JSON_STATEMENT: u8 = 10;
-
-    // Plan / PlanNode display property key roles.
-    pub const PROP_IDENT: u8 = 2;
-    pub const PROP_TIMESTAMP: u8 = 3;
-    pub const PROP_EXPR: u8 = 4;
-    pub const PROP_BOOL: u8 = 5;
-    pub const PROP_PRUNING_RATIO: u8 = 6;
-    pub const PROP_SIGNED_INT: u8 = 7;
-    pub const PROP_HEX_HASH: u8 = 8;
-    pub const PROP_VERSION: u8 = 9;
-    pub const PROP_JSON: u8 = 10;
-
-    // EXPLAIN text operator-line syntax families.
     pub const TEXT_SYNTAX_NONE: u8 = 0;
     pub const TEXT_SYNTAX_COSTED_TREE: u8 = 1;
     pub const TEXT_SYNTAX_ARROW_TREE: u8 = 2;
@@ -88,9 +40,9 @@ const SORT_METHODS: &[&str] = &["quicksort", "top-N heapsort", "external sort", 
 struct PlanVocab<'a> {
     operators: &'a [&'a str],
     text_labels: &'a [&'a str],
-    text_measures: &'a [(&'a str, u8)],
+    text_measures: &'a [(&'a str, TextMeasure)],
     trailing_metric_keys: &'a [&'a str],
-    json_keys: &'a [(&'a str, u8)],
+    json_keys: &'a [(&'a str, JsonKeyRole)],
     json_enums: &'a [(&'a str, &'a [&'a str])],
     ident_keep_parts: usize,
     text_syntax: u8,
@@ -123,30 +75,29 @@ impl<'a> PlanVocab<'a> {
 
 /// Recognition for existing consumers. An individual plan field must also match its role.
 pub fn is_measurement(value: &str) -> bool {
-    [codes::METRIC_SIZE, codes::METRIC_PERCENT, codes::METRIC_DURATION]
+    [PlanMetric::Size, PlanMetric::Percent, PlanMetric::Duration]
         .into_iter()
-        .any(|role| matches_plan_metric(role, value))
+        .any(|metric| matches_plan_metric(metric, value))
 }
 
 /// Apply the grammar declared by the producing engine to a plan display value.
-pub fn matches_plan_metric(role: u8, value: &str) -> bool {
-    match role {
-        codes::METRIC_UINT => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
-        codes::METRIC_DECIMAL => is_plain_decimal(value),
-        codes::METRIC_SIZE => is_size_value(value),
-        codes::METRIC_PERCENT => {
+pub fn matches_plan_metric(metric: PlanMetric, value: &str) -> bool {
+    match metric {
+        PlanMetric::Uint => is_unsigned_int(value) && value.parse::<u64>().is_ok(),
+        PlanMetric::Decimal => is_plain_decimal(value),
+        PlanMetric::Size => is_size_value(value),
+        PlanMetric::Percent => {
             let percent = value.strip_suffix('%').map_or(value, |n| n.strip_suffix(' ').unwrap_or(n));
             is_plain_decimal(percent) && percent.parse::<f64>().is_ok_and(|n| n <= 100.0)
         }
-        codes::METRIC_DURATION => is_decimal_with_unit(value, &["ms", "us", "s"]),
-        _ => false,
+        PlanMetric::Duration => is_decimal_with_unit(value, &["ms", "us", "s"]),
     }
 }
 
-fn matches_json_metric(role: u8, value: &serde_json::Value) -> bool {
+fn matches_json_metric(metric: PlanMetric, value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::Number(n) => matches_plan_metric(role, &n.to_string()),
-        serde_json::Value::String(s) => matches_plan_metric(role, s),
+        serde_json::Value::Number(n) => matches_plan_metric(metric, &n.to_string()),
+        serde_json::Value::String(s) => matches_plan_metric(metric, s),
         serde_json::Value::Null => true,
         _ => false,
     }
@@ -1210,7 +1161,7 @@ fn redact_json_object(
     // Undeclared key names can carry the same private data as their values.
     map.retain(|key, val| {
         if let Some((_, role)) = vocab.json_keys.iter().find(|(k, _)| *k == key.as_str()) {
-            if *role == codes::JSON_DESCRIPTION {
+            if *role == JsonKeyRole::Description {
                 let public = op.zip(val.as_str()).and_then(|(op, text)| operator_description(op, text, grammar, vocab));
                 *val = serde_json::Value::String(public.unwrap_or_else(|| "…".into()));
             } else {
@@ -1232,7 +1183,7 @@ fn redact_json_object(
 // Only one declared, known operator can establish the meaning of its description.
 fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &PlanVocab<'a>) -> Option<&'a str> {
     let mut keys =
-        vocab.json_keys.iter().filter(|(_, role)| *role == codes::JSON_ENUM_OP).filter_map(|(key, _)| map.get(*key));
+        vocab.json_keys.iter().filter(|(_, role)| *role == JsonKeyRole::EnumOp).filter_map(|(key, _)| map.get(*key));
     let name = keys.next()?.as_str()?;
     if keys.next().is_some() {
         return None;
@@ -1242,13 +1193,13 @@ fn json_operator<'a>(map: &serde_json::Map<String, serde_json::Value>, vocab: &P
 
 fn redact_json_value_by_role(
     val: &mut serde_json::Value,
-    role: u8,
+    role: JsonKeyRole,
     grammar: &GrammarProfile,
     vocab: &PlanVocab<'_>,
     depth: usize,
 ) {
     match role {
-        codes::JSON_CONTAINER => match val {
+        JsonKeyRole::Container => match val {
             serde_json::Value::Object(map) => redact_json_object(map, grammar, vocab, depth),
             serde_json::Value::Array(items) => {
                 for item in items.iter_mut() {
@@ -1262,21 +1213,17 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::METRIC_UINT
-        | codes::METRIC_DECIMAL
-        | codes::METRIC_SIZE
-        | codes::METRIC_PERCENT
-        | codes::METRIC_DURATION => {
-            if !matches_json_metric(role, val) {
+        JsonKeyRole::Metric(metric) => {
+            if !matches_json_metric(metric, val) {
                 *val = serde_json::Value::String("…".into());
             }
         }
-        codes::JSON_BOOL => match val {
+        JsonKeyRole::Bool => match val {
             serde_json::Value::Bool(_) | serde_json::Value::Null => {}
             serde_json::Value::String(s) if matches!(s.to_ascii_lowercase().as_str(), "true" | "false") => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_IDENT => match val {
+        JsonKeyRole::Ident => match val {
             serde_json::Value::String(s) => {
                 if !is_valid_decoded_plan_ident(s) {
                     *s = "…".into();
@@ -1298,12 +1245,12 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_PRODUCT_ID => {
+        JsonKeyRole::ProductId => {
             if !val.is_null() && !is_product_generated_id(val, vocab.operators) {
                 *val = serde_json::Value::String("…".into());
             }
         }
-        codes::JSON_PRODUCT_IDS => match val {
+        JsonKeyRole::ProductIds => match val {
             serde_json::Value::Array(items) => {
                 for item in items {
                     if !is_product_generated_id(item, vocab.operators) {
@@ -1313,12 +1260,12 @@ fn redact_json_value_by_role(
             }
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_STATEMENT => match val {
+        JsonKeyRole::Statement => match val {
             serde_json::Value::String(text) => *text = crate::sql::redact_sql_for_grammar(text, grammar),
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_EXPR => match val {
+        JsonKeyRole::Expr => match val {
             serde_json::Value::String(s) => {
                 *s = redact_expression_for_grammar(s, grammar);
             }
@@ -1336,12 +1283,13 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        codes::JSON_ENUM_OP => match val {
+        JsonKeyRole::EnumOp => match val {
             serde_json::Value::String(s) if is_known_operator(s, vocab.operators) => {}
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
-        _ => *val = serde_json::Value::String("…".into()),
+        // Only the operator beside it can vouch for a description.
+        JsonKeyRole::Description => *val = serde_json::Value::String("…".into()),
     }
 }
 
@@ -2308,7 +2256,7 @@ pub fn redact_operator_description(
     grammar: &GrammarProfile,
     profile: &PlanProfile,
 ) -> Option<String> {
-    if !profile.plan_json_keys.iter().any(|(_, role)| *role == codes::JSON_DESCRIPTION) {
+    if !profile.plan_json_keys.iter().any(|(_, role)| *role == JsonKeyRole::Description) {
         return None;
     }
     Some(operator_description(op, text, grammar, &PlanVocab::from_profile(profile)).unwrap_or_else(|| "…".into()))
@@ -2376,8 +2324,8 @@ fn redact_single_text_line_depth(
             let (inner, opens) = redact_single_text_line_depth(trimmed_val, grammar, vocab, false, worker_depth + 1);
             return (format!("{indent}{key}: {extra_gap}{inner}"), opens);
         }
-        if let Some((_, code)) = vocab.text_measures.iter().find(|(m, _)| m.eq_ignore_ascii_case(trimmed_key)) {
-            if matches_measure_grammar(value, *code) {
+        if let Some((_, measure)) = vocab.text_measures.iter().find(|(m, _)| m.eq_ignore_ascii_case(trimmed_key)) {
+            if matches_measure_grammar(value, *measure) {
                 return (line.to_owned(), false);
             }
             return (format!("{indent}{key}: …"), false);
@@ -2573,29 +2521,27 @@ fn is_valid_trailing_metric_value(key: &str, value: &str) -> bool {
 }
 
 /// Strict closed value grammars for EXPLAIN text `MEASURES` lines.
-fn matches_measure_grammar(value: &str, code: u8) -> bool {
+fn matches_measure_grammar(value: &str, measure: TextMeasure) -> bool {
     let v = value.trim();
     if v.contains(['\t', '\r', '\n']) {
         return false;
     }
-    match code {
-        codes::MEASURE_EMPTY => v.is_empty(),
-        codes::MEASURE_COUNT => is_unsigned_int(v),
-        codes::MEASURE_SIGNED_INT => is_signed_int(v),
-        codes::MEASURE_NUMBER => is_plain_decimal(v),
-        codes::MEASURE_TIME_MS => v.strip_suffix(" ms").is_some_and(is_plain_decimal),
-        codes::MEASURE_STORAGE_TIME => is_plain_decimal(v) || v.strip_suffix(" ms").is_some_and(is_plain_decimal),
-        codes::MEASURE_SIZE => is_size_value(v),
-        codes::MEASURE_BUFFERS => is_buffers_value(v),
-        codes::MEASURE_SORT_METHOD => is_sort_method_value(v),
-        codes::MEASURE_HEAP_BLOCKS => is_key_uint_pairs(v, &["exact", "lossy"]),
-        codes::MEASURE_BATCHES => is_batches_value(v),
-        codes::MEASURE_IO_TIMINGS => is_io_timings_value(v),
-        codes::MEASURE_JIT_OPTIONS => is_jit_options_value(v),
-        codes::MEASURE_JIT_TIMING => is_jit_timing_value(v),
-        codes::MEASURE_CACHE_STATS => is_cache_stats_value(v),
-        codes::MEASURE_WAL => is_key_uint_pairs(v, &["records", "fpi", "bytes"]),
-        _ => false,
+    match measure {
+        TextMeasure::Empty => v.is_empty(),
+        TextMeasure::Count => is_unsigned_int(v),
+        TextMeasure::SignedInt => is_signed_int(v),
+        TextMeasure::TimeMs => v.strip_suffix(" ms").is_some_and(is_plain_decimal),
+        TextMeasure::StorageTime => is_plain_decimal(v) || v.strip_suffix(" ms").is_some_and(is_plain_decimal),
+        TextMeasure::Size => is_size_value(v),
+        TextMeasure::Buffers => is_buffers_value(v),
+        TextMeasure::SortMethod => is_sort_method_value(v),
+        TextMeasure::HeapBlocks => is_key_uint_pairs(v, &["exact", "lossy"]),
+        TextMeasure::Batches => is_batches_value(v),
+        TextMeasure::IoTimings => is_io_timings_value(v),
+        TextMeasure::JitOptions => is_jit_options_value(v),
+        TextMeasure::JitTiming => is_jit_timing_value(v),
+        TextMeasure::CacheStats => is_cache_stats_value(v),
+        TextMeasure::Wal => is_key_uint_pairs(v, &["records", "fpi", "bytes"]),
     }
 }
 
