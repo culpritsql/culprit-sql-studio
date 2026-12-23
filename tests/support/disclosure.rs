@@ -15,6 +15,9 @@ pub const COLUMN: &str = "zzqcolaa91qw";
 pub const TABLE: &str = "zzqtblbb82er";
 pub const SCHEMA: &str = "zzqschcc73ty";
 pub const TAG: &str = "Zzq7PTag6dLx";
+/// A node's ID and a role's number, as a statement source names them.
+pub const NODE: &str = "9e7c41d05ab2f3868bd1c06e4f27a935";
+pub const ROLE: &str = "3987654321";
 
 pub fn planted_sql() -> String {
     format!(
@@ -65,6 +68,9 @@ pub fn violation(output: &str) -> Option<String> {
     let folded = output.to_ascii_lowercase();
     if let Some(part) = hex_window(&folded, &HEX.to_ascii_lowercase()) {
         return Some(format!("private marker {HEX} at {part}"));
+    }
+    if let Some(part) = window_of(&folded, NODE, 12).or(folded.contains(ROLE).then_some(ROLE)) {
+        return Some(format!("private node or role at {part}"));
     }
     for marker in [VALUE, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {

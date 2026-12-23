@@ -57,11 +57,14 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
         DatabaseIdentity::server(engine.clone(), DATABASE, HOST, 1, Some(TENANT.into()))
     };
     snapshot.bind_identity(identity);
-    let query = snapshot
-        .workload
-        .as_mut()
-        .and_then(|workload| workload.queries.first_mut())
-        .expect("each engine fixture must exercise the statement publisher");
+    let workload = snapshot.workload.as_mut().expect("each engine fixture must exercise the statement publisher");
+    workload.source.push_str(&format!(" (node {NODE}); role {ROLE} only"));
+    if let Some(counters) = &mut workload.counter_set {
+        // A node without its start would leave the counters without a period, and the scan without a workload.
+        let started = counters.members.values().next().cloned().flatten();
+        counters.members.insert(NODE.into(), started);
+    }
+    let query = workload.queries.first_mut().expect("each engine fixture must exercise the statement publisher");
     query.text = sql.clone();
     query.parameters = Some(VALUE.into());
     let qualified = format!("{SERVER}.{DATABASE}.{SCHEMA}.{TABLE}");

@@ -973,17 +973,16 @@ impl CulpritMcp {
                     probe();
                 }
                 let report = source.report(window, a.report_id.as_deref())?;
-                let engine = self.roster().require(&source.read.engine())?;
+                let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 let masker = IdentityMasker::for_report(&report);
                 Ok(view::findings(
-                    &report,
-                    engine,
+                    &admitted,
                     a.category,
                     a.min_severity.unwrap_or(Severity::Low),
                     a.limit.unwrap_or(30).clamp(1, 100),
                     source.policy()?,
                     &masker,
-                ))
+                )?)
             }
             Some(ToolId::Finding) => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;

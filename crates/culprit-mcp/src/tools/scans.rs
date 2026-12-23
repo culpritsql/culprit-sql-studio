@@ -32,12 +32,18 @@ impl ToolRead<'_> {
             Ok(policy) => policy,
             Err(hidden) => return Ok(ToolOutput::HiddenScan(hidden)),
         };
-        let engine = self.server.roster().require(&successor.read.engine())?;
         let masker = successor.read.identity_masker()?;
-        Ok(ToolOutput::ProviderScan(call?.map(move |report| {
+        let mut published = Ok(());
+        let call = call?.map(|report| {
             let masker = masker.with_findings(&report.findings);
-            view::findings(&report, engine, None, Severity::Low, 30, policy, &masker)
-        })))
+            culprit_workspace::resolve_report(&report, self.server.roster())
+                .and_then(|report| view::findings(&report, None, Severity::Low, 30, policy, &masker))
+                .unwrap_or_else(|error| {
+                    published = Err(error);
+                    Value::Null
+                })
+        });
+        Ok(ToolOutput::ProviderScan(call.with_publication_check(published)))
     }
 
     pub(super) async fn verify(&self, ids: &[String]) -> ToolResult<Value> {

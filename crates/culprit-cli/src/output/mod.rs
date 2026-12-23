@@ -850,15 +850,14 @@ impl Out {
         );
         if self.format == Format::Json {
             let published = records::published(admitted, policy)?;
-            let published = culprit_workspace::resolve_report(&published, admitted.snapshot().roster())?;
-            let workload = published.wire().snapshot.workload.as_ref();
+            let workload = published.snapshot.workload.as_ref();
             let queries = finding
                 .queries
                 .iter()
                 .filter_map(|named| workload?.query(&named.id))
                 .map(|query| records::query(&published, query, QueryDetail::Whole))
                 .collect::<culprit_model::error::Result<Vec<_>>>()?;
-            let workload = records::workload(published.wire());
+            let workload = records::workload(&published);
             let finding = culprit_model::present_json_value(&finding, policy.advice_presentation())?;
             self.json(&json!({ "finding": finding, "workload": workload, "queries": queries, "brief": brief }));
         } else {
@@ -875,7 +874,6 @@ impl Out {
     ) -> culprit_model::error::Result<()> {
         if self.format == Format::Json {
             let published = records::published(admitted, SqlDisclosure::redacted(admitted.snapshot().engine()))?;
-            let published = culprit_workspace::resolve_report(&published, admitted.snapshot().roster())?;
             self.json(&records::top_queries(&published, by, limit, QueryDetail::Whole)?);
             return Ok(());
         }

@@ -574,9 +574,37 @@ fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> 
     report
 }
 
+/// Tools the two tests below can't ask, with the reason. Every other tool must be asked.
+const NOT_FROM_A_SCAN: &[(ToolId, &str)] = &[
+    (ToolId::Mark, "writes a mark"),
+    (ToolId::CloudMetrics, "reads the cloud account"),
+    (ToolId::Explain, "reads the database now"),
+    (ToolId::Live, "reads the database now"),
+    (ToolId::Blocking, "reads the database now"),
+    (ToolId::Deadlocks, "reads the database now"),
+    (ToolId::QueryProgress, "reads the database now"),
+    (ToolId::RunQuery, "reads the database now, and needs a person's approval"),
+    (ToolId::LastActualPlan, "a measured run, not a scan"),
+    (ToolId::Window, "reads the warehouse"),
+    (ToolId::Artifacts, "reads the warehouse"),
+    (ToolId::Incident, "reads the warehouse"),
+    (ToolId::Resources, "reads the warehouse"),
+    (ToolId::FleetAttention, "reads the warehouse"),
+    (ToolId::WarehousePlanInsights, "reads the warehouse"),
+    (ToolId::WarehousePlanCompare, "reads the warehouse"),
+    (ToolId::LocalCapture, "reads a captured file"),
+    (ToolId::NativeEvents, "reads the events it is sent"),
+    (ToolId::NativeEventsXel, "reads the events it is sent"),
+];
+
+/// Tools that open the database's provider, so they are asked with one that returns the marked scan.
+const WITH_A_PROVIDER: [ToolId; 6] =
+    [ToolId::Scan, ToolId::Verify, ToolId::QueryPlan, ToolId::PlanInsights, ToolId::WhatChanged, ToolId::Events];
+
 #[tokio::test]
 async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine() {
     let mut exports = 0;
+    let mut asked = std::collections::BTreeSet::new();
     for engine in disclosure_snapshot::engines() {
         let host = Host::new();
         let server = host.standard_server_with_warehouse();
@@ -584,7 +612,9 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
         assert_eq!(query.text, disclosure_probe::planted_sql());
         let connection = json!({"connection":"shop"});
+        let table = report.snapshot.tables.first().map(|table| table.qualified());
         for (tool, arguments) in [
+            (ToolId::Schema, json!({"connection":"shop", "table":table})),
             (ToolId::ListConnections, json!({})),
             (ToolId::Dashboard, json!({"connection":"shop","live":false})),
             (ToolId::TopQueries, connection.clone()),
@@ -599,8 +629,10 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
             ),
         ] {
             marked_reply(&server, tool, arguments).await;
+            asked.insert(tool.name());
         }
         let findings = marked_reply(&server, ToolId::Findings, connection).await;
+        asked.insert(ToolId::Findings.name());
         if let Some(id) = findings["findings"][0]["id"].as_str() {
             marked_reply(&server, ToolId::Finding, json!({"connection":"shop","id":id})).await;
             let file = marked_reply(
@@ -612,6 +644,7 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
             assert_eq!(file["redacted"], true);
             assert!(file["markdown"].as_str().is_some_and(|body| !body.trim().is_empty()));
             exports += 1;
+            asked.extend([ToolId::Finding.name(), ToolId::ExportFinding.name()]);
         }
         host.assert_source_free();
     }
@@ -619,6 +652,115 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
         exports * 2 >= disclosure_snapshot::engines().len(),
         "too few reports reached the single-finding publisher"
     );
+    let excused = NOT_FROM_A_SCAN.iter().map(|(tool, _)| tool.name()).chain(WITH_A_PROVIDER.map(ToolId::name));
+    for name in excused {
+        assert!(asked.insert(name), "{name} is asked, so it needs no reason");
+    }
+    assert_eq!(asked, ToolId::ALL.iter().map(|tool| tool.name()).collect(), "every tool is asked or says why not");
+}
+
+/// Answers every scan with the marked one, and every estimate with the first plan in it.
+struct MarkedScan {
+    engine: culprit_model::Engine,
+    snapshot: std::sync::Arc<culprit_core::SnapshotDraft>,
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::ProviderReads for MarkedScan {
+    fn engine(&self) -> culprit_model::Engine {
+        self.engine
+    }
+    fn source_shutdown(&self) -> culprit_protocol::SourceShutdown {
+        culprit_protocol::SourceShutdown::Quiescent
+    }
+    async fn probe(&self) -> Result<culprit_model::ServerInfo> {
+        unreachable!("a scan does not probe")
+    }
+    async fn acquire(&self, _: &str, _: &SnapshotOptions) -> Result<culprit_core::SnapshotAcquisition> {
+        use culprit_clickhouse_knowledge::evidence::{CapturedWorkload, ClickHouseAcquisition};
+        if self.engine.id() != culprit_portable_roster::engine_ids::CLICKHOUSE {
+            return culprit_core::SnapshotAcquisition::from_snapshot((*self.snapshot).clone());
+        }
+        // ClickHouse seals a scan of its own type.
+        let mut fields = self.snapshot.checked_pair()?.base().clone().into_fields();
+        let workload =
+            fields.workload.take().map(|workload| CapturedWorkload { workload, resources: Default::default() });
+        let base = culprit_model::SnapshotBase::assemble(fields, Default::default())?;
+        let input = ClickHouseAcquisition::new(base, workload, Vec::new())?;
+        Ok(culprit_core::SnapshotAcquisition::from_clickhouse(input))
+    }
+}
+
+#[async_trait::async_trait]
+impl culprit_workspace::Provider for MarkedScan {
+    async fn explain(
+        &self,
+        _: &str,
+        _: culprit_model::interactive::ExplainMode,
+    ) -> Result<culprit_portable_roster::BuiltinPlan> {
+        Ok(self.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap())
+    }
+    async fn live(&self) -> Result<culprit_core::LiveState> {
+        unreachable!("a scan does not read live sessions")
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<culprit_model::interactive::ResultSet> {
+        unreachable!("a scan runs no statement of an agent")
+    }
+}
+
+/// `scan` and `verify` publish what the provider just returned, with IDs that the other tools accept.
+#[tokio::test]
+async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
+    let mut asked = std::collections::BTreeSet::new();
+    for engine in disclosure_snapshot::engines() {
+        let host = Host::new();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let owner = roster.require(&engine).unwrap();
+        let mut snapshot = disclosure_snapshot::marked_snapshot(&engine);
+        snapshot.connection = "shop".into();
+        let snapshot = std::sync::Arc::new(snapshot);
+        let ws = host
+            .reopen(roster)
+            .with_provider(
+                engine.clone(),
+                ProviderRegistration::new(
+                    engine.clone(),
+                    std::sync::Arc::new(move |_, _| {
+                        Ok(Box::new(MarkedScan { engine: owner, snapshot: snapshot.clone() }))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let server = CulpritMcp::new(std::sync::Arc::new(ws), Default::default());
+        let report = save_marked_report(&server, &engine);
+        let connection = json!({"connection":"shop"});
+        let scan = marked_reply(&server, ToolId::Scan, connection.clone()).await;
+        let findings = scan["findings"].as_array().unwrap();
+        assert!(!findings.is_empty(), "{}", engine.as_str());
+        for finding in findings {
+            marked_reply(&server, ToolId::Finding, json!({"connection":"shop","id":finding["id"]})).await;
+        }
+        let planned = report.snapshot.queries().iter().find(|query| query.plan.is_some());
+        let planned = planned.map(|query| json!({"connection":"shop", "query_id":query.id}));
+        for (tool, arguments) in [
+            (ToolId::Verify, Some(connection.clone())),
+            (ToolId::QueryPlan, planned.clone()),
+            (ToolId::PlanInsights, planned),
+            (ToolId::WhatChanged, owner.spec().abilities().periods.then(|| connection.clone())),
+            (ToolId::Events, Some(connection)),
+        ] {
+            if let Some(arguments) = arguments {
+                marked_reply(&server, tool, arguments).await;
+                asked.insert(tool.name());
+            }
+        }
+        asked.insert(ToolId::Scan.name());
+    }
+    assert_eq!(asked, WITH_A_PROVIDER.iter().map(|tool| tool.name()).collect());
 }
 
 #[tokio::test]
@@ -685,6 +827,13 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 let published = limited["findings"].as_array().unwrap();
                 assert_eq!(originals.len(), saved.findings.len());
                 assert_eq!(published.len(), originals.len());
+                let shared = culprit_workspace::presentation::disclosure::report(
+                    &culprit_workspace::resolve_report(&saved, server.roster()).unwrap(),
+                )
+                .unwrap();
+                for (public, shared) in published.iter().zip(&shared.findings) {
+                    assert_eq!(public["title"], shared.title, "an agent reads what a shared report says");
+                }
                 let mut unique = std::collections::BTreeSet::new();
                 for ((raw, public), finding) in originals.iter().zip(published).zip(&saved.findings) {
                     assert_eq!(raw["id"], finding.id.as_str());
@@ -709,7 +858,6 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                     }
                 }
                 assert!(full["findings"].as_array().unwrap().iter().any(|finding| finding["title"] != "…"));
-                assert!(limited["findings"].as_array().unwrap().iter().all(|finding| finding["title"] == "…"));
             }
             "finding" => {
                 assert_ne!(full["title"], "…");

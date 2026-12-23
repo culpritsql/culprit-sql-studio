@@ -6,6 +6,7 @@
 use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::{QueryStat, Report, ResolvedReport};
+use culprit_model::Roster;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
 use culprit_model::plan::PlanWarning;
@@ -14,6 +15,7 @@ use culprit_portable_roster::{BuiltinPlan, PlanView};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
+use std::ops::Deref;
 
 /// How much of a statement a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,30 +82,46 @@ struct HottestOperator<'a> {
     time_share: Option<f64>,
 }
 
+/// A report as a reader may see it. Only [`published`] makes one, so a record can't be read from the saved report by
+/// mistake.
+pub struct Published<'a> {
+    report: Cow<'a, Report>,
+    roster: &'a Roster,
+}
+
+impl Deref for Published<'_> {
+    type Target = Report;
+
+    fn deref(&self) -> &Report {
+        &self.report
+    }
+}
+
 /// The report as `policy` lets a reader see it: the saved one, or the masked one a shared report holds.
-pub fn published<'a>(report: &'a ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Cow<'a, Report>> {
-    Ok(if policy.allows_original() {
+pub fn published<'a>(report: &'a ResolvedReport<'_>, policy: SqlDisclosure) -> Result<Published<'a>> {
+    let roster = report.snapshot().roster();
+    let report = if policy.for_owner(report.snapshot().engine()).allows_original() {
         Cow::Borrowed(report.wire())
     } else {
         Cow::Owned(super::disclosure::report(report)?)
-    })
+    };
+    Ok(Published { report, roster })
 }
 
 /// The heaviest statements of a published report, with the period they were counted over. A scan without statements says
 /// why in `no_workload`.
-pub fn top_queries(report: &ResolvedReport<'_>, by: QueryOrder, limit: usize, detail: QueryDetail) -> Result<Value> {
-    let wire = report.wire();
-    let queries = wire.snapshot.workload.as_ref().map(|workload| by.ranked(workload, limit)).unwrap_or_default();
+pub fn top_queries(report: &Published<'_>, by: QueryOrder, limit: usize, detail: QueryDetail) -> Result<Value> {
+    let queries = report.snapshot.workload.as_ref().map(|workload| by.ranked(workload, limit)).unwrap_or_default();
     let rows = queries.into_iter().map(|entry| query(report, entry, detail)).collect::<Result<Vec<_>>>()?;
-    let mut answer = json!({ "workload": workload(wire), "queries": rows });
-    if wire.snapshot.workload.is_none() {
-        answer["no_workload"] = json!(wire.summary.no_workload);
+    let mut answer = json!({ "workload": workload(report), "queries": rows });
+    if report.snapshot.workload.is_none() {
+        answer["no_workload"] = json!(report.summary.no_workload);
     }
     Ok(answer)
 }
 
 /// What the statements of a published report were counted over.
-pub fn workload(report: &Report) -> Value {
+pub fn workload(report: &Published<'_>) -> Value {
     json!(report.snapshot.workload.as_ref().map(|workload| json!({
         "source": workload.source,
         "windowed": workload.windowed,
@@ -115,19 +133,18 @@ pub fn workload(report: &Report) -> Value {
 }
 
 /// One statement of a published report, with what it costs and its hottest step.
-pub fn query(report: &ResolvedReport<'_>, query: &QueryStat, detail: QueryDetail) -> Result<Value> {
-    let wire = report.wire();
+pub fn query(report: &Published<'_>, query: &QueryStat, detail: QueryDetail) -> Result<Value> {
     let mut record = value(query)?;
-    let position = wire.snapshot.queries().iter().position(|entry| std::ptr::eq(entry, query));
-    let assessed = wire.summary.workload_assessment.as_ref().zip(position);
+    let position = report.snapshot.queries().iter().position(|entry| std::ptr::eq(entry, query));
+    let assessed = report.summary.workload_assessment.as_ref().zip(position);
     record["cost"] = json!(assessed.map(|(assessment, at)| &assessment.statements[at].cost));
     if detail == QueryDetail::Whole {
-        record["hottest_operator"] = hottest_operator(query.plan.as_ref(), report.snapshot().roster())?;
+        record["hottest_operator"] = hottest_operator(query.plan.as_ref(), report.roster)?;
     }
     Ok(Value::Object(keep(record, detail.fields())))
 }
 
-fn hottest_operator(plan: Option<&BuiltinPlan>, roster: &culprit_model::Roster) -> Result<Value> {
+fn hottest_operator(plan: Option<&BuiltinPlan>, roster: &Roster) -> Result<Value> {
     let Some(plan) = plan else { return Ok(Value::Null) };
     let input = PlanInput::from_view(PlanView::resolve(plan, roster)?);
     let Some((node, share)) = hottest_step_in(input.portable()) else { return Ok(Value::Null) };
@@ -208,6 +225,25 @@ fn fewer_digits(exact: f64) -> Value {
 mod tests {
     use super::{fewer_digits, hottest_operator};
     use serde_json::json;
+
+    #[test]
+    fn query_access_to_one_engine_never_publishes_the_saved_report_of_another() {
+        let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
+        let admitted = crate::fixture_admission::admit_report(&report);
+        let source = |engine: culprit_model::Engine| {
+            let policy = crate::presentation::waits::wire::granted_policy_for(engine);
+            super::workload(&super::published(&admitted, policy).unwrap())["source"].clone()
+        };
+        let saved = json!(report.snapshot.workload.as_ref().unwrap().source);
+        for engine in admitted.snapshot().roster().engines() {
+            assert_eq!(
+                source(engine) == saved,
+                engine.id() == report.snapshot.server.engine,
+                "{}",
+                engine.id().as_str()
+            );
+        }
+    }
 
     #[test]
     fn a_step_the_plan_puts_no_cost_on_is_not_the_hottest() {

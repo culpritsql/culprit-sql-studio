@@ -27,7 +27,6 @@ const MASKED: &[(&str, &str)] = &[
     ("refinement[].outcome.into", "a finding's ID"),
     ("findings[].fix.sql.parts[]*", "a fix can name the database"),
     ("snapshot.server.version", "a build string can name its packager, so only the numbers are shared"),
-    ("snapshot.workload.source", "the node the counters came from"),
     ("snapshot.workload.counter_set.members.*", "a node's identity"),
     ("snapshot.observations[].body.data.fact.data.events[].node", "a node's identity"),
     ("snapshot.observations[].body.data.fact.data.nodes[].node", "a node's identity"),

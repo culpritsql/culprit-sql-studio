@@ -73,32 +73,34 @@ fn scan_header(
 }
 
 pub fn findings(
-    report: &Report,
-    engine: culprit_model::Engine,
+    report: &ResolvedReport<'_>,
     category: Option<Category>,
     min: Severity,
     limit: usize,
     policy: SqlDisclosure,
     masker: &IdentityMasker<'_>,
-) -> Value {
-    let matching: Vec<&Finding> = culprit_workspace::presentation::findings::select(report, category, min).collect();
+) -> Result<Value> {
+    let engine = report.snapshot().engine();
+    let published = records::published(report, policy)?;
+    let matching: Vec<&Finding> =
+        culprit_workspace::presentation::findings::select(&published, category, min).collect();
     let shown: Vec<Value> = matching
         .iter()
         .take(limit)
         .map(|f| {
             json!({
-                "id": mask_finding_id(f, policy, masker),
+                "id": f.id,
                 "severity": f.severity,
                 "confidence": f.confidence,
                 "category": f.category,
-                "title": policy.opaque(&f.title),
-                "impact": policy.opaque(&f.impact.label),
+                "title": f.title,
+                "impact": f.impact.label,
                 "db_time_pct": f.impact.db_time_share.map(pct),
                 "inactive": f.inactive.then_some(true),
             })
         })
         .collect();
-    let locked: Vec<Value> = report
+    let locked: Vec<Value> = published
         .locked
         .iter()
         .map(|l| {
@@ -108,13 +110,13 @@ pub fn findings(
             })
         })
         .collect();
-    json!({
-        "scan": scan_header(report, engine, policy, masker),
-        "workload": records::workload(report),
+    Ok(json!({
+        "scan": scan_header(report.wire(), engine, policy, masker),
+        "workload": records::workload(&published),
         "total": matching.len(),
         "findings": shown,
         "locked_checks": (!locked.is_empty()).then_some(locked),
-    })
+    }))
 }
 
 pub fn lint_sql(
@@ -189,7 +191,6 @@ pub fn top_queries(
     masker: &IdentityMasker<'_>,
 ) -> Result<Value> {
     let published = records::published(report, policy)?;
-    let published = culprit_workspace::resolve_report(&published, report.snapshot().roster())?;
     let mut answer = records::top_queries(&published, by, limit, QueryDetail::Listed)?;
     records::shorten(&mut answer, policy, TEXT_SHORT);
     answer["scan"] = scan_header(report.wire(), report.snapshot().engine(), policy, masker);
@@ -223,12 +224,10 @@ pub fn query_at_publication(
     let engine = source.snapshot().engine();
     let policy = policy.for_owner(engine);
     let published = records::published(&source, policy)?;
-    let published = culprit_workspace::resolve_report(&published, roster)?;
-    let wire = published.wire();
-    let (_, query) = select_query(wire, id, policy.opaque(id))?;
-    let about_it = wire.findings.iter().filter(|finding| finding.queries.iter().any(|named| named.id == id));
+    let (_, query) = select_query(&published, id, policy.opaque(id))?;
+    let about_it = published.findings.iter().filter(|finding| finding.queries.iter().any(|named| named.id == id));
     let mut answer = json!({
-        "workload": records::workload(wire),
+        "workload": records::workload(&published),
         "query": records::query(&published, query, QueryDetail::Whole)?,
         "findings": about_it
             .map(|finding| json!({ "id": finding.id, "title": finding.title, "severity": finding.severity }))
