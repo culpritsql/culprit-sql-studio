@@ -219,7 +219,7 @@ impl Dialect for Yugabyte {
         b.fragment(frag::TERMINATE_SESSION_PREFIX)
             .sensitive(SensitiveKind::SessionId, pid.to_string(), AdviceIdentifierQuote::UnquotedDigits)
             .fragment(frag::TERMINATE_SESSION_MID)
-            .value(started, AdviceLiteralStyle::String)
+            .shown_value(started, AdviceLiteralStyle::String)
             .fragment(frag::TERMINATE_SESSION_NODE)
             .sensitive(SensitiveKind::Node, node, AdviceIdentifierQuote::StringLiteral)
             .fragment(fam::SEMICOLON);

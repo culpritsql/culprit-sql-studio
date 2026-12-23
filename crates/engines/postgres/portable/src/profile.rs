@@ -695,7 +695,7 @@ fn database_setting(
     let sql = (!text.contains('\0')).then(|| {
         let mut sql = frag::family::database_setting(server.database, name);
         if let culprit_model::SettingValue::UserDerived(text) = value {
-            sql.value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);
+            sql.shown_value(text.as_ref(), culprit_model::AdviceLiteralStyle::DatabaseSetting);
         } else {
             sql.setting_value_literal(value, &frag::ADVICE_SYNTAX);
         }

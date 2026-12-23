@@ -87,6 +87,6 @@ pub fn slot_inspection_sql(name: &str) -> culprit_model::AdviceSql {
     use culprit_model::{AdviceLiteralStyle, AdviceSql};
 
     let mut statement = AdviceSql::builder();
-    statement.fragment(INSPECT_SLOT).value(name, AdviceLiteralStyle::String).fragment(SEMICOLON);
+    statement.fragment(INSPECT_SLOT).shown_value(name, AdviceLiteralStyle::String).fragment(SEMICOLON);
     statement.build()
 }

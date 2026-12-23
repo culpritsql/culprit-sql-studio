@@ -58,7 +58,11 @@ enum DeferredAdvicePart {
         #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_EXPRESSION_BYTES>")]
         text: String,
     },
-    UserValue {
+    ColumnType {
+        #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_EXPRESSION_BYTES>")]
+        text: String,
+    },
+    ShownValue {
         #[serde(deserialize_with = "bounded_text::<_, MAX_ADVICE_VALUE_BYTES>")]
         value: String,
         #[serde(default)]
@@ -67,19 +71,15 @@ enum DeferredAdvicePart {
     RedactedIdentifier {
         sensitive: SensitiveKind,
     },
-    RedactedValue,
 }
 
 impl DeferredAdvicePart {
     fn byte_len(&self) -> usize {
         match self {
-            Self::Product { text } | Self::UserExpression { text } => text.len(),
+            Self::Product { text } | Self::UserExpression { text } | Self::ColumnType { text } => text.len(),
             Self::SchemaObject { name, .. } => name.len(),
-            Self::SensitiveIdentifier { value, .. } | Self::UserValue { value, .. } => value.len(),
-            Self::ProductNumber { .. }
-            | Self::ProductSize { .. }
-            | Self::RedactedIdentifier { .. }
-            | Self::RedactedValue => 0,
+            Self::SensitiveIdentifier { value, .. } | Self::ShownValue { value, .. } => value.len(),
+            Self::ProductNumber { .. } | Self::ProductSize { .. } | Self::RedactedIdentifier { .. } => 0,
         }
     }
 }
@@ -175,9 +175,9 @@ impl BoundedParts {
                     AdvicePart::SensitiveIdentifier { sensitive, value, quote }
                 }
                 DeferredAdvicePart::UserExpression { text } => AdvicePart::UserExpression { text },
-                DeferredAdvicePart::UserValue { value, style } => AdvicePart::UserValue { value, style },
+                DeferredAdvicePart::ColumnType { text } => AdvicePart::ColumnType { text },
+                DeferredAdvicePart::ShownValue { value, style } => AdvicePart::ShownValue { value, style },
                 DeferredAdvicePart::RedactedIdentifier { sensitive } => AdvicePart::RedactedIdentifier { sensitive },
-                DeferredAdvicePart::RedactedValue => AdvicePart::RedactedValue,
             };
             out.push(resolved);
         }

@@ -393,7 +393,7 @@
   "queries": [],
   "fix": {
     "summary": "Identify the standby or backup client that uses this exact slot and confirm its expected activity with its operator. Inspect the slot and WAL retention before planning any change; inactivity does not establish abandonment.",
-    "sql": "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name=?;",
+    "sql": "SELECT slot_name,slot_type,active,active_pid,restart_lsn,confirmed_flush_lsn ,pg_catalog.to_jsonb(s)->>'wal_status' AS wal_status ,pg_catalog.to_jsonb(s)->>'invalidation_reason' AS invalidation_reason FROM pg_catalog.pg_replication_slots s WHERE slot_name='analytics_slot';",
     "cost": null
   },
   "verify": [

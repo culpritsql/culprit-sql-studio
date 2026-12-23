@@ -183,7 +183,7 @@ impl TableBody<'_> {
             .fragment(self.ddl.col_indent)
             .schema_object(&column.name, Strict)
             .fragment(self.syntax.space)
-            .expression(&column.data_type)
+            .column_type(&column.data_type)
             .fragment(self.syntax.space);
         if column.generated {
             let clauses = self

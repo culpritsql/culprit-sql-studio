@@ -323,9 +323,12 @@ pub enum AdvicePart {
     /// User- or catalog-derived SQL expression (e.g. partial index filter, column default).
     /// Rendered verbatim at granted level and via the S9 expression redactor at redacted level.
     UserExpression { text: String },
-    /// User- or snapshot-derived literal value.
-    /// Quoted by the engine at granted level and rendered as `?` at redacted level.
-    UserValue {
+    /// The type of a column as the catalog writes it, with its length or the values of an `enum`. It is part of the
+    /// schema, so every output shows it.
+    ColumnType { text: String },
+    /// A name, an ID or a setting that stands in the SQL as text, such as the name of a replication slot. Every output
+    /// shows it. A value from a query or a table goes into [`AdvicePart::UserExpression`].
+    ShownValue {
         value: String,
         #[serde(default)]
         style: AdviceLiteralStyle,
@@ -333,8 +336,6 @@ pub enum AdvicePart {
     /// Scrubbed sensitive-identifier placeholder emitted by [`AdviceSql::redact`].
     /// Carries zero sensitive bytes on the wire and renders via [`SensitiveKind::sql_placeholder`].
     RedactedIdentifier { sensitive: SensitiveKind },
-    /// Scrubbed user-value placeholder (`?`) emitted by [`AdviceSql::redact`].
-    RedactedValue,
 }
 
 impl AdvicePart {
@@ -343,12 +344,9 @@ impl AdvicePart {
             Self::Product { text } => (text.as_str().len(), MAX_ADVICE_TOTAL_BYTES),
             Self::SchemaObject { name, .. } => (name.len(), MAX_ADVICE_IDENTIFIER_BYTES),
             Self::SensitiveIdentifier { value, .. } => (value.len(), MAX_ADVICE_IDENTIFIER_BYTES),
-            Self::UserExpression { text } => (text.len(), MAX_ADVICE_EXPRESSION_BYTES),
-            Self::UserValue { value, .. } => (value.len(), MAX_ADVICE_VALUE_BYTES),
-            Self::ProductNumber { .. }
-            | Self::ProductSize { .. }
-            | Self::RedactedIdentifier { .. }
-            | Self::RedactedValue => return Ok(0),
+            Self::UserExpression { text } | Self::ColumnType { text } => (text.len(), MAX_ADVICE_EXPRESSION_BYTES),
+            Self::ShownValue { value, .. } => (value.len(), MAX_ADVICE_VALUE_BYTES),
+            Self::ProductNumber { .. } | Self::ProductSize { .. } | Self::RedactedIdentifier { .. } => return Ok(0),
         };
         (bytes <= limit).then_some(bytes).ok_or_else(crate::invalid_source)
     }
@@ -377,16 +375,12 @@ impl AdvicePart {
         Self::UserExpression { text: text.into() }
     }
 
-    pub fn user_value(value: impl Into<String>, style: AdviceLiteralStyle) -> Self {
-        Self::UserValue { value: value.into(), style }
+    pub fn shown_value(value: impl Into<String>, style: AdviceLiteralStyle) -> Self {
+        Self::ShownValue { value: value.into(), style }
     }
 
     pub const fn redacted_identifier(sensitive: SensitiveKind) -> Self {
         Self::RedactedIdentifier { sensitive }
-    }
-
-    pub const fn redacted_value() -> Self {
-        Self::RedactedValue
     }
 }
 
@@ -513,7 +507,7 @@ pub struct NewIndexSpec<'a> {
 /// Typed setting value for product-generated configuration SQL.
 ///
 /// Product-chosen constants, numbers, and sizes stay visible at the redacted disclosure level;
-/// snapshot- or user-derived values are masked to `?`.
+/// so do the values that the scan found, because a setting is no customer data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingValue<'a> {
     /// Engine-declared static product setting fragment (`ON`, `off`, `WAL`, `16MB`, `5000ms`).
@@ -522,7 +516,7 @@ pub enum SettingValue<'a> {
     ProductNumber(i64),
     /// Product-computed size recommendation with a closed unit (`4GB`, `64MB`, `256kB`).
     ProductSize(u64, AdviceSizeUnit),
-    /// Snapshot- or user-derived literal value (quoted at granted level, `?` at redacted level).
+    /// A value that the scan found or a caller proposes, quoted by the engine.
     UserDerived(Cow<'a, str>),
 }
 
@@ -1133,15 +1127,18 @@ impl AdviceSql {
                         out.push_str(&crate::sql::redact_expression_for_grammar(text, grammar));
                     }
                 }
-                AdvicePart::UserValue { value, style } => {
+                AdvicePart::ColumnType { text } => {
+                    if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
+                        return Err(crate::invalid_source());
+                    }
+                    out.push_str(text);
+                }
+                AdvicePart::ShownValue { value, style } => {
                     if value.len() > MAX_ADVICE_VALUE_BYTES {
                         return Err(crate::invalid_source());
                     }
-                    if disclosure.allows_original() {
-                        out.push_str(&render_literal(value, *style, grammar)?);
-                    } else {
-                        out.push('?');
-                    }
+                    let shown = if disclosure.allows_original() { value.into() } else { crate::without_secrets(value) };
+                    out.push_str(&render_literal(&shown, *style, grammar)?);
                 }
                 AdvicePart::RedactedIdentifier { sensitive } => {
                     if !disclosure.allows_original() && *sensitive == SensitiveKind::DatabaseName {
@@ -1158,16 +1155,13 @@ impl AdviceSql {
                     }
                     out.push_str(sensitive.sql_placeholder());
                 }
-                AdvicePart::RedactedValue => {
-                    out.push('?');
-                }
             }
             i += 1;
         }
         Ok(out)
     }
 
-    /// Scrub sensitive identifiers, user expressions, and user values in place so redacted wire
+    /// Scrub sensitive identifiers and user expressions, and take passwords out of shown values, so redacted wire
     /// JSON retains zero canary bytes. Idempotent and fail-closed on malformed identifiers or
     /// unregistered product fragments.
     pub fn redact(
@@ -1199,7 +1193,7 @@ impl AdviceSql {
                     }
                     parts.push(part.clone());
                 }
-                AdvicePart::ProductNumber { .. } | AdvicePart::ProductSize { .. } | AdvicePart::RedactedValue => {
+                AdvicePart::ProductNumber { .. } | AdvicePart::ProductSize { .. } => {
                     parts.push(part.clone());
                 }
                 AdvicePart::RedactedIdentifier { sensitive } => {
@@ -1235,11 +1229,17 @@ impl AdviceSql {
                     }
                     parts.push(AdvicePart::user_expression(crate::sql::redact_expression_for_grammar(text, grammar)));
                 }
-                AdvicePart::UserValue { value, .. } => {
+                AdvicePart::ColumnType { text } => {
+                    if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
+                        return Err(crate::invalid_source());
+                    }
+                    parts.push(part.clone());
+                }
+                AdvicePart::ShownValue { value, style } => {
                     if value.len() > MAX_ADVICE_VALUE_BYTES {
                         return Err(crate::invalid_source());
                     }
-                    parts.push(AdvicePart::redacted_value());
+                    parts.push(AdvicePart::shown_value(crate::without_secrets(value), *style));
                 }
             }
             i += 1;
@@ -1315,8 +1315,14 @@ impl AdviceSqlBuilder {
         self
     }
 
-    pub fn value(&mut self, value: impl Into<String>, style: AdviceLiteralStyle) -> &mut Self {
-        self.parts.push(AdvicePart::user_value(value, style));
+    pub fn column_type(&mut self, text: impl Into<String>) -> &mut Self {
+        self.parts.push(AdvicePart::ColumnType { text: text.into() });
+        self
+    }
+
+    /// Push a name, an ID or a setting as text. Every output shows it: see [`AdvicePart::ShownValue`].
+    pub fn shown_value(&mut self, value: impl Into<String>, style: AdviceLiteralStyle) -> &mut Self {
+        self.parts.push(AdvicePart::shown_value(value, style));
         self
     }
 
@@ -1434,7 +1440,7 @@ impl AdviceSqlBuilder {
     }
 
     /// Push a typed [`SettingValue`] formatted with standard engine setting literal rules
-    /// (unsigned decimals unquoted, product text/sizes single-quoted, user values masked to `?`).
+    /// (unsigned decimals unquoted, everything else quoted).
     pub fn setting_value_literal(&mut self, value: &SettingValue<'_>, syntax: &AdviceSyntax) -> &mut Self {
         match value {
             SettingValue::Static(s) => {
@@ -1451,7 +1457,7 @@ impl AdviceSqlBuilder {
                 self.fragment(syntax.single_quote).size(*v, *u).fragment(syntax.single_quote);
             }
             SettingValue::UserDerived(s) => {
-                self.value(s.as_ref(), AdviceLiteralStyle::Setting);
+                self.shown_value(s.as_ref(), AdviceLiteralStyle::Setting);
             }
         }
         self
@@ -1470,7 +1476,7 @@ impl AdviceSqlBuilder {
                 self.fragment(syntax.single_quote).size(*v, *u).fragment(syntax.single_quote);
             }
             SettingValue::UserDerived(s) => {
-                self.value(s.as_ref(), AdviceLiteralStyle::String);
+                self.shown_value(s.as_ref(), AdviceLiteralStyle::String);
             }
         }
         self
@@ -1483,7 +1489,7 @@ impl AdviceSqlBuilder {
             SettingValue::Static(s) => self.fragment(*s),
             SettingValue::ProductNumber(n) => self.number(*n),
             SettingValue::ProductSize(v, u) => self.size(*v, *u),
-            SettingValue::UserDerived(s) => self.value(s.as_ref(), AdviceLiteralStyle::Pragma),
+            SettingValue::UserDerived(s) => self.shown_value(s.as_ref(), AdviceLiteralStyle::Pragma),
         }
     }
 
@@ -2277,25 +2283,25 @@ pub(crate) mod tests {
             .fragment(WHERE_CLAUSE)
             .expression("tenant = 'canary_expr_secret'")
             .fragment(AND_LOG_OUTPUT)
-            .value("canary_val_secret", AdviceLiteralStyle::Setting)
+            .shown_value("log to:pa55@host", AdviceLiteralStyle::Setting)
             .fragment(SEMICOLON);
         let advice = b.build();
 
         let granted = granted_disclosure().present_advice(&advice).unwrap();
         assert_eq!(
             granted,
-            "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = 'canary_expr_secret' AND log_output = 'canary_val_secret';"
+            "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = 'canary_expr_secret' AND log_output = 'log to:pa55@host';"
         );
 
         let redacted = advice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(
             redacted,
-            "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = '?' AND log_output = ?;"
+            "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = '?' AND log_output = 'log to:…@host';"
         );
         let shared = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(shared.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), redacted);
         let wire = serde_json::to_string(&shared).unwrap();
-        for canary in ["canary_expr_secret", "canary_val_secret"] {
+        for canary in ["canary_expr_secret", "pa55"] {
             assert!(!redacted.contains(canary), "redacted advice leaked {canary}: {redacted}");
             assert!(!wire.contains(canary), "shared advice wire leaked {canary}: {wire}");
         }
@@ -2359,7 +2365,7 @@ pub(crate) mod tests {
         b.fragment(ALTER_DB)
             .sensitive(SensitiveKind::DatabaseName, "canary_secret_db", AdviceIdentifierQuote::Engine)
             .fragment(SET_LOG_OUTPUT)
-            .setting_value_literal(&SettingValue::user("canary_secret_val"), &TEST_SYNTAX)
+            .setting_value_literal(&SettingValue::user("FILE,TABLE"), &TEST_SYNTAX)
             .fragment(COMMENT_OPEN)
             .setting_value_literal(&SettingValue::size(64, AdviceSizeUnit::Megabytes), &TEST_SYNTAX)
             .fragment(COMMENT_CLOSE);
@@ -2369,12 +2375,12 @@ pub(crate) mod tests {
         let redacted_twice =
             redacted_once.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(redacted_once, redacted_twice, "AdviceSql::redact must be idempotent");
-        let wire = serde_json::to_string(&redacted_once).unwrap();
-        assert!(!wire.contains("canary_secret_val"), "wire leaked: {wire}");
-
         let rendered_from_redacted =
             redacted_once.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
-        assert_eq!(rendered_from_redacted, "ALTER DATABASE \"canary_secret_db\" SET log_output = ? /* '64MB' */;");
+        assert_eq!(
+            rendered_from_redacted,
+            "ALTER DATABASE \"canary_secret_db\" SET log_output = 'FILE,TABLE' /* '64MB' */;"
+        );
 
         // Presentation wrapper renders SQL as JSON string while default serialization keeps typed wire form.
         let suggested = SuggestedSql::advice(advice);
@@ -2385,7 +2391,7 @@ pub(crate) mod tests {
         assert_eq!(
             presented_granted,
             serde_json::Value::String(
-                "ALTER DATABASE \"canary_secret_db\" SET log_output = 'canary_secret_val' /* '64MB' */;".into()
+                "ALTER DATABASE \"canary_secret_db\" SET log_output = 'FILE,TABLE' /* '64MB' */;".into()
             )
         );
         let presented_redacted =
@@ -2393,7 +2399,9 @@ pub(crate) mod tests {
                 .unwrap();
         assert_eq!(
             presented_redacted,
-            serde_json::Value::String("ALTER DATABASE \"canary_secret_db\" SET log_output = ? /* '64MB' */;".into())
+            serde_json::Value::String(
+                "ALTER DATABASE \"canary_secret_db\" SET log_output = 'FILE,TABLE' /* '64MB' */;".into()
+            )
         );
         assert_eq!(AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 1).ident_keep_parts, 1);
     }

@@ -298,7 +298,7 @@ fn cleanup_sql(h: &HeldCleanup) -> Option<culprit_model::SuggestedSql> {
             let mut statement = AdviceSql::builder();
             statement
                 .fragment(syntax.rollback_prepared?)
-                .value(session, AdviceLiteralStyle::String)
+                .shown_value(session, AdviceLiteralStyle::String)
                 .fragment(syntax.semicolon);
             statement.build()
         }

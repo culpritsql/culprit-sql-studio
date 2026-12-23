@@ -380,8 +380,7 @@ fn shared_advice_names_the_database_and_withholds_the_values_of_a_setting() {
     .unwrap();
     assert_eq!(rcsi_redacted_sql, "ALTER DATABASE [canary_mssql_db] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;");
 
-    // 2. MySQL slow_query_log fix carrying a snapshot log_output value: redacted rendering must keep
-    //    SET PERSIST product SQL and mask the snapshot-derived value to ?.
+    // 2. MySQL's slow_query_log fix carries the scan's log_output value. A setting is no customer data, so it stays.
     let mut my = snapshot("mysql-demo.json");
     set_setting(&mut my, "log_output", "canary_log_target");
     let my_report = analyze(my);
@@ -412,9 +411,8 @@ fn shared_advice_names_the_database_and_withholds_the_values_of_a_setting() {
         .expect("redacted slow_query_log SQL");
     assert_eq!(
         slow_redacted_sql,
-        "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = ?;"
+        "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = 'CANARY_LOG_TARGET,TABLE';"
     );
-    assert!(!slow_redacted_sql.contains("CANARY_LOG_TARGET") && !slow_redacted_sql.contains("canary_log_target"));
 }
 
 #[test]
@@ -2592,13 +2590,8 @@ fn each_engine_shares_the_whole_names_in_the_sql_it_suggests() {
             // A default can hold a value, and an index can filter by one.
             let mut demo = snapshot(fixture_name);
             demo.indexes.clear();
-            for column in &mut demo.columns {
-                column.default = None;
-                // `char(2)` alone can also be a call with a value, so its length is hidden.
-                if column.data_type == "char(2)" {
-                    column.data_type = "varchar(2)".into();
-                }
-            }
+            demo.columns.iter_mut().for_each(|column| column.default = None);
+            demo.columns[0].data_type = "enum('new','paid')".into();
             let ddls = culprit_core::dialect::snapshot_table_ddls_for(
                 &demo,
                 culprit_model::engine_access::EngineAccess::admitted(engine),
