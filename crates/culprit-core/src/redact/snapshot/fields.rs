@@ -20,7 +20,6 @@ use culprit_model::{MissingCapability, SensitiveKind, ServerInfo, SharedResource
 use culprit_mssql::catalog::index_operations::contention::{
     IndexContention, IndexLockCounts, history::ContentionBaseline,
 };
-use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
 
 /// Fields an earlier pass masked, because withdrawing one read also records a gap in the coverage fields.
 fn masked<T>(_: T) {}
@@ -57,7 +56,6 @@ impl SnapshotShare<'_, '_> {
             deadlocks,
             constraints,
             histograms,
-            compilations_before,
             contention_before,
             evictions_before,
             sizes_before,
@@ -167,11 +165,6 @@ impl SnapshotShare<'_, '_> {
                 public((reset, waits, wait_ms));
                 self.resource_owner(source_owner.as_mut());
             }
-            self.reference(reference.as_mut());
-        }
-        if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
-            masked((source, context));
-            public((source_state, points));
             self.reference(reference.as_mut());
         }
         if let Some(CountBaseline { reference, measurement, count, restarted }) = evictions_before {

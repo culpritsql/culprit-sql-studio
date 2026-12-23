@@ -83,7 +83,8 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     if let Some(read) = snapshot.statement_work() {
         visit_statement_work(read, visit);
     }
-    if let Some(baseline) = &snapshot.compilations_before {
+    let compilations = snapshot.mssql().and_then(|facts| facts.compilations_before.as_ref());
+    if let Some(baseline) = compilations {
         visit(SensitiveKind::SourceName, &baseline.source);
         if let Some(context) = &baseline.context {
             visit_read_context(context, visit);
@@ -114,7 +115,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
         .chain(snapshot.contention_before.iter().filter_map(|b| b.reference.as_ref()))
         .chain(snapshot.sizes_before.iter().filter_map(|b| b.reference.as_ref()))
         .chain(snapshot.evictions_before.iter().map(|b| &b.reference))
-        .chain(snapshot.compilations_before.iter().filter_map(|b| b.reference.as_ref()))
+        .chain(compilations.iter().filter_map(|b| b.reference.as_ref()))
     {
         visit_reference(reference, visit);
     }

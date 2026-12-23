@@ -2,7 +2,6 @@
 import type { CollectorNote } from "./CollectorNote";
 import type { ColumnHistogram } from "./ColumnHistogram";
 import type { ColumnInfo } from "./ColumnInfo";
-import type { CompilationBaseline } from "./CompilationBaseline";
 import type { ConstraintIssue } from "./ConstraintIssue";
 import type { ContentionBaseline } from "./ContentionBaseline";
 import type { CountBaseline } from "./CountBaseline";
@@ -65,10 +64,6 @@ constraints: Array<ConstraintIssue>,
  * Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
  */
 histograms: Array<ColumnHistogram> | null, 
-/**
- * Exact compiler counters from one earlier native read, independent of selected runtime populations.
- */
-compilations_before?: CompilationBaseline, 
 /**
  * Per-index lock counters read by an earlier scan of this database; absent without comparable history.
  */

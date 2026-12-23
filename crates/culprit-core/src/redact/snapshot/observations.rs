@@ -110,11 +110,8 @@ impl SnapshotShare<'_, '_> {
             })
         });
         shared.set_statement_work(redacted_statement_work);
-        if let Some(baseline) = &mut shared.compilations_before {
+        if let Some(baseline) = shared.mssql_mut().and_then(|facts| facts.compilations_before.as_mut()) {
             baseline.source = self.labels.name(&baseline.source);
-            if let Some(context) = &mut baseline.context {
-                redact_read_context(context, self.lookup);
-            }
         }
         shared.render_observation_messages();
     }

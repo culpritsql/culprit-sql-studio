@@ -2,7 +2,8 @@
 //! is absent when its read returned nothing or was never made; the scan's `sources` say which.
 use crate::{
     catalog::index_operations::contention::history::EscalationBaseline, plan_cache::PlanCacheUse,
-    suspect_pages::SuspectPagesRead, workload_advice::TuningAdvice,
+    query_store::compilation::baseline::CompilationBaseline, suspect_pages::SuspectPagesRead,
+    workload_advice::TuningAdvice,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -28,6 +29,10 @@ pub struct MssqlSnapshotFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub escalations_before: Option<EscalationBaseline>,
+    /// Exact compiler counters from one earlier native read, independent of the runtime populations a scan selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compilations_before: Option<CompilationBaseline>,
 }
 
 impl MssqlSnapshotFacts {

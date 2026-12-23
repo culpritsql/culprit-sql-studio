@@ -13,10 +13,11 @@ impl NativeHistory for Mssql {
         if crate::facts::mssql::query_compilation(current).is_none() {
             return;
         }
+        let Some(facts) = current.mssql_mut() else { return };
         // Keep the retained baseline if the original report was pruned. The view rechecks its authority.
         for prior in previous {
             if let Some(baseline) = crate::telemetry::compilation_baseline_from_snapshot(&prior) {
-                current.compilations_before = Some(baseline);
+                facts.compilations_before = Some(baseline);
                 return;
             }
         }
@@ -29,7 +30,12 @@ impl NativeHistory for Mssql {
             .escalations_before
             .as_ref()
             .map(|b| BaselineReference::new(BaselinePurpose::Escalations, &b.taken_at, b.reference.as_ref()));
-        escalations.into_iter().collect()
+        let compilations = facts
+            .compilations_before
+            .as_ref()
+            .and_then(|b| b.reference.as_ref())
+            .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
+        escalations.into_iter().chain(compilations).collect()
     }
 
     fn plan_recovery(

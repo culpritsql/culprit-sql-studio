@@ -3,6 +3,7 @@
 pub mod snapshot;
 
 use crate::catalog::index_operations::contention::{IndexEscalationCounts, history::EscalationBaseline};
+use crate::query_store::compilation::baseline::CompilationBaseline;
 use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_model::redact::{
     ReplicaStatuses, redact_native_identity, redact_native_qualifiers, redact_resource_identity,
@@ -265,7 +266,13 @@ pub fn redact_snapshot_facts(
     failure_omitted: impl Fn() -> String,
     recommendation_reason_omitted: impl Fn() -> String,
 ) {
-    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning, suspect_pages, escalations_before } = facts;
+    let crate::snapshot_facts::MssqlSnapshotFacts {
+        plan_cache,
+        tuning,
+        suspect_pages,
+        escalations_before,
+        compilations_before,
+    } = facts;
     culprit_model::redact::public(plan_cache);
     // Never shared. The snapshot has recorded the gap by now.
     *suspect_pages = None;
@@ -279,6 +286,14 @@ pub fn redact_snapshot_facts(
         {
             culprit_model::redact::public((reset, count));
             redact_resource_identity(source_owner, lookup);
+        }
+        redact_scan(reference, lookup);
+    }
+    if let Some(CompilationBaseline { reference, source, context, source_state, points }) = compilations_before {
+        // The snapshot masks the source's name by its own list of sources.
+        culprit_model::redact::public((source, source_state, points));
+        if let Some(context) = context {
+            culprit_protocol::redact::redact_read_context(context, lookup);
         }
         redact_scan(reference, lookup);
     }

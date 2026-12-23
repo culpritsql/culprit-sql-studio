@@ -505,7 +505,6 @@ impl CounterBaselineSnapshot {
             deadlocks: None,
             constraints: Vec::new(),
             histograms: None,
-            compilations_before: None,
             contention_before: None,
             evictions_before: None,
             sizes_before: None,

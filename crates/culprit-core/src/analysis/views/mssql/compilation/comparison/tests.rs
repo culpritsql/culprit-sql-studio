@@ -383,7 +383,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
     snapshot.sources.push(source(SourceState::Collected));
-    snapshot.compilations_before = Some(previous);
+    snapshot.mssql_mut().unwrap().compilations_before = Some(previous);
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
         let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -397,7 +397,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         assert!(!json.contains(secret), "{secret}");
     }
     let current = crate::facts::mssql::query_compilation(&shared).unwrap();
-    let previous = shared.compilations_before.as_ref().unwrap();
+    let previous = shared.mssql().unwrap().compilations_before.as_ref().unwrap();
     assert!(current.is_valid() && previous.is_valid());
     let rows: Vec<_> = current.observations.iter().collect();
     let coverage = shared.sources.iter().find(|source| source.source.as_str() == current.source).unwrap();
