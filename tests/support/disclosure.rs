@@ -119,7 +119,8 @@ pub fn plant_passwords(record: &mut Value, takes: impl Fn(&Value) -> bool) {
 }
 
 /// Plants all `fields` at once and, where the record refuses that, each half of them.
-fn plant_into(fields: &[String], record: &mut Value, takes: &dyn Fn(&Value) -> bool) {
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn plant_into(fields: &[String], record: &mut Value, takes: &dyn Fn(&Value) -> bool) {
     let before = record.clone();
     each_text("", record, &mut |at, text| {
         if fields.iter().any(|field| field == at) {
@@ -143,6 +144,18 @@ pub fn fields_with(part: &str, record: &Value) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     each_text("", &mut record.clone(), &mut |field, text| {
         if field.contains(part) || text.as_str().is_some_and(|text| text.contains(part)) {
+            found.insert(field.to_owned());
+        }
+    });
+    found
+}
+
+/// The fields of `record` that hold a text.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn filled(record: &Value) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    each_text("", &mut record.clone(), &mut |field, text| {
+        if text.as_str().is_some_and(|text| !text.is_empty()) {
             found.insert(field.to_owned());
         }
     });

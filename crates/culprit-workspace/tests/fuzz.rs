@@ -456,7 +456,9 @@ mod disclosure_snapshot;
 mod leak {
     use super::config;
     use super::disclosure_probe::*;
-    use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
+    use super::disclosure_snapshot::{
+        engines, is_written, marked_snapshot, marked_snapshot_with_sql, markup_probe, with_passwords,
+    };
     use culprit_core::{
         ChangeEvent, LiveState, Observation, ObservationBody, QueryProgress, SnapshotDraft,
         facts::{EngineFact, MssqlFact, PostgresFact},
@@ -1280,6 +1282,76 @@ mod leak {
             assert!(output.contains(VALUE) && output.contains(SHOWN_CLIENT), "{}", engine.as_str());
             assert_eq!(window(&output, PASSWORD), None, "{}", engine.as_str());
         }
+    }
+
+    /// No password stays in these texts. Most take only the words of a fixed list or a count. The ID of a session goes into
+    /// a statement that ends it, so it takes only digits. `program` loses a password when the record is read.
+    const FIXED: &[&str] = &[
+        "activity",
+        "capabilities",
+        "capability",
+        "code_ownership",
+        "condition",
+        "conflict_retries",
+        "data",
+        "disk_tables",
+        "engine",
+        "environment",
+        "holder",
+        "nature",
+        "population",
+        "program",
+        "protects",
+        "qualified_horizons",
+        "read_restarts",
+        "reason",
+        "retries",
+        "role",
+        "session",
+        "temporary_table",
+        "transactions_behind",
+        "warnings",
+        "written_blocks",
+    ];
+
+    /// Every text that a client can write holds a password, so a field that is shown without `hide_secrets` fails
+    /// here. So does a new text that takes none, until somebody says which list it belongs to.
+    #[test]
+    fn no_text_of_a_scan_shows_a_password() {
+        let roster = crate::fixture_admission::fixture_roster();
+        let mut found = std::collections::BTreeSet::new();
+        for engine in engines() {
+            let label = engine.as_str();
+            let mut snapshot = marked_snapshot(&engine);
+            plant_clients(&engine, &mut snapshot);
+            add_whole_reads(&engine, &mut snapshot);
+            let whole = serde_json::to_value(&snapshot).unwrap();
+            let (snapshot, planted) = with_passwords(&snapshot);
+            let kind = |field: &String| field.trim_end_matches("[]").rsplit('.').next().unwrap().to_owned();
+            let took: std::collections::BTreeSet<_> = planted.iter().map(kind).collect();
+            let missed = filled(&whole).into_iter().filter(|field| {
+                is_written(field) && !took.contains(&kind(field)) && !FIXED.contains(&kind(field).as_str())
+            });
+            found.extend(missed.map(|field| format!("{label}: {field} took no password")));
+
+            let report =
+                culprit_core::analysis::analyze_admitted(snapshot, &[], roster, roster.require(&engine).unwrap());
+            let report = report.unwrap();
+            let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
+            let shared = serde_json::to_value(disclosure::report(&admitted).unwrap()).unwrap();
+            let leaks = fields_with(PASSWORD, &shared);
+            found.extend(leaks.into_iter().map(|field| format!("{label}: report{field}")));
+            assert!(shared.to_string().contains("Pwd=…"), "{label}: no text with a hidden password arrived");
+            for (surface, document) in [
+                ("Markdown", report_markdown_in(&admitted, &ExportOptions::default())),
+                ("HTML", report_html_in(&admitted, &ExportOptions::default())),
+            ] {
+                if window(&document.unwrap(), PASSWORD).is_some() {
+                    found.insert(format!("{label}: {surface}"));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{} fields:\n{}", found.len(), found.into_iter().collect::<Vec<_>>().join("\n"));
     }
 
     /// What a client, a statement or the engine writes into a record. The other texts are names in the database.

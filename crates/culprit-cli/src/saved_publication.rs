@@ -99,9 +99,16 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
 }
 
 #[tokio::test]
-async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
+async fn a_plan_of_another_engine_and_the_passwords_in_a_scan_are_masked_in_every_answer() {
     use culprit_workspace::{NewConnection, reports};
-    for engine in disclosure_snapshot::engines() {
+    let scans = disclosure_snapshot::engines().into_iter().flat_map(|engine| {
+        let (with_passwords, planted) =
+            disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(&engine));
+        assert!(!planted.is_empty(), "{}", engine.as_str());
+        let foreign = foreign_plan::snapshot_with_a_foreign_plan(&engine);
+        [(engine.clone(), foreign), (engine, with_passwords)]
+    });
+    for (engine, snapshot) in scans {
         let saved = SavedWorkspace::new();
         let ws = &saved.workspace;
         let input = if engine == culprit_portable_roster::engine_ids::SQLITE {
@@ -117,7 +124,6 @@ async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
                 ..Default::default()
             })
             .unwrap();
-        let snapshot = foreign_plan::snapshot_with_a_foreign_plan(&engine);
         let owner = ws.roster().require(&engine).unwrap();
         let report = culprit_core::analysis::analyze_admitted(snapshot, &[], ws.roster(), owner).unwrap();
         reports::save_for_connection(ws, "shop", &report).unwrap();
@@ -126,6 +132,10 @@ async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
         let shown = ids.map(|id| vec!["show", "shop", id]);
         for command in [vec!["findings", "shop"], vec!["top", "shop"]].into_iter().chain(shown) {
             let answer = saved.publish(&[&["--format", "json"], command.as_slice()].concat()).await;
+            assert_eq!(disclosure_probe::violation(&answer), None, "{}: {command:?}", engine.as_str());
+        }
+        for command in [["export", "shop"].as_slice(), &["export", "shop", "--html"], &["findings", "shop"]] {
+            let answer = saved.publish(command).await;
             assert_eq!(disclosure_probe::violation(&answer), None, "{}: {command:?}", engine.as_str());
         }
     }

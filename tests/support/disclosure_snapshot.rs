@@ -10,6 +10,8 @@ use culprit_model::{
     workload::LoggedFailure,
 };
 use culprit_portable_roster::engine_ids;
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 const INDEX: &str = "zzqindxff37pq";
 
@@ -175,4 +177,85 @@ fn plant_source_coverage(snapshot: &mut SnapshotDraft) {
     observation.coverage = Some(outcome.clone());
     snapshot.sources.push(outcome);
     snapshot.observations.push(observation);
+}
+
+/// Texts that no client writes: names in the catalog, IDs, times and the words of a fixed list. No password is planted in
+/// them, because a name that is made from one, such as that of a proposed index, would no longer say `Pwd=`.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+const NOT_WRITTEN: &[&str] = &[
+    "captured_plan_id",
+    "category",
+    "code",
+    "columns",
+    "component",
+    "connection",
+    "counters_since",
+    "created_at_latest",
+    "data_type",
+    "equality",
+    "hash_columns",
+    "id",
+    "include",
+    "index",
+    "inequality",
+    "kind",
+    "last_analyze",
+    "last_read",
+    "last_seen",
+    "last_updated",
+    "last_vacuum",
+    "location.host",
+    "log",
+    "name",
+    "opclasses",
+    "plan_id",
+    "query_hash",
+    "query_hashes",
+    "query_id",
+    "ref_columns",
+    "ref_schema",
+    "ref_table",
+    "relation",
+    "schema",
+    "scope",
+    "source",
+    "started_at",
+    "table",
+    "tablegroup",
+    "wait_event",
+    "wait_type",
+];
+
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn is_written(field: &str) -> bool {
+    let field = field.trim_end_matches("[]");
+    !NOT_WRITTEN.iter().any(|kind| field.strip_suffix(kind).is_some_and(|start| start.ends_with('.')))
+}
+
+/// `snapshot` with a password in every text that a client can write, and the fields that took it.
+#[allow(dead_code, reason = "Not every package that shares this file uses it")]
+pub fn with_passwords(snapshot: &SnapshotDraft) -> (SnapshotDraft, BTreeSet<String>) {
+    let roster = culprit_portable_roster::builtin_roster();
+    let admitted = |record: &Value| {
+        let read: SnapshotDraft = serde_json::from_value(record.clone()).ok()?;
+        culprit_core::ResolvedSnapshot::resolve(&read, &roster).is_ok().then_some(read)
+    };
+    // A suggested statement takes a session's ID only as a number, and refuses to be shared otherwise.
+    let shared = |scan: SnapshotDraft| {
+        let owner = roster.require(&scan.server.engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner).ok()?;
+        let read = culprit_core::ResolvedReport::resolve(&report, &roster).ok()?;
+        let mut findings = report.findings.iter();
+        findings.all(|finding| culprit_core::redact::redact_finding_in(finding, read.snapshot()).is_ok()).then_some(())
+    };
+    let mut record = serde_json::to_value(snapshot).unwrap();
+    let whole = record.clone();
+    let fields: Vec<_> = fields_with("", &record).into_iter().filter(|field| is_written(field)).collect();
+    plant_into(&fields, &mut record, &|record| admitted(record).is_some());
+    let fields: Vec<_> = fields_with(PASSWORD, &record).into_iter().collect();
+    record = whole;
+    plant_into(&fields, &mut record, &|record| admitted(record).and_then(shared).is_some());
+    let planted = admitted(&record).expect("a scan with passwords");
+    let taken = fields_with(PASSWORD, &serde_json::to_value(&planted).unwrap());
+    (planted, taken)
 }

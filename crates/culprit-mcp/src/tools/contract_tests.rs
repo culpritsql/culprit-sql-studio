@@ -546,7 +546,9 @@ async fn supplied_event_tool_withholds_native_context_and_statement_values() {
 }
 
 fn save_marked_report(server: &CulpritMcp, engine: &culprit_model::EngineId) -> Report {
-    save_scan(server, disclosure_snapshot::marked_snapshot(engine))
+    let (snapshot, planted) = disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(engine));
+    assert!(!planted.is_empty(), "{}", engine.as_str());
+    save_scan(server, snapshot)
 }
 
 fn save_scan(server: &CulpritMcp, mut snapshot: culprit_core::SnapshotDraft) -> Report {
@@ -614,7 +616,7 @@ async fn saved_tool_outputs_are_checked_with_admitted_reports_from_every_engine(
         let server = host.standard_server_with_warehouse();
         let report = save_marked_report(&server, &engine);
         let query = &report.snapshot.workload.as_ref().unwrap().queries[0];
-        assert_eq!(query.text, disclosure_probe::planted_sql());
+        assert!(query.text.starts_with(&disclosure_probe::planted_sql()));
         let connection = json!({"connection":"shop"});
         let table = report.snapshot.tables.first().map(|table| table.qualified());
         for (tool, arguments) in [
@@ -739,7 +741,10 @@ async fn a_new_scan_from_every_engine_withholds_what_a_saved_one_does() {
     let mut asked = std::collections::BTreeSet::new();
     for engine in disclosure_snapshot::engines() {
         let host = Host::new();
-        let (server, report) = server_with_scan(&host, disclosure_snapshot::marked_snapshot(&engine));
+        let (server, report) = server_with_scan(
+            &host,
+            disclosure_snapshot::with_passwords(&disclosure_snapshot::marked_snapshot(&engine)).0,
+        );
         let abilities = server.roster().require(&engine).unwrap().spec().abilities();
         let connection = json!({"connection":"shop"});
         let scan = marked_reply(&server, ToolId::Scan, connection.clone()).await;
