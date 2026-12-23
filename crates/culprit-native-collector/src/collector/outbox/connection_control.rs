@@ -64,7 +64,7 @@ pub(super) fn registration(
 ) -> Result<Registration> {
     Ok(Registration {
         target: ConfiguredConnectionIdentity::new(namespace, revision, name, engine)?,
-        started_at: chrono::Utc::now().to_rfc3339(),
+        started_at: culprit_collector::clock::now().to_rfc3339(),
         purpose,
     })
 }
@@ -170,7 +170,7 @@ pub(super) fn seal(
         source_work: capture.source_work,
         collector_outcome: outcome,
         collector_started_at: pending.registration.started_at.clone(),
-        collector_finished_at: chrono::Utc::now().to_rfc3339(),
+        collector_finished_at: culprit_collector::clock::now().to_rfc3339(),
         collector_elapsed_ms: elapsed,
         connections: original
             .and_then(|attempt| attempt.manifest.read_metrics.as_ref())

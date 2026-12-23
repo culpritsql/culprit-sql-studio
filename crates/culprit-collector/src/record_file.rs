@@ -195,7 +195,7 @@ where
         return Err(locate_error!((errors.integrity)(), "outbox.record_file.file.matches_descriptor"));
     }
     if let Some(output) = output {
-        output.sync_all().map_err(|io| io_failure(locate_error!((errors.storage)()), &io))?;
+        durable_fs::sync(&output).map_err(|io| io_failure(locate_error!((errors.storage)()), &io))?;
     }
     Ok(())
 }

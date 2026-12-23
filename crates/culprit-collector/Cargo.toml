@@ -10,7 +10,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = []
+test-support = ["culprit-admission/test-support"]
 
 [dependencies]
 culprit-admission.workspace = true

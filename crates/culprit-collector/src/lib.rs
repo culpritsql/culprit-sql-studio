@@ -1,10 +1,11 @@
 //! Source-independent telemetry capture and durable delivery. Credential selection belongs to the embedding runtime; capture receives authenticated sources.
 mod admission;
-#[doc(hidden)]
 pub mod blocking_state;
 pub mod capture;
 pub mod capture_binding;
 pub mod capture_read;
+#[doc(hidden)]
+pub mod clock;
 #[doc(hidden)]
 pub mod collection_files;
 #[doc(hidden)]

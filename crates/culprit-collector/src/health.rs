@@ -544,7 +544,7 @@ impl State {
 /// Counted from the end of the capture for every owner, so the ages of one capture line up.
 fn write_oldest(body: &mut impl std::io::Write, owner: &str, oldest: Option<i64>) -> Result<()> {
     let Some(oldest) = oldest else { return Ok(()) };
-    let elapsed = chrono::Utc::now().timestamp_millis().saturating_sub(oldest);
+    let elapsed = crate::clock::now().timestamp_millis().saturating_sub(oldest);
     let age = elapsed.max(0) / 1000;
     writeln!(body, "culprit_collector_{owner}_oldest_pending_clock_ahead {}", u8::from(elapsed < 0))
         .map_err(|_| locate_error!(metric_error()))?;

@@ -69,7 +69,7 @@ impl Investigations {
                 continue;
             }
             storage.outbox.pin_investigation_parent(&candidate.intent).await?;
-            match scheduler.enqueue_focus(candidate.job, started.elapsed(), chrono::Utc::now())? {
+            match scheduler.enqueue_focus(candidate.job, started.elapsed(), culprit_collector::clock::now())? {
                 FocusEnrollment::Enqueued(update) => {
                     let clock = journal.enqueue_focused(candidate.intent, *update).await?;
                     scheduler.persisted(clock)?;
@@ -164,7 +164,8 @@ impl Investigations {
             }
             if let FocusStatus::Completed { result } = &state.status {
                 if self.result_consumed(owners.storage, &intent, result, cancellation).await? {
-                    let update = owners.scheduler.retire_focused(&key, started.elapsed(), chrono::Utc::now())?;
+                    let update =
+                        owners.scheduler.retire_focused(&key, started.elapsed(), culprit_collector::clock::now())?;
                     owners.scheduler.persisted(owners.journal.retire_focused(update).await?)?;
                     owners.storage.outbox.release_investigation_parent(&key).await?;
                 }
@@ -189,7 +190,7 @@ impl Investigations {
                 return Ok(());
             }
             if let Some(update) =
-                owners.scheduler.retire_focused_family(&family, started.elapsed(), chrono::Utc::now())?
+                owners.scheduler.retire_focused_family(&family, started.elapsed(), culprit_collector::clock::now())?
             {
                 let clock = owners.journal.update_scheduler(update).await?;
                 owners.scheduler.persisted(clock)?;
@@ -212,8 +213,12 @@ impl Investigations {
             return Ok(false);
         }
         let key = intent.key()?;
-        let update =
-            owners.scheduler.reconcile_completed_focus(&key, &result, started.elapsed(), chrono::Utc::now())?;
+        let update = owners.scheduler.reconcile_completed_focus(
+            &key,
+            &result,
+            started.elapsed(),
+            culprit_collector::clock::now(),
+        )?;
         owners.scheduler.persisted(owners.journal.update_scheduler(update).await?)?;
         Ok(true)
     }
@@ -273,7 +278,7 @@ impl Investigations {
         if owed.is_some() {
             crate::collector::diagnostics::defer_question(owners.storage.outbox, intent, issue.clone()).await?;
         }
-        let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), chrono::Utc::now())?;
+        let update = owners.scheduler.cancel_focused(&job.key, started.elapsed(), culprit_collector::clock::now())?;
         owners.scheduler.persisted(owners.journal.cancel_focused(update, issue).await?)?;
         owners.storage.outbox.release_investigation_parent(&job.key).await
     }

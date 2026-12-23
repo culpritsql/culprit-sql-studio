@@ -8,6 +8,24 @@ use std::{
 mod directory;
 pub use directory::UserDirectory;
 
+#[cfg(feature = "test-support")]
+static SKIPS_THE_DISK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A test that writes thousands of files doesn't survive a power cut, but it ends in seconds.
+#[cfg(feature = "test-support")]
+pub fn skip_the_disk() {
+    SKIPS_THE_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Returns when the disk has the file, so that it survives a power cut.
+pub fn sync(file: &File) -> io::Result<()> {
+    #[cfg(feature = "test-support")]
+    if SKIPS_THE_DISK.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
@@ -206,7 +224,7 @@ pub fn regular_file(path: &Path) -> io::Result<File> {
 pub fn sync_directory(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
     {
-        File::open(path)?.sync_all()?;
+        sync(&File::open(path)?)?;
         Ok(true)
     }
     #[cfg(not(unix))]
@@ -322,7 +340,7 @@ fn fill_temp(file: &mut File, bytes: &[u8], mode: &ReplacementMode) -> io::Resul
     #[cfg(not(unix))]
     let _ = mode.chmod;
     file.write_all(bytes)?;
-    file.sync_all()?;
+    sync(file)?;
     Ok(())
 }
 
@@ -385,7 +403,7 @@ fn exclusive_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = create_file(path)?;
     let result = (|| {
         file.write_all(bytes)?;
-        file.sync_all()
+        sync(&file)
     })();
     drop(file);
     if result.is_err() {

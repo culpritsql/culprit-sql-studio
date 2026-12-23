@@ -250,7 +250,7 @@ impl<'a> FleetRunner<'a> {
             return Ok(());
         }
         let now = self.started.elapsed();
-        let wall = chrono::Utc::now();
+        let wall = culprit_collector::clock::now();
         match self.journal.scheduler().await? {
             Some(state) => {
                 self.scheduler.restore(state, now, wall)?;
@@ -272,12 +272,13 @@ impl<'a> FleetRunner<'a> {
         Ok(())
     }
     async fn save_admission(&mut self, admitted_at: Duration) -> Result<()> {
-        let checkpoint = self.scheduler.admission_checkpoint(admitted_at, chrono::Utc::now())?;
+        let checkpoint = self.scheduler.admission_checkpoint(admitted_at, culprit_collector::clock::now())?;
         let clock = self.journal.update_scheduler(checkpoint).await?;
         self.scheduler.persisted(clock)
     }
     async fn save_completion(&mut self) -> Result<()> {
-        let checkpoint = self.scheduler.completion_checkpoint(self.started.elapsed(), chrono::Utc::now())?;
+        let checkpoint =
+            self.scheduler.completion_checkpoint(self.started.elapsed(), culprit_collector::clock::now())?;
         let clock = self.journal.update_scheduler(checkpoint).await?;
         self.scheduler.persisted(clock)
     }
@@ -432,9 +433,15 @@ impl<'a> FleetRunner<'a> {
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
         match job {
             Work::Scheduled(job) => {
-                let result =
-                    work::execute(&backend, self.journal, &mut self.storage, job, cancellation, chrono::Utc::now())
-                        .await?;
+                let result = work::execute(
+                    &backend,
+                    self.journal,
+                    &mut self.storage,
+                    job,
+                    cancellation,
+                    culprit_collector::clock::now(),
+                )
+                .await?;
                 self.investigations
                     .completed_baseline(job, &result, backend.used_route_revision(), self.storage.outbox)
                     .await?;

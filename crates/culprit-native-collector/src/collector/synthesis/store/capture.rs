@@ -117,7 +117,7 @@ impl OutboxDelivery {
                 read.select_synthesis_reference(reference)?;
                 context.push(files.synthesis_capture(read)?);
             }
-            let input = SynthesisInput::new(primary, context, chrono::Utc::now().to_rfc3339())?;
+            let input = SynthesisInput::new(primary, context, culprit_collector::clock::now().to_rfc3339())?;
             project(files, read, input)
         })
         .await

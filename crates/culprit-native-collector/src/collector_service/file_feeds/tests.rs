@@ -27,7 +27,7 @@ fn failure_replay_requires_the_original_file_feed_member_and_complete_record_ran
             sealed: false,
         },
     };
-    let source = fixture.feed.description(range, &fixture.epoch, chrono::Utc::now(), 1).unwrap();
+    let source = fixture.feed.description(range, &fixture.epoch, culprit_collector::clock::now(), 1).unwrap();
     let page = fixture
         .feed
         .config

@@ -321,7 +321,7 @@ impl BoundFeed {
                     dataset: spec.dataset,
                     records: count,
                     observed_from: started.to_rfc3339(),
-                    observed_until: chrono::Utc::now().to_rfc3339(),
+                    observed_until: culprit_collector::clock::now().to_rfc3339(),
                     sources: vec![StateSourceCoverage::collected(spec.row_source.into(), count)],
                 },
                 header: Some(SnapshotCaptureHeader::FileFeed(Box::new(range))),

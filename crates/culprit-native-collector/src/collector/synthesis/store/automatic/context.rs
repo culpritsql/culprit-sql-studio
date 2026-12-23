@@ -298,7 +298,7 @@ impl Files {
             catalogs: selection.catalogs,
             points: selection.points,
             issues: selection.issues,
-            recorded_at: canonical_time(&chrono::Utc::now().to_rfc3339())?,
+            recorded_at: canonical_time(&culprit_collector::clock::now().to_rfc3339())?,
         };
         plan.validate()?;
         let input = SynthesisInput::new_with_context_issues(

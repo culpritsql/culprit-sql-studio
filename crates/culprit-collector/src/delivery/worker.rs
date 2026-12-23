@@ -90,7 +90,8 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
         let archive = async {
             let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
-                let result = self.archive.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await;
+                let result =
+                    self.archive.work_once(crate::clock::now().timestamp_millis(), cancellation, &report).await;
                 if matches!(result, Ok(super::archive_driver::ArchiveProgress::Advanced)) {
                     failed_turns = 0;
                     tokio::task::yield_now().await;
@@ -106,7 +107,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryWorker<'a, D> {
             let mut failed_turns = 0;
             while !cancellation.is_cancelled() {
                 let delay = handle_turn(
-                    self.analytical.work_once(chrono::Utc::now().timestamp_millis(), cancellation, &report).await,
+                    self.analytical.work_once(crate::clock::now().timestamp_millis(), cancellation, &report).await,
                     &report,
                     self.analytical.policy,
                     "analytical",

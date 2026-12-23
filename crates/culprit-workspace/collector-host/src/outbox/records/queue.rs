@@ -181,7 +181,12 @@ pub fn enroll(tx: &CaptureTx<'_>, policy: &str, original: &DiagnosticCaptureRef)
     tx.db()
         .execute(
             "INSERT INTO synthesis_jobs VALUES(?1,?2,?3,NULL,?4)",
-            params![id, policy, capture_journal::encode(original)?, canonical_time(&chrono::Utc::now().to_rfc3339())?],
+            params![
+                id,
+                policy,
+                capture_journal::encode(original)?,
+                canonical_time(&culprit_collector::clock::now().to_rfc3339())?
+            ],
         )
         .map_err(failed_here!())?;
     pin(tx, id, id)
@@ -421,7 +426,7 @@ fn record_failure(tx: &CaptureTx<'_>, primary: &DiagnosticCaptureRef, code: culp
     let failure = SynthesisFailure {
         primary: primary.clone(),
         code,
-        failed_at: canonical_time(&chrono::Utc::now().to_rfc3339())?,
+        failed_at: canonical_time(&culprit_collector::clock::now().to_rfc3339())?,
     };
     tx.db().execute("INSERT INTO synthesis_failure_watermark VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET total=excluded.total,latest_json=excluded.latest_json",params![total,capture_journal::encode(&failure)?]).map_err(failed_here!())?;
     Ok(())

@@ -2,7 +2,6 @@
 use crate::failure::{io_failure, io_failure_at};
 use crate::record_file::{self, NoRecordObservation, RecordFileContext, RecordFileErrors, RecordVerification};
 use crate::{capture::CaptureStop, durable_fs};
-use chrono::Utc;
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::locate_error;
@@ -69,7 +68,7 @@ where
             manifest: culprit_protocol::CollectionManifest {
                 format_version: EXPORT_FORMAT_VERSION,
                 capture: capture.clone(),
-                started_at: Utc::now().to_rfc3339(),
+                started_at: crate::clock::now().to_rfc3339(),
                 finished_at: None,
                 request,
                 investigation,
@@ -306,7 +305,7 @@ where
         let output = &mut self.outputs[index];
         if let Some(mut handle) = output.handle.take() {
             handle.flush().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
-            handle.sync_all().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+            durable_fs::sync(&handle).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
         }
         let file = &mut self.manifest.files[index];
         let name = file.stream.file_name();
@@ -385,7 +384,7 @@ where
         for output in &mut self.outputs {
             if let Some(mut handle) = output.handle.take() {
                 handle.flush().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
-                handle.sync_all().map_err(|io| io_failure(locate_error!(file_error()), &io))?;
+                durable_fs::sync(&handle).map_err(|io| io_failure(locate_error!(file_error()), &io))?;
             }
         }
         // This blocking finalizer runs only after the original native owner has closed. Provisional pages
@@ -401,7 +400,7 @@ where
             self.invalidate(CollectionStop::InvalidPage, error.diagnostic());
         }
         self.manifest.source_queries = queries;
-        self.manifest.finished_at = Some(Utc::now().to_rfc3339());
+        self.manifest.finished_at = Some(crate::clock::now().to_rfc3339());
         self.manifest.references = self.references.coverage(self.source_rechecked, self.manifest.description.as_ref());
         let mut diagnostic = None;
         self.manifest.status = CollectionStatus::Complete;

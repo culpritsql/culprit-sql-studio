@@ -95,7 +95,7 @@ impl UserDirectory {
         #[cfg(unix)]
         {
             mkdirat(self.handle.as_ref(), name, Mode::from_raw_mode(0o777))?;
-            self.handle.sync_all()
+            super::sync(&self.handle)
         }
         #[cfg(not(unix))]
         std::fs::create_dir(self.path.join(name))
@@ -176,7 +176,7 @@ impl UserDirectory {
                 |temp| renameat(dir, temp, dir, name).map_err(Into::into),
                 |temp| unlinkat(dir, temp, AtFlags::empty()).map_err(Into::into),
             )?;
-            dir.sync_all()
+            super::sync(dir)
         }
         #[cfg(not(unix))]
         {

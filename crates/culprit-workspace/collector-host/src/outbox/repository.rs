@@ -661,7 +661,7 @@ impl<D: CaptureDomain> CaptureJournal<D> {
                 capture.identity.observation_id,
                 terminal_manifest_sha,
                 rule.map(NamedRule::as_str),
-                (state == OutboxCaptureState::Quarantined).then(|| chrono::Utc::now().to_rfc3339())
+                (state == OutboxCaptureState::Quarantined).then(|| culprit_collector::clock::now().to_rfc3339())
             ],
         )
         .map_err(failed_here!())?;

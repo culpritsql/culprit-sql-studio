@@ -167,7 +167,7 @@ fn change_incident(
     if !matches_parent {
         return Err(locate_error!(DeliveryProblem::Integrity.error()));
     }
-    let revision = change.revision(episode, &chrono::Utc::now().to_rfc3339())?;
+    let revision = change.revision(episode, &culprit_collector::clock::now().to_rfc3339())?;
     let Some(revision) = revision else {
         return Ok(());
     };

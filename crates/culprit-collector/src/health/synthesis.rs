@@ -95,7 +95,7 @@ impl SynthesisHealth {
             writeln!(body, "culprit_collector_synthesis_{name} {value}").map_err(|_| locate_error!(metric_error()))?;
         }
         if let Some(oldest) = self.oldest_queued_at {
-            let elapsed = (chrono::Utc::now() - oldest).num_seconds();
+            let elapsed = (crate::clock::now() - oldest).num_seconds();
             writeln!(body, "culprit_collector_synthesis_oldest_pending_queue_clock_ahead {}", u8::from(elapsed < 0))
                 .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_synthesis_oldest_pending_queue_age_seconds {}", elapsed.max(0))
@@ -104,7 +104,7 @@ impl SynthesisHealth {
         if let Some(latest) = &self.failure_watermark.latest {
             let at = culprit_model::parse_utc_instant(&latest.failed_at)
                 .map_err(|_| locate_error!(DeliveryProblem::Integrity.error()))?;
-            let elapsed = (chrono::Utc::now() - at).num_seconds();
+            let elapsed = (crate::clock::now() - at).num_seconds();
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_clock_ahead {}", u8::from(elapsed < 0))
                 .map_err(|_| locate_error!(metric_error()))?;
             writeln!(body, "culprit_collector_synthesis_last_failure_settlement_age_seconds {}", elapsed.max(0))

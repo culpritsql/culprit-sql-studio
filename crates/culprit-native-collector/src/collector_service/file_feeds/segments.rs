@@ -92,7 +92,7 @@ pub(super) fn read(
     previous: Option<FileFeedPosition>,
     limits: NativeLogLimits,
 ) -> Result<(CollectionDescription, Vec<TelemetryRecord>)> {
-    let started = chrono::Utc::now();
+    let started = culprit_collector::clock::now();
     let inventory = Inventory::open(&feed.config, &feed.resource)?;
     let segment = inventory.next(previous.as_ref())?;
     let directory = feed.config.inventory.parent().ok_or_else(invalid)?;
