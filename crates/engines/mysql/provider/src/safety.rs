@@ -13,7 +13,7 @@ use std::time::Duration;
 use crate::native_profile::supported;
 
 pub fn compiled_read_signature(declaration: &ReadDeclaration) -> Result<String> {
-    let timeout = Duration::from_millis(declaration.budget.statement_timeout_ms.into());
+    let timeout = Duration::from_millis(declaration.budget().statement_timeout_ms.into());
     // Hash the request SQL, before the driver adds per-session cancellation markers.
     let mut statements = vec![VERSION.to_owned(), AUTOCOMMIT.to_owned()];
     statements.extend(SESSION_SETUP.iter().map(|(sql, _)| (*sql).to_owned()));

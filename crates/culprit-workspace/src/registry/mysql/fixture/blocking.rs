@@ -22,14 +22,14 @@ async fn held_blocking(version: &str, defect: Option<&str>) -> (FrozenCapture, C
     };
     let focus = SourceReadFocus::for_metadata_lock_request(focus).unwrap();
     let execution = SourceReadExecutionScope::from_context(focus.question, &context).unwrap();
-    let declared = culprit_mysql_provider::declared_reads()
-        .into_iter()
+    let declared = culprit_mysql_knowledge::reads::capture::recipes::DECLARED
+        .iter()
         .find(|read| read.id == "mysql.metadata-lock-context")
         .unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
-        budget: declared.kind.clamp(&CollectionBudget::default()),
+        budget: declared.bounded(&CollectionBudget::default()),
     };
     request.validate().unwrap();
     (FrozenCapture::Blocking(held), request)

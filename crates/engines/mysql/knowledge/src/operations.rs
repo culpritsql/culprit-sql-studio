@@ -446,6 +446,13 @@ impl GroupLayout {
         }
         Ok(Self { columns })
     }
+    /// Every column that a read can use. A server without an optional one returns NULL in its place.
+    pub(crate) fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
+        let members = ["CHANNEL_NAME", "MEMBER_ID", "MEMBER_STATE", "MEMBER_ROLE", "MEMBER_VERSION"];
+        let statistics =
+            ["CHANNEL_NAME", "MEMBER_ID", "VIEW_ID"].into_iter().chain(GroupCounter::ALL.map(GroupCounter::native));
+        members.map(|column| (MEMBERS, column)).into_iter().chain(statistics.map(|column| (STATISTICS, column)))
+    }
     fn has(&self, table: &str, column: &str) -> bool {
         self.columns.get(table).is_some_and(|set| set.contains(column))
     }

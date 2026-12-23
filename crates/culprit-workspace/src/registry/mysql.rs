@@ -21,7 +21,6 @@ use culprit_model::{
 };
 use culprit_mysql_provider::{
     LiveLockWait, LiveReply, MysqlNativeSource, MysqlPlan, MysqlProvider, compiled_read_signature, component_version,
-    declared_reads,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
@@ -32,7 +31,7 @@ use culprit_read::{ReaderObservation, ReaderObserver};
 pub(super) struct MysqlBinding(pub(super) MysqlProvider);
 
 pub(super) fn recipe_catalog() -> Vec<culprit_core::telemetry::RecipeDescriptor> {
-    culprit_core::read_adapter::mysql_read_catalog(&declared_reads(), component_version(), compiled_read_signature)
+    culprit_core::read_adapter::mysql_read_catalog(component_version(), compiled_read_signature)
 }
 
 pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRecipeSafety) -> Result<bool> {
@@ -41,7 +40,7 @@ pub(super) fn verify_builtin_safety(policy: &culprit_core::telemetry::BuiltinRec
 
 #[cfg(feature = "collector")]
 pub(super) fn profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelector> {
-    culprit_core::read_adapter::mysql_profile_selectors(&declared_reads())
+    culprit_core::read_adapter::mysql_profile_selectors()
 }
 
 impl MysqlBinding {
@@ -155,7 +154,7 @@ impl MysqlBinding {
         &self,
         request: &culprit_core::telemetry::CollectionRequest,
     ) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
-        let (selection, request) = culprit_core::read_adapter::prepare_mysql_capture(request, &declared_reads())?;
+        let (selection, request) = culprit_core::read_adapter::prepare_mysql_capture(request)?;
         bind_native_source(self.0.open_capture(selection, &request.budget)?, &request)
     }
     fn builtin_source(
@@ -169,13 +168,10 @@ impl MysqlBinding {
         if !verify_builtin_safety(policy)? {
             return Err(culprit_model::error_detail::CollectionStop::SourceChanged.error());
         }
-        let (selection, guard) = culprit_core::read_adapter::admit_mysql_profile_declaration(
-            request,
-            policy,
-            &profile.selector(),
-            &declared_reads(),
-            || profile.open_guard(request),
-        )?;
+        let (selection, guard) =
+            culprit_core::read_adapter::admit_mysql_profile_declaration(request, policy, &profile.selector(), || {
+                profile.open_guard(request)
+            })?;
         let policy = policy.clone();
         let native = culprit_mysql_provider::MysqlNativeProfile::builtin(guard, move || verify_builtin_safety(&policy));
         bind_native_source(self.0.open_profiled_capture(selection, &request.budget, native)?, request)

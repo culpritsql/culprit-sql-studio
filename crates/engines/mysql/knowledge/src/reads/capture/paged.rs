@@ -13,6 +13,7 @@ use culprit_model::{Error, ErrorCode, Result};
 use culprit_protocol::{CollectionBudget, SnapshotScope};
 
 mod context;
+pub(super) mod statements;
 mod streams;
 use streams::NativeStreams;
 
@@ -126,23 +127,21 @@ impl Recipe {
             Self::Operational(kind) => kind.source(),
         }
     }
+    fn reads_digests(self) -> bool {
+        matches!(self, Self::Statements | Self::Definitions)
+    }
     fn query(
         self,
-        meta: &Metadata,
+        flavor: Flavor,
+        version: &str,
         layout: Option<&native::statements::Layout>,
         budget: &CollectionBudget,
     ) -> Result<String> {
         match self {
-            Self::Settings => native::settings::query(meta.connection.flavor),
-            Self::Replication => {
-                Ok(native::replication::query(meta.connection.flavor, &meta.connection.version).into())
-            }
-            Self::Catalog(kind) => {
-                Ok(kind.query(meta.connection.flavor, &meta.connection.version, budget.max_snapshot_rows as usize + 1))
-            }
-            Self::Operational(kind) => {
-                Ok(kind.query(meta.connection.flavor, &meta.connection.version, budget.max_snapshot_rows as usize + 1))
-            }
+            Self::Settings => native::settings::query(flavor),
+            Self::Replication => Ok(native::replication::query(flavor, version).into()),
+            Self::Catalog(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
+            Self::Operational(kind) => Ok(kind.query(flavor, version, budget.max_snapshot_rows as usize + 1)),
             Self::Statements | Self::Definitions => layout.ok_or_else(native::invalid)?.query(
                 matches!(self, Self::Definitions),
                 budget.max_snapshot_rows as usize + 1,
@@ -186,12 +185,16 @@ impl Recipe {
         !matches!(self, Self::Catalog(_)) || meta.database_wide
     }
 
+    /// MySQL has kept column histograms since 8.0. A read that asks for them reads the other sources without them.
+    fn exists_on(self, flavor: Flavor, version: &str) -> bool {
+        !matches!(self, Self::Catalog(native::catalog::Kind::Histograms))
+            || flavor != Flavor::Mysql
+            || culprit_model::version_at_least(version, [8, 0, 0])
+    }
+
     fn scope(self, meta: &Metadata) -> SnapshotScope {
         let source = self.source().into();
-        if matches!(self, Self::Catalog(native::catalog::Kind::Histograms))
-            && meta.connection.flavor == Flavor::Mysql
-            && !culprit_model::version_at_least(&meta.connection.version, [8, 0, 0])
-        {
+        if !self.exists_on(meta.connection.flavor, &meta.connection.version) {
             SnapshotScope::NotApplicable { source }
         } else if matches!(self, Self::Operational(kind) if kind.requires_instrumentation() && !meta.connection.performance_schema)
         {
@@ -250,7 +253,7 @@ impl PagedRead {
             return Err(native::invalid());
         }
         let execution = self.bind_owner(&meta, profile, opening, reader.connection_generation())?;
-        if self.declared.iter().any(|recipe| matches!(recipe, Recipe::Statements | Recipe::Definitions)) {
+        if self.declared.iter().any(|recipe| recipe.reads_digests()) {
             if !meta.connection.performance_schema {
                 return Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported")));
             }
@@ -278,10 +281,11 @@ impl PagedRead {
     fn statement(&self, recipe: Recipe) -> Result<Statement> {
         self.require_selected(recipe)?;
         let meta = self.metadata()?;
-        let scoped = matches!(recipe, Recipe::Statements | Recipe::Definitions | Recipe::Catalog(_))
+        let scoped = recipe.reads_digests()
+            || matches!(recipe, Recipe::Catalog(_))
             || matches!(recipe, Recipe::Operational(kind) if kind.database_scoped());
         Ok(Statement {
-            sql: recipe.query(meta, self.layout.as_ref(), &self.budget)?,
+            sql: recipe.query(meta.connection.flavor, &meta.connection.version, self.layout.as_ref(), &self.budget)?,
             parameters: if scoped { native::statements::parameters(&meta.connection.database_name) } else { vec![] },
             row_limit: self.budget.max_snapshot_rows as usize + 1,
         })

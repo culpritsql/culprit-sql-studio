@@ -1,0 +1,160 @@
+//! The statements of each read, in the order of their first use. Bound values never enter their text.
+use super::{Flavor, Server};
+use crate::{
+    activity as sessions, galera as cluster, group_replication as group, instance, jobs as scheduler,
+    lock_capture::{self, SelectedLockFamily},
+    metadata_locks as tickets,
+    native_failures::error_log as log,
+    operations::{GROUP_LAYOUT, GroupKind, GroupLayout},
+    read_request::ReadDeclaration,
+    reads::{
+        Availability, AvailabilityRule, ServerFeatures, acquire::deadlocks as history, capture::blocking as locks,
+        member_expression, native,
+    },
+    request_work, session_memory as memory, thread_pool as pool, workload,
+};
+use culprit_model::Result;
+
+type Statements = Result<Vec<String>>;
+
+impl Server<'_> {
+    pub(crate) fn started(&self) -> String {
+        instance::process_started_sql(self.flavor).into()
+    }
+
+    pub(crate) fn member(&self) -> &'static str {
+        member_expression(self.flavor, self.version)
+    }
+
+    /// A MariaDB release without a server UID has no statement that names the instance.
+    pub(crate) fn configuration(&self) -> Option<String> {
+        instance::configuration_query(self.flavor, self.version).map(Into::into)
+    }
+}
+
+fn rows_and_sentinel(read: &ReadDeclaration) -> Result<u32> {
+    read.budget().max_snapshot_rows.checked_add(1).ok_or_else(crate::invalid)
+}
+
+/// The member is unknown while the Performance Schema is off, because its clock is missing.
+fn instrumented_context(server: Server<'_>) -> Vec<String> {
+    vec![
+        instance::connection_context_sql(),
+        server.started(),
+        instance::visibility_sql(server.member(), false),
+        instance::visibility_sql("NULL", false),
+        sessions::consumers_query(false).into(),
+    ]
+}
+
+pub(super) fn activity(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = instrumented_context(server);
+    statements.push(sessions::instrumented_query(rows_and_sentinel(read)?));
+    Ok(statements)
+}
+
+pub(super) fn blocking(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let (mut statements, participants) = lock_statements(read, server)?;
+    statements.push(sessions::selected_participants_query("NULL AS info", participants, participants + 1)?);
+    Ok(statements)
+}
+
+pub(super) fn metadata_locks(read: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let (mut statements, participants) = lock_statements(read, server)?;
+    statements.push(tickets::ticket_query(locks::ticket_limit(&read.budget())));
+    let columns = native::activity::payload::current_participant_columns();
+    statements.push(sessions::selected_participants_query(&columns, participants, participants + 1)?);
+    Ok(statements)
+}
+
+fn lock_statements(read: &ReadDeclaration, server: Server<'_>) -> Result<(Vec<String>, usize)> {
+    let participants = read.budget().max_snapshot_rows;
+    let edges = locks::edge_limit(participants) + 1;
+    let mut statements = instrumented_context(server);
+    statements.push(sessions::selected_request_query(native::activity::payload::COLUMNS, 2));
+    statements.push(lock_capture::METADATA_INSTRUMENT_SQL.into());
+    for family in [SelectedLockFamily::Data, SelectedLockFamily::Metadata] {
+        statements.push(lock_capture::selected_lock_query(server.flavor, server.version, family, edges)?);
+    }
+    Ok((statements, participants as usize))
+}
+
+pub(super) fn deadlocks(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    Ok(vec![
+        instance::connection_context_sql(),
+        instance::visibility_sql("NULL", false),
+        history::LATEST_SQL.into(),
+        instance::SYSTEM_TIME_ZONE_SQL.into(),
+    ])
+}
+
+pub(super) fn current_request(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = vec![instance::connection_context_sql()];
+    statements.extend(server.configuration());
+    statements.extend([
+        server.started(),
+        sessions::consumers_query(true).into(),
+        request_work::statement_query(),
+        request_work::stage_query(server.flavor, server.version),
+    ]);
+    Ok(statements)
+}
+
+pub(super) fn runtime_distributions(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    let mut statements = vec![
+        instance::connection_context_sql(),
+        workload::DIGEST_COLUMNS_QUERY.into(),
+        workload::summary_query(&workload::known_digest_columns(), workload::MAX_DIGESTS)?,
+    ];
+    let server = ServerFeatures { flavor: server.flavor, version: server.version, performance_schema: true };
+    if AvailabilityRule::StatementHistogram.available(server) == Availability::Available {
+        statements.push(workload::histogram_template(workload::MAX_DIGESTS, workload::MAX_TOTAL_BINS));
+    }
+    Ok(statements)
+}
+
+pub(super) fn jobs(_: &ReadDeclaration, server: Server<'_>) -> Statements {
+    Ok(vec![
+        instance::connection_context_sql(),
+        scheduler::configuration_query(server.flavor),
+        server.started(),
+        scheduler::layout_query(),
+        scheduler::events_query(server.flavor),
+    ])
+}
+
+fn instance_context(configuration: &str, flavor: Flavor) -> Vec<String> {
+    vec![instance::PLATFORM_SQL.into(), configuration.into(), instance::process_started_sql(flavor).into()]
+}
+
+pub(super) fn error_log(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(log::CONTEXT_SQL, Flavor::Mysql);
+    statements.push(log::query());
+    Ok(statements)
+}
+
+pub(super) fn session_memory(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(memory::SERVER_UUID_SQL, Flavor::Mysql);
+    statements.extend([memory::CONSUMERS_SQL.into(), memory::thread_query(), memory::EVENT_QUERY.into()]);
+    Ok(statements)
+}
+
+pub(super) fn group_replication(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(group::CONTEXT_SQL, Flavor::Mysql);
+    statements.push(GROUP_LAYOUT.into());
+    let layout = GroupLayout::from_columns(GroupLayout::known())?;
+    statements.extend(GroupKind::ALL.map(|kind| layout.query(kind)));
+    Ok(statements)
+}
+
+pub(super) fn galera(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(cluster::CONTEXT_SQL, Flavor::Mariadb);
+    statements.push(cluster::GaleraRead::Selected.query());
+    Ok(statements)
+}
+
+pub(super) fn thread_pool(_: &ReadDeclaration, _: Server<'_>) -> Statements {
+    let mut statements = instance_context(pool::CONFIGURATION_QUERY, Flavor::Mariadb);
+    statements.push(pool::groups_query());
+    Ok(statements)
+}

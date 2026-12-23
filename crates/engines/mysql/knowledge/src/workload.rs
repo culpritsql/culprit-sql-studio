@@ -25,6 +25,33 @@ pub const DISK_TABLES: &str = "SUM_CREATED_TMP_DISK_TABLES";
 pub const SORT_MERGE_PASSES: &str = "SUM_SORT_MERGE_PASSES";
 const TEMPORARY_COLUMNS: [&str; 3] = [CREATED_TABLES, DISK_TABLES, SORT_MERGE_PASSES];
 const OUTCOME_COLUMNS: [&str; 2] = ["SUM_ERRORS", "SUM_WARNINGS"];
+const COUNTER_COLUMNS: [&str; 12] = [
+    "COUNT_STAR",
+    "SUM_TIMER_WAIT",
+    "SUM_CPU_TIME",
+    "SUM_ROWS_SENT",
+    "SUM_LOCK_TIME",
+    "SUM_ROWS_EXAMINED",
+    "SUM_ROWS_AFFECTED",
+    "SUM_SELECT_FULL_JOIN",
+    "SUM_SELECT_SCAN",
+    "SUM_SORT_ROWS",
+    "SUM_NO_INDEX_USED",
+    "SUM_NO_GOOD_INDEX_USED",
+];
+const QUANTILE_COLUMNS: [&str; 2] = ["QUANTILE_95", "QUANTILE_99"];
+
+/// Every digest column that a retained read can use.
+pub(crate) fn known_digest_columns() -> BTreeSet<String> {
+    ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "FIRST_SEEN"]
+        .into_iter()
+        .chain(COUNTER_COLUMNS)
+        .chain(OUTCOME_COLUMNS)
+        .chain(TEMPORARY_COLUMNS)
+        .chain(QUANTILE_COLUMNS)
+        .map(Into::into)
+        .collect()
+}
 
 /// Fixed projection columns only. The driver binds the database. A missing optional column stays NULL.
 pub fn digest_query(available: &BTreeSet<String>) -> String {
@@ -91,8 +118,7 @@ pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
 }
 
 pub fn summary_projection(columns: &BTreeSet<String>) -> [String; 2] {
-    ["QUANTILE_95", "QUANTILE_99"]
-        .map(|column| if columns.contains(column) { column.into() } else { format!("NULL AS {column}") })
+    QUANTILE_COLUMNS.map(|column| if columns.contains(column) { column.into() } else { format!("NULL AS {column}") })
 }
 
 pub const DIGEST_COLUMNS_QUERY: &str = "/* culprit */ SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
@@ -238,24 +264,11 @@ pub fn statement_counters_query(available: &BTreeSet<String>, cpu_enabled: bool,
         columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us");
     }
     columns.extend(
-        [
-            "COUNT_STAR",
-            "SUM_TIMER_WAIT",
-            "SUM_CPU_TIME",
-            "SUM_ROWS_SENT",
-            "SUM_LOCK_TIME",
-            "SUM_ROWS_EXAMINED",
-            "SUM_ROWS_AFFECTED",
-            "SUM_SELECT_FULL_JOIN",
-            "SUM_SELECT_SCAN",
-            "SUM_SORT_ROWS",
-            "SUM_NO_INDEX_USED",
-            "SUM_NO_GOOD_INDEX_USED",
-        ]
-        .into_iter()
-        .chain(OUTCOME_COLUMNS)
-        .chain(TEMPORARY_COLUMNS)
-        .filter(|column| available.contains(*column) && (*column != "SUM_CPU_TIME" || cpu_enabled)),
+        COUNTER_COLUMNS
+            .into_iter()
+            .chain(OUTCOME_COLUMNS)
+            .chain(TEMPORARY_COLUMNS)
+            .filter(|column| available.contains(*column) && (*column != "SUM_CPU_TIME" || cpu_enabled)),
     );
     Ok(format!(
         "/* culprit */ SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {max_rows}",
@@ -273,15 +286,19 @@ pub fn histogram_query(digests: &[String], max_bins: usize) -> Result<String> {
     {
         return Err(invalid());
     }
-    let marks = vec!["?"; digests.len()].join(",");
-    Ok(format!(
+    Ok(histogram_template(digests.len(), max_bins))
+}
+
+pub(crate) fn histogram_template(digests: usize, max_bins: usize) -> String {
+    let marks = vec!["?"; digests].join(",");
+    format!(
         "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
             DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,
             BUCKET_TIMER_LOW AS low_ps, BUCKET_TIMER_HIGH AS high_ps, COUNT_BUCKET AS runs
          FROM {HISTOGRAM} WHERE SCHEMA_NAME=? AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
          ORDER BY DIGEST, BUCKET_NUMBER LIMIT {}",
         max_bins + 1
-    ))
+    )
 }
 
 pub fn summary_query(columns: &BTreeSet<String>, max_digests: usize) -> Result<String> {

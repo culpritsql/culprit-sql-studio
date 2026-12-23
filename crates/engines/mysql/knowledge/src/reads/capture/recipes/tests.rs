@@ -1,0 +1,433 @@
+//! Every row runs against servers that answer by the text of a statement, so a row and its reader must agree on that text.
+use super::*;
+use crate::{
+    activity::SOURCE as ACTIVITY,
+    instance as identity, jobs as scheduler,
+    lock_capture::{self, SelectedLockFamily},
+    operations::GROUP_LAYOUT,
+    read_request::BlockingRequest,
+    reads::{
+        capture::{
+            events::tests::STATUS,
+            paged::PagedRead,
+            profile::{CaptureHost, CaptureProfile},
+            progress::test_support as request,
+        },
+        native::{
+            activity::{payload, test_support as actor},
+            galera::tests::status_rows,
+            group_replication::tests as group,
+            locks::metadata_context::tests::endpoint,
+            metadata::Metadata,
+            scheduled_events::test_support as events,
+            session_memory::tests as memory,
+        },
+        session::{QueryRead, Rec, Scope, SessionHost, Target, Value},
+        testing::{Read, complete},
+    },
+    session_memory, workload,
+};
+use culprit_model::{Error, ErrorCode};
+use culprit_protocol::{
+    CollectionStop, LocalResourceReadScope, NativeReadContext, SourceShutdown, request_work::RequestOrigin,
+};
+use std::{collections::BTreeSet, sync::Arc};
+
+const AT: &str = request::POINT;
+const VERSIONS: [&str; 4] = ["8.4.6", "11.8.9-MariaDB", "5.7.44", "10.6.18-MariaDB"];
+
+#[derive(Clone, Copy, Default)]
+struct Host {
+    version: &'static str,
+    instrumented: bool,
+    profiled: bool,
+    uptime_denied: bool,
+    few_queries: bool,
+}
+
+impl Host {
+    /// Each case takes a branch that sends another statement.
+    fn cases(version: &'static str) -> [Self; 5] {
+        let usual = Self { version, instrumented: true, ..Default::default() };
+        [
+            usual,
+            Self { profiled: true, ..usual },
+            Self { instrumented: false, ..usual },
+            Self { uptime_denied: true, ..usual },
+            Self { few_queries: true, ..usual },
+        ]
+    }
+
+    fn server(&self) -> Server<'static> {
+        Server { flavor: self.flavor(), version: self.version, profiled: self.profiled }
+    }
+
+    fn member(&self) -> &'static str {
+        match self.flavor() {
+            Flavor::Mysql => request::UUID,
+            Flavor::Mariadb => request::UID,
+        }
+    }
+}
+
+impl CaptureProfile for Host {
+    fn verify_metadata(&self, _: &Metadata) -> Result<()> {
+        Ok(())
+    }
+    fn bind_native(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+        Ok(())
+    }
+    fn verify_final(&self, _: &NativeReadContext, _: Option<u64>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl CaptureHost for Host {
+    fn profile(&self) -> Option<&dyn CaptureProfile> {
+        self.profiled.then_some(self)
+    }
+    fn check_profile(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl SessionHost for Host {
+    type Reader = Read;
+
+    fn target(&self) -> Target<'_> {
+        Target { host: "fixture.invalid", port: 3306, database: Some("shop") }
+    }
+    fn owner(&self) -> culprit_model::Engine {
+        culprit_model::Roster::new([&culprit_mysql_portable::PROFILE], &[&crate::ID])
+            .unwrap()
+            .require(&crate::ID)
+            .unwrap()
+    }
+    fn flavor(&self) -> Flavor {
+        Flavor::of_version(self.version)
+    }
+    fn version(&self) -> Option<&str> {
+        Some(self.version)
+    }
+    fn source_shutdown(&self) -> SourceShutdown {
+        SourceShutdown::Quiescent
+    }
+    fn application(self: &Arc<Self>, _: Scope) -> Read {
+        unreachable!("a declared read keeps the session it was given")
+    }
+    fn bounded(self: &Arc<Self>, _: CollectionBudget) -> Read {
+        unreachable!("a declared read keeps the session it was given")
+    }
+}
+
+struct Session {
+    host: Host,
+    sent: Vec<String>,
+}
+
+impl QueryRead for Session {
+    fn connection_generation(&self) -> Option<u64> {
+        Some(1)
+    }
+    async fn read(&mut self, sql: &str, parameters: Vec<Value>, _: usize) -> Result<Vec<Rec>> {
+        self.sent.push(sql.into());
+        self.answer(sql, &parameters)
+    }
+    async fn explain(&mut self, _: &str) -> Result<Option<Rec>> {
+        unreachable!("a declared read never explains an application statement")
+    }
+}
+
+impl Session {
+    fn answer(&self, sql: &str, parameters: &[Value]) -> Result<Vec<Rec>> {
+        let edges = |family| {
+            lock_capture::selected_lock_query(self.host.flavor(), self.host.version, family, 1)
+                .is_ok_and(|query| shape(&query) == shape(sql))
+        };
+        Ok(match sql {
+            identity::UPTIME_SHOW_SQL if self.host.uptime_denied => {
+                return Err(Error::new(ErrorCode::PermissionDenied, "denied"));
+            }
+            workload::DIGEST_COLUMNS_QUERY => {
+                workload::known_digest_columns().into_iter().map(|name| named("name", name)).collect()
+            }
+            workload::STATEMENT_CONSUMERS_SQL => {
+                ["global_instrumentation", "thread_instrumentation", "statements_digest", "events_statements_cpu"]
+                    .map(enabled)
+                    .into()
+            }
+            session_memory::CONSUMERS_SQL => memory::consumer_rows(true, true, true),
+            GROUP_LAYOUT => group::layout(),
+            _ if sql == crate::activity::consumers_query(false) => actor::consumers(true),
+            _ if sql == crate::activity::consumers_query(true) => {
+                actor::consumers(true).into_iter().chain([enabled("events_stages_current")]).collect()
+            }
+            _ if sql == crate::galera::GaleraRead::Selected.query() => status_rows(),
+            _ if sql == scheduler::layout_query() => scheduler::COLUMNS
+                .iter()
+                .map(|(name, date)| {
+                    named("column_name", *name)
+                        .with_fields(&[("data_type", if *date { "datetime" } else { "varchar" }.into())])
+                })
+                .collect(),
+            _ if sql == scheduler::events_query(self.host.flavor()) => vec![events::empty().with_fields(&[
+                ("source_connection_id", 90u64.into()),
+                ("source_member", self.host.member().into()),
+                ("observed_at", AT.into()),
+            ])],
+            _ if sql == session_memory::thread_query() => {
+                vec![
+                    memory::thread_row(120, Value::UInt(75), true, Value::UInt(1))
+                        .with_fields(&[("observed_at", AT.into())]),
+                ]
+            }
+            _ if sql == crate::request_work::statement_query() => vec![request::statement(&[])],
+            _ if sql.contains("events_stages_current") => vec![request::stage(&[])],
+            _ if sql.contains("OWNER_EVENT_ID") => endpoint(AT),
+            _ if edges(SelectedLockFamily::Metadata) => vec![edge()],
+            _ if edges(SelectedLockFamily::Data) => vec![],
+            _ if sql == crate::activity::selected_request_query(payload::COLUMNS, 2) => vec![waiter()],
+            _ if sql.contains("PROCESSLIST_ID IN (") => sessions()
+                .into_iter()
+                .filter(|row| row.unsigned("id").is_ok_and(|id| parameters.contains(&Value::UInt(id.unwrap()))))
+                .collect(),
+            _ if sql.contains("FROM performance_schema.threads") => vec![waiter()],
+            _ if sql.contains("FROM performance_schema.events_statements_histogram_by_digest")
+                || sql == crate::thread_pool::groups_query()
+                || sql.contains("performance_schema.replication_group_member")
+                || sql.contains("performance_schema.error_log")
+                || sql == session_memory::EVENT_QUERY =>
+            {
+                vec![]
+            }
+            _ => vec![self.point(sql)],
+        })
+    }
+
+    /// One row with every column that a read of a single row can ask for.
+    fn point(&self, sql: &str) -> Rec {
+        let member = if sql.contains("NULL AS native_member") { Value::Null } else { self.host.member().into() };
+        Rec::from_values(vec![
+            ("database_name", "shop".into()),
+            ("server_id", 1u64.into()),
+            ("server_name", "fixture".into()),
+            ("connection_id", 90u64.into()),
+            ("version", self.host.version.into()),
+            ("login", "reader@%".into()),
+            ("performance_schema", u64::from(self.host.instrumented).into()),
+            ("read_only", 0u64.into()),
+            ("observed_at", AT.into()),
+            ("observed_second", 1_577_858_400u64.into()),
+            ("uptime", 100u64.into()),
+            ("database_wide", 1u64.into()),
+            ("process_wide", 1u64.into()),
+            ("native_member", member),
+            ("server_uuid", self.host.member().into()),
+            ("server_uid", self.host.member().into()),
+            ("wsrep_on", "ON".into()),
+            ("plugin_status", "ACTIVE".into()),
+            ("group_id", group::GROUP.into()),
+            ("log_error_services", "log_sink_internal".into()),
+            ("handling", "pool-of-threads".into()),
+            ("groups_configured", "1".into()),
+            ("groups_visible", 1u64.into()),
+            ("event_scheduler", "OFF".into()),
+            ("session_time_zone", "+00:00".into()),
+            ("event_visibility", 1u64.into()),
+            ("system_zone", "UTC".into()),
+            ("status", STATUS.into()),
+            ("enabled", "YES".into()),
+            ("variable_name", "Uptime".into()),
+            ("value", "100".into()),
+            ("calls", 0u64.into()),
+            ("schema_name", "shop".into()),
+            ("digest", "0123456789abcdef0123456789abcdef".into()),
+            ("quantile_95", 10u64.into()),
+            ("quantile_99", 20u64.into()),
+        ])
+    }
+}
+
+fn named(field: &str, name: impl Into<Value>) -> Rec {
+    Rec::from_values(vec![(field, name.into())])
+}
+
+fn enabled(name: &str) -> Rec {
+    named("name", name).with_fields(&[("enabled", "YES".into())])
+}
+
+fn waiter() -> Rec {
+    let sql = "SELECT id FROM shop.items WHERE id=42";
+    let blocked = [("state", "Waiting for table metadata lock".into()), ("seconds", 40u64.into())];
+    actor::row_with(1, "Query", true, &blocked).with_fields(&[
+        ("info", Value::Null),
+        ("sql_text", sql.into()),
+        ("sql_text_bytes", (sql.len() as u64).into()),
+    ])
+}
+
+fn sessions() -> [Rec; 3] {
+    let silent = [("info", Value::Null), ("sql_text", Value::Null), ("sql_text_bytes", Value::Null)];
+    [waiter(), actor::row(2, "Sleep", false).with_fields(&silent), actor::row(3, "Query", true).with_fields(&silent)]
+}
+
+fn edge() -> Rec {
+    Rec::from_values(vec![
+        ("session", 1u64.into()),
+        ("blocking", 2u64.into()),
+        ("mode", "EXCLUSIVE".into()),
+        ("resource", "METADATA".into()),
+        ("object", "shop.items".into()),
+        ("index_name", Value::Null),
+        ("native_lock_id", Value::Null),
+        ("native_engine", Value::Null),
+        ("requesting_native_thread", 101u64.into()),
+        ("blocking_native_thread", 102u64.into()),
+    ])
+}
+
+/// The request was seen while the server still had its instruments, whatever the read meets now.
+async fn blocked_request(host: &Host, metadata: bool) -> Result<BlockingRequest> {
+    let host = Host { version: host.version, instrumented: true, ..Default::default() };
+    let mut session = Session { host, sent: vec![] };
+    let frame = activity::capture(&mut session, &host, &CollectionBudget::default()).await?;
+    let [waiting] = frame.rows.as_slice() else { return Err(crate::invalid()) };
+    let origin = RequestOrigin {
+        target: &frame.context.target,
+        partition: &frame.context.partition,
+        database_writable: frame.context.database_writable,
+        observed_at: &frame.snapshot.at,
+        actor: &waiting.key,
+        statement_identity: waiting.statement_identity.as_ref().ok_or_else(crate::invalid)?,
+    };
+    let execution = metadata.then(|| LocalResourceReadScope::from_context(&frame.context)).transpose()?;
+    BlockingRequest::from_origin(ACTIVITY, origin, execution)
+}
+
+async fn run(read: &ReadDeclaration, session: &mut Session, host: &Host) -> Result<()> {
+    let mut budget = read.budget();
+    if host.few_queries {
+        budget.max_queries = 10;
+    }
+    match read.kind {
+        ReadKind::Activity => activity::capture(session, host, &budget).await.map(drop),
+        ReadKind::Blocking | ReadKind::MetadataLocks => {
+            let request = blocked_request(host, matches!(read.kind, ReadKind::MetadataLocks)).await?;
+            Box::pin(blocking::capture(session, host, &request, &budget)).await.map(drop)
+        }
+        ReadKind::DeadlockHistory => {
+            let window = DeadlockHistory { from: "2026-03-04T11:00:00Z".into(), until: "2026-03-04T13:00:00Z".into() };
+            database(window, session, host, &budget).await
+        }
+        ReadKind::RuntimeDistributions => database(RuntimeDistributions, session, host, &budget).await,
+        ReadKind::Jobs => database(ScheduledEvents, session, host, &budget).await,
+        ReadKind::CurrentRequestWork => progress::current_request(session, host, 7, None, &budget).await.map(drop),
+        ReadKind::Instance(InstanceRead::NativeFailures) => instance::<NativeFailures>(session, host, &budget).await,
+        ReadKind::Instance(InstanceRead::SessionMemory) => instance::<SessionMemory>(session, host, &budget).await,
+        ReadKind::Instance(InstanceRead::GroupReplication) => {
+            instance::<GroupReplication>(session, host, &budget).await
+        }
+        ReadKind::Instance(InstanceRead::Galera) => instance::<Galera>(session, host, &budget).await,
+        ReadKind::Instance(InstanceRead::ThreadPool) => instance::<ThreadPool>(session, host, &budget).await,
+        ReadKind::Snapshot(kind) => {
+            let mut paged = PagedRead::new(kind, &budget);
+            paged.describe(session, host).await?;
+            paged.begin()?;
+            loop {
+                session.sent.push(paged.next_statement()?.ok_or_else(crate::invalid)?.sql);
+                if paged.finish_stream(Ok(()))? {
+                    break;
+                }
+            }
+            paged.recheck(session, host).await.map(drop)
+        }
+    }
+}
+
+async fn database<Q: DatabaseQuery>(
+    query: Q,
+    session: &mut Session,
+    host: &Host,
+    budget: &CollectionBudget,
+) -> Result<()> {
+    let (_, before) = query.observe(session, host, budget).await?;
+    verified(query.verify(session, host, &before).await)
+}
+
+async fn instance<Q: InstanceQuery>(session: &mut Session, host: &Host, budget: &CollectionBudget) -> Result<()> {
+    let member = identity::resource(host.flavor(), host.member())?;
+    Q::validate(&member)?;
+    let (_, before) = Q::observe(session, &member, Q::row_limit(budget)).await?;
+    verified(Q::verify(session, &before).await)
+}
+
+fn verified(unchanged: Result<bool>) -> Result<()> {
+    unchanged?.then_some(()).ok_or_else(|| CollectionStop::SourceChanged.error())
+}
+
+/// The number of bound values and the row limit follow the budget and the rows that came before.
+fn shape(sql: &str) -> String {
+    let mut text = sql.to_owned();
+    while text.contains("?,?") {
+        text = text.replace("?,?", "?");
+    }
+    match text.rsplit_once(" LIMIT ") {
+        Some((query, limit)) if limit.bytes().all(|digit| digit.is_ascii_digit()) => format!("{query} LIMIT n"),
+        _ => text,
+    }
+}
+
+#[test]
+fn every_read_sends_exactly_the_statements_of_its_row() {
+    for read in DECLARED {
+        let mut finished = false;
+        for version in VERSIONS {
+            let (mut declared, mut sent, mut complete_here) = (BTreeSet::new(), BTreeSet::new(), false);
+            for host in Host::cases(version).into_iter().filter(|host| read.guarded || !host.profiled) {
+                let mut session = Session { host, sent: vec![] };
+                let result = complete(run(read, &mut session, &host));
+                let row = read.statements(host.server()).unwrap().iter().map(|sql| shape(sql)).collect::<BTreeSet<_>>();
+                for sql in session.sent.iter().map(|sql| shape(sql)) {
+                    assert!(row.contains(&sql), "{} sent an undeclared statement to {version}: {sql}", read.id);
+                    sent.insert(sql);
+                }
+                declared.extend(row);
+                complete_here |= result.is_ok();
+            }
+            if complete_here {
+                let unsent = declared.difference(&sent).collect::<Vec<_>>();
+                assert!(unsent.is_empty(), "{} never sends {unsent:?} to {version}", read.id);
+            }
+            finished |= complete_here;
+        }
+        assert!(finished, "{} completed on no server, so its row is not proven", read.id);
+    }
+}
+
+#[test]
+fn each_row_belongs_to_the_kind_that_names_it() {
+    let ids = DECLARED.iter().map(|read| read.id).collect::<BTreeSet<_>>();
+    assert_eq!(ids.len(), DECLARED.len());
+    for read in DECLARED {
+        assert_eq!(read.kind.declared().id, read.id);
+        assert_eq!(read.guarded_templates().is_ok(), read.guarded, "{}", read.id);
+    }
+}
+
+#[test]
+fn guarded_lock_templates_budget_the_root_separately_and_use_the_correct_projection() {
+    for read in DECLARED.iter().filter(|read| matches!(read.kind, ReadKind::Blocking | ReadKind::MetadataLocks)) {
+        let templates = read.guarded_templates().unwrap();
+        let cap = read.budget().max_snapshot_rows as usize;
+        let expected =
+            lock_capture::selected_lock_query(Flavor::Mysql, "8.4.0", SelectedLockFamily::Data, cap).unwrap();
+        assert!(templates.contains(&expected));
+        let ordinary = crate::activity::selected_participants_query("NULL AS info", cap, cap + 1).unwrap();
+        let metadata =
+            crate::activity::selected_participants_query(&payload::current_participant_columns(), cap, cap + 1)
+                .unwrap();
+        let tickets = matches!(read.kind, ReadKind::MetadataLocks);
+        assert_eq!(templates.contains(&ordinary), !tickets);
+        assert_eq!(templates.contains(&metadata), tickets);
+    }
+}

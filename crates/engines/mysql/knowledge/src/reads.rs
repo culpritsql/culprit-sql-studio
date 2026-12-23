@@ -9,7 +9,6 @@ use crate::invalid;
 pub mod acquire;
 pub mod capture;
 pub mod native;
-mod safety;
 pub mod session;
 pub mod sources;
 #[cfg(any(test, feature = "native-test-support"))]

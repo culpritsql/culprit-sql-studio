@@ -77,11 +77,6 @@ pub fn component_version() -> ComponentVersion {
     )
 }
 
-/// Native reads and budgets from the same registrations used by the driver.
-pub fn declared_reads() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
-    telemetry::recipes()
-}
-
 static DRIVER: culprit_read::DriverProfile = culprit_read::DriverProfile::new(&culprit_mysql_portable::PROFILE);
 
 #[cfg(test)]

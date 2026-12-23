@@ -1,169 +1,143 @@
-//! One source-owned catalog selects existing native readers and declares their bounded construction envelopes.
+//! Every bounded read of a MySQL or MariaDB server, in one table.
+//! A row says what a host registers, how far the budget can reach and which statements the read sends.
 use super::{
-    activity, blocking, events, galera, group_replication, progress, runtime_distributions, settings_profile,
-    thread_pool,
+    activity, blocking,
+    database::{DatabaseQuery, ScheduledEvents},
+    events::DeadlockHistory,
+    galera::Galera,
+    group_replication::GroupReplication,
+    instance::{InstanceQuery, NativeFailures, SessionMemory},
+    paged, progress,
+    runtime_distributions::RuntimeDistributions,
+    settings_profile, thread_pool,
+    thread_pool::ThreadPool,
 };
-use crate::paged_capture::MysqlSnapshotKind;
-use crate::read_request::{ReadDeclaration, ReadKind};
-use crate::reads::{
-    acquire::{native_failures, session_memory},
-    native,
+use crate::paged_capture::MysqlSnapshotKind::{
+    Catalog, Cleanup, Operational, Replication, Settings, StatementCounters, StatementDefinitions,
 };
+use crate::read_request::{
+    ReadDeclaration,
+    ReadKind::{self, Instance, Snapshot},
+};
+use crate::reads::{Flavor, native, native::catalog::Kind};
 use crate::resource_discovery::InstanceRead;
-use culprit_protocol::CollectionBudget;
-use culprit_protocol::RecipePurpose;
+use culprit_model::Result;
+use culprit_protocol::{CollectionBudget, RecipePurpose};
 
-impl ReadKind {
-    pub fn clamp(self, requested: &CollectionBudget) -> CollectionBudget {
-        let apply: fn(&CollectionBudget) -> CollectionBudget = match self {
-            Self::Activity => activity::bounded_budget,
-            Self::Blocking => blocking::bounded_budget,
-            Self::MetadataLocks => blocking::metadata_budget,
-            Self::RuntimeDistributions => runtime_distributions::bounded_budget,
-            Self::Instance(InstanceRead::NativeFailures) => native_failures::bounded_budget,
-            Self::Jobs => crate::jobs::event_budget,
-            Self::Instance(InstanceRead::SessionMemory) => session_memory::bounded_budget,
-            Self::Snapshot(MysqlSnapshotKind::Settings) => settings_profile::bounded_budget,
-            Self::Instance(InstanceRead::GroupReplication) => group_replication::bounded_budget,
-            Self::Instance(InstanceRead::ThreadPool) => thread_pool::bounded_budget,
-            Self::Instance(InstanceRead::Galera) => galera::bounded_budget,
-            Self::CurrentRequestWork => progress::bounded_budget,
-            Self::DeadlockHistory => events::bounded_budget,
-            Self::Snapshot(_) => CollectionBudget::clone,
-        };
-        apply(requested)
-    }
+mod statements;
+#[cfg(test)]
+mod tests;
 
-    fn read_on_instance(self, platform: &native::instance::Platform) -> Option<InstanceRead> {
-        let Self::Instance(read) = self else { return None };
-        let available = match read {
-            InstanceRead::NativeFailures => {
-                native::error_log::availability(platform.flavor, &platform.version, platform.performance_schema)
-                    == native::error_log::Availability::Available
-            }
-            InstanceRead::GroupReplication => {
-                native::group_replication::supported(platform.flavor, &platform.version, platform.performance_schema)
-            }
-            InstanceRead::ThreadPool => thread_pool::supported(platform),
-            InstanceRead::Galera => native::galera::supported(platform.flavor, &platform.version),
-            InstanceRead::SessionMemory => {
-                native::session_memory::availability(platform.flavor, &platform.version, platform.performance_schema)
-                    == native::session_memory::Availability::Available
-            }
-        };
-        available.then_some(read)
-    }
+/// The server that a read meets. Its product and release choose the text of some statements.
+#[derive(Clone, Copy)]
+pub struct Server<'a> {
+    pub flavor: Flavor,
+    pub version: &'a str,
+    /// Whether the read runs under the built-in safety policy, which also admits the instance that answers.
+    pub profiled: bool,
 }
 
-struct Registration {
-    id: &'static str,
-    version: u32,
-    purpose: RecipePurpose,
-    acquisition: ReadKind,
-}
-impl Registration {
-    const fn baseline(id: &'static str, acquisition: ReadKind) -> Self {
-        Self { id, version: 1, purpose: RecipePurpose::Baseline, acquisition }
-    }
-    const fn investigation(id: &'static str, acquisition: ReadKind) -> Self {
-        Self { id, version: 1, purpose: RecipePurpose::Investigation, acquisition }
-    }
-    fn declaration(&self) -> ReadDeclaration {
+macro_rules! reads {
+    (@row $id:literal, $version:literal, $purpose:ident, [$($kind:tt)+], $guarded:literal, $limit:expr, $statements:expr) => {
         ReadDeclaration {
-            id: self.id,
-            version: self.version,
-            purpose: self.purpose,
-            kind: self.acquisition,
-            budget: self.acquisition.clamp(&CollectionBudget::upper_limits()),
+            id: $id, version: $version, purpose: RecipePurpose::$purpose, kind: $($kind)+,
+            guarded: $guarded, limit: $limit, statements: $statements,
+        }
+    };
+    ($($id:literal, $version:literal, $purpose:ident, [$($kind:tt)+] $(or [$($also:tt)+])?, $guarded:literal, $limit:expr, $statements:expr;)+) => {
+        pub const DECLARED: &[ReadDeclaration] =
+            &[$(reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $statements)),+];
+
+        impl ReadKind {
+            /// The row of this read. A kind without one does not compile.
+            pub(crate) fn declared(self) -> &'static ReadDeclaration {
+                match self {
+                    $($($kind)+ $(| $($also)+)? => const {
+                        &reads!(@row $id, $version, $purpose, [$($kind)+], $guarded, $limit, $statements)
+                    }),+
+                }
+            }
+        }
+    };
+}
+
+// Recipe ID and version, purpose, read, whether the built-in safety policy covers it, budget, statements.
+reads! {
+    "mysql.activity", 3, Baseline, [ReadKind::Activity], true, activity::bounded_budget, statements::activity;
+    "mysql.blocking", 1, Investigation, [ReadKind::Blocking], true, blocking::bounded_budget, statements::blocking;
+    "mysql.metadata-lock-context", 1, Investigation, [ReadKind::MetadataLocks], true, blocking::metadata_budget, statements::metadata_locks;
+    "mysql.deadlock-history", 2, Baseline, [ReadKind::DeadlockHistory], true, DeadlockHistory::budget, statements::deadlocks;
+    "mysql.statement-counters", 2, Baseline, [Snapshot(StatementCounters)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.operational", 5, Baseline, [Snapshot(Operational)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.replication", 2, Baseline, [Snapshot(Replication)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.settings", 2, Baseline, [Snapshot(Settings)], true, settings_profile::bounded_budget, paged::statements::declared;
+    "mysql.native-failures", 1, Baseline, [Instance(InstanceRead::NativeFailures)], false, NativeFailures::budget, statements::error_log;
+    "mysql.runtime-distributions", 1, Investigation, [ReadKind::RuntimeDistributions], false, RuntimeDistributions::budget, statements::runtime_distributions;
+    "mysql.session-memory", 1, Investigation, [Instance(InstanceRead::SessionMemory)], false, SessionMemory::budget, statements::session_memory;
+    "mysql.group-replication", 1, Investigation, [Instance(InstanceRead::GroupReplication)], false, GroupReplication::budget, statements::group_replication;
+    "mariadb.galera", 1, Investigation, [Instance(InstanceRead::Galera)], false, Galera::budget, statements::galera;
+    "mariadb.thread-pool", 1, Investigation, [Instance(InstanceRead::ThreadPool)], false, ThreadPool::budget, statements::thread_pool;
+    "mysql.jobs", 1, Investigation, [ReadKind::Jobs], false, ScheduledEvents::budget, statements::jobs;
+    "mysql.current-request-work", 2, Investigation, [ReadKind::CurrentRequestWork], true, progress::bounded_budget, statements::current_request;
+    "mysql.statement-definitions", 2, Investigation, [Snapshot(StatementDefinitions)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.cleanup", 1, Investigation, [Snapshot(Cleanup)], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.tables", 1, Investigation, [Snapshot(Catalog(Kind::Tables))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.indexes", 1, Investigation, [Snapshot(Catalog(Kind::Indexes))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.columns", 1, Investigation, [Snapshot(Catalog(Kind::Columns))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.foreign-keys", 1, Investigation, [Snapshot(Catalog(Kind::ForeignKeys))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.check-constraints", 1, Investigation, [Snapshot(Catalog(Kind::Checks))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.objects", 1, Investigation, [Snapshot(Catalog(Kind::Objects))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.triggers", 1, Investigation, [Snapshot(Catalog(Kind::Triggers))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.partitions", 1, Investigation, [Snapshot(Catalog(Kind::Partitions))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.statistics", 1, Investigation, [Snapshot(Catalog(Kind::Statistics))] or [Snapshot(Catalog(Kind::Histograms))], false, CollectionBudget::clone, paged::statements::declared;
+    "mysql.sequences", 1, Investigation, [Snapshot(Catalog(Kind::Sequences))], false, CollectionBudget::clone, paged::statements::declared;
+}
+
+/// The two releases that the built-in safety policy covers.
+const GUARDED_SERVERS: [Server<'static>; 2] = [
+    Server { flavor: Flavor::Mysql, version: "8.4.0", profiled: true },
+    Server { flavor: Flavor::Mariadb, version: "11.8.0-MariaDB", profiled: true },
+];
+
+impl ReadDeclaration {
+    /// Every statement that the read can send to this server, after the session's own setup.
+    pub fn statements(&self, server: Server<'_>) -> Result<Vec<String>> {
+        (self.statements)(self, server)
+    }
+
+    /// What the built-in safety policy signs. Both servers get the first statement in the same words.
+    pub fn guarded_templates(&self) -> Result<Vec<String>> {
+        if !self.guarded {
+            return Err(crate::invalid());
+        }
+        let [mysql, mariadb] = GUARDED_SERVERS;
+        let mut templates = self.statements(mysql)?;
+        templates.extend(self.statements(mariadb)?.into_iter().skip(1));
+        Ok(templates)
+    }
+}
+
+fn answers(read: InstanceRead, platform: &native::instance::Platform) -> bool {
+    let native::instance::Platform { flavor, version, performance_schema, .. } = platform;
+    match read {
+        InstanceRead::NativeFailures => {
+            native::error_log::availability(*flavor, version, *performance_schema)
+                == native::error_log::Availability::Available
+        }
+        InstanceRead::GroupReplication => native::group_replication::supported(*flavor, version, *performance_schema),
+        InstanceRead::ThreadPool => thread_pool::supported(platform),
+        InstanceRead::Galera => native::galera::supported(*flavor, version),
+        InstanceRead::SessionMemory => {
+            native::session_memory::availability(*flavor, version, *performance_schema)
+                == native::session_memory::Availability::Available
         }
     }
 }
 
-const REGISTRATIONS: &[Registration] = &[
-    Registration { version: 3, ..Registration::baseline("mysql.activity", ReadKind::Activity) },
-    Registration::investigation("mysql.blocking", ReadKind::Blocking),
-    Registration::investigation("mysql.metadata-lock-context", ReadKind::MetadataLocks),
-    Registration { version: 2, ..Registration::baseline("mysql.deadlock-history", ReadKind::DeadlockHistory) },
-    Registration {
-        version: 2,
-        ..Registration::baseline("mysql.statement-counters", ReadKind::Snapshot(MysqlSnapshotKind::StatementCounters))
-    },
-    Registration {
-        version: 5,
-        ..Registration::baseline("mysql.operational", ReadKind::Snapshot(MysqlSnapshotKind::Operational))
-    },
-    Registration {
-        version: 2,
-        ..Registration::baseline("mysql.replication", ReadKind::Snapshot(MysqlSnapshotKind::Replication))
-    },
-    Registration {
-        version: 2,
-        ..Registration::baseline("mysql.settings", ReadKind::Snapshot(MysqlSnapshotKind::Settings))
-    },
-    Registration::baseline("mysql.native-failures", ReadKind::Instance(InstanceRead::NativeFailures)),
-    Registration::investigation("mysql.runtime-distributions", ReadKind::RuntimeDistributions),
-    Registration::investigation("mysql.session-memory", ReadKind::Instance(InstanceRead::SessionMemory)),
-    Registration::investigation("mysql.group-replication", ReadKind::Instance(InstanceRead::GroupReplication)),
-    Registration::investigation("mariadb.galera", ReadKind::Instance(InstanceRead::Galera)),
-    Registration::investigation("mariadb.thread-pool", ReadKind::Instance(InstanceRead::ThreadPool)),
-    Registration::investigation("mysql.jobs", ReadKind::Jobs),
-    Registration {
-        version: 2,
-        ..Registration::investigation("mysql.current-request-work", ReadKind::CurrentRequestWork)
-    },
-    Registration {
-        version: 2,
-        ..Registration::investigation(
-            "mysql.statement-definitions",
-            ReadKind::Snapshot(MysqlSnapshotKind::StatementDefinitions),
-        )
-    },
-    Registration::investigation("mysql.cleanup", ReadKind::Snapshot(MysqlSnapshotKind::Cleanup)),
-    Registration::investigation(
-        "mysql.tables",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Tables)),
-    ),
-    Registration::investigation(
-        "mysql.indexes",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Indexes)),
-    ),
-    Registration::investigation(
-        "mysql.columns",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Columns)),
-    ),
-    Registration::investigation(
-        "mysql.foreign-keys",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::ForeignKeys)),
-    ),
-    Registration::investigation(
-        "mysql.check-constraints",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Checks)),
-    ),
-    Registration::investigation(
-        "mysql.objects",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Objects)),
-    ),
-    Registration::investigation(
-        "mysql.triggers",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Triggers)),
-    ),
-    Registration::investigation(
-        "mysql.partitions",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Partitions)),
-    ),
-    Registration::investigation(
-        "mysql.statistics",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Statistics)),
-    ),
-    Registration::investigation(
-        "mysql.sequences",
-        ReadKind::Snapshot(MysqlSnapshotKind::Catalog(native::catalog::Kind::Sequences)),
-    ),
-];
-
-pub fn read_declarations() -> Vec<ReadDeclaration> {
-    REGISTRATIONS.iter().map(Registration::declaration).collect()
-}
 pub fn instance_reads(platform: &native::instance::Platform) -> Vec<InstanceRead> {
-    REGISTRATIONS.iter().filter_map(|registration| registration.acquisition.read_on_instance(platform)).collect()
+    let shared = DECLARED.iter().filter_map(|read| match read.kind {
+        Instance(kind) => Some(kind),
+        _ => None,
+    });
+    shared.filter(|read| answers(*read, platform)).collect()
 }

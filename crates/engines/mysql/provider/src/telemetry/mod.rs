@@ -12,7 +12,7 @@ use culprit_mysql_knowledge::reads::capture::{events, runtime_distributions};
 mod instance;
 #[cfg(test)]
 mod native_tests;
-use culprit_mysql_knowledge::reads::capture::{paged::PagedRead, recipes};
+use culprit_mysql_knowledge::reads::capture::paged::PagedRead;
 mod resources;
 #[cfg(test)]
 mod settings_profile;
@@ -82,10 +82,6 @@ pub(crate) fn open_capture(
         }
     };
     Ok(MysqlNativeSource::Frozen(reader))
-}
-
-pub(crate) fn recipes() -> Vec<culprit_mysql_knowledge::read_request::ReadDeclaration> {
-    recipes::read_declarations()
 }
 
 fn paged_native_source(connector: Arc<Connector>, kind: MysqlSnapshotKind, budget: &CollectionBudget) -> PagedReader {

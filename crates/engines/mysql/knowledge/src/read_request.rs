@@ -1,6 +1,9 @@
-//! Native reads that can run under a source-issued safety profile.
+//! The kinds of native read, what one row of the read table says, and the host-admitted request for a read.
 
-use crate::{blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, resource_discovery::InstanceRead};
+use crate::{
+    blocking_capture::BlockingDetail, paged_capture::MysqlSnapshotKind, reads::capture::recipes::Server,
+    resource_discovery::InstanceRead,
+};
 use culprit_model::{ActivityKey, NativeIdentity, Result, SharedResourceIdentity};
 use culprit_protocol::{
     CollectionBudget, LocalResourceReadScope,
@@ -31,45 +34,38 @@ impl ReadKind {
                 _ => true,
             }
     }
-
-    pub fn profile(self, id: &str) -> bool {
-        matches!(
-            (id, self),
-            ("mysql.activity", Self::Activity)
-                | ("mysql.deadlock-history", Self::DeadlockHistory)
-                | ("mysql.settings", Self::Snapshot(MysqlSnapshotKind::Settings))
-                | ("mysql.blocking", Self::Blocking)
-                | ("mysql.metadata-lock-context", Self::MetadataLocks)
-                | ("mysql.current-request-work", Self::CurrentRequestWork)
-        )
-    }
 }
 
+/// One row of the read table: what a host registers, how far the budget can reach and what the read sends.
 pub struct ReadDeclaration {
     pub id: &'static str,
     pub version: u32,
     pub purpose: culprit_protocol::RecipePurpose,
     pub kind: ReadKind,
-    pub budget: CollectionBudget,
+    /// Whether the built-in safety policy signs the statements of this read.
+    pub guarded: bool,
+    pub(crate) limit: fn(&CollectionBudget) -> CollectionBudget,
+    pub(crate) statements: fn(&Self, Server<'_>) -> Result<Vec<String>>,
 }
 
 impl ReadDeclaration {
     pub fn is_profiled_baseline(&self) -> bool {
-        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.kind.profile(self.id)
+        self.purpose == culprit_protocol::RecipePurpose::Baseline && self.guarded
+    }
+
+    /// The largest budget that a host can register for this read.
+    pub fn budget(&self) -> CollectionBudget {
+        self.bounded(&CollectionBudget::upper_limits())
+    }
+
+    pub fn bounded(&self, requested: &CollectionBudget) -> CollectionBudget {
+        (self.limit)(requested)
     }
 
     pub fn capture_budget(&self, requested: &CollectionBudget) -> Result<CollectionBudget> {
-        let admitted = requested.intersection(&self.budget);
+        let admitted = requested.intersection(&self.budget());
         admitted.validate()?;
-        Ok(match self.kind {
-            ReadKind::Activity
-            | ReadKind::Blocking
-            | ReadKind::MetadataLocks
-            | ReadKind::DeadlockHistory
-            | ReadKind::CurrentRequestWork
-            | ReadKind::Jobs => self.kind.clamp(&admitted),
-            ReadKind::RuntimeDistributions | ReadKind::Instance(_) | ReadKind::Snapshot(_) => admitted,
-        })
+        Ok(self.bounded(&admitted))
     }
 }
 
@@ -112,14 +108,20 @@ impl CaptureSelection {
     }
 
     pub fn permits_profile(&self) -> bool {
-        matches!(
-            self,
-            Self::Activity
-                | Self::DeadlockHistory { .. }
-                | Self::Blocking(_)
-                | Self::CurrentRequestWork(_)
-                | Self::Paged(MysqlSnapshotKind::Settings)
-        )
+        self.kind().declared().guarded
+    }
+
+    fn kind(&self) -> ReadKind {
+        match self {
+            Self::Activity => ReadKind::Activity,
+            Self::DeadlockHistory { .. } => ReadKind::DeadlockHistory,
+            Self::Blocking(request) => request.kind(),
+            Self::CurrentRequestWork(_) => ReadKind::CurrentRequestWork,
+            Self::RuntimeDistributions => ReadKind::RuntimeDistributions,
+            Self::Jobs => ReadKind::Jobs,
+            Self::Instance { read, .. } => ReadKind::Instance(*read),
+            Self::Paged(kind) => ReadKind::Snapshot(*kind),
+        }
     }
 }
 
@@ -155,12 +157,15 @@ impl BlockingRequest {
         }
     }
 
-    pub fn bounded_budget(&self, budget: &CollectionBudget) -> CollectionBudget {
+    fn kind(&self) -> ReadKind {
         match self.detail() {
             BlockingDetail::Blocking => ReadKind::Blocking,
             BlockingDetail::MetadataLocks => ReadKind::MetadataLocks,
         }
-        .clamp(budget)
+    }
+
+    pub fn bounded_budget(&self, budget: &CollectionBudget) -> CollectionBudget {
+        self.kind().declared().bounded(budget)
     }
 }
 

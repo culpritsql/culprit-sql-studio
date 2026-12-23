@@ -18,11 +18,6 @@ use culprit_model::{ErrorCode, Result, SourceState, StateSourceCoverage};
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
-#[cfg(any(test, feature = "native-test-support"))]
-const MEMBERS: &str = "replication_group_members";
-#[cfg(any(test, feature = "native-test-support"))]
-const STATISTICS: &str = "replication_group_member_stats";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout(GroupLayout);
 impl Layout {

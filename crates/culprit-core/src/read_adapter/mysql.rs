@@ -17,6 +17,7 @@ use culprit_mysql_knowledge::{
     frozen_capture::{FrozenCapture, instance::InstanceHeader},
     paged_capture::{MysqlPagedHeader, MysqlSettingsFrame, MysqlSnapshotRow},
     read_request::{CaptureSelection, ReadDeclaration, ReadKind},
+    reads::capture::recipes::DECLARED,
     request_work::{MysqlCurrentRequestRead, MysqlProgress, valid_current_request_read},
     resource_discovery::DiscoveredInstance,
 };
@@ -26,12 +27,9 @@ use culprit_mysql_knowledge::{
 use culprit_protocol::SnapshotRecord;
 use culprit_protocol::SourcePartition;
 
-pub fn prepare_mysql_capture(
-    request: &CollectionRequest,
-    declarations: &[ReadDeclaration],
-) -> Result<(CaptureSelection, CollectionRequest)> {
+pub fn prepare_mysql_capture(request: &CollectionRequest) -> Result<(CaptureSelection, CollectionRequest)> {
     request.validate()?;
-    let declaration = declarations
+    let declaration = DECLARED
         .iter()
         .find(|declaration| {
             mysql_read_selector(declaration.kind).matches(request) && declaration.kind.accepts_subject(&request.subject)
@@ -66,15 +64,14 @@ fn mysql_read_selector(kind: ReadKind) -> crate::telemetry::RecipeSelector {
 
 /// Only grant built-in admission when this declaration's native statements can be fingerprinted.
 pub fn mysql_read_catalog(
-    declarations: &[ReadDeclaration],
     component: culprit_model::ComponentVersion,
     signature: impl Fn(&ReadDeclaration) -> Result<String>,
 ) -> Vec<crate::telemetry::RecipeDescriptor> {
-    declarations.iter().map(|declaration| declaration.descriptor(mysql_read_selector, &component, &signature)).collect()
+    DECLARED.iter().map(|declaration| declaration.descriptor(mysql_read_selector, &component, &signature)).collect()
 }
 
-pub fn mysql_profile_selectors(declarations: &[ReadDeclaration]) -> Vec<crate::telemetry::RecipeSelector> {
-    declarations
+pub fn mysql_profile_selectors() -> Vec<crate::telemetry::RecipeSelector> {
+    DECLARED
         .iter()
         .filter(|declaration| declaration.is_profiled_baseline())
         .map(|declaration| mysql_read_selector(declaration.kind))
@@ -85,18 +82,17 @@ pub fn admit_mysql_profile_declaration<G>(
     request: &CollectionRequest,
     policy: &crate::telemetry::BuiltinRecipeSafety,
     selector: &crate::telemetry::RecipeSelector,
-    declarations: &[ReadDeclaration],
     open_guard: impl FnOnce() -> Result<G>,
 ) -> Result<(CaptureSelection, G)> {
-    let declaration = declarations
+    let declaration = DECLARED
         .iter()
         .find(|declaration| {
             declaration.id == policy.recipe_id
-                && declaration.kind.profile(declaration.id)
+                && declaration.guarded
                 && &mysql_read_selector(declaration.kind) == selector
         })
         .ok_or_else(|| CollectionStop::InvalidPage.error())?;
-    if declaration.kind.clamp(&request.budget) != request.budget {
+    if declaration.bounded(&request.budget) != request.budget {
         return Err(CollectionStop::InvalidPage.error());
     }
     // The guard checks the complete request, including the registered selector, before native work.

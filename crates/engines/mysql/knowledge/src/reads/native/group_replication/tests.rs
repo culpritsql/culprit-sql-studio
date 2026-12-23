@@ -1,5 +1,4 @@
 use super::*;
-use crate::operations::GroupCounter;
 #[cfg(test)]
 use crate::reads::testing::Read;
 use crate::reads::{native::error_log::context::tests as instance_rows, session::Rec};
@@ -12,19 +11,7 @@ fn decode(kind: GroupKind, row: &Rec, context: &Context) -> Result<MysqlGroupRep
 }
 pub const GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 pub fn layout() -> Vec<Rec> {
-    let mut fields = vec![
-        (MEMBERS, "CHANNEL_NAME"),
-        (MEMBERS, "MEMBER_ID"),
-        (MEMBERS, "MEMBER_STATE"),
-        (MEMBERS, "MEMBER_ROLE"),
-        (MEMBERS, "MEMBER_VERSION"),
-        (STATISTICS, "CHANNEL_NAME"),
-        (STATISTICS, "MEMBER_ID"),
-        (STATISTICS, "VIEW_ID"),
-    ];
-    fields.extend(GroupCounter::ALL.map(|field| (STATISTICS, field.native())));
-    fields
-        .into_iter()
+    GroupLayout::known()
         .map(|(table, column)| {
             Rec::from_values(vec![("table_name", Value::from(table)), ("column_name", Value::from(column))])
         })
