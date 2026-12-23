@@ -6,7 +6,7 @@ use crate::{
     session::{ReadResult, SqlServerSession},
     sql_parameter::SqlParameter,
 };
-use culprit_protocol::SourceShutdown;
+use culprit_protocol::{SourceShutdown, text_query::ReadBinding};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -57,6 +57,9 @@ pub struct TracedRead {
 }
 #[async_trait::async_trait]
 impl SqlServerSession for TracedRead {
+    fn read_binding(&self) -> Option<&dyn ReadBinding> {
+        self.inner.read_binding()
+    }
     fn engine(&self) -> culprit_model::Engine {
         self.inner.engine()
     }

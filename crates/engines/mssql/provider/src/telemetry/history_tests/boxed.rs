@@ -43,10 +43,10 @@ fn closing(edition: i64, partitioned: bool) -> Vec<ReadResult<Vec<Rec>>> {
     ]);
     closing
 }
-fn query_definition() -> Rec {
+pub(super) fn query_definition() -> Rec {
     crate::query_store::tests::definition_row("SELECT retained_value FROM dbo.owned_table")
 }
-fn plan_definition() -> Rec {
+pub(super) fn plan_definition() -> Rec {
     let row = crate::query_store::tests::summary_row();
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
@@ -60,7 +60,7 @@ fn plan_definition() -> Rec {
     ]);
     Rec::of(&fields)
 }
-fn lengths(row: &Rec) -> Rec {
+pub(super) fn lengths(row: &Rec) -> Rec {
     Rec::of(
         &row.columns()
             .filter(|(name, _)| matches!(*name, "id" | "source_bytes"))

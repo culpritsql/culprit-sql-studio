@@ -1,5 +1,5 @@
 use super::*;
-use crate::read::SqlServerSession;
+use crate::read::{ReadSession, SqlServerSession};
 use crate::resources::test_support::refusal;
 use crate::{
     activity::database_context::tests::row,

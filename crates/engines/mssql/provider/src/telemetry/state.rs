@@ -25,7 +25,7 @@ use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
 use culprit_read::NativeFrozenCapture;
 use std::sync::Arc;
 #[cfg(test)]
-mod database_counters;
+pub(super) mod database_counters;
 #[cfg(test)]
 mod local_operational;
 pub(crate) mod pool_operational;
@@ -33,25 +33,25 @@ pub use pool_operational::bounded_budget as pool_operational_budget;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub use pool_operational::pool_operational_fixture;
 #[cfg(test)]
-mod pool_current;
+pub(super) mod pool_current;
 #[cfg(test)]
-mod process_cpu;
+pub(super) mod process_cpu;
 #[cfg(test)]
-mod settings;
+pub(super) mod settings;
 #[cfg(test)]
-mod suspect_pages;
+pub(super) mod suspect_pages;
 #[cfg(test)]
-mod wait_counters;
+pub(super) mod wait_counters;
 
 #[cfg(test)]
-mod memory_failure_tests;
+pub(super) mod memory_failure_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]
 pub(super) mod tests;
 
 #[cfg(test)]
-mod numa_node_tests;
+pub(super) mod numa_node_tests;
 pub fn operational_budget(requested: &CollectionBudget) -> CollectionBudget {
     crate::capture_budgets::bind(culprit_mssql_knowledge::capture_recipes::limits::OPERATIONAL, requested)
 }

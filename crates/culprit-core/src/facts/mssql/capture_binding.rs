@@ -1,7 +1,7 @@
 //! What this crate adds to a declared SQL Server read, whichever route opened it.
 use crate::{
     read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::CollectionRequest,
+    telemetry::{CollectionRequest, CollectionSelection, SnapshotDataset},
 };
 use culprit_model::Result;
 
@@ -24,4 +24,12 @@ pub trait CaptureBinding: Sized {
             FrozenBinding { request: request.clone(), envelope_bytes: Self::ENVELOPE_BYTES, bind: Self::bind },
         ))
     }
+}
+
+/// Refuse a request that asks for something other than the whole of this dataset.
+pub(super) fn require_snapshot(request: &CollectionRequest, dataset: SnapshotDataset) -> Result<()> {
+    if request.selection != CollectionSelection::plain_snapshot(dataset) {
+        return Err(culprit_mssql::row::invalid_data());
+    }
+    Ok(())
 }

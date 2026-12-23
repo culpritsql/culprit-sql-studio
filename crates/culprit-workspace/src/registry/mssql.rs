@@ -112,16 +112,6 @@ impl MssqlBinding {
         let native = self.0.open_counter_capture(point, &request.subject, &request.budget, approval)?;
         Ok(Box::new(FrozenSource::from_binding(native, binding)?))
     }
-    fn settings_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let binding = culprit_core::facts::mssql::prepare_settings_capture(request)?;
-        let reader = self.0.open_settings(&request.budget, activity_approval(request, admission)?)?;
-        Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-    }
-
     fn query_history_source(
         &self,
         request: &CollectionRequest,
@@ -393,7 +383,6 @@ impl MssqlBinding {
             Constructor::ResourceHistory => self.resource_history_source(request, admission),
             Constructor::Deadlocks => self.deadlock_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::Counters(point)) => self.counter_source(point, request, admission),
-            Constructor::Frozen(MssqlFrozenKind::Settings) => self.settings_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::MissingIndexes) => self.missing_indexes_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::CacheEntryMemory) => self.cache_entry_source(request, admission),
             Constructor::Frozen(MssqlFrozenKind::QueryPlan(point)) => self.query_plan_source(point, request, admission),
@@ -424,11 +413,6 @@ impl MssqlBinding {
             Constructor::Frozen(MssqlFrozenKind::LocalPoint(point)) => {
                 let binding = culprit_core::facts::mssql::prepare_local_point(point, request)?;
                 let reader = self.0.open_local_point(point, &request.budget)?;
-                Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
-            }
-            Constructor::Frozen(MssqlFrozenKind::PoolSettings) => {
-                let binding = culprit_core::facts::mssql::prepare_pool_settings_capture(request)?;
-                let reader = self.0.open_pool_settings(&request.subject, &request.budget)?;
                 Ok(Box::new(FrozenSource::from_binding(reader, binding)?))
             }
             Constructor::Frozen(MssqlFrozenKind::ColumnstoreRowgroups) => {
@@ -482,7 +466,7 @@ impl TelemetryProvider for MssqlBinding {
         let resource = self.0.discover_resource(request.kind, &request.budget).await?;
         culprit_core::facts::mssql::bind_resource_discovery(request, resource, recipes::collections_for)
     }
-    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<culprit_core::telemetry::TelemetrySource>> {
+    fn telemetry_source(&self, input: TelemetryRequest<'_>) -> Result<Box<TelemetrySource>> {
         match input {
             TelemetryRequest::Ordinary(request) => {
                 let (constructor, bounded) = recipes::ordinary(request)?;

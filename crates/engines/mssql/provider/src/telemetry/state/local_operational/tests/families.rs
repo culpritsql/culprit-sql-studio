@@ -351,8 +351,9 @@ fn local_operational_admits_only_its_native_families_within_the_caller_budget() 
         .map(|family| family.source().name)
         .collect::<Vec<_>>();
     assert_eq!(admitted, OPERATIONAL_SOURCES);
-    for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, 64] {
-        let mut caller = full_budget();
+    let limits = native_budget(&CollectionSubject::Database, &CollectionBudget::upper_limits());
+    for max_queries in [1, 7, FULL_TOTAL_QUERIES - 1, FULL_TOTAL_QUERIES, limits.max_queries] {
+        let mut caller = native_budget(&CollectionSubject::Database, &full_budget());
         caller.max_queries = max_queries;
         assert_eq!(
             native_budget(&CollectionSubject::Database, &caller),

@@ -14,9 +14,12 @@ use culprit_core::{
 use culprit_model::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_model::{error::Result, identity::DatabaseIdentity};
-use culprit_mssql::row::{NativeRow, Val};
+use culprit_mssql::{
+    plan_cache::reads::capture::retained_definitions::bounded_budget,
+    row::{NativeRow, Val},
+};
 use culprit_mssql_provider::{
-    CacheRead, capture_budgets,
+    CacheRead,
     native_test_support::scripted::{cache as native, replace},
 };
 use culprit_plans::insights::PlanInsight;
@@ -109,7 +112,7 @@ pub(in crate::registry::mssql) async fn bind_cached_record(
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::CachedDefinitions,
         ))),
-        budget: capture_budgets::retained_definitions(&CollectionBudget::default()),
+        budget: bounded_budget(&CollectionBudget::default()),
     };
     let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request))?;
     let outcome = async {
@@ -165,7 +168,7 @@ pub(super) async fn bind_retained_row(
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::RetainedPlans),
-        budget: capture_budgets::retained_definitions(&budget),
+        budget: bounded_budget(&budget),
     };
     let mut source = MssqlBinding(driver).telemetry_source(TelemetryRequest::Ordinary(&request))?;
     let outcome = async {

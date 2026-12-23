@@ -3,7 +3,7 @@ use crate::telemetry::local_point::fixtures::capture;
 use crate::{
     instance::test_support::{epoch, metadata},
     performance::test_support::{authority, frames},
-    read::ReadResult,
+    read::{ReadResult, ReadSession},
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     telemetry::local_point::LocalPointCapture,
     value::{Rec, Val},
@@ -194,7 +194,7 @@ fn independent_caller_limits_are_intersected_without_automatic_cost_or_default_a
 #[tokio::test]
 async fn a_small_query_cap_cannot_skip_final_native_database_verification() {
     let mut budget = budget();
-    budget.max_queries = 10;
+    budget.max_queries = 10 + ReadSession::SESSION_SETUP_QUERIES;
     let mut source = source(replies(), &budget);
     source.observe().await.unwrap();
     assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::QueryLimit);

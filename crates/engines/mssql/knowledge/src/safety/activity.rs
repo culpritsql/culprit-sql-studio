@@ -70,10 +70,10 @@ pub(super) fn recovery() -> Vec<String> {
 /// What a server that owns the read can say about reads from page servers. Only Azure SQL Database has them.
 fn page_servers(admission: Admission) -> &'static [Availability] {
     match admission {
-        Admission::Endpoint(_) => &[Availability::NotApplicable],
         Admission::EndpointOrAzure(_) => {
             &[Availability::NotApplicable, Availability::Available, Availability::Unavailable, Availability::Unknown]
         }
+        _ => &[Availability::NotApplicable],
     }
 }
 

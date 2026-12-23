@@ -380,7 +380,7 @@ async fn public_file_metadata_does_not_borrow_view_definition_or_foreign_engine_
 
 #[test]
 fn the_existing_caller_budget_still_pays_setup_before_file_acquisition() {
-    let mut caller = budget();
+    let mut caller = native_budget(&CollectionSubject::Database, &budget());
     caller.max_queries = 10;
     let native = native_budget(&CollectionSubject::Database, &caller);
     assert_eq!(native, caller, "Operational keeps its existing caller ceilings");

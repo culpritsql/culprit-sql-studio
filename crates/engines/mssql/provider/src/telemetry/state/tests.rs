@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::Counter;
 use culprit_mssql_knowledge::{
+    catalog::reads::settings::capture::SettingsRequest,
     operations::{queues::QueueKind, storage::OperationalRows},
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
     resources::counter_capture::{CounterRead, CounterRows},
@@ -384,12 +385,8 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert_eq!(sample.unattributed_count, Counter::new(1));
 }
 
-#[tokio::test]
-async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
-    use crate::settings::{
-        Kind,
-        tests::{database, options, scoped},
-    };
+pub(in crate::telemetry) fn settings_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
+    use crate::settings::tests::{database, options, scoped};
     let mut replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),
@@ -399,9 +396,19 @@ async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_
         replies.extend([Ok(vec![pressure(false)]), Ok(vec![row])]);
     }
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
+    replies
+}
+
+fn settings_source(io: FakeRead, budget: CollectionBudget) -> crate::telemetry::FrozenCapture<SettingsRequest> {
+    let opening = crate::telemetry::frozen::tests::opening(CollectionSubject::Database, budget);
+    crate::telemetry::frozen::on_session(io, SettingsRequest, opening).unwrap()
+}
+
+#[tokio::test]
+async fn settings_use_one_point_profile_with_source_coverage_and_stable_capture_ids() {
+    use crate::settings::Kind;
     let budget = CollectionBudget { page_rows: 32, ..Default::default() };
-    let mut source =
-        crate::telemetry::settings::from_reader(FakeRead::new(replies), "fixture.invalid".into(), 1433, &budget, None);
+    let mut source = settings_source(FakeRead::new(settings_replies()), budget);
     let frame = source.observe().await.unwrap();
     assert_eq!(frame.values.len(), 46);
     assert_eq!(frame.coverage.len(), 4);
@@ -437,8 +444,7 @@ async fn settings_flattened_from_one_native_row_cannot_overrun_the_total_snapsho
         replies.extend([Ok(vec![pressure(false)]), Ok(values)]);
     }
     replies.extend([Ok(vec![clock(true, "2020-01-01T06:02:01Z")]), Ok(vec![identity()])]);
-    let mut source =
-        crate::telemetry::settings::from_reader(FakeRead::new(replies), "fixture.invalid".into(), 1433, &budget, None);
+    let mut source = settings_source(FakeRead::new(replies), budget);
     let frame = source.observe().await.unwrap();
     assert!(frame.values.is_empty());
     assert_eq!(frame.coverage[0].state, SourceState::Unavailable);
@@ -467,6 +473,22 @@ async fn slow_cache_profile_owns_its_counts_and_bytes_without_joining_fast_opera
     assert!(matches!(frame.rows, QueryPlanRows::CacheSummary(Some(_))));
     assert!(source.verify().await.unwrap());
     assert!(!point::families().iter().any(|family| family.source().name == crate::sources::PLAN_CACHE_USE.name));
+}
+
+/// In production the closing clock found no connection, and the denial was reported as a changed source.
+#[tokio::test]
+async fn a_denied_plan_cache_is_unavailable_and_the_capture_completes_on_its_own_connection() {
+    let subject::Identity::Database { database, .. } = database_context() else { panic!("a database scope") };
+    let target = culprit_protocol::CollectionTarget::Database(database);
+    let approval = crate::telemetry::scripted_profile::builtin(target, SourcePartition::Target, Some(true), || true);
+    let denied = FakeRead::new(point_replies(Err(refusal(ErrorCode::PermissionDenied, 300))));
+    let mut source =
+        query_plan(denied.with_generation(1).with_binding(approval.guard().clone()), QueryPlanPoint::CacheSummary);
+    let frame = source.observe().await.unwrap();
+    let [coverage] = frame.sources.as_slice() else { panic!("one source") };
+    assert_eq!((coverage.state, coverage.error_code), (SourceState::Unavailable, Some(ErrorCode::PermissionDenied)));
+    assert!(matches!(frame.rows, QueryPlanRows::CacheSummary(None)), "a denied counter is never zero");
+    assert!(source.verify().await.unwrap());
 }
 
 /// In production the closing clock found no connection, and the denial was reported as a changed source.

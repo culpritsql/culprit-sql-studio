@@ -19,6 +19,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::performance::MssqlResourceGovernorCounterKind;
 
 use super::super::MssqlBinding;
+use crate::registry::mssql::recipes::tests::in_any_order;
 use crate::{ProviderReads, TelemetryProvider, TelemetryRequest};
 use culprit_core::{source_id, telemetry::*};
 use culprit_model::{
@@ -43,8 +44,8 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
         .unwrap();
     assert_eq!(resources.len(), 1);
     assert_eq!(
-        resources[0].collections,
-        [
+        in_any_order(resources[0].collections.clone()),
+        in_any_order(vec![
             TelemetryCollection::Snapshot(SnapshotDataset::Jobs),
             TelemetryCollection::DeadlockHistory,
             TelemetryCollection::Activity,
@@ -54,7 +55,7 @@ async fn instance(provider: &MssqlBinding) -> SharedResourceIdentity {
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::NativeFailures),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
-        ]
+        ])
     );
     assert_eq!(provider.source_shutdown(), SourceShutdown::Quiescent);
     resources[0].identity.clone()

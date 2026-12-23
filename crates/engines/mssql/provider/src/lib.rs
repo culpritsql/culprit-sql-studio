@@ -59,8 +59,7 @@ pub use culprit_mssql_knowledge::query_store::snapshot::QueryPlanPoint;
 pub use jobs::AgentJobsCapture;
 pub use telemetry::{
     CacheEntryCapture, CleanupCapture, CounterCapture, CurrentWorkCapture, ExecutionProfileCapture, LocalPointCapture,
-    MissingIndexCapture, OperationalCapture, PoolSettingsCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture,
-    SettingsCapture,
+    MissingIndexCapture, OperationalCapture, ProcessorCapture, QueryPlanCapture, RecoveryCapture,
 };
 pub use telemetry::{DeadlockCapture, DeadlockSelection};
 mod live;
@@ -136,15 +135,19 @@ pub use culprit_mssql_knowledge::{
         resources::{GrantRequest, TaskSpaceRequest},
     },
     capture_recipes,
-    catalog::capture::CatalogRead,
+    catalog::{capture::CatalogRead, reads::settings::capture::SettingsRequest},
     local_point::LocalPoint,
     plan_capture::cache::{CacheFocus, CacheRead},
     request_work,
-    resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
+    resources::{
+        counter_capture::CounterRead, processor_capture::ProcessorRead,
+        reads::history::pool::settings::capture::PoolSettingsRequest,
+    },
+    session::{FrozenDeclaration, FrozenRequest, Opening},
 };
 pub use telemetry::{
     ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture,
-    HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
+    FrozenCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, require_retained_cache_budget,
 };
 #[cfg(any(test, feature = "native-test-support"))]
@@ -398,6 +401,26 @@ impl MssqlProvider {
         )
     }
 
+    /// Open the frozen read that answers a declared recipe.
+    pub fn open_frozen<D: FrozenRequest>(
+        &self,
+        read: &capture_recipes::CaptureRead,
+        request: D,
+        subject: &culprit_protocol::CollectionSubject,
+        budget: &culprit_protocol::CollectionBudget,
+        approval: Option<ActivityApproval>,
+    ) -> Result<FrozenCapture<D>> {
+        let requested = Opening {
+            subject: subject.clone(),
+            budget: budget.clone(),
+            host: self.endpoint_host.clone(),
+            port: self.endpoint_port,
+            approval: approval.as_ref().map(ActivityApproval::binding),
+        };
+        let guard = approval.map(|approval| approval.guard().clone());
+        telemetry::frozen::open(self.pool.clone(), read, request, requested, guard)
+    }
+
     /// Open the held read that answers a declared recipe.
     pub fn open_declared<D: HeldRequest + 'static>(
         &self,
@@ -511,14 +534,6 @@ impl MssqlProvider {
     ) -> Result<LocalPointCapture> {
         telemetry::open_local_point(self.pool.clone(), point, budget, self.endpoint_host.clone(), self.endpoint_port)
     }
-    pub fn open_settings(
-        &self,
-        budget: &culprit_protocol::CollectionBudget,
-        profile: Option<ActivityApproval>,
-    ) -> Result<SettingsCapture> {
-        telemetry::open_settings(self.pool.clone(), budget, self.endpoint_host.clone(), self.endpoint_port, profile)
-    }
-
     pub fn open_columnstore(
         &self,
         target: culprit_mssql_knowledge::columnstore_rowgroups::MssqlColumnstoreTarget,
@@ -539,19 +554,6 @@ impl MssqlProvider {
         budget: &culprit_protocol::CollectionBudget,
     ) -> Result<telemetry::TableMemoryCapture> {
         telemetry::open_table_memory(self.pool.clone(), target, budget, self.endpoint_host.clone(), self.endpoint_port)
-    }
-    pub fn open_pool_settings(
-        &self,
-        subject: &culprit_protocol::CollectionSubject,
-        budget: &culprit_protocol::CollectionBudget,
-    ) -> Result<PoolSettingsCapture> {
-        telemetry::open_pool_settings(
-            self.pool.clone(),
-            subject,
-            budget,
-            self.endpoint_host.clone(),
-            self.endpoint_port,
-        )
     }
     pub fn open_missing_indexes(
         &self,

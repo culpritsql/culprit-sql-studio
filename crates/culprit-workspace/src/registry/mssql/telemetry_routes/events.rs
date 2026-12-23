@@ -244,7 +244,7 @@ async fn late_or_changed_events_prevent_complete_observation_commit() {
 
 async fn profiled_database_record(physical: &str, created: &str, event: String) -> String {
     let mut request = db_request();
-    request.budget = culprit_mssql_provider::capture_budgets::database_deadlocks(&request.budget);
+    request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, || true);
     let identity = replace(&db_identity(), &[("physical_incarnation", Val::Text(physical.into()))]);
     let target = db_target(&[event]);
@@ -331,7 +331,7 @@ async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events(
     let active = Arc::new(AtomicBool::new(true));
     let admission_active = active.clone();
     let mut request = db_request();
-    request.budget = culprit_mssql_provider::capture_budgets::database_deadlocks(&request.budget);
+    request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, move || admission_active.load(Ordering::Acquire));
     let (mut source, _) =
         safety_source(db_replies(vec![db_event(1), db_event(2)], vec![]), &request, &profile, Some(1));
@@ -358,7 +358,7 @@ async fn revoked_approval_precedes_cursor_validation_and_blocks_buffered_events(
 #[tokio::test]
 async fn unconfigured_database_session_records_unavailable_coverage_under_standard_without_claiming_empty_history() {
     let mut request = db_request();
-    request.budget = culprit_mssql_provider::capture_budgets::database_deadlocks(&request.budget);
+    request.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.deadlock-history", &request.budget);
     let profile = builtin_admission(&request, || true);
     let (mut source, _) = safety_source(
         vec![

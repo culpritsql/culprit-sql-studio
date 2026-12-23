@@ -7,17 +7,22 @@ use crate::{
         reads::admission::admit_resources,
     },
     row::invalid_data,
-    session::{ReadError, SqlServerSession, clock as native_clock, source_failure},
+    session::{FrozenRequest, Opening, ReadError, SqlServerSession, clock as native_clock, source_failure},
 };
 use culprit_model::{Result, StateSourceCoverage, time::ObservationWindow};
 use culprit_protocol::CollectionSubject;
 
-impl Capture {
-    pub fn new(subject: &CollectionSubject, limit: u32, host: String, port: u16) -> Result<Self> {
-        if !permits_settings_subject(subject) {
+/// The settings that an elastic pool gives its databases.
+#[derive(Clone, Copy)]
+pub struct PoolSettingsRequest;
+
+impl FrozenRequest for PoolSettingsRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { subject, budget, host, port, .. }: Opening) -> Result<Capture> {
+        if !permits_settings_subject(&subject) {
             return Err(invalid_data());
         }
-        Ok(Self { subject: subject.clone(), host, port, limit: limit as usize, observed: None })
+        Ok(Capture { subject, host, port, limit: budget.max_snapshot_rows as usize, observed: None })
     }
 }
 pub struct Capture {

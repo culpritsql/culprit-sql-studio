@@ -156,7 +156,7 @@ async fn tempdb_pressure_cancellation_and_reader_retirement_stop_before_final_ow
         let _ = source.close().await;
     }
     let mut data = replies();
-    data[14] = Err(Error::new(ErrorCode::PermissionDenied, "scripted retiring tempdb read").into());
+    data[14] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
     source.trace.change_generation_at(15);
     let error = source.observe().await.err().unwrap();

@@ -7,7 +7,7 @@ use crate::{
     sql_parameter::SqlParameter,
 };
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
-use culprit_protocol::CollectionStop;
+use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod scripted;
@@ -31,6 +31,22 @@ pub trait FrozenDeclaration: Send + Sync {
     }
     async fn observe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<Self::Frame>;
     async fn verify<S: SqlServerSession>(&self, io: &mut S) -> Result<bool>;
+}
+
+/// What the host knows when it opens a frozen read. The request says the rest.
+pub struct Opening {
+    pub subject: CollectionSubject,
+    /// What the recipe may spend for this caller.
+    pub budget: CollectionBudget,
+    pub host: String,
+    pub port: u16,
+    pub approval: Option<crate::activity::profile::ActivityBinding>,
+}
+
+/// A question that one frozen capture answers.
+pub trait FrozenRequest: Send + 'static {
+    type Capture: FrozenDeclaration + 'static;
+    fn capture(self, opening: Opening) -> Result<Self::Capture>;
 }
 
 /// Bound arguments and transport cap of a single declared native stream.

@@ -6,7 +6,7 @@ use crate::{
 };
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
 
-pub(super) fn subject() -> CollectionSubject {
+pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
         resource: SharedResourceIdentity {
             engine: culprit_mssql_knowledge::ID,

@@ -40,7 +40,7 @@ pub(super) fn sample(at: &str, role: i64) -> Rec {
         ],
     )
 }
-pub(super) fn replies(role: i64) -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry::resources) fn replies(role: i64) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![governance()]),

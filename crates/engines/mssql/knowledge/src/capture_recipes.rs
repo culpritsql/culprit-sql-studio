@@ -192,11 +192,6 @@ pub const INSTANCE_WAIT_COUNTERS: NativeRecipe = NativeRecipe::new("mssql.instan
 pub const REPLICATION: NativeRecipe = NativeRecipe::declared(read_sources::replication::REPLICATION_RECIPE)
     .bounded(limits::REPLICATION)
     .guarded(GuardedRead::Replication);
-pub const SETTINGS: NativeRecipe =
-    NativeRecipe::new("mssql.settings", 8).bounded(limits::SETTINGS).guarded(GuardedRead::Settings);
-pub const RESOURCE_POOL_SETTINGS: NativeRecipe = NativeRecipe::new("mssql.resource-pool-settings", 1)
-    .on_editions(&[platform::ENGINE_EDITION_AZURE_SQL_DATABASE])
-    .bounded(limits::POOL_SETTINGS);
 pub const STATEMENT_GRANTS: NativeRecipe = NativeRecipe::declared(read_sources::activity::STATEMENT_GRANTS_RECIPE);
 pub const INDEX_OPERATIONS: NativeRecipe = NativeRecipe::new("mssql.index-operations", 3)
     .on_editions(platform::CATALOG_EDITIONS)
@@ -245,7 +240,9 @@ mod tests {
 
     #[test]
     fn advertised_platforms_match_the_capabilities_of_their_native_owners() {
-        let workers = DECLARED.iter().find(|read| read.id == "mssql.worker-starvation").unwrap().native();
+        let declared = |id| DECLARED.iter().find(|read| read.id == id).unwrap().native();
+        let workers = declared("mssql.worker-starvation");
+        let pool_settings = declared("mssql.resource-pool-settings");
         for code in [1, 2, 3, 4, 5, 6, 8, 11, 99] {
             let edition = EngineEdition::from_native(code).unwrap();
             for recipe in [TABLES, INDEX_OPERATIONS, workers, CLEANUP, CURRENT_EXECUTION_PROFILE] {
@@ -255,7 +252,7 @@ mod tests {
             assert_eq!(SUSPECT_PAGES.advertised_on(code), SUSPECT_RECIPE.editions.contains(&(code as u32)));
             assert_eq!(INSTANCE_ACTIVITY.advertised_on(code), edition.supports_instance());
             assert_eq!(MEMORY_FAILURES.advertised_on(code), edition.is_managed());
-            assert_eq!(RESOURCE_POOL_SETTINGS.advertised_on(code), edition.is_azure_database());
+            assert_eq!(pool_settings.advertised_on(code), edition.is_azure_database());
             assert_eq!(MANAGED_INSTANCE_RESOURCE_HISTORY.advertised_on(code), edition.is_managed_instance());
             assert_eq!(
                 BLOCKING.advertised_on(code),

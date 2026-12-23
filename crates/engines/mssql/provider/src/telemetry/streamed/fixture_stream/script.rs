@@ -51,6 +51,7 @@ impl StreamScript {
         Ok(self.into_observed(Some(reader_budget.max_queries)))
     }
 
+    #[cfg(all(feature = "native-test-support", debug_assertions))]
     pub fn provider(self, host: &str, port: u16) -> culprit_model::Result<(crate::MssqlProvider, Arc<ReadTrace>)> {
         let (io, trace) = self.into_observed(None);
         Ok((crate::read::scripted::with_stream_reader(host, port, io)?, trace))

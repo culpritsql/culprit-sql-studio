@@ -94,9 +94,8 @@ pub async fn read<R: SqlServerSession>(
         return Ok(Some(Read { counters: vec![feature], complete_scope: false, error_code }));
     }
     let limit = (limit - 1).min(MAX_MSSQL_TEMPDB_METADATA_CONSUMERS);
-    let query = format!("{}, N'@P1 int', @P1=@P1", in_tempdb(CONSUMERS));
     let mut rows = reader
-        .query(&query, vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
+        .query(&consumers_sql(), vec![SqlParameter::Integer((limit + 1) as i64)], limit + 1)
         .await
         .map_err(ReadError::into_error)?;
     if rows.len() > limit + 1 {
@@ -130,6 +129,11 @@ pub async fn read<R: SqlServerSession>(
 pub fn in_tempdb(sql: &'static str) -> String {
     let statement = crate::sql_parameter::nested_sql(&format!("USE /* culprit */ [tempdb]; {sql}"));
     format!("EXEC /* culprit */ sys.sp_executesql {statement}")
+}
+
+/// The limit reaches the nested statement under its own name.
+pub fn consumers_sql() -> String {
+    format!("{}, N'@P1 int', @P1=@P1", in_tempdb(CONSUMERS))
 }
 
 fn feature(layout: &Layout, owner: &instance::Context, enabled: Option<bool>) -> Result<NativeCounterSet> {

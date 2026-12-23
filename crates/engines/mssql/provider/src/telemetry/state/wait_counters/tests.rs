@@ -223,6 +223,20 @@ async fn a_tighter_caller_cannot_omit_the_final_epoch_or_publish_a_native_prefix
 }
 
 #[tokio::test]
+async fn a_verification_without_its_connection_names_what_ended_it() {
+    let context = source(replies(3), 8).observe().await.unwrap().context;
+    let approval = crate::telemetry::scripted_profile::builtin(context.target, context.partition, None, || true);
+    let subject = super::super::shared_tests::subject();
+    let io = FakeRead::new(replies(3));
+    let mut source = capture(io, &subject, &budget(8), Some(approval.clone())).unwrap();
+    source.observe().await.unwrap();
+    approval.guard().session_ended(&CollectionStop::TimedOut.error());
+    source.trace.change_generation_at(5);
+    assert_eq!(CollectionStop::from_error(&source.verify().await.unwrap_err()), CollectionStop::TimedOut);
+    assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+#[tokio::test]
 async fn unconfirmed_close_remains_visible_for_the_held_reader() {
     let mut io = FakeRead::new(replies(3)).with_generation(1);
     io.shutdown = SourceShutdown::Unconfirmed;

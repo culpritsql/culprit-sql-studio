@@ -42,7 +42,6 @@ pub const NUMA_NODES: CaptureLimit = CaptureLimit::Inclusive(numa_nodes);
 pub const OPERATIONAL: CaptureLimit = CaptureLimit::Inclusive(operational);
 pub const POOL_CURRENT: CaptureLimit = WAIT_COUNTER;
 pub const POOL_OPERATIONAL: CaptureLimit = CaptureLimit::Source(pool_operational);
-pub const POOL_SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::resources::pool::settings::bounded_budget);
 pub const PROCESS_CPU: CaptureLimit = CaptureLimit::Inclusive(process_cpu);
 pub const QUERY_TUNING: CaptureLimit = CaptureLimit::Source(query_tuning);
 pub const READABLE_SECONDARY_RECOVERY: CaptureLimit =
@@ -52,7 +51,6 @@ pub const RESOURCE_HISTORY: CaptureLimit = CaptureLimit::Source(resource_history
 pub const QUERY_HISTORY: CaptureLimit = CaptureLimit::Inclusive(query_history);
 pub const RETAINED_DEFINITIONS: CaptureLimit =
     CaptureLimit::Inclusive(crate::plan_cache::reads::capture::retained_definitions::bounded_budget);
-pub const SETTINGS: CaptureLimit = CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget);
 pub const SHARED_DEADLOCKS: CaptureLimit = CaptureLimit::Source(shared_deadlocks);
 pub const SUSPECT_PAGES: CaptureLimit = CaptureLimit::Inclusive(suspect_pages);
 pub const TABLE_MEMORY: CaptureLimit =

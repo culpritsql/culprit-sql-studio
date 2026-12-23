@@ -5,6 +5,7 @@ use crate::{
     capture_budgets::bounded,
     local_source,
     resources::test_support::FakeRead,
+    telemetry::frozen::tests as frozen,
 };
 use culprit_model::SharedResourceIdentity;
 use culprit_mssql_knowledge::{
@@ -27,9 +28,11 @@ mod server;
 mod task_space;
 mod worker_starvation;
 
-struct Captured {
-    statements: Vec<String>,
-    sources: Vec<String>,
+pub(in crate::telemetry) struct Captured {
+    /// The server that the script plays.
+    pub(in crate::telemetry) server: String,
+    pub(in crate::telemetry) statements: Vec<String>,
+    pub(in crate::telemetry) sources: Vec<String>,
 }
 
 /// Observe, confirm and close as a capture does, within the budget that the row allows.
@@ -46,14 +49,15 @@ async fn capture<D: HeldRequest>(
     let frame = capture.observe().await.unwrap();
     assert!(capture.verify().await.unwrap());
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
-    Captured { statements: capture.session().sent.clone(), sources: sources(&frame) }
+    let session = capture.session();
+    Captured { server: format!("{:?}", session.server), statements: session.sent.clone(), sources: sources(&frame) }
 }
 
-fn budget(read: &CaptureRead) -> CollectionBudget {
+pub(in crate::telemetry) fn budget(read: &CaptureRead) -> CollectionBudget {
     crate::capture_budgets::bind(read.limit, &CollectionBudget::default())
 }
 
-fn row(id: &str) -> &'static CaptureRead {
+pub(in crate::telemetry) fn row(id: &str) -> &'static CaptureRead {
     DECLARED.iter().find(|read| read.id == id).unwrap()
 }
 
@@ -93,28 +97,59 @@ async fn compiler_lookup(server: Server, shared: bool) -> CompilerLookup {
     }
 }
 
+/// Run a held read's script on every server that the row admits.
+async fn held(read: &CaptureRead, script: impl AsyncFn(Server) -> Vec<Captured>) -> Vec<Captured> {
+    let mut captured = Vec::new();
+    for &server in Server::admitted_by(read.sql.admission) {
+        captured.extend(script(server).await);
+    }
+    captured
+}
+
 /// Each native request has its script here, so a recipe with a new one doesn't compile without it.
-async fn run(read: &CaptureRead, server: Server) -> Vec<Captured> {
+async fn run(read: &CaptureRead) -> Vec<Captured> {
+    use capture_recipes::Reader;
     let shared = matches!(read.subjects, [RecipeSubject::Shared(_)]);
     match read.reader {
-        capture_recipes::Reader::CompilerAdmission => {
-            let answers: Vec<Answer> = vec![
-                (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
-                (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
-                (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
-            ];
-            let lookup = compiler_lookup(server, shared).await;
-            let sources = |frame: &CompilerRead| vec![frame.coverage().unwrap().source];
-            vec![capture(read, lookup, server.answering(answers), sources).await]
+        Reader::CompilerAdmission => {
+            held(read, async |server| {
+                let answers: Vec<Answer> = vec![
+                    (&["sys.dm_exec_query_optimizer_memory_gateways"], vec![gateways::row()]),
+                    (&["sys.dm_exec_sql_text("], vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
+                    (&["sys.dm_exec_requests"], vec![server.reports(&waiter_row())]),
+                ];
+                let lookup = compiler_lookup(server, shared).await;
+                let sources = |frame: &CompilerRead| vec![frame.coverage().unwrap().source];
+                vec![capture(read, lookup, server.answering(answers), sources).await]
+            })
+            .await
         }
-        capture_recipes::Reader::PageHolders => vec![page_waits::script::page_holders(read, server).await],
-        capture_recipes::Reader::PagePopulation => page_waits::script::population(read, server).await,
-        capture_recipes::Reader::PageWriters => vec![page_waits::script::page_writers(read, server).await],
-        capture_recipes::Reader::RequestMemory => request_memory::script(read, server).await,
-        capture_recipes::Reader::TaskSpace => vec![task_space::script(read, server).await],
-        capture_recipes::Reader::WorkerStarvation => worker_starvation::script(read, server).await,
+        Reader::PageHolders => {
+            held(read, async |server| vec![page_waits::script::page_holders(read, server).await]).await
+        }
+        Reader::PagePopulation => held(read, async |server| page_waits::script::population(read, server).await).await,
+        Reader::PageWriters => {
+            held(read, async |server| vec![page_waits::script::page_writers(read, server).await]).await
+        }
+        Reader::PoolSettings => frozen::pool_settings(read).await,
+        Reader::RequestMemory => held(read, async |server| request_memory::script(read, server).await).await,
+        Reader::Settings => frozen::settings(read).await,
+        Reader::TaskSpace => held(read, async |server| vec![task_space::script(read, server).await]).await,
+        Reader::WorkerStarvation => held(read, async |server| worker_starvation::script(read, server).await).await,
     }
 }
+
+/// A capture reports its sources in the order that it reads them, which the row doesn't have to follow.
+fn same_sources(reported: &[String], declared: &[&str]) -> bool {
+    let mut reported = reported.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut declared = declared.to_vec();
+    reported.sort_unstable();
+    declared.sort_unstable();
+    reported == declared
+}
+
+/// A replication frame names only the sources of its own platform, so its servers report them together.
+const REPORTS_BY_PLATFORM: &str = "mssql.replication";
 
 #[tokio::test]
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
@@ -122,22 +157,28 @@ async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
     for read in DECLARED {
         let declared = GuardedRead::Declared(&read.sql).templates(&budget(read)).unwrap();
         let mut sent = Vec::new();
-        for &server in Server::admitted_by(read.sql.admission) {
-            // The panic's own message says what the script lacks.
-            let Ok(captures) = AssertUnwindSafe(run(read, server)).catch_unwind().await else {
-                wrong.push(format!("{} can't be read from {server:?}", read.id));
-                continue;
-            };
-            for captured in captures {
-                if captured.sources != read.sources {
-                    wrong.push(format!("{} reports {:?} of {server:?}", read.id, captured.sources));
+        // The panic's own message says what the script lacks.
+        let Ok(captures) = AssertUnwindSafe(run(read)).catch_unwind().await else {
+            wrong.push(format!("{} can't be read", read.id));
+            continue;
+        };
+        if read.id == REPORTS_BY_PLATFORM {
+            let mut together = captures.iter().flat_map(|capture| capture.sources.clone()).collect::<Vec<_>>();
+            together.sort_unstable();
+            together.dedup();
+            if !same_sources(&together, read.sources) {
+                wrong.push(format!("{} reports {together:?} of all its servers", read.id));
+            }
+        }
+        for Captured { server, statements, sources } in captures {
+            if read.id != REPORTS_BY_PLATFORM && !same_sources(&sources, read.sources) {
+                wrong.push(format!("{} reports {sources:?} of {server}", read.id));
+            }
+            for statement in statements {
+                if !declared.contains(&statement) && !sent.contains(&statement) {
+                    wrong.push(format!("{} sent {server} a statement it doesn't declare:\n{statement}", read.id));
                 }
-                for statement in captured.statements {
-                    if !declared.contains(&statement) && !sent.contains(&statement) {
-                        wrong.push(format!("{} sent {server:?} a statement it doesn't declare:\n{statement}", read.id));
-                    }
-                    sent.push(statement);
-                }
+                sent.push(statement);
             }
         }
         for statement in declared.iter().filter(|statement| !sent.contains(statement)) {

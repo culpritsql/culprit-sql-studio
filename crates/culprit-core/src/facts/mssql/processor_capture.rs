@@ -1,7 +1,6 @@
 //! Bind the independently observed CPU/NUMA populations and the original instance epoch.
 
 use crate::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
 
 use crate::{
     Observation,

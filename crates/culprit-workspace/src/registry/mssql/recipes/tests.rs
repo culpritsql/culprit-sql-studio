@@ -10,7 +10,7 @@ mod profiles;
 mod selections;
 use crate::registry::mssql::MssqlBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
-use culprit_model::NativeIdentity;
+use culprit_model::{NativeIdentity, SharedResourceKind};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::MssqlProvider;
@@ -285,7 +285,7 @@ fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
     let page = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.page-wait-targets").unwrap();
     assert_eq!(budgets::after_setup(page.budget).unwrap().max_queries, 18);
     let activity = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.activity").unwrap();
-    assert_eq!(activity.budget, budgets::activity(&CollectionBudget::upper_limits()));
+    assert_eq!(activity.budget, budgets::bounded("mssql.activity", &CollectionBudget::upper_limits()));
     let oom = declarations().into_iter().find(|descriptor| descriptor.id == "mssql.memory-failures").unwrap();
     assert_eq!(oom.budget.max_queries, 9, "six native phases, two snapshot clocks and one possible session SET");
 }
@@ -353,7 +353,7 @@ fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() 
 }
 
 /// A resource offers a set of collections. Their order follows the recipe tables and means nothing.
-fn in_any_order(mut collections: Vec<TelemetryCollection>) -> Vec<TelemetryCollection> {
+pub(in crate::registry::mssql) fn in_any_order(mut collections: Vec<TelemetryCollection>) -> Vec<TelemetryCollection> {
     collections.sort_by_key(|collection| format!("{collection:?}"));
     collections
 }
@@ -422,14 +422,14 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
         panic!()
     };
     assert_eq!(
-        collections_for(&pool, culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE),
-        vec![
+        in_any_order(collections_for(&pool, culprit_mssql::platform::ENGINE_EDITION_AZURE_SQL_DATABASE)),
+        in_any_order(vec![
             TelemetryCollection::ResourceHistory,
             TelemetryCollection::Snapshot(SnapshotDataset::Operational),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MemoryFailures))),
             TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters))),
             TelemetryCollection::Snapshot(SnapshotDataset::Settings)
-        ]
+        ])
     );
 }
 
@@ -565,7 +565,7 @@ fn selected_database_performance_counters_are_manual_unqualified_and_bounded_ind
             MssqlDataset::DatabasePerformanceCounters
         ))))
     );
-    assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql::local_point::database_counter_budget(&CollectionBudget::upper_limits()));
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
@@ -609,7 +609,7 @@ fn suspect_page_history_is_one_explicit_unqualified_local_point_without_operatio
             MssqlDataset::SuspectPages
         ))))
     );
-    assert_eq!(recipe.budget, budgets::local_point(&CollectionBudget::upper_limits()));
+    assert_eq!(recipe.budget, culprit_mssql::local_point::database_counter_budget(&CollectionBudget::upper_limits()));
     let shared = CollectionRequest {
         subject: subject(RecipeSubject::Shared(SharedResourceKind::Instance)),
         selection: selection(recipe.selector.clone()),

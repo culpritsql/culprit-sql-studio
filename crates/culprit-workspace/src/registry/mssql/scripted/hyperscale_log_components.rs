@@ -6,7 +6,6 @@ use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
-use capture_budgets::hyperscale_log_components as bounded_budget;
 use culprit_core::{facts::mssql::LogicalBinding, telemetry::BuiltinCaptureFiles};
 use culprit_model::{
     CaptureIdentity, CaptureRevision, coverage::StateSourceCoverage, plan::digest, time::SourceContinuity,
@@ -74,7 +73,7 @@ fn standalone_source(final_layout: NativeRow) -> (Source, Arc<ReadTrace>) {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::HyperscaleLogComponents,
         ))),
-        budget: bounded_budget(&CollectionBudget::upper_limits()),
+        budget: capture_budgets::bounded("mssql.hyperscale-log-components", &CollectionBudget::upper_limits()),
     };
     bind(&request, script)
 }
@@ -202,7 +201,10 @@ fn log_rate_request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Database,
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution.into()) },
-        budget: CollectionBudget { max_queries: 9, ..bounded_budget(&CollectionBudget::upper_limits()) },
+        budget: CollectionBudget {
+            max_queries: 9,
+            ..capture_budgets::bounded("mssql.hyperscale-log-components", &CollectionBudget::upper_limits())
+        },
     }
 }
 

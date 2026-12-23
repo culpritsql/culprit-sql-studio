@@ -73,4 +73,4 @@ impl<R: NativeRead, D: HeldRequest> NativeFrozenCapture for Reader<R, D> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

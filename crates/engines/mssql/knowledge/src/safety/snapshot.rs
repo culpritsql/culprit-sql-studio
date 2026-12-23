@@ -1,6 +1,6 @@
 //! Native telemetry statements, including the read variants chosen by capability discovery.
 use crate::activity::{self, WaitScope};
-use crate::catalog::reads::{database_properties, settings};
+use crate::catalog::reads::settings;
 use crate::deadlock_history::reads::{database, native, system_health};
 use crate::memory_failures;
 use crate::operations::reads::{
@@ -11,10 +11,10 @@ use crate::plan_cache::reads::{actual, cache_entry_memory, retained_definitions}
 use crate::query_store::reads::{catalog_sql, costs};
 use crate::resources::{
     hyperscale_log_components as hyperscale,
-    performance::{CounterRead, counter_query},
+    performance::{CounterRead, PROFILE, counter_query},
     pool,
     reads::{
-        memory_clerks,
+        memory_clerks, performance,
         processors::{self, cpu},
         schedulers, sql, storage_io, tempdb_metadata_memory as tempdb,
     },
@@ -22,12 +22,16 @@ use crate::resources::{
 use culprit_model::Result;
 use culprit_protocol::CollectionBudget;
 
-pub(super) fn settings() -> Vec<String> {
-    let mut statements = vec![database_properties::query()];
-    for kind in settings::Kind::ALL {
-        statements.extend([settings::current_query(kind), settings::query(kind, "")]);
-    }
+/// Azure SQL Database has no settings of a server, and its rows need no frame that names their database.
+pub(crate) fn settings() -> Vec<String> {
+    let mut statements = settings::Kind::ALL.map(settings::current_query).to_vec();
+    let azure = settings::Kind::ALL.into_iter().filter(|kind| *kind != settings::Kind::Server);
+    statements.extend(azure.map(|kind| settings::query(kind, "")));
     statements
+}
+
+pub(crate) fn pool_settings() -> Vec<String> {
+    vec![pool::SETTINGS_LAYOUT_SQL.to_owned(), pool::pool_current_settings_query()]
 }
 
 pub(super) fn cleanup() -> Vec<String> {
@@ -131,7 +135,7 @@ pub(super) fn shared_operational() -> Vec<String> {
         Kind::TempLog.sql(),
         memory_clerks::query(),
         tempdb::in_tempdb(tempdb::LAYOUT),
-        tempdb::in_tempdb(tempdb::CONSUMERS),
+        tempdb::consumers_sql(),
         processors::topology_sql(false),
         processors::topology_sql(true),
         cpu::native::pool_sql(),

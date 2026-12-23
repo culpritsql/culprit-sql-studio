@@ -1,5 +1,6 @@
 //! Exercise the bound pool reader with scripted native observations.
 use super::{archive_fixture::*, *};
+use crate::resources::test_support::refusal;
 use crate::{
     read::ReadResult,
     resources::test_support::{FakeRead, replace},
@@ -113,7 +114,7 @@ async fn twenty_and_twenty_one_cannot_pay_for_set_and_every_final_scope_check_an
     let bounded = bounded_budget(&requested);
     assert_eq!((bounded.max_queries, bounded.max_snapshot_rows, bounded.page_rows), (4, 3, 2));
     assert_eq!(
-        (bounded.page_bytes, bounded.total_bytes, bounded.statement_timeout_ms, bounded.total_timeout_ms),
+        (limited.page_bytes, limited.total_bytes, limited.statement_timeout_ms, limited.total_timeout_ms),
         (1024, 2048, 250, 750)
     );
     let maximum = bounded_budget(&CollectionBudget::upper_limits());
@@ -311,7 +312,7 @@ async fn a_known_readonly_operational_anchor_keeps_its_role_and_unknown_or_chang
 #[tokio::test]
 async fn a_native_error_that_retires_the_reader_stops_before_replacement_setup_or_another_family() {
     let mut data = replies();
-    data[5] = Err(Error::new(ErrorCode::PermissionDenied, "scripted native permission failure").into());
+    data[5] = Err(refusal(ErrorCode::PermissionDenied, 300));
     let mut source = scripted_source(data, 22);
     source.trace.change_generation_at(6);
     let error = source.observe().await.err().unwrap();

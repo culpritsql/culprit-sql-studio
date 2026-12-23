@@ -62,7 +62,6 @@ pub(crate) fn layout() -> Layout {
     Layout::decode(&layout_row(true, &COLUMNS)).unwrap().unwrap()
 }
 
-#[cfg(all(feature = "native-test-support", debug_assertions))]
 pub(crate) fn columns(available: bool) -> Rec {
     layout_row(true, if available { &COLUMNS } else { &[] })
 }

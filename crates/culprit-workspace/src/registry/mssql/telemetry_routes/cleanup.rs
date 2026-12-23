@@ -401,7 +401,7 @@ async fn cleanup_backwards_clock_visibility_limits_and_azure_builtin_safety_hold
         &[("edition", Val::Int(5)), ("machine_name", Val::Null), ("process_id", Val::Null)],
     );
     let mut bounded = cleanup_request();
-    bounded.budget = culprit_mssql_provider::capture_budgets::cleanup(&bounded.budget);
+    bounded.budget = culprit_mssql_provider::capture_budgets::bounded("mssql.cleanup", &bounded.budget);
     for hyperscale in [true, false] {
         let azure_primary =
             if hyperscale { database_context(5) } else { replace(&database_context(5), &[("replica_id", Val::Null)]) };

@@ -14,7 +14,7 @@ use culprit_mssql_provider::{
     CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
     ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
 };
-use culprit_protocol::{CollectionStop, CollectionSubject, RecipePurpose};
+use culprit_protocol::{CollectionStop, CollectionSubject, DatasetFields, RecipePurpose};
 #[derive(Clone, Copy)]
 pub(super) enum Constructor {
     Declared(&'static CaptureRead),
@@ -34,11 +34,9 @@ pub(super) enum MssqlFrozenKind {
     Counters(CounterRead),
     Processor(ProcessorRead),
     LocalPoint(LocalPoint),
-    Settings,
     ColumnstoreRowgroups,
     FullTextPopulations,
     TableMemory,
-    PoolSettings,
     MissingIndexes,
     CacheEntryMemory,
     QueryPlan(QueryPlanPoint),
@@ -68,9 +66,12 @@ impl Registration {
             native: read.native(),
             purpose: read.purpose,
             selector: match read.selects {
-                Selects::Dataset(dataset) => RecipeSelector::Collection(TelemetryCollection::Snapshot(
-                    SnapshotDataset::Native(NativeDataset::Mssql(dataset)),
-                )),
+                Selects::Dataset(dataset) => {
+                    RecipeSelector::Collection(TelemetryCollection::Snapshot(installed(dataset)))
+                }
+                Selects::Source(dataset, source) => {
+                    RecipeSelector::source(TelemetryCollection::Snapshot(installed(dataset)), source)
+                }
                 Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
                 Selects::Question(question) => SourceReadQuestion::Mssql(question).selector(),
             },
@@ -161,6 +162,13 @@ impl Registration {
         request.budget = request.budget.intersection(&declared_budget(&self.native));
         request
     }
+}
+
+/// The dataset that a row names, among those of every installed engine.
+fn installed(dataset: DatasetFields<MssqlDataset>) -> SnapshotDataset {
+    dataset
+        .try_map_native(|native| Some(NativeDataset::Mssql(native)))
+        .expect("this host installs SQL Server's datasets")
 }
 
 const REGISTRATIONS: &[Registration] = &[
@@ -403,18 +411,6 @@ const REGISTRATIONS: &[Registration] = &[
         Constructor::Frozen(MssqlFrozenKind::Replication),
     )
     .baseline(),
-    Registration::new(
-        native::SETTINGS,
-        RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Settings)),
-        Constructor::Frozen(MssqlFrozenKind::Settings),
-    )
-    .baseline(),
-    Registration::new(
-        native::RESOURCE_POOL_SETTINGS,
-        culprit_core::facts::mssql::resource_pool_settings_selector(),
-        Constructor::Frozen(MssqlFrozenKind::PoolSettings),
-    )
-    .shared(&[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)]),
     Registration::cache(native::STATEMENT_GRANTS, CacheRead::StatementGrants),
     Registration::catalog(native::INDEX_OPERATIONS).baseline(),
     Registration::catalog(native::TABLES).baseline(),
@@ -556,4 +552,4 @@ pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

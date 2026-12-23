@@ -33,6 +33,8 @@ impl Server {
     pub(super) fn admitted_by(admission: Admission) -> &'static [Self] {
         match admission {
             Admission::Endpoint(_) => &[Self::Boxed(16)],
+            // A read of current state has a script for each of its owners.
+            Admission::State(_) => &[],
             Admission::EndpointOrAzure(_) => &[
                 Self::Boxed(16),
                 Self::AzureDatabase(Availability::NotApplicable),
@@ -73,6 +75,10 @@ impl Server {
             return Some(match self {
                 Self::Boxed(major) => replace(&metadata(), &[("major", Val::Text(major.to_string()))]),
                 Self::AzureDatabase(_) => platform(),
+                Self::ManagedInstance(major) => {
+                    let edition = ("edition", Val::Int(self.edition()));
+                    replace(&metadata(), &[edition, ("major", Val::Text(major.to_string()))])
+                }
             });
         }
         if sql == start {
@@ -99,7 +105,7 @@ impl Server {
 pub(super) type Answer = (&'static [&'static str], Vec<Rec>);
 
 pub(super) struct ScriptedSession {
-    server: Server,
+    pub(super) server: Server,
     answers: Vec<Answer>,
     pub(super) query_limit: u32,
     pub(super) sent: Vec<String>,
@@ -124,7 +130,14 @@ impl SqlServerSession for ScriptedSession {
             _ => asked,
         });
         let answer = self.answers.iter().find(|(parts, _)| parts.iter().all(|part| asked.contains(part)));
-        Ok(answer.unwrap_or_else(|| panic!("the script has no answer for:\n{asked}")).1.clone())
+        let mut rows = answer.unwrap_or_else(|| panic!("the script has no answer for:\n{asked}")).1.clone();
+        // A statement that lists its IDs gets the rows of those alone.
+        if sql.contains(") ids(id)") {
+            let listed =
+                |id| parameters.iter().any(|one| matches!(one, SqlParameter::Integer(listed) if *listed == id));
+            rows.retain(|row| listed(crate::read::integer(row, "id").unwrap()));
+        }
+        Ok(rows)
     }
 
     fn queries(&self) -> u32 {

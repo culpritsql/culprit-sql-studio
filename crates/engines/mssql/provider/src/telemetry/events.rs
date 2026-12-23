@@ -203,8 +203,11 @@ mod tests {
     }
 
     fn ring_replies(first: Rec, verified: Vec<Rec>) -> FakeRead {
+        FakeRead::new(ring_script(first, verified))
+    }
+    fn ring_script(first: Rec, verified: Vec<Rec>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         use crate::deadlocks::database_test_support::configuration;
-        FakeRead::new(vec![
+        vec![
             Ok(vec![server()]),
             Ok(vec![identity()]),
             Ok(vec![server()]),
@@ -214,7 +217,7 @@ mod tests {
             Ok(vec![identity()]),
             Ok(vec![pressure()]),
             Ok(verified),
-        ])
+        ]
     }
     #[tokio::test]
     async fn ambiguous_database_clock_cannot_authorize_an_event_read() {

@@ -23,6 +23,7 @@ pub fn native_suffix(metric: CachedRuntimeMetric) -> &'static str {
         CachedRuntimeMetric::SpilledPages => "spills",
     }
 }
+#[cfg(feature = "native-reads")]
 pub fn select_sql(layout: &Layout) -> String {
     select_projection(layout, cached_statements::acquisition_frame::Projection::Statement)
 }

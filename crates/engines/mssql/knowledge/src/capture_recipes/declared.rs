@@ -10,11 +10,13 @@ use crate::local_source::Detail;
 use crate::platform;
 use crate::read_sources::activity::{PAGE_WAIT_TARGETS, WORKER_QUEUE};
 use crate::request_work::page_waits::budget;
-use crate::safety::{Admission, DeclaredSql, activity};
+use crate::resources::pool;
+use crate::safety::{Admission, DeclaredSql, Owner, activity, snapshot};
 use crate::scan::areas::{request_memory, task_space};
 use crate::source_read::MssqlQuestion;
 use crate::sources::{self, SCAN_SOURCES};
 use culprit_model::SharedResourceKind;
+use culprit_protocol::DatasetFields::{self, Native};
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::scan_sources::same_id;
@@ -34,6 +36,8 @@ pub struct CaptureRead {
     pub limit: CaptureLimit,
     /// Whether the recipe comes with a built-in profile that admits its statements. Without one its cost is unqualified.
     pub builtin_safety: bool,
+    /// Whether a cost that was measured on a server can admit the recipe, which only a baseline has.
+    pub measured_profile: bool,
     /// Every statement the read can send. A scripted server refuses a read that sends another one, and a row with one
     /// that is never sent.
     pub sql: DeclaredSql,
@@ -42,7 +46,9 @@ pub struct CaptureRead {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Selects {
-    Dataset(MssqlDataset),
+    Dataset(DatasetFields<MssqlDataset>),
+    /// One source of a dataset, when another recipe fills the rest of it.
+    Source(DatasetFields<MssqlDataset>, &'static str),
     Focused(MssqlFocusedRecipeKind),
     Question(MssqlQuestion),
 }
@@ -54,7 +60,9 @@ pub enum Reader {
     PageHolders,
     PagePopulation,
     PageWriters,
+    PoolSettings,
     RequestMemory,
+    Settings,
     TaskSpace,
     WorkerStarvation,
 }
@@ -93,6 +101,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
             statements: |admission, _| Ok(activity::compiler(admission)),
@@ -109,6 +118,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::Endpoint(Detail::Activity),
             statements: |admission, _| Ok(activity::compiler(admission)),
@@ -119,12 +129,13 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.page-wait-targets",
         version: 4,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(MssqlDataset::PageWaitTargets),
+        selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::bounded_budget),
         builtin_safety: false,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
             statements: |admission, _| Ok(activity::waiting_pages(admission)),
@@ -141,6 +152,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::bounded_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
             statements: |admission, _| Ok(activity::waiting_pages(admission)),
@@ -151,12 +163,13 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.shared-tempdb-page-wait-targets",
         version: 5,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(MssqlDataset::PageWaitTargets),
+        selects: Selects::Dataset(Native(MssqlDataset::PageWaitTargets)),
         subjects: &[RecipeSubject::Shared(SharedResourceKind::Instance)],
         editions: &[],
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::bounded_budget),
         builtin_safety: false,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::Endpoint(Detail::PageLookup),
             statements: |admission, _| Ok(activity::waiting_tempdb_pages(admission)),
@@ -173,6 +186,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::focused_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
             statements: |admission, _| Ok(activity::focused_page(admission)),
@@ -189,6 +203,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(holders::bounded_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
             statements: |admission, _| Ok(activity::page_holders(admission)),
@@ -205,6 +220,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::writer_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::PageLookup),
             statements: |admission, _| Ok(activity::page_writers(admission)),
@@ -221,6 +237,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[PAGE_WAIT_TARGETS.id],
         limit: CaptureLimit::Source(budget::focused_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::Endpoint(Detail::PageLookup),
             statements: |admission, _| Ok(activity::focused_tempdb_page(admission)),
@@ -231,12 +248,13 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.current-request-memory",
         version: 7,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(MssqlDataset::CurrentRequestMemory),
+        selects: Selects::Dataset(Native(MssqlDataset::CurrentRequestMemory)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
         limit: CaptureLimit::Source(request_memory::bounded_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
             statements: |_, _| Ok(activity::request_memory()),
@@ -253,6 +271,7 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::CURRENT_REQUEST_MEMORY.name],
         limit: CaptureLimit::Source(request_memory::bounded_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
             statements: |_, _| Ok(activity::request_memory()),
@@ -263,12 +282,13 @@ pub const DECLARED: &[CaptureRead] = &[
         id: "mssql.task-space",
         version: 6,
         purpose: RecipePurpose::Investigation,
-        selects: Selects::Dataset(MssqlDataset::TaskSpace),
+        selects: Selects::Dataset(Native(MssqlDataset::TaskSpace)),
         subjects: &[RecipeSubject::Database],
         editions: &[],
         sources: &[sources::TASK_SPACE.name],
         limit: CaptureLimit::Source(task_space::bounded_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::TaskSpace),
             statements: |_, _| Ok(activity::task_space()),
@@ -289,11 +309,51 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[WORKER_QUEUE.id],
         limit: CaptureLimit::Source(resources::worker_budget),
         builtin_safety: true,
+        measured_profile: false,
         sql: DeclaredSql {
             admission: Admission::EndpointOrAzure(Detail::Activity),
             statements: |_, _| Ok(activity::worker_starvation()),
         },
         reader: Reader::WorkerStarvation,
+    },
+    CaptureRead {
+        id: "mssql.settings",
+        version: 8,
+        purpose: RecipePurpose::Baseline,
+        selects: Selects::Dataset(DatasetFields::Settings),
+        subjects: &[RecipeSubject::Database],
+        editions: &[],
+        sources: &[
+            sources::DATABASE_SETTINGS.name,
+            sources::SCOPED_SETTINGS.name,
+            sources::SERVER_SETTINGS.name,
+            sources::QUERY_STORE_SETTINGS.name,
+        ],
+        limit: CaptureLimit::Inclusive(crate::catalog::settings::bounded_budget),
+        builtin_safety: true,
+        measured_profile: true,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::AzureDatabase, Owner::LocalDatabase]),
+            statements: |_, _| Ok(snapshot::settings()),
+        },
+        reader: Reader::Settings,
+    },
+    CaptureRead {
+        id: "mssql.resource-pool-settings",
+        version: 1,
+        purpose: RecipePurpose::Investigation,
+        selects: Selects::Source(DatasetFields::Settings, pool::settings::MSSQL_POOL_SETTINGS_SOURCE),
+        subjects: &[RecipeSubject::Database, RecipeSubject::Shared(SharedResourceKind::Pool)],
+        editions: &[platform::ENGINE_EDITION_AZURE_SQL_DATABASE],
+        sources: &[pool::settings::MSSQL_POOL_SETTINGS_SOURCE],
+        limit: CaptureLimit::Inclusive(pool::settings::bounded_budget),
+        builtin_safety: false,
+        measured_profile: false,
+        sql: DeclaredSql {
+            admission: Admission::State(&[Owner::PoolMember]),
+            statements: |_, _| Ok(snapshot::pool_settings()),
+        },
+        reader: Reader::PoolSettings,
     },
 ];
 
@@ -310,6 +370,10 @@ const _: () = {
             );
             source += 1;
         }
+        assert!(
+            !read.measured_profile || matches!(read.purpose, RecipePurpose::Baseline),
+            "a measured profile admits only a baseline"
+        );
         let mut shared = false;
         let mut other = 0;
         while other < DECLARED.len() {

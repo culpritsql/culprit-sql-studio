@@ -3,9 +3,11 @@ mod backup_history;
 mod blocking;
 pub mod budgets;
 mod cache_entry_memory;
+pub(crate) mod frozen;
 mod held;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
+pub use frozen::FrozenCapture;
 pub use held::DeclaredCapture;
 #[cfg(feature = "native-test-support")]
 pub(crate) use held::Reader as HeldReader;
@@ -29,12 +31,6 @@ pub(crate) use processor_capture::open as open_processor_capture;
 mod local_point;
 pub use local_point::LocalPointCapture;
 pub(crate) use local_point::open as open_local_point;
-mod settings;
-pub use settings::SettingsCapture;
-pub(crate) use settings::open as open_settings;
-mod pool_settings;
-pub use pool_settings::PoolSettingsCapture;
-pub(crate) use pool_settings::open as open_pool_settings;
 mod missing_indexes;
 pub use missing_indexes::MissingIndexCapture;
 pub(crate) use missing_indexes::open as open_missing_indexes;
@@ -110,6 +106,7 @@ pub use resources::{
 };
 pub(crate) use resources::{discover_resources, open as open_resource_history, open_managed_instance};
 mod state;
+#[cfg(test)]
 use culprit_mssql_knowledge::subject;
 pub use state::OperationalCapture;
 pub(crate) use state::open as open_operational;

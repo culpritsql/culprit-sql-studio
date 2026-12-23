@@ -14,7 +14,6 @@ pub enum GuardedRead {
     PoolResourceHistory,
     PoolOperational,
     DeadlockHistory,
-    Settings,
     Cleanup,
     Operational,
     MemoryFailures,

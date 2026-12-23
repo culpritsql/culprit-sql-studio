@@ -5,10 +5,14 @@ use crate::{
     instance::test_support::{epoch, metadata},
     read::ReadResult,
     resources::test_support::{FakeRead, instance_pressure_row, replace},
-    telemetry::settings::SettingsCapture,
+    telemetry::frozen::{self, FrozenCapture},
     value::{Rec, Val},
 };
-use culprit_mssql_knowledge::resources::counter_capture::{CounterRead, CounterRows};
+use culprit_mssql_knowledge::{
+    catalog::reads::settings::capture::SettingsRequest,
+    resources::counter_capture::{CounterRead, CounterRows},
+    session::Opening,
+};
 
 fn budget() -> CollectionBudget {
     CollectionBudget::default()
@@ -51,7 +55,7 @@ fn server() -> Rec {
         ("value_in_use", Val::Text("0".into())),
     ])
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     let mut rows = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(3))])]),
         Ok(vec![metadata()]),
@@ -72,7 +76,7 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     rows
 }
 struct SettingsFixture {
-    source: SettingsCapture,
+    source: FrozenCapture<SettingsRequest>,
     trace: Arc<crate::resources::test_support::traced::ReadTrace>,
 }
 impl std::ops::Deref for SettingsFixture {
@@ -108,7 +112,9 @@ fn fixture(
     approval: Option<crate::activity::ActivityApproval>,
 ) -> SettingsFixture {
     let (reader, trace) = io.traced();
-    let source = crate::telemetry::settings::from_reader(reader, "fixture.invalid".into(), 1433, budget, approval);
+    let approval = approval.as_ref().map(crate::activity::ActivityApproval::binding);
+    let opening = Opening { approval, ..frozen::tests::opening(CollectionSubject::Database, budget.clone()) };
+    let source = frozen::on_session(reader, SettingsRequest, opening).unwrap();
     SettingsFixture { source, trace }
 }
 fn settings_source(rows: Vec<ReadResult<Vec<Rec>>>, budget: &CollectionBudget) -> SettingsFixture {

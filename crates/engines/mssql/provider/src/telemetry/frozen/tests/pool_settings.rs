@@ -10,8 +10,8 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
-use culprit_mssql_knowledge::ID;
-use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject, CollectionTarget, SourceShutdown};
+use culprit_mssql_knowledge::{ID, resources::pool::settings::bounded_budget};
+use culprit_protocol::{CollectionStop, CollectionTarget, SourceShutdown};
 
 const MEMBER: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
@@ -27,10 +27,10 @@ fn target() -> SharedResourceIdentity {
         native: NativeIdentity::new("fixture-pool"),
     }
 }
-fn pool_subject() -> CollectionSubject {
+pub(super) fn pool_subject() -> CollectionSubject {
     CollectionSubject::Shared { resource: target() }
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+pub(super) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![settings_member(MEMBER)]),
@@ -46,10 +46,13 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
     ]
 }
 
+type PoolSettingsCapture = FrozenCapture<PoolSettingsRequest>;
+
 fn capture_from_reader(reader: FakeRead, subject: &CollectionSubject, total: u32) -> Result<PoolSettingsCapture> {
     let budget = bounded_budget(&CollectionBudget { max_queries: total, ..Default::default() });
     let remaining = ReadSession::budget_after_setup(budget.clone())?;
-    from_reader(reader.with_query_limit(remaining.max_queries), subject, &budget, "fixture.invalid".into(), 1433)
+    let io = reader.with_query_limit(remaining.max_queries);
+    on_session(io, PoolSettingsRequest, opening(subject.clone(), budget))
 }
 
 fn capture_from_replies(

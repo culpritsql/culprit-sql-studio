@@ -1,21 +1,25 @@
 //! Scope ordinary catalog values to their native database, attaching acquisition evidence only when observed.
 
-use crate::{
-    read_adapter::{FrozenBinding, FrozenObservation},
-    telemetry::*,
-};
+use super::capture_binding::{CaptureBinding, require_snapshot};
+use crate::{read_adapter::FrozenObservation, telemetry::*};
 use culprit_model::error::Result;
 use culprit_model::time::SourceContinuity;
-use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame, bounded_budget};
+use culprit_mssql::catalog::reads::settings::capture::SettingsRequest;
+use culprit_mssql::catalog::settings::{LocalSettingsFormat, SETTINGS_CAPTURE_SOURCE, SettingsFrame};
 
-pub fn prepare_settings_capture(request: &CollectionRequest) -> Result<FrozenBinding<SettingsFrame>> {
-    request.validate()?;
-    request.subject.require_database()?;
-    if request.selection != CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
-        return Err(culprit_mssql::row::invalid_data());
+impl CaptureBinding for SettingsRequest {
+    type Frame = SettingsFrame;
+    const ENVELOPE_BYTES: Option<usize> = Some(super::STATE_RECORD_ENVELOPE_BYTES);
+
+    fn admit(request: &CollectionRequest) -> Result<Self> {
+        request.subject.require_database()?;
+        require_snapshot(request, SnapshotDataset::Settings)?;
+        Ok(Self)
     }
-    let request = CollectionRequest { budget: bounded_budget(&request.budget), ..request.clone() };
-    Ok(FrozenBinding::with_envelope_bytes(request, super::STATE_RECORD_ENVELOPE_BYTES, |frame, _| bind_frame(frame)))
+
+    fn bind(frame: SettingsFrame, _: &CollectionRequest) -> Result<FrozenObservation> {
+        bind_frame(frame)
+    }
 }
 
 fn bind_frame(frame: SettingsFrame) -> Result<FrozenObservation> {

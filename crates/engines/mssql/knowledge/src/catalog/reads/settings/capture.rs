@@ -2,15 +2,15 @@
 use super::{Kind, read, read_current};
 use crate::{
     activity::profile::{ActivityBinding, supports_builtin_census},
-    catalog::settings::{LocalSettingsVersion, SettingRow, SettingsFrame, bounded_budget},
+    catalog::settings::{LocalSettingsVersion, SettingRow, SettingsFrame},
     database_identity::GovernanceProjection,
     platform::{ENGINE_EDITION_AZURE_SQL_DATABASE, ENGINE_EDITION_MANAGED_INSTANCE},
     row::invalid_data,
-    session::{SqlServerSession, source_failure},
+    session::{FrozenRequest, Opening, SqlServerSession, source_failure},
     subject::{DatabaseAuthority, Identity, observation::HeldSubject},
 };
 use culprit_model::{Error, ErrorCode, Result, StateSourceCoverage};
-use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
+use culprit_protocol::{CollectionStop, NativeReadContext};
 struct ObservedSettings {
     owner: Identity,
     context: NativeReadContext,
@@ -23,14 +23,22 @@ pub struct Capture {
     observed: Option<ObservedSettings>,
 }
 
+/// The settings of the server and of the selected database.
+#[derive(Clone, Copy)]
+pub struct SettingsRequest;
+
+impl FrozenRequest for SettingsRequest {
+    type Capture = Capture;
+    fn capture(self, Opening { budget, host, port, approval, .. }: Opening) -> Result<Capture> {
+        Ok(Capture { host, port, max_rows: budget.max_snapshot_rows as usize, profile: approval, observed: None })
+    }
+}
+
 fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
 }
 
 impl Capture {
-    pub fn new(host: String, port: u16, budget: &CollectionBudget, profile: Option<ActivityBinding>) -> Self {
-        Self { host, port, max_rows: bounded_budget(budget).max_snapshot_rows as usize, profile, observed: None }
-    }
     fn admit_owner(&self, owner: &Identity) -> Result<()> {
         let (edition, major) = match owner {
             Identity::LocalDatabase(local) => (local.activity.edition, local.activity.major),

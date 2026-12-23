@@ -20,11 +20,18 @@ use culprit_core::telemetry::*;
 use culprit_mssql_provider::native_test_support::scripted::{self, ScriptError};
 
 use culprit_mssql::row::{NativeRow, Val};
-use culprit_mssql_provider::capture_budgets;
+use culprit_mssql_provider::{
+    capture_budgets,
+    capture_recipes::{CaptureRead, DECLARED},
+};
 use scripted::{ReadTrace, database_context, instance_epoch, instance_metadata, instance_pressure, replace};
 use std::sync::Arc;
 type Replies = Vec<std::result::Result<Vec<NativeRow>, ScriptError>>;
 const SESSION_SETUP_QUERIES: u32 = 1;
+
+fn row(id: &str) -> &'static CaptureRead {
+    DECLARED.iter().find(|read| read.id == id).unwrap()
+}
 
 fn authority(at: &str) -> NativeRow {
     replace(&database_context(3), &[("selected_database_id", Val::Int(7)), ("observed_at", Val::Text(at.into()))])

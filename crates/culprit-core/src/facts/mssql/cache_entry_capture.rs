@@ -16,7 +16,7 @@ use culprit_mssql::{
     read_sources::query_store::CACHE_ENTRY_MEMORY,
 };
 
-pub fn cache_entry_focus(request: &CollectionRequest) -> Result<&CacheEntryMemoryFocus> {
+fn cache_entry_focus(request: &CollectionRequest) -> Result<&CacheEntryMemoryFocus> {
     let super::MssqlFact::CacheEntryMemorySelection(focus) =
         super::selected_snapshot::selected_target(request, MssqlDataset::CacheEntryMemory)?
     else {

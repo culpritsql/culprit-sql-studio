@@ -10,6 +10,7 @@ pub struct Layout {
 }
 
 impl Layout {
+    #[cfg(feature = "native-reads")]
     pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Self> {
         let names = STATISTICS.map(|statistic| format!("{statistic}_spills"));
         let selected = names.iter().map(|name| format!("N'{name}'")).collect::<Vec<_>>().join(",");

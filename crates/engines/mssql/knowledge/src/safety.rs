@@ -3,12 +3,14 @@ use crate::activity::reads::IdentityDetail;
 use crate::capture_recipes::GuardedRead;
 use crate::database_identity::{GovernanceProjection, azure_query_detail};
 use crate::local_source::{self, Detail};
+use crate::query_store::reads::catalog_sql;
+use crate::resources::{instance::pressure, pool, reads::sql};
 use culprit_protocol::CollectionBudget;
 
 pub(crate) mod activity;
 mod catalog;
 mod query_history;
-mod snapshot;
+pub(crate) mod snapshot;
 
 /// What a recipe's built-in profile sends: the proof of who owns the read, then the read itself.
 pub struct DeclaredSql {
@@ -21,11 +23,53 @@ pub struct DeclaredSql {
 pub enum Admission {
     Endpoint(Detail),
     EndpointOrAzure(Detail),
+    /// A read of current state: one of these owners proves itself, between two clocks and under a check of its load.
+    State(&'static [Owner]),
+}
+
+/// Who a read of current state can belong to.
+#[derive(Clone, Copy, Debug)]
+pub enum Owner {
+    AzureDatabase,
+    /// A database of a server or of a managed instance.
+    LocalDatabase,
+    /// A database in an elastic pool, whose membership is the proof.
+    PoolMember,
+}
+
+impl Owner {
+    fn statements(self) -> Vec<String> {
+        let platform = catalog_sql::edition(GovernanceProjection::Identity);
+        match self {
+            Self::AzureDatabase => {
+                vec![platform, azure_query_detail(GovernanceProjection::Identity), sql::DATABASE.latest()]
+            }
+            Self::LocalDatabase => vec![
+                platform,
+                crate::instance::IDENTITY.to_owned(),
+                crate::instance::EPOCH.to_owned(),
+                local_source::query(IdentityDetail::Endpoint, Detail::Authority),
+                pressure::instance_pressure_sql(),
+            ],
+            Self::PoolMember => vec![platform, pool::pool_settings_membership_query(), sql::DATABASE.latest()],
+        }
+    }
 }
 
 impl Admission {
     fn statements(self) -> Vec<String> {
-        let (Self::Endpoint(detail) | Self::EndpointOrAzure(detail)) = self;
+        let detail = match self {
+            Self::Endpoint(detail) | Self::EndpointOrAzure(detail) => detail,
+            Self::State(owners) => {
+                let mut statements = vec![crate::session::CLOCK.to_owned()];
+                for statement in owners.iter().flat_map(|owner| owner.statements()) {
+                    if !statements.contains(&statement) {
+                        statements.push(statement);
+                    }
+                }
+                return statements;
+            }
+        };
         let mut statements = vec![
             crate::instance::IDENTITY.to_owned(),
             crate::instance::EPOCH.to_owned(),
@@ -60,7 +104,6 @@ impl GuardedRead {
             PoolOperational => snapshot::pool_operational(),
             DeadlockHistory => snapshot::deadlock_history(),
             SystemHealthDeadlocks => snapshot::system_health(),
-            Settings => snapshot::settings(),
             Cleanup => snapshot::cleanup(),
             Operational => snapshot::operational(),
             SharedOperational => snapshot::shared_operational(),
@@ -91,7 +134,7 @@ impl GuardedRead {
             crate::session::CLOCK.to_owned(),
             crate::instance::IDENTITY.to_owned(),
             crate::instance::EPOCH.to_owned(),
-            crate::resources::instance::pressure::instance_pressure_sql(),
+            pressure::instance_pressure_sql(),
             local_source::query(IdentityDetail::Endpoint, detail),
         ];
         if !matches!(self, SystemHealthDeadlocks | InstanceWaitCounters | ReadableSecondaryRecovery) {
@@ -102,9 +145,9 @@ impl GuardedRead {
                 GovernanceProjection::Identity
             };
             statements.extend([
-                crate::query_store::reads::catalog_sql::edition(projection),
+                catalog_sql::edition(projection),
                 azure_query_detail(projection),
-                crate::resources::reads::sql::DATABASE.latest(),
+                sql::DATABASE.latest(),
             ]);
         }
         statements
