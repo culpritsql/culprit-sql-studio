@@ -8,7 +8,7 @@ use super::*;
 use culprit_core::facts::{EngineFact, MssqlFact};
 use culprit_model::{
     coverage::SourceState,
-    error::{Error, ErrorCode},
+    error::ErrorCode,
     error_detail::CollectionStop,
     time::{ResetMarker, SourceContinuity},
 };

@@ -1,6 +1,6 @@
 use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
-use crate::redact::{redact_read_context, statement_work};
+use crate::redact::statement_work;
 use culprit_model::i18n::Message;
 use culprit_protocol::redact::FactShareDisposition;
 

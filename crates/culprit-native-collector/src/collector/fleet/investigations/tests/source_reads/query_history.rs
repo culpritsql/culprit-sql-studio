@@ -404,10 +404,7 @@ fn two_failed_plans() -> Frame {
 /// Archiving drops the local pointer to the closed incident, which the sibling's commit compares.
 #[tokio::test]
 async fn archiving_a_closed_sibling_while_an_incident_is_updated_does_not_reject_the_update() {
-    use crate::collector::delivery::{
-        object_store::{ObjectRecoveryStore, files::FileObjects},
-        recovery::RecoveryStore,
-    };
+    use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
     let archive = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:sibling".into(), digest(b"sibling-contract")).unwrap();

@@ -8,11 +8,7 @@ use crate::capture_fixtures::investigations::memory::focused_request_memory_evid
 use crate::capture_fixtures::investigations::memory::request_memory_investigation_fixture;
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::SnapshotInput;
-use culprit_model::{
-    CaptureIdentity,
-    error_detail::OutboxProblem,
-    plan::{DefinitionPayload, digest},
-};
+use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::DefinitionPayload};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
