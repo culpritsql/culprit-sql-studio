@@ -14,7 +14,7 @@ pub mod activity;
 pub mod agent_jobs;
 pub mod analysis_policy;
 pub mod backup_history;
-#[cfg(feature = "plan-codecs")]
+#[cfg(feature = "native-reads")]
 pub mod capture_recipes;
 pub mod catalog;
 pub mod columnstore_rowgroups;

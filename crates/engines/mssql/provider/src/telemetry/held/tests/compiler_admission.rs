@@ -37,7 +37,7 @@ fn native_lookup() -> CompilerLookup {
     }
 }
 
-fn capture(changed_final: bool) -> CompilerReader<FakeRead> {
+fn capture(changed_final: bool) -> Reader<FakeRead, CompilerLookup> {
     let mut replies = replies(Some(waiter_row()), true);
     let last = if changed_final {
         replace(&context(), &[("physical_incarnation", Val::Text("changed-completion-owner".into()))])
@@ -45,7 +45,7 @@ fn capture(changed_final: bool) -> CompilerReader<FakeRead> {
         context()
     };
     replies.push(Ok(vec![last]));
-    CompilerReader::new(reader_with_identity(replies, IdentityDetail::AzureDatabase), native_lookup())
+    Reader::new(reader_with_identity(replies, IdentityDetail::AzureDatabase), native_lookup())
 }
 
 #[tokio::test]
@@ -79,8 +79,7 @@ async fn an_absent_or_unverified_waiter_never_declares_an_unread_gateway_populat
         };
         let mut values = replies(Some(row), false);
         values.push(Ok(vec![context()]));
-        let mut reader =
-            CompilerReader::new(reader_with_identity(values, IdentityDetail::AzureDatabase), native_lookup());
+        let mut reader = Reader::new(reader_with_identity(values, IdentityDetail::AzureDatabase), native_lookup());
         let read = reader.observe().await.unwrap();
         assert_eq!(
             read.membership,

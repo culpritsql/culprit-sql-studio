@@ -25,8 +25,6 @@ pub const CLEANUP: CaptureLimit = CaptureLimit::Source(cleanup);
 pub const COLUMNSTORE_ROWGROUPS: CaptureLimit =
     CaptureLimit::Source(crate::catalog::reads::columnstore_rowgroups::capture::bounded_budget);
 pub const COMPILATION: CaptureLimit = CaptureLimit::Inclusive(crate::query_store::reads::compilation::bounded_budget);
-pub const COMPILER_ADMISSION: CaptureLimit =
-    CaptureLimit::Source(crate::activity::reads::held::telemetry::resources::compiler_budget);
 pub const CURRENT_EXECUTION_PROFILE: CaptureLimit =
     CaptureLimit::Source(crate::activity::reads::held::telemetry::statements::execution_budget);
 pub const CURRENT_REQUEST_WORK: CaptureLimit =

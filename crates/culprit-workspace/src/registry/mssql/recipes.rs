@@ -2,7 +2,7 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql_portable::capture::{MssqlChangeCaptureFamily, MssqlDataset, MssqlFocusedRecipeKind, MssqlQuestion};
-use culprit_protocol::recipes::RecipeSubject;
+use culprit_protocol::{recipes::RecipeSubject, scan_sources::same_id};
 
 use culprit_protocol::CollectionSubject;
 use culprit_protocol::RecipePurpose;
@@ -11,7 +11,7 @@ use super::builtin_safety;
 use culprit_core::telemetry::*;
 use culprit_model::{Result, SharedResourceIdentity, SharedResourceKind};
 use culprit_mssql_provider::capture_budgets::declared_budget;
-use culprit_mssql_provider::capture_recipes::{self as native, NativeRecipe};
+use culprit_mssql_provider::capture_recipes::{self as native, CaptureRead, DECLARED, NativeRecipe, Selects};
 use culprit_mssql_provider::{
     CacheRead, CatalogRead, CounterRead, DeadlockSelection, HistorySelection, LocalPoint, LogicalRead,
     ManagedInstanceSelection, ProcessorRead, QueryPlanPoint, ResourceHistorySelection,
@@ -21,6 +21,7 @@ pub(crate) use profiles::profile_selectors;
 pub(super) use profiles::profile_source;
 #[derive(Clone, Copy)]
 pub(super) enum Constructor {
+    Declared(&'static CaptureRead),
     QueryHistory,
     ResourceHistory,
     ManagedInstance,
@@ -33,6 +34,7 @@ pub(super) enum Constructor {
 
 /// The registry has checked the subject, selection and budget before either reader can be constructed.
 pub(super) enum MssqlCollectionPlan {
+    Declared(&'static CaptureRead, CollectionRequest),
     QueryHistory(HistorySelection),
     ResourceHistory(ResourceHistorySelection),
     ManagedInstance(ManagedInstanceSelection),
@@ -63,7 +65,6 @@ pub(super) enum MssqlFrozenKind {
     ChangeCapture(MssqlChangeCaptureFamily),
     Replication,
     AgentJobs,
-    CompilerAdmission,
     CurrentRequestWork,
     CurrentExecutionProfile,
     ReadableSecondaryRecovery,
@@ -85,6 +86,17 @@ struct Registration {
     constructor: Constructor,
 }
 impl Registration {
+    fn declared(read: &'static CaptureRead) -> Self {
+        Self {
+            native: read.native(),
+            purpose: read.purpose,
+            selector: match read.selects {
+                Selects::Focused(kind) => RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)),
+            },
+            subjects: read.subjects,
+            constructor: Constructor::Declared(read),
+        }
+    }
     const fn query_plan(native: NativeRecipe, point: QueryPlanPoint) -> Self {
         Self::new(
             native,
@@ -312,17 +324,6 @@ const REGISTRATIONS: &[Registration] = &[
     )
     .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
     Registration::new(
-        native::FOCUSED_COMPILER_ADMISSION,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
-    ),
-    Registration::new(
-        native::FOCUSED_SHARED_COMPILER_ADMISSION,
-        RecipeSelector::Focused(FocusedRecipeKind::Mssql(MssqlFocusedRecipeKind::CompilationAdmission)),
-        Constructor::Frozen(MssqlFrozenKind::CompilerAdmission),
-    )
-    .shared(&[RecipeSubject::Shared(SharedResourceKind::Instance)]),
-    Registration::new(
         native::CURRENT_REQUEST_MEMORY,
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::CurrentRequestMemory,
@@ -520,6 +521,33 @@ const REGISTRATIONS: &[Registration] = &[
     Registration::cache(native::RETAINED_PLANS, CacheRead::RetainedPlans),
 ];
 
+/// A row and a hand-written registration can't share an ID, so a recipe that moves to the table leaves this list.
+const _: () = {
+    let mut index = 0;
+    while index < REGISTRATIONS.len() {
+        let mut row = 0;
+        while row < DECLARED.len() {
+            assert!(
+                !same_id(REGISTRATIONS[index].native.id, DECLARED[row].id),
+                "a recipe has both a row in DECLARED and a registration of its own"
+            );
+            row += 1;
+        }
+        index += 1;
+    }
+};
+
+/// Every installed recipe: the ones registered by hand, then one for each row of the table.
+fn registrations() -> impl Iterator<Item = &'static Registration> {
+    static ROWS: std::sync::LazyLock<Vec<Registration>> =
+        std::sync::LazyLock::new(|| DECLARED.iter().map(Registration::declared).collect());
+    REGISTRATIONS.iter().chain(ROWS.iter())
+}
+
+pub(super) fn declared(id: &str) -> Option<&'static CaptureRead> {
+    DECLARED.iter().find(|read| read.id == id)
+}
+
 pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
     registered_declarations().to_vec()
 }
@@ -527,7 +555,7 @@ pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
 /// Registrations and their compiled statements are immutable for this binary.
 pub(super) fn registered_declarations() -> &'static [RecipeDescriptor] {
     static INSTALLED: std::sync::LazyLock<Vec<RecipeDescriptor>> =
-        std::sync::LazyLock::new(|| REGISTRATIONS.iter().map(Registration::descriptor).collect());
+        std::sync::LazyLock::new(|| registrations().map(Registration::descriptor).collect());
     &INSTALLED
 }
 
@@ -536,7 +564,7 @@ pub(super) fn registered_declarations() -> &'static [RecipeDescriptor] {
 pub(super) fn collections_for(resource: &SharedResourceIdentity, edition: i64) -> Vec<TelemetryCollection> {
     let subject = CollectionSubject::Shared { resource: resource.clone() };
     let mut collections = Vec::new();
-    for registration in REGISTRATIONS {
+    for registration in registrations() {
         if registration.subjects.iter().any(|kind| kind.accepts(&subject)) && registration.native.advertised_on(edition)
         {
             let Some(collection) = registration.selector.discoverable_collection() else { continue };
@@ -579,12 +607,13 @@ pub(super) fn history_selection(request: &CollectionRequest) -> Result<HistorySe
 
 pub(super) fn plan_collection(request: &CollectionRequest) -> Result<MssqlCollectionPlan> {
     request.validate()?;
-    let recipe = REGISTRATIONS.iter().find(|recipe| recipe.accepts(request)).ok_or_else(|| {
+    let recipe = registrations().find(|recipe| recipe.accepts(request)).ok_or_else(|| {
         culprit_model::Error::new(culprit_model::ErrorCode::Unsupported, culprit_model::t!("collection.unsupported"))
     })?;
     let bounded = recipe.bounded_request(request);
     bounded.budget.validate()?;
     Ok(match recipe.constructor {
+        Constructor::Declared(read) => MssqlCollectionPlan::Declared(read, bounded),
         Constructor::Deadlocks => MssqlCollectionPlan::Deadlocks(deadlock_selection(&bounded, false)?),
         Constructor::ManagedInstance => MssqlCollectionPlan::ManagedInstance(managed_instance_selection(&bounded)?),
         Constructor::ResourceHistory => MssqlCollectionPlan::ResourceHistory(resource_history_selection(&bounded)?),

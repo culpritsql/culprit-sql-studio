@@ -6,6 +6,8 @@ mod cache_entry_memory;
 mod held;
 pub use cache_entry_memory::CacheEntryCapture;
 pub(crate) use cache_entry_memory::open as open_cache_entry;
+pub use held::DeclaredCapture;
+pub(crate) use held::open_declared;
 #[cfg(test)]
 mod cached_definitions;
 mod change_capture;
@@ -42,9 +44,6 @@ pub(crate) use query_plan::open as open_query_plan;
 mod columnstore_rowgroups;
 pub use columnstore_rowgroups::ColumnstoreCapture;
 pub(crate) use columnstore_rowgroups::open as open_columnstore;
-mod compiler_admission;
-pub use compiler_admission::CompilerCapture;
-pub(crate) use compiler_admission::open as open_compiler;
 mod current_execution_profile;
 pub use current_execution_profile::ExecutionProfileCapture;
 pub(crate) use current_execution_profile::open as open_execution_profile;

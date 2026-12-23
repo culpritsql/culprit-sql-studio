@@ -1,7 +1,9 @@
 //! The reads a built-in profile can admit. `safety` resolves each one to its SQL templates.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 pub enum GuardedRead {
+    /// The recipe's row says what it sends.
+    Declared(&'static crate::safety::DeclaredSql),
     Activity,
     Catalog(crate::catalog::capture::CatalogRead),
     MissingIndexes,
@@ -21,8 +23,6 @@ pub enum GuardedRead {
     CacheEntryMemory,
     CurrentExecutionProfile,
     ReadableSecondaryRecovery,
-    FocusedCompilerAdmission,
-    FocusedSharedCompilerAdmission,
     FocusedRequestMemory,
     CurrentRequestMemory,
     FocusedPageWait,

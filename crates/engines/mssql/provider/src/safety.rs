@@ -16,6 +16,7 @@ pub fn fingerprint(read: GuardedRead, budget: &CollectionBudget) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_mssql_knowledge::capture_recipes::DECLARED;
 
     #[test]
     fn read_profiles_bind_the_compiled_limits_and_cannot_admit_an_impossible_payload() {
@@ -36,12 +37,22 @@ mod tests {
         let budget = CollectionBudget::default();
         for (database, shared) in [
             (FocusedPageWait, FocusedSharedTempDbPageWait),
-            (FocusedCompilerAdmission, FocusedSharedCompilerAdmission),
             (DeadlockHistory, SystemHealthDeadlocks),
             (Operational, SharedOperational),
             (WaitCounters, InstanceWaitCounters),
         ] {
             assert_ne!(fingerprint(database, &budget).unwrap(), fingerprint(shared, &budget).unwrap());
+        }
+        for (index, read) in DECLARED.iter().enumerate() {
+            for other in DECLARED[index + 1..].iter().filter(|other| other.selects == read.selects) {
+                assert_ne!(
+                    fingerprint(Declared(&read.sql), &budget).unwrap(),
+                    fingerprint(Declared(&other.sql), &budget).unwrap(),
+                    "{} and {}",
+                    read.id,
+                    other.id
+                );
+            }
         }
     }
 }

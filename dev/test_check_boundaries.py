@@ -6915,8 +6915,9 @@ class SemanticBoundaryTests(unittest.TestCase):
 
         self.assertIn("CheckConstraints", datasets())
         for relative, old, new in (
-            (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().map(Registration::descriptor)",
-             "UNINSTALLED.iter().map(Registration::descriptor)"),
+            (workspace + "mssql/recipes.rs", "registrations().map(Registration::descriptor)",
+             "uninstalled().map(Registration::descriptor)"),
+            (workspace + "mssql/recipes.rs", "REGISTRATIONS.iter().chain(", "UNINSTALLED.iter().chain("),
             (workspace + "mssql/recipes.rs", "native::CHECK_CONSTRAINTS", "native::OTHER"),
             (workspace + "mssql/recipes.rs", "native.guard else", "other.guard else"),
             (native_recipes, "CatalogRead::CheckConstraints", "CatalogRead::Other"),

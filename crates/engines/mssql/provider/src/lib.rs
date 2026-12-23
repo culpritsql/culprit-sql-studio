@@ -129,6 +129,7 @@ pub use telemetry::budgets as capture_budgets;
 mod telemetry;
 pub use activity::ActivityApproval;
 pub use culprit_mssql_knowledge::{
+    activity::reads::held::telemetry::HeldRequest,
     capture_recipes,
     catalog::capture::CatalogRead,
     database_identity::profile::is_empty_profile_probe,
@@ -138,7 +139,7 @@ pub use culprit_mssql_knowledge::{
     resources::{counter_capture::CounterRead, processor_capture::ProcessorRead},
 };
 pub use telemetry::{
-    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, CompilerCapture,
+    ActivityCensusCapture, BackupHistoryCapture, BlockingCapture, CacheCapture, CatalogCapture, DeclaredCapture,
     GrantCapture, HistorySelection, ManagedInstanceCapture, ManagedInstanceSelection, ResourceHistoryCapture,
     ResourceHistorySelection, TaskSpaceCapture, WorkerCapture, require_retained_cache_budget,
 };
@@ -477,15 +478,18 @@ impl MssqlProvider {
         )
     }
 
-    pub fn open_compiler(
+    /// Open the held read that answers a declared recipe.
+    pub fn open_declared<D: HeldRequest + 'static>(
         &self,
-        lookup: culprit_mssql_knowledge::request_work::compiler::CompilerLookup,
+        read: &capture_recipes::CaptureRead,
+        request: D,
         budget: &culprit_protocol::CollectionBudget,
         profile: Option<culprit_read::NativeProfileGuard>,
-    ) -> Result<CompilerCapture> {
-        telemetry::open_compiler(
+    ) -> Result<DeclaredCapture<D>> {
+        telemetry::open_declared(
             self.pool.clone(),
-            lookup,
+            read,
+            request,
             budget,
             self.endpoint_host.clone(),
             self.endpoint_port,

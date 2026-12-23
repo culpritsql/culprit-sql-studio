@@ -1,6 +1,6 @@
 //! Use the registered constructor for both the advertised selector and its admitted baseline.
 use super::super::MssqlBinding;
-use super::{Constructor, MssqlFrozenKind, REGISTRATIONS};
+use super::{Constructor, MssqlFrozenKind};
 use crate::SourceProfileAdmission;
 use culprit_core::telemetry::{CollectionRequest, TelemetrySource};
 #[cfg(feature = "collector")]
@@ -29,8 +29,7 @@ pub(in crate::registry::mssql) fn profile_source(
 ) -> Result<Box<TelemetrySource>> {
     let refused = || CollectionStop::SourceChanged.error();
     let selector = profile.selector();
-    let registration = REGISTRATIONS
-        .iter()
+    let registration = super::registrations()
         .find(|registration| {
             registration.purpose == RecipePurpose::Baseline
                 && profile.builtin_policy().is_none_or(|policy| registration.native.id == policy.recipe_id)
@@ -40,6 +39,7 @@ pub(in crate::registry::mssql) fn profile_source(
         .ok_or_else(refused)?;
     let profile = Some(profile);
     match registration.constructor {
+        Constructor::Declared(read) => binding.declared_source(read, request, profile),
         Constructor::Catalog(read) => binding.catalog_source(read, request, profile),
         Constructor::QueryHistory => binding.query_history_source(request, super::history_selection(request)?, profile),
         Constructor::ResourceHistory => {

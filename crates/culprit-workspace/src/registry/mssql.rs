@@ -7,6 +7,7 @@ mod activity_routes;
 pub(crate) mod builtin_safety;
 mod cache;
 mod catalog;
+mod declared;
 mod logical;
 #[cfg(all(test, debug_assertions))]
 mod performance_routes;
@@ -27,7 +28,7 @@ use crate::{
 };
 use culprit_core::{
     ChangeEvent, LiveState, LockWait, PopulationAcquisition, QueryProgress, SnapshotAcquisition, WaitSample,
-    facts::mssql::{CaptureBinding, bind_plan},
+    facts::mssql::bind_plan,
     telemetry::{
         CollectionRequest, FocusedRecipeKind, RecipeSelector, RetainedActualPlan, TelemetryCollection, TelemetrySource,
     },
@@ -43,7 +44,6 @@ use culprit_model::{
     snapshot_options::SnapshotOptions,
 };
 use culprit_mssql_provider::ReaderWork;
-use culprit_mssql_provider::request_work::compiler::CompilerLookup;
 use culprit_mssql_provider::{MssqlProvider, component_version};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
@@ -294,18 +294,6 @@ impl MssqlBinding {
         Ok(bind_profiled_source(source, guard))
     }
 
-    fn compiler_source(
-        &self,
-        request: &CollectionRequest,
-        admission: Option<&SourceProfileAdmission>,
-    ) -> Result<Box<TelemetrySource>> {
-        let guard = builtin_guard(request, admission)?;
-        let (lookup, binding) = CompilerLookup::prepare(request)?;
-        let reader = self.0.open_compiler(lookup, &request.budget, guard.clone())?;
-        let source = FrozenSource::from_binding(reader, binding)?;
-        Ok(bind_profiled_source(source, guard))
-    }
-
     fn request_memory_source(
         &self,
         request: &CollectionRequest,
@@ -486,6 +474,7 @@ impl MssqlBinding {
             }
             MssqlCollectionPlan::ResourceHistory(selection) => self.resource_history_source(request, selection, None),
             MssqlCollectionPlan::QueryHistory(selection) => self.query_history_source(request, selection, None),
+            MssqlCollectionPlan::Declared(read, request) => self.declared_source(read, &request, None),
             MssqlCollectionPlan::Logical(read, request) => self.logical_source(read, &request, None),
             MssqlCollectionPlan::Cache(read, request) => self.cache_source(read, &request, None),
             MssqlCollectionPlan::Catalog(read, request) => self.catalog_source(read, &request, None),
@@ -583,9 +572,6 @@ impl MssqlBinding {
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::CurrentRequestWork, request) => {
                 self.current_work_source(&request, None)
             }
-            MssqlCollectionPlan::Frozen(MssqlFrozenKind::CompilerAdmission, request) => {
-                self.compiler_source(&request, None)
-            }
             MssqlCollectionPlan::Frozen(MssqlFrozenKind::RequestMemory, request) => {
                 self.request_memory_source(&request, None)
             }
@@ -602,6 +588,9 @@ impl MssqlBinding {
         let policy = profile.builtin_policy().ok_or_else(|| culprit_protocol::CollectionStop::SourceChanged.error())?;
         if policy.purpose == culprit_protocol::RecipePurpose::Baseline {
             return recipes::profile_source(self, request, profile);
+        }
+        if let Some(read) = recipes::declared(&policy.recipe_id) {
+            return self.declared_source(read, request, Some(profile));
         }
         match profile.selector() {
             RecipeSelector::Collection(TelemetryCollection::Snapshot(
@@ -642,9 +631,6 @@ impl MssqlBinding {
             {
                 self.worker_source(request, Some(profile))
             }
-            RecipeSelector::Focused(FocusedRecipeKind::Mssql(
-                culprit_mssql_portable::capture::MssqlFocusedRecipeKind::CompilationAdmission,
-            )) => self.compiler_source(request, Some(profile)),
             RecipeSelector::Focused(FocusedRecipeKind::Mssql(
                 culprit_mssql_portable::capture::MssqlFocusedRecipeKind::RequestMemory,
             ))

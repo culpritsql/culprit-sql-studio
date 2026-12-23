@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_model::Result;
 use culprit_mssql_knowledge::activity::reads::held::telemetry::{HeldCapture, HeldRequest};
+use culprit_mssql_knowledge::capture_recipes::CaptureRead;
 use culprit_protocol::{CollectionBudget, SourceShutdown};
 use culprit_read::{NativeFrozenCapture, NativeProfileGuard};
 use std::sync::Arc;
@@ -27,6 +28,23 @@ pub(super) fn open(
         Some(guard) => crate::activity::open_profiled_collection(pool, options, host, port, guard),
         None => crate::activity::open_collection(pool, options, host, port),
     }
+}
+
+pub type DeclaredCapture<D> = Box<dyn NativeFrozenCapture<Frame = <D as HeldRequest>::Frame, Work = SourceReadMetrics>>;
+
+/// The row carries the budget, and the request carries everything else that differs between reads.
+pub(crate) fn open_declared<D: HeldRequest + 'static>(
+    pool: Arc<Pool>,
+    read: &CaptureRead,
+    request: D,
+    requested: &CollectionBudget,
+    host: String,
+    port: u16,
+    profile: Option<NativeProfileGuard>,
+) -> Result<DeclaredCapture<D>> {
+    let budget = crate::capture_budgets::bind(read.limit, requested);
+    let reader = open(pool, requested, budget, host, port, profile)?;
+    Ok(Box::new(Reader::new(reader, request)))
 }
 
 pub(super) struct Reader<R, D: HeldRequest>(HeldCapture<R, D>);
@@ -55,3 +73,6 @@ impl<R: NativeRead, D: HeldRequest> NativeFrozenCapture for Reader<R, D> {
         self.0.close().await
     }
 }
+
+#[cfg(test)]
+mod tests;

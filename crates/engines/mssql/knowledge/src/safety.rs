@@ -1,19 +1,58 @@
 //! SQL templates selected by the installed SQL Server and Azure SQL metadata recipes.
+use crate::activity::reads::IdentityDetail;
 use crate::capture_recipes::GuardedRead;
+use crate::database_identity::{GovernanceProjection, azure_query_detail};
+use crate::local_source::{self, Detail};
 use culprit_protocol::CollectionBudget;
 
-mod activity;
+pub(crate) mod activity;
 mod catalog;
 mod query_history;
 mod snapshot;
+
+/// What a recipe's built-in profile may send: the proof of who owns the read, then the read itself.
+pub struct DeclaredSql {
+    pub admission: Admission,
+    pub statements: fn(&CollectionBudget) -> culprit_model::Result<Vec<String>>,
+}
+
+/// Which servers can prove that they own the read.
+#[derive(Clone, Copy)]
+pub enum Admission {
+    Endpoint(Detail),
+    EndpointOrAzure(Detail, GovernanceProjection),
+}
+
+impl Admission {
+    fn statements(self) -> Vec<String> {
+        let (Self::Endpoint(detail) | Self::EndpointOrAzure(detail, _)) = self;
+        let mut statements = vec![
+            crate::session::CLOCK.to_owned(),
+            crate::instance::IDENTITY.to_owned(),
+            crate::instance::EPOCH.to_owned(),
+            crate::resources::instance::pressure::instance_pressure_sql(),
+            local_source::query(IdentityDetail::Endpoint, detail),
+        ];
+        if let Self::EndpointOrAzure(detail, projection) = self {
+            statements.extend([
+                local_source::query(IdentityDetail::AzureDatabase, detail),
+                crate::query_store::reads::catalog_sql::edition(projection),
+                azure_query_detail(projection),
+                crate::resources::reads::sql::DATABASE.latest(),
+            ]);
+        }
+        statements
+    }
+}
 
 impl GuardedRead {
     /// Resolve static declarations using the live query builders. A failed bound
     /// calculation prevents registration of the recipe rather than admitting partial inputs.
     pub fn templates(self, budget: &CollectionBudget) -> culprit_model::Result<Vec<String>> {
         use GuardedRead::*;
-        let mut statements = self.admission();
+        let mut statements = self.admission().statements();
         let body = match self {
+            Declared(sql) => (sql.statements)(budget)?,
             Activity => activity::census(),
             Catalog(read) => catalog::templates(read, budget),
             MissingIndexes => vec![
@@ -39,7 +78,6 @@ impl GuardedRead {
             CacheEntryMemory => snapshot::cache_entry_memory(),
             CurrentExecutionProfile => activity::execution_profile(budget),
             ReadableSecondaryRecovery => activity::recovery(),
-            FocusedCompilerAdmission | FocusedSharedCompilerAdmission => activity::compiler(),
             FocusedRequestMemory | CurrentRequestMemory => activity::request_memory(),
             FocusedPageWait => {
                 let mut statements = activity::focused_pages();
@@ -65,18 +103,14 @@ impl GuardedRead {
         Ok(statements)
     }
 
-    fn admission(self) -> Vec<String> {
-        use crate::activity::reads::IdentityDetail;
-        use crate::database_identity::{GovernanceProjection, azure_query_detail};
-        use crate::local_source::{self, Detail};
+    fn admission(self) -> Admission {
         use GuardedRead::*;
         let detail = match self {
+            Declared(sql) => return sql.admission,
             Activity
             | Blocking
             | CurrentRequestMemory
             | CurrentRequestWork
-            | FocusedCompilerAdmission
-            | FocusedSharedCompilerAdmission
             | FocusedRequestMemory
             | CurrentExecutionProfile
             | WorkerStarvation => Detail::Activity,
@@ -88,29 +122,10 @@ impl GuardedRead {
             TaskSpace => Detail::TaskSpace,
             _ => Detail::Authority,
         };
-        let mut statements = vec![
-            crate::session::CLOCK.to_owned(),
-            crate::instance::IDENTITY.to_owned(),
-            crate::instance::EPOCH.to_owned(),
-            crate::resources::instance::pressure::instance_pressure_sql(),
-            local_source::query(IdentityDetail::Endpoint, detail),
-        ];
-        if !matches!(
-            self,
-            SystemHealthDeadlocks | InstanceWaitCounters | FocusedSharedCompilerAdmission | ReadableSecondaryRecovery
-        ) {
-            statements.push(local_source::query(IdentityDetail::AzureDatabase, detail));
-            let projection = if self == Operational {
-                GovernanceProjection::ConfiguredLogRates
-            } else {
-                GovernanceProjection::Identity
-            };
-            statements.extend([
-                crate::query_store::reads::catalog_sql::edition(projection),
-                azure_query_detail(projection),
-                crate::resources::reads::sql::DATABASE.latest(),
-            ]);
+        match self {
+            SystemHealthDeadlocks | InstanceWaitCounters | ReadableSecondaryRecovery => Admission::Endpoint(detail),
+            Operational => Admission::EndpointOrAzure(detail, GovernanceProjection::ConfiguredLogRates),
+            _ => Admission::EndpointOrAzure(detail, GovernanceProjection::Identity),
         }
-        statements
     }
 }

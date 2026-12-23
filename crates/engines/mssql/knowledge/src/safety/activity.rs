@@ -66,7 +66,7 @@ pub(super) fn recovery() -> Vec<String> {
     vec![participants::selected_sql(), held::readable_secondary_recovery::redo::SQL.to_owned()]
 }
 
-pub(super) fn compiler() -> Vec<String> {
+pub(crate) fn compiler() -> Vec<String> {
     let mut statements = projections(pages::sql::focused_observation);
     statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
     statements.push(sql::details(false, QueryPolicy::SerialMetadata));

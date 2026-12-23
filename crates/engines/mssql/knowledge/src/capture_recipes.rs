@@ -3,8 +3,10 @@
 use crate::{catalog::capture::CatalogRead, platform, read_sources};
 use culprit_protocol::CollectionBudget;
 
+mod declared;
 mod guard;
 pub mod limits;
+pub use declared::{CaptureRead, DECLARED, Reader, Selects};
 pub use guard::GuardedRead;
 
 /// Source limits count the native queries before session setup. Inclusive limits
@@ -142,13 +144,6 @@ pub const FOCUSED_PAGE_WAIT_WRITERS: NativeRecipe = NativeRecipe::new("mssql.foc
 pub const FOCUSED_SHARED_TEMPDB_PAGE_WAIT: NativeRecipe = NativeRecipe::new("mssql.focused-shared-tempdb-page-wait", 5)
     .bounded(limits::FOCUSED_PAGE_WAITS)
     .guarded(GuardedRead::FocusedSharedTempDbPageWait);
-pub const FOCUSED_COMPILER_ADMISSION: NativeRecipe = NativeRecipe::new("mssql.focused-compiler-admission", 4)
-    .bounded(limits::COMPILER_ADMISSION)
-    .guarded(GuardedRead::FocusedCompilerAdmission);
-pub const FOCUSED_SHARED_COMPILER_ADMISSION: NativeRecipe =
-    NativeRecipe::new("mssql.focused-shared-compiler-admission", 4)
-        .bounded(limits::COMPILER_ADMISSION)
-        .guarded(GuardedRead::FocusedSharedCompilerAdmission);
 pub const CURRENT_REQUEST_MEMORY: NativeRecipe = NativeRecipe::new("mssql.current-request-memory", 7)
     .bounded(limits::REQUEST_MEMORY)
     .guarded(GuardedRead::CurrentRequestMemory);

@@ -80,10 +80,15 @@ impl ArchiveSources {
         sources
     }
 
+    /// Whether an archive of this engine keeps a place for the source.
+    pub const fn accounts_for(&self, source: &str) -> bool {
+        self.in_scan(source) || contains_id(self.additional, source)
+    }
+
     const fn in_scan(&self, source: &str) -> bool {
         let mut index = 0;
         while index < self.scan.len() {
-            if same_id(self.scan[index].name.as_bytes(), source.as_bytes()) {
+            if same_id(self.scan[index].name, source) {
                 return true;
             }
             index += 1;
@@ -95,7 +100,7 @@ impl ArchiveSources {
 const fn contains_id(sources: &[&str], source: &str) -> bool {
     let mut index = 0;
     while index < sources.len() {
-        if same_id(sources[index].as_bytes(), source.as_bytes()) {
+        if same_id(sources[index], source) {
             return true;
         }
         index += 1;
@@ -103,7 +108,9 @@ const fn contains_id(sources: &[&str], source: &str) -> bool {
     false
 }
 
-const fn same_id(left: &[u8], right: &[u8]) -> bool {
+/// Compare two IDs while a list of them compiles.
+pub const fn same_id(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
         return false;
     }

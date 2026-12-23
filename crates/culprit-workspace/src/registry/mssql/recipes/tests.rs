@@ -151,7 +151,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
     assert!(!declarations.is_empty());
     let mut ids = BTreeSet::new();
     let mut refused = Vec::new();
-    for (registration, descriptor) in REGISTRATIONS.iter().zip(&declarations) {
+    for (registration, descriptor) in registrations().zip(&declarations) {
         assert!(descriptor.is_valid(), "{}", descriptor.id);
         assert!(ids.insert(&descriptor.id));
         assert!(!matches!(descriptor.admission, RecipeAdmission::Measured(_)));
@@ -164,7 +164,7 @@ fn every_declared_recipe_uses_exactly_one_actual_constructor_without_native_work
             }
             let request = CollectionRequest { subject, selection, budget: descriptor.budget.clone() };
             assert!(descriptor.accepts(&request));
-            assert_eq!(REGISTRATIONS.iter().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
+            assert_eq!(registrations().filter(|entry| entry.accepts(&request)).count(), 1, "{}", descriptor.id);
             let source = match unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request))
             {
                 Ok(source) => source,
@@ -199,7 +199,7 @@ fn a_focused_selector_can_never_fall_back_to_the_broad_page_population() {
         ))),
         budget: CollectionBudget::default(),
     };
-    let selected = REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
+    let selected = registrations().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].native.id, "mssql.focused-page-wait");
     assert_eq!(selected[0].purpose, RecipePurpose::Investigation);
@@ -231,7 +231,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
             selection: CollectionSelection::plain_snapshot(dataset),
             budget: CollectionBudget::default(),
         };
-        assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
+        assert!(registrations().all(|recipe| !recipe.accepts(&request)));
         let error =
             unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap();
         assert_eq!(error.code, culprit_model::error::ErrorCode::Unsupported);
@@ -244,7 +244,7 @@ fn unregistered_datasets_or_subjects_return_unsupported_without_a_native_connect
         ))),
         budget: CollectionBudget::default(),
     };
-    assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
+    assert!(registrations().all(|recipe| !recipe.accepts(&invalid_pool_cpu)));
     let error = unused_provider("fixture.invalid")
         .telemetry_source(TelemetryRequest::Ordinary(&invalid_pool_cpu))
         .err()
@@ -274,7 +274,7 @@ fn an_ordinary_writer_snapshot_without_original_selectors_is_rejected_before_a_f
         budget: CollectionBudget::default(),
     };
     assert_eq!(CollectionStop::from_error(&request.validate().unwrap_err()), CollectionStop::InvalidPage);
-    assert!(REGISTRATIONS.iter().all(|recipe| !recipe.accepts(&request)));
+    assert!(registrations().all(|recipe| !recipe.accepts(&request)));
     let error =
         unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).err().unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage);
@@ -292,7 +292,7 @@ fn specialized_descriptors_take_their_envelopes_from_native_profile_owners() {
 
 #[test]
 fn query_history_caps_native_work_and_preserves_a_stricter_caller_budget() {
-    let recipe = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.query-history").unwrap();
+    let recipe = registrations().find(|recipe| recipe.native.id == "mssql.query-history").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: selection(recipe.selector.clone()),
@@ -316,7 +316,7 @@ fn query_history_caps_native_work_and_preserves_a_stricter_caller_budget() {
 
 #[test]
 fn native_dispatch_enforces_profile_envelopes_and_every_stricter_caller_limit() {
-    let recipe = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.focused-page-wait").unwrap();
+    let recipe = registrations().find(|recipe| recipe.native.id == "mssql.focused-page-wait").unwrap();
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
         selection: selection(recipe.selector.clone()),
@@ -403,7 +403,7 @@ async fn native_resource_discovery_derives_its_routes_from_registrations_and_obs
                 },
                 budget: CollectionBudget::default(),
             };
-            let registration = REGISTRATIONS.iter().find(|entry| entry.accepts(&request)).unwrap();
+            let registration = registrations().find(|entry| entry.accepts(&request)).unwrap();
             let builtin = builtin_safety::BUILTIN_SAFETY_IDS.contains(&registration.native.id);
             assert_eq!(matches!(registration.descriptor().admission, RecipeAdmission::BuiltinSafety(_)), builtin);
             let mut source = unused_provider("never-connect.fixture.invalid")
@@ -820,7 +820,7 @@ fn worker_starvation_is_question_only_unqualified_and_preserves_the_setup_in_its
 
 #[test]
 fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source() {
-    let registration = REGISTRATIONS.iter().find(|entry| entry.native.id == "mssql.worker-starvation").unwrap();
+    let registration = registrations().find(|entry| entry.native.id == "mssql.worker-starvation").unwrap();
     let node = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&node);
     assert!(registration.accepts(&request));
@@ -829,20 +829,20 @@ fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_source()
     drop(source);
 
     request.selection = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
-    assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
+    assert!(!registrations().any(|entry| entry.accepts(&request)));
     assert!(unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 
     let subject = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = worker_request(&subject);
     let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
     resource.engine = engine_ids::POSTGRES;
-    assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
+    assert!(!registrations().any(|entry| entry.accepts(&request)));
     assert!(unused_provider("fixture.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).is_err());
 }
 
 #[test]
 fn local_file_census_registration_keeps_ordinary_bounds_and_unqualified_admission() {
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == "mssql.operational").unwrap();
+    let registration = registrations().find(|recipe| recipe.native.id == "mssql.operational").unwrap();
     assert_eq!(registration.native.editions, [2, 3, 4, 5, 8]);
     assert_eq!(registration.subjects, [RecipeSubject::Database]);
     let descriptor = registration.descriptor();
@@ -936,8 +936,8 @@ fn instance_activity_declares_only_closed_native_routes_and_keeps_original_datab
     };
     assert!(instance.accepts(&request));
     assert!(!original.accepts(&request));
-    assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == instance.id).unwrap();
+    assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
+    let registration = registrations().find(|recipe| recipe.native.id == instance.id).unwrap();
     assert_eq!(registration.native.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
 }
 
@@ -970,9 +970,9 @@ fn instance_waits_are_explicit_unqualified_and_share_the_original_pool_envelope_
             ))),
             budget: CollectionBudget::default(),
         };
-        assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
+        assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
     }
-    let registration = REGISTRATIONS.iter().find(|recipe| recipe.native.id == instance.id).unwrap();
+    let registration = registrations().find(|recipe| recipe.native.id == instance.id).unwrap();
     assert_eq!(registration.native.editions, culprit_mssql::platform::INSTANCE_RESOURCE_EDITIONS);
 }
 
@@ -990,7 +990,7 @@ fn managed_instance_settings_reuses_the_existing_database_recipe_and_never_adds_
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Settings),
         budget: CollectionBudget::default(),
     };
-    assert_eq!(REGISTRATIONS.iter().filter(|recipe| recipe.accepts(&request)).count(), 1);
+    assert_eq!(registrations().filter(|recipe| recipe.accepts(&request)).count(), 1);
     assert!(!catalog.iter().any(|recipe| recipe.id == "mssql.managed-instance-settings"));
     let source = unused_provider("unopened.invalid").telemetry_source(TelemetryRequest::Ordinary(&request)).unwrap();
     assert_eq!(source.query_count(), 0);

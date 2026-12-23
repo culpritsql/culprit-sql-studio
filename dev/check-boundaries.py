@@ -1581,13 +1581,13 @@ def installed_native_selector(root, engine, provider, host, rust):
 def installs_recipe_catalog(registry, recipes, engine):
     install = rust_function_body(registry, f"{engine}_registration")
     declarations = rust_function_body(recipes, "declarations")
-    installed = rust_function_body(recipes, "registered_declarations")
     return (re.search(rf"\b{engine}::recipes::declarations\s*\(", install)
             and re.fullmatch(r"\s*registered_declarations\(\)\.to_vec\(\)\s*", declarations)
+            and re.search(r"\bREGISTRATIONS\.iter\(\)\.chain\(", rust_function_body(recipes, "registrations"))
             and re.fullmatch(
                 r"\s*static\s+(\w+)\s*:[^=]+=\s*(?:\w+::)*LazyLock::new\(\|\|\s*"
-                r"REGISTRATIONS\.iter\(\)\.map\(Registration::descriptor\)\.collect\(\)\);\s*&\1\s*",
-                installed,
+                r"registrations\(\)\.map\(Registration::descriptor\)\.collect\(\)\);\s*&\1\s*",
+                rust_function_body(recipes, "registered_declarations"),
             ))
 
 
