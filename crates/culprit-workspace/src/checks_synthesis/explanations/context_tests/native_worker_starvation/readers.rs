@@ -7,6 +7,8 @@ use culprit_model::{
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
 };
+const SATURATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Debug, Clone)]
 pub(super) struct StarvationBurstStart {
     pub instance: SharedResourceIdentity,
@@ -57,12 +59,23 @@ pub(super) async fn start(
             ..CollectionBudget::default()
         },
     };
-    let mut starved_src = isolated.open(&starved_req).inspect_err(|err| report_failure("open starved reader", err))?;
-    let starved_probe_status = match starved_src.describe().await {
-        Ok(_) => CollectionStatus::Complete,
-        Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
+    // SQL Server adds workers one by one until it reaches the cap, and a scheduler may still have a free one.
+    let deadline = tokio::time::Instant::now() + SATURATION_TIMEOUT;
+    let (starved_probe_status, starved_probe_shutdown) = loop {
+        native_test_support::require_active(cancellation)?;
+        let mut source = isolated.open(&starved_req).inspect_err(|err| report_failure("open starved reader", err))?;
+        let status = match source.describe().await {
+            Ok(_) => CollectionStatus::Complete,
+            Err(err) => CollectionStatus::Incomplete(CollectionStop::from_error(&err)),
+        };
+        let shutdown = source.close().await;
+        if status != CollectionStatus::Complete || tokio::time::Instant::now() > deadline {
+            break (status, shutdown);
+        }
     };
-    let starved_probe_shutdown = starved_src.close().await;
+    if starved_probe_status == CollectionStatus::Complete {
+        eprintln!("schedulers after the last probe: {:#?}", fixture.scheduler_loads().await);
+    }
     Ok(StarvationBurstStart {
         instance,
         waiter_id,

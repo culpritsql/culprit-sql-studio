@@ -2,8 +2,8 @@
 //! 1. Genuine `max worker threads = 128` saturation burst:
 //!    - Proves diagnostic worker unavailability (`!= Complete`) on an already-warmed isolated `Pool` during full saturation.
 //!    - Captures a positive native worker queue in an operational snapshot
-//!      through `Outbox` during the staggered `THREADPOOL` turnover window.
-//! 2. Drains the transient burst waves while sustained lock-waiting (`WORKER_LOCK_WAITER_APP`) and parallel
+//!      through `Outbox` while the burst still sends requests.
+//! 2. Ends the burst while sustained lock-waiting (`WORKER_LOCK_WAITER_APP`) and parallel
 //!    (`WORKER_PARALLEL_APP`) contributors remain active -> captures `Outbox`-authenticated `SourceRead(WorkerStarvation)`
 //!    (`CollectionStatus::Complete`, `SourceShutdown::Quiescent`).
 //! 3. Releases the blocker gate and resets `max worker threads = 0` -> captures post-intervention `Snapshot(Operational)`
@@ -74,7 +74,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
         "full 128-worker saturation must block diagnostic worker execution despite an already-open TCP connection: {started:?}"
     );
 
-    // Capture the scheduler queue as successive waves turn over workers.
+    // The burst sends requests until `drain_burst`, so this capture finds a queue however long it takes.
     let shared_subject = CollectionSubject::Shared { resource: started.instance.clone() };
     let op_sel = CollectionSelection::plain_snapshot(SnapshotDataset::Operational);
     let basis = Box::pin(capture_subject(&mut captures, fixture, shared_subject.clone(), op_sel.clone(), cancellation))
@@ -85,7 +85,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Cancell
     let (episode, focus, execution) = build_worker_question(&basis)
         .inspect_err(|error| report_failure("worker bind original scheduler row", error))?;
 
-    Box::pin(fixture.drain_staggered_burst_waves(cancellation))
+    Box::pin(fixture.drain_burst(cancellation))
         .await
         .inspect_err(|error| report_failure("worker burst settlement", error))?;
 

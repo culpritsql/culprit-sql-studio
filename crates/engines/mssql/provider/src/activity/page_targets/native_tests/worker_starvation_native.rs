@@ -1,7 +1,8 @@
 //! Nonce-owned SQL Server 2022 worker-starvation & diagnostic-worker availability fixture:
 //! Opens every actor and diagnostic session before tightening the worker cap. The warm diagnostic probe
-//! must be starved during the burst. Captures spanning the burst, the surviving holders and the final
-//! recovery distinguish the scheduler queue from same-request evidence about the holders.
+//! must be starved during the burst. The burst goes on until the test ends it, so its capture always finds a
+//! queue. That capture, the surviving holders and the final recovery distinguish the scheduler queue from
+//! same-request evidence about the holders.
 use super::{
     fixture::{self, Fixture, actors, invalid},
     serial_input_profile::SourceEndpoint,
@@ -25,12 +26,13 @@ const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const ACTOR_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const STARVED_WORKER_LIMIT: u32 = 128;
 const SUSTAINED_EXTRA_ACTORS: usize = 4;
+// SQL Server divides its workers among one scheduler for each CPU it sees, and a session stays with its scheduler. So
+// there are half as many requests again as workers, or a scheduler with few sessions keeps a free one for the probe.
 const STAGGERED_WAVES: usize = 8;
-const ACTORS_PER_WAVE: usize = 19;
+const ACTORS_PER_WAVE: usize = 24;
 const MAX_CONCURRENT_ACTOR_LOGINS: usize = 4;
-const FIRST_WAVE_LOCK_TIMEOUT_MS: u32 = 1_000;
-const LATER_WAVE_LOCK_TIMEOUT_MS: u32 = 3_300;
-const LATER_WAVE_INTERVAL_MS: u32 = 350;
+const FIRST_WAVE_LOCK_TIMEOUT_MS: u32 = 400;
+const WAVE_INTERVAL_MS: u32 = 50;
 
 const SEED_PARALLEL_TABLE: &str = "CREATE TABLE dbo.culprit_worker_items(
     id int NOT NULL CONSTRAINT PK_culprit_worker_items PRIMARY KEY CLUSTERED,
@@ -72,6 +74,7 @@ fn burst_sql(lock_timeout_ms: u32) -> String {
 pub struct WorkerStarvationFixture<'a> {
     fixture: &'a mut Fixture,
     burst: JoinSet<Result<()>>,
+    burst_over: CancellationToken,
     sustained: JoinSet<Result<()>>,
     worker_limit_changed: bool,
 }
@@ -99,7 +102,7 @@ impl WorkerStarvationFixture<'_> {
         ))
     }
 
-    /// Leave the staggered burst in flight for the caller's original scheduler-queue capture.
+    /// Leaves the burst running for the caller's capture of the scheduler queue, until `drain_burst`.
     pub async fn start_actors(
         &mut self,
         cancellation: &CancellationToken,
@@ -127,13 +130,8 @@ impl WorkerStarvationFixture<'_> {
         let mut wave_clients = Vec::with_capacity(STAGGERED_WAVES * ACTORS_PER_WAVE);
         for wave in 0..STAGGERED_WAVES {
             owned_case::require_active(cancellation)?;
-            // Let a few requests release workers so the native capture can run while other work
-            // still queues. The later groups leave time for the complete original authority read.
-            let timeout_ms = if wave == 0 {
-                FIRST_WAVE_LOCK_TIMEOUT_MS
-            } else {
-                LATER_WAVE_LOCK_TIMEOUT_MS + (wave as u32 - 1) * LATER_WAVE_INTERVAL_MS
-            };
+            // Requests end at different times, so a worker is often free for the capture while others still queue.
+            let timeout_ms = FIRST_WAVE_LOCK_TIMEOUT_MS + wave as u32 * WAVE_INTERVAL_MS;
             let names = (0..ACTORS_PER_WAVE).map(|slot| format!("mssql-worker-wave-{wave}-{slot}")).collect::<Vec<_>>();
             for batch in names.chunks(MAX_CONCURRENT_ACTOR_LOGINS) {
                 owned_case::require_active(cancellation)?;
@@ -173,10 +171,10 @@ impl WorkerStarvationFixture<'_> {
         self.set_max_workers(STARVED_WORKER_LIMIT).await.inspect_err(phase_failure("lower worker cap"))?;
 
         for client in sustained_clients {
-            self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into()));
+            self.sustained.spawn(run_actor(client, LOCK_WAITER_SQL.into(), None));
         }
         for (client, timeout_ms) in wave_clients {
-            self.burst.spawn(run_actor(client, burst_sql(timeout_ms)));
+            self.burst.spawn(run_actor(client, burst_sql(timeout_ms), Some(self.burst_over.clone())));
         }
 
         // Give the burst time to queue before the earliest lock timeout releases its workers.
@@ -186,9 +184,24 @@ impl WorkerStarvationFixture<'_> {
         Ok((waiter_id, parallel_id))
     }
 
-    /// Waits for the burst actors to retire while the sustained actors remain blocked on the gate.
-    pub async fn drain_staggered_burst_waves(&mut self, cancellation: &CancellationToken) -> Result<()> {
+    /// The workers and the queued requests of each scheduler, to show why a probe still found a free worker.
+    pub async fn scheduler_loads(&self) -> Result<Vec<String>> {
+        let mut client = self.fixture.client("mssql-worker-scheduler-loads").await?;
+        let rows = crate::conn::query(
+            &mut client,
+            "SELECT /* culprit fixture */ CONCAT(scheduler_id,': ',current_workers_count,' workers, ',active_workers_count,' active, ',work_queue_count,' queued') AS scheduler_load
+             FROM sys.dm_os_schedulers WHERE status='VISIBLE ONLINE' ORDER BY scheduler_id",
+        )
+        .await
+        .map_err(map_error);
+        owned_case::retire(client).await?;
+        rows?.iter().map(|row| text(row, "scheduler_load")).collect()
+    }
+
+    /// Ends the burst and waits for its actors while the sustained actors remain blocked on the gate.
+    pub async fn drain_burst(&mut self, cancellation: &CancellationToken) -> Result<()> {
         owned_case::require_active(cancellation)?;
+        self.burst_over.cancel();
         settle_actors(&mut self.burst, false).await
     }
 
@@ -267,8 +280,12 @@ fn phase_failure(phase: &str) -> impl FnOnce(&culprit_model::Error) + '_ {
     move |error| eprintln!("owned worker starvation {phase} failed ({:?})", error.code)
 }
 
-async fn run_actor(mut client: MsClient, sql: String) -> Result<()> {
-    let result = fixture::execute(&mut client, &sql).await;
+/// Sends one request. With `until`, sends it again until then: each one queues for a worker anew.
+async fn run_actor(mut client: MsClient, sql: String, until: Option<CancellationToken>) -> Result<()> {
+    let mut result = fixture::execute(&mut client, &sql).await;
+    while result.is_ok() && until.as_ref().is_some_and(|until| !until.is_cancelled()) {
+        result = fixture::execute(&mut client, &sql).await;
+    }
     let retirement = owned_case::retire(client).await;
     result.and(retirement)
 }
@@ -304,6 +321,7 @@ pub async fn run_worker_starvation_case(
             let owner = WorkerStarvationFixture {
                 fixture,
                 burst: JoinSet::new(),
+                burst_over: CancellationToken::new(),
                 sustained: JoinSet::new(),
                 worker_limit_changed: false,
             };
