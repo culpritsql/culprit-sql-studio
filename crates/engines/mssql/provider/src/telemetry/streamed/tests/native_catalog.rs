@@ -7,6 +7,8 @@ use culprit_mssql_knowledge::catalog::reads::capture::CatalogCapture as CatalogD
 use culprit_mssql_knowledge::catalog::reads::capture::{
     CatalogRecipe, columns::Columns, index_operations::IndexOperations, tables::Tables,
 };
+use culprit_mssql_knowledge::session::{SqlServerSession, StreamQuery};
+use culprit_protocol::SnapshotRecheck;
 use culprit_read::NativePagedCapture;
 
 const FROM: &str = "2020-01-01T06:02:00Z";
@@ -279,6 +281,44 @@ async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_count
     let [unread] = unread_counts.as_slice() else { panic!("one column") };
     assert_eq!((unread.column.as_str(), unread.rows, unread.rows_left_out), ("row_count", 2, false));
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
+}
+
+/// Leaves out every row whose number is negative.
+struct Numbers;
+#[async_trait::async_trait]
+impl StreamDeclaration for Numbers {
+    type Header = ();
+    type Row = i64;
+    async fn describe<S: SqlServerSession>(&mut self, _: &mut S) -> Result<()> {
+        Ok(())
+    }
+    async fn begin<S: SqlServerSession>(&self, _: &mut S) -> Result<Option<StreamQuery>> {
+        Ok(Some(StreamQuery { sql: String::new(), parameters: vec![], row_limit: 1 }))
+    }
+    fn decode(&mut self, rows: &[Rec]) -> Result<Vec<i64>> {
+        Ok(rows.iter().filter_map(|row| crate::read::integer(row, "number").ok()).collect())
+    }
+    async fn recheck<S: SqlServerSession>(&self, _: &mut S) -> Result<SnapshotRecheck<std::convert::Infallible>> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn a_page_whose_rows_are_all_left_out_does_not_end_the_read() {
+    let number = |value, complete| batch(Rec::of(&[("number", Val::Int(value))]), complete);
+    let io = StreamingRead {
+        native: FakeRead::new(vec![]),
+        batches: vec![number(-1, false), number(-2, false), number(3, false), number(-4, true)].into(),
+        starts: 0,
+        pause_batches: false,
+    };
+    let mut source = StreamReader::bind(io, Numbers);
+    source.describe().await.unwrap();
+    source.begin().await.unwrap();
+    let first = source.next_batch().await.unwrap();
+    assert_eq!((first.rows, first.complete), (vec![3], false));
+    let last = source.next_batch().await.unwrap();
+    assert_eq!((last.rows, last.complete), (vec![], true));
 }
 
 #[tokio::test]
