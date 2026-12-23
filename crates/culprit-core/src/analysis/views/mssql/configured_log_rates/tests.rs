@@ -27,8 +27,8 @@ fn read() -> ConfiguredLogRateRead {
             database_id: "7".into(),
             database_incarnation: "logical-guid".into(),
             workload_group_id: None,
-            workload_group_bytes_per_second: Some("9007199254740993".into()),
-            resource_pool_bytes_per_second: Some("0".into()),
+            workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
+            resource_pool_bytes_per_second: Some(Counter::new(0)),
             instance_bytes_per_second: None,
         })),
     }
@@ -89,7 +89,7 @@ fn invalid_clock_incarnation_and_numeric_payloads_are_rejected_before_rendering(
         match field {
             "clock" => point.observed_at = Some(canonical_time("2020-01-01T12:00:02Z").unwrap()),
             "incarnation" => point.database_incarnation = "another-original-database".into(),
-            _ => point.instance_bytes_per_second = Some("-1".into()),
+            _ => point.instance_bytes_per_second = Some(Counter::new(i64::MAX as u64 + 1)),
         }
         assert!(explain(&read, true).is_err());
     }

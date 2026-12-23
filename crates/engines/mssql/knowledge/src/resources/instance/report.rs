@@ -1,4 +1,5 @@
 //! Shared native point evidence is informational. Neither a queue nor a memory size identifies a database cause.
+use culprit_model::Counter;
 use culprit_model::{Result, SourceState, format, i18n::Message, locate_error, t};
 use culprit_protocol::{NativeReadContext, ObservationReadContext};
 
@@ -169,12 +170,12 @@ fn groups(point: &MssqlInstanceResourceObservation) -> Vec<InstanceResourceGroup
                     t!("view.instance_resources.field.scheduler_unknowns"),
                     schedulers.unknown_values,
                 ),
-                value("runnable_tasks", t!("view.instance_resources.field.runnable_tasks"), &schedulers.runnable_tasks),
-                value("worker_queue", t!("view.instance_resources.field.worker_queue"), &schedulers.worker_queue),
+                value("runnable_tasks", t!("view.instance_resources.field.runnable_tasks"), schedulers.runnable_tasks),
+                value("worker_queue", t!("view.instance_resources.field.worker_queue"), schedulers.worker_queue),
                 value(
                     "failed_worker_creations",
                     t!("view.instance_resources.field.failed_worker_creations"),
-                    &schedulers.failed_worker_creations,
+                    schedulers.failed_worker_creations,
                 ),
             ],
         ),
@@ -201,17 +202,17 @@ fn groups(point: &MssqlInstanceResourceObservation) -> Vec<InstanceResourceGroup
                 value(
                     "physical_used_kib",
                     t!("view.instance_resources.field.physical_used_kib"),
-                    &memory.physical_used_kib,
+                    memory.physical_used_kib,
                 ),
                 value(
                     "virtual_committed_kib",
                     t!("view.instance_resources.field.virtual_committed_kib"),
-                    &memory.virtual_committed_kib,
+                    memory.virtual_committed_kib,
                 ),
                 value(
                     "virtual_available_kib",
                     t!("view.instance_resources.field.virtual_available_kib"),
-                    &memory.virtual_available_kib,
+                    memory.virtual_available_kib,
                 ),
             ],
         ),
@@ -229,12 +230,12 @@ fn groups(point: &MssqlInstanceResourceObservation) -> Vec<InstanceResourceGroup
                 value(
                     "system_total_kib",
                     t!("view.instance_resources.field.system_total_kib"),
-                    &memory.system_total_kib,
+                    memory.system_total_kib,
                 ),
                 value(
                     "system_available_kib",
                     t!("view.instance_resources.field.system_available_kib"),
-                    &memory.system_available_kib,
+                    memory.system_available_kib,
                 ),
             ],
         ),
@@ -256,11 +257,11 @@ fn groups(point: &MssqlInstanceResourceObservation) -> Vec<InstanceResourceGroup
                     t!("view.instance_resources.field.pending_io_unknowns"),
                     pending.unknown_flags,
                 ),
-                value("os_pending", t!("view.instance_resources.field.os_pending"), &pending.os_pending),
+                value("os_pending", t!("view.instance_resources.field.os_pending"), pending.os_pending),
                 value(
                     "completion_pending",
                     t!("view.instance_resources.field.completion_pending"),
-                    &pending.completion_pending,
+                    pending.completion_pending,
                 ),
             ],
         ),
@@ -284,7 +285,7 @@ fn groups(point: &MssqlInstanceResourceObservation) -> Vec<InstanceResourceGroup
                     t!("view.instance_resources.field.io_wait_unknowns"),
                     waits.unknown_durations,
                 ),
-                value("longest_wait_ms", t!("view.instance_resources.field.longest_wait_ms"), &waits.longest_wait_ms),
+                value("longest_wait_ms", t!("view.instance_resources.field.longest_wait_ms"), waits.longest_wait_ms),
             ],
         ),
     ]
@@ -302,8 +303,8 @@ fn flag(key: &str, label: String, value: Option<bool>) -> InstanceResourceField 
     InstanceResourceField { key: key.into(), label, value: value.map(|value| u8::from(value).to_string()) }
 }
 
-fn value(key: &str, label: String, value: &Option<String>) -> InstanceResourceField {
-    InstanceResourceField { key: key.into(), label, value: value.clone() }
+fn value(key: &str, label: String, value: Option<Counter>) -> InstanceResourceField {
+    InstanceResourceField { key: key.into(), label, value: value.map(String::from) }
 }
 
 #[cfg(test)]
@@ -341,11 +342,11 @@ mod tests {
         let point = read.observation.as_deref_mut().unwrap();
         point.memory.process_physical_low = Some(true);
         point.pending_io.observed_rows = 3;
-        point.pending_io.os_pending = Some("1".into());
-        point.pending_io.completion_pending = Some("2".into());
+        point.pending_io.os_pending = Some(Counter::new(1));
+        point.pending_io.completion_pending = Some(Counter::new(2));
         point.io_waits.population_rows = 1;
         point.io_waits.observed_rows = 1;
-        point.io_waits.longest_wait_ms = Some("9007199254740993".into());
+        point.io_waits.longest_wait_ms = Some(Counter::new(9_007_199_254_740_993));
         let report = explain(&read).unwrap();
         assert_eq!(report.source_state, SourceState::Collected);
         assert_eq!(report.native_populations_complete, Some(true));
@@ -367,7 +368,7 @@ mod tests {
         let mut read = recorded_instance_read();
         let point = read.observation.as_deref_mut().unwrap();
         point.schedulers.population_rows = MAX_INSTANCE_RESOURCE_SCHEDULERS + 1;
-        point.schedulers.runnable_tasks = Some("4".into());
+        point.schedulers.runnable_tasks = Some(Counter::new(4));
         point.memory.system_low = None;
         point.memory.unknown_system_flags = 1;
         read.source = StateSourceCoverage::observed(INSTANCE_RESOURCES_SOURCE.into(), 1, false);
@@ -402,7 +403,7 @@ mod tests {
     #[test]
     fn contradictory_native_totals_and_fabricated_scope_are_rejected_before_presentation() {
         let mut read = recorded_instance_read();
-        read.observation.as_deref_mut().unwrap().pending_io.os_pending = Some("1".into());
+        read.observation.as_deref_mut().unwrap().pending_io.os_pending = Some(Counter::new(1));
         assert!(explain(&read).is_err());
         let mut read = recorded_instance_read();
         read.source.source = "another-source".into();

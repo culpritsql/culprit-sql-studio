@@ -73,18 +73,18 @@ pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<Gene
             entry(
                 message!("view.configured_log_rates.scope.workload_group"),
                 message!("view.configured_log_rates.meaning.workload_group"),
-                point.workload_group_bytes_per_second.as_deref(),
-            )?,
+                point.workload_group_bytes_per_second,
+            ),
             entry(
                 message!("view.configured_log_rates.scope.resource_pool"),
                 message!("view.configured_log_rates.meaning.resource_pool"),
-                point.resource_pool_bytes_per_second.as_deref(),
-            )?,
+                point.resource_pool_bytes_per_second,
+            ),
             entry(
                 message!("view.configured_log_rates.scope.instance"),
                 message!("view.configured_log_rates.meaning.instance"),
-                point.instance_bytes_per_second.as_deref(),
-            )?,
+                point.instance_bytes_per_second,
+            ),
         ];
     }
     let summary = if point.is_some() {
@@ -104,15 +104,14 @@ pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<Gene
     Ok(section)
 }
 
-fn entry(scope: Message, meaning: Message, limit: Option<&str>) -> Result<SectionEntry> {
-    let limit = limit.map(Counter::parse).transpose()?;
-    Ok(SectionEntry {
+fn entry(scope: Message, meaning: Message, limit: Option<Counter>) -> SectionEntry {
+    SectionEntry {
         title: scope.into(),
         explanation: meaning.into(),
         values: vec![SectionValue::new("bytes_per_second", message!("view.configured_log_rates.metric.limit"), limit)],
         investigation: Vec::new(),
         verification: Vec::new(),
-    })
+    }
 }
 
 fn invalid() -> Error {

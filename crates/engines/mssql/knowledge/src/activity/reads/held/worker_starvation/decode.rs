@@ -1,6 +1,6 @@
 //! Decode only documented native columns; unknown joins stay absent rather than gaining an actor by ID.
 use super::*;
-use crate::row::{boolean, optional_counter, optional_signed_integer, optional_text, text};
+use crate::row::{boolean, optional_count, optional_counter, optional_signed_integer, optional_text, text};
 
 pub struct Decoded {
     pub task: Option<MssqlWorkerTask>,
@@ -39,7 +39,7 @@ pub fn row(row: &NativeRow, kind: i64) -> Result<Decoded> {
             state: text(row, "worker_task_state")?,
             scheduler_id: unsigned(row, "worker_scheduler_id")?,
             parent_node_id: unsigned(row, "worker_node_id")?,
-            scheduler_work_queue_count: optional_counter(row, "worker_scheduler_queue_count")?,
+            scheduler_work_queue_count: optional_count(row, "worker_scheduler_queue_count")?,
             session_id: small(row, "worker_session_id")?,
             request_id: unsigned(row, "worker_request_id")?,
             execution_context_id: unsigned(row, "worker_execution_context_id")?,
@@ -69,7 +69,7 @@ fn wait(row: &NativeRow, request: Option<ActivityKey>) -> Result<Option<MssqlWor
         request,
         execution_context_id: unsigned(row, "worker_wait_execution_context_id")?,
         native_type: text(row, "worker_wait_type")?,
-        elapsed_ms: optional_counter(row, "worker_wait_ms")?,
+        elapsed_ms: optional_count(row, "worker_wait_ms")?,
         blocking_task_address: optional_text(row, "worker_blocking_task_address")?,
         blocking_session_id: small(row, "worker_blocking_session_id")?,
         blocking_execution_context_id: optional_signed_integer(row, "worker_blocking_execution_context_id")?

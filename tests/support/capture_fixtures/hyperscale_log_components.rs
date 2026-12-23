@@ -1,5 +1,6 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -21,8 +22,8 @@ pub fn hyperscale_log_component_evidence_cases() -> Vec<(CollectionDescription, 
     storage.last_reported_time_without_offset = None;
     let mut unknown = point.clone();
     unknown.role = 255;
-    unknown.current_max_log_rate_bps = "0".into();
-    unknown.catchup_distance_bytes = "0".into();
+    unknown.current_max_log_rate_bps = Counter::new(0);
+    unknown.catchup_distance_bytes = Counter::new(0);
     [
         (vec![point.clone(), storage], None),
         (vec![unknown], None),

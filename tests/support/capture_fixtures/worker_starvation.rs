@@ -9,6 +9,7 @@ use crate::capture_fixtures::{
     investigations::{memory::request_memory_investigation_fixture, shared::shared_investigation_fixture},
 };
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::{
     ActivityScopeBasis, CaptureIdentity, CaptureRevision,
@@ -134,7 +135,7 @@ fn task(id: u32, request: &MssqlWorkerRequest, context: u32) -> MssqlWorkerTask 
         state: "RUNNING".into(),
         scheduler_id: Some(0),
         parent_node_id: Some(0),
-        scheduler_work_queue_count: Some("2".into()),
+        scheduler_work_queue_count: Some(Counter::new(2)),
         session_id: Some(request.observation.key.session.id.parse().unwrap()),
         request_id: Some(0),
         execution_context_id: Some(context),
@@ -156,7 +157,7 @@ fn wait(task: &MssqlWorkerTask, kind: &str) -> MssqlWorkerWait {
         session_id: task.session_id,
         execution_context_id: task.execution_context_id,
         native_type: kind.into(),
-        elapsed_ms: Some("9007199254740993".into()),
+        elapsed_ms: Some(Counter::new(9_007_199_254_740_993)),
         request_id: task.request_id,
         scheduler_id: task.scheduler_id,
         parent_node_id: task.parent_node_id,
@@ -227,7 +228,7 @@ pub fn worker_starvation_result(
     second_parallel.worker.as_mut().unwrap().is_preemptive = Some(true);
     let mut other = task(5, &external, 1);
     other.scheduler_id = Some(99);
-    other.scheduler_work_queue_count = Some("0".into());
+    other.scheduler_work_queue_count = Some(Counter::new(0));
     other.worker.as_mut().unwrap().is_preemptive = Some(true);
     let waits = vec![
         wait(&pending, "THREADPOOL"),
@@ -240,7 +241,7 @@ pub fn worker_starvation_result(
             parent_node_id: None,
             request: None,
             native_type: "THREADPOOL".into(),
-            elapsed_ms: Some("0".into()),
+            elapsed_ms: Some(Counter::new(0)),
             blocking_task_address: None,
             blocking_session_id: None,
             blocking_execution_context_id: None,
@@ -335,7 +336,7 @@ pub fn assert_worker_starvation_capture(
     assert!(culprit_core::telemetry::worker_point_fits_source(point, source));
     let facts = WorkerStarvationEvidence::from_point(point).unwrap();
     assert_eq!((facts.assigned_workers, facts.unassigned_threadpool_waits), (4, 1));
-    assert_eq!(point.threadpool_waits[0].elapsed_ms.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.threadpool_waits[0].elapsed_ms, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.requests[2].observation.database.as_deref(), Some("foreign-observed-db"));
     assert_eq!(point.requests[2].observation.scope, ActivityScopeBasis::OtherDatabase);
 }

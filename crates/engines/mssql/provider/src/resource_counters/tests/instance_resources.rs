@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{instance_pressure_row, replace},
     value::Val,
 };
+use culprit_model::Counter;
 
 fn native_shared_point(row: crate::value::Rec) -> FakeRead {
     FakeRead::new(vec![Ok(vec![memory_row()]), Ok(fixture_columns()), Ok(vec![scheduler_row()]), Ok(vec![row])])
@@ -28,8 +29,8 @@ async fn high_native_flags_and_waiters_are_retained_without_invoking_optional_re
     let raw = point.observation.unwrap();
     assert_eq!(raw.memory.process_physical_low, Some(true));
     assert_eq!(raw.grant_waiters, 1);
-    assert_eq!(raw.memory.physical_used_kib.as_deref(), Some("9007199254740993"));
-    assert_eq!(raw.memory.virtual_committed_kib.as_deref(), Some("0"));
+    assert_eq!(raw.memory.physical_used_kib, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(raw.memory.virtual_committed_kib, Some(Counter::new(0)));
     assert_eq!(raw.memory.virtual_available_kib, None);
     assert!(matches!(point.context, ObservationReadContext::Collector { .. }));
     assert_eq!(read.counters.unwrap().len(), 2);
@@ -59,7 +60,7 @@ async fn native_truncated_prefix_is_partial_with_accessible_values_and_independe
     assert_eq!(point.source.state, SourceState::Partial);
     assert!(!point.source.complete_scope);
     assert_eq!(point.observation.as_ref().unwrap().schedulers.population_rows, 1025);
-    assert_eq!(point.observation.as_ref().unwrap().schedulers.runnable_tasks.as_deref(), Some("4"));
+    assert_eq!(point.observation.as_ref().unwrap().schedulers.runnable_tasks, Some(Counter::new(4)));
     assert_eq!(read.counters.unwrap().len(), 2);
     assert_eq!(state(&read.coverage, INSTANCE_RESOURCES_SOURCE), SourceState::Partial);
     assert_eq!(reader.calls.len(), 4);

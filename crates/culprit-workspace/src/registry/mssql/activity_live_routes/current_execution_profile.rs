@@ -1,5 +1,6 @@
 //! Composed SQL Server current-execution-profile tests routed through `MssqlBinding`.
 
+use culprit_model::Counter;
 use culprit_mssql::request_work::{
     MssqlCurrentPlanUnavailable,
     execution_profile::{
@@ -442,7 +443,7 @@ async fn bound_empty_hidden_and_absent_profiling_preserve_request_work_through_b
         assert_eq!(records.len(), 1);
         assert_exported(&description, &records[0]);
         let point = extract_profile_point(&records);
-        assert_eq!(point.work.as_ref().unwrap().reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(point.work.as_ref().unwrap().reads, Some(Counter::new(9_007_199_254_740_993)));
         let evidence = CurrentExecutionProfileEvidence::from_point(point).unwrap();
         assert!(evidence.nodes.is_empty());
         if unavailable == "empty" {

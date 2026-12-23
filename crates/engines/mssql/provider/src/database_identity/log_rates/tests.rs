@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 
 fn row() -> Rec {
     let original = azure_row();
@@ -24,8 +25,8 @@ async fn requested_configuration_uses_one_existing_native_row_and_exact_integer_
     let mut io = FakeRead::new(vec![Ok(vec![row()])]);
     let read = read_azure_detail(&mut io, GovernanceProjection::ConfiguredLogRates).await.unwrap();
     let point = read.configured_log_rates.unwrap().unwrap();
-    assert_eq!(point.workload_group_bytes_per_second.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.resource_pool_bytes_per_second.as_deref(), Some("0"));
+    assert_eq!(point.workload_group_bytes_per_second, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(point.resource_pool_bytes_per_second, Some(Counter::new(0)));
     assert!(point.instance_bytes_per_second.is_none());
     assert_eq!(io.calls.len(), 1);
     assert_eq!(io.calls[0].sql.matches("sys.dm_user_db_resource_governance").count(), 1);
@@ -77,8 +78,8 @@ fn later_limit_changes_do_not_rewrite_original_configuration_or_invalidate_retai
     );
     assert_eq!(window.verify(&changed).unwrap(), WindowVerification::Unchanged);
     assert_eq!(
-        window.configured_log_rates.unwrap().unwrap().workload_group_bytes_per_second.as_deref(),
-        Some("9007199254740993")
+        window.configured_log_rates.unwrap().unwrap().workload_group_bytes_per_second,
+        Some(Counter::new(9_007_199_254_740_993))
     );
 }
 

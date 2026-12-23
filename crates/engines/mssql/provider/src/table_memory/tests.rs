@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 #[test]
 fn one_selected_metadata_relation_preserves_exact_ids_native_units_and_fixed_layout_witness() {
     for memory in [false, true] {
@@ -67,10 +68,10 @@ async fn native_wide_zero_and_each_null_are_independent_gauges_with_no_empty_row
         let point = result.point.unwrap();
         assert!(point.is_valid());
         if column.is_none() {
-            assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(point.used_table_kibibytes.as_deref(), Some("0"));
+            assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
+            assert_eq!(point.used_table_kibibytes, Some(Counter::new(0)));
             assert_eq!(point.allocated_indexes_kibibytes, None);
-            assert_eq!(point.used_indexes_kibibytes.as_deref(), Some("4"));
+            assert_eq!(point.used_indexes_kibibytes, Some(Counter::new(4)));
         }
     }
 }

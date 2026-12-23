@@ -170,7 +170,7 @@ impl ParallelOperatorContext {
             thread_id: row.thread_id,
             kind,
             native_wait: wait.native_type.clone(),
-            wait_ms: wait.elapsed_ms.clone(),
+            wait_ms: wait.elapsed_ms.map(String::from),
             task_observed_at: after.observed_at.clone(),
             profile_observed_from: from.into(),
             profile_observed_until: until.into(),

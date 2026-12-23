@@ -418,6 +418,7 @@ fn pseudonymize(value: &mut Option<String>, kind: SensitiveKind, lookup: &StampL
 
 #[cfg(test)]
 mod tests {
+    use culprit_model::Counter;
     use std::collections::BTreeMap;
 
     use culprit_model::time::canonical_time;
@@ -459,8 +460,8 @@ mod tests {
                 database_id: "7".into(),
                 database_incarnation: secret.into(),
                 workload_group_id: None,
-                workload_group_bytes_per_second: Some("9007199254740993".into()),
-                resource_pool_bytes_per_second: Some("0".into()),
+                workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
+                resource_pool_bytes_per_second: Some(Counter::new(0)),
                 instance_bytes_per_second: None,
             })),
         })
@@ -479,7 +480,7 @@ mod tests {
             assert!(!text.contains(secret));
         }
         assert!(text.contains("9007199254740993"));
-        assert_eq!(shared.observation.as_ref().unwrap().resource_pool_bytes_per_second.as_deref(), Some("0"));
+        assert_eq!(shared.observation.as_ref().unwrap().resource_pool_bytes_per_second, Some(Counter::new(0)));
         assert_eq!(shared.context.observed_from, "2020-01-01T12:00:00Z");
         let already_shared = RedactionStamps::shared();
         let repeat = already_shared.lookup();
@@ -495,7 +496,7 @@ mod tests {
         assert!(redact_configured_log_rates(&mut foreign, &foreign_stamps.lookup()).is_err());
 
         let mut invalid = configured_log_rate_read();
-        invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some("-1".into());
+        invalid.observation.as_mut().unwrap().instance_bytes_per_second = Some(Counter::new(u64::MAX));
         let invalid_stamps = stamps_for(|record| visit_configured_log_rates(&invalid, record));
         assert!(redact_configured_log_rates(&mut invalid, &invalid_stamps.lookup()).is_err());
     }

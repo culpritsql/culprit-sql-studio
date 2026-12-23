@@ -8,6 +8,7 @@ use super::{
 use crate::capture_fixtures::current_request_work::mssql::{MssqlWorkCase, mssql_current_work_evidence};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::{MssqlAnswer, SourceReadAnswer};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::plan::NodeKind;
 use culprit_model::{
@@ -128,7 +129,7 @@ fn task(request: &ActivityRequestFocus, id: u32) -> MssqlWorkerTask {
         state: "RUNNING".into(),
         scheduler_id: Some(0),
         parent_node_id: Some(0),
-        scheduler_work_queue_count: Some("0".into()),
+        scheduler_work_queue_count: Some(Counter::new(0)),
         session_id: Some(request.original.key.session.id.parse().unwrap()),
         request_id: Some(request.original.key.request.as_ref().unwrap().id.parse().unwrap()),
         execution_context_id: Some(id),
@@ -241,7 +242,7 @@ pub fn current_execution_profile_result(
             request_id: selected.request_id,
             execution_context_id: selected.execution_context_id,
             native_type: kind.into(),
-            elapsed_ms: Some("1".into()),
+            elapsed_ms: Some(Counter::new(1)),
             scheduler_id: selected.scheduler_id,
             parent_node_id: selected.parent_node_id,
             request: selected.request.clone(),

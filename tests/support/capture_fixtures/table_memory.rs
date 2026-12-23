@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::TableMemoryCase;
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -50,18 +51,18 @@ pub fn table_memory_evidence(case: TableMemoryCase) -> (CollectionDescription, V
         _ => {}
     }
     let records = if has_row {
-        let quantity = |value: &str| match case {
+        let quantity = |value: u64| match case {
             TableMemoryCase::NativeNulls => None,
-            TableMemoryCase::Zero => Some("0".into()),
-            _ => Some(value.into()),
+            TableMemoryCase::Zero => Some(Counter::new(0)),
+            _ => Some(Counter::new(value)),
         };
         let point = MssqlTableMemory {
             table: target.clone(),
             observed_at: metadata.observed_at.clone(),
-            allocated_table_kibibytes: quantity("9007199254740993"),
-            used_table_kibibytes: quantity("10"),
-            allocated_indexes_kibibytes: quantity("0"),
-            used_indexes_kibibytes: quantity("4"),
+            allocated_table_kibibytes: quantity(9_007_199_254_740_993),
+            used_table_kibibytes: quantity(10),
+            allocated_indexes_kibibytes: quantity(0),
+            used_indexes_kibibytes: quantity(4),
         };
         vec![TelemetryRecord::Operational(culprit_core::Observation::sample(
             MSSQL_TABLE_MEMORY_SOURCE,

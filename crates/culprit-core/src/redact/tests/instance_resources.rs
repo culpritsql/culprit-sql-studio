@@ -1,4 +1,5 @@
 use crate::SnapshotDraft;
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -60,8 +61,11 @@ fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_mask
     assert_eq!(retained.source, read.source);
     assert_eq!(retained.context.bounds(), read.context.bounds());
     assert!(retained.context.native().unwrap().target.database().is_none());
-    assert_eq!(retained.observation.as_ref().unwrap().memory.physical_used_kib.as_deref(), Some("9007199254740993"));
-    assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_committed_kib.as_deref(), Some("0"));
+    assert_eq!(
+        retained.observation.as_ref().unwrap().memory.physical_used_kib,
+        Some(Counter::new(9_007_199_254_740_993))
+    );
+    assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_committed_kib, Some(Counter::new(0)));
     assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_available_kib, None);
     let public = serde_json::to_string(&shared).unwrap();
     assert!(!public.contains("INSTANCE-PRIVATE"));

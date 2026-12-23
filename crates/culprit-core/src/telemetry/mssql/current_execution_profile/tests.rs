@@ -1,5 +1,6 @@
 use super::MssqlCurrentExecutionProfilePoint;
 use crate::telemetry::{ActivityRequestFocus, current_request_work::tests as work};
+use culprit_model::Counter;
 use culprit_model::NativeIdentity;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_mssql::request_work::execution_profile::{
@@ -36,7 +37,7 @@ fn native_point() -> (NativeExecutionPoint, ActivityRequestFocus) {
         state: "RUNNING".into(),
         scheduler_id: Some(0),
         parent_node_id: Some(0),
-        scheduler_work_queue_count: Some("0".into()),
+        scheduler_work_queue_count: Some(Counter::new(0)),
         session_id: Some(42),
         request_id: Some(0),
         execution_context_id: Some(address),

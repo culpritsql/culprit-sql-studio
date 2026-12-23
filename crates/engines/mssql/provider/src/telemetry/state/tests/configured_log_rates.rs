@@ -32,8 +32,8 @@ async fn governance_configuration_is_a_separate_point_in_the_existing_identity_q
             _ => None,
         })
         .unwrap();
-    assert_eq!(point.workload_group_bytes_per_second.as_deref(), Some("9007199254740993"));
-    assert_eq!(point.resource_pool_bytes_per_second.as_deref(), Some("0"));
+    assert_eq!(point.workload_group_bytes_per_second, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(point.resource_pool_bytes_per_second, Some(Counter::new(0)));
     assert!(point.instance_bytes_per_second.is_none());
     assert!(source.verify().await.unwrap());
     assert_eq!(source.query_count(), before_finish + 1);

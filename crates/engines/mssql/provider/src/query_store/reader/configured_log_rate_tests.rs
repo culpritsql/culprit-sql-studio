@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 
 fn metadata() -> Rec {
     let original = azure_row();
@@ -57,7 +58,10 @@ async fn selected_scan_configuration_reuses_native_metadata_and_is_retained_only
         } else {
             let read = result.unwrap().unwrap();
             assert!(read.is_valid_read(true));
-            assert_eq!(read.observation.unwrap().workload_group_bytes_per_second.as_deref(), Some("9007199254740993"));
+            assert_eq!(
+                read.observation.unwrap().workload_group_bytes_per_second,
+                Some(Counter::new(9_007_199_254_740_993))
+            );
             assert!(!read.context.has_qualified_local_owner());
         }
         assert_eq!(reader.session().calls.len(), 3);

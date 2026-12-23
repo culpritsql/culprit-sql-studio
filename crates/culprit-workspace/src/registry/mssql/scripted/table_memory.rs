@@ -1,5 +1,6 @@
 use super::*;
 use capture_budgets::table_memory as bounded_budget;
+use culprit_model::Counter;
 use culprit_model::ErrorCode;
 use culprit_model::SourceState;
 use culprit_model::error_detail::CollectionStop;
@@ -48,7 +49,7 @@ async fn original_local_factory_profile_retains_exact_kibibytes_known_role_and_e
             panic!()
         };
         assert!(culprit_core::telemetry::table_memory_point_fits_source(point, &description));
-        assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
+        assert_eq!(point.allocated_table_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(table_memory_context(&description).unwrap().database_writable, Some(writable));
         assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
         assert_eq!(source.query_count(), 11);

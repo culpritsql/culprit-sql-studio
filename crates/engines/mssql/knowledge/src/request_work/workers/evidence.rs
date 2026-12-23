@@ -70,11 +70,7 @@ impl<Owner: WorkerBlockingOwner> WorkerStarvationEvidence<Owner> {
             .tasks
             .iter()
             .filter(|task| {
-                task.state == "PENDING"
-                    || task
-                        .scheduler_work_queue_count
-                        .as_deref()
-                        .is_some_and(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
+                task.state == "PENDING" || task.scheduler_work_queue_count.is_some_and(|tasks| tasks.get() > 0)
             })
             .filter_map(|task| task.scheduler_id)
             .chain(point.threadpool_waits.iter().filter_map(|wait| wait.scheduler_id))

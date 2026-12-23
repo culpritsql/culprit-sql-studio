@@ -1,10 +1,11 @@
 //! A single consistent Activity→Work→selected-profile corpus; only canonical readers produce authenticated handles.
-#[cfg(test)]
 use super::ExportedRecord;
 use super::{
     CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
     TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
+#[cfg(test)]
+use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};
 use culprit_mssql::request_work::{
@@ -132,7 +133,7 @@ pub fn current_execution_profile_relational_result(
     let work = point.work.as_mut().unwrap();
     let MssqlCurrentRequestPlan::Observed { context, plan, .. } = &mut work.current_plan else { panic!() };
     context.source_text_bytes =
-        Some(((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) * 2).to_string());
+        Some(Counter::new((case.prefix().encode_utf16().count() + SQL.encode_utf16().count()) as u64 * 2));
     context.source_text_complete = true;
     *plan = culprit_plans::redact::plan_in(
         &xml,

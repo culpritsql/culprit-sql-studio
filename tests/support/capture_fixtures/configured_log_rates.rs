@@ -1,4 +1,5 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::NativeIdentity,
@@ -15,9 +16,9 @@ pub fn configured_log_rate_evidence_cases() -> Vec<(CollectionDescription, Vec<T
         database_id: "7".into(),
         database_incarnation: "native-logical-database-guid".into(),
         workload_group_id: Some("12".into()),
-        workload_group_bytes_per_second: Some("9007199254740993".into()),
-        resource_pool_bytes_per_second: Some("0".into()),
-        instance_bytes_per_second: Some("9223372036854775807".into()),
+        workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
+        resource_pool_bytes_per_second: Some(Counter::new(0)),
+        instance_bytes_per_second: Some(Counter::new(9_223_372_036_854_775_807)),
     };
     let mut unknown = point.clone();
     unknown.workload_group_id = None;
@@ -25,7 +26,7 @@ pub fn configured_log_rate_evidence_cases() -> Vec<(CollectionDescription, Vec<T
     unknown.resource_pool_bytes_per_second = None;
     unknown.instance_bytes_per_second = None;
     let mut mixed = point.clone();
-    mixed.workload_group_bytes_per_second = Some("0".into());
+    mixed.workload_group_bytes_per_second = Some(Counter::new(0));
     mixed.resource_pool_bytes_per_second = None;
     let mut clockless = mixed.clone();
     clockless.observed_at = None;

@@ -34,7 +34,7 @@ fn point() -> MssqlWorkerStarvationPoint {
         state: "RUNNING".into(),
         scheduler_id: Some(0),
         parent_node_id: Some(0),
-        scheduler_work_queue_count: Some("1".into()),
+        scheduler_work_queue_count: Some(Counter::new(1)),
         session_id: Some(42),
         request_id: Some(0),
         execution_context_id: Some(1),
@@ -107,7 +107,7 @@ fn sessionless_threadpool_has_no_request_database_or_guessed_scheduler() {
         parent_node_id: None,
         execution_context_id: None,
         native_type: "THREADPOOL".into(),
-        elapsed_ms: Some("0".into()),
+        elapsed_ms: Some(Counter::new(0)),
         blocking_task_address: None,
         blocking_session_id: None,
         blocking_execution_context_id: None,
@@ -190,7 +190,7 @@ fn native_signed_ticks_unknown_states_and_complete_original_point_roundtrip_with
     assert_eq!(copy, point);
     assert!(copy.is_valid());
     let mut point = copy;
-    point.tasks[0].scheduler_work_queue_count = Some("0".into());
+    point.tasks[0].scheduler_work_queue_count = Some(Counter::new(0));
     let evidence = WorkerStarvationEvidence::from_point(&point).unwrap();
     assert!(evidence.impacted_schedulers.is_empty());
     assert!(evidence.contributions.iter().all(|row| row.queue_scheduler_id.is_none()));

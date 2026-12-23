@@ -1,7 +1,7 @@
 //! One selected DMV metadata row, never a hash-bucket, allocator or application-row walk.
 pub mod capture;
 use crate::operations::table_memory::{MssqlTableMemory, MssqlTableMemoryMetadata, TableMemoryCoverage};
-use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_counter, text};
+use crate::row::{NativeRow, integer, invalid_data, optional_boolean, optional_count, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::time::canonical_time;
@@ -133,10 +133,10 @@ pub async fn read(
     let memory = MssqlTableMemory {
         table: target.clone(),
         observed_at: selected.metadata.observed_at.clone(),
-        allocated_table_kibibytes: optional_counter(row, "memory_allocated_for_table_kb")?,
-        used_table_kibibytes: optional_counter(row, "memory_used_by_table_kb")?,
-        allocated_indexes_kibibytes: optional_counter(row, "memory_allocated_for_indexes_kb")?,
-        used_indexes_kibibytes: optional_counter(row, "memory_used_by_indexes_kb")?,
+        allocated_table_kibibytes: optional_count(row, "memory_allocated_for_table_kb")?,
+        used_table_kibibytes: optional_count(row, "memory_used_by_table_kb")?,
+        allocated_indexes_kibibytes: optional_count(row, "memory_allocated_for_indexes_kb")?,
+        used_indexes_kibibytes: optional_count(row, "memory_used_by_indexes_kb")?,
     };
     if !memory.is_valid() {
         return Err(invalid_data());
@@ -146,13 +146,13 @@ pub async fn read(
         Some(memory)
     } else {
         if [
-            &memory.allocated_table_kibibytes,
-            &memory.used_table_kibibytes,
-            &memory.allocated_indexes_kibibytes,
-            &memory.used_indexes_kibibytes,
+            memory.allocated_table_kibibytes,
+            memory.used_table_kibibytes,
+            memory.allocated_indexes_kibibytes,
+            memory.used_indexes_kibibytes,
         ]
         .into_iter()
-        .any(Option::is_some)
+        .any(|value| value.is_some())
         {
             return Err(invalid_data());
         }

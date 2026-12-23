@@ -1,9 +1,10 @@
 //! Native log-rate projections have a common column roster.
-use crate::row::{NativeRow, integer, invalid_data, optional_integer, optional_text};
+use crate::row::{NativeRow, fits_bigint, integer, invalid_data, optional_count, optional_integer, optional_text};
 use crate::{
     facts::{MssqlFact, snapshot::SnapshotSample},
     operations::current::points::CurrentPoint,
 };
+use culprit_model::Counter;
 use culprit_model::{
     EngineId, Error, OwnerVisitor, OwnerWalkResult, Result, StateSourceCoverage, locate_error,
     plan::digest,
@@ -45,19 +46,14 @@ impl ConfiguredLogRateLimits {
         let database_id = database_id(integer(row, "configured_log_database_id")?)?;
         let workload_group_id =
             optional_integer(row, "configured_log_group_id")?.map(narrow_id).transpose()?.map(|id| id.to_string());
-        let counter = |column| -> Result<Option<String>> {
-            optional_integer(row, column)?
-                .map(|value| u64::try_from(value).map(|count| count.to_string()).map_err(|_| invalid_data()))
-                .transpose()
-        };
         let point = Self {
             observed_at: optional_text(row, clock)?.map(|at| canonical_time(&at)).transpose()?,
             database_id: database_id.to_string(),
             database_incarnation: database_incarnation.to_owned(),
             workload_group_id,
-            workload_group_bytes_per_second: counter("configured_log_workload_group")?,
-            resource_pool_bytes_per_second: counter("configured_log_resource_pool")?,
-            instance_bytes_per_second: counter("configured_log_instance")?,
+            workload_group_bytes_per_second: optional_count(row, "configured_log_workload_group")?,
+            resource_pool_bytes_per_second: optional_count(row, "configured_log_resource_pool")?,
+            instance_bytes_per_second: optional_count(row, "configured_log_instance")?,
         };
         point.is_valid().then_some(point).ok_or_else(invalid_data)
     }
@@ -81,9 +77,9 @@ pub struct ConfiguredLogRateLimits {
     /// Original logical database incarnation; an endpoint or a local numeric ID cannot replace it.
     pub database_incarnation: String,
     pub workload_group_id: Option<String>,
-    pub workload_group_bytes_per_second: Option<String>,
-    pub resource_pool_bytes_per_second: Option<String>,
-    pub instance_bytes_per_second: Option<String>,
+    pub workload_group_bytes_per_second: Option<Counter>,
+    pub resource_pool_bytes_per_second: Option<Counter>,
+    pub instance_bytes_per_second: Option<Counter>,
 }
 
 impl CurrentPoint for ConfiguredLogRateLimits {
@@ -116,12 +112,12 @@ impl ConfiguredLogRateLimits {
             && !self.database_incarnation.chars().any(char::is_control)
             && self.workload_group_id.as_deref().is_none_or(|id| native_integer(id, i32::MAX as u64).is_some())
             && [
-                &self.workload_group_bytes_per_second,
-                &self.resource_pool_bytes_per_second,
-                &self.instance_bytes_per_second,
+                self.workload_group_bytes_per_second,
+                self.resource_pool_bytes_per_second,
+                self.instance_bytes_per_second,
             ]
             .into_iter()
-            .all(|value| value.as_deref().is_none_or(|value| native_integer(value, i64::MAX as u64).is_some()))
+            .all(fits_bigint)
     }
 
     pub fn key(&self) -> Result<String> {

@@ -2,6 +2,7 @@
 
 use culprit_core::telemetry::MssqlDiagnosticSignal;
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql_portable::capture::{MssqlDataset, MssqlQuestion};
 
 use super::*;
@@ -97,9 +98,9 @@ async fn one_native_stream_preserves_exact_components_and_full_eight_query_roste
     else {
         panic!()
     };
-    assert_eq!(point.current_max_log_rate_bps, "9007199254740993");
-    assert_eq!(point.catchup_rate_bps, "0");
-    assert_eq!(point.catchup_distance_bytes, i64::MAX.to_string());
+    assert_eq!(point.current_max_log_rate_bps, Counter::new(9_007_199_254_740_993));
+    assert_eq!(point.catchup_rate_bps, Counter::new(0));
+    assert_eq!(point.catchup_distance_bytes, Counter::new(i64::MAX as u64));
     assert!(point.replica_id.is_none());
     assert!(point.role_desc.is_none());
     assert!(point.last_reported_time_without_offset.is_none());

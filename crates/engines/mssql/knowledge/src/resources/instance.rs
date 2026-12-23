@@ -1,5 +1,7 @@
 //! One native shared-instance resource point. Acquisition, admission and historical attribution remain separate.
+use crate::row::fits_bigint;
 use crate::{facts::MssqlFact, operations::current::points::CurrentPoint};
+use culprit_model::Counter;
 use culprit_model::{Error, Result, SharedResourceKind, StateSourceCoverage, plan::digest, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, ObservationReadContext};
 use serde::{Deserialize, Serialize};
@@ -40,10 +42,10 @@ pub struct MssqlInstanceSchedulerPoint {
     /// VISIBLE ONLINE rows within that original bounded prefix.
     pub observed_rows: u32,
     pub unknown_values: u32,
-    pub runnable_tasks: Option<String>,
-    pub worker_queue: Option<String>,
+    pub runnable_tasks: Option<Counter>,
+    pub worker_queue: Option<Counter>,
     /// Schedulers reporting failed_to_create_worker, not a count of worker-creation attempts.
-    pub failed_worker_creations: Option<String>,
+    pub failed_worker_creations: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -60,11 +62,11 @@ pub struct MssqlInstanceMemoryPoint {
     pub process_virtual_low: Option<bool>,
     pub system_low: Option<bool>,
     /// Native KB, retained as exact whole KiB without f64 conversion or a database attribution.
-    pub physical_used_kib: Option<String>,
-    pub virtual_committed_kib: Option<String>,
-    pub virtual_available_kib: Option<String>,
-    pub system_total_kib: Option<String>,
-    pub system_available_kib: Option<String>,
+    pub physical_used_kib: Option<Counter>,
+    pub virtual_committed_kib: Option<Counter>,
+    pub virtual_available_kib: Option<Counter>,
+    pub system_total_kib: Option<Counter>,
+    pub system_available_kib: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -74,9 +76,9 @@ pub struct MssqlInstanceMemoryPoint {
 pub struct MssqlPendingIoPoint {
     pub observed_rows: u32,
     pub unknown_flags: u32,
-    pub os_pending: Option<String>,
+    pub os_pending: Option<Counter>,
     /// OS-completed requests awaiting SQL Server completion, separate from OS-pending work.
-    pub completion_pending: Option<String>,
+    pub completion_pending: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -90,7 +92,7 @@ pub struct MssqlIoWaitPoint {
     pub observed_rows: u32,
     pub unknown_durations: u32,
     /// Current native task wait, including signal wait. This is not storage service time or request duration.
-    pub longest_wait_ms: Option<String>,
+    pub longest_wait_ms: Option<Counter>,
 }
 
 impl CurrentPoint for MssqlInstanceResourceObservation {
@@ -142,18 +144,14 @@ impl MssqlInstanceResourceObservation {
                 .unknown_types
                 .checked_add(self.io_waits.observed_rows)
                 .is_some_and(|rows| rows <= self.io_waits.population_rows)
-            && self.exact_values().into_iter().all(|value| value.is_none_or(valid_native_count))
-            && self.schedulers.failed_worker_creations.as_deref().is_none_or(|value| {
-                native_count(value).is_some_and(|value| value <= u64::from(self.schedulers.observed_rows))
+            && self.exact_values().into_iter().all(fits_bigint)
+            && self
+                .schedulers
+                .failed_worker_creations
+                .is_none_or(|schedulers| schedulers.get() <= u64::from(self.schedulers.observed_rows))
+            && self.pending_io.os_pending.zip(self.pending_io.completion_pending).is_none_or(|(os, completed)| {
+                os.get().checked_add(completed.get()) == Some(u64::from(self.pending_io.observed_rows))
             })
-            && match (self.pending_io.os_pending.as_deref(), self.pending_io.completion_pending.as_deref()) {
-                (Some(os), Some(completed)) => {
-                    native_count(os).zip(native_count(completed)).is_some_and(|(os, completed)| {
-                        os.checked_add(completed) == Some(u64::from(self.pending_io.observed_rows))
-                    })
-                }
-                _ => true,
-            }
             && (self.io_waits.observed_rows > 0 || self.io_waits.longest_wait_ms.is_none())
     }
 
@@ -202,19 +200,19 @@ impl MssqlInstanceResourceObservation {
                 .is_some_and(|bounds| bounds.contains(&self.observed_at))
     }
 
-    fn exact_values(&self) -> [Option<&str>; 11] {
+    fn exact_values(&self) -> [Option<Counter>; 11] {
         [
-            self.schedulers.runnable_tasks.as_deref(),
-            self.schedulers.worker_queue.as_deref(),
-            self.schedulers.failed_worker_creations.as_deref(),
-            self.memory.physical_used_kib.as_deref(),
-            self.memory.virtual_committed_kib.as_deref(),
-            self.memory.virtual_available_kib.as_deref(),
-            self.memory.system_total_kib.as_deref(),
-            self.memory.system_available_kib.as_deref(),
-            self.pending_io.os_pending.as_deref(),
-            self.pending_io.completion_pending.as_deref(),
-            self.io_waits.longest_wait_ms.as_deref(),
+            self.schedulers.runnable_tasks,
+            self.schedulers.worker_queue,
+            self.schedulers.failed_worker_creations,
+            self.memory.physical_used_kib,
+            self.memory.virtual_committed_kib,
+            self.memory.virtual_available_kib,
+            self.memory.system_total_kib,
+            self.memory.system_available_kib,
+            self.pending_io.os_pending,
+            self.pending_io.completion_pending,
+            self.io_waits.longest_wait_ms,
         ]
     }
 }
@@ -243,12 +241,6 @@ impl InstanceResourceRead {
     }
 }
 
-fn native_count(value: &str) -> Option<u64> {
-    value.parse::<u64>().ok().filter(|number| *number <= i64::MAX as u64 && number.to_string() == value)
-}
-fn valid_native_count(value: &str) -> bool {
-    native_count(value).is_some()
-}
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

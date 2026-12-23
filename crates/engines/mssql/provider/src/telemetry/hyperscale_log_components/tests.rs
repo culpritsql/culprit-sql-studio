@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 pub(crate) fn layout_row() -> Rec {
     Rec::of(&[
         ("edition", Val::Int(5)),
@@ -55,8 +56,8 @@ fn the_admitted_native_layout_rejects_late_database_and_value_mutations() {
         culprit_model::DatabaseIdentity::server(culprit_mssql_knowledge::ID, "app", "fixture.invalid", 1433, None);
     database.incarnation = Some("original-database".into());
     let original = layout.component(&native_row(), &database).unwrap();
-    assert_eq!(original.current_max_log_rate_bps, "9007199254740993");
-    assert_eq!(original.catchup_rate_bps, "0");
+    assert_eq!(original.current_max_log_rate_bps, Counter::new(9_007_199_254_740_993));
+    assert_eq!(original.catchup_rate_bps, Counter::new(0));
     assert!(original.replica_id.is_none());
     for (field, value) in [
         ("database_id", Val::Int(6)),

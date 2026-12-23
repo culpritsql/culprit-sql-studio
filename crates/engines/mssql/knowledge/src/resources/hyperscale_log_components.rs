@@ -1,5 +1,7 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
-use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_text, require_primary, text};
+use crate::row::{
+    NativeRow, count, fits_bigint, integer, invalid_data, optional_counter, optional_text, require_primary, text,
+};
 use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
@@ -125,9 +127,9 @@ impl Layout {
             component_id: text(row, "component_id")?,
             role: crate::row::narrow::<u8>(integer(row, "role")?)?,
             role_desc: optional_text(row, "role_desc")?,
-            current_max_log_rate_bps: integer(row, "current_max_log_rate_bps")?.to_string(),
-            catchup_rate_bps: integer(row, "catchup_rate_bps")?.to_string(),
-            catchup_distance_bytes: integer(row, "catchup_distance_bytes")?.to_string(),
+            current_max_log_rate_bps: count(row, "current_max_log_rate_bps")?,
+            catchup_rate_bps: count(row, "catchup_rate_bps")?,
+            catchup_distance_bytes: count(row, "catchup_distance_bytes")?,
             last_reported_time_without_offset: optional_text(row, "last_reported_time_without_offset")?,
         };
         point.fits_database(database).then_some(point).ok_or_else(invalid_data)
@@ -148,9 +150,9 @@ pub struct HyperscaleLogComponent {
     /// Native tinyint; future/unknown roles stay numeric and never establish membership.
     pub role: u8,
     pub role_desc: Option<String>,
-    pub current_max_log_rate_bps: String,
-    pub catchup_rate_bps: String,
-    pub catchup_distance_bytes: String,
+    pub current_max_log_rate_bps: Counter,
+    pub catchup_rate_bps: Counter,
+    pub catchup_distance_bytes: Counter,
     /// Native datetime has no offset. It is not compared with acquisition UTC or a wait incident.
     pub last_reported_time_without_offset: Option<String>,
 }
@@ -169,9 +171,9 @@ impl HyperscaleLogComponent {
                 .role_desc
                 .as_deref()
                 .is_none_or(|name| name.encode_utf16().count() <= 60 && !name.chars().any(char::is_control))
-            && [&self.current_max_log_rate_bps, &self.catchup_rate_bps, &self.catchup_distance_bytes]
+            && [self.current_max_log_rate_bps, self.catchup_rate_bps, self.catchup_distance_bytes]
                 .into_iter()
-                .all(|value| bounded_integer(value, i64::MAX as u64).is_some())
+                .all(|value| fits_bigint(Some(value)))
             && self
                 .last_reported_time_without_offset
                 .as_deref()
@@ -354,19 +356,19 @@ fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
             SectionValue::new(
                 "current_max_log_rate_bps",
                 message!("view.hyperscale_log_components.field.limit"),
-                rate(&point.current_max_log_rate_bps),
+                rate(point.current_max_log_rate_bps),
             ),
             SectionValue::new(
                 "catchup_rate_bps",
                 message!("view.hyperscale_log_components.field.rate"),
-                rate(&point.catchup_rate_bps),
+                rate(point.catchup_rate_bps),
             ),
             SectionValue::new(
                 "catchup_distance_bytes",
                 message!("view.hyperscale_log_components.field.distance"),
                 message!(
                     "view.hyperscale_log_components.bytes",
-                    value = MessageValue::Digits(point.catchup_distance_bytes.clone())
+                    value = MessageValue::Digits(point.catchup_distance_bytes.into())
                 ),
             ),
         ],
@@ -375,8 +377,8 @@ fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
     }
 }
 
-fn rate(value: &str) -> Message {
-    message!("view.hyperscale_log_components.rate", value = MessageValue::Digits(value.to_owned()))
+fn rate(value: Counter) -> Message {
+    message!("view.hyperscale_log_components.rate", value = MessageValue::Digits(value.into()))
 }
 
 fn role(role: u8) -> Message {

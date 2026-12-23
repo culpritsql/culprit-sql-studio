@@ -70,7 +70,7 @@ async fn owned_selected_table_memory_is_real_factory_data_and_old_object_identit
         assert!(point.used_table_kibibytes.is_some());
         assert!(point.allocated_indexes_kibibytes.is_some());
         assert!(point.used_indexes_kibibytes.is_some());
-        assert!(point.allocated_table_kibibytes.as_deref().is_some_and(|value| value != "0"));
+        assert!(point.allocated_table_kibibytes.is_some_and(|value| value.get() > 0));
         assert_eq!(captured.manifest.source_queries, 11);
         assert_eq!(captured.manifest.status, CollectionStatus::Complete);
         assert_eq!(captured.manifest.request.budget.max_queries, 12);

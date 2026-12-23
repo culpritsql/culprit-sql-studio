@@ -2,6 +2,7 @@ use super::{CapturedOperationalRead, CollectionDescription, SourceState, StateSo
 use crate::analysis::memory_clerks::captured_coverage;
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::plan::digest;
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
@@ -118,7 +119,7 @@ fn component_scope_role_clock_body_and_original_position_are_never_repaired() {
                 else {
                     panic!()
                 };
-                point.catchup_distance_bytes = "1".into();
+                point.catchup_distance_bytes = Counter::new(1);
             }
             "ordinal" => changed.origin.positions[0].row_ordinal = 1,
             "digest" => changed.origin.positions[0].payload_sha256 = digest(b"replacement"),

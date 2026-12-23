@@ -1,4 +1,5 @@
 use crate::telemetry::SourceObservation;
+use culprit_model::Counter;
 
 use super::{CollectionDescription, Result, table_memory_from_original};
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
@@ -33,10 +34,10 @@ fn original() -> (CollectionDescription, crate::Observation) {
     let point = MssqlTableMemory {
         table: target.clone(),
         observed_at: metadata.observed_at.clone(),
-        allocated_table_kibibytes: Some("9007199254740993".into()),
-        used_table_kibibytes: Some("0".into()),
+        allocated_table_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        used_table_kibibytes: Some(Counter::new(0)),
         allocated_indexes_kibibytes: None,
-        used_indexes_kibibytes: Some("4".into()),
+        used_indexes_kibibytes: Some(Counter::new(4)),
     };
     let row = crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
@@ -135,7 +136,7 @@ fn each_native_null_is_unknown_while_real_zero_is_still_zero() {
     else {
         panic!()
     };
-    point.used_table_kibibytes = Some("0".into());
+    point.used_table_kibibytes = Some(Counter::new(0));
     assert_eq!(report(&source, &[&row], true).unwrap().metrics[1].text.as_deref(), Some("0"));
 }
 #[test]

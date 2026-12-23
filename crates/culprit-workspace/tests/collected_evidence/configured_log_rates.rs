@@ -54,6 +54,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
                     point.resource_pool_bytes_per_second,
                     point.instance_bytes_per_second,
                 ]
+                .map(|limit| limit.map(String::from))
             );
         }
     }

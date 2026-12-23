@@ -1,6 +1,7 @@
 use super::{CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
@@ -43,17 +44,15 @@ fn row(point: HyperscaleLogComponent) -> crate::Observation {
     )
 }
 #[test]
-fn exact_signed_native_values_and_independent_offset_free_report_clock_survive_roundtrip() {
+fn exact_native_values_and_independent_offset_free_report_clock_survive_roundtrip() {
     let original = point();
     assert!(original.is_valid());
     let restored: HyperscaleLogComponent = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(restored, original);
-    for value in ["-1", "01", "+1", "1.0", "9223372036854775808"] {
-        let mut changed = point();
-        changed.catchup_distance_bytes = value.into();
-        assert!(!changed.is_valid());
-    }
     let mut changed = point();
+    changed.catchup_distance_bytes = Counter::new(i64::MAX as u64 + 1);
+    assert!(!changed.is_valid());
+    changed = point();
     changed.last_reported_time_without_offset = Some("2026-11-18T12:00:00.003Z".into());
     assert!(!changed.is_valid());
     changed.last_reported_time_without_offset = None;
@@ -92,7 +91,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     else {
         panic!()
     };
-    changed_point.catchup_distance_bytes = "1".into();
+    changed_point.catchup_distance_bytes = Counter::new(1);
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     let mut foreign = source.clone();
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };

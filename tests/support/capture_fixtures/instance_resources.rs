@@ -1,5 +1,6 @@
 use super::{CollectionDescription, SourceObservation, TelemetryRecord};
 use crate::capture_fixtures::memory_clerks::{MemoryClerkCase, memory_clerk_evidence};
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage, native_counters::NativeCounterSet, plan::digest,
     runtime_measurement::MeasurementValue,
@@ -78,9 +79,9 @@ pub fn instance_resource_evidence(case: InstanceResourceCase) -> (CollectionDesc
     match case {
         InstanceResourceCase::Exact | InstanceResourceCase::Denied => (),
         InstanceResourceCase::Zero => {
-            point.memory.physical_used_kib = Some("0".into());
-            point.memory.system_total_kib = Some("0".into());
-            point.memory.system_available_kib = Some("0".into());
+            point.memory.physical_used_kib = Some(Counter::new(0));
+            point.memory.system_total_kib = Some(Counter::new(0));
+            point.memory.system_available_kib = Some(Counter::new(0));
         }
         InstanceResourceCase::Unreported => {
             point.memory.physical_used_kib = None;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
+use culprit_model::Counter;
 use culprit_mssql::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE;
 use culprit_protocol::{CollectionStatus, CollectionTarget, SourceShutdown};
 
@@ -45,7 +46,7 @@ async fn component_conversion_refuses_rebound_body_namespace_and_ordinal_without
                 else {
                     panic!()
                 };
-                point.catchup_distance_bytes = "1".into();
+                point.catchup_distance_bytes = Counter::new(1);
             }
             "ordinal" => completed.row_ordinals[0] = 2,
             "namespace" => {

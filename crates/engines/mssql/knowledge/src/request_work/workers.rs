@@ -4,6 +4,7 @@ use super::{
     participant::RequestObservation,
     task_space::{TaskRequestCheck, TaskRequestContext},
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, NativeActivityIdentity, Result, SharedResourceIdentity, SharedResourceKind, plan::digest,
     time::ObservationBounds,
@@ -157,7 +158,7 @@ pub struct MssqlWorkerWait {
     pub execution_context_id: Option<u32>,
     pub native_type: String,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub elapsed_ms: Option<String>,
+    pub elapsed_ms: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub request_id: Option<u32>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -178,7 +179,6 @@ impl MssqlWorkerWait {
         address(&self.task_address)
             && !self.native_type.is_empty()
             && self.native_type.len() <= 60
-            && self.elapsed_ms.as_deref().is_none_or(counter)
             && self.blocking_task_address.as_deref().is_none_or(native_address)
             && self.request.as_ref().is_none_or(|request| {
                 request.is_valid()
@@ -202,7 +202,7 @@ pub struct MssqlWorkerTask {
     #[serde(deserialize_with = "Option::deserialize")]
     pub parent_node_id: Option<u32>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub scheduler_work_queue_count: Option<String>,
+    pub scheduler_work_queue_count: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub session_id: Option<i16>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -222,7 +222,6 @@ impl MssqlWorkerTask {
         address(&self.address)
             && !self.state.is_empty()
             && self.state.len() <= 60
-            && self.scheduler_work_queue_count.as_deref().is_none_or(counter)
             && self.worker.as_ref().is_none_or(MssqlWorkerBinding::is_valid)
             && self.wait.as_ref().is_none_or(|wait| {
                 wait.is_valid()
@@ -392,9 +391,6 @@ impl<Request: WorkerRequestObservation> MssqlWorkerStarvationPoint<Request> {
     }
 }
 
-fn counter(value: &str) -> bool {
-    value.parse::<u64>().is_ok_and(|number| number.to_string() == value)
-}
 fn native_ticks(value: &str) -> bool {
     value.parse::<i64>().is_ok_and(|number| number.to_string() == value)
 }
@@ -465,7 +461,7 @@ mod tests {
             state: state.into(),
             scheduler_id: Some(0),
             parent_node_id: Some(0),
-            scheduler_work_queue_count: Some("1".into()),
+            scheduler_work_queue_count: Some(Counter::new(1)),
             session_id: Some(42),
             request_id: Some(0),
             execution_context_id: Some(0),
@@ -524,7 +520,7 @@ mod tests {
                 session_id: Some(42),
                 execution_context_id: Some(0),
                 native_type: "THREADPOOL".into(),
-                elapsed_ms: Some("100".into()),
+                elapsed_ms: Some(Counter::new(100)),
                 request_id: Some(0),
                 scheduler_id: Some(0),
                 parent_node_id: Some(0),

@@ -1,5 +1,6 @@
 //! The owner qualifies a selected table's original clock, scope and exact XTP gauges.
 use super::{MSSQL_TABLE_MEMORY_SOURCE, MssqlTableMemory, MssqlTableMemoryMetadata};
+use culprit_model::Counter;
 use culprit_model::{
     Error, ErrorCode, LocalizedText, Metric, Result, SourceId, SourceOutcome, SourceState, StateSourceCoverage,
     catalog_key, format,
@@ -81,10 +82,10 @@ impl<'a> TableMemoryRead<'a> {
         let metrics = point
             .map(|point| {
                 vec![
-                    quantity(catalog_key!("view.table_memory.allocated_table"), &point.allocated_table_kibibytes),
-                    quantity(catalog_key!("view.table_memory.used_table"), &point.used_table_kibibytes),
-                    quantity(catalog_key!("view.table_memory.allocated_indexes"), &point.allocated_indexes_kibibytes),
-                    quantity(catalog_key!("view.table_memory.used_indexes"), &point.used_indexes_kibibytes),
+                    quantity(catalog_key!("view.table_memory.allocated_table"), point.allocated_table_kibibytes),
+                    quantity(catalog_key!("view.table_memory.used_table"), point.used_table_kibibytes),
+                    quantity(catalog_key!("view.table_memory.allocated_indexes"), point.allocated_indexes_kibibytes),
+                    quantity(catalog_key!("view.table_memory.used_indexes"), point.used_indexes_kibibytes),
                 ]
             })
             .unwrap_or_default();
@@ -133,10 +134,10 @@ pub fn unavailable(reason: &Message) -> TableMemoryReport {
         ],
     }
 }
-fn quantity(key: CatalogKey<'_>, value: &Option<String>) -> Metric {
+fn quantity(key: CatalogKey<'_>, value: Option<Counter>) -> Metric {
     Metric::said_text(
         key,
-        value.as_ref().map(|value| format::digits(value.clone())).unwrap_or_else(|| t!("view.table_memory.unknown")),
+        value.map(|value| format::digits(value.into())).unwrap_or_else(|| t!("view.table_memory.unknown")),
     )
 }
 fn invalid() -> Error {

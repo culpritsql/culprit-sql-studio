@@ -1,5 +1,6 @@
 use super::super::{CollectionDescription, SnapshotDataset};
 use crate::telemetry::{ExportedRecord, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, CaptureRevision, SourceContinuity, StateSourceCoverage};
@@ -14,8 +15,8 @@ fn point() -> ConfiguredLogRateLimits {
         database_id: "7".into(),
         database_incarnation: "original-logical-guid".into(),
         workload_group_id: Some("12".into()),
-        workload_group_bytes_per_second: Some("9007199254740993".into()),
-        resource_pool_bytes_per_second: Some("0".into()),
+        workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
+        resource_pool_bytes_per_second: Some(Counter::new(0)),
         instance_bytes_per_second: None,
     }
 }
@@ -85,11 +86,9 @@ fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation()
     assert!(original.is_valid());
     let restored: ConfiguredLogRateLimits = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
     assert_eq!(restored, original);
-    for invalid in ["-1", "01", "+1", "1.0", "9223372036854775808"] {
-        let mut changed = original.clone();
-        changed.workload_group_bytes_per_second = Some(invalid.into());
-        assert!(!changed.is_valid());
-    }
+    let mut changed = original;
+    changed.workload_group_bytes_per_second = Some(Counter::new(i64::MAX as u64 + 1));
+    assert!(!changed.is_valid());
 }
 
 #[test]
@@ -122,7 +121,7 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
     else {
         panic!()
     };
-    changed_point.resource_pool_bytes_per_second = Some("1".into());
+    changed_point.resource_pool_bytes_per_second = Some(Counter::new(1));
     assert!(reference.validate_canonical_record(&source, &changed).is_err());
     for (incarnation, at) in
         [("recreated-native-database", "2020-01-01T12:00:00Z"), ("original-logical-guid", "2020-01-01T12:00:02Z")]
