@@ -17,7 +17,7 @@ use culprit_model::plan::{
     INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, PlanKind, PlanNode, PlanPurpose, PlanWarning,
     PortablePlan as Plan,
 };
-use culprit_model::sql::{clean_identifier, split_top_level_and as top_level_and};
+use culprit_model::sql::clean_identifier;
 use culprit_model::{
     CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanPolicy, PortablePlanRule, catalog_key,
     t,
@@ -26,7 +26,6 @@ use culprit_model::{
 mod assessment;
 pub use assessment::{PlanAssessment, assess_in};
 mod catalog;
-mod conversions;
 mod growth;
 mod index;
 mod index_parent;
@@ -44,15 +43,12 @@ use catalog::table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, DATABASE_MAXDOP, LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES,
 };
-pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
 use index::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
 use predicates::*;
-pub use predicates::{MismatchAdvice, mismatch_fix};
 use query::*;
 use statistics::*;
-pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};
 
 pub use culprit_model::plan::{
     InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, fixed_filtered_guess,

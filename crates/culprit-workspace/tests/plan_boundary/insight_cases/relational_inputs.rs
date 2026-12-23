@@ -863,7 +863,7 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
         ),
     ] {
         let plan = counterpart_plan(expression);
-        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+        let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
         let advice = MismatchAdvice::from_evidence(&evidence);
         let MismatchAdvice::TableValuedParameterCounterpart {
             input,
@@ -914,7 +914,7 @@ fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_conse
                 plan.root.children[1].op = "Index Seek".into();
             });
         }
-        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+        let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
         assert_eq!(evidence.effect(), effect);
         let summary = t!(
             "insight.implicit_conversion.summary_tvp_counterpart",
@@ -998,7 +998,7 @@ fn the_complete_native_as_reference_must_be_plain_and_belong_to_the_same_tvp() {
 }
 
 fn has_counterpart_advice(plan: &Plan) -> bool {
-    conversion_evidence_in(crate::plan_boundary::portable_input(plan)).is_some_and(|evidence| {
+    conversion_evidence(plan.portable(), &MSSQL_POLICY).is_some_and(|evidence| {
         matches!(MismatchAdvice::from_evidence(&evidence), MismatchAdvice::TableValuedParameterCounterpart { .. })
     })
 }

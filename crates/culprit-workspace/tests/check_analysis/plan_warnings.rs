@@ -752,7 +752,7 @@ fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_engli
             report.findings.iter().find(|finding| finding.id == "plan-warnings:implicit-conversion:r.email").unwrap();
         assert_eq!(
             finding.fix.as_ref().unwrap().summary,
-            culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)"))
+            culprit_mssql_portable::plan::mismatch_fix(Some("r.email"), Some("nvarchar(64)"))
         );
         assert_eq!(finding.verify, vec![culprit_model::t!("check.plan_warnings.verify.rescan")]);
     }
@@ -816,7 +816,7 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
                 )));
             } else {
                 assert_eq!(finding.id, "plan-warnings:implicit-conversion:r.email");
-                assert_eq!(fix, &culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(64)")));
+                assert_eq!(fix, &culprit_mssql_portable::plan::mismatch_fix(Some("r.email"), Some("nvarchar(64)")));
             }
         }
     }
@@ -915,14 +915,8 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             }
             _ => unreachable!(),
         }
-        let evidence = {
-            let plan: &culprit_portable_roster::BuiltinPlan = plan;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-            let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
-            culprit_plans::insights::conversion_evidence_in(
-                culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
-            )
-        };
+        let evidence =
+            culprit_mssql_portable::plan::conversion_evidence(plan.portable(), &culprit_mssql_portable::PLAN_POLICY);
         let expected = evidence
             .as_ref()
             .filter(|evidence| evidence.has_native_warning())
@@ -1026,7 +1020,7 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
             );
             assert_eq!(
                 finding.fix.as_ref().unwrap().summary,
-                culprit_plans::insights::mismatch_fix(Some("r.email"), Some("nvarchar(128)"))
+                culprit_mssql_portable::plan::mismatch_fix(Some("r.email"), Some("nvarchar(128)"))
             );
             let mut queries: Vec<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
             queries.sort_unstable();
@@ -1114,16 +1108,12 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                     plan.root.children[1].op = "Index Seek".into();
                 });
             }
-            let evidence = {
-                let plan: &culprit_portable_roster::BuiltinPlan = plan;
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
-                let view = culprit_portable_roster::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::insights::conversion_evidence_in(
-                    culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
-                )
-            }
+            let evidence = culprit_mssql_portable::plan::conversion_evidence(
+                plan.portable(),
+                &culprit_mssql_portable::PLAN_POLICY,
+            )
             .unwrap();
-            let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
+            let advice = culprit_mssql_portable::plan::MismatchAdvice::from_evidence(&evidence);
             (
                 advice.fix(Some(evidence.column()), Some(evidence.target())),
                 advice.summary().unwrap(),

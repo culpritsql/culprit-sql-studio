@@ -5,6 +5,10 @@ use crate::plan_capture::fixture::{
 use culprit_model::plan::PlanWarning;
 use culprit_model::plan::facts::{RelationalInputKind as Kind, RelationalInputProvenance as Provenance};
 use culprit_model::t;
+use culprit_mssql_portable::{
+    PLAN_POLICY,
+    plan::{MismatchAdvice, conversion_evidence, mismatch_fix},
+};
 
 mod apply;
 mod cte;
@@ -172,7 +176,7 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
         let insight =
             insights(&plan).into_iter().find(|insight| insight.rule.as_str() == "implicit-conversion").unwrap();
-        assert_eq!(insight.fix, culprit_plans::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
+        assert_eq!(insight.fix, mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
     }
     let read = crate::plan_capture::fixture::test_read_context("app");
     let healthy = "[r].[id]=CONVERT_IMPLICIT(nvarchar(64),[@needle],0)";
@@ -200,7 +204,7 @@ fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_refere
         let expected = if qualified {
             t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")
         } else {
-            culprit_plans::insights::mismatch_fix(Some("@Rows.id"), Some("nvarchar(64)"))
+            mismatch_fix(Some("@Rows.id"), Some("nvarchar(64)"))
         };
         assert_eq!(insight.fix, expected, "{suffix}");
     }
@@ -227,12 +231,9 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
-        )
-        .unwrap();
+        let evidence = conversion_evidence(&plan, &PLAN_POLICY).unwrap();
         assert_eq!(evidence.node().unwrap().id, 2);
-        let advice = culprit_plans::insights::MismatchAdvice::from_evidence(&evidence);
+        let advice = MismatchAdvice::from_evidence(&evidence);
         assert_eq!(
             advice.fix(Some(evidence.column()), Some(evidence.target())),
             t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id")
@@ -255,24 +256,18 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     for read in [None, Some(crate::plan_capture::fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());
-        let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
-        )
-        .unwrap();
+        let evidence = conversion_evidence(&plan, &PLAN_POLICY).unwrap();
         assert!(!matches!(
-            culprit_plans::insights::MismatchAdvice::from_evidence(&evidence),
-            culprit_plans::insights::MismatchAdvice::TableValuedParameterCounterpart { .. }
+            MismatchAdvice::from_evidence(&evidence),
+            MismatchAdvice::TableValuedParameterCounterpart { .. }
         ));
     }
     let read = crate::plan_capture::fixture::test_read_context("app");
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[@needle]";
     let plan = parse(SQL, &native_counterpart_join(scalar, scalar), Some(&read));
-    let evidence = culprit_plans::insights::conversion_evidence_in(
-        culprit_plans::insights::PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap(),
-    )
-    .unwrap();
+    let evidence = conversion_evidence(&plan, &PLAN_POLICY).unwrap();
     assert_eq!(
-        culprit_plans::insights::MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),
-        culprit_plans::insights::mismatch_fix(Some("i.id"), Some("nvarchar(64)"))
+        MismatchAdvice::from_evidence(&evidence).fix(Some("i.id"), Some("nvarchar(64)")),
+        mismatch_fix(Some("i.id"), Some("nvarchar(64)"))
     );
 }

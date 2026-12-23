@@ -8,7 +8,7 @@ use culprit_model::plan::{
 };
 use culprit_model::{EngineId, EngineOwners, Result};
 
-use super::{ConversionEvidence, PlanInput, conversion_evidence_in, parallelism, table_gone, with_owner};
+use super::{PlanInput, parallelism, table_gone, with_owner};
 use crate::PlanScope;
 
 pub struct PlanAssessment<'a> {
@@ -48,10 +48,6 @@ impl<'a> PlanAssessment<'a> {
 
     pub fn spills(&self) -> &[PlanSpillEvidence] {
         &self.spills
-    }
-
-    pub fn conversion(&self) -> Option<ConversionEvidence<'a>> {
-        conversion_evidence_in(self.plan)
     }
 
     pub fn into_insights(self) -> PlanInsights {

@@ -3751,7 +3751,7 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
             //    + MSSQL `stale_index_statistics_detail`).
             //    Surfaces relation on all 6 engines, index + hostile key column (`R49a-L1`) via `scan_filter`
             //    `has_index` on all 6, the schema, partition_parent on engines
-            //    with `parent_advice_kinds`, and index_hint names + `stale_index_statistics_in` (including a
+            //    with `parent_advice_kinds`, and index_hint names + `stale_index_statistics` (including a
             //    hostile column name for `R49a-L1`) on MSSQL where those native facts are owned.
             //    `alias` and `changed_columns` are lookup-only and never interpolated into insight prose.
             let context = PlanViewContext { measurement: None, runs: None, insights: None };
@@ -3789,24 +3789,24 @@ fn round44b_h1_class1_hostile_names_survive_single_component_and_render_strictly
                 insights_text.push('\n');
             }
             if id == culprit_portable_roster::engine_ids::MSSQL {
-                let mssql_input =
-                    culprit_plans::insights::PlanInput::for_policy(wire_a_redacted.portable(), policy).unwrap();
-                let stale = culprit_plans::insights::stale_index_statistics_in(mssql_input)
+                use culprit_mssql_portable::{
+                    PLAN_POLICY,
+                    plan::{stale_index_statistics, stale_index_statistics_detail},
+                };
+                let stale = stale_index_statistics(wire_a_redacted.portable(), &PLAN_POLICY)
                     .expect("MSSQL plan missing statistics on seeked column must produce stale_index_statistics");
                 insights_text.push_str(&stale.table);
                 insights_text.push('\n');
-                insights_text.push_str(&culprit_plans::insights::stale_index_statistics_detail(&stale, None));
+                insights_text.push_str(&stale_index_statistics_detail(&stale, None));
                 insights_text.push('\n');
 
                 let mut col_plan = wire_a_redacted.portable().clone();
                 col_plan.root.seek_predicate = Some(format!("{} = '?'", grammar.quote_strict(hostile_col).unwrap()));
                 col_plan.root.facts.columns_without_statistics = vec![hostile_col.into()];
                 let col_wire = culprit_portable_roster::BuiltinPlan::from_parts(col_plan.clone(), None).unwrap();
-                let stale_col = culprit_plans::insights::stale_index_statistics_in(
-                    culprit_plans::insights::PlanInput::for_policy(&col_plan, policy).unwrap(),
-                )
-                .expect("MSSQL hostile column missing statistics must produce stale context");
-                let stale_col_detail = culprit_plans::insights::stale_index_statistics_detail(&stale_col, None);
+                let stale_col = stale_index_statistics(&col_plan, &PLAN_POLICY)
+                    .expect("MSSQL hostile column missing statistics must produce stale context");
+                let stale_col_detail = stale_index_statistics_detail(&stale_col, None);
                 assert_plan_never_unquoted(
                     &stale_col_detail,
                     grammar,

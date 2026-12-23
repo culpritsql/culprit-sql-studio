@@ -116,11 +116,14 @@ use culprit_model::{
     plan::{NodeKind, PlanKind, PlanNode, PlanWarning},
 };
 use culprit_model::{PlanRuleId, Properties};
-use culprit_mssql_portable::plan::{MssqlPlanRule, convert_operands, converts_column};
+use culprit_mssql_portable::PLAN_POLICY as MSSQL_POLICY;
+use culprit_mssql_portable::plan::{
+    ConversionEffect, MismatchAdvice, MssqlPlanRule, StaleIndexStatistics, conversion_evidence, convert_operands,
+    converts_column, mismatch_fix, stale_index_statistics, stale_index_statistics_detail,
+};
 use culprit_plans::insights::{
-    COST_THRESHOLD, ConversionEffect, DATABASE_MAXDOP, InsightArea, MismatchAdvice, PlanInput, PlanInsight,
-    SERVER_MAXDOP, StaleIndexStatistics, TABLE_INDEXES, associated_insights, conversion_evidence_in, coverage_note_in,
-    mismatch_fix, stale_index_statistics_detail, stale_index_statistics_in, whole_read_matters_in,
+    COST_THRESHOLD, DATABASE_MAXDOP, InsightArea, PlanInput, PlanInsight, SERVER_MAXDOP, TABLE_INDEXES,
+    associated_insights, coverage_note_in, whole_read_matters_in,
 };
 use culprit_portable_roster::PlanView;
 use culprit_portable_roster::{BuiltinPlan as Plan, engine_ids as ids};
@@ -331,15 +334,12 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     };
     seek.props.insert("ColumnsWithNoStatistics".into(), "stale_column".into());
     let original = plan(ids::MSSQL, seek.clone());
-    let context = stale_index_statistics_in(crate::plan_boundary::portable_input(&original)).unwrap();
+    let context = stale_index_statistics(original.portable(), &MSSQL_POLICY).unwrap();
     assert_eq!(context.columns, vec!["tenant_id"]);
     assert_eq!(context.indexes, vec!["ix_orders_tenant"]);
     seek.props.clear();
     let native = plan(ids::MSSQL, seek.clone());
-    let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
-    let view = PlanView::resolve(&native, &roster).unwrap();
-    assert_eq!(stale_index_statistics_in(view.into()), Some(context.clone()));
-    assert_eq!(stale_index_statistics_in(crate::plan_boundary::portable_input(&native)), Some(context.clone()));
+    assert_eq!(stale_index_statistics(native.portable(), &MSSQL_POLICY), Some(context));
 
     let full = culprit_portable_roster::builtin_roster();
 
@@ -362,8 +362,7 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
 
     seek.facts_mut().columns_without_statistics.clear();
     let without_evidence = plan(ids::MSSQL, seek);
-    let view = PlanView::resolve(&without_evidence, &roster).unwrap();
-    assert!(stale_index_statistics_in(view.into()).is_none());
+    assert!(stale_index_statistics(without_evidence.portable(), &MSSQL_POLICY).is_none());
     assert_foreign_rejected(&without_evidence);
     let mut vacant = without_evidence.portable().clone();
     vacant.engine = ids::POSTGRES;
@@ -1907,7 +1906,7 @@ fn a_saved_statistics_warning_does_not_prescribe_a_refresh_from_a_seek() {
     assert!(!warning.title.contains("out of date"));
     assert!(!granted_advice(p.engine_id(), warning.fix_sql.as_ref()).unwrap_or_default().contains("UPDATE STATISTICS"));
     assert!(warning.verify.contains("original saved XML"), "{}", warning.verify);
-    let context = stale_index_statistics_in(crate::plan_boundary::portable_input(&p)).unwrap();
+    let context = stale_index_statistics(p.portable(), &MSSQL_POLICY).unwrap();
     let detail =
         stale_index_statistics_detail(&context, Some("The statistics were updated today with no changes since"));
     assert!(detail.contains("Current catalog: The statistics were updated today"), "{detail}");

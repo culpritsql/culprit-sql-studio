@@ -1705,7 +1705,7 @@ mod tests {
 
             // 7. Insights text (portable insights on the redacted plan, plus `scan_filter` `has_index`
             //    with catalog-attached `table_indexes` so index names are also surfaced on portable-test;
-            //    `stale_index_statistics_in` requires MSSQL-owned `columns_without_statistics` and is
+            //    `stale_index_statistics` requires MSSQL-owned `columns_without_statistics` and is
             //    tested end-to-end on the MSSQL owner in `adversarial.rs`).
             let insights = crate::insights::insights_in(input);
             assert!(!insights.is_empty(), "{case_label} expected insights to fire on hostile plan");
@@ -1743,7 +1743,7 @@ mod tests {
         }
 
         // R49a-L1: non-plain column names in `scan_filter` `has_index` (`keys[0]`) render strictly
-        // quoted via `format_plan_ident_for_grammar` (end-to-end MSSQL `stale_index_statistics_in`
+        // quoted via `format_plan_ident_for_grammar` (end-to-end MSSQL `stale_index_statistics`
         // coverage runs in `culprit-core`'s all-engines adversarial suite).
         let hostile_col = "bad col";
         let mut scan_idx_plan = build_plan(rel_raw, idx_raw, schema_raw);

@@ -98,12 +98,10 @@ fn saved_and_borrowed_conversions_keep_the_native_seek_verdict_only_with_the_own
             matches!(PlanView::resolve(plan,&excluded), Err(EngineRefusal::UnknownEngine {tag}) if tag.as_ref()==ids::MSSQL.as_str())
         );
         let view = PlanView::resolve(plan, &installed).unwrap();
-        let native = culprit_mssql_portable::plan::conversion_evidence(plan.portable(), &view.policy()).unwrap();
-        let shared = conversion_evidence_in(crate::plan_boundary::portable_input(plan)).unwrap();
-        assert_eq!(shared.effect(), ConversionEffect::SeekObserved);
+        let native = conversion_evidence(plan.portable(), &view.policy()).unwrap();
+        assert_eq!(native.effect(), ConversionEffect::SeekObserved);
         assert!(!native.blocks_seek());
-        assert_eq!(shared.column(), native.column());
-        assert_eq!(shared.target(), native.target());
+        assert_eq!((native.column(), native.target()), ("a.name", "nvarchar(64)"));
         assert_eq!(rules(plan), expected);
     }
 }
@@ -120,7 +118,7 @@ fn node_only_native_conversion_warnings_keep_their_original_operator_and_verdict
             plan.root.children[1].seek_predicate = None;
             plan.root.children[0].facts_mut().conversions = vec![warning(issue.clone(), CONVERSION)];
         });
-        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+        let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
         assert_eq!(evidence.node().unwrap().id, 1);
         assert_eq!(evidence.expression(), CONVERSION);
         assert_eq!(evidence.column(), "a.name");
@@ -139,7 +137,7 @@ fn an_unrelated_costlier_converted_seek_cannot_downgrade_another_native_seek_war
         plan.root.children[1].facts_mut().conversions =
             vec![warning(culprit_model::plan::facts::PlanConversionIssue::CardinalityEstimate, OTHER_CONVERSION)]
     });
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert!(evidence.blocks_seek());
     assert_eq!(evidence.node().unwrap().id, 1);
     assert_eq!(evidence.expression(), CONVERSION);
@@ -156,7 +154,7 @@ fn a_seek_that_owns_the_same_conversion_retains_seek_plan_without_an_estimate_or
         plan.root.children[0].kind = NodeKind::Seek;
         plan.root.children[0].op = "Index Seek".into();
     });
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert!(!evidence.blocks_seek());
     assert_eq!(evidence.node().unwrap().id, 1);
     assert_eq!(evidence.effect(), ConversionEffect::SeekObserved);
@@ -172,7 +170,7 @@ fn a_statement_conversion_with_ambiguous_native_owners_keeps_the_warning_without
     duplicate.id = 2;
     duplicate.kind = NodeKind::Seek;
     crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children[1] = duplicate);
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
     assert!(concern(&plan).nodes.is_empty());
@@ -185,8 +183,7 @@ fn duplicate_native_node_ids_cannot_supply_an_operator_even_for_a_node_scoped_wa
         vec![warning(culprit_model::plan::facts::PlanConversionIssue::SeekPlan, CONVERSION)];
     plan.root.children[1].id = 1;
     assert_eq!(Plan::new(plan.clone()).unwrap_err().message, t!("collection.invalid_source"));
-    let input = PlanInput::for_policy(&plan, culprit_mssql_portable::PLAN_POLICY).unwrap();
-    let evidence = conversion_evidence_in(input).unwrap();
+    let evidence = conversion_evidence(&plan, &MSSQL_POLICY).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
 }
@@ -203,7 +200,7 @@ fn native_as_equivalence_binds_only_the_complete_canonical_reference() {
             plan.root.children[0].predicate =
                 Some(format!("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Items].[name] AS {suffix},0)=[@p]"))
         });
-        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+        let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
         assert_eq!(evidence.node().map(|node| node.id), qualified.then_some(1), "{suffix}");
         assert!(evidence.blocks_seek());
     }
@@ -220,14 +217,14 @@ fn scalar_only_conversions_cannot_supply_a_column_warning_or_operator() {
         plan.root.children[0].predicate = Some(scalar.into());
         plan.root.children[1].seek_predicate = None;
     });
-    assert!(conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).is_none());
+    assert!(conversion_evidence(plan.portable(), &MSSQL_POLICY).is_none());
     assert!(!insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id()));
 }
 
 #[test]
 fn a_plain_condition_retains_its_existing_per_row_words_without_an_engine_seek_verdict() {
     let plan = converted_plan();
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert_eq!(evidence.node().unwrap().id, 2);
     assert!(!evidence.has_native_warning());
     assert!(!evidence.blocks_seek());
@@ -239,7 +236,7 @@ fn an_unrecognized_native_issue_does_not_become_a_cardinality_estimate_verdict()
     let mut plan = converted_plan();
     plan.facts_mut().conversions =
         vec![warning(culprit_model::plan::facts::PlanConversionIssue::Other("Future Issue".into()), CONVERSION)];
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert_eq!(evidence.effect(), ConversionEffect::OtherWarning);
     let insight = concern(&plan);
     assert_eq!(insight.title, t!("insight.implicit_conversion.title.other_warning", column = "a.name"));
@@ -255,7 +252,7 @@ fn a_complete_but_foreign_native_as_reference_cannot_bind_an_unrelated_seek() {
         plan.root.children[1].seek_predicate =
             Some("CONVERT_IMPLICIT(nvarchar(64),[dbo].[Other].[name] AS [a].[name],0)=[@p]".into());
     });
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert!(evidence.blocks_seek());
     assert!(evidence.node().is_none());
     assert!(concern(&plan).nodes.is_empty());
@@ -278,7 +275,7 @@ fn a_scalar_native_warning_does_not_lend_its_issue_to_an_unrelated_per_row_conve
         plan.warnings.push(PlanWarning::ImplicitConversion);
         plan.root.children[0].predicate = Some(scalar.into());
     });
-    let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
+    let evidence = conversion_evidence(plan.portable(), &MSSQL_POLICY).unwrap();
     assert_eq!(evidence.effect(), ConversionEffect::PerRow);
     assert_eq!(evidence.node().unwrap().id, 2);
     assert_eq!(evidence.expression(), OTHER_CONVERSION);
