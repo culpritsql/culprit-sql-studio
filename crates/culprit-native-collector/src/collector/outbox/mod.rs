@@ -825,7 +825,7 @@ fn measure(directory: &Path) -> Result<u64> {
         .collect();
     for entry in fs::read_dir(directory).map_err(|io| io_failure_at(locate_error!(storage()), &io, directory))? {
         count += 1;
-        if count > TelemetryStream::ALL.len() * 2 + 2 {
+        if count > culprit_evidence::delivery::range::MAX_CAPTURE_FILES {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let entry = entry.map_err(|io| io_failure(locate_error!(storage()), &io))?;

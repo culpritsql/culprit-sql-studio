@@ -13,6 +13,9 @@ use std::collections::BTreeSet;
 
 pub use culprit_protocol::RangeDomain;
 
+/// A finished and an unfinished file for each stream, and the same for the manifest of the capture.
+pub const MAX_CAPTURE_FILES: usize = TelemetryStream::ALL.len() * 2 + 2;
+
 /// The files a failed read left behind. They travel with the record of the attempt, because on their own they
 /// are no evidence: nothing says that the rows are complete.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -32,7 +35,7 @@ impl PartialCapture {
     fn is_valid(&self) -> bool {
         let names = self.files.iter().map(|file| &file.name).collect::<BTreeSet<_>>();
         bounded_id(&self.observation_id)
-            && !self.files.is_empty()
+            && (1..=MAX_CAPTURE_FILES).contains(&self.files.len())
             && names.len() == self.files.len()
             && self.files.iter().all(|file| {
                 bounded_id(&file.name) && !file.name.contains('/') && valid_digest(&file.sha256) && file.bytes > 0
@@ -189,9 +192,10 @@ impl<D: RangeDomain> RangeManifest<D> {
             if !partial.is_valid() || streams != [TelemetryStream::CollectorConnections] {
                 return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.partial"));
             }
-            for file in &partial.files {
-                bytes =
-                    bytes.checked_add(file.bytes).ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
+            // Only the size of one object matters here. A capture may fill a whole range, and its record must still
+            // fit beside what it left behind, or it could never leave the queue.
+            if partial.files.iter().any(|file| file.bytes > MAX_RANGE_BYTES) {
+                return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
         }
         if bytes > MAX_RANGE_BYTES || rows.len() > MAX_RANGE_RECORDS {

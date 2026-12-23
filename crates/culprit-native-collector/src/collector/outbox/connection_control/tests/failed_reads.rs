@@ -6,6 +6,7 @@ use crate::collector::delivery::recovery::*;
 use crate::collector::outbox::AttemptPurpose;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::range::{MAX_CAPTURE_FILES, PartialFile};
 use culprit_evidence::delivery::recovery::{PayloadObject, RecoveryRead as _};
 use culprit_protocol::ArchiveOutbox as _;
 use tokio::io::AsyncReadExt;
@@ -140,7 +141,15 @@ async fn a_partial_read_keeps_its_slot_and_files_until_the_archive_has_confirmed
         let status = outbox.status(10, None).await.unwrap();
         assert!(status.entries.iter().any(|entry| entry.capture == original), "uploaded: {uploaded}");
     }
-    outbox.delivery().mark_archived(&committed.unwrap()).await.unwrap();
+    let committed = committed.unwrap();
+    // What a reader of the archive gets: the record, and none of the rows that arrived before the failure.
+    let budget = PositionBudget { bytes: u64::MAX, rows: usize::MAX };
+    let rows: Vec<(u32, ExportedRecord)> =
+        read_positions(&archive.store, committed.manifest(), None, budget, |_| true, |_| ()).await.unwrap();
+    assert!(matches!(&rows[..], [(0, row)] if matches!(row.record, TelemetryRecord::CollectorConnection(_))));
+    assert!(committed.manifest().partial.as_ref().unwrap().files.iter().any(|file| file.name.contains(".ndjson")));
+
+    outbox.delivery().mark_archived(&committed).await.unwrap();
     assert!(!directory.exists());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
 }
@@ -231,4 +240,28 @@ async fn failed_for(outbox: &mut Outbox, purpose: AttemptPurpose) -> CaptureIden
     let outcome = CollectorCaptureOutcome::Failed { code: culprit_model::ErrorCode::PermissionDenied };
     lease.finish_observed(outcome, 1.0).await.unwrap();
     identity
+}
+
+/// The largest capture budget is a whole range, so the record and the manifest come on top of it.
+#[tokio::test]
+async fn the_largest_partial_read_still_fits_beside_its_record() {
+    let (mut archive, mut outbox) = Archive::new().await;
+    attempt(&mut outbox, Case::Partial).await;
+    let mut manifest = archive.turn(&outbox).await.unwrap().manifest().clone();
+    let file = &mut manifest.partial.as_mut().unwrap().files[0];
+    file.bytes = culprit_protocol::CollectionBudget::upper_limits().total_bytes.into();
+    manifest.validate().unwrap();
+    manifest.partial.as_mut().unwrap().files[0].bytes += 1;
+    manifest.validate().unwrap_err();
+
+    // Every name and digest is part of the manifest, so their number has a limit of its own.
+    let files = &mut manifest.partial.as_mut().unwrap().files;
+    let mut file = files.pop().unwrap();
+    files.clear();
+    file.bytes = 1;
+    let named = |index| PartialFile { name: format!("file-{index}"), ..file.clone() };
+    files.extend((0..MAX_CAPTURE_FILES).map(named));
+    manifest.validate().unwrap();
+    manifest.partial.as_mut().unwrap().files.push(named(MAX_CAPTURE_FILES));
+    manifest.validate().unwrap_err();
 }
