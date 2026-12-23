@@ -160,8 +160,8 @@ async fn before_first_dispatch_and_final_before_release_use_one_original_session
     assert_eq!(interval.latest.as_ref().unwrap().query_ordinal, 1);
     assert_eq!(interval.session.id, "71");
     assert_eq!(interval.reader_generation, "1");
-    assert_eq!(interval.initial.cpu_ms.as_deref(), Some("10"));
-    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms.as_deref(), Some("20"));
+    assert_eq!(interval.initial.cpu_ms, Some(culprit_model::Counter::new(10)));
+    assert_eq!(interval.latest.as_ref().unwrap().cpu_ms, Some(culprit_model::Counter::new(20)));
     let paid = work.qualification_work.as_ref().unwrap();
     assert!(metrics.covers_source(1));
     assert_eq!(paid.preparation.queries, 3);

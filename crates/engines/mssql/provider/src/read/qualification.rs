@@ -1,6 +1,6 @@
 //! One explicitly admitted qualification lifetime. Ordinary sources never construct this reader.
 use super::*;
-use culprit_model::{NativeActivityIdentity, ObservationBounds};
+use culprit_model::{Counter, NativeActivityIdentity, ObservationBounds};
 use culprit_mssql_knowledge::resources::session_read::observation::{
     self as observed_session, PreparedSession, Sample,
 };
@@ -341,11 +341,11 @@ impl<R: QualificationSession> QualificationRead<R> {
             session,
             MssqlSessionReadPoint {
                 query_ordinal: ordinal,
-                cpu_ms: Some(sample.counters.cpu_ms.to_string()),
-                reads: Some(sample.counters.reads.to_string()),
-                logical_reads: Some(sample.counters.logical_reads.to_string()),
-                dirty_marks: Some(sample.counters.dirty_marks.to_string()),
-                memory_pages: sample.memory_pages.map(|value| value.to_string()),
+                cpu_ms: Some(Counter::new(sample.counters.cpu_ms)),
+                reads: Some(Counter::new(sample.counters.reads)),
+                logical_reads: Some(Counter::new(sample.counters.logical_reads)),
+                dirty_marks: Some(Counter::new(sample.counters.dirty_marks)),
+                memory_pages: sample.memory_pages.map(Counter::new),
             },
             generation,
         );

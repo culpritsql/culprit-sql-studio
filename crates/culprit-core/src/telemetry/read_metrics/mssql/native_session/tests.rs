@@ -29,19 +29,19 @@ pub(super) fn work() -> NativeSessionReadWork {
             reader_generation: "1".into(),
             initial: MssqlSessionReadPoint {
                 query_ordinal: 3,
-                cpu_ms: Some("12".into()),
-                reads: Some("9007199254740993".into()),
-                logical_reads: Some("9223372036854775803".into()),
-                dirty_marks: Some("21".into()),
-                memory_pages: Some("30".into()),
+                cpu_ms: Some(culprit_model::Counter::new(12)),
+                reads: Some(culprit_model::Counter::new(9_007_199_254_740_993)),
+                logical_reads: Some(culprit_model::Counter::new(9_223_372_036_854_775_803)),
+                dirty_marks: Some(culprit_model::Counter::new(21)),
+                memory_pages: Some(culprit_model::Counter::new(30)),
             },
             latest: Some(MssqlSessionReadPoint {
                 query_ordinal: 9,
-                cpu_ms: Some("17".into()),
-                reads: Some("9007199254740997".into()),
-                logical_reads: Some("9223372036854775807".into()),
-                dirty_marks: Some("24".into()),
-                memory_pages: Some("20".into()),
+                cpu_ms: Some(culprit_model::Counter::new(17)),
+                reads: Some(culprit_model::Counter::new(9_007_199_254_740_997)),
+                logical_reads: Some(culprit_model::Counter::new(9_223_372_036_854_775_807)),
+                dirty_marks: Some(culprit_model::Counter::new(24)),
+                memory_pages: Some(culprit_model::Counter::new(20)),
             }),
         })),
     })
@@ -82,12 +82,12 @@ fn exact_session_deltas_keep_large_native_counts_and_decreasing_memory_as_a_gaug
     assert_eq!(*state, NativeReadWorkState::Settled);
     assert_eq!(*binding, NativeReadOwnerBinding::Matched);
     let interval = observed(&summary);
-    assert_eq!(interval.cpu_ms.as_deref(), Some("5"));
-    assert_eq!(interval.reads.as_deref(), Some("4"));
-    assert_eq!(interval.logical_reads.as_deref(), Some("4"));
-    assert_eq!(interval.dirty_marks.as_deref(), Some("3"));
-    assert_eq!(interval.memory_pages_initial.as_deref(), Some("30"));
-    assert_eq!(interval.memory_pages_latest.as_deref(), Some("20"));
+    assert_eq!(interval.cpu_ms, Some(culprit_model::Counter::new(5)));
+    assert_eq!(interval.reads, Some(culprit_model::Counter::new(4)));
+    assert_eq!(interval.logical_reads, Some(culprit_model::Counter::new(4)));
+    assert_eq!(interval.dirty_marks, Some(culprit_model::Counter::new(3)));
+    assert_eq!(interval.memory_pages_initial, Some(culprit_model::Counter::new(30)));
+    assert_eq!(interval.memory_pages_latest, Some(culprit_model::Counter::new(20)));
     assert_eq!(interval.first_query_ordinal, 3);
     assert_eq!(interval.last_query_ordinal, Some(9));
 }
@@ -106,7 +106,7 @@ fn an_initial_zero_dispatch_boundary_can_cover_the_whole_source_but_no_dispatch_
     let summary = native.summary(Some(&source(&native))).unwrap();
     assert_eq!(observed(&summary).first_query_ordinal, 0);
     assert_eq!(observed(&summary).last_query_ordinal, Some(9));
-    assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
+    assert_eq!(observed(&summary).cpu_ms, Some(culprit_model::Counter::new(5)));
 
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
@@ -231,7 +231,7 @@ fn a_missing_original_counter_is_unknown_even_when_the_final_counter_is_recorded
     body.interval.as_mut().unwrap().initial.cpu_ms = None;
     let summary = native.summary(Some(&source(&native))).unwrap();
     assert!(observed(&summary).cpu_ms.is_none());
-    assert_eq!(observed(&summary).reads.as_deref(), Some("4"));
+    assert_eq!(observed(&summary).reads, Some(culprit_model::Counter::new(4)));
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn a_counter_decrease_must_be_explicit_and_never_wraps_into_a_positive_delta() {
     else {
         unreachable!()
     };
-    body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some("1".into());
+    body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(1));
     assert!(!native.is_valid());
     let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(body),
@@ -266,7 +266,7 @@ fn logical_or_unknown_dataset_mapping_does_not_become_a_false_session_owner_conf
     let NativeSessionReadSummary { binding, state, .. } = &summary;
     assert_eq!(*binding, NativeReadOwnerBinding::Unverified);
     assert_eq!(*state, NativeReadWorkState::Settled);
-    assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
+    assert_eq!(observed(&summary).cpu_ms, Some(culprit_model::Counter::new(5)));
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn shared_dataset_and_application_database_session_remain_separate_scopes() {
     let NativeSessionReadSummary { binding, state, .. } = &summary;
     assert_eq!(*binding, NativeReadOwnerBinding::Unverified);
     assert_eq!(*state, NativeReadWorkState::Settled);
-    assert_eq!(observed(&summary).cpu_ms.as_deref(), Some("5"));
+    assert_eq!(observed(&summary).cpu_ms, Some(culprit_model::Counter::new(5)));
 }
 
 #[test]
@@ -314,8 +314,8 @@ fn known_foreign_member_or_same_scope_epoch_withholds_native_values_without_rewr
 }
 
 #[test]
-fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
-    for field in ["cpu", "memory", "reads", "leading_zero", "negative", "ordinal", "session", "login", "generation"] {
+fn counters_beyond_their_native_type_and_impossible_identities_are_refused() {
+    for field in ["cpu", "memory", "reads", "ordinal", "session", "login", "generation"] {
         let mut native = work();
         let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlSessionReadWork(body),
@@ -325,11 +325,9 @@ fn native_signed_counter_bounds_and_canonical_integers_are_deliberate() {
         };
         let interval = body.interval.as_mut().unwrap();
         match field {
-            "cpu" => interval.initial.cpu_ms = Some((i64::from(i32::MAX) + 1).to_string()),
-            "memory" => interval.initial.memory_pages = Some((i64::from(i32::MAX) + 1).to_string()),
-            "reads" => interval.initial.reads = Some((i64::MAX as u64 + 1).to_string()),
-            "leading_zero" => interval.initial.cpu_ms = Some("001".into()),
-            "negative" => interval.initial.cpu_ms = Some("-1".into()),
+            "cpu" => interval.initial.cpu_ms = Some(culprit_model::Counter::new(i32::MAX as u64 + 1)),
+            "memory" => interval.initial.memory_pages = Some(culprit_model::Counter::new(i32::MAX as u64 + 1)),
+            "reads" => interval.initial.reads = Some(culprit_model::Counter::new(i64::MAX as u64 + 1)),
             "ordinal" => {
                 interval.initial.query_ordinal = 0;
                 interval.latest.as_mut().unwrap().query_ordinal = 0;
@@ -435,6 +433,6 @@ fn scheduler_only_charges_deltas_from_a_quiescent_matching_native_owner() {
     assert_eq!(recorded(&native, &owner), (None, None));
     let body = native.as_mssql_mut().unwrap();
     body.settlement = NativeReadSettlement::Quiescent;
-    body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some("1".into());
+    body.interval.as_mut().unwrap().latest.as_mut().unwrap().cpu_ms = Some(culprit_model::Counter::new(1));
     assert_eq!(recorded(&native, &owner), (None, None));
 }

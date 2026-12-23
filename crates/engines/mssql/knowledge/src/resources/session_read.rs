@@ -1,7 +1,7 @@
 //! Exact native accounting for a SQL Server read on one qualified source session.
 mod explanation;
 pub mod observation;
-use culprit_model::{NativeActivityIdentity, SharedResourceIdentity, time::ObservationBounds, valid_digest};
+use culprit_model::{Counter, NativeActivityIdentity, SharedResourceIdentity, time::ObservationBounds, valid_digest};
 pub mod qualification;
 
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
@@ -80,35 +80,30 @@ pub struct MssqlSessionReadPoint {
     /// Reader-local original query count at this boundary, independent of native completion.
     /// Only an interval's initial point may be zero, before its first capture query.
     pub query_ordinal: u32,
-    pub cpu_ms: Option<String>,
-    pub reads: Option<String>,
-    pub logical_reads: Option<String>,
+    pub cpu_ms: Option<Counter>,
+    pub reads: Option<Counter>,
+    pub logical_reads: Option<Counter>,
     /// Native sys.dm_exec_sessions.writes: buffer-pool dirty marks, not storage writes.
-    pub dirty_marks: Option<String>,
+    pub dirty_marks: Option<Counter>,
     /// Native memory_usage gauge, in 8 KiB pages. It is neither a grant nor a peak.
-    pub memory_pages: Option<String>,
+    pub memory_pages: Option<Counter>,
 }
 impl MssqlSessionReadPoint {
     pub fn is_valid(&self) -> bool {
-        bounded_count(&self.cpu_ms, i32::MAX as u64)
-            && bounded_count(&self.memory_pages, i32::MAX as u64)
-            && [&self.reads, &self.logical_reads, &self.dirty_marks]
+        bounded_count(self.cpu_ms, i32::MAX as u64)
+            && bounded_count(self.memory_pages, i32::MAX as u64)
+            && [self.reads, self.logical_reads, self.dirty_marks]
                 .into_iter()
                 .all(|value| bounded_count(value, i64::MAX as u64))
     }
     pub fn has_counters(&self) -> bool {
-        [&self.cpu_ms, &self.reads, &self.logical_reads, &self.dirty_marks, &self.memory_pages]
+        [self.cpu_ms, self.reads, self.logical_reads, self.dirty_marks, self.memory_pages]
             .into_iter()
             .any(|value| value.is_some())
     }
     /// Fixed source-schema order: CPU, native reads, logical reads, dirty marks. The memory gauge is excluded.
-    pub fn cumulative_counts(&self) -> [Option<u64>; 4] {
-        [
-            self.cpu_ms.as_deref().and_then(count),
-            self.reads.as_deref().and_then(count),
-            self.logical_reads.as_deref().and_then(count),
-            self.dirty_marks.as_deref().and_then(count),
-        ]
+    pub fn cumulative_counts(&self) -> [Option<Counter>; 4] {
+        [self.cpu_ms, self.reads, self.logical_reads, self.dirty_marks]
     }
     pub fn is_monotonic_after(&self, before: &Self) -> bool {
         before
@@ -276,8 +271,8 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
             return;
         }
         if let Some(interval) = self.interval_summary(NativeReadWorkState::Settled) {
-            cost.cpu_ms = interval.cpu_ms.as_deref().and_then(count);
-            cost.logical_reads = interval.logical_reads.as_deref().and_then(count);
+            cost.cpu_ms = interval.cpu_ms.map(Counter::get);
+            cost.logical_reads = interval.logical_reads.map(Counter::get);
         }
     }
     pub fn summary(&self, reference: String, binding: NativeReadOwnerBinding) -> NativeSessionReadSummary {
@@ -303,18 +298,12 @@ impl<Qualification> MssqlSessionReadWork<Qualification> {
                 observed_until: interval.latest.as_ref().map(|_| interval.context.observed_until.clone()),
                 first_query_ordinal: interval.initial.query_ordinal,
                 last_query_ordinal: interval.latest.as_ref().map(|point| point.query_ordinal),
-                cpu_ms: difference(&interval.initial.cpu_ms, latest.and_then(|point| point.cpu_ms.as_ref())),
-                reads: difference(&interval.initial.reads, latest.and_then(|point| point.reads.as_ref())),
-                logical_reads: difference(
-                    &interval.initial.logical_reads,
-                    latest.and_then(|point| point.logical_reads.as_ref()),
-                ),
-                dirty_marks: difference(
-                    &interval.initial.dirty_marks,
-                    latest.and_then(|point| point.dirty_marks.as_ref()),
-                ),
-                memory_pages_initial: measured.then(|| interval.initial.memory_pages.clone()).flatten(),
-                memory_pages_latest: latest.and_then(|point| point.memory_pages.clone()),
+                cpu_ms: difference(interval.initial.cpu_ms, latest.and_then(|point| point.cpu_ms)),
+                reads: difference(interval.initial.reads, latest.and_then(|point| point.reads)),
+                logical_reads: difference(interval.initial.logical_reads, latest.and_then(|point| point.logical_reads)),
+                dirty_marks: difference(interval.initial.dirty_marks, latest.and_then(|point| point.dirty_marks)),
+                memory_pages_initial: interval.initial.memory_pages.filter(|_| measured),
+                memory_pages_latest: latest.and_then(|point| point.memory_pages),
             }
         })
     }
@@ -345,17 +334,17 @@ pub struct NativeSessionIntervalSummary {
     #[serde(deserialize_with = "required_summary_field")]
     pub last_query_ordinal: Option<u32>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub cpu_ms: Option<String>,
+    pub cpu_ms: Option<Counter>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub reads: Option<String>,
+    pub reads: Option<Counter>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub logical_reads: Option<String>,
+    pub logical_reads: Option<Counter>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub dirty_marks: Option<String>,
+    pub dirty_marks: Option<Counter>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub memory_pages_initial: Option<String>,
+    pub memory_pages_initial: Option<Counter>,
     #[serde(deserialize_with = "required_summary_field")]
-    pub memory_pages_latest: Option<String>,
+    pub memory_pages_latest: Option<Counter>,
 }
 
 fn member(partition: &SourcePartition) -> Option<&SharedResourceIdentity> {
@@ -364,20 +353,14 @@ fn member(partition: &SourcePartition) -> Option<&SharedResourceIdentity> {
         SourcePartition::Target => None,
     }
 }
-fn count(value: &str) -> Option<u64> {
-    value.parse().ok()
-}
-fn bounded_count(value: &Option<String>, maximum: u64) -> bool {
-    value
-        .as_ref()
-        .is_none_or(|value| count(value).is_some_and(|number| number <= maximum && number.to_string() == *value))
+fn bounded_count(value: Option<Counter>, maximum: u64) -> bool {
+    value.is_none_or(|value| value.get() <= maximum)
 }
 fn positive_generation(value: &str) -> bool {
-    count(value).is_some_and(|number| number > 0 && number.to_string() == value)
+    Counter::parse(value).is_ok_and(|number| number.get() > 0)
 }
-fn difference(before: &Option<String>, after: Option<&String>) -> Option<String> {
-    let (before, after) = before.as_ref().zip(after)?;
-    count(after)?.checked_sub(count(before)?).map(|value| value.to_string())
+fn difference(before: Option<Counter>, after: Option<Counter>) -> Option<Counter> {
+    after?.get().checked_sub(before?.get()).map(Counter::new)
 }
 
 impl culprit_protocol::read_metrics::NativeSummary for NativeSessionReadSummary {
@@ -405,19 +388,19 @@ impl NativeSessionIntervalSummary {
             _ => false,
         };
         let values = [
-            &self.cpu_ms,
-            &self.reads,
-            &self.logical_reads,
-            &self.dirty_marks,
-            &self.memory_pages_initial,
-            &self.memory_pages_latest,
+            self.cpu_ms,
+            self.reads,
+            self.logical_reads,
+            self.dirty_marks,
+            self.memory_pages_initial,
+            self.memory_pages_latest,
         ];
         clocks
             && endpoints
-            && [&self.cpu_ms, &self.memory_pages_initial, &self.memory_pages_latest]
+            && [self.cpu_ms, self.memory_pages_initial, self.memory_pages_latest]
                 .into_iter()
                 .all(|value| bounded_count(value, i32::MAX as u64))
-            && [&self.reads, &self.logical_reads, &self.dirty_marks]
+            && [self.reads, self.logical_reads, self.dirty_marks]
                 .into_iter()
                 .all(|value| bounded_count(value, i64::MAX as u64))
             && if state == NativeReadWorkState::Settled {

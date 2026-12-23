@@ -3,9 +3,9 @@ use crate::local_source::Context;
 use crate::resources::session_read::{
     MssqlSessionReadInterval, MssqlSessionReadPoint, NativeReadSettlement, NativeReadWorkIssue, SourceSessionWork,
 };
-use crate::row::{NativeRow, Val, invalid_data, optional_counter, optional_text};
+use crate::row::{NativeRow, Val, invalid_data, optional_count, optional_counter, optional_text};
 use crate::session::SqlServerSession;
-use culprit_model::{NativeActivityIdentity, ObservationBounds, Result};
+use culprit_model::{Counter, NativeActivityIdentity, ObservationBounds, Result};
 use culprit_protocol::{CollectionStop, NativeReadContext, SourceShutdown};
 
 pub enum Observation {
@@ -22,7 +22,7 @@ pub struct ObservedPoint {
 
 /// Continuity-only watermarks. These merged values are never persisted or presented as an observed point.
 #[derive(Default)]
-struct CounterWatermark([Option<u64>; 4]);
+struct CounterWatermark([Option<Counter>; 4]);
 impl CounterWatermark {
     fn accepts(&self, point: &MssqlSessionReadPoint) -> bool {
         self.0
@@ -33,7 +33,7 @@ impl CounterWatermark {
     fn observe(&mut self, point: &MssqlSessionReadPoint) {
         for (before, after) in self.0.iter_mut().zip(point.cumulative_counts()) {
             if let Some(after) = after {
-                *before = Some(before.unwrap_or(0).max(after));
+                *before = Some(before.map_or(after, |before| before.max(after)));
             }
         }
     }
@@ -307,12 +307,8 @@ fn point(
     let Some(generation) = generation.filter(|generation| *generation > 0) else {
         return Ok(None);
     };
-    let id = optional(row, "collector_session_id")?;
-    let login = if field(row, "collector_login_without_offset")?.is_none() {
-        None
-    } else {
-        optional_text(row, "collector_login_without_offset")?
-    };
+    let id = present(row, "collector_session_id", optional_counter)?;
+    let login = present(row, "collector_login_without_offset", optional_text)?;
     let (Some(id), Some(login)) = (id, login) else {
         return Ok(None);
     };
@@ -356,11 +352,11 @@ impl ObservedPoint {
         Ok(Self { authority: authority.clone(), session, point, generation })
     }
 }
-fn optional(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    if field(row, name)?.is_none() {
-        return Ok(None);
-    }
-    optional_counter(row, name)
+fn optional(row: &NativeRow, name: &str) -> Result<Option<Counter>> {
+    present(row, name, |row, name| Ok(optional_count(row, name)?))
+}
+fn present<T>(row: &NativeRow, name: &str, read: impl Fn(&NativeRow, &str) -> Result<Option<T>>) -> Result<Option<T>> {
+    if field(row, name)?.is_none() { Ok(None) } else { read(row, name) }
 }
 fn field<'a>(row: &'a NativeRow, name: &str) -> Result<Option<&'a Val>> {
     let mut fields = row.columns().filter(|(key, _)| *key == name);

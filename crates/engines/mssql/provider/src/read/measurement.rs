@@ -1,7 +1,7 @@
 //! Owned-fixture instrumentation around the real reader. Observer and preparation work are separate from source work.
 use super::*;
 use crate::{activity::IdentityDetail, local_source};
-use culprit_model::{Error, NativeActivityIdentity};
+use culprit_model::{Counter, Error, NativeActivityIdentity};
 use culprit_model::{ObservationBounds, plan::digest, valid_digest};
 use culprit_mssql_knowledge::resources::session_read::MssqlSessionReadPoint;
 use culprit_mssql_knowledge::resources::session_read::observation::{
@@ -275,11 +275,11 @@ impl MeasuredRead {
             },
             MssqlSessionReadPoint {
                 query_ordinal: ordinal,
-                cpu_ms: Some(sample.counters.cpu_ms.to_string()),
-                reads: Some(sample.counters.reads.to_string()),
-                logical_reads: Some(sample.counters.logical_reads.to_string()),
-                dirty_marks: Some(sample.counters.dirty_marks.to_string()),
-                memory_pages: sample.memory_pages.map(|value| value.to_string()),
+                cpu_ms: Some(Counter::new(sample.counters.cpu_ms)),
+                reads: Some(Counter::new(sample.counters.reads)),
+                logical_reads: Some(Counter::new(sample.counters.logical_reads)),
+                dirty_marks: Some(Counter::new(sample.counters.dirty_marks)),
+                memory_pages: sample.memory_pages.map(Counter::new),
             },
             self.owner.connection_generation,
         );

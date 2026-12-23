@@ -4,7 +4,7 @@ use super::{
     NativeReadOwnerBinding, NativeReadSettlement, NativeReadWorkIssue, NativeReadWorkState, NativeSessionReadSummary,
 };
 use culprit_model::reports::source_overhead::SourceNativeIntervalExplanation;
-use culprit_model::{format, t};
+use culprit_model::{Counter, format, t};
 use culprit_protocol::read_metrics::NativeSummary;
 
 impl culprit_check_kit::acquisition::ExplainNativeWork for NativeSessionReadSummary {
@@ -56,15 +56,15 @@ impl culprit_check_kit::acquisition::ExplainNativeWork for NativeSessionReadSumm
             if *state == NativeReadWorkState::Settled {
                 measurements.push(t!(
                     "view.source_overhead.native.counters",
-                    cpu = value(&interval.cpu_ms),
-                    reads = value(&interval.reads),
-                    logical = value(&interval.logical_reads),
-                    dirty = value(&interval.dirty_marks)
+                    cpu = value(interval.cpu_ms),
+                    reads = value(interval.reads),
+                    logical = value(interval.logical_reads),
+                    dirty = value(interval.dirty_marks)
                 ));
                 measurements.push(t!(
                     "view.source_overhead.native.memory",
-                    before = value(&interval.memory_pages_initial),
-                    after = value(&interval.memory_pages_latest)
+                    before = value(interval.memory_pages_initial),
+                    after = value(interval.memory_pages_latest)
                 ));
                 limitations.push(t!("view.source_overhead.native.limit.resolution"));
             }
@@ -72,8 +72,8 @@ impl culprit_check_kit::acquisition::ExplainNativeWork for NativeSessionReadSumm
         Ok(SourceNativeIntervalExplanation { summary, measurements, limitations })
     }
 }
-fn value(value: &Option<String>) -> String {
-    value.as_ref().map(|value| format::digits(value.clone())).unwrap_or_else(unknown)
+fn value(value: Option<Counter>) -> String {
+    value.map(|value| format::digits(value.into())).unwrap_or_else(unknown)
 }
 fn unknown() -> String {
     t!("view.source_overhead.native.unknown")

@@ -427,14 +427,14 @@ mod tests {
         }
     }
 
-    fn point(ordinal: u32, cpu: &str) -> MssqlSessionReadPoint {
+    fn point(ordinal: u32, cpu: u64) -> MssqlSessionReadPoint {
         MssqlSessionReadPoint {
             query_ordinal: ordinal,
-            cpu_ms: Some(cpu.into()),
-            reads: Some("10".into()),
-            logical_reads: Some("20".into()),
-            dirty_marks: Some("0".into()),
-            memory_pages: Some("2".into()),
+            cpu_ms: Some(culprit_model::Counter::new(cpu)),
+            reads: Some(culprit_model::Counter::new(10)),
+            logical_reads: Some(culprit_model::Counter::new(20)),
+            dirty_marks: Some(culprit_model::Counter::new(0)),
+            memory_pages: Some(culprit_model::Counter::new(2)),
         }
     }
 
@@ -450,8 +450,8 @@ mod tests {
             context: context("shop", from, until),
             session: NativeActivityIdentity { id: session_id.into(), generation: "2020-01-01T05:00:00".into() },
             reader_generation: reader_generation.into(),
-            initial: point(initial, "10"),
-            latest: latest.map(|ordinal| point(ordinal, "15")),
+            initial: point(initial, 10),
+            latest: latest.map(|ordinal| point(ordinal, 15)),
         }
     }
 

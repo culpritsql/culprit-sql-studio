@@ -52,9 +52,9 @@ fn public(work: &SessionWork) -> NativeSessionReadSummary {
     let reference = read.session_work_digest().unwrap();
     read.session.as_ref().unwrap().summary(reference, NativeReadOwnerBinding::Unverified)
 }
-fn measured(work: &SessionWork) -> Option<String> {
+fn measured(work: &SessionWork) -> Option<u64> {
     let NativeSessionReadSummary { interval, .. } = public(work);
-    interval.and_then(|interval| interval.cpu_ms)
+    interval.and_then(|interval| interval.cpu_ms).map(culprit_model::Counter::get)
 }
 fn completed() -> SessionWork {
     let mut work = SessionWork::default();
@@ -80,7 +80,7 @@ fn independent_boundaries_include_the_first_dispatch_and_final_settlement_withou
     boundary(&mut work, 3, 20, 9);
     assert_eq!(measured(&work), None, "a quiet independent sample cannot settle the original native owner");
     work.close(SourceShutdown::Quiescent, 1);
-    assert_eq!(measured(&work).as_deref(), Some("15"));
+    assert_eq!(measured(&work), Some(15));
     let interval = body(&work).interval.unwrap();
     assert_eq!(interval.initial.query_ordinal, 0);
     assert_eq!(interval.latest.unwrap().query_ordinal, 9);
@@ -88,7 +88,7 @@ fn independent_boundaries_include_the_first_dispatch_and_final_settlement_withou
     let mut ordinary = completed();
     ordinary.close(SourceShutdown::Quiescent, 1);
     assert_eq!(body(&ordinary).interval.unwrap().initial.query_ordinal, 3);
-    assert_eq!(measured(&ordinary).as_deref(), Some("7"));
+    assert_eq!(measured(&ordinary), Some(7));
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn unrelated_source_capability_discovery_does_not_change_independent_boundary_id
     let Observation::Point(point) = sample(&prepared, &self_row(Some(20), Some(20)), 9, 1) else { panic!() };
     point.record_boundary(&mut work);
     work.close(SourceShutdown::Quiescent, 1);
-    assert_eq!(measured(&work).as_deref(), Some("15"));
+    assert_eq!(measured(&work), Some(15));
     assert_eq!(body(&work).interval.unwrap().context.observed_from, "2020-01-01T06:00:00.000000000Z");
 
     let mut ordinary = SessionWork::default();
@@ -181,10 +181,10 @@ fn native_interval_is_provisional_until_the_same_owner_close_is_confirmed() {
     assert_eq!(measured(&work), None);
     assert_eq!(body(&work).settlement, NativeReadSettlement::Pending);
     work.close(SourceShutdown::Quiescent, 1);
-    assert_eq!(measured(&work).as_deref(), Some("7"));
+    assert_eq!(measured(&work), Some(7));
     let body = body(&work);
     assert!(body.issue.is_none());
-    assert_eq!(body.interval.unwrap().latest.unwrap().memory_pages.as_deref(), Some("20"));
+    assert_eq!(body.interval.unwrap().latest.unwrap().memory_pages, Some(culprit_model::Counter::new(20)));
 }
 
 #[test]
@@ -252,10 +252,9 @@ fn missing_counter_gap_cannot_erase_the_last_known_cumulative_count() {
         assert_eq!(body(&work).issue, Some(NativeReadWorkIssue::CounterDecreased));
         assert_eq!(measured(&work), None);
         assert!(is_valid_work(&work));
-        let final_text = final_cpu.to_string();
         assert_eq!(
-            body(&work).interval.unwrap().latest.unwrap().cpu_ms.as_deref(),
-            Some(final_text.as_str()),
+            body(&work).interval.unwrap().latest.unwrap().cpu_ms,
+            culprit_model::Counter::from_i64(final_cpu),
             "retain the actual failing observation, not later recovered counters"
         );
     }
@@ -400,7 +399,7 @@ async fn existing_authority_roundtrips_supply_native_points_without_any_new_quer
     }
     assert_eq!(io.close().await, SourceShutdown::Quiescent);
     assert_eq!(io.io.closed, 1);
-    assert_eq!(measured(&io.work).as_deref(), Some("7"));
+    assert_eq!(measured(&io.work), Some(7));
 }
 
 #[tokio::test]
@@ -536,8 +535,8 @@ async fn rejected_final_authority_rows_retain_the_source_error_and_never_publish
         assert_eq!(body(&io.work).issue, Some(NativeReadWorkIssue::NativeScopeUnqualified), "{case}");
         assert_eq!(measured(&io.work), None, "{case}");
         assert_eq!(
-            body(&io.work).interval.unwrap().latest.unwrap().cpu_ms.as_deref(),
-            Some("17"),
+            body(&io.work).interval.unwrap().latest.unwrap().cpu_ms,
+            Some(culprit_model::Counter::new(17)),
             "invalid final metadata never becomes an accepted point"
         );
     }
