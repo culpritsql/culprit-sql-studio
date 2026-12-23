@@ -971,6 +971,16 @@ mod leak {
         hits.finish(engines().len());
     }
 
+    /// Scans of real servers. They hold what the planted ones don't: plans, and statements that a library writes.
+    const DEMOS: [&str; 6] = [
+        "mssql-demo.report.json",
+        "pg-demo.report.json",
+        "mysql-demo.report.json",
+        "sqlite-demo.report.json",
+        "yugabyte-demo.report.json",
+        "clickhouse-demo.json",
+    ];
+
     #[test]
     fn a_shared_report_hides_the_values_and_shows_the_names() {
         let roster = crate::fixture_admission::fixture_roster();
@@ -996,6 +1006,19 @@ mod leak {
             found.extend(hidden.iter().map(|name| format!("{}: hid {name}", engine.as_str())));
             let changed = comparison.differences(&json(&report), &shared_json);
             found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
+        }
+        for file in DEMOS {
+            let path = format!("{}/../../fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+            let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            if saved["snapshot"].is_object() {
+                saved = saved["snapshot"].take();
+            }
+            let snapshot: SnapshotDraft = serde_json::from_value(saved).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+            let shared = disclosure::report(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap()).unwrap();
+            let [report, shared] = [&report, &shared].map(|report| serde_json::to_value(report).unwrap());
+            found.extend(comparison.differences(&report, &shared).into_iter().map(|line| format!("{file}: {line}")));
         }
         found.extend(comparison.unused().into_iter().map(|path| format!("nothing changed at {path}")));
         assert!(found.is_empty(), "{} differences:\n{}", found.len(), found.join("\n"));
