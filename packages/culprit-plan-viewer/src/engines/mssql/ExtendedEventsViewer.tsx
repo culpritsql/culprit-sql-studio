@@ -332,7 +332,7 @@ function ExtendedEventCard({
     });
     icon = <Flame size={13} />;
   } else if (row.kind.event === "error-reported") {
-    badgeClass = row.kind.severity >= 16 ? "error-high" : "error";
+    badgeClass = "error";
     badgeText = t("ui.extended_events.kind.error", {
       number: String(row.kind.number),
       severity: digits(String(row.kind.severity)),

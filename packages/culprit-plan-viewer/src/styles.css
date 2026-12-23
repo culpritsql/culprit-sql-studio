@@ -3023,12 +3023,6 @@
 }
 
 .culprit-pv .xe-kind-pill.deadlock,
-.culprit-pv .xe-kind-pill.error-high {
-  border-color: var(--high);
-  background: var(--high-bg);
-  color: var(--high);
-}
-
 .culprit-pv .xe-kind-pill.error {
   border-color: var(--medium);
   background: var(--medium-bg);

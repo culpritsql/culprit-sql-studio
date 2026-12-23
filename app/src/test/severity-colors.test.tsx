@@ -1,16 +1,19 @@
 // The checks decide what is a problem. The app shows every measurement, and colors it only by the finding about it.
 import { expect, test } from "bun:test";
+import { ExtendedEventsViewer, PlanObjects, type ExtendedEventsBatch } from "@culpritsql/plan-viewer";
 import { renderToStaticMarkup } from "react-dom/server";
+import plans from "../../../fixtures/plan-view.sample.json";
 import { TableSignalFacts } from "../components/BeyondTime";
 import { CleanupRow } from "../components/IndexAdvisor";
 import type { Finding } from "../gen/Finding";
 import type { FindingFacts } from "../gen/FindingFacts";
 import type { IndexCleanup } from "../gen/IndexCleanup";
+import type { Plan } from "../gen/Plan";
 import type { Report } from "../gen/Report";
 import type { Severity } from "../gen/Severity";
 import type { TableStat } from "../gen/TableStat";
 import { Header } from "../views/schema-table/Header";
-import { partial } from "./fixtures";
+import { fromRust, partial } from "./fixtures";
 
 const orders = partial<TableStat>({ schema: "shop", name: "orders", kind: "table", rows: 1_000_000, has_primary_key: true });
 const named = { schema: "shop", table: "orders" };
@@ -89,4 +92,27 @@ test("an index to clean up shows its finding's severity, whatever kind of cleanu
     for (const unlinked of [null, "gone"]) expect(classesOf(row(kind, unlinked), label)).toBe("ia-pill");
     for (const severity of severities) expect(classesOf(row(kind, severity), label)).toBe(`ia-pill ${severity}`);
   }
+});
+
+test("a plan's cache hit share is a plain number: the ratio alone establishes nothing", () => {
+  const plan = fromRust<Plan>(plans.find(({ name }) => name === "small-scan")!.plan);
+  for (const [physical_reads, share] of [[95, "5%"], [5, "95%"]] as const) {
+    const scan = plan.root.object ? plan.root : plan.root.children.find((node) => node.object)!;
+    scan.runtime = partial<NonNullable<typeof scan.runtime>>({ logical_reads: 100, physical_reads });
+    expect(renderToStaticMarkup(<PlanObjects plan={plan} selectedId={null} onSelect={() => {}} />)).toContain(`<td class="r num">${share}</td>`);
+  }
+});
+
+test("an imported error event says its severity and leaves the grading to the checks", () => {
+  const badge = (number: number, severity: number) => {
+    const html = renderToStaticMarkup(<ExtendedEventsViewer batch={partial<ExtendedEventsBatch>({
+      format: "xel", records_examined: 1, deadlocks: [], locations: [], issues: [], stopped: null,
+      records: [{ position: 0, kind: { event: "error-reported", number, severity, state: 1, intercepted: null, user_defined: null }, statement: { state: "unavailable", reason: "not-collected" } }],
+    })} />);
+    const [, classes, text] = html.match(/<span class="(xe-kind-pill[^"]*)">.*?([^<>]*)<\/span>/)!;
+    expect(text).toContain(String(severity));
+    return classes!;
+  };
+  // Severity 16 is what RAISERROR usually sends; error 1205 (severity 13) names a deadlock victim.
+  expect(badge(50_000, 16)).toBe(badge(1205, 13));
 });

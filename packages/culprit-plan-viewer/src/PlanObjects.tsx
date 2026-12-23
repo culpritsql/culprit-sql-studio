@@ -254,11 +254,7 @@ export function PlanObjects({
                   {hasReads && <td className="r num">{item.reads != null ? rows(item.reads) : <span className="muted">-</span>}</td>}
                   {hasHits && (
                     <td className="r num">
-                      {item.hitRatio != null ? (
-                        <span className={item.hitRatio < 0.8 ? "ops-err bad" : ""}>{percent(item.hitRatio)}</span>
-                      ) : (
-                        <span className="muted">-</span>
-                      )}
+                      {item.hitRatio != null ? percent(item.hitRatio) : <span className="muted">-</span>}
                     </td>
                   )}
                   {hasIssues && (
