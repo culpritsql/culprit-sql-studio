@@ -209,3 +209,6 @@ fn output_wait_ms<Native>(wait: Option<&ActivityWait<Native>>) -> Option<Counter
     })?
     .elapsed_ms
 }
+
+#[cfg(test)]
+mod tests;

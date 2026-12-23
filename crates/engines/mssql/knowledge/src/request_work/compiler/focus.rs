@@ -212,3 +212,6 @@ impl<N: RequestSession, L: ActivityLock> ActivityCompilationAdmissionFocusResult
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

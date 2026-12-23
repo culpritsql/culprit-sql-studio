@@ -214,3 +214,15 @@ fn a_positive_final_task_without_an_initial_mapping_cannot_be_reported_as_a_disa
     row.target_state = PageWriterTargetState::NoLongerObserved;
     assert!(explain_task_holders(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).is_err());
 }
+
+#[test]
+fn a_report_says_when_the_outcome_of_its_read_is_missing() {
+    let (focus, context, row) = fixture();
+    let says = |state: Option<SourceState>| {
+        let source = state.map(source);
+        let report = explain_task_holders(&focus, &context, Some(&row), source.as_ref()).unwrap();
+        report.limitations.iter().any(|text| text.as_str() == t!("view.page_holders.limit.source"))
+    };
+    assert!(says(None));
+    assert!(!says(Some(SourceState::Collected)));
+}

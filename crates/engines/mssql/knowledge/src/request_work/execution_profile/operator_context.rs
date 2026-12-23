@@ -259,4 +259,98 @@ mod tests {
             assert_eq!(wait_kind(unknown), None);
         }
     }
+
+    const AT: &str = "2020-01-01T12:00:00Z";
+
+    /// A scan that reads from disk in every one of these threads, each with its own checked task.
+    fn scan_with(threads: u32) -> ParallelOperatorContext {
+        use crate::{plan_cache::reads, test_support::workers::native_point};
+        let unread = DefinitionPayload::Unavailable { reason: culprit_model::plan::PayloadUnavailable::NotCollected };
+        let operator = "Clustered Index Scan";
+        let operators = MssqlExecutionOperators::Observed {
+            context: Box::new(reads::cached_statements::context(&reads::grants::fixture::row()).unwrap()),
+            plan_sha256: digest(b"plan"),
+            nodes: vec![MssqlExecutionOperator {
+                node_id: 3,
+                parent_node_id: None,
+                kind: NodeKind::Scan,
+                parallel: Some(true),
+                inner_join: None,
+                hash_build_input: None,
+                relational_input: None,
+                native_operator: operator.into(),
+                object: None,
+                index: None,
+                predicate: unread.clone(),
+                seek_predicate: unread,
+            }],
+        };
+        let reading = |thread: u32| {
+            let mut task = native_point().tasks.remove(0);
+            task.address = format!("A{thread:015}");
+            task.wait = Some(MssqlWorkerWait {
+                task_address: task.address.clone(),
+                session_id: task.session_id,
+                execution_context_id: task.execution_context_id,
+                native_type: "PAGEIOLATCH_SH".into(),
+                elapsed_ms: Some(Counter::new(4)),
+                request_id: task.request_id,
+                scheduler_id: task.scheduler_id,
+                parent_node_id: task.parent_node_id,
+                request: task.request.clone(),
+                blocking_task_address: None,
+                blocking_session_id: None,
+                blocking_execution_context_id: None,
+            });
+            task
+        };
+        let after = MssqlSelectedWorkerPoint {
+            observed_at: AT.into(),
+            tasks: (1..=threads).map(reading).collect(),
+            limited: false,
+        };
+        let tasks = || after.tasks.iter().map(|task| task.address.as_str());
+        let profile = ProfileContext {
+            operators: &operators,
+            after: &after,
+            from: AT,
+            until: AT,
+            checked_tasks: tasks().zip(&after.tasks).collect(),
+            node_task_counts: BTreeMap::from([(3, threads)]),
+            task_node_counts: tasks().map(|address| (address, 1)).collect(),
+        };
+        let mut shown = ParallelOperatorContext { examined_profile_rows: threads, observations: vec![], gaps: vec![] };
+        for (thread_id, address) in (1..).zip(tasks()) {
+            let row = serde_json::json!({
+                "node_id": 3, "thread_id": thread_id, "task_address": address, "physical_operator": operator,
+                "counters": {
+                    "rows_returned": null, "rows_read": null, "estimated_rows": null, "elapsed_ms": null, "cpu_ms": null,
+                    "logical_reads": null, "physical_reads": "8", "read_ahead_reads": null, "spill_write_pages": null,
+                    "end_of_scans": null, "scans": null, "rebinds": null, "rewinds": null
+                },
+                "open_ticks": null, "close_ticks": null, "database_id": null, "object_id": null, "index_id": null
+            });
+            shown.observe(&serde_json::from_value(row).unwrap(), &profile);
+        }
+        shown
+    }
+
+    #[test]
+    fn one_checked_task_is_not_shown_as_parallel_work() {
+        let one = scan_with(1);
+        assert!(one.observations.is_empty());
+        assert_eq!(one.gaps, [ParallelOperatorContextGap::InsufficientCheckedTasks]);
+        let two = scan_with(2);
+        assert_eq!(two.observations.iter().map(|shown| shown.checked_tasks_at_node).collect::<Vec<_>>(), [2, 2]);
+        assert!(two.gaps.is_empty());
+    }
+
+    #[test]
+    fn a_plan_with_more_threads_than_can_be_shown_says_that_some_are_left_out() {
+        let limit = MAX_PRESENTED_EXECUTION_NODES as u32;
+        assert!(scan_with(limit).gaps.is_empty());
+        let more = scan_with(limit + 1);
+        assert_eq!(more.observations.len(), MAX_PRESENTED_EXECUTION_NODES);
+        assert_eq!(more.gaps, [ParallelOperatorContextGap::PresentationLimited]);
+    }
 }

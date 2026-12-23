@@ -167,3 +167,13 @@ fn the_source_envelope_intersects_every_changed_limit_without_replacing_caller_l
     assert_eq!(upper.total_timeout_ms, 5_000);
     assert!(upper.validate().is_ok());
 }
+
+#[tokio::test]
+async fn a_single_selected_statement_is_checked_against_its_own_selection() {
+    let mut focus = focus().await;
+    focus.statements.truncate(1);
+    let mut rows = native_rows();
+    rows.remove(2);
+    let point = decode(rows, &focus, &CollectionBudget::default()).unwrap();
+    assert_eq!(point.entries[0].statements[0].context.identity, focus.statements[0].identity);
+}

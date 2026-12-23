@@ -142,3 +142,6 @@ impl CachedStatementRuntime {
             && valid_reset(&self.reset)
     }
 }
+
+#[cfg(test)]
+mod tests;
