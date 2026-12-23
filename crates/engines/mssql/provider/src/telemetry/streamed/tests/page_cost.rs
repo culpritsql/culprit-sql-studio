@@ -126,7 +126,7 @@ END;"#
         let parameters = start(50, i64::from(i32::MIN)).into_iter().map(Parameter::Integer).collect();
         let changed = reader.query(&short, parameters, 50).await.unwrap_err();
         assert_eq!(changed.stop(), Some(CollectionStop::SourceChanged));
-        reader.close().await;
+        assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 
         let mut whole = read.declare(opening(), OnSession(session()));
         whole.describe().await.unwrap();

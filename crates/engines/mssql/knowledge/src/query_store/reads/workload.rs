@@ -1,6 +1,6 @@
 //! Aggregate native executions independently of transport and of the later finding pipeline.
 mod cache;
-mod history;
+pub mod history;
 mod projection;
 mod requesters;
 mod selection;

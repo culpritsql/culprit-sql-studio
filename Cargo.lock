@@ -1427,6 +1427,7 @@ dependencies = [
  "culprit-model",
  "culprit-mssql",
  "culprit-mssql-portable",
+ "culprit-mssql-provider",
  "culprit-plans",
  "culprit-protocol",
  "culprit-read",
