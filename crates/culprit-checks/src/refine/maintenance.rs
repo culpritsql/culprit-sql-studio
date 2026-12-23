@@ -302,3 +302,6 @@ fn fix_sql_refreshes_statistics(
         .iter()
         .any(|stmt| matches!(maintenance_statement_for_grammar(stmt, grammar), Ok(Some(MaintenanceKind::Statistics))))
 }
+
+#[cfg(test)]
+mod tests;

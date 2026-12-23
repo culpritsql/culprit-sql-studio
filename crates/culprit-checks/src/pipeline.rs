@@ -279,3 +279,6 @@ pub fn finalize_check_assessments<T, Facts>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

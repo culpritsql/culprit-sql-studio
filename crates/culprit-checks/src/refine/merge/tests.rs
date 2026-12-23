@@ -1,8 +1,9 @@
 //! What one finding keeps of another that it takes in.
-use super::{super::test_support::*, Absorption};
+use super::{super::test_support::*, Absorption, trace};
 use culprit_check_kit::workload_finding::{QueryImpact, query_impact};
 use culprit_model::{
-    finding::{Category, Finding, QueryRef, SubjectKind},
+    Severity,
+    finding::{Actionability, Category, Finding, QueryRef, SubjectKind},
     key,
     workload::QueryStat,
 };
@@ -107,4 +108,54 @@ fn a_finding_that_absorbs_another_counts_every_statement_it_lists() {
         vec![sharing("filtered-scan", &two, Some(0.001)), sharing("log-volume", &one, Some(share(&one)))];
     absorb(&s, &mut findings);
     assert_eq!(findings[0].impact.db_time_share, Some(0.001f64.max(share(&one))));
+}
+
+/// What is over can't make a current finding worse.
+#[test]
+fn absorption_takes_the_higher_grade_of_what_still_happens() {
+    let s = snapshot();
+    let (first, second) = (&queries(&s)[0].id, &queries(&s)[1].id);
+    let severity = |change: fn(&mut Finding), s: &Snapshot| {
+        let mut source = about("lock-time", second, &[second]);
+        source.severity = Severity::High;
+        change(&mut source);
+        let mut findings = vec![about("heavy-query", first, &[first]), source];
+        absorb(s, &mut findings);
+        findings[0].severity
+    };
+    assert_eq!(severity(|_| (), &s), Severity::High);
+    assert_eq!(severity(|source| source.inactive = true, &s), Severity::Low);
+    assert_eq!(severity(|source| source.actionability = Actionability::History, &s), Severity::Low);
+    let mut once = snapshot();
+    once.workload.as_mut().unwrap().queries[1].executions = 1.0;
+    assert_eq!(severity(|_| (), &once), Severity::Low);
+}
+
+#[test]
+fn absorption_notes_only_the_statements_it_brought() {
+    let s = snapshot();
+    let (first, second) = (&queries(&s)[0].id, &queries(&s)[1].id);
+    let noted = |target: &[&str], own: Option<&str>| {
+        let mut into = about("lock-time", first, target);
+        into.queries[0].note = own.map(Into::into);
+        let mut findings = vec![into, about("lock-time", second, &[second])];
+        let decision = with_context(&s, |cx| Absorption::decide(&cx.snapshot, &findings, 0, 1));
+        decision.apply_state(&mut findings);
+        decision.render(&mut findings, Some("Waited.".into()));
+        findings[0].queries.iter().map(|query| query.note.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(noted(&[first], None), [None, Some("Waited.".to_owned())]);
+    assert_eq!(noted(&[second], None), [Some("Waited.".to_owned())]);
+    assert_eq!(noted(&[second], Some("Its own.")), [Some("Its own.".to_owned())]);
+}
+
+#[test]
+fn a_trace_names_the_table_it_was_about() {
+    let traced = |kind| {
+        let mut source = about("lock-time", "one", &[]);
+        source.subject.kind = kind;
+        trace("a-rule", &[about("lock-time", "two", &[]), source], 1, 0).tables
+    };
+    assert_eq!(traced(SubjectKind::Table), ["shop.orders"]);
+    assert_eq!(traced(SubjectKind::Index), [""; 0]);
 }

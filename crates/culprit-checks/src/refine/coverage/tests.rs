@@ -394,3 +394,45 @@ fn a_heavy_query_is_explained_only_by_the_time_a_finding_measured_in_it() {
         Some(culprit_model::finding::FindingPlanRecommendation { plan: "42".into(), cpu_saved_share: None });
     assert_eq!(left(force).len(), 2);
 }
+
+#[test]
+fn a_regression_covers_a_plan_change_of_the_same_statement() {
+    let s = snapshot();
+    let (id, other) = (&queries(&s)[0].id, &queries(&s)[1].id);
+    let covered = |by: Finding| !decide(Policy::Regression, &s, &[about("plan-regression", id, id), by]).is_empty();
+    assert!(covered(about("regression", id, id)));
+    assert!(!covered(about("regression", other, other)));
+    assert!(!covered(about("lock-time", id, id)));
+    let alone = [about("regression", id, id), about("regression", "again", id)];
+    assert!(decide(Policy::Regression, &s, &alone).is_empty(), "neither says the plan changed");
+}
+
+/// The cause must weigh at least as much as the heavy query and hold half of its time.
+#[test]
+fn a_heavy_query_is_covered_by_half_its_time_at_its_own_grade() {
+    let s = snapshot();
+    let id = &queries(&s)[0].id;
+    let covered = |severity: Severity, share: f64| {
+        let mut heavy = about("heavy-query", id, id);
+        (heavy.severity, heavy.impact.db_time_share) = (Severity::Medium, Some(0.4));
+        let mut cause = about("plan-insights", id, id);
+        (cause.severity, cause.impact.db_time_share) = (severity, Some(share));
+        !decide(Policy::Heavy, &s, &[heavy, cause]).is_empty()
+    };
+    assert!(covered(Severity::Medium, 0.2));
+    assert!(covered(Severity::High, 0.2));
+    assert!(!covered(Severity::Medium, 0.19));
+    assert!(!covered(Severity::Low, 0.4));
+}
+
+#[test]
+fn a_covered_finding_names_its_table_in_the_trace() {
+    let s = snapshot();
+    let mut findings = index_pair(&s);
+    findings[1].subject = subject(SubjectKind::Table, "shop.orders");
+    let trace = refine(Rule(Policy::ForeignKey), &s, &mut findings);
+    assert_eq!(trace[0].tables, ["shop.orders"]);
+    let id = &queries(&s)[0].id;
+    let mut findings = vec![about("plan-regression", id, id), about("regression", id, id)];
+    assert_eq!(refine(Rule(Policy::Regression), &s, &mut findings)[0].tables, [""; 0]);
+}

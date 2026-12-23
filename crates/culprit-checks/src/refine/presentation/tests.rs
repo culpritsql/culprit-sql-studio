@@ -1,6 +1,7 @@
 //! Wording can be cleaned up without touching what a finding says was measured.
 use super::{super::test_support::*, Policy};
 use crate::refine::RefinePolicy::Presentation as Rule;
+use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
     Fix, Metric, Unit,
     finding::{Category, Finding, QueryRef, SubjectKind},
@@ -123,4 +124,49 @@ fn a_title_says_the_cost_only_of_the_statement_it_names() {
     };
     assert!(titled(0.9));
     assert!(!titled(1.0));
+}
+
+/// What a finding cost and how often its statement ran are added only while it is current.
+#[test]
+fn a_cost_is_said_for_a_current_finding_about_its_statements() {
+    let changed = |change: fn(&mut Finding)| {
+        let mut f = measured();
+        change(&mut f);
+        let mut findings = vec![f];
+        refine(Rule(Policy::AbsoluteCost), &snapshot(), &mut findings).len()
+    };
+    assert_eq!(changed(|_| {}), 1);
+    assert_eq!(changed(|f| f.inactive = true), 0);
+    assert_eq!(changed(|f| f.impact.db_time_share = None), 0);
+}
+
+#[test]
+fn the_title_of_a_statement_that_stopped_is_in_the_past() {
+    let titled = |last_seen: &str| {
+        let mut s = snapshot();
+        let workload = s.workload.as_mut().unwrap();
+        workload.window_hours = Some(240.0);
+        workload.queries[0].first_seen = Some(ScanFixture::WINDOW_START.into());
+        workload.queries[0].last_seen = Some(last_seen.into());
+        let mut findings = vec![measured()];
+        refine(Rule(Policy::AbsoluteCost), &s, &mut findings);
+        findings.remove(0).title
+    };
+    let (running, stopped) = (titled(ScanFixture::TAKEN_AT), titled("2026-10-08T12:00:00Z"));
+    assert!(running.contains(" takes ") && stopped.contains(" took "), "{running} | {stopped}");
+}
+
+/// A name loses its database only where the engine writes one, and only when the scan knows which it was.
+#[test]
+fn a_name_keeps_a_prefix_that_isnt_the_scans_database() {
+    let shortened = |change: fn(&mut Snapshot)| {
+        let mut s = snapshot();
+        let mut f = measured();
+        f.summary = format!("\"{}\".\"shop\".\"orders\" is measured.", s.server.database);
+        change(&mut s);
+        let mut findings = vec![f];
+        refine(Rule(Policy::Names), &s, &mut findings).len()
+    };
+    assert_eq!(shortened(|_| {}), 1);
+    assert_eq!(shortened(|s| s.server.database = "archive".into()), 0);
 }

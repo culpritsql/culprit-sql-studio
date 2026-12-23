@@ -1,9 +1,15 @@
 //! What changes about a finding whose statements stopped, ran once or read a table that is gone.
-use super::{super::test_support::*, Change, Decision, MAX_REFINE_SQL_BYTES, Policy, decide as decide_in};
+use super::{
+    super::test_support::*, Change, Decision, MAX_REFINE_SQL_BYTES, Policy, decide as decide_in,
+    recommends_unfiltered_index_in,
+};
 use crate::refine::RefinePolicy::Lifecycle as Rule;
 use culprit_model::{
     Fix, PlanRelationName, Severity, SqlIdent, WorkloadKind,
-    finding::{Actionability, Category, Finding, FindingRole, NothingToCheck, QueryRef, SubjectKind},
+    finding::{
+        Actionability, Category, Finding, FindingRole, FixActionKind, IndexAdviceRole, NothingToCheck, QueryRef,
+        SubjectKind,
+    },
     refinement::{FixWithholdingBasis, HistoryBasis, RefinementOutcome},
     t,
 };
@@ -457,4 +463,106 @@ fn a_stopped_statement_names_what_may_have_replaced_it() {
     let mut findings = vec![heavy()];
     refine(Rule(Policy::Stopped), &s, &mut findings);
     assert!(!findings[0].caveats[0].contains("replaced"), "{:?}", findings[0].caveats);
+}
+
+#[test]
+fn a_finding_is_history_when_every_statement_it_names_ran_once() {
+    let once = |runs: [f64; 2], change: fn(&mut Finding)| {
+        let mut s = snapshot();
+        for (at, runs) in runs.into_iter().enumerate() {
+            query(&mut s, at).executions = runs;
+        }
+        let mut f = heavy();
+        f.queries.push(QueryRef { id: "orders-by-day".into(), plan_node: None, note: None });
+        change(&mut f);
+        let decisions = decide(Policy::Once, &s, &[f]);
+        decisions.first().map(|decision| match decision.change {
+            Change::Once { one, slow_log } => (one, slow_log),
+            _ => panic!("another change"),
+        })
+    };
+    assert_eq!(once([1.0, 1.0], |_| ()), Some((false, false)));
+    assert_eq!(once([1.0, 2.0], |_| ()), None);
+    assert_eq!(once([1.0, 2.0], |f| f.queries.truncate(1)), Some((true, false)));
+    assert_eq!(once([1.0, 1.0], |f| f.inactive = true), None);
+    assert_eq!(once([1.0, 1.0], |f| f.subject.kind = SubjectKind::Table), None, "it isn't about statements");
+    assert_eq!(once([1.0, 1.0], |f| f.queries.clear()), None);
+}
+
+#[test]
+fn nothing_is_created_for_statements_that_stopped() {
+    let withheld = |change: fn(&mut Snapshot, &mut Finding)| {
+        let (mut s, mut f) = scenario();
+        f.inactive = true;
+        change(&mut s, &mut f);
+        let decisions = decide(Policy::Creation, &s, &[f]);
+        decisions.first().map(|decision| match decision.change {
+            Change::Creation { one, .. } => one,
+            _ => panic!("another change"),
+        })
+    };
+    assert_eq!(withheld(|_, _| ()), Some(true));
+    assert_eq!(withheld(|_, f| f.queries.push(f.queries[0].clone())), Some(false));
+    assert_eq!(withheld(|_, f| f.queries.clear()), Some(true));
+    assert_eq!(withheld(|_, f| f.inactive = false), None);
+    assert_eq!(withheld(|s, _| s.workload = None), None);
+}
+
+#[test]
+fn a_stopped_finding_says_what_would_make_it_current() {
+    let verified = |queries: usize, role: Option<FindingRole>| {
+        let (s, mut f) = scenario();
+        f.inactive = true;
+        f.queries = vec![f.queries[0].clone(); queries];
+        f.facts.refine_role = role;
+        let mut findings = vec![f];
+        refine(Rule(Policy::Verification), &s, &mut findings);
+        findings.remove(0).verify.remove(0)
+    };
+    assert!(verified(0, Some(FindingRole::MissingIndex)).contains("asks for this index again"));
+    assert!(verified(0, None).contains("unless it runs again"));
+    assert!(verified(1, Some(FindingRole::MissingIndex)).contains("unless it runs again"));
+    assert!(verified(2, None).contains("unless they run again"));
+}
+
+#[test]
+fn a_candidate_without_measured_work_keeps_its_place_in_history() {
+    let (mut s, mut f) = scenario();
+    query(&mut s, 0).last_seen = Some("2026-10-20T00:00:00Z".into());
+    query(&mut s, 0).total_time_ms = 1.0;
+    query(&mut s, 0).mean_time_ms = 0.01;
+    f.facts.fix_kind = Some(FixActionKind::CreateIndex);
+    for (before, after) in
+        [(Actionability::NeedsAttention, Actionability::Information), (Actionability::History, Actionability::History)]
+    {
+        f.actionability = before;
+        let mut findings = vec![f.clone()];
+        refine(Rule(Policy::IndexWork), &s, &mut findings);
+        assert_eq!((findings[0].actionability, findings[0].facts.fix_kind), (after, None));
+    }
+    // Work that was measured keeps the fix and what kind it is.
+    let mut findings = vec![f];
+    query(&mut s, 0).total_time_ms = 1_000_000.0;
+    query(&mut s, 0).mean_time_ms = 10_000.0;
+    refine(Rule(Policy::IndexWork), &s, &mut findings);
+    assert_eq!(findings[0].facts.fix_kind, Some(FixActionKind::CreateIndex));
+}
+
+/// Advice in parts says whether it adds an index. An expression of the reader's own filters it.
+#[test]
+fn an_index_in_advice_counts_by_what_the_advice_does() {
+    let recommends = |role: Option<IndexAdviceRole>, change: fn(&mut Finding)| {
+        let (mut s, mut f) = scenario();
+        query(&mut s, 0).last_seen = Some("2026-10-20T00:00:00Z".into());
+        let mut statement = culprit_model::AdviceSql::builder();
+        statement.number(7);
+        f.fix.as_mut().unwrap().sql = Some(culprit_model::SuggestedSql::advice(statement.build()));
+        f.facts.index_advice = role;
+        change(&mut f);
+        with_context(&s, |cx| recommends_unfiltered_index_in(&cx.snapshot, &f, cx.profile.grammar()))
+    };
+    assert!(recommends(Some(IndexAdviceRole::Add), |_| ()));
+    assert!(!recommends(None, |_| ()));
+    assert!(!recommends(Some(IndexAdviceRole::Add), |f| f.inactive = true));
+    assert!(!recommends(Some(IndexAdviceRole::Add), |f| f.fix = None));
 }

@@ -1,14 +1,16 @@
 use culprit_check_kit::test_support::ScanFixture;
 use culprit_model::{
-    CheckId, FindingId, Fix, Metric, Severity,
+    CheckId, FindingId, Fix, Metric, PlanRelationName, Severity, SqlIdent,
+    catalog::TableStat,
     finding::{CatalogObjectRef, Category, Confidence, Finding, FindingFacts, QueryRef, Subject, SubjectKind},
+    plan::{PlanAutomaticIndex, PlanIndexHint, PortablePlan},
 };
 
 use super::{
     super::{
         RefinePolicy::Indexes as Rule,
         RefinementInputs,
-        test_support::{finding, queries, refine, snapshot, subject},
+        test_support::{finding, plan, queries, refine, snapshot, subject},
     },
     *,
 };
@@ -169,4 +171,115 @@ fn histogram_coverage_needs_an_actionable_leading_key() {
         refine(Rule(Policy::Histogram), &s, &mut findings).is_empty(),
         "a cheap candidate will not retain SQL to cover the histogram"
     );
+}
+
+/// A finding about `shop.orders` with the index keys `keys`.
+fn keyed(check: &str, key: &str, ids: &[&str], keys: &[&str]) -> Finding {
+    let mut found = about(check, key, ids);
+    found.facts.index_keys = keys.iter().map(|key| (*key).into()).collect();
+    found.facts.catalog_refs = vec![observed_table("shop", "orders")];
+    found
+}
+
+fn relation(table: &str) -> PlanRelationName {
+    PlanRelationName {
+        catalog: None,
+        schema: Some(SqlIdent::new("shop").unwrap()),
+        relation: SqlIdent::new(table).unwrap(),
+    }
+}
+
+/// The request must still be in every plan the finding stands on, and the other finding must be about its table and
+/// lead with its first key.
+#[test]
+fn a_plans_index_request_joins_the_finding_for_its_table_and_key() {
+    let hinted = |table: &str, equality: &[&str], inequality: &[&str]| {
+        let names = |keys: &[&str]| keys.iter().map(|key| SqlIdent::new(*key).unwrap()).collect();
+        let mut hinted = plan(table, |_| ());
+        hinted.index_hints = vec![PlanIndexHint {
+            target: Some(relation(table)),
+            equality: names(equality),
+            inequality: names(inequality),
+            include: Vec::new(),
+            impact_pct: 90.0,
+        }];
+        hinted
+    };
+    let joined = |plans: [Option<PortablePlan>; 2], change: fn(&mut Finding, &mut Finding)| {
+        let mut s = snapshot();
+        s.tables.push(TableStat { name: "items".into(), ..s.tables[0].clone() });
+        for (query, plan) in s.workload.as_mut().unwrap().queries.iter_mut().zip(plans) {
+            query.plan = plan;
+        }
+        let ids: Vec<_> = queries(&s).iter().map(|query| query.id.as_str()).collect();
+        let mut request = keyed("plan-insights", "request", &ids, &["state", "day"]);
+        request.facts.cause = Some(FindingCause::IndexRequest);
+        let mut index = keyed("missing-index", "index", &[], &["STATE"]);
+        change(&mut request, &mut index);
+        let mut findings = vec![request, index];
+        let trace = refine(Rule(Policy::PlanRequest), &s, &mut findings);
+        assert_eq!(trace.len(), 2 - findings.len());
+        findings.len() == 1
+    };
+    let asked = || Some(hinted("orders", &["state"], &["day"]));
+    let unchanged = |_: &mut Finding, _: &mut Finding| ();
+    assert!(joined([asked(), asked()], unchanged));
+    assert!(!joined([asked(), None], unchanged), "one plan isn't there to say so");
+    assert!(!joined([asked(), Some(hinted("orders", &["state"], &[]))], unchanged));
+    assert!(!joined([asked(), Some(hinted("items", &["state"], &["day"]))], unchanged));
+    assert!(!joined([asked(), asked()], |request, _| request.queries.clear()));
+    assert!(!joined([asked(), asked()], |request, _| request.facts.cause = None));
+    assert!(!joined([asked(), asked()], |_, index| index.facts.index_keys = vec!["day".into()]));
+    assert!(!joined([asked(), asked()], |_, index| {
+        index.subject.name = "shop.items".into();
+        index.facts.catalog_refs = vec![observed_table("shop", "items")];
+    }));
+}
+
+/// A foreign key of this table, as its finding names it.
+fn foreign_key(table: &str) -> Vec<CatalogObjectRef> {
+    let key = CatalogObjectRef::ForeignKey { schema: "shop".into(), table: table.into(), name: "to_customer".into() };
+    vec![observed_table("shop", table), key]
+}
+
+/// An index the engine builds on every run stands for the foreign key whose columns it leads with.
+#[test]
+fn an_automatic_index_joins_the_foreign_key_it_serves() {
+    let joined = |built: &[&str], change: fn(&mut Finding, &mut Finding)| {
+        let mut s = snapshot();
+        s.tables.push(TableStat { name: "items".into(), ..s.tables[0].clone() });
+        let mut automatic = plan("orders", |node| {
+            node.facts_mut().automatic_index = Some(PlanAutomaticIndex {
+                columns: built.iter().map(|column| (*column).into()).collect(),
+                on_catalog_table: Some(true),
+            });
+        });
+        automatic.root.names.relation = Some(relation("orders"));
+        let node = automatic.root.id;
+        s.workload.as_mut().unwrap().queries[0].plan = Some(automatic);
+        let id = queries(&s)[0].id.clone();
+        let mut group = keyed("plan-insights", "automatic", &[&id], &[]);
+        group.facts.cause = Some(FindingCause::AutomaticIndex);
+        group.queries[0].plan_node = Some(node);
+        let mut key = keyed("unindexed-fk", "key", &[], &["customer", "day"]);
+        key.facts.catalog_refs = foreign_key("orders");
+        change(&mut group, &mut key);
+        let mut findings = vec![group, key];
+        let trace = refine(Rule(Policy::AutomaticForeignKey), &s, &mut findings);
+        assert_eq!(trace.len(), 2 - findings.len());
+        findings.len() == 1
+    };
+    let unchanged = |_: &mut Finding, _: &mut Finding| ();
+    assert!(joined(&["CUSTOMER", "day"], unchanged));
+    assert!(joined(&["customer", "day", "state"], unchanged));
+    assert!(!joined(&["customer"], unchanged), "it lacks the second column");
+    assert!(!joined(&["customer", "state"], unchanged));
+    assert!(!joined(&["customer", "day"], |group, _| group.queries[0].plan_node = Some(99)));
+    assert!(!joined(&["customer", "day"], |group, _| group.facts.cause = None));
+    assert!(!joined(&["customer", "day"], |_, key| key.facts.refine_role = Some(FindingRole::MissingIndex)));
+    assert!(!joined(&["customer", "day"], |_, key| key.facts.index_keys.clear()));
+    assert!(!joined(&["customer", "day"], |_, key| {
+        key.subject.name = "shop.items".into();
+        key.facts.catalog_refs = foreign_key("items");
+    }));
 }

@@ -1,5 +1,5 @@
 //! Which findings tell the same story about a statement whose plan changed.
-use super::{super::test_support::*, Policy, add_metrics, timeline as timeline_in};
+use super::{super::test_support::*, Policy, ReadChange, add_metrics, timeline as timeline_in};
 use crate::refine::{RefineContext, RefineHost, RefinePolicy::Queries as Rule, RefineSnapshot, RefinementInputs};
 use crate::tests::queries::plan;
 use culprit_model::{
@@ -245,4 +245,55 @@ fn a_scan_that_came_with_a_plan_change_carries_the_regression() {
     let mut findings = vec![regression, scan];
     refine(Rule(Policy::ScanRegression), &s, &mut findings);
     assert_eq!(findings.len(), 2);
+}
+
+/// A scan came with a plan change when a run of the new plan reads more than twice what a run of the old one did.
+#[test]
+fn a_plan_change_is_compared_by_the_reads_of_one_run() {
+    let told = |change: [&str; 2], shown: Option<&str>, runs: f64, reads: Option<f64>| {
+        let mut s = snapshot();
+        let q = &mut s.workload.as_mut().unwrap().queries[0];
+        let variant = |id: &str, runs: f64, reads: Option<f64>| {
+            let mut variant = plan(id, runs, 10.0);
+            (variant.executions, variant.logical_reads) = (runs, reads);
+            variant
+        };
+        q.plans = vec![variant("before", runs, reads), variant("after", 10.0, Some(3_000.0))];
+        q.plan_id = shown.map(Into::into);
+        let [from, to] = change.map(String::from);
+        ReadChange::recorded(q, &FindingPlanChange { from, to }).map(|change| (change.before, change.after))
+    };
+    let changed = ["before", "after"];
+    assert_eq!(told(changed, None, 10.0, Some(1_490.0)), Some((149.0, 300.0)));
+    assert_eq!(told(changed, None, 10.0, Some(1_500.0)), None, "exactly twice");
+    assert_eq!(told(changed, Some("after"), 10.0, Some(0.0)), Some((0.0, 300.0)));
+    assert_eq!(told(changed, Some("before"), 10.0, Some(0.0)), None, "the scan is in another plan");
+    assert_eq!(told(["after", "after"], None, 10.0, Some(0.0)), None);
+    for (runs, reads) in
+        [(0.0, 10.0), (-1.0, 10.0), (f64::NAN, 10.0), (f64::INFINITY, 10.0), (10.0, -1.0), (10.0, f64::NAN)]
+    {
+        assert_eq!(told(changed, None, runs, Some(reads)), None, "{runs} runs, {reads} reads");
+    }
+    assert_eq!(told(changed, None, 10.0, None), None);
+}
+
+/// Advice to go back to a plan tells the story of a change only when it names the plan.
+#[test]
+fn only_advice_that_names_a_plan_takes_the_story_of_its_change() {
+    let joined = |role: FindingRole, plan: Option<&str>| {
+        let s = snapshot();
+        let id = queries(&s)[0].id.clone();
+        let mut advice = about("tuning-advice", "force", &[&id]);
+        advice.facts.refine_role = Some(role);
+        advice.facts.recommended_plan = plan
+            .map(|plan| culprit_model::finding::FindingPlanRecommendation { plan: plan.into(), cpu_saved_share: None });
+        let mut regression = about("regression", &id, &[&id]);
+        regression.facts.refine_role = Some(FindingRole::Regression);
+        let mut findings = vec![advice, regression];
+        matching_tuning_population(&s, |cx| Rule(Policy::PlanStory).apply(cx, &mut findings));
+        findings.len() == 1
+    };
+    assert!(joined(FindingRole::TuningAdvice, Some("8")));
+    assert!(!joined(FindingRole::TuningAdvice, None));
+    assert!(!joined(FindingRole::MissingIndex, Some("8")));
 }
