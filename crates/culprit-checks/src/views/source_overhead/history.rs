@@ -55,3 +55,6 @@ where
 fn invalid<Summary>() -> HistoricalSourceOverhead<Summary> {
     HistoricalSourceOverhead::Unavailable { reason: message!("view.source_overhead.invalid_saved").render() }
 }
+
+#[cfg(test)]
+mod tests;

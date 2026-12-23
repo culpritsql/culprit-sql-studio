@@ -228,8 +228,7 @@ fn deadlocks(view: &DigestView<'_>, previous_at: Option<&str>, top: usize, profi
 #[cfg(test)]
 mod tests {
     use super::{Report, Severity, SubjectKind};
-    use culprit_checks::views::digest::{STATEMENT_CHARS, day_over_day, day_sentence};
-    use culprit_model::reports::digest::DigestDay;
+    use culprit_checks::views::digest::STATEMENT_CHARS;
 
     fn report() -> Report {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
@@ -241,24 +240,6 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
-    }
-
-    #[test]
-    fn an_unknown_bucket_is_not_a_measured_zero_in_the_daily_digest() {
-        let report = report();
-        let mut workload =
-            report.snapshot.checked_pair().unwrap().base().fields().workload.clone().expect("workload fixture");
-        workload.window_start = Some("2026-01-01T00:00:00Z".into());
-        workload.timeline = Some(culprit_model::workload::Timeline {
-            starts: vec!["2026-01-01T00:00:00Z".into()],
-            end: "2026-01-02T00:00:00Z".into(),
-            time_ms: vec![Some(0.0)],
-            executions: vec![Some(0.0)],
-            ..Default::default()
-        });
-        assert_eq!(day_over_day(&workload).unwrap().last_ms, 0.0);
-        workload.timeline.as_mut().unwrap().time_ms[0] = None;
-        assert!(day_over_day(&workload).is_none());
     }
 
     #[test]
@@ -279,82 +260,6 @@ mod tests {
         assert_eq!(d.headline, r.summary.headline);
         // The demo's history covers under a day: no day-over-day comparison.
         assert!(d.database_time.is_none() && d.day.is_none());
-    }
-
-    /// `hours` hourly buckets ending at 2026-10-12T12:00Z, the bucket `i` hours before the end holding `ms(i)`.
-    fn hourly(hours: usize, ms: impl Fn(usize) -> f64) -> crate::Workload {
-        let at = |h: usize| format!("2026-10-{:02}T{:02}:00:00Z", 10 + h / 24, h % 24);
-        let first = 60 - hours;
-        let mut w = report().snapshot.workload.expect("workload");
-        w.window_start = Some(at(first));
-        w.timeline = Some(culprit_model::workload::Timeline {
-            source: Default::default(),
-            starts: (first..60).map(at).collect(),
-            end: at(60),
-            time_ms: (first..60).map(|h| Some(ms(60 - h))).collect(),
-            executions: vec![Some(0.0); hours],
-            unknown: None,
-        });
-        w
-    }
-
-    #[test]
-    fn database_time_compares_the_last_24_hours_with_the_24_before() {
-        // 49 hours of history: 200 ms an hour in the last day, 100 in the day before, an hour older than that.
-        let w = hourly(49, |ago| if ago <= 24 { 200.0 } else { 100.0 });
-        let day = day_over_day(&w).expect("a day");
-        assert_eq!(day, DigestDay { last_ms: 4_800.0, before_ms: Some(2_400.0) });
-        assert_eq!(
-            day_sentence(&day),
-            "Database time: 4.8 s in the last 24 hours, up 2.0× from the 24 hours before (2.4 s)."
-        );
-        // A bucket that straddles a cut counts in proportion: the window starts half way into the first bucket.
-        let mut w = hourly(48, |_| 100.0);
-        if let Some(t) = w.timeline.as_mut() {
-            t.starts[0] = "2026-10-10T11:30:00Z".into();
-        }
-        let day = day_over_day(&w).expect("a day");
-        assert_eq!(day.last_ms, 2_400.0);
-        assert!((day.before_ms.expect("day before") - 2_400.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_day_holding_a_lower_bound_is_not_compared() {
-        // The bucket 30 hours ago holds only a lower bound (a running total fell without a reset): the day before has
-        // no total to compare; one 3 hours ago leaves the last day without one either.
-        let mut w = hourly(49, |_| 100.0);
-        let mark = |w: &mut crate::Workload, ago: usize| {
-            let t = w.timeline.as_mut().unwrap();
-            let mut unknown = t.unknown.clone().unwrap_or_else(|| vec![false; t.starts.len()]);
-            let at = t.starts.len() - ago;
-            unknown[at] = true;
-            t.unknown = Some(unknown);
-        };
-        mark(&mut w, 30);
-        let day = day_over_day(&w).expect("the last day is whole");
-        assert_eq!(day.before_ms, None);
-        mark(&mut w, 3);
-        assert_eq!(day_over_day(&w), None);
-    }
-
-    #[test]
-    fn database_time_without_two_days_of_history() {
-        let day = day_over_day(&hourly(30, |_| 100.0)).expect("a day");
-        assert_eq!(day.before_ms, None);
-        assert_eq!(day_sentence(&day), "Database time: 2.4 s in the last 24 hours.");
-        assert_eq!(day_over_day(&hourly(10, |_| 100.0)), None);
-    }
-
-    #[test]
-    fn database_time_says_how_much_it_moved() {
-        let say = |last_ms, before_ms| day_sentence(&DigestDay { last_ms, before_ms: Some(before_ms) });
-        assert!(
-            say(13_500.0, 10_000.0).contains("up 35% from the 24 hours before (10.0 s)"),
-            "{}",
-            say(13_500.0, 10_000.0)
-        );
-        assert!(say(6_000.0, 10_000.0).contains("down 40% from"), "{}", say(6_000.0, 10_000.0));
-        assert!(say(10_400.0, 10_000.0).contains("about the same as the 24 hours before"));
     }
 
     #[test]
@@ -1027,25 +932,6 @@ mod tests {
         for position in [1, 3] {
             assert!(top.iter().any(|q| q.id == report.snapshot.queries()[position].id));
         }
-    }
-
-    #[test]
-    fn masked_deadlock_tables_do_not_merge_independent_patterns() {
-        let source = with_deadlocks(vec![
-            deadlock("2026-10-11T11:00:00Z", "opposite-order", &["first.orders"]),
-            deadlock("2026-10-11T10:00:00Z", "opposite-order", &["second.orders"]),
-            deadlock("2026-10-11T09:00:00Z", "opposite-order", &["first.orders"]),
-        ]);
-        let original = source.snapshot.deadlocks.as_ref().unwrap();
-        let mut displayed = original.clone();
-        for deadlock in &mut displayed.deadlocks {
-            deadlock.objects = vec!["….orders".into()];
-        }
-        let result =
-            super::portable::projected_deadlocks(Some(&displayed), Some(original), None, None, 10, str::to_owned);
-        assert_eq!(result.count, Some(3));
-        assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
-        assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
     }
 
     #[test]

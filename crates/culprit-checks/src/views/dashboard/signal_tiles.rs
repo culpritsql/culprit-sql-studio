@@ -783,3 +783,6 @@ pub(super) fn statistics<P, C, V, W>(input: StatisticsTileInput<'_, P, C, V, W>)
     }
     tile
 }
+
+#[cfg(test)]
+mod tests;

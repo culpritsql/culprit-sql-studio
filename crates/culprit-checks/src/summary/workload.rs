@@ -204,3 +204,6 @@ impl StatementInputs<'_> {
         Some(StatementMetric::Result { rows_per_run, bytes_per_run })
     }
 }
+
+#[cfg(test)]
+mod tests;
