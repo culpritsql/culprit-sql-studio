@@ -47,44 +47,6 @@ pub struct ConfiguredLogRateReport<NativeContext> {
     pub entries: Vec<ConfiguredLogRateEntry>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-#[ts(export)]
-pub struct HyperscaleLogComponentEntry {
-    pub observation_key: String,
-    pub component_id: String,
-    pub replica_id: Option<String>,
-    pub file_id: Option<String>,
-    pub current_max_log_rate_bps: String,
-    pub catchup_rate_bps: String,
-    pub catchup_distance_bytes: String,
-    pub role: u8,
-    pub role_desc: Option<String>,
-    pub last_reported_time_without_offset: Option<String>,
-    pub title: String,
-    pub explanation: String,
-    pub metrics: Vec<Metric>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, fixed = crate::ID)]
-#[ts(export)]
-pub struct HyperscaleLogComponentReport<NativeContext> {
-    pub context: NativeContext,
-    pub native_source: StateSourceCoverage,
-    pub source_state: SourceState,
-    pub source_reason: Option<culprit_model::i18n::ReportText>,
-    pub read_complete: bool,
-    pub native_rows: u32,
-    pub observed_rows: u32,
-    pub presented_rows: u32,
-    pub entries_limited: bool,
-    pub title: culprit_model::i18n::ReportText,
-    pub summary: String,
-    pub limitations: Vec<String>,
-    pub entries: Vec<HyperscaleLogComponentEntry>,
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[derive(culprit_model::EngineOwners)]

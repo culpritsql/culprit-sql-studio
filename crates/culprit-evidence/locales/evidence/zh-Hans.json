@@ -14,6 +14,7 @@
       "artifact.ui.slice": "11331a106138112df6b3dd4665aa5be4ca8a7a50c55a0cb57123024dac8248e0",
       "artifact.ui.title": "8527c4c77b8ed6f87ca73999f584393201dc519ce01079e3a297fa5edbb37f40",
       "artifact.ui.unavailable": "acaa2ced4561462ab22f82addcf3f5468d4127359adf4b6b87cd2e3d510cabbc",
+      "evidence.cli.entries_shown": "bf9cb7dc1cf8af3d960e932ecffb137a57ac48fc60b980fd8f01396d98e1dd80",
       "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d",
       "evidence.deadlocks.limited_history": "03585269021008f14d99a6334a722a4f5737100d3aca2b1bcfadfef21ce2b277",
       "evidence.deadlocks.none_retained": "c8d8f688b79c466f4f29f23eacc4fffd8e974f0257af8d4796404a7eba45ccb6"
@@ -32,6 +33,7 @@
   "artifact.ui.slice": "此为载荷片段，并非完整的 SQL 语句或执行计划。",
   "artifact.ui.title": "原始 SQL 与执行计划",
   "artifact.ui.unavailable": "此原始载荷不可用或受访问限制。",
+  "evidence.cli.entries_shown": "显示条目：{shown}；可用条目：{available}。",
   "evidence.deadlocks.database_scope": "该数据源无法按当前数据库统计死锁数量。已记录的死锁事件仍可在死锁历史中查看。",
   "evidence.deadlocks.limited_history": "保留的历史记录中可能缺少部分死锁。",
   "evidence.deadlocks.none_retained": "此时间段内没有保留下来的死锁图。"

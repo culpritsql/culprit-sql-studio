@@ -1,6 +1,6 @@
 use super::*;
 use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component_evidence_cases;
-use culprit_model::coverage::SourceState;
+use culprit_model::{SectionStatus, coverage::SourceState};
 use culprit_model::{error::Result, limits::OperationGuard};
 use culprit_protocol::SourceShutdown;
 
@@ -40,13 +40,15 @@ async fn local_component_analysis_reuses_original_counts_native_clocks_and_the_s
         assert_eq!(Some(original.original().collected_until()), fixture.manifest.finished_at.as_deref());
         let report = original.report();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        assert_eq!(report.source_state, coverage.state);
-        assert_eq!(report.native_rows, coverage.records);
-        assert!(report.read_complete);
-        assert_eq!(report.observed_rows, coverage.records);
-        if let Some(first) = report.entries.first() {
-            assert!(matches!(first.current_max_log_rate_bps.as_str(), "9007199254740993" | "0"));
-            assert_eq!(first.last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
+        assert_eq!(report.header.sources[0].state, Some(coverage.state));
+        if coverage.state != SourceState::Unavailable {
+            assert_eq!(report.value("source_rows"), Some(&culprit_model::Counter::new(coverage.records.into()).into()));
+            assert_eq!(report.header.observed_rows, Some(coverage.records));
+        }
+        if let Some(first) = report.body.entries.first() {
+            let limit = first.value("current_max_log_rate_bps").unwrap().shown();
+            assert!(matches!(limit.as_str(), "9007199254740993 B/s" | "0 B/s"));
+            assert_eq!(first.value("last_reported_time_without_offset").unwrap().shown(), "2026-11-18T12:00:00.003");
         }
         let recomputed =
             culprit_core::analysis::hyperscale_log_components::explain_captured(original.original().read()).unwrap();
@@ -106,5 +108,5 @@ async fn component_analysis_cannot_borrow_the_operational_dataset_or_a_foreign_c
                 .is_err()
         );
     }
-    assert_eq!(analyze(&fixture).await.unwrap().report().source_state, SourceState::Collected);
+    assert_eq!(analyze(&fixture).await.unwrap().report().header.status, SectionStatus::Collected);
 }

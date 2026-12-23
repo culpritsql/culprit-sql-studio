@@ -361,7 +361,7 @@ impl LocalMemoryClerks {
 #[derive(Debug)]
 pub struct LocalHyperscaleLogComponents {
     original: LocalOperationalCapture,
-    report: Box<crate::reports::mssql::HyperscaleLogComponentReport>,
+    report: Box<culprit_model::GenericSection>,
 }
 impl LocalHyperscaleLogComponents {
     pub fn original(&self) -> &LocalOperationalCapture {
@@ -370,7 +370,7 @@ impl LocalHyperscaleLogComponents {
     pub fn into_read(self) -> Box<CapturedOperationalRead> {
         self.original.into_read()
     }
-    pub fn report(&self) -> &crate::reports::mssql::HyperscaleLogComponentReport {
+    pub fn report(&self) -> &culprit_model::GenericSection {
         &self.report
     }
 }

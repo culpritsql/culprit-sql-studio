@@ -11,8 +11,10 @@ use culprit_model::{i18n::ReportText, message};
 
 mod detail;
 pub mod failures;
+mod generic_decl;
 
 pub use detail::{DetailSection, DetailSources};
+pub use generic_decl::{GenericDecl, Reach, read_between};
 
 pub const JOBS_SECTION_ID: &str = "jobs";
 
@@ -27,6 +29,10 @@ impl SectionTitle {
 
     fn message(self) -> Message {
         Message::catalog(self.0, &[])
+    }
+
+    pub fn localized(self) -> LocalizedText {
+        self.message().into()
     }
 
     pub fn display(self) -> ReportText {

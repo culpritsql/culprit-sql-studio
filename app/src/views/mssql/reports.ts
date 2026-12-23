@@ -18,7 +18,6 @@ export type StorageReport = NativeBody<"storage">;
 export type TableMemoryReport = NativeBody<"table_memory">[number];
 
 export type ConfiguredLogRateReport = NativeBody<"configured_log_rates">;
-export type HyperscaleLogComponentReport = NativeBody<"hyperscale_log_components">;
 export type InstanceResourceReport = NativeBody<"instance_resources">;
 export type MemoryClerkReport = NativeBody<"memory_clerks">;
 export type NumaNodeReport = NonNullable<InstanceResourceReport["numa_nodes"]>;

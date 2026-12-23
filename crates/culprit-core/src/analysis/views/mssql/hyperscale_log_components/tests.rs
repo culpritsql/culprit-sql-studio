@@ -3,7 +3,7 @@ use super::{
     explain,
 };
 use crate::telemetry::NativeDataset;
-use culprit_model::{coverage::SourceState, t};
+use culprit_model::{Counter, GenericSection, SectionCell, SectionStatus, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -45,16 +45,35 @@ fn read() -> HyperscaleLogComponentRead {
     };
     HyperscaleLogComponentRead::from_source(&source, vec![row], true).unwrap()
 }
+fn shown(report: &GenericSection, key: &str) -> String {
+    report.body.entries[0].value(key).unwrap().shown()
+}
+fn source_rows(rows: u64) -> SectionCell {
+    Counter::new(rows).into()
+}
 #[test]
 fn large_native_values_zero_and_report_clock_are_not_rounded_or_converted_to_acquisition_time() {
     let read = read();
     let report = explain(&read).unwrap();
-    assert_eq!(report.entries[0].current_max_log_rate_bps, "9007199254740993");
-    assert_eq!(report.entries[0].catchup_rate_bps, "0");
-    assert_eq!(report.entries[0].catchup_distance_bytes, "9223372036854775807");
-    assert_eq!(report.entries[0].last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
-    assert!(report.context.database_writable.is_none());
-    assert_eq!(report.observed_rows, 1);
+    let value = |value: &str| culprit_model::format::digits(value.to_owned());
+    assert_eq!(
+        shown(&report, "current_max_log_rate_bps"),
+        t!("view.hyperscale_log_components.rate", value = value("9007199254740993"))
+    );
+    assert_eq!(shown(&report, "catchup_rate_bps"), t!("view.hyperscale_log_components.rate", value = "0"));
+    assert_eq!(
+        shown(&report, "catchup_distance_bytes"),
+        t!("view.hyperscale_log_components.bytes", value = value("9223372036854775807"))
+    );
+    assert_eq!(
+        report.body.entries[0].value("last_reported_time_without_offset"),
+        Some(&SectionCell::LocalTime { at: "2026-11-18T12:00:00.003".into() })
+    );
+    assert_eq!(report.value("observed_from").unwrap().shown(), "2026-11-18T12:00:00.000000001Z");
+    assert_eq!(report.value("observed_until").unwrap().shown(), "2026-11-18T12:00:00.000000009Z");
+    let limits = report.header.limitations.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(limits.contains(&t!("view.hyperscale_log_components.limit.role")));
+    assert_eq!(report.header.observed_rows, Some(1));
 }
 #[test]
 fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty() {
@@ -62,9 +81,9 @@ fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty
     read.read_complete = false;
     read.observations.clear();
     let report = explain(&read).unwrap();
-    assert_eq!(report.native_rows, 1);
-    assert_eq!(report.observed_rows, 0);
-    assert_eq!(report.source_state, SourceState::Partial);
+    assert_eq!(report.value("source_rows"), Some(&source_rows(1)));
+    assert_eq!(report.header.observed_rows, Some(0));
+    assert_eq!(report.header.status, SectionStatus::Partial);
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
     else {
         panic!()
@@ -76,8 +95,9 @@ fn warehouse_body_gap_and_native_failure_are_independent_and_never_healthy_empty
         None,
     );
     let report = explain(&read).unwrap();
-    assert_eq!(report.source_state, SourceState::Unavailable);
-    assert!(!report.entries_limited);
+    assert_eq!(report.header.status, SectionStatus::Unavailable);
+    assert_eq!(report.header.unavailable_reasons.len(), 1);
+    assert!(report.body.entries.is_empty());
 }
 #[test]
 fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limit_or_roles() {
@@ -104,10 +124,13 @@ fn invalid_component_tail_and_duplicate_ids_cannot_hide_behind_presentation_limi
         })
         .collect();
     let report = explain(&read).unwrap();
-    assert_eq!(report.entries.len(), 256);
-    assert_eq!(report.native_rows, 257);
-    assert_eq!(report.observed_rows, 257);
-    assert!(report.entries_limited);
+    assert_eq!(report.body.entries.len(), 256);
+    assert_eq!(report.value("source_rows"), Some(&source_rows(257)));
+    assert_eq!(report.header.observed_rows, Some(257));
+    assert_eq!(
+        report.header.limitations.last().unwrap().to_string(),
+        t!("view.hyperscale_log_components.limit.presentation")
+    );
     read.observations[256] = read.observations[0].clone();
     assert!(explain(&read).is_err());
 }
@@ -125,8 +148,9 @@ fn unknown_native_role_and_null_metadata_remain_visible_without_role_or_cause_in
     point.replica_id = None;
     point.last_reported_time_without_offset = None;
     let report = explain(&read).unwrap();
-    assert_eq!(report.entries[0].role, 255);
-    assert!(report.entries[0].replica_id.is_none());
-    assert!(report.entries[0].last_reported_time_without_offset.is_none());
-    assert_eq!(report.entries[0].title, t!("view.hyperscale_log_components.role.unrecognized"));
+    assert_eq!(report.body.entries[0].value("role"), Some(&SectionCell::Code { code: Counter::new(255) }));
+    for key in ["replica_id", "role_desc", "last_reported_time_without_offset"] {
+        assert_eq!(report.body.entries[0].value(key), Some(&SectionCell::Missing), "{key}");
+    }
+    assert_eq!(report.body.entries[0].title.to_string(), t!("view.hyperscale_log_components.role.unrecognized"));
 }

@@ -37,18 +37,24 @@ fn assert_original(report: &culprit_core::Report, source: &CollectionDescription
     assert_eq!(&read.description, source);
     assert_eq!(read.context().unwrap(), source.snapshot_read_context().unwrap());
     let native = &source.observation.snapshot().unwrap().sources[0];
-    let view = report.sections.hyperscale_log_components().unwrap();
-    assert_eq!(view.native_source, *native);
-    assert_eq!(view.native_rows, native.records);
-    assert_eq!(view.observed_rows, native.records);
-    assert_eq!(view.source_state, native.state);
-    assert_eq!(view.context.observed_until, "2026-11-18T12:00:00.000000009Z");
-    assert_ne!(view.context.observed_until, report.snapshot.taken_at);
-    if let Some(point) = view.entries.first() {
-        assert_eq!(point.current_max_log_rate_bps, "9007199254740993");
-        assert_eq!(point.catchup_rate_bps, "0");
-        assert_eq!(point.catchup_distance_bytes, "9223372036854775807");
-        assert_eq!(point.last_reported_time_without_offset.as_deref(), Some("2026-11-18T12:00:00.003"));
+    let view = report.sections.section("hyperscale_log_components").unwrap();
+    assert_eq!(view.header.sources[0].source.as_str(), native.source);
+    assert_eq!(view.header.sources[0].state, Some(native.state));
+    if native.state != culprit_model::SourceState::Unavailable {
+        assert_eq!(view.value("source_rows"), Some(&culprit_model::Counter::new(native.records.into()).into()));
+        assert_eq!(view.header.observed_rows, Some(native.records));
+    }
+    assert_eq!(view.value("observed_until").unwrap().shown(), "2026-11-18T12:00:00.000000009Z");
+    assert_ne!(view.value("observed_until").unwrap().shown(), report.snapshot.taken_at);
+    if let Some(point) = view.body.entries.first() {
+        for (key, value) in [
+            ("current_max_log_rate_bps", "9007199254740993 B/s"),
+            ("catchup_rate_bps", "0 B/s"),
+            ("catchup_distance_bytes", "9223372036854775807 B"),
+            ("last_reported_time_without_offset", "2026-11-18T12:00:00.003"),
+        ] {
+            assert_eq!(point.value(key).unwrap().shown(), value);
+        }
     }
     assert_eq!(
         culprit_core::facts::mssql::hyperscale_log_components(
@@ -78,8 +84,10 @@ async fn one_completed_component_capture_attaches_once_after_shutdown_and_replay
         assert_original(&reports.requested, &source);
         assert_eq!(state.active.load(Ordering::SeqCst), 0);
         assert_eq!(state.acquisitions.load(Ordering::SeqCst), 1);
-        assert!(reports.populations.iter().all(|report| report.sections.hyperscale_log_components().is_none()
-            && culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).is_none()));
+        assert!(
+            reports.populations.iter().all(|report| report.sections.section("hyperscale_log_components").is_none()
+                && culprit_core::facts::mssql::hyperscale_log_components(&report.snapshot).is_none())
+        );
         let read = culprit_core::facts::mssql::hyperscale_log_components(&reports.requested.snapshot).unwrap();
         let references = read.captured_references().unwrap();
         for (ordinal, reference) in references.iter().enumerate() {

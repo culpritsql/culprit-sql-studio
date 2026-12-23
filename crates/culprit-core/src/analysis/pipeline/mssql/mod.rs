@@ -27,7 +27,6 @@ pub(super) mod configured_log_rates;
 pub(super) mod counter_ratios;
 pub(crate) mod database_properties;
 pub(crate) mod full_text_populations;
-pub(crate) mod hyperscale_log_components;
 pub(crate) mod index_configuration;
 pub(crate) mod indexed_views;
 pub(crate) mod instance_resources;

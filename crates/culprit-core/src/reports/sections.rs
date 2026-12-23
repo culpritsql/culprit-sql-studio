@@ -4,7 +4,7 @@
 export_bindings!(SectionSet, ReportSection,);
 
 use crate::SnapshotDraft;
-use culprit_check_kit::sections::DetailSection;
+use culprit_check_kit::sections::{DetailSection, Reach};
 use culprit_checks::views::sections as checks;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_model::{GenericSection, JobEntryRow, JobsSection, Result, SectionHeader, SectionProvenance, UtcInstant};
@@ -86,6 +86,15 @@ impl ReportSection {
     }
 }
 
+/// Whether its owner lets a labelled section leave the report. One that no owner declares, such as a plug-in's, may.
+pub fn is_published(section: &GenericSection) -> bool {
+    crate::engines::native_spec_for_id(&section.header.provenance.engine)
+        .sections()
+        .generic_sections()
+        .iter()
+        .all(|declared| declared.id != section.header.id || declared.reach == Reach::Published)
+}
+
 impl SnapshotDraft {
     /// Common provenance for sections contributed to this scan.
     pub fn section_origin(&self) -> Result<SectionProvenance> {
@@ -120,6 +129,11 @@ impl SectionSet {
             ReportSection::Generic(value) => Some(value.as_ref()),
             _ => None,
         })
+    }
+
+    /// The labelled sections that a terminal and an agent's answer show too.
+    pub fn published(&self) -> impl Iterator<Item = &GenericSection> {
+        self.generic().filter(|section| is_published(section))
     }
 
     pub fn jobs(&self) -> Option<&JobsSection<JobEntryRow>> {
@@ -224,6 +238,10 @@ macro_rules! details {
                 Ok(ReportSection::$family { header: Box::new(header), detail: self })
             }
 
+            /// Every section that has a type, and so a text and a screen, of its own.
+            #[cfg(test)]
+            const IDS: &'static [&'static str] = &[$( stringify!($name), )+];
+
             fn declares(id: &str) -> bool {
                 matches!(id, $( stringify!($name) )|+)
             }
@@ -286,7 +304,6 @@ details! {
         task_space => TaskSpace(Box<culprit_mssql_portable::reports::task_space::TaskSpaceReport>) via sql_server,
         query_compilation => QueryCompilation(Box<culprit_mssql::query_store::compilation::report::CompilationReport>) via sql_server,
         compiler_admission => CompilerAdmission(Box<culprit_mssql_portable::reports::admission::CompilerAdmissionReport>) via sql_server,
-        hyperscale_log_components => HyperscaleLogComponents(Box<culprit_mssql::resources::hyperscale_log_components::HyperscaleLogComponentReport>) via sql_server,
         cdc => Cdc(Vec<culprit_mssql::operations::cdc::CdcReport>) via sql_server,
         change_feed => ChangeFeed(Vec<culprit_mssql::operations::change_feed::ChangeFeedReport>) via sql_server,
     }

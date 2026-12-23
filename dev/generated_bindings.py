@@ -78,8 +78,8 @@ NATIVE_PLAN = {
         CompilationReport QueryStoreDefinitionNamespace QueryStoreDefinitionRead QueryStoreStatementBinding
         QueryStoreStatementExplanation
         CdcReport ChangeFeedReport
-        ConfiguredLogRateEntry ConfiguredLogRateReport ConfiguredLogRateScope HyperscaleLogComponentEntry
-        HyperscaleLogComponentReport PoolSettingField PoolSettingsReport
+        ConfiguredLogRateEntry ConfiguredLogRateReport ConfiguredLogRateScope
+        PoolSettingField PoolSettingsReport
         CacheEntryContextDifference CacheEntryMemoryExplanation CacheEntryMemoryReport
         CacheEntryPopulationComparison CacheEntryRetainedChange
         CompilerAdmissionReport CompilerGatewayExplanation CompilerWaiterExplanation GrantStatementRelationship

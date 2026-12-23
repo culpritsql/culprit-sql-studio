@@ -1,10 +1,10 @@
 use super::{ENTRY_LIMIT, entry_reference as reference, focused_original, single_source_fact, summary};
 use crate::{
     LocalSnapshotAnalysis,
-    presentation::{mask::IdentityMasker, waits::wire},
+    presentation::{mask::IdentityMasker, sections::brief_json, waits::wire},
 };
-use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::reports::memory_participants::{MemoryParticipantExplanation, MemoryParticipantsReport};
+use culprit_model::{GenericSection, disclosure::SqlDisclosure};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use serde_json::{Value, json};
@@ -13,7 +13,6 @@ mod backup_history;
 mod change_capture;
 mod columnstore_rowgroups;
 mod full_text_populations;
-mod hyperscale_log_components;
 mod memory_clerks;
 mod table_full_text;
 mod table_memory;
@@ -370,13 +369,24 @@ pub(super) fn captured_with(
         }
         MssqlCapturedAnalysis::HyperscaleLogComponents(analysis) => {
             super::requires_query_grant(policy)?;
-            hyperscale_log_components::captured(&analysis)?
+            captured_section("hyperscale_log_components", analysis.report(), analysis.original())
         }
         MssqlCapturedAnalysis::PoolSettings(analysis) => wire::pool_settings::captured_with(&analysis, policy, masker)?,
         MssqlCapturedAnalysis::WaitCounters(analysis) => {
             super::requires_query_grant(policy)?;
             wire::wait_counters::captured(&analysis)?
         }
+    })
+}
+
+/// A saved read explained as labels and values. Neither the provider nor the private proof is exposed.
+fn captured_section(name: &str, section: &GenericSection, original: &crate::LocalOperationalCapture) -> Value {
+    json!({
+        name: brief_json(section),
+        "historical_context": true,
+        "collected_from": original.collected_from(),
+        "collected_until": original.collected_until(),
+        "local_verification_bytes": original.bytes_read(),
     })
 }
 

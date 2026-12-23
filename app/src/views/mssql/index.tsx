@@ -3,7 +3,7 @@ import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { SourceState } from "../../gen/SourceState";
 import type { EnginePanels, SchemaTableProps } from "../engine-panels";
-import { MssqlHealthPanels } from "./HealthPanels";
+import { MSSQL_SECTIONS, MssqlHealthPanels } from "./HealthPanels";
 import { FullText } from "./FullText";
 import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
@@ -41,6 +41,7 @@ export const panels = Object.freeze<EnginePanels>({
   FindingEvidence,
   SchemaTableFacts: TableSignalFacts,
   HealthPanels: MssqlHealthPanels,
+  sectionGroups: MSSQL_SECTIONS,
   SchemaTableTags: MssqlTableTags,
   SchemaIndexRows: MssqlSchemaIndexRows,
 });

@@ -973,10 +973,12 @@
 .operational-card p { font-size: var(--fs-ui-sm); line-height: 1.6; margin: 6px 0; }
 .ch-capture-history { margin-block: 12px; }
 .ch-capture-history > section { margin-block-start: 18px; }
-.operational-card dl { margin: 8px 0; font-size: var(--fs-ui-sm); }
-.operational-card dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
-.operational-card dt { color: var(--text-3); }
-.operational-card dd { margin: 0; font-variant-numeric: tabular-nums; }
+.operational-card dl, .section-values { margin: 8px 0; font-size: var(--fs-ui-sm); }
+.operational-card dl > div, .section-values > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
+.operational-card dt, .section-values dt { color: var(--text-3); }
+.operational-card dd, .section-values dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* A section's own values sit above its cards, in as many columns as fit. */
+.section-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: 24px; }
 
 /* Live migration linter squiggly underlines and quick-fix strip in Editor */
 .cm-lint-warn {

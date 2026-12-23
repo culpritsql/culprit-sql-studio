@@ -1,14 +1,20 @@
-use culprit_check_kit::sections::{SectionDecl, generic};
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
 use culprit_model::{
     Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
-    SensitiveKind, SourceOutcome, message,
+    SensitiveKind, SourceOutcome, catalog_key, message,
 };
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
 use super::{READ, SOURCE, SuspectPagesRead, SuspectPagesScope};
 
-const PUBLIC_FIELDS: &[&str] =
-    &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"];
+pub const SECTION: GenericDecl = GenericDecl {
+    id: SOURCE,
+    source: SOURCE,
+    title: SectionTitle::new(catalog_key!("view.suspect_pages.title")),
+    invalid: catalog_key!("view.suspect_pages.invalid"),
+    fields: &["database", "native_database_id", "observed_at", "retained_rows", "active_rows", "last_active_at"],
+    reach: Reach::Published,
+};
 
 pub fn build_section(
     read: Option<&SuspectPagesRead>,
@@ -17,12 +23,8 @@ pub fn build_section(
 ) -> Result<Option<GenericSection>> {
     let Some(words) = (READ.meaning)(read, coverage)? else { return Ok(None) };
     let source = READ.source_id();
-    let sources = [source.clone()];
-    let outcomes = [SourceOutcome { source: source.clone(), state: words.source_state, reason: None }];
-    let declaration = SectionDecl { id: READ.source.name, sources: &sources, public_fields: PUBLIC_FIELDS };
+    let outcome = SourceOutcome { source: source.clone(), state: words.source_state, reason: None };
     let point = read.and_then(|read| read.rows.first());
-    let header =
-        declaration.header_from_outcomes(words.title, provenance, &outcomes, point.map(|_| 1), words.limitations);
 
     let mut values = Vec::new();
     if let Some(point) = point {
@@ -50,25 +52,15 @@ pub fn build_section(
         ));
     }
 
-    let mut section = generic(header, SectionBody { summary: Some(words.summary), values, ..Default::default() });
+    let body = SectionBody { summary: Some(words.summary), values, ..Default::default() };
+    let mut section = SECTION.section(provenance, &outcome, point.map(|_| 1), words.limitations, body);
     if let Some(reason) = words.unavailable_reason {
         section.header.unavailable_reasons.push(SectionReason { source, message: reason });
     }
-    // The acquisition frame describes attempted reads too. It is independent of observed row fields.
     if let Some(ObservationFrame::Snapshot { observed_from, observed_until, .. }) =
         read.map(|read| &read.description.observation)
     {
-        drop(section.body.values.splice(
-            0..0,
-            [
-                SectionValue::new("observed_from", message!("ui.jobs.execution.observed_from"), observed_from.clone()),
-                SectionValue::new(
-                    "observed_until",
-                    message!("ui.jobs.execution.observed_until"),
-                    observed_until.clone(),
-                ),
-            ],
-        ));
+        read_between(&mut section, observed_from.clone(), observed_until.clone());
     }
     Ok(Some(section))
 }

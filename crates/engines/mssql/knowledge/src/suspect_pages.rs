@@ -22,7 +22,7 @@ use crate::{
 };
 
 mod section;
-pub use section::{build_section, coverage_only, from_retained, from_scan};
+pub use section::{SECTION, build_section, coverage_only, from_retained, from_scan};
 
 pub const SOURCE: &str = "suspect_pages";
 pub const CAPTURE_SOURCE: &str = "suspect-page-history-state";

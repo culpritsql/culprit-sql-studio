@@ -7,7 +7,11 @@ use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 use culprit_mssql::operational_sections as slot;
 
 pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
-    slot::SUSPECT_PAGES.bind(suspect_pages),
+    slot::SUSPECT_PAGES.bind(|report| {
+        report.labelled(&culprit_mssql::suspect_pages::SECTION, |snapshot| {
+            crate::analysis::suspect_pages::explain_snapshot(snapshot)
+        })
+    }),
     slot::MEMORY_FAILURES.bind(|report| {
         report.project(|snapshot, _| super::explained_memory_failures(snapshot), NativeDetail::MemoryFailures)
     }),
@@ -27,10 +31,9 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         report.project(|snapshot, _| super::configured_log_rates::explain(snapshot), NativeDetail::ConfiguredLogRates)
     }),
     slot::HYPERSCALE_LOG_COMPONENTS.bind(|report| {
-        report.project(
-            |snapshot, _| super::hyperscale_log_components::explain(snapshot),
-            NativeDetail::HyperscaleLogComponents,
-        )
+        report.labelled(&culprit_mssql::resources::hyperscale_log_components::SECTION, |snapshot| {
+            crate::analysis::hyperscale_log_components::explain_snapshot(snapshot)
+        })
     }),
     slot::MEMORY_CLERKS.bind(|report| {
         report.project(|snapshot, _| super::memory_clerks::explain(snapshot), NativeDetail::MemoryClerks)
@@ -89,22 +92,6 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
         report.project(|snapshot, _| super::completed_spills::explain(snapshot), NativeDetail::CompletedSpills)
     }),
 ];
-
-fn suspect_pages(report: &mut ReportPreparation<'_>) {
-    if report.engine == culprit_portable_roster::engine_ids::MSSQL {
-        let result = crate::analysis::suspect_pages::explain_snapshot(report.snapshot);
-        if let Some(section) = super::super::admit_explanation(
-            report.snapshot,
-            culprit_mssql::suspect_pages::SOURCE.into(),
-            culprit_model::message!("view.suspect_pages.invalid"),
-            result,
-        )
-        .flatten()
-        {
-            report.generic(section);
-        }
-    }
-}
 
 fn explained_request_memory(
     snapshot: &mut super::Snapshot,

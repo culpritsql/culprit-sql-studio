@@ -2,8 +2,9 @@
 
 use crate::{NativeDetail, ReportSection, SectionSet, SharedDetail, SnapshotDraft as Snapshot};
 use culprit_check_kit::preparation::{PreparationSlot, PreparationStep, ordered};
+use culprit_check_kit::sections::GenericDecl;
 use culprit_model::engine_access::EngineAccess;
-use culprit_model::{EngineId, EngineOwners, EngineRefusal, Result, SectionProvenance};
+use culprit_model::{EngineId, EngineOwners, EngineRefusal, GenericSection, Result, SectionProvenance};
 use std::sync::LazyLock;
 
 pub(super) struct ReportPreparation<'a> {
@@ -58,8 +59,26 @@ impl ReportPreparation<'_> {
         );
     }
 
-    pub(super) fn generic(&mut self, section: culprit_model::GenericSection) {
-        self.sections.push(Ok(ReportSection::Generic(Box::new(section))));
+    /// A section of labels and values. When its read doesn't hold up, or left only a source outcome, it says that.
+    pub(super) fn labelled(
+        &mut self,
+        declared: &GenericDecl,
+        explain: impl FnOnce(&Snapshot) -> Result<Option<GenericSection>>,
+    ) {
+        let owner = crate::engines::native_spec_for_id(&self.engine).sections();
+        if !owner.claims_generic_section(declared.id) {
+            return;
+        }
+        let explained =
+            super::admit_explanation(self.snapshot, declared.source.into(), declared.invalid(), explain(self.snapshot));
+        let section = explained.flatten().or_else(|| {
+            let outcome = self.snapshot.sources.iter().find(|outcome| outcome.source == declared.source)?;
+            Some(declared.without_read(self.origin.clone(), outcome))
+        });
+        self.sections.extend(section.map(|mut section| {
+            section.header.provenance = self.origin.clone();
+            Ok(ReportSection::Generic(Box::new(section)))
+        }));
     }
 }
 

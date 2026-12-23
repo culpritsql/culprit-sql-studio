@@ -9,7 +9,7 @@ import { sectionBody } from "../lib/report-sections";
 import type { CleanupEvidence, CleanupRead } from "./CleanupEvidence";
 import { ConnectionOutcomes } from "./ConnectionOutcomes";
 import { EvidenceOrIssue } from "./EvidenceOrIssue";
-import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, sectionGroup } from "./health-groups";
+import { GroupPanels, HEALTH_GROUPS, type HealthGroup, type HealthLayout, healthGroupLabel, type SectionGroups, sectionGroup } from "./health-groups";
 import { RequestMemoryParticipants, SessionMemoryParticipants } from "./MemoryParticipants";
 import { observationReadIssue } from "./ObservationList";
 import { OperationalHealth, hasOperationalHealth, type OperationalHealthPanels } from "./OperationalHealth";
@@ -29,6 +29,7 @@ export type HealthPresentation = {
   lead?: ReactNode;
   /** The engine's own rows under one question. */
   panels?: (group: HealthGroup) => ReactNode;
+  sectionGroups?: SectionGroups;
   hasEvidence: boolean;
   hasReadIssue: boolean;
   failures: NativeFailureViewEvidence | null;
@@ -194,7 +195,7 @@ const SHARED_HEALTH: HealthLayout<Row> = {
  * Evidence by source: under each question, the shared rows, then the engine's own, then the report's portable
  * sections. A question with no rows disappears.
  */
-export function HealthEvidence({ health, report, panels }: { health: SharedHealth; report: Report; panels?: (group: HealthGroup) => ReactNode }) {
+export function HealthEvidence({ health, report, panels, sectionGroups }: { health: SharedHealth; report: Report } & Pick<HealthPresentation, "panels" | "sectionGroups">) {
   return (
     <section className="health-evidence" aria-label={t("ui.health.evidence")}>
       <h3 className="health-evidence-title">{t("ui.health.evidence")}</h3>
@@ -204,7 +205,7 @@ export function HealthEvidence({ health, report, panels }: { health: SharedHealt
           <div className="health-evidence-rows">
             <GroupPanels layout={SHARED_HEALTH} group={group} props={{ health }} />
             {panels?.(group)}
-            {portableSections(report, (section) => sectionGroup(section) === group)}
+            {portableSections(report, (section) => sectionGroup(section, sectionGroups) === group)}
           </div>
         </div>
       ))}

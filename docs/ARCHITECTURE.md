@@ -1432,6 +1432,8 @@ decides typed cases from the evidence, determines the verdict, then words each f
 
 Engine knowledge declares which sources and fields a section may publish. Check Kit applies that declaration to live or retained observations. The resulting `GenericSection` or `JobsSection<JobEntryRow>` carries its source status, limitations and qualified rows. CLI and MCP share Model’s public section projection, which withholds the original database address. Desktop Health reads the same typed sections and renders each source’s coverage alongside the observations.
 
+A section that is only labels and values is one `GenericDecl` beside its source: an ID, a title, the fields it may show and how far it may travel. Every value has a type, and a shared report hides a private one whatever its key is called. A section that shows more has a type, a text and a screen of its own, and [a list](../crates/culprit-core/src/reports/sections/tests/own_screens.rs) says why. A new section fails a test until it is on one side or the other.
+
 Every built-in check registers one typed set of requirements. For example, a scan without settings
 cannot establish that configuration is healthy. Native callbacks supply the observations which the
 declaration needs. The shared evaluator applies the same requirements during detection and when a

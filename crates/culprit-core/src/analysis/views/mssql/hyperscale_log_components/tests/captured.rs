@@ -1,4 +1,4 @@
-use super::{SourceState, read};
+use super::{SectionStatus, read, source_rows};
 use crate::SnapshotDraft as Snapshot;
 use crate::analysis::views::mssql::hyperscale_log_components::{explain, explain_captured, explain_snapshot};
 use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
@@ -71,10 +71,9 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     captured.origin.positions.clear();
     captured.read_complete = false;
     let report = explain_snapshot(&scan).unwrap().unwrap();
-    assert_eq!(report.native_rows, 1);
-    assert_eq!(report.observed_rows, 0);
-    assert!(!report.read_complete);
-    assert_eq!(report.source_state, SourceState::Partial);
+    assert_eq!(report.value("source_rows"), Some(&source_rows(1)));
+    assert_eq!(report.header.observed_rows, Some(0));
+    assert_eq!(report.header.status, SectionStatus::Partial);
     assert_eq!(crate::facts::mssql::hyperscale_log_components(&scan).unwrap().origin.capture, original.origin.capture);
 }
 #[test]

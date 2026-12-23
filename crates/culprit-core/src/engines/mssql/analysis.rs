@@ -216,8 +216,8 @@ impl NativePressure for Mssql {
 }
 
 impl NativeSections for Mssql {
-    fn claims_generic_section(&self, id: &str) -> bool {
-        id == culprit_mssql::suspect_pages::SOURCE
+    fn generic_sections(&self) -> &'static [&'static culprit_check_kit::sections::GenericDecl] {
+        culprit_mssql::report_sections::GENERIC
     }
 
     fn operational_dashboard(

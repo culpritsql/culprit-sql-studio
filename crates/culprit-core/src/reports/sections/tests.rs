@@ -2,6 +2,8 @@ use super::{NativeDetail, ReportSection, SectionSet, SharedDetail};
 use culprit_model::{LocalizedText, SectionProvenance, SourceId, SourceOutcome, SourceState, UtcInstant, message};
 use serde_json::{Value, json};
 
+mod own_screens;
+
 fn counters(state: SourceState, reason: LocalizedText) -> ReportSection {
     let source = SourceOutcome {
         source: SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS).unwrap(),

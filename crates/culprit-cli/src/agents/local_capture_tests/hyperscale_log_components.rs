@@ -51,24 +51,37 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         .await;
         assert!(!error, "{index}: {result}");
         let view = &result["hyperscale_log_components"];
+        let cell = |values: &serde_json::Value, key: &str| {
+            values.as_array().unwrap().iter().find(|value| value["key"] == key).map(|value| value["cell"].clone())
+        };
         assert_eq!(
-            view["title"],
+            view["header"]["title"]["text"],
             culprit_model::i18n::scope("en", || culprit_model::t!("view.hyperscale_log_components.title"))
         );
-        assert_eq!(view["native_rows"], coverage.records);
-        assert_eq!(view["observed_rows"], coverage.records);
-        assert_eq!(view["source_state"], json!(coverage.state));
-        assert_eq!(view["native_source_state"], json!(coverage.state));
-        assert_eq!(view["read_complete"], true);
-        assert_eq!(view["original_read_bounds"], json!({"from":from,"until":until}));
-        assert_eq!(view["entries_presented"], coverage.records.min(5));
-        assert_eq!(view["entries_limited"], coverage.records > 5);
+        assert_eq!(view["header"]["sources"][0]["state"], json!(coverage.state));
+        let values = &view["body"]["values"];
+        assert_eq!(cell(values, "observed_from").unwrap(), json!({"kind":"time","at":from}));
+        assert_eq!(cell(values, "observed_until").unwrap(), json!({"kind":"time","at":until}));
+        if coverage.state != culprit_model::SourceState::Unavailable {
+            assert_eq!(view["header"]["observed_rows"], coverage.records);
+            assert_eq!(
+                cell(values, "source_rows").unwrap(),
+                json!({"kind":"counter","value":coverage.records.to_string()})
+            );
+        }
+        assert_eq!(view["entries"], json!({"available":coverage.records,"presented":coverage.records.min(5)}));
+        assert_eq!(view["body"]["entries"].as_array().unwrap().len() as u32, coverage.records.min(5));
         assert_eq!(result["local_verification_bytes"], fixture.original_bytes());
         if index == 0 {
-            assert_eq!(view["entries"][0]["current_max_log_rate_bps"], "9007199254740993");
-            assert_eq!(view["entries"][0]["catchup_rate_bps"], "0");
-            assert_eq!(view["entries"][0]["last_reported_time_without_offset"], "2026-11-18T12:00:00.003");
-            assert!(view["entries"][1]["replica_id"].is_null());
+            let entries = &view["body"]["entries"];
+            let text = |key| cell(&entries[0]["values"], key).unwrap()["text"]["text"].clone();
+            assert_eq!(text("current_max_log_rate_bps"), "9007199254740993 B/s");
+            assert_eq!(text("catchup_rate_bps"), "0 B/s");
+            assert_eq!(
+                cell(&entries[0]["values"], "last_reported_time_without_offset").unwrap(),
+                json!({"kind":"local-time","at":"2026-11-18T12:00:00.003"})
+            );
+            assert_eq!(cell(&entries[1]["values"], "replica_id").unwrap(), json!({"kind":"missing"}));
         }
         let text = result.to_string();
         for private in [

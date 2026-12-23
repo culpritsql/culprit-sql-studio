@@ -1,6 +1,10 @@
 //! SQL Server reports declare the source and population behind each saved section.
-use culprit_check_kit::sections::DetailSection;
+use culprit_check_kit::sections::{DetailSection, GenericDecl};
 use culprit_model::{Result, SectionHeader};
+
+/// The sections that are only labels and values. Every other one has a function below, and a screen of its own.
+pub const GENERIC: &[&GenericDecl] =
+    &[&crate::suspect_pages::SECTION, &crate::resources::hyperscale_log_components::SECTION];
 
 pub fn counter_ratios(
     item: &culprit_mssql_portable::reports::performance::CounterRatioReport,
@@ -382,17 +386,6 @@ pub fn compiler_admission(
             item.source_reason.as_ref(),
         )
     })
-}
-
-pub fn hyperscale_log_components(
-    item: &crate::resources::hyperscale_log_components::HyperscaleLogComponentReport,
-    section: DetailSection<'_>,
-) -> Result<SectionHeader> {
-    section.measured(item.observed_rows).report(
-        crate::resources::hyperscale_log_components::REPORT_TITLE,
-        &item.title,
-        |sources| sources.record(&item.native_source.source, item.source_state, item.source_reason.as_ref()),
-    )
 }
 
 pub fn cdc(items: &[crate::operations::cdc::CdcReport], section: DetailSection<'_>) -> Result<SectionHeader> {

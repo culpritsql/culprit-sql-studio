@@ -1,11 +1,17 @@
 //! The native owner declares which report sections it supplies and how to populate its dashboard.
 
 use crate::engines::OperationalDashboard;
+use culprit_check_kit::sections::GenericDecl;
 use culprit_model::reports::dashboard::TileStatus;
 
 pub trait NativeSections: Send + Sync {
-    fn claims_generic_section(&self, _id: &str) -> bool {
-        false
+    /// The sections of this owner that are only labels and values.
+    fn generic_sections(&self) -> &'static [&'static GenericDecl] {
+        &[]
+    }
+
+    fn claims_generic_section(&self, id: &str) -> bool {
+        self.generic_sections().iter().any(|section| section.id == id)
     }
 
     fn permits_generic_section(&self, id: &str) -> bool {

@@ -31,7 +31,9 @@ test("an owner's panels render under their question in the order the layout decl
 test("portable sections answer the question their typed kind names", () => {
   expect(sectionGroup(partial<ReportSection>({ kind: "jobs" }))).toBe("failures");
   expect(sectionGroup(partial<ReportSection>({ kind: "shared", detail: { kind: "maintenance_progress" } }))).toBe("maintenance");
-  expect(sectionGroup(partial<ReportSection>({ kind: "generic" }))).toBe("other");
+  const labelled = partial<ReportSection>({ kind: "generic", header: { id: "log" } });
+  expect(sectionGroup(labelled, { log: "storage" })).toBe("storage");
+  expect(sectionGroup(labelled, { memory: "cpu-memory" })).toBe("other");
 });
 
 test("a source row shows its evidence, else the failed read, else the unexplained recording, else nothing", () => {

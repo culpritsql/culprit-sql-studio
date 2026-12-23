@@ -1,16 +1,40 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
 use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_text, require_primary, text};
+use culprit_check_kit::sections::{GenericDecl, Reach, SectionTitle, read_between};
 use culprit_model::{
-    DatabaseIdentity, EngineId, Error, ErrorCode, Metric, OwnerVisitor, OwnerWalkResult, Result, SourceState,
-    StateSourceCoverage, format, ids::valid_evidence_key, locate_error, plan::digest, t,
+    Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
+    SectionBody, SectionCell, SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState,
+    StateSourceCoverage, UtcInstant, catalog_key,
+    i18n::{Message, MessageValue},
+    ids::valid_evidence_key,
+    locate_error, message,
+    plan::digest,
+    t,
 };
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeReadContext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
-pub const REPORT_TITLE: culprit_check_kit::sections::SectionTitle =
-    culprit_check_kit::sections::SectionTitle::new(culprit_model::catalog_key!("view.hyperscale_log_components.title"));
+pub const SECTION: GenericDecl = GenericDecl {
+    id: "hyperscale_log_components",
+    source: HYPERSCALE_LOG_COMPONENTS_SOURCE,
+    title: SectionTitle::new(catalog_key!("view.hyperscale_log_components.title")),
+    invalid: catalog_key!("view.hyperscale_log_components.invalid"),
+    fields: &[
+        "source_rows",
+        "component_id",
+        "replica_id",
+        "file_id",
+        "role",
+        "role_desc",
+        "last_reported_time_without_offset",
+        "current_max_log_rate_bps",
+        "catchup_rate_bps",
+        "catchup_distance_bytes",
+    ],
+    reach: Reach::Report,
+};
 
 const SOURCE_READ_QUERIES: u32 = 10;
 const MAX_ENTRIES: usize = 256;
@@ -186,10 +210,6 @@ pub fn invalid_read() -> Error {
     Error::invalid(t!("view.hyperscale_log_components.invalid"))
 }
 
-pub use culprit_mssql_portable::reports::capacity::HyperscaleLogComponentEntry;
-pub type HyperscaleLogComponentReport =
-    culprit_mssql_portable::reports::capacity::HyperscaleLogComponentReport<culprit_protocol::NativeReadContext>;
-
 pub struct ComponentPoint<'a> {
     pub key: &'a str,
     pub component: &'a HyperscaleLogComponent,
@@ -233,109 +253,143 @@ impl<'a> ComponentRead<'a> {
     }
 }
 
-pub fn explain(read: &ComponentRead<'_>) -> Result<HyperscaleLogComponentReport> {
+pub fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
     let context = &read.context;
     let source = read.coverage;
     let missing = read.points.len() < source.records as usize || !read.read_complete;
     let readable = matches!(source.state, SourceState::Collected | SourceState::Empty | SourceState::Partial);
     let partial = source.state == SourceState::Partial || readable && missing;
-    let mut limitations = vec![
-        t!("view.hyperscale_log_components.limit.values"),
-        t!("view.hyperscale_log_components.limit.clock"),
-        t!("view.hyperscale_log_components.limit.cause"),
-        t!("view.hyperscale_log_components.limit.visibility"),
-        t!("view.hyperscale_log_components.verify"),
-    ];
-    let execution = read.execution;
-    if execution.map_or(!context.has_qualified_local_owner(), |context| !context.has_qualified_local_owner()) {
-        limitations.push(t!("view.hyperscale_log_components.limit.identity"));
-    }
-    if execution.and_then(|context| context.database_writable).or(context.database_writable).is_none() {
-        limitations.push(t!("view.hyperscale_log_components.limit.role"));
-    }
-    if partial {
-        limitations.push(t!("view.hyperscale_log_components.limit.partial"));
-    }
     let limited = read.points.len() > MAX_ENTRIES;
-    if limited {
-        limitations.push(t!("view.hyperscale_log_components.limit.presentation"));
+    let execution = read.execution;
+    let owned = execution.unwrap_or(context).has_qualified_local_owner();
+    let writable = execution.and_then(|context| context.database_writable).or(context.database_writable);
+    let limitations = [
+        Some(message!("view.hyperscale_log_components.scope")),
+        Some(message!("view.hyperscale_log_components.limit.values")),
+        Some(message!("view.hyperscale_log_components.limit.clock")),
+        Some(message!("view.hyperscale_log_components.limit.cause")),
+        Some(message!("view.hyperscale_log_components.limit.visibility")),
+        Some(message!("view.hyperscale_log_components.verify")),
+        (!owned).then(|| message!("view.hyperscale_log_components.limit.identity")),
+        writable.is_none().then(|| message!("view.hyperscale_log_components.limit.role")),
+        partial.then(|| message!("view.hyperscale_log_components.limit.partial")),
+        limited.then(|| message!("view.hyperscale_log_components.limit.presentation")),
+    ];
+    let summary = if !readable {
+        message!("view.hyperscale_log_components.summary.unavailable")
+    } else if partial {
+        message!("view.hyperscale_log_components.summary.partial")
+    } else if read.points.is_empty() {
+        message!("view.hyperscale_log_components.summary.empty")
+    } else {
+        message!(
+            "view.hyperscale_log_components.summary.observed",
+            count = MessageValue::Digits(read.points.len().to_string())
+        )
+    };
+    let outcome = SourceOutcome {
+        source: SECTION.source_id(),
+        state: if partial { SourceState::Partial } else { source.state },
+        reason: (source.state == SourceState::Unavailable)
+            .then(|| message!("view.hyperscale_log_components.unavailable").into()),
+    };
+    let body = SectionBody {
+        summary: Some(summary.into()),
+        values: vec![SectionValue::new(
+            "source_rows",
+            message!("ui.replication.native_rows"),
+            Counter::new(source.records.into()),
+        )],
+        entries: read.points.iter().take(MAX_ENTRIES).map(|point| entry(point.component)).collect(),
+        ..Default::default()
+    };
+    let mut section = SECTION.section(
+        context.section_origin()?,
+        &outcome,
+        Some(read.points.len() as u32),
+        limitations.into_iter().flatten().map(Into::into).collect(),
+        body,
+    );
+    read_between(&mut section, UtcInstant::parse(&context.observed_from)?, UtcInstant::parse(&context.observed_until)?);
+    Ok(section)
+}
+
+fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
+    let private = |identity, value: &Option<String>| value.as_ref().map(|value| SectionCell::private(identity, value));
+    SectionEntry {
+        title: role(point.role).into(),
+        explanation: message!("view.hyperscale_log_components.entry").into(),
+        values: vec![
+            SectionValue::new(
+                "component_id",
+                message!("view.hyperscale_log_components.field.component"),
+                SectionCell::private(SensitiveKind::NativeIdentity, &point.component_id),
+            ),
+            SectionValue::new(
+                "replica_id",
+                message!("view.hyperscale_log_components.field.replica"),
+                private(SensitiveKind::NativeIdentity, &point.replica_id),
+            ),
+            SectionValue::new(
+                "file_id",
+                message!("view.hyperscale_log_components.field.file"),
+                private(SensitiveKind::NativeIdentity, &point.file_id),
+            ),
+            SectionValue::new(
+                "role",
+                message!("view.hyperscale_log_components.field.role"),
+                SectionCell::Code { code: Counter::new(point.role.into()) },
+            ),
+            SectionValue::new(
+                "role_desc",
+                message!("view.hyperscale_log_components.field.role_desc"),
+                private(SensitiveKind::NativeState, &point.role_desc),
+            ),
+            SectionValue::new(
+                "last_reported_time_without_offset",
+                message!("view.hyperscale_log_components.field.clock"),
+                point.last_reported_time_without_offset.clone().map(|at| SectionCell::LocalTime { at }),
+            ),
+            SectionValue::new(
+                "current_max_log_rate_bps",
+                message!("view.hyperscale_log_components.field.limit"),
+                rate(&point.current_max_log_rate_bps),
+            ),
+            SectionValue::new(
+                "catchup_rate_bps",
+                message!("view.hyperscale_log_components.field.rate"),
+                rate(&point.catchup_rate_bps),
+            ),
+            SectionValue::new(
+                "catchup_distance_bytes",
+                message!("view.hyperscale_log_components.field.distance"),
+                message!(
+                    "view.hyperscale_log_components.bytes",
+                    value = MessageValue::Digits(point.catchup_distance_bytes.clone())
+                ),
+            ),
+        ],
+        investigation: Vec::new(),
+        verification: Vec::new(),
     }
-    let entries = read
-        .points
-        .iter()
-        .take(MAX_ENTRIES)
-        .map(|point| {
-            let (key, point) = (point.key, point.component);
-            HyperscaleLogComponentEntry {
-                observation_key: key.to_owned(),
-                component_id: point.component_id.clone(),
-                replica_id: point.replica_id.clone(),
-                file_id: point.file_id.clone(),
-                current_max_log_rate_bps: point.current_max_log_rate_bps.clone(),
-                catchup_rate_bps: point.catchup_rate_bps.clone(),
-                catchup_distance_bytes: point.catchup_distance_bytes.clone(),
-                role: point.role,
-                role_desc: point.role_desc.clone(),
-                last_reported_time_without_offset: point.last_reported_time_without_offset.clone(),
-                title: role(point.role),
-                explanation: t!("view.hyperscale_log_components.entry"),
-                metrics: vec![
-                    Metric::text(
-                        t!("view.hyperscale_log_components.field.limit"),
-                        rate(&point.current_max_log_rate_bps),
-                    ),
-                    Metric::text(t!("view.hyperscale_log_components.field.rate"), rate(&point.catchup_rate_bps)),
-                    Metric::text(
-                        t!("view.hyperscale_log_components.field.distance"),
-                        t!(
-                            "view.hyperscale_log_components.bytes",
-                            value = format::digits(point.catchup_distance_bytes.clone())
-                        ),
-                    ),
-                ],
-            }
-        })
-        .collect::<Vec<_>>();
-    Ok(HyperscaleLogComponentReport {
-        context: context.clone(),
-        native_source: source.clone(),
-        source_state: if partial { SourceState::Partial } else { source.state },
-        source_reason: (source.state == SourceState::Unavailable)
-            .then(|| culprit_model::message!("view.hyperscale_log_components.unavailable").into()),
-        read_complete: read.read_complete,
-        native_rows: source.records,
-        observed_rows: read.points.len() as u32,
-        presented_rows: entries.len() as u32,
-        entries_limited: limited,
-        title: REPORT_TITLE.display(),
-        summary: if !readable {
-            t!("view.hyperscale_log_components.summary.unavailable")
-        } else if partial {
-            t!("view.hyperscale_log_components.summary.partial")
-        } else if entries.is_empty() {
-            t!("view.hyperscale_log_components.summary.empty")
-        } else {
-            t!("view.hyperscale_log_components.summary.observed", count = format::digits(read.points.len().to_string()))
-        },
-        limitations,
-        entries,
-    })
 }
-fn rate(value: &str) -> String {
-    t!("view.hyperscale_log_components.rate", value = format::digits(value.to_owned()))
+
+fn rate(value: &str) -> Message {
+    message!("view.hyperscale_log_components.rate", value = MessageValue::Digits(value.to_owned()))
 }
-fn role(role: u8) -> String {
+
+fn role(role: u8) -> Message {
     match role {
-        0 => t!("view.hyperscale_log_components.role.unknown"),
-        1 => t!("view.hyperscale_log_components.role.storage"),
-        2 => t!("view.hyperscale_log_components.role.primary"),
-        4 => t!("view.hyperscale_log_components.role.replica"),
-        5 => t!("view.hyperscale_log_components.role.local_destage"),
-        6 => t!("view.hyperscale_log_components.role.destage"),
-        10 => t!("view.hyperscale_log_components.role.geo_replica"),
-        12 => t!("view.hyperscale_log_components.role.checkpoint"),
-        14 => t!("view.hyperscale_log_components.role.migration"),
-        _ => t!("view.hyperscale_log_components.role.unrecognized"),
+        0 => message!("view.hyperscale_log_components.role.unknown"),
+        1 => message!("view.hyperscale_log_components.role.storage"),
+        2 => message!("view.hyperscale_log_components.role.primary"),
+        4 => message!("view.hyperscale_log_components.role.replica"),
+        5 => message!("view.hyperscale_log_components.role.local_destage"),
+        6 => message!("view.hyperscale_log_components.role.destage"),
+        10 => message!("view.hyperscale_log_components.role.geo_replica"),
+        12 => message!("view.hyperscale_log_components.role.checkpoint"),
+        14 => message!("view.hyperscale_log_components.role.migration"),
+        _ => message!("view.hyperscale_log_components.role.unrecognized"),
     }
 }
 

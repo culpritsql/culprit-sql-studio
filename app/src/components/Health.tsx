@@ -102,7 +102,7 @@ export function HealthTab({ pressure, resources, report, engineLabel, engine, cl
       {presentation.lead}
       {resources.length >= 4 && <ResourceCharts samples={resources} signals={signals} />}
       {cloud}
-      <HealthEvidence health={health} report={report} panels={presentation.panels} />
+      <HealthEvidence health={health} report={report} panels={presentation.panels} sectionGroups={presentation.sectionGroups} />
       <IncidentHistoryImport key={`incident-history:${report.snapshot.connection}`} />
     </div>
   );

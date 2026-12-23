@@ -39,7 +39,6 @@ function firstMssqlOf<K extends keyof MssqlPayloadByKind>(snapshot: HasObservati
 }
 export const queryCompilation = (snapshot: HasObservations): CompilationSnapshot | null => firstMssqlOf(snapshot, "query-compilation");
 export const cachedRuntime = (snapshot: HasObservations): CachedRuntimeRead | null => firstMssqlOf(snapshot, "cached-runtime");
-export const hyperscaleLogComponents = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "hyperscale-log-components");
 export const numaNodes = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "numa-nodes");
 export const processCpuOriginals = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "process-cpu-original");
 export const poolSettings = (snapshot: HasObservations): MssqlPayloadByKind["pool-settings"] | null => firstMssqlOf(snapshot, "pool-settings");

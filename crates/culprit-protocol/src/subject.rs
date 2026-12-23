@@ -317,6 +317,16 @@ pub struct NativeReadContext {
 }
 
 impl NativeReadContext {
+    /// Where a section comes from when it explains one original read. A scan puts its own origin there.
+    pub fn section_origin(&self) -> Result<culprit_model::SectionProvenance> {
+        Ok(culprit_model::SectionProvenance {
+            engine: self.target.engine(),
+            scan_id: None,
+            database: self.target.database().cloned(),
+            taken_at: culprit_model::UtcInstant::parse(&self.observed_until)?,
+        })
+    }
+
     /// Exact known owner/updateability and ordered native observation bounds. Matching endpoints do not prove that the
     /// process, role or participant remained continuously unchanged between those observations.
     pub fn matches_earlier_scope(&self, original: &Self) -> bool {

@@ -1,4 +1,5 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
+use crate::presentation::sections::brief_text;
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn storage(&mut self) -> Result<()> {
@@ -54,7 +55,7 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
 
     pub(super) fn hyperscale_log_components(&mut self) -> Result<()> {
         let analysis = resources::hyperscale_log_components_in(self.capture, self.roster)?;
-        self.output.emit(&analysis, || native::hyperscale_log_components(&analysis.report))
+        self.output.emit(&analysis, || brief_text(&analysis.report))
     }
 
     pub(super) fn configured_log_rates(&mut self) -> Result<()> {

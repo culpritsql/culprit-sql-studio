@@ -109,6 +109,7 @@
   "evidence.cli.config": "Query-only archive configuration with independent warehouse and recovery credentials.",
   "evidence.cli.definitions_only": "A definition range is supported only for compilation or completed-spill analysis.",
   "evidence.cli.definitions_range": "Optional independently captured statement-definition range; shares the same read budget and deadline",
+  "evidence.cli.entries_shown": "Entries shown: {shown}; available: {available}.",
   "evidence.cli.family": "Evidence families to read; specify each family explicitly.",
   "evidence.cli.format": "Archive evidence supports text or JSON output.",
   "evidence.cli.maintenance_blocking.historical": "Historical maintenance progress",

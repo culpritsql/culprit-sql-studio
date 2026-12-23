@@ -4,7 +4,7 @@ use crate::capture_fixtures::hyperscale_log_components::hyperscale_log_component
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
-use culprit_model::coverage::SourceState;
+use culprit_model::SectionStatus;
 use culprit_protocol::TelemetryStream;
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
@@ -27,9 +27,10 @@ async fn all_native_component_cases_use_the_same_view_and_preserve_exact_origina
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(fixture.recovery_object_reads(), opened);
-        assert_eq!(analysis.report.native_rows, records.len() as u32);
-        assert_eq!(analysis.report.context.observed_from, "2026-11-18T12:00:00.000000001Z");
-        assert!(analysis.report.context.database_writable.is_none());
+        let read = analysis.report.header.status != SectionStatus::Unavailable;
+        let rows = read.then(|| culprit_model::Counter::new(records.len() as u64).into());
+        assert_eq!(analysis.report.value("source_rows"), rows.as_ref());
+        assert_eq!(analysis.report.value("observed_from").unwrap().shown(), "2026-11-18T12:00:00.000000001Z");
     }
 }
 #[tokio::test]
@@ -40,8 +41,7 @@ async fn missing_body_keeps_original_component_count_and_never_becomes_a_complet
     let capture = fixture.read_families(FAMILIES).await;
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     let analysis = culprit_workspace::collected_resources::hyperscale_log_components(&capture).unwrap();
-    assert_eq!(analysis.report.native_rows, 2);
-    assert_eq!(analysis.report.observed_rows, 1);
-    assert!(!analysis.report.read_complete);
-    assert_eq!(analysis.report.source_state, SourceState::Partial);
+    assert_eq!(analysis.report.value("source_rows"), Some(&culprit_model::Counter::new(2).into()));
+    assert_eq!(analysis.report.header.observed_rows, Some(1));
+    assert_eq!(analysis.report.header.status, SectionStatus::Partial);
 }

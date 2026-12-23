@@ -2,7 +2,7 @@ import type { QueryStat } from "../lib/report-workload";
 import type { TableSignalProps, FindingEvidenceProps } from "../components/BeyondTime";
 import type { ComponentType, ReactNode } from "react";
 import type { ArchiveLookupProps } from "../components/ProviderEvidencePanels";
-import type { HealthPanelsProps } from "../components/health-groups";
+import type { HealthPanelsProps, SectionGroups } from "../components/health-groups";
 import type { DatabaseIdentity } from "../gen/DatabaseIdentity";
 import type { DeadlockReport } from "../gen/DeadlockReport";
 import type { Engine } from "../gen/Engine";
@@ -26,6 +26,8 @@ export type EnginePanels = {
   HealthLeadPanel?: ComponentType<{ snapshot: Snapshot }>;
   /** An engine's own Health rows, asked for one question at a time; each row sits under exactly one. */
   HealthPanels?: ComponentType<HealthPanelsProps>;
+  /** Where the engine's sections of labels and values sit in Health. They need no component. */
+  sectionGroups?: SectionGroups;
   CountedDeadlockDetails?: ComponentType<{ report: DeadlockReport }>;
   ArchivePanel?: ComponentType<{ telemetry: WindowTelemetry }>;
   ArchiveLookupPanel?: ComponentType<ArchiveLookupProps>;

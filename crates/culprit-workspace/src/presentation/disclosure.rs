@@ -476,7 +476,12 @@ fn project_summary(
 fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
     sections.retain_mut(|section| {
         match section {
-            ReportSection::Generic(value) => project_generic_section(value, policy, masker),
+            ReportSection::Generic(value) => {
+                if !culprit_core::is_published(value) {
+                    return false;
+                }
+                project_generic_section(value, policy, masker);
+            }
             ReportSection::Jobs(value) => project_jobs_section(value, policy, masker),
             ReportSection::Shared { header, detail } => {
                 withheld(header);
@@ -524,7 +529,6 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
                 | NativeDetail::RequestMemory(_)
                 | NativeDetail::SessionMemory(_)
                 | NativeDetail::CompilerAdmission(_)
-                | NativeDetail::HyperscaleLogComponents(_)
                 | NativeDetail::Cdc(_)
                 | NativeDetail::ChangeFeed(_) => return false,
             },
@@ -1295,6 +1299,33 @@ mod tests {
             let projected = serde_json::to_string(&replayed).unwrap();
             assert!(!projected.contains(session), "{projected}");
         }
+    }
+
+    #[test]
+    fn a_section_that_stays_in_the_report_reaches_neither_a_terminal_nor_a_shared_report() {
+        use culprit_model::{SectionProvenance, SourceOutcome, SourceState, UtcInstant};
+        use culprit_mssql::{resources::hyperscale_log_components, suspect_pages};
+
+        let engine = culprit_portable_roster::engine_ids::MSSQL;
+        let origin = SectionProvenance {
+            engine: engine.clone(),
+            scan_id: None,
+            database: None,
+            taken_at: UtcInstant::parse("2026-03-01T10:00:00Z").unwrap(),
+        };
+        let mut sections = SectionSet::default();
+        for declared in [&hyperscale_log_components::SECTION, &suspect_pages::SECTION] {
+            let outcome = SourceOutcome { source: declared.source_id(), state: SourceState::Unavailable, reason: None };
+            let section = declared.without_read(origin.clone(), &outcome);
+            sections.insert(ReportSection::Generic(Box::new(section))).unwrap();
+        }
+        let shown = crate::presentation::sections::ReportSections::prepared(&sections);
+        assert_eq!(shown.iter().count(), 1);
+        let roster = culprit_portable_roster::builtin_roster();
+        let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
+        project_sections(&mut sections, policy, &IdentityMasker::unstamped());
+        let kept = sections.generic().map(|section| section.header.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(kept, [suspect_pages::SECTION.id]);
     }
 
     #[test]

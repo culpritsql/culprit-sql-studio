@@ -1,5 +1,5 @@
 import { EvidenceOrIssue } from "../../components/EvidenceOrIssue";
-import { GroupPanels, type HealthLayout, type HealthPanelsProps } from "../../components/health-groups";
+import { GroupPanels, type HealthLayout, type HealthPanelsProps, type SectionGroups } from "../../components/health-groups";
 import { t } from "../../lib/i18n";
 import { ChangeCaptureHistory } from "./ChangeCaptureHistory";
 import { CompilerAdmission } from "./CompilerAdmission";
@@ -7,7 +7,6 @@ import { CompletedSpills } from "./CompletedSpills";
 import { DatabaseProperties } from "./DatabaseProperties";
 import { FullTextPopulations } from "./FullTextPopulations";
 import { mssqlHealthState } from "./health";
-import { HyperscaleLogComponents } from "./HyperscaleLogComponents";
 import { IndexConfigurations } from "./IndexConfigurations";
 import { IndexedViews } from "./IndexedViews";
 import { InstanceResources } from "./InstanceResources";
@@ -104,12 +103,6 @@ function TaskSpaceRow({ health: s }: Row) {
     evidence={s.tasks && s.taskReport && <TaskSpace key={`task-space:${s.tasks.observed_until}`} evidence={s.tasks} report={s.taskReport} />} />;
 }
 
-function HyperscaleLogRow({ health: s, snapshot }: Row) {
-  return <EvidenceOrIssue title={t("view.hyperscale_log_components.title")} issue={s.hyperscaleLogIssue}
-    evidence={s.hyperscaleLogComponents && <HyperscaleLogComponents key={`hyperscale-log-components:${snapshot}`} report={s.hyperscaleLogComponents} />}
-    unexplained={s.hyperscaleLogRead || s.hyperscaleLogRecorded ? t("view.hyperscale_log_components.invalid") : null} />;
-}
-
 function PageServerReadsRow({ health: s, snapshot }: Row) {
   return <EvidenceOrIssue title={t("view.page_server_reads.title")} issue={s.pageServerIssue}
     evidence={s.pageServerReads && <PageServerReads key={`page-server-reads:${snapshot}`} report={s.pageServerReads} />}
@@ -166,7 +159,6 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
   storage: {
     storage: StorageRow,
     "task-space": TaskSpaceRow,
-    "hyperscale-log": HyperscaleLogRow,
     "page-server-reads": PageServerReadsRow,
   },
   replication: { cdc: CdcRow, "change-feed": ChangeFeedRow },
@@ -176,6 +168,11 @@ const MSSQL_HEALTH: HealthLayout<Row> = {
     "indexed-views": IndexedViewsRow,
     "full-text-populations": FullTextPopulationsRow,
   },
+};
+
+/** The sections that are only labels and values follow the rows above. */
+export const MSSQL_SECTIONS: SectionGroups = {
+  hyperscale_log_components: "storage",
 };
 
 export function MssqlHealthPanels({ report, group }: HealthPanelsProps) {

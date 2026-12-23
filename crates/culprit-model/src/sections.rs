@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 use crate::{
     Counter, DatabaseIdentity, EngineId, EngineOwners, LocalizedText, Metric, SensitiveKind, SourceId, SourceState,
-    Unit, UtcInstant,
+    Unit, UtcInstant, i18n::Message,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
@@ -120,6 +120,18 @@ impl From<Counter> for SectionCell {
     }
 }
 
+impl From<Message> for SectionCell {
+    fn from(message: Message) -> Self {
+        Self::Text { text: message.into() }
+    }
+}
+
+impl<Value: Into<SectionCell>> From<Option<Value>> for SectionCell {
+    fn from(value: Option<Value>) -> Self {
+        value.map_or(Self::Missing, Into::into)
+    }
+}
+
 impl From<UtcInstant> for SectionCell {
     fn from(at: UtcInstant) -> Self {
         Self::Time { at }
@@ -184,8 +196,18 @@ pub struct GenericSection {
 
 impl GenericSection {
     pub fn value(&self, key: &str) -> Option<&SectionCell> {
-        self.body.values.iter().find(|value| value.key == key).map(|value| &value.cell)
+        cell(&self.body.values, key)
     }
+}
+
+impl SectionEntry {
+    pub fn value(&self, key: &str) -> Option<&SectionCell> {
+        cell(&self.values, key)
+    }
+}
+
+fn cell<'a>(values: &'a [SectionValue], key: &str) -> Option<&'a SectionCell> {
+    values.iter().find(|value| value.key == key).map(|value| &value.cell)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
