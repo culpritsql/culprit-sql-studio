@@ -1,7 +1,8 @@
 use super::*;
+use crate::presentation::records;
 use crate::reports::fixtures::ReportFixture;
 use culprit_model::i18n::ReportText;
-use culprit_model::{format, resources::Signal};
+use culprit_model::resources::Signal;
 use culprit_model::{resources::SignalUnit, waits::SignalScope};
 
 #[test]
@@ -30,26 +31,20 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         notes: vec![],
     };
     let live = LiveSample::new(&sample, owner).unwrap();
-    let reply = live.compact_json();
-    let local = live.local_json("sampled");
-    assert_eq!(local["sample"]["taken_at"], reply["taken_at"]);
-    assert!(local["sample"]["categories"][0]["wait_ms"].is_null());
-    assert_eq!(local["sample"]["categories"][1]["wait_ms"], 0.0);
+    let reply = records::wait_sample(&live.shared()).unwrap();
     let foreign = roster.require(&culprit_portable_roster::engine_ids::SQLITE).unwrap();
     assert!(LiveSample::new(&sample, foreign).is_err());
     assert_eq!(reply["taken_at"], sample.taken_at);
     let categories = reply["categories"].as_array().unwrap();
     assert_eq!(categories.len(), 3);
-    assert_eq!(categories[0]["time"], json!(format::duration(20.0)));
-    assert_eq!(categories[0]["share"], json!(format::percent(1.0)));
-    assert_eq!(categories[1]["time"], json!(format::duration(0.0)));
-    assert_eq!(categories[1]["share"], json!(format::percent(0.0)));
-    assert_eq!(categories[2].get("time"), Some(&Value::Null));
+    assert_eq!((&categories[0]["wait_ms"], &categories[0]["share"]), (&json!(20.0), &json!(1.0)));
+    assert_eq!((&categories[1]["wait_ms"], &categories[1]["share"]), (&json!(0.0), &json!(0.0)));
+    assert_eq!(categories[2].get("wait_ms"), Some(&Value::Null));
     assert_eq!(categories[2].get("share"), Some(&Value::Null));
 }
 
 #[test]
-fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signals_on_redacted_policy() {
+fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
@@ -91,20 +86,17 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
         notes: vec!["raw-note-canary".into()],
     };
     let live = LiveSample::new(&sample, owner).unwrap();
-    let granted = live.compact_json_with(granted_policy_for(owner));
+    let published = |policy| records::wait_sample(&live.published(policy)).unwrap();
+    let granted = published(granted_policy_for(owner));
+    assert_eq!(live.published(granted_policy_for(owner)).categories, live.as_read().categories);
     assert_eq!(granted["method"], "raw-method-canary");
     assert_eq!(granted["categories"][0]["top_wait"], "raw-wait-canary");
-    let local = live.local_json("saved");
-    assert!(!local.to_string().contains("canary"), "{local}");
-    assert_eq!(local["sample"]["categories"][0]["wait_ms"], 11.25);
-    assert_eq!(local["sample"]["categories"][0]["tasks"], 5.0);
-    assert_eq!(local["sample"]["categories"][1]["wait_type"], "ASYNC_NETWORK_IO");
     assert_eq!(granted["notes"][0], "raw-note-canary");
     assert_eq!(granted["signals"][0]["key"], "raw-signal-key-canary");
     assert_eq!(granted["signals"][0]["label"], "raw-signal-label-canary");
     assert_eq!(granted["signals"][0]["healthy"], "raw-healthy-canary");
 
-    let redacted = live.compact_json_with(SqlDisclosure::redacted(owner));
+    let redacted = published(SqlDisclosure::redacted(owner));
     for canary in [
         "raw-method-canary",
         "raw-note-canary",
@@ -115,7 +107,7 @@ fn live_sample_compact_json_with_withholds_method_notes_and_untranslatable_signa
         assert!(!redacted.to_string().contains(canary), "redacted LiveSample leaked `{canary}`: {redacted}");
     }
     assert_eq!(redacted["method"], "…");
-    assert_eq!(live.compact_json(), redacted);
+    assert_eq!(redacted["categories"][0]["wait_ms"], 11.25);
     assert!(!redacted.to_string().contains("canary"));
     assert_eq!(redacted["categories"][1]["top_wait"], "ASYNC_NETWORK_IO");
     assert_eq!(redacted["notes"][0], "…");
@@ -1169,7 +1161,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
         let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
         for response in [
             render_granted_fixture_report(&report_data).unwrap(),
-            LiveSample::new(&sampled, engine).unwrap().compact_json(),
+            records::wait_sample(&LiveSample::new(&sampled, engine).unwrap().shared()).unwrap(),
         ] {
             assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
             assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());

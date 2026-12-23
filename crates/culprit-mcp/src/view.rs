@@ -36,7 +36,7 @@ mod index_usage_tests;
 #[cfg(test)]
 mod type_schema_tests;
 
-const TEXT_SHORT: usize = 300;
+pub(crate) const TEXT_SHORT: usize = 300;
 const TEXT_FULL: usize = 8_000;
 const STATEMENT: usize = 2_000;
 const CELL: usize = 1_000;

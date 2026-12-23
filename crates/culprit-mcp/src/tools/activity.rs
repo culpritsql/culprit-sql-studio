@@ -6,7 +6,7 @@ use super::{
     IdentityMasker, ToolRead, ToolResult, arguments::EngineAdmission, saved_report_error, session_not_found, view,
 };
 use culprit_model::{RedactionToken, Result, SensitiveKind, disclosure::SqlDisclosure};
-use culprit_workspace::presentation::waits::wire;
+use culprit_workspace::presentation::{records, waits::wire};
 use serde_json::Value;
 
 impl ToolRead<'_> {
@@ -86,7 +86,9 @@ impl ToolRead<'_> {
         let sample = self.authorized(self.read.wait_sample(seconds).await)?;
         let engine = self.server.roster().require(&self.read.engine())?;
         let sample = wire::LiveSample::new(&sample, engine)?;
-        let published = sample.compact_json_with(self.policy()?);
+        let policy = self.policy()?;
+        let mut published = records::wait_sample(&sample.published(policy))?;
+        records::shorten(&mut published, policy, view::TEXT_SHORT);
         Ok(self.authorized(Ok(published))?)
     }
 

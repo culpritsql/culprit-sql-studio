@@ -289,6 +289,8 @@ culprit waits shop --now --seconds 30     # sample what the server waits on righ
 culprit waits --file report.json --json   # offline, from a saved report
 ```
 
+A live sample has `taken_at`, `seconds`, `method`, `total_ms`, `categories[]` (`key`, `label`, `wait_ms`, `share` of the measured waiting from 0 to 1, `top_wait`), `active_sessions` on average, `signals[]` and `notes[]`. MCP returns it as is, and the command line returns it in `sample`, beside `connection`. A class without a measured time has `null` for `wait_ms` and `share`.
+
 `waits` returns `{ connection, waits, pressure }`. `waits.categories[]` has `key` (cpu, io, rows, lock, latch, log, network, parallelism, memory, compilation, other), `label`, `share`, `wait_ms`, `top_wait` (the engine's own name), `meaning`, `detail`, `queries[]` (`id`, `share_of_category`, `share_of_query`, `executions`) and `attribution` when the engine can't name queries. `pressure.signals[]` each carry `key`, `value`, `unit`, `scope` (now / since-startup / sampled), `status` (good / info / watch / bad) and `healthy` in words. The MCP tool `waits` returns the same, compacted; `now: true` samples for up to 30 seconds.
 
 New findings come from these signals: `memory-grant`, `memory-queue`, `compile-pressure`, `worker-pressure`, `held-cleanup`, `network-wait`, `tier-limit`, `checkpoint-pressure`, `row-lock-waits`.

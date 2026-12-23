@@ -116,6 +116,16 @@ fn node(node: &BlockNode) -> Result<Value> {
     }))
 }
 
+/// A live sample of the waits, without the messages that translate its signals.
+pub fn wait_sample(sample: &super::waits::wire::PublishedSample) -> Result<Value> {
+    const SIGNAL: &[&str] = &["key", "label", "value", "unit", "scope", "healthy", "status", "measurement_scope"];
+    let mut record = value(sample)?;
+    for signal in record["signals"].as_array_mut().into_iter().flatten() {
+        *signal = Value::Object(keep(signal.take(), SIGNAL));
+    }
+    Ok(record)
+}
+
 /// How much of a statement a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueryDetail {

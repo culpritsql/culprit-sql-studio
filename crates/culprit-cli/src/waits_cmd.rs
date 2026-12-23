@@ -16,6 +16,7 @@ use culprit_model::{
 };
 use culprit_workspace::presentation::mask::IdentityMasker;
 use culprit_workspace::presentation::query_history::RetainedHistory;
+use culprit_workspace::presentation::records;
 use culprit_workspace::presentation::waits::overview::RetainedOverview;
 use culprit_workspace::{Workspace, presentation::sections::ReportSections, presentation::waits::wire};
 use serde_json::json;
@@ -58,8 +59,11 @@ async fn sample_now(ws: &Workspace, args: WaitsArgs, out: &Out) -> Result<u8> {
     let engine = ws.roster().require(&sample.engine)?;
     let publication = wire::LiveSample::new(&sample, engine)?;
     match out.format() {
-        Format::Json => out.value(&publication.local_json(&connection)),
-        format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication))),
+        Format::Json => {
+            let sample = records::wait_sample(&publication.shared())?;
+            out.value(&json!({ "connection": connection, "sample": sample }));
+        }
+        format => out.document(|writer| write_body(writer, format, &sample_text(&connection, &publication.shared()))),
     }
     Ok(0)
 }
@@ -267,8 +271,7 @@ fn report_text(
     body
 }
 
-fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
-    let s = publication.shared_sample();
+fn sample_text(name: &str, s: &wire::PublishedSample) -> String {
     let mut body = String::new();
     let title = t!("cli.waits.now_title", name = name, seconds = s.seconds.round().to_string());
     let _ = writeln!(body, "{title} · {}", s.method);
@@ -276,7 +279,7 @@ fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
     if s.categories.is_empty() {
         let _ = writeln!(body, "{}", t!("cli.waits.nothing_waited"));
     }
-    for category in publication.categories() {
+    for category in &s.categories {
         let _ = writeln!(
             body,
             "{:>5}  {:<20}  {:<22} {:>9}   {}",
@@ -284,7 +287,7 @@ fn sample_text(name: &str, publication: &wire::LiveSample<'_>) -> String {
             category.share.map(bar).unwrap_or_default(),
             category.label,
             category.wait_ms.map(format::duration).unwrap_or_else(|| t!("cli.unknown")),
-            category.top_wait.unwrap_or_default()
+            category.top_wait.as_deref().unwrap_or_default()
         );
     }
     if let Some(a) = s.active_sessions {

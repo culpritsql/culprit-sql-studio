@@ -775,6 +775,9 @@ fn compilation_entry(
     Ok(value)
 }
 
+/// The one record of a live sample, with a row for each class of waiting.
+pub type PublishedSample = culprit_model::waits::WaitSample<WaitSampleCategory>;
+
 /// A live sample qualified against the route's admitted owner before publication.
 pub struct LiveSample<'a> {
     original: &'a WaitSample,
@@ -788,24 +791,25 @@ impl<'a> LiveSample<'a> {
         Ok(Self { original: sample, shared: Self::project(sample, owner), owner })
     }
 
-    pub fn categories(&self) -> Vec<WaitSampleCategory> {
-        self.classes(&self.shared.categories)
-    }
-
     /// The sample as it was read, for the person who asked for it on this machine.
-    pub fn as_read(&self) -> culprit_model::waits::WaitSample<WaitSampleCategory> {
-        self.original.clone().with_categories(|rows| self.classes(&rows))
+    pub fn as_read(&self) -> PublishedSample {
+        self.by_class(self.original)
     }
 
-    fn classes(&self, rows: &[culprit_core::WaitStat]) -> Vec<WaitSampleCategory> {
-        culprit_checks::waits::sample_categories(rows, self.owner.spec())
+    /// The sample as anyone may see it.
+    pub fn shared(&self) -> PublishedSample {
+        self.by_class(&self.shared)
     }
 
-    pub fn shared_sample(&self) -> &WaitSample {
-        &self.shared
+    /// The sample as `policy` lets a reader see it.
+    pub fn published(&self, policy: SqlDisclosure) -> PublishedSample {
+        if policy.for_owner(self.owner).allows_original() { self.as_read() } else { self.shared() }
     }
 
-    /// Reuse one projected sample for both terminal formats and agent publication.
+    fn by_class(&self, sample: &WaitSample) -> PublishedSample {
+        sample.clone().with_categories(|rows| culprit_checks::waits::sample_categories(&rows, self.owner.spec()))
+    }
+
     /// The measured counts and durations are kept at their original precision.
     fn project(original: &WaitSample, owner: culprit_model::Engine) -> WaitSample {
         let policy = SqlDisclosure::redacted(owner);
@@ -825,33 +829,6 @@ impl<'a> LiveSample<'a> {
             culprit_core::redact::redact_pressure_signal(signal, owner.spec(), &lookup);
         }
         sample
-    }
-
-    pub fn local_json(&self, connection: &str) -> Value {
-        json!({ "connection": connection, "sample": self.shared_sample() })
-    }
-
-    pub fn compact_json(&self) -> Value {
-        self.compact_json_with(SqlDisclosure::redacted(self.owner))
-    }
-
-    pub fn compact_json_with(&self, policy: SqlDisclosure) -> Value {
-        let s = if policy.for_owner(self.owner).allows_original() { self.original } else { self.shared_sample() };
-        json!({
-            "taken_at": s.taken_at,
-            "seconds": s.seconds.round(),
-            "method": s.method,
-            "categories": self.classes(&s.categories).into_iter().map(|category| json!({
-                "category": category.label,
-                "share": category.share.map(format::percent),
-                "time": category.wait_ms.map(format::duration),
-                "top_wait": category.top_wait,
-            })).collect::<Vec<_>>(),
-            // An empty sum is -0.0; a count of sessions is never negative.
-            "busy_sessions_on_average": s.active_sessions.map(|v| v.max(0.0)),
-            "signals": s.signals.iter().map(signal).collect::<Vec<_>>(),
-            "notes": s.notes,
-        })
     }
 }
 
