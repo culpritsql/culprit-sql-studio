@@ -5,6 +5,3 @@ pub(crate) mod query_family;
 
 pub(crate) use crate::analysis::checks::mssql::tuning_advice::TuningAdviceCheck;
 pub(crate) use query_family::QueryFamilyCheck;
-
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[&TuningAdviceCheck, &QueryFamilyCheck];

@@ -3,10 +3,11 @@
 
 use super::startup_wait;
 use super::{
-    CHECKS, Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
+    Finding, HeldCleanupCheck, MINUTE_MS, Pressure, SignalUnit, checkpoint_pressure, compile_pressure, format,
     memory_grant, memory_queue, network_wait, row_lock_waits, tier_limit, worker_pressure,
 };
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::PRESSURE;
 use crate::analysis::waits::snapshot_with;
 use crate::{ResourceSample, WaitStat};
 use culprit_model::Counter;
@@ -120,7 +121,7 @@ fn stopped(s: &mut Snapshot) {
 
 #[test]
 fn every_pressure_check_describes_itself() {
-    let said: Vec<String> = CHECKS
+    let said: Vec<String> = PRESSURE
         .iter()
         .map(|c| {
             let info = {

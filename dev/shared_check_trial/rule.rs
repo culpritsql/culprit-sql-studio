@@ -3,25 +3,22 @@
 use std::sync::LazyLock;
 
 use culprit_check_kit::{
-    CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan, Verdict, Wording,
-    Words,
+    CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, MetricEvidence, MetricValue, Scan, SharedCheck, Verdict,
+    Wording, Words,
     evidence::requirements::{QueryMeasure, Requirement},
 };
 use culprit_model::finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind};
-use culprit_model::{CheckId, FindingFacts, MetricKey, Result, Severity, Unit, t};
+use culprit_model::{FindingFacts, MetricKey, Result, Severity, Unit, t};
 
 const OFTEN_RUNS: f64 = 1_000_000.0;
 
 pub static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
-    CheckDecl::new(
-        CheckId::parse("trial-often-run").expect("declared check ID"),
-        Category::Queries,
-        &[Requirement::Query(QueryMeasure::Work)],
-        || culprit_check_kit::CheckText {
+    CheckDecl::new(SharedCheck::TrialOftenRun, Category::Queries, &[Requirement::Query(QueryMeasure::Work)], || {
+        culprit_check_kit::CheckText {
             title: t!("check.trial_often_run.info.title"),
             description: t!("check.trial_often_run.info.description"),
-        },
-    )
+        }
+    })
 });
 
 pub struct TrialOftenRunDiagnosis;

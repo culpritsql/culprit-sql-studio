@@ -59,22 +59,6 @@ pub(crate) use worker_pressure::WorkerPressureCheck;
 #[cfg(test)]
 pub(crate) use worker_pressure::worker_pressure;
 
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &MemoryGrantCheck,
-    &MemoryQueueCheck,
-    &CompilePressureCheck,
-    &CompileQueueCheck,
-    &CompilationPolicyCheck,
-    &SyncStatsRefreshCheck,
-    &WorkerPressureCheck,
-    &HeldCleanupCheck,
-    &NetworkWaitCheck,
-    &TierLimitCheck,
-    &CheckpointPressureCheck,
-    &RowLockWaitsCheck,
-];
-
 /// A minute of waiting an hour: below it, a share of waiting is a share of very little.
 #[cfg(test)]
 pub(crate) const MINUTE_MS: f64 = 60_000.0;

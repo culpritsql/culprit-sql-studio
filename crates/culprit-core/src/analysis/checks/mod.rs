@@ -60,6 +60,14 @@ pub mod tuning;
 mod unknown_values;
 pub(crate) mod yugabyte;
 
+use culprit_check_kit::SharedCheck as Shared;
+use culprit_clickhouse_knowledge::ClickhouseCheck as Clickhouse;
+use culprit_mssql::MssqlCheck as Mssql;
+use culprit_mysql_knowledge::MysqlCheck as Mysql;
+use culprit_postgres_knowledge::PostgresCheck as Postgres;
+use culprit_sqlite_knowledge::SqliteCheck as Sqlite;
+use culprit_yugabyte_knowledge::YugabyteCheck as Yugabyte;
+
 pub(crate) trait KitCheck: Send + Sync {
     fn declaration(&self) -> &'static culprit_check_kit::CheckDecl;
 
@@ -101,22 +109,129 @@ pub(crate) fn test_kit_run(check: &dyn KitCheck, snapshot: &crate::SnapshotDraft
 
 pub(crate) type BuiltinCheck = &'static dyn KitCheck;
 
-/// Every area's checks, in the order they run.
-pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
-    [
-        indexes::CHECKS,
-        index_health::CHECKS,
-        tuning::CHECKS,
-        queries::CHECKS,
-        maintenance::CHECKS,
-        config::CHECKS,
-        posture::CHECKS,
-        deadlocks::CHECKS,
-        pressure::CHECKS,
-        signals::CHECKS,
-        mssql::actual::CHECKS,
-    ]
-    .into_iter()
-    .flatten()
-    .copied()
+/// Give every entry of the owners' lists the check that Core runs for it. An entry without a row doesn't compile.
+macro_rules! check_table {
+    ($($area:ident { $($owner:ident::$check:ident => $registered:path,)+ })+) => {
+        $(pub(crate) const $area: &[BuiltinCheck] = &[$(&$registered,)+];)+
+
+        /// Every area's checks, in the order they run. Findings that rank the same keep this order.
+        pub(crate) fn builtins() -> impl Iterator<Item = BuiltinCheck> {
+            [$($area,)+].into_iter().flatten().copied()
+        }
+
+        // It's only matched, to prove that the table has every entry of every list.
+        const _: () = {
+            #[allow(dead_code)]
+            enum Listed {
+                Shared(Shared),
+                Mssql(Mssql),
+                Mysql(Mysql),
+                Postgres(Postgres),
+                Sqlite(Sqlite),
+                Yugabyte(Yugabyte),
+                Clickhouse(Clickhouse),
+            }
+            let _: fn(Listed) = |check| match check {
+                $($(Listed::$owner($owner::$check) => {})+)+
+            };
+        };
+    };
+}
+
+check_table! {
+    INDEXES {
+        Mssql::MissingIndex => indexes::MissingIndexCheck,
+        Shared::FilteredScan => indexes::FilteredScanCheck,
+        Shared::UnusedIndex => indexes::UnusedIndexCheck,
+        Shared::DuplicateIndex => indexes::DuplicateIndexCheck,
+        Shared::UnindexedForeignKey => indexes::UnindexedFkCheck,
+    }
+    INDEX_HEALTH {
+        Shared::OverlappingIndex => index_health::OverlappingIndexCheck,
+        Shared::OverIndexed => index_health::OverIndexedCheck,
+        Shared::ScanHeavy => index_health::ScanHeavyCheck,
+    }
+    TUNING {
+        Mssql::TuningAdvice => tuning::TuningAdviceCheck,
+        Shared::QueryFamily => tuning::QueryFamilyCheck,
+    }
+    QUERIES {
+        Sqlite::LoggedErrors => sqlite::LoggedErrorsCheck,
+        Shared::RepeatedRequest => queries::repeated_request::RepeatedRequestCheck,
+        Shared::HeavyQuery => queries::HeavyQueryCheck,
+        Yugabyte::InternalRetries => yugabyte::internal_retries::InternalRetriesCheck,
+        Shared::ChattyQuery => queries::ChattyQueryCheck,
+        Shared::PlanWarnings => queries::PlanWarningsCheck,
+        Shared::PlanInsights => queries::PlanInsightsCheck,
+        Mssql::PlanRegression => queries::PlanRegressionCheck,
+        Shared::Regression => queries::RegressionCheck,
+        Shared::UnstableQuery => queries::UnstableQueryCheck,
+        Shared::ParameterSensitive => queries::ParameterSensitiveCheck,
+        Postgres::ParallelWorkerShortfall => queries::ParallelWorkerShortfallCheck,
+        Shared::TempSpill => queries::TempSpillCheck,
+    }
+    MAINTENANCE {
+        Clickhouse::ClickhouseHealth => clickhouse::ColumnarHealthCheck,
+        Shared::StaleStatistics => maintenance::StaleStatsCheck,
+        Mssql::HeapTable => maintenance::HeapTableCheck,
+        Postgres::DeadRows => maintenance::DeadRowsCheck,
+        Postgres::XidAge => maintenance::XidAgeCheck,
+        Postgres::MultixactAge => postgres::multixact_age::MultixactAgeCheck,
+    }
+    CONFIG {
+        Shared::Config => config::ConfigCheck,
+    }
+    POSTURE {
+        Shared::PublicEndpoint => posture::public_endpoint::PublicEndpointCheck,
+        Shared::UnencryptedConnections => posture::unencrypted_connections::UnencryptedConnectionsCheck,
+        Shared::PasswordAuthEnabled => posture::password_auth_enabled::PasswordAuthEnabledCheck,
+        Shared::AuditDisabled => posture::audit_disabled::AuditDisabledCheck,
+        Shared::BackupRetentionShort => posture::backup_retention_short::BackupRetentionShortCheck,
+        Shared::IntegrityCheckOverdue => posture::integrity_check_overdue::IntegrityCheckOverdueCheck,
+    }
+    DEADLOCKS {
+        Shared::Deadlocks => deadlocks::DeadlocksCheck,
+    }
+    PRESSURE {
+        Mssql::MemoryGrant => pressure::MemoryGrantCheck,
+        Mssql::MemoryQueue => pressure::MemoryQueueCheck,
+        Mssql::CompilePressure => pressure::CompilePressureCheck,
+        Mssql::CompileQueue => pressure::CompileQueueCheck,
+        Mssql::CompilationPolicy => pressure::CompilationPolicyCheck,
+        Mssql::SyncStatsRefresh => pressure::SyncStatsRefreshCheck,
+        Shared::WorkerPressure => pressure::WorkerPressureCheck,
+        Shared::HeldCleanup => pressure::HeldCleanupCheck,
+        Shared::NetworkWait => pressure::NetworkWaitCheck,
+        Mssql::TierLimit => pressure::TierLimitCheck,
+        Postgres::CheckpointPressure => pressure::CheckpointPressureCheck,
+        Mysql::RowLockWaits => pressure::RowLockWaitsCheck,
+    }
+    SIGNALS {
+        Mssql::StorageCapacity => mssql::storage_capacity::StorageCapacityCheck,
+        Mssql::LogReuseBlocked => mssql::log_reuse_blocked::LogReuseBlockedCheck,
+        Shared::SequenceCapacity => signals::sequence_capacity::SequenceCapacityCheck,
+        Shared::OperationalErrors => signals::operational_errors::OperationalErrorsCheck,
+        Mysql::ClusterHealth => mysql::cluster_health::ClusterHealthCheck,
+        Sqlite::SqliteWal => sqlite::WalCheck,
+        Shared::FailingQuery => signals::FailingQueryCheck,
+        Shared::PlanningTime => signals::PlanningTimeCheck,
+        Postgres::JitOverhead => signals::JitOverheadCheck,
+        Shared::LogVolume => signals::LogVolumeCheck,
+        Shared::LockTime => signals::LockTimeCheck,
+        Shared::BigResult => signals::BigResultCheck,
+        Mssql::HotRows => signals::HotRowsCheck,
+        Mssql::LockEscalations => signals::LockEscalationsCheck,
+        Mssql::LastPageInsert => signals::LastPageInsertCheck,
+        Shared::UntrustedConstraint => signals::UntrustedConstraintCheck,
+        Mysql::MissingHistogram => signals::MissingHistogramCheck,
+        Postgres::HotUpdates => signals::HotUpdatesCheck,
+        Shared::TableBloat => signals::TableBloatCheck,
+        Shared::LargeRows => signals::LargeRowsCheck,
+        Shared::SlowStorage => signals::SlowStorageCheck,
+        Shared::ConnectionChurn => signals::ConnectionChurnCheck,
+        Shared::ReplicaLag => signals::ReplicaLagCheck,
+    }
+    ACTUAL_PLANS {
+        Mssql::LastActualPlans => mssql::actual::LastActualPlansCheck,
+    }
 }

@@ -35,10 +35,6 @@ pub(crate) use unused_index::UnusedIndexCheck;
 #[cfg(test)]
 pub(crate) use unused_index::unused_index;
 
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] =
-    &[&MissingIndexCheck, &FilteredScanCheck, &UnusedIndexCheck, &DuplicateIndexCheck, &UnindexedFkCheck];
-
 #[cfg(test)]
 use culprit_check_kit::index_remedy::ExistingIndexAdvice;
 

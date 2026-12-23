@@ -13,14 +13,14 @@
 # a time, an HTTP date, MySQL's YYMMDD, a report ID, and SQL Server Agent's date and time numbers.
 clock-files = 6
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
-guard-lines = 8306
+guard-lines = 8262
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 37
 # Struct fields, functions, enums, types and constants in the packages all engines share (Model, Protocol, Check Kit,
 # Checks, Plans, Evidence and Core) that name one engine and no other. What only one engine needs belongs to its owner.
 # Files named after an engine don't count: they are that engine's own.
-one-engine-code = 371
+one-engine-code = 370
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 one-engine-settings = 158

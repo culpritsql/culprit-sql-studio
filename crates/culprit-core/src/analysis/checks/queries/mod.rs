@@ -41,23 +41,6 @@ pub(crate) use regression::RegressionCheck;
 pub(crate) use temp_spill::TempSpillCheck;
 pub(crate) use unstable_query::UnstableQueryCheck;
 
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &super::sqlite::LoggedErrorsCheck,
-    &repeated_request::RepeatedRequestCheck,
-    &HeavyQueryCheck,
-    &crate::analysis::checks::yugabyte::internal_retries::InternalRetriesCheck,
-    &ChattyQueryCheck,
-    &PlanWarningsCheck,
-    &PlanInsightsCheck,
-    &PlanRegressionCheck,
-    &RegressionCheck,
-    &UnstableQueryCheck,
-    &ParameterSensitiveCheck,
-    &ParallelWorkerShortfallCheck,
-    &TempSpillCheck,
-];
-
 /// A statement's average run as a metric, named for what it is over: over Culprit's scans where they measured it, with
 /// the totals' beside it where the two differ twofold (never for a recent entry, whose totals are those runs diluted);
 /// otherwise its average. Every check that shows a statement's average beside its share says it this way.

@@ -1,8 +1,8 @@
 //! What each maintenance finding says, word for word, in every shape it takes: its messages come from
 //! locales/en.json, and moving them there must not change a word of English.
 
-use super::CHECKS;
 use crate::SnapshotDraft as Snapshot;
+use crate::analysis::checks::MAINTENANCE;
 use crate::analysis::checks::pressure::words::pin;
 use crate::analysis::waits::snapshot_with;
 use culprit_model::catalog::TableStorage;
@@ -43,7 +43,7 @@ fn session(behind: f64) -> OpenTransaction {
 
 #[test]
 fn every_maintenance_check_describes_itself() {
-    let said: Vec<String> = CHECKS
+    let said: Vec<String> = MAINTENANCE
         .iter()
         .map(|c| {
             let roster = culprit_portable_roster::builtin_roster();

@@ -50,33 +50,6 @@ pub(crate) use replica_lag::ReplicaLagCheck;
 pub(crate) use slow_storage::SlowStorageCheck;
 pub(crate) use untrusted_constraint::UntrustedConstraintCheck;
 
-/// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
-pub(crate) const CHECKS: &[super::BuiltinCheck] = &[
-    &crate::analysis::checks::mssql::storage_capacity::StorageCapacityCheck,
-    &crate::analysis::checks::mssql::log_reuse_blocked::LogReuseBlockedCheck,
-    &sequence_capacity::SequenceCapacityCheck,
-    &operational_errors::OperationalErrorsCheck,
-    &crate::analysis::checks::mysql::cluster_health::ClusterHealthCheck,
-    &super::sqlite::WalCheck,
-    &FailingQueryCheck,
-    &PlanningTimeCheck,
-    &JitOverheadCheck,
-    &LogVolumeCheck,
-    &LockTimeCheck,
-    &BigResultCheck,
-    &HotRowsCheck,
-    &LockEscalationsCheck,
-    &LastPageInsertCheck,
-    &UntrustedConstraintCheck,
-    &MissingHistogramCheck,
-    &HotUpdatesCheck,
-    &TableBloatCheck,
-    &LargeRowsCheck,
-    &SlowStorageCheck,
-    &ConnectionChurnCheck,
-    &ReplicaLagCheck,
-];
-
 #[cfg(test)]
 pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
     EngineAccess::admitted(culprit_portable_roster::builtin_roster().require(&snapshot.server.engine).unwrap())
