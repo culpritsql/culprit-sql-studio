@@ -4,7 +4,6 @@
 //! recipe. The rows have no names of their own, so none can be written and left out.
 use super::{CaptureLimit, GuardedRead, NativeRecipe};
 use crate::activity::reads::held::telemetry::resources;
-use crate::database_identity::GovernanceProjection;
 use crate::focused_recipe::{self, MssqlFocusedRecipeKind};
 use crate::local_source::Detail;
 use crate::safety::{Admission, DeclaredSql, activity};
@@ -27,7 +26,8 @@ pub struct CaptureRead {
     /// The sources whose coverage the capture reports.
     pub sources: &'static [&'static str],
     pub limit: CaptureLimit,
-    /// The statements a built-in profile admits. A scripted server refuses a read that sends another one.
+    /// The statements a built-in profile admits. A scripted server refuses a read that sends another one, and a row
+    /// with one that is never sent.
     pub sql: DeclaredSql,
     pub reader: Reader,
 }
@@ -77,8 +77,8 @@ pub const DECLARED: &[CaptureRead] = &[
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
         sql: DeclaredSql {
-            admission: Admission::EndpointOrAzure(Detail::Activity, GovernanceProjection::Identity),
-            statements: |_| Ok(activity::compiler()),
+            admission: Admission::EndpointOrAzure(Detail::Activity),
+            statements: |admission, _| Ok(activity::compiler(admission)),
         },
         reader: Reader::CompilerAdmission,
     },
@@ -91,7 +91,10 @@ pub const DECLARED: &[CaptureRead] = &[
         editions: &[],
         sources: &[sources::COMPILATION_GATEWAYS.name],
         limit: CaptureLimit::Source(resources::compiler_budget),
-        sql: DeclaredSql { admission: Admission::Endpoint(Detail::Activity), statements: |_| Ok(activity::compiler()) },
+        sql: DeclaredSql {
+            admission: Admission::Endpoint(Detail::Activity),
+            statements: |admission, _| Ok(activity::compiler(admission)),
+        },
         reader: Reader::CompilerAdmission,
     },
 ];

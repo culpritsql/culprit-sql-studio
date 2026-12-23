@@ -8,6 +8,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_mssql_knowledge::{
+    activity::reads::page_server_reads::Availability,
     capture_recipes::{self, DECLARED, GuardedRead},
     request_work::compiler::{CompilerLookup, reads::fixture as gateways},
     safety::Admission,
@@ -22,29 +23,42 @@ const PORT: u16 = 1433;
 #[derive(Clone, Copy, Debug)]
 enum Server {
     Boxed,
-    AzureDatabase,
+    /// With what it says about reads from page servers.
+    AzureDatabase(Availability),
 }
 
 impl Server {
     fn admitted_by(admission: Admission) -> &'static [Self] {
         match admission {
             Admission::Endpoint(_) => &[Self::Boxed],
-            Admission::EndpointOrAzure(..) => &[Self::Boxed, Self::AzureDatabase],
+            Admission::EndpointOrAzure(_) => &[
+                Self::Boxed,
+                Self::AzureDatabase(Availability::NotApplicable),
+                Self::AzureDatabase(Availability::Available),
+                Self::AzureDatabase(Availability::Unavailable),
+                Self::AzureDatabase(Availability::Unknown),
+            ],
         }
+    }
+
+    /// A row as this server reports it.
+    fn reports(self, row: &Rec) -> Rec {
+        let page_servers = match self {
+            Self::Boxed | Self::AzureDatabase(Availability::NotApplicable) => 0,
+            Self::AzureDatabase(Availability::Available) => 1,
+            Self::AzureDatabase(Availability::Unknown) => 2,
+            Self::AzureDatabase(Availability::Unavailable) => 3,
+        };
+        let row = replace(row, &[("edition", Val::Int(self.edition()))]);
+        let columns = row.columns().map(|(name, value)| (name, value.clone()));
+        Rec::new(columns.chain([("request_page_server_read_capability", Val::Int(page_servers))]))
     }
 
     fn edition(self) -> i64 {
         match self {
             Self::Boxed => 3,
-            Self::AzureDatabase => 5,
+            Self::AzureDatabase(_) => 5,
         }
-    }
-
-    /// A row as this server reports it. Neither one is Hyperscale, so no request reads from page servers.
-    fn reports(self, row: &Rec) -> Rec {
-        let row = replace(row, &[("edition", Val::Int(self.edition()))]);
-        let columns = row.columns().map(|(name, value)| (name, value.clone()));
-        Rec::new(columns.chain([("request_page_server_read_capability", Val::Int(0))]))
     }
 
     fn database(self) -> Rec {
@@ -55,14 +69,14 @@ impl Server {
     fn first_proof(self) -> Vec<Rec> {
         match self {
             Self::Boxed => vec![metadata(), epoch(100), self.database()],
-            Self::AzureDatabase => vec![crate::grants::tests::platform(), self.database()],
+            Self::AzureDatabase(_) => vec![crate::grants::tests::platform(), self.database()],
         }
     }
 
     fn later_proof(self) -> Vec<Rec> {
         match self {
             Self::Boxed => self.first_proof(),
-            Self::AzureDatabase => vec![self.database()],
+            Self::AzureDatabase(_) => vec![self.database()],
         }
     }
 
@@ -152,16 +166,25 @@ async fn run(read: &CaptureRead, server: Server) -> Captured {
 async fn a_declared_recipe_sends_and_reports_only_what_its_row_says() {
     for read in DECLARED {
         let declared = GuardedRead::Declared(&read.sql).templates(&budget(read)).unwrap();
+        let mut sent = Vec::new();
         for &server in Server::admitted_by(read.sql.admission) {
             let captured = run(read, server).await;
             assert_eq!(captured.sources, read.sources, "{} on {server:?}", read.id);
-            for statement in captured.statements {
+            for statement in &captured.statements {
                 assert!(
-                    declared.contains(&statement),
+                    declared.contains(statement),
                     "{} sent {server:?} a statement that its row doesn't declare:\n{statement}",
                     read.id
                 );
             }
+            sent.extend(captured.statements);
+        }
+        for statement in declared {
+            assert!(
+                sent.contains(&statement),
+                "{} declares a statement that no server it admits is sent:\n{statement}",
+                read.id
+            );
         }
     }
 }

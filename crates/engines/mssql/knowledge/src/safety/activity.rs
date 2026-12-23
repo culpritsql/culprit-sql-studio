@@ -1,5 +1,6 @@
 //! Compile the same held activity projections as the installed bounded routes. Runtime values
 //! such as session IDs stay bound parameters and never participate in a declaration.
+use super::Admission;
 use crate::activity::QueryPolicy;
 use crate::activity::reads::{IdentityDetail, held, page_server_reads::Availability, sql};
 use crate::catalog::reads::index_operations;
@@ -66,8 +67,18 @@ pub(super) fn recovery() -> Vec<String> {
     vec![participants::selected_sql(), held::readable_secondary_recovery::redo::SQL.to_owned()]
 }
 
-pub(crate) fn compiler() -> Vec<String> {
-    let mut statements = projections(pages::sql::focused_observation);
+/// Azure SQL Database is asked for the request in the plain form too. The proof around it names the database.
+pub(crate) fn compiler(admission: Admission) -> Vec<String> {
+    let page_servers: &[Availability] = match admission {
+        Admission::Endpoint(_) => &[Availability::NotApplicable],
+        Admission::EndpointOrAzure(_) => {
+            &[Availability::NotApplicable, Availability::Available, Availability::Unavailable, Availability::Unknown]
+        }
+    };
+    let mut statements: Vec<_> = page_servers
+        .iter()
+        .map(|&availability| pages::sql::focused_observation(IdentityDetail::Endpoint, availability))
+        .collect();
     statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
     statements.push(sql::details(false, QueryPolicy::Activity));
     statements
