@@ -2839,8 +2839,8 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
         if dialect.advice_syntax().and_then(|s| s.ddl).is_some() {
             let mut ddl_snap = snapshot(fixture_name);
             // Reconstructing a distributed table requires its captured sharding facts.
-            let storage =
-                ddl_snap.tables.iter_mut().find(|table| table.name == "orders").and_then(|table| table.storage.take());
+            let native =
+                ddl_snap.tables.iter_mut().find(|table| table.name == "orders").and_then(|table| table.native.take());
             ddl_snap.tables.clear();
             ddl_snap.columns.clear();
             ddl_snap.indexes.clear();
@@ -2849,7 +2849,7 @@ fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_p
             let table: culprit_core::TableStat = serde_json::from_value(serde_json::json!({
                 "schema": two_part_lead,
                 "name": "orders",
-                "storage": storage,
+                "native": native,
                 "has_primary_key": false
             }))
             .unwrap();
