@@ -2,7 +2,7 @@
 use crate::{
     ActivityApproval,
     conn::Pool,
-    read::{NativeRead, ReadSession, invalid_data},
+    read::{NativeRead, ReadSession},
 };
 use async_trait::async_trait;
 use culprit_model::Result;
@@ -126,7 +126,7 @@ impl<R: NativeRead> NativeHistoryCapture for EventReader<R> {
 }
 #[cfg(test)]
 fn record_size(event: &DeadlockEvent) -> Result<usize> {
-    serde_json::to_vec(event).map(|bytes| bytes.len()).map_err(|_| invalid_data())
+    serde_json::to_vec(event).map(|bytes| bytes.len()).map_err(|_| crate::read::invalid_data())
 }
 
 #[cfg(test)]
