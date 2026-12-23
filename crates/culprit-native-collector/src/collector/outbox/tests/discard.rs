@@ -136,7 +136,8 @@ async fn a_queue_full_of_quarantined_captures_collects_again_after_one_is_discar
     let left: Vec<_> = outbox.status(10, None).await.unwrap().entries;
     let mut left: Vec<_> = left.into_iter().map(|entry| entry.capture.observation_id).collect();
     let mut expected = vec![ids[0].clone(), ids[2].clone(), ready];
-    (left.sort(), expected.sort());
+    left.sort();
+    expected.sort();
     assert_eq!(left, expected);
 
     // An archive entry can outlive its capture. It ends in quarantine too, and nothing is left to mark.

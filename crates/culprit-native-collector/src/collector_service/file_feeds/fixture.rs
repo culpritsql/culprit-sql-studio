@@ -5,18 +5,18 @@ use crate::collector::{capture::CollectionAdmissionWindow, outbox::Outbox};
 use culprit_model::identity::NativeIdentity;
 use culprit_protocol::{CollectionStatus, FileFeedPosition, OutboxLimits};
 use serde_json::json;
-use std::{fs, future::Future};
+use std::fs;
 use tempfile::TempDir;
 
 pub struct Workers;
 
 impl SourceWorkers for Workers {
-    fn run<T, W>(&self, work: W) -> impl Future<Output = Result<T>> + Send
+    async fn run<T, W>(&self, work: W) -> Result<T>
     where
         T: Send + 'static,
         W: FnOnce() -> Result<T> + Send + 'static,
     {
-        async { tokio::task::spawn_blocking(work).await.unwrap() }
+        tokio::task::spawn_blocking(work).await.unwrap()
     }
 }
 
@@ -32,6 +32,12 @@ pub struct Fixture {
     pub feed: BoundFeed,
     pub request: CollectionRequest,
     pub epoch: String,
+}
+
+impl Default for Fixture {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Fixture {

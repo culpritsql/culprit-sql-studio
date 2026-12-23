@@ -134,7 +134,7 @@ impl HealthSources {
             let refusal = self.outbox.refusal();
             health.outbox_refusal(refusal.as_ref())?;
             if let Some(error) = refusal {
-                let state = (error.detail.clone(), status.held());
+                let state = (error.detail, status.held());
                 // A queue near its limit is refused and freed many times a minute, which is still one message.
                 if reported.as_ref().is_none_or(|(last, at)| *last != state || at.elapsed() >= REMINDER) {
                     observed.outbox_full(&error, state.1)?;
