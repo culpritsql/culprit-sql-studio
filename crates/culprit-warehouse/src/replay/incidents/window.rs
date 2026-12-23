@@ -216,6 +216,13 @@ impl<'a, D: ArchiveDomain> SelectedWindow<'a, D> {
                 (WindowWorkload::Evaluated { analysis: Box::new(analysis) }, telemetry)
             }
             WarehouseWindowView::PublishedAnswers => {
+                // The first page speaks for the whole window. The others belong to the same answer.
+                if self.request.after.is_none() {
+                    let intervals = self.assembly.session.unanalyzed_intervals(&self.request).await?;
+                    if intervals > 0 {
+                        self.gaps.push(WarehouseWindowGap::UnanalyzedIntervals { intervals });
+                    }
+                }
                 culprit_evidence::original_projection::admit_captures_in(
                     captures.iter().map(Arc::as_ref),
                     service.roster(),

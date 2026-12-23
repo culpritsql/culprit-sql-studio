@@ -15,6 +15,7 @@ const HIDES_FINDINGS: Readonly<Record<WindowGap, boolean>> = {
   "original-unavailable": true,
   "unplaced-native-clock": false, // the analysis was read; one with several inputs never has a single time
   "raw-without-published-analysis": true, // collected data that nobody analyzed can hold the finding
+  "unanalyzed-intervals": true,
   "unavailable-analysis-inputs": true,
   "incomplete-published-analysis": true,
 };

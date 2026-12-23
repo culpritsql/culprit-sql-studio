@@ -121,6 +121,60 @@ async fn the_guides_example_prints_the_total_with_what_it_leaves_out() {
     assert_eq!(answer, [[Value::Null, json!(0), json!(0), json!(0), json!(0), json!(1)]], "no total isn't zero");
 }
 
+/// The answers of an archive window say how much collected history they lack.
+#[tokio::test]
+#[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
+async fn history_that_no_published_analysis_covers_is_counted_once_per_interval() {
+    use culprit_evidence::analytical::evidence::*;
+    let server = Server::new();
+    server.deploy();
+    let catalog = SchemaCatalog::new().unwrap();
+    let cases = cases();
+    let covered = cases[1].reads[0].capture.observation_id.clone();
+    let route = cases[0].reads[0].source.target.database().unwrap();
+    let database = culprit_protocol::IncidentDatabaseSelector::from_route(route).unwrap();
+    let (source, output) = labeled_diagnosis(cases[0].reads[0].source.target.clone(), LABEL);
+    let input = output.description.inputs[0].capture.capture.observation_id.clone();
+    let records = output.into_records().collect();
+    let mut capture = cases[0].reads[0].capture.clone();
+    capture.observation_id.push_str("-diagnosis");
+    let recovery = Recovery::capture_as(server.client.destination(), catalog.digest(), source, records, capture);
+    let diagnosis = Scenario::new(&server, recovery).await;
+    diagnosis.complete().await;
+    for read in cases.into_iter().flat_map(|case| case.reads) {
+        deliver(&server, &catalog, read).await;
+    }
+    let range = &diagnosis.range;
+    let reader = culprit_store_clickhouse::evidence::new(
+        server.client.clone(),
+        Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexes::new(diagnosis.indexes.clone())),
+    )
+    .unwrap();
+    let request = PublishedResourceQuery {
+        selection: culprit_protocol::PublishedResourceRequest {
+            as_of: "2030-01-01T00:00:00Z".into(),
+            window: Some(requested()),
+            after: None,
+            page_rows: 1,
+        },
+        recovery_store_id: range.store_id().into(),
+        database: Some(database),
+        clock: PublishedResourceClock::NativeWindowCandidates,
+        content: PublishedResourceContent::QueryHistory,
+    };
+    let contract = &range.manifest().contract;
+    let count = async || {
+        let (count, _) = reader.unanalyzed_intervals(contract, &request, EvidenceReadBudget::default()).await.unwrap();
+        count
+    };
+    assert_eq!(count().await, 9, "every interval with a published read, whatever its reads disagree on");
+    server.execute(&format!(
+        "INSERT INTO CulpritPublishedRangesV1 SELECT * REPLACE(lower(hex(SHA256('covers one'))) AS RangeId,replaceAll(SourceDescription,'{input}','{covered}') AS SourceDescription) FROM CulpritPublishedRangesV1 WHERE RangeId='{}'",
+        range.manifest().range_id
+    ));
+    assert_eq!(count().await, 8, "an analysis of one read covers the interval");
+}
+
 /// Five databases, each with 320 runtime and 320 wait rows an hour and six reads of every interval, for 14 days.
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]

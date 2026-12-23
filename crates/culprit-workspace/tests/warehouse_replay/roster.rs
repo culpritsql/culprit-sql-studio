@@ -78,6 +78,14 @@ impl AnalyticalReadStore for PublishedFixture {
             response_bytes: serde_json::to_vec(&self.publication).unwrap().len(),
         })
     }
+    async fn unanalyzed_intervals(
+        &self,
+        _: &Contract,
+        _: &PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        Ok(AnalyticalReadPage { rows: vec![vec![0.into()]], response_bytes: 5 })
+    }
     async fn incident_candidates(
         &self,
         _: &Contract,

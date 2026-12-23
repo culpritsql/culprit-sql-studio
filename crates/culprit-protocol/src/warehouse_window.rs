@@ -134,14 +134,34 @@ pub enum WarehouseWindowGap {
     NoPublishedOriginals,
     NoPublishedAnalyses,
     MorePublishedAnalyses,
-    PublicationDiscovery { gaps: Vec<PublishedResourceGap> },
+    PublicationDiscovery {
+        gaps: Vec<PublishedResourceGap>,
+    },
     OriginalLimit,
-    UnsupportedOriginal { original: DiagnosticCaptureRef },
-    OriginalUnavailable { original: DiagnosticCaptureRef, gaps: Vec<EvidenceGap> },
-    UnplacedNativeClock { original: DiagnosticCaptureRef },
-    RawWithoutPublishedAnalysis { original: DiagnosticCaptureRef },
-    UnavailableAnalysisInputs { analysis: DiagnosticCaptureRef },
-    IncompletePublishedAnalysis { analysis: DiagnosticCaptureRef },
+    UnsupportedOriginal {
+        original: DiagnosticCaptureRef,
+    },
+    OriginalUnavailable {
+        original: DiagnosticCaptureRef,
+        gaps: Vec<EvidenceGap>,
+    },
+    UnplacedNativeClock {
+        original: DiagnosticCaptureRef,
+    },
+    RawWithoutPublishedAnalysis {
+        original: DiagnosticCaptureRef,
+    },
+    /// Only published answers were asked for, and the warehouse holds this many collected query-history intervals of the
+    /// window that no published analysis covers.
+    UnanalyzedIntervals {
+        intervals: u32,
+    },
+    UnavailableAnalysisInputs {
+        analysis: DiagnosticCaptureRef,
+    },
+    IncompletePublishedAnalysis {
+        analysis: DiagnosticCaptureRef,
+    },
 }
 #[derive(Clone, Debug, Serialize, TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
@@ -260,6 +280,10 @@ impl WarehouseWindowGap {
             Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
             Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
             Self::RawWithoutPublishedAnalysis { .. } => culprit_model::t!("window.reader.raw_only"),
+            Self::UnanalyzedIntervals { intervals } => {
+                let intervals = culprit_model::format::count(f64::from(*intervals));
+                culprit_model::t!("window.reader.unanalyzed", intervals = intervals)
+            }
             Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
             Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
         }

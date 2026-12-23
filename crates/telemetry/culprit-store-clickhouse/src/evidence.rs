@@ -57,6 +57,14 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     ) -> Result<AnalyticalReadPage> {
         resources::read(self, contract, request, byte_limit).await
     }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &Contract,
+        request: &PublishedResourceQuery,
+        byte_limit: usize,
+    ) -> Result<AnalyticalReadPage> {
+        resources::unanalyzed(self, contract, request, byte_limit).await
+    }
     async fn incident_candidates(
         &self,
         contract: &Contract,

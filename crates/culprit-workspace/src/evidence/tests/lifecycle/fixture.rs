@@ -240,6 +240,39 @@ impl AnalyticalReadStore for Store {
         rows.truncate(request.selection.page_rows as usize + 1);
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
+    async fn unanalyzed_intervals(
+        &self,
+        contract: &culprit_evidence::delivery::contract::Contract,
+        request: &culprit_evidence::analytical::evidence::PublishedResourceQuery,
+        _: usize,
+    ) -> Result<AnalyticalReadPage> {
+        use culprit_evidence::analytical::evidence::PublishedResourceContent;
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        request.validate(contract)?;
+        let mut rows =
+            self.additional_publications.lock().unwrap().values().filter_map(Clone::clone).collect::<Vec<_>>();
+        rows.extend(self.publication.lock().unwrap().iter().cloned());
+        let schema = self.catalog.publication();
+        let rows = rows.iter().map(|row| schema.logical_values(row).unwrap()).collect::<Vec<_>>();
+        let analyses = rows.iter().filter(|row| PublishedResourceContent::DerivedDiagnosis.accepts_publication(row));
+        let inputs =
+            analyses.flat_map(|row| row["SourceDescription"]["observation"]["data"]["inputs"].as_array().unwrap());
+        let analyzed = inputs.map(|input| &input["capture"]["capture"]["observation_id"]).collect::<Vec<_>>();
+        let at = |value: &str| chrono::DateTime::parse_from_rfc3339(value).unwrap();
+        let window = request.selection.window.as_ref().unwrap();
+        let mut intervals = BTreeMap::new();
+        for row in rows.iter().filter(|row| {
+            PublishedResourceContent::QueryHistory.accepts_publication(row)
+                && row["DatabaseSelector"].as_str() == request.database.as_ref().map(|database| database.key())
+                && at(row["IntervalFrom"].as_str().unwrap()) < at(&window.until)
+                && at(row["IntervalUntil"].as_str().unwrap()) > at(&window.from)
+        }) {
+            let interval = (row["SourceId"].as_str().unwrap(), row["IntervalId"].as_str().unwrap());
+            *intervals.entry(interval).or_insert(false) |= analyzed.contains(&&row["ObservationId"]);
+        }
+        let rows = vec![vec![Value::from(intervals.values().filter(|analyzed| !**analyzed).count())]];
+        Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
+    }
     async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(3)

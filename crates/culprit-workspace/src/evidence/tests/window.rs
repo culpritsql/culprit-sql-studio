@@ -317,6 +317,28 @@ async fn publish_current_findings(fixture: &Fixture, sequence: u64, case: Publis
 }
 
 #[tokio::test]
+async fn a_window_of_published_answers_says_how_much_collected_history_nobody_analyzed() {
+    let (fixture, mut request) = fixture().await;
+    let (source, rows) = crate::capture_fixtures::window::case(7, Some("window-original-epoch"));
+    fixture.append_capture(source, rows, 100_100).await;
+    request.view = WarehouseWindowView::PublishedAnswers;
+    let unanalyzed = async |request: &WarehouseWindowQuery| {
+        let budget = IncidentRequest::default_budget();
+        let report = fixture.service.window(request, budget, &CancellationToken::new()).await.unwrap();
+        let count = report.gaps.iter().find_map(|gap| match gap {
+            WarehouseWindowGap::UnanalyzedIntervals { intervals } => Some(*intervals),
+            _ => None,
+        });
+        (report.published.len(), count)
+    };
+    assert_eq!(unanalyzed(&request).await, (0, Some(2)));
+    publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;
+    assert_eq!(unanalyzed(&request).await, (1, Some(1)), "the analysis covers one hour of two");
+    request.window = crate::capture_fixtures::window::window(6, 7);
+    assert_eq!(unanalyzed(&request).await, (1, None));
+}
+
+#[tokio::test]
 async fn actual_published_findings_and_raw_window_analysis_reuse_the_same_authenticated_input() {
     let (fixture, request) = fixture().await;
     publish_current_findings(&fixture, 100_001, PublishedCase::Genuine).await;

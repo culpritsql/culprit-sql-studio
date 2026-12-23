@@ -118,6 +118,14 @@ mod tests {
         };
         let resources = store.resource_candidates(&contract, &resource_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(resources.rows.is_empty());
+        let mut in_window = resource_query;
+        in_window.database = Some(IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap());
+        in_window.selection.window = Some(culprit_protocol::PublishedResourceWindow {
+            from: "2026-11-22T11:00:00Z".into(),
+            until: "2026-11-22T12:00:00Z".into(),
+        });
+        let unanalyzed = store.unanalyzed_intervals(&contract, &in_window, MAX_READ_RESPONSE_BYTES).await.unwrap();
+        assert!(unanalyzed.rows.is_empty());
 
         let incident_query = IncidentDiscoveryRequest {
             selection: IncidentCandidateSelection::Around {
@@ -137,6 +145,6 @@ mod tests {
         let fleet = store.fleet_candidates(&contract, &fleet_query, MAX_READ_RESPONSE_BYTES).await.unwrap();
         assert!(fleet.rows.is_empty());
 
-        assert_eq!(query.0.load(Ordering::SeqCst), 3);
+        assert_eq!(query.0.load(Ordering::SeqCst), 4);
     }
 }

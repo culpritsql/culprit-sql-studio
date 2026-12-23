@@ -34,6 +34,7 @@
   "window.reader.row_selected": "The retained clock overlaps the selected window; time alone does not establish cause.",
   "window.reader.row_unplaced": "The original row cannot be placed in this UTC window from its retained clocks.",
   "window.reader.scope": "An original database or member generation is unqualified; it remains a separate section.",
+  "window.reader.unanalyzed": "Collected intervals of query history without a published analysis: {intervals}. A finding can be missing here.",
   "window.reader.unavailable": "A selected original is unavailable or incomplete; no neighboring original is substituted.",
   "window.reader.unavailable_inputs": "A published analysis refers to original inputs that are currently unavailable in this archive.",
   "window.reader.unplaced": "An original has no qualified UTC clock for this window.",

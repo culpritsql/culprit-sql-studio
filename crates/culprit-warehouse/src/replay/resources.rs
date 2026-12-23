@@ -21,7 +21,7 @@ use culprit_evidence::{
 use culprit_model::{ErrorDetail, ObservationBounds, Result, error_detail::DeliveryProblem};
 use culprit_protocol::{
     IncidentDatabaseSelector, PublishedDatabaseResource, PublishedResourceGap, PublishedResourceRequest,
-    PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange,
+    PublishedResourceSelector, PublishedResourceTime, PublishedResources, TelemetryRange, WarehouseWindowQuery,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -80,6 +80,41 @@ impl<D: ArchiveDomain> EvidenceSession<'_, D> {
             },
             |service, budget, fence| async move {
                 discover(service, request, database, clock, content, budget, fence).await
+            },
+        )
+        .await
+    }
+
+    /// One more warehouse query, bounded to the publications of this database since the start of the window.
+    pub(super) async fn unanalyzed_intervals(&mut self, request: &WarehouseWindowQuery) -> Result<u32> {
+        self.perform(
+            |budget| budget.validate(),
+            |service, budget, fence| async move {
+                let accounting = MetadataAccounting::new(
+                    service.recovery.clone(),
+                    budget.max_queries,
+                    budget.max_proof_bytes,
+                    fence.clone(),
+                );
+                let recovery = TypedRecoveryReader::<D>::open(accounting.clone(), service.contract.clone()).await?;
+                let query = PublishedResourceQuery {
+                    selection: PublishedResourceRequest {
+                        as_of: request.as_of.clone(),
+                        window: Some(request.window.clone()),
+                        after: None,
+                        page_rows: 1,
+                    },
+                    recovery_store_id: recovery.id().into(),
+                    database: Some(request.resource.database.clone()),
+                    clock: PublishedResourceClock::NativeWindowCandidates,
+                    content: PublishedResourceContent::QueryHistory,
+                };
+                fence.check()?;
+                let (intervals, metrics) =
+                    service.reader.unanalyzed_intervals(&service.contract, &query, budget).await?;
+                let mut usage = SessionUsage { metrics, candidate_rows: 0 };
+                usage.include_metadata(accounting.work()?.bytes)?;
+                Ok((intervals, usage))
             },
         )
         .await
