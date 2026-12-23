@@ -1280,7 +1280,7 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::DependentPredicate,
         repeated_nodes: not_in_subquery,
-        title: catalog_key!("insight.not_in.title.mysql"),
+        title: || culprit_model::message!("insight.not_in.title.mysql"),
         detail: |_| culprit_model::message!("insight.not_in.detail.mysql"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {

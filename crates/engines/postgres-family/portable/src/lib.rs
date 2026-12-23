@@ -201,7 +201,7 @@ pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWo
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::Subplan,
         repeated_nodes: not_in_subplans,
-        title: catalog_key!("insight.not_in.title.postgres"),
+        title: || culprit_model::message!("insight.not_in.title.postgres"),
         detail: |_| culprit_model::message!("insight.not_in.detail.postgres"),
     }),
     correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {

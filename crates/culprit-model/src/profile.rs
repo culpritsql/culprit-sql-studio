@@ -455,7 +455,7 @@ pub enum NotInWorkKind {
 pub struct PlanNotInWork {
     pub kind: NotInWorkKind,
     pub repeated_nodes: fn(&PlanNode) -> Option<Vec<&PlanNode>>,
-    pub title: CatalogKey<'static>,
+    pub title: fn() -> crate::i18n::Message,
     pub detail: fn(&str) -> crate::i18n::Message,
 }
 

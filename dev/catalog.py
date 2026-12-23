@@ -58,7 +58,6 @@ BROWSER_CATALOG_RAW = {
     # Rules and variants selected from checked catalog_key! literals.
     "crates/culprit-plans/src/lib.rs": ("i18n::t(codec.label)",),
     "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
-    "crates/culprit-plans/src/insights/query.rs": ("i18n::t(key)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
 }
 def browser_catalog_source_dirs(root, manifest):

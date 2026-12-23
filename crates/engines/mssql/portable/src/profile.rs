@@ -982,7 +982,7 @@ static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
     not_in: Some(culprit_model::PlanNotInWork {
         kind: culprit_model::NotInWorkKind::AntiJoin,
         repeated_nodes: not_in_spools,
-        title: catalog_key!("insight.not_in.title.mssql"),
+        title: || culprit_model::message!("insight.not_in.title.mssql"),
         detail: |op| culprit_model::message!("insight.not_in.detail.mssql", op = op),
     }),
     correlated_subquery: None,

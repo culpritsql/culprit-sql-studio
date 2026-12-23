@@ -186,7 +186,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new(PortablePlanRule::NotIn.id(), InsightArea::Query, impact, nodes);
-        d.title = Message::catalog(rule.title, &[]);
+        d.title = (rule.title)();
         d.detail = (rule.detail)(&n.op);
         d.fix = message!("insight.not_in.fix");
         d.verify = message!("insight.not_in.verify");
