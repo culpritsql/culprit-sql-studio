@@ -11,7 +11,7 @@ fn poll() -> FleetSchedule {
     poll
 }
 
-pub(in crate::collector::fleet::scheduler) fn history() -> FleetSchedule {
+pub(in crate::fleet::scheduler) fn history() -> FleetSchedule {
     FleetSchedule {
         id: "history".into(),
         collection: ScheduledCollection::QueryHistory { lookback_seconds: 7_200, reconcile_seconds: 7_200 },
@@ -275,10 +275,6 @@ pub(in super::super) fn busy_shard() -> FleetInventory {
 
 #[test]
 fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_history_stage() {
-    use crate::collector::fleet::work::failure_for;
-    use culprit_model::{Error, ErrorCode};
-    use culprit_protocol::{FleetWork, SourceWorkState};
-
     let fleet = busy_shard();
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     let mut now = Duration::ZERO;
@@ -290,18 +286,11 @@ fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_his
         times.push(now);
         let history = matches!(job.schedule.collection, ScheduledCollection::QueryHistory { .. });
         let outcome = if job.target != "0" {
-            let work = if history { FleetWork::DiscoverIntervals } else { FleetWork::Capture };
             let code = if job.target == "1" { ErrorCode::PermissionDenied } else { ErrorCode::NotFound };
-            let refusal = failure_for(
-                (&job).into(),
-                work,
-                Error::new(code, String::new()),
-                None,
-                Some(SourceWorkState::Quiescent),
-            )
-            .unwrap();
-            assert_eq!(refusal.event.error_code, Some(code));
-            refusal.outcome
+            let stopped = CollectionStop::from_error(&culprit_model::Error::new(code, String::new()));
+            let refusal = Outcome::after_stop(stopped, Some(code), Some(SourceWorkState::Quiescent));
+            assert!(matches!(refusal, Outcome::ReadUnavailable));
+            refusal
         } else if history {
             match times.len() {
                 1 => Outcome::More,

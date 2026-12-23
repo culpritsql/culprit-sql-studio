@@ -1,32 +1,28 @@
 //! Compact scheduler metadata references one immutable, independently validated diagnostic intent.
 
 use super::*;
-use crate::collector::fleet::journal::{NativeSchedule, ScheduleDomain};
 use chrono::{DateTime, Utc};
-use culprit_model::CaptureIdentity;
-use culprit_model::locate_error;
-use culprit_protocol::{DiagnosticCaptureRef, SourceWorkState};
-pub(in crate::collector::fleet) fn focused_job(
-    intent: &DiagnosticInvestigationIntent,
-    target: &FleetTarget,
+
+pub fn focused_job<D>(
+    intent: IntentIdentity<'_>,
+    target: &collector_fleet::FleetTarget<D>,
     cooldown_seconds: u32,
 ) -> Result<FocusedJob> {
-    let identity = NativeSchedule::identity(intent)?;
-    if target.subject != identity.subject {
+    if target.subject != intent.subject {
         return Err(locate_error!(state_failed()));
     }
     let job = FocusedJob {
-        key: identity.key,
-        episode_id: identity.episode_id.into(),
-        episode_stage_key: identity.episode_stage_key,
-        recipe_id: identity.recipe_id.into(),
-        recipe_version: identity.recipe_version,
+        key: intent.key,
+        episode_id: intent.episode_id.into(),
+        episode_stage_key: intent.episode_stage_key,
+        recipe_id: intent.recipe_id.into(),
+        recipe_version: intent.recipe_version,
         target: target.id.clone(),
         connection: target.connection.clone(),
         subject: target.subject.clone(),
         resource: target.admission_group.clone(),
-        family: focus_family_key(&target.id, identity.recipe_id)?,
-        budget: identity.budget.clone(),
+        family: focus_family_key(&target.id, intent.recipe_id)?,
+        budget: intent.budget.clone(),
         cooldown_seconds,
     };
     if !job.is_valid() {
@@ -34,16 +30,13 @@ pub(in crate::collector::fleet) fn focused_job(
     }
     Ok(job)
 }
-pub(in crate::collector::fleet) fn matches_intent(job: &FocusedJob, intent: &DiagnosticInvestigationIntent) -> bool {
-    NativeSchedule::identity(intent).is_ok_and(|intent| job.matches(&intent))
-}
 
 #[derive(Clone)]
-pub(in crate::collector::fleet) enum Work {
-    Scheduled(Job),
+pub enum Work<N> {
+    Scheduled(Job<N>),
     Focused(FocusedJob),
 }
-impl Work {
+impl<N> Work<N> {
     pub fn key(&self) -> WorkKey {
         match self {
             Self::Scheduled(job) => WorkKey::Scheduled { key: job.key.clone() },
@@ -85,13 +78,13 @@ pub(super) struct FocusFamilyAdmission {
     pub due: Duration,
 }
 
-pub(in crate::collector::fleet) enum FocusEnrollment {
+pub enum FocusEnrollment {
     Existing { key: String },
     Capacity,
     Enqueued(Box<ScheduleUpdate>),
 }
 
-pub(in crate::collector::fleet) struct FocusedRuntimeState {
+pub struct FocusedRuntimeState {
     pub job: FocusedJob,
     pub status: FocusStatus,
     pub source_work: SourceWorkState,
@@ -103,7 +96,7 @@ pub(super) struct FocusCompletion {
     pub family: FocusFamilyAdmission,
 }
 
-impl Scheduler {
+impl<N: Clone + Eq> Scheduler<N> {
     pub fn focused_state(&self, key: &str) -> Option<FocusedRuntimeState> {
         self.focused.get(key).map(|pending| FocusedRuntimeState {
             job: pending.job.clone(),

@@ -1,8 +1,10 @@
 use super::{
     admission::AdmittedBackend,
+    admission_state::{FocusedJob, state_failed},
     history,
     journal::FleetJournal,
-    scheduler::{FocusedJob, HistoryLane, Job, Outcome, recorded_cost, state_failed},
+    schedule::{Job, recorded_cost},
+    scheduler::{HistoryLane, Outcome},
     storage::CaptureStorage,
     windows,
 };
@@ -130,7 +132,7 @@ pub(super) fn completed_for(
     let error_code = manifest.files.iter().find(|file| file.status == manifest.status).and_then(|file| file.error_code);
     let outcome = match manifest.status {
         CollectionStatus::Complete => on_complete,
-        CollectionStatus::Incomplete(stopped) => retry_outcome(stopped, error_code, Some(source_work)),
+        CollectionStatus::Incomplete(stopped) => Outcome::after_stop(stopped, error_code, Some(source_work)),
     };
     let cost = recorded_cost(&manifest);
     let native_coverage = manifest
@@ -205,7 +207,7 @@ pub(super) fn failure_for(
         return Err(error);
     }
     let stopped = CollectionStop::from_error(&error);
-    let outcome = retry_outcome(stopped, Some(error.code), source_work);
+    let outcome = Outcome::after_stop(stopped, Some(error.code), source_work);
     Ok(WorkResult {
         source: None,
         event: FleetCollectionEvent {
@@ -224,24 +226,6 @@ pub(super) fn failure_for(
         cost: Default::default(),
         pause_all: error.detail == Some(ErrorDetail::Outbox(OutboxProblem::Capacity)),
     })
-}
-fn retry_outcome(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Outcome {
-    match stopped {
-        CollectionStop::SourceNotReady => Outcome::NotReady,
-        CollectionStop::Pressure | CollectionStop::PressureUnavailable => Outcome::Pressure,
-        CollectionStop::TimedOut | CollectionStop::Cancelled if source_work == Some(SourceWorkState::NotStarted) => {
-            Outcome::NotStarted
-        }
-        CollectionStop::SourceUnavailable if settled_read_unavailable(code, source_work) => Outcome::ReadUnavailable,
-        _ => Outcome::Failed,
-    }
-}
-fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> bool {
-    matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
-        && matches!(
-            code,
-            Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound)
-        )
 }
 pub(super) fn parse_time(value: &str) -> Result<DateTime<Utc>> {
     culprit_model::parse_utc_instant(value).map_err(|_| locate_error!(state_failed()))
@@ -284,25 +268,12 @@ mod tests {
                 assert_eq!(CollectionStop::from_error(&error), CollectionStop::CancellationUnconfirmed);
             }
             for stop in [CollectionStop::Pressure, CollectionStop::PressureUnavailable] {
-                let outcome = retry_outcome(stop, Some(code), Some(SourceWorkState::Quiescent));
+                let outcome = Outcome::after_stop(stop, Some(code), Some(SourceWorkState::Quiescent));
                 assert!(matches!(outcome, Outcome::Pressure));
             }
         }
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();
         assert!(matches!(unknown.outcome, Outcome::Failed));
-    }
-
-    #[test]
-    fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
-        for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
-            assert!(matches!(retry_outcome(stop, None, Some(SourceWorkState::NotStarted)), Outcome::NotStarted));
-            for state in [Some(SourceWorkState::Quiescent), None] {
-                assert!(matches!(retry_outcome(stop, None, state), Outcome::Failed));
-            }
-        }
-        let before_start = Some(SourceWorkState::NotStarted);
-        assert!(matches!(retry_outcome(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
-        assert!(matches!(retry_outcome(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
     }
 
     #[test]

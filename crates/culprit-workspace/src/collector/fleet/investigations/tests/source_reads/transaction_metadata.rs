@@ -81,7 +81,7 @@ async fn admitted(
     runtime: &mut Runtime,
     observation: Observation,
     case: Case,
-) -> (crate::collector::fleet::scheduler::FocusedJob, crate::collector::fleet::work::WorkResult) {
+) -> (crate::collector::fleet::admission_state::FocusedJob, crate::collector::fleet::work::WorkResult) {
     assert!(runtime.enroll().await);
     let intents = runtime.fixture.journal.focused_intents().await.unwrap();
     let [intent] = intents.as_slice() else { panic!() };

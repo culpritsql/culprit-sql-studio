@@ -1,6 +1,6 @@
 //! Healthy estimates size the schedule. Only a settled step earns measured spacing.
 //! Unfinished work always reserves the full start, timeout, shutdown and failure delay.
-use super::{CollectionBudget, CollectionManifest, Duration, FleetSchedule, RESOURCE_GAP, ScheduledCollection};
+use super::{CollectionBudget, Duration, FleetSchedule, RESOURCE_GAP, ScheduledCollection};
 
 use culprit_protocol::read_metrics::ReadCost;
 
@@ -19,17 +19,17 @@ const LOGICAL_READS_PER_SECOND_OF_REST: u64 = 5_000;
 pub(super) const CONTINUATION_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScheduleClass {
+pub enum ScheduleClass {
     Incident,
     Background,
 }
 
 impl ScheduleClass {
-    pub(crate) fn for_schedule(schedule: &FleetSchedule) -> Self {
+    pub fn for_schedule<N>(schedule: &FleetSchedule<N>) -> Self {
         Self::for_read(&schedule.collection, &schedule.budget)
     }
 
-    pub(crate) fn for_read(collection: &ScheduledCollection, budget: &CollectionBudget) -> Self {
+    pub fn for_read<N>(collection: &ScheduledCollection<N>, budget: &CollectionBudget) -> Self {
         if matches!(collection, ScheduledCollection::Activity { .. } | ScheduledCollection::DeadlockHistory { .. })
             && budget.statement_timeout_ms <= MAX_POLL_STATEMENT_MS
             && budget.total_timeout_ms <= MAX_POLL_TOTAL_MS
@@ -41,7 +41,7 @@ impl ScheduleClass {
         }
     }
 
-    pub(crate) fn short_batch(schedule: &FleetSchedule) -> bool {
+    pub fn short_batch<N>(schedule: &FleetSchedule<N>) -> bool {
         Self::bounded(&schedule.budget)
     }
 
@@ -49,11 +49,11 @@ impl ScheduleClass {
         budget.total_timeout_ms <= MAX_BATCH_MS
     }
 
-    pub(crate) fn healthy_step(schedule: &FleetSchedule) -> Duration {
+    pub fn healthy_step<N>(schedule: &FleetSchedule<N>) -> Duration {
         EXPECTED_STEP.min(Duration::from_millis(u64::from(schedule.budget.total_timeout_ms)))
     }
 
-    pub(crate) fn minimum_rest(budget: &CollectionBudget) -> Duration {
+    pub fn minimum_rest(budget: &CollectionBudget) -> Duration {
         if Self::bounded(budget) { MIN_HEALTHY_GAP } else { RESOURCE_GAP }
     }
 
@@ -65,23 +65,9 @@ impl ScheduleClass {
         }
     }
 
-    pub(crate) fn poll_gap() -> Duration {
+    pub fn poll_gap() -> Duration {
         MIN_HEALTHY_GAP
     }
-}
-
-/// The same receipt pays for native work regardless of how its caller classifies the outcome.
-pub(in crate::collector::fleet) fn recorded_cost(manifest: &CollectionManifest) -> ReadCost {
-    let mut cost = ReadCost { statements: manifest.source_queries, ..Default::default() };
-    if let Some(metrics) = manifest.read_metrics.as_ref() {
-        cost.bytes = metrics.charged_bytes();
-        if let Some(native) = metrics.native_session_work.as_deref()
-            && let Some(source) = manifest.description.as_ref()
-        {
-            native.record_cost(source, &mut cost);
-        }
-    }
-    cost
 }
 
 pub(super) struct Spacing {
@@ -91,7 +77,7 @@ pub(super) struct Spacing {
 }
 
 impl Spacing {
-    pub fn periodic(schedule: &FleetSchedule, elapsed: Duration, cost: ReadCost) -> Self {
+    pub fn periodic<N>(schedule: &FleetSchedule<N>, elapsed: Duration, cost: ReadCost) -> Self {
         let batch = measured_rest(&schedule.budget, elapsed, cost);
         let heavy = batch.max(ScheduleClass::for_schedule(schedule).after_focus());
         Self { batch, focus: batch, heavy }

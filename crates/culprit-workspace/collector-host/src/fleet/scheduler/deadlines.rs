@@ -62,8 +62,8 @@ impl PeriodicDeadlines<'_> {
     /// Poll deadlines have already been protected at admission. Age the work
     /// that fits until even a cold catalog outranks a newly due history step.
     /// Within the same priority, give the next database a turn before repeating a busy one.
-    pub(super) fn urgency(&self, left: &ScheduledJob, right: &ScheduledJob, now: Duration) -> Ordering {
-        let last = |pending: &ScheduledJob| self.last_turn.get(pending.job.target.as_str());
+    pub(super) fn urgency<N>(&self, left: &ScheduledJob<N>, right: &ScheduledJob<N>, now: Duration) -> Ordering {
+        let last = |pending: &ScheduledJob<N>| self.last_turn.get(pending.job.target.as_str());
         left.priority(now)
             .cmp(&right.priority(now))
             .then_with(|| last(right).cmp(&last(left)))
@@ -72,7 +72,7 @@ impl PeriodicDeadlines<'_> {
     }
 }
 
-impl ScheduledJob {
+impl<N> ScheduledJob<N> {
     /// Reserve a turn for each source at startup and for the counters that precede plan batches.
     /// Begin prioritizing these at half a period overdue, leaving room for other databases in the pool.
     fn priority(&self, now: Duration) -> (Duration, u128) {
@@ -98,14 +98,14 @@ impl ScheduledJob {
     }
 }
 
-impl Scheduler {
+impl<N: Clone + Eq> Scheduler<N> {
     /// Independent poll clocks can drift until no gap anywhere fits even a short read.
     /// Open a gap after the first poll in inventory order. Move only the timer being
     /// renewed, never a promised deadline or the hard admission check below.
-    pub(super) fn renewed_deadline(&self, pending: &ScheduledJob, now: Duration) -> Duration {
+    pub(super) fn renewed_deadline(&self, pending: &ScheduledJob<N>, now: Duration) -> Duration {
         let next = pending.due;
         let schedule = &pending.job.schedule;
-        let peer = |job: &ScheduledJob| {
+        let peer = |job: &ScheduledJob<N>| {
             let other = &job.job.schedule;
             other.every_seconds == schedule.every_seconds
                 && other.jitter_seconds == 0
@@ -174,7 +174,7 @@ impl Scheduler {
     /// Both waiting and taking must yield to that poll instead of spinning on overdue work.
     pub(super) fn periodic_admission_at(
         &self,
-        pending: &ScheduledJob,
+        pending: &ScheduledJob<N>,
         now: Duration,
         deadlines: &PeriodicDeadlines,
     ) -> Option<Duration> {

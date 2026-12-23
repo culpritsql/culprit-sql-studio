@@ -1,4 +1,5 @@
 //! Bind the generic capture controller to the native manifest and outbox reservation.
+#[cfg(test)]
 pub(crate) use culprit_collector::capture::SOURCE_SHUTDOWN_TIMEOUT;
 #[cfg(test)]
 pub(crate) use culprit_collector::capture::collect_prepared;

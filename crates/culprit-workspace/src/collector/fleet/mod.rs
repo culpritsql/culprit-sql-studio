@@ -5,22 +5,20 @@ use culprit_protocol::{
     collector_fleet::{DiagnosticAttemptReceipt, IntervalDiscoveryPage, IntervalDiscoveryRequest},
 };
 mod admission;
-use culprit_collector_host::fleet::admission_state;
+use culprit_collector_host::fleet::{admission_state, scheduler};
 mod history;
 mod investigations;
 mod journal;
 pub mod onboarding;
-mod scheduler;
+mod schedule;
 mod storage;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "tests/fixture.rs"]
 pub mod test_support;
 mod windows;
 mod work;
+pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use journal::FleetJournal;
-pub use scheduler::{MIN_RESOURCE_GAP_SECONDS, minimum_collection_slot};
-#[cfg(feature = "analytical-delivery")]
-pub(crate) use scheduler::{ScheduleClass, native_reservation};
 
 use crate::SourceProfileAdmission;
 use crate::collector::capture::CollectionAdmissionWindow;
@@ -30,7 +28,7 @@ use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{Error, Result};
 use culprit_protocol::{CaptureFileDomain, CaptureFileManifest, FleetScheduleRetry};
-use scheduler::Scheduler;
+use schedule::{Scheduler, Work};
 use std::time::Duration;
 use storage::CaptureStorage;
 use tokio_util::sync::CancellationToken;
@@ -215,10 +213,10 @@ impl<'a> FleetRunner<'a> {
     ) -> Result<FleetSummary> {
         self.storage.validate()?;
         if max_work == Some(0) {
-            return Err(locate_error!(scheduler::state_failed()));
+            return Err(locate_error!(admission_state::state_failed()));
         }
         if self.stopped {
-            return Err(locate_error!(scheduler::state_failed()));
+            return Err(locate_error!(admission_state::state_failed()));
         }
         let result = self.run_ready(cancellation, max_work, restored_retry, report).await;
         if result.is_err() {
@@ -291,8 +289,8 @@ impl<'a> FleetRunner<'a> {
             self.save_admission(admitted_at).await?;
             if cancellation.is_cancelled() {
                 let outcome = match &job {
-                    scheduler::Work::Scheduled(_) => scheduler::Outcome::NotStarted,
-                    scheduler::Work::Focused(_) => scheduler::Outcome::FocusedRetry {
+                    Work::Scheduled(_) => scheduler::Outcome::NotStarted,
+                    Work::Focused(_) => scheduler::Outcome::FocusedRetry {
                         reason: scheduler::FocusRetry::NotStarted,
                         attempt: None,
                         source_work: SourceWorkState::NotStarted,
@@ -302,8 +300,8 @@ impl<'a> FleetRunner<'a> {
                 self.save_completion().await?;
                 break;
             }
-            let maintain_investigations = matches!(&job, scheduler::Work::Focused(_))
-                || matches!(&job, scheduler::Work::Scheduled(job)
+            let maintain_investigations = matches!(&job, Work::Focused(_))
+                || matches!(&job, Work::Scheduled(job)
                     if investigations::is_baseline(job));
             let result = self.execute_work(&job, admitted_at, cancellation).await?;
             self.scheduler.finish_with_cost(self.started.elapsed(), result.outcome, result.cost)?;
@@ -322,7 +320,7 @@ impl<'a> FleetRunner<'a> {
                     .await?;
             }
             summary.attempts =
-                summary.attempts.checked_add(1).ok_or_else(|| locate_error!(scheduler::state_failed()))?;
+                summary.attempts.checked_add(1).ok_or_else(|| locate_error!(admission_state::state_failed()))?;
             if result.event.status == CollectionStatus::Complete {
                 summary.complete += 1;
             } else {
@@ -340,7 +338,7 @@ impl<'a> FleetRunner<'a> {
         self.scheduler.wait_allowed(self.started.elapsed(), |job| self.investigations.route_available(job))
     }
 
-    async fn next_work(&mut self, cancellation: &CancellationToken) -> Result<Option<(scheduler::Work, Duration)>> {
+    async fn next_work(&mut self, cancellation: &CancellationToken) -> Result<Option<(Work, Duration)>> {
         let mut admitted_at = self.started.elapsed();
         let mut next = self.scheduler.take_allowed(admitted_at, |job| self.investigations.route_available(job))?;
         if next.is_none() && self.next_delay() >= self.investigations.planning_time() {
@@ -355,14 +353,14 @@ impl<'a> FleetRunner<'a> {
 
     async fn execute_work(
         &mut self,
-        job: &scheduler::Work,
+        job: &Work,
         admitted_at: Duration,
         cancellation: &CancellationToken,
     ) -> Result<work::WorkResult> {
         let backend = admission::AdmittedBackend::new(self.backend, self.started + admitted_at);
         // Discovery retains native ownership until its bounded completion; capture has its own cancellation owner.
         match job {
-            scheduler::Work::Scheduled(job) => {
+            Work::Scheduled(job) => {
                 let result =
                     work::execute(&backend, self.journal, &mut self.storage, job, cancellation, chrono::Utc::now())
                         .await?;
@@ -371,7 +369,7 @@ impl<'a> FleetRunner<'a> {
                     .await?;
                 Ok(result)
             }
-            scheduler::Work::Focused(job) => {
+            Work::Focused(job) => {
                 self.investigations
                     .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
                     .await

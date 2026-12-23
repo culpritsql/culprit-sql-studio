@@ -1,7 +1,18 @@
 use super::*;
 use culprit_model::identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
-use culprit_protocol::{CollectionBudget, CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_protocol::{TelemetryCollection, collector_fleet::ActivityPolicy};
 pub(super) mod pools;
+
+/// These rules must hold without knowing any engine, so an engine's own dataset is only a name here.
+type Native = &'static str;
+pub(super) type SnapshotDataset = DatasetFields<Native>;
+pub(super) type FleetInventory = super::FleetInventory<Native>;
+pub(super) type FleetTarget = collector_fleet::FleetTarget<SnapshotDataset>;
+pub(super) type FleetSchedule = super::FleetSchedule<Native>;
+pub(super) type Scheduler = super::Scheduler<Native>;
+pub(super) type Work = super::Work<Native>;
+type Job = super::Job<Native>;
+
 fn scheduled(work: Work) -> Job {
     let Work::Scheduled(job) = work else { panic!("expected scheduled source") };
     job
@@ -30,6 +41,19 @@ pub(super) fn inventory() -> FleetInventory {
             .collect(),
     }
 }
+#[test]
+fn only_a_proven_pre_dispatch_stop_can_leave_resource_clocks_unchanged() {
+    for stop in [CollectionStop::Cancelled, CollectionStop::TimedOut] {
+        assert!(matches!(Outcome::after_stop(stop, None, Some(SourceWorkState::NotStarted)), Outcome::NotStarted));
+        for state in [Some(SourceWorkState::Quiescent), None] {
+            assert!(matches!(Outcome::after_stop(stop, None, state), Outcome::Failed));
+        }
+    }
+    let before_start = Some(SourceWorkState::NotStarted);
+    assert!(matches!(retry_outcome(CollectionStop::PressureUnavailable, None, before_start), Outcome::Pressure));
+    assert!(matches!(retry_outcome(CollectionStop::SourceUnavailable, None, before_start), Outcome::Failed));
+}
+
 #[test]
 fn settled_reads_pay_at_least_the_rest_reserved_for_their_budget() {
     let mut fleet = inventory();

@@ -8,8 +8,10 @@ mod turn;
 use super::{
     FleetMetadataFailure,
     admission::AdmittedBackend,
+    admission_state::state_failed,
     journal::FleetJournal,
-    scheduler::{HistoryLane, Job, Outcome, state_failed},
+    schedule::Job,
+    scheduler::{HistoryLane, Outcome},
     storage::CaptureStorage,
     work::{self, Checkpoint, WorkResult, parse_time},
 };

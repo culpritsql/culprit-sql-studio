@@ -4,10 +4,10 @@ use super::*;
 use crate::collector::diagnostics::resolve_evidence;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::admission_state::FocusStatus;
+use crate::collector::fleet::admission_state::state_failed;
+use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::FocusEnrollment;
-use crate::collector::fleet::scheduler::FocusStatus;
-use crate::collector::fleet::scheduler::Scheduler;
-use crate::collector::fleet::scheduler::state_failed;
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::outbox::DiagnosticInputState;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem, OutboxProblem};
@@ -158,7 +158,7 @@ impl Investigations {
             // A slow/missing artifact cannot monopolize every later metadata pass.
             self.maintenance.after = Some(key.clone());
             let state = owners.scheduler.focused_state(&key).ok_or_else(|| locate_error!(state_failed()))?;
-            if !crate::collector::fleet::scheduler::matches_intent(&state.job, &intent) {
+            if !crate::collector::fleet::schedule::matches_intent(&state.job, &intent) {
                 return Err(locate_error!(state_failed()));
             }
             if let FocusStatus::Completed { result } = &state.status {
@@ -223,7 +223,7 @@ impl Investigations {
         started: tokio::time::Instant,
         cancellation: &CancellationToken,
         intent: &DiagnosticInvestigationIntent,
-        job: &crate::collector::fleet::scheduler::FocusedJob,
+        job: &crate::collector::fleet::admission_state::FocusedJob,
     ) -> Result<()> {
         let evidence = match resolve_evidence(
             owners.storage.outbox,
@@ -280,7 +280,7 @@ impl Investigations {
     fn metadata_issue(
         &self,
         backend: &dyn FleetBackend<BuiltinCaptureFiles>,
-        job: &crate::collector::fleet::scheduler::FocusedJob,
+        job: &crate::collector::fleet::admission_state::FocusedJob,
         intent: &DiagnosticInvestigationIntent,
         episode: &DiagnosticEpisode,
     ) -> Result<Option<DiagnosticAnalysisIssue>> {

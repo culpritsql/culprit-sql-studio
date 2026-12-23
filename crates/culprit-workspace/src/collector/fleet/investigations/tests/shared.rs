@@ -16,8 +16,8 @@ use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::FleetRunner;
 use crate::collector::fleet::investigations::Investigations;
 use crate::collector::fleet::journal::FocusedStage;
+use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::fleet::scheduler::Outcome;
-use crate::collector::fleet::scheduler::Scheduler;
 use crate::collector::outbox::DiagnosticInputState;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
@@ -437,7 +437,7 @@ async fn a_shared_only_runner_retires_consumed_completed_work_after_its_first_fr
     assert_eq!(saved.focused[&job.key].source_work, SourceWorkState::Quiescent);
     assert!(matches!(
         saved.focused[&job.key].status,
-        crate::collector::fleet::scheduler::FocusStatus::Completed { .. }
+        crate::collector::fleet::admission_state::FocusStatus::Completed { .. }
     ));
     assert_eq!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap(), vec![job.key.clone()]);
     let calls = runtime.native_calls();

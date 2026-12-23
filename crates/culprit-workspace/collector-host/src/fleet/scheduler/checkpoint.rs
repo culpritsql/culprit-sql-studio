@@ -1,11 +1,10 @@
 //! Durable admission stores remaining monotonic delays, anchored to a bounded wall clock for restart only.
 
 use super::*;
-use crate::collector::fleet::admission_state::ResourceDeadlines;
+use crate::fleet::admission_state::ResourceDeadlines;
 use chrono::{DateTime, Utc};
-use culprit_model::locate_error;
-use culprit_protocol::{CollectionBudget, SourceWorkState};
-fn job_state(job: &ScheduledJob, now: Duration, wall: DateTime<Utc>) -> Result<JobState> {
+
+fn job_state<N>(job: &ScheduledJob<N>, now: Duration, wall: DateTime<Utc>) -> Result<JobState> {
     Ok(JobState {
         delay: Delay::new(job.due, now, wall)?,
         protected_deadline: Delay::new(job.protected_deadline, now, wall)?,
@@ -62,7 +61,7 @@ fn focus_family_state(family: &FocusFamilyAdmission, now: Duration, wall: DateTi
     Ok(state)
 }
 
-impl Scheduler {
+impl<N: Clone + Eq> Scheduler<N> {
     pub fn initial_state(&mut self, now: Duration, wall: DateTime<Utc>) -> Result<ScheduleState> {
         if self.clock.is_some()
             || self.active.is_some()
@@ -150,7 +149,7 @@ impl Scheduler {
     }
     fn static_update(
         &self,
-        pending: &ScheduledJob,
+        pending: &ScheduledJob<N>,
         resource: &ResourceAdmission,
         family_due: Option<Duration>,
         now: Duration,
@@ -232,12 +231,12 @@ impl Scheduler {
         Ok(())
     }
 }
-pub(crate) fn native_reservation(budget: &CollectionBudget) -> Duration {
+pub fn native_reservation(budget: &CollectionBudget) -> Duration {
     ADMISSION_START_WINDOW
         + Duration::from_millis(u64::from(budget.total_timeout_ms))
-        + crate::collector::capture::SOURCE_SHUTDOWN_TIMEOUT
+        + culprit_collector::capture::SOURCE_SHUTDOWN_TIMEOUT
 }
-pub(super) fn maximum_job_delay(job: &Job) -> Duration {
+pub(super) fn maximum_job_delay<N>(job: &Job<N>) -> Duration {
     native_reservation(&job.schedule.budget)
         + failure_delay(job.schedule.every_seconds, u32::MAX)
         + Duration::from_secs(u64::from(job.schedule.jitter_seconds))

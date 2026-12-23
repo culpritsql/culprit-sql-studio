@@ -8,8 +8,8 @@ use super::{
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::journal::FocusedStage;
-use crate::collector::fleet::scheduler::FocusedJob;
 use crate::collector::outbox::DiagnosticInput;
 use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
@@ -428,7 +428,7 @@ impl EvidencePlanner<'_> {
         {
             return Ok(None);
         }
-        let job = crate::collector::fleet::scheduler::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS)?;
+        let job = crate::collector::fleet::schedule::focused_job(&intent, target, FOCUSED_COOLDOWN_SECONDS)?;
         Ok(Some(PreparedInvestigation { intent, job, route_revision: route.revision.clone() }))
     }
 }

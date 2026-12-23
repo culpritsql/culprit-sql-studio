@@ -1,6 +1,7 @@
 use super::{
     admission::AdmittedBackend,
-    scheduler::{Job, Work, state_failed},
+    admission_state::state_failed,
+    schedule::{Job, Work},
     *,
 };
 use chrono::Timelike;

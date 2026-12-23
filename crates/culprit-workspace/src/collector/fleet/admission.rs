@@ -108,7 +108,7 @@ impl<'a> AdmittedBackend<'a> {
     }
     pub async fn capture_history(
         &self,
-        job: &super::scheduler::Job,
+        job: &super::schedule::Job,
         request: CollectionRequest,
         outbox: &mut Outbox,
         cancellation: &CancellationToken,

@@ -1,12 +1,10 @@
 //! Fair, serial source admission. A completed read schedules future work from completion, never from missed ticks.
 
-use culprit_core::telemetry::*;
-use culprit_model::Result;
-use culprit_model::locate_error;
-use culprit_model::{CaptureIdentity, plan::digest};
+use culprit_model::{CaptureIdentity, ErrorCode, Result, error_detail::CollectionStop, locate_error, plan::digest};
 use culprit_protocol::read_metrics::ReadCost;
 use culprit_protocol::{
-    CollectionBudget, CollectionSubject, DiagnosticCaptureRef, SourceWorkState, collector_fleet::MAX_TARGET_SCHEDULES,
+    CollectionBudget, CollectionSubject, DatasetFields, DiagnosticCaptureRef, SourceWorkState,
+    collector_fleet::{self, MAX_TARGET_SCHEDULES},
 };
 use std::{collections::BTreeMap, time::Duration};
 mod cadence;
@@ -15,18 +13,22 @@ mod checkpoint;
 mod deadlines;
 mod focus;
 mod restore;
-pub use super::admission_state::MIN_RESOURCE_GAP_SECONDS;
-pub(super) use super::admission_state::{
-    Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, JobState,
-    MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
-    ScheduleState, ScheduleUpdate, WorkKey, focus_family_key, state_failed, valid_attempt, valid_wall,
+use super::admission_state::{
+    Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
+    JobState, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
+    MIN_RESOURCE_GAP_SECONDS, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey, focus_family_key,
+    state_failed, valid_attempt, valid_wall,
 };
-pub(crate) use cadence::ScheduleClass;
-pub(super) use cadence::recorded_cost;
-pub(crate) use checkpoint::native_reservation;
+pub use cadence::ScheduleClass;
+pub use checkpoint::native_reservation;
 use deadlines::PeriodicDeadlines;
-pub(super) use focus::{FocusEnrollment, Work, focused_job, matches_intent};
+pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
+
+type FleetInventory<N> = collector_fleet::FleetInventory<DatasetFields<N>>;
+type FleetSchedule<N> = collector_fleet::FleetSchedule<DatasetFields<N>>;
+type ScheduledCollection<N> = collector_fleet::ScheduledCollection<DatasetFields<N>>;
+
 const RESOURCE_GAP: Duration = Duration::from_secs(MIN_RESOURCE_GAP_SECONDS as u64);
 /// Worst admitted native lifetime plus the existing resource cooldown. This is a scheduling bound, not cost proof.
 pub fn minimum_collection_slot(budget: &CollectionBudget) -> Duration {
@@ -34,27 +36,28 @@ pub fn minimum_collection_slot(budget: &CollectionBudget) -> Duration {
 }
 const MAX_FAILURE_DELAY: Duration = Duration::from_secs(900);
 /// A slow durability write must not let native work start after its saved crash reservation has aged out.
-pub(super) use crate::collector::capture::SOURCE_ADMISSION_START_WINDOW as ADMISSION_START_WINDOW;
+pub use culprit_collector::capture::SOURCE_ADMISSION_START_WINDOW as ADMISSION_START_WINDOW;
 
 #[derive(Clone)]
-pub(super) struct Job {
+/// One configured read of a target. `N` names the datasets only that engine has.
+pub struct Job<N> {
     pub target: String,
     pub connection: String,
     pub subject: CollectionSubject,
     pub resource: String,
-    pub schedule: FleetSchedule,
+    pub schedule: FleetSchedule<N>,
     pub key: String,
     pub lane: HistoryLane,
     family: String,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum HistoryLane {
+pub enum HistoryLane {
     Current,
     Backfill,
 }
 #[derive(Clone)]
-struct ScheduledJob {
-    job: Job,
+struct ScheduledJob<N> {
+    job: Job<N>,
     due: Duration,
     /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
     awaiting_first_attempt: bool,
@@ -64,7 +67,7 @@ struct ScheduledJob {
     failures: u32,
     turn: u64,
 }
-pub(super) enum Outcome {
+pub enum Outcome {
     Complete,
     More,
     /// No source progress. Keep the existing backoff without charging a new failure.
@@ -90,7 +93,7 @@ pub(super) enum Outcome {
     },
 }
 #[derive(Clone, Copy)]
-pub(super) enum FocusRetry {
+pub enum FocusRetry {
     More,
     NotStarted,
     ReadUnavailable,
@@ -119,6 +122,21 @@ impl OutcomeKind {
     }
 }
 impl Outcome {
+    /// What an unfinished read costs its schedule. Only a settled refusal lets the rest of its pool go on early.
+    pub fn after_stop(stopped: CollectionStop, code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> Self {
+        match stopped {
+            CollectionStop::SourceNotReady => Self::NotReady,
+            CollectionStop::Pressure | CollectionStop::PressureUnavailable => Self::Pressure,
+            CollectionStop::TimedOut | CollectionStop::Cancelled
+                if source_work == Some(SourceWorkState::NotStarted) =>
+            {
+                Self::NotStarted
+            }
+            CollectionStop::SourceUnavailable if settled_read_unavailable(code, source_work) => Self::ReadUnavailable,
+            _ => Self::Failed,
+        }
+    }
+
     fn kind(&self) -> OutcomeKind {
         match self {
             Self::Complete | Self::More | Self::ContinueBatch | Self::FocusedComplete { .. } => OutcomeKind::Complete,
@@ -132,6 +150,13 @@ impl Outcome {
             Self::Skipped { more } => OutcomeKind::Skipped { more: *more },
         }
     }
+}
+fn settled_read_unavailable(code: Option<ErrorCode>, source_work: Option<SourceWorkState>) -> bool {
+    matches!(source_work, Some(SourceWorkState::NotStarted | SourceWorkState::Quiescent))
+        && matches!(
+            code,
+            Some(ErrorCode::Unsupported | ErrorCode::PermissionDenied | ErrorCode::AuthFailed | ErrorCode::NotFound)
+        )
 }
 #[derive(Clone, Default)]
 struct ResourceAdmission {
@@ -148,8 +173,8 @@ struct Admission {
     started: Duration,
     waiting_focus: Option<Duration>,
 }
-pub(super) struct Scheduler {
-    jobs: Vec<ScheduledJob>,
+pub struct Scheduler<N> {
+    jobs: Vec<ScheduledJob<N>>,
     routes: BTreeMap<String, Route>,
     focused: BTreeMap<String, FocusedAdmission>,
     focused_families: BTreeMap<String, FocusFamilyAdmission>,
@@ -161,8 +186,8 @@ pub(super) struct Scheduler {
     completed: Option<WorkKey>,
     clock: Option<ScheduleClock>,
 }
-struct Completion {
-    job: ScheduledJob,
+struct Completion<N> {
+    job: ScheduledJob<N>,
     resource: ResourceAdmission,
     family_due: Option<Duration>,
 }
@@ -172,8 +197,8 @@ struct Route {
     subject: CollectionSubject,
     resource: String,
 }
-impl Scheduler {
-    pub fn new(inventory: &FleetInventory, shard: &str) -> Result<Self> {
+impl<N: Clone + Eq> Scheduler<N> {
+    pub fn new(inventory: &FleetInventory<N>, shard: &str) -> Result<Self> {
         inventory.validate(shard)?;
         let targets: Vec<_> = inventory.targets.iter().filter(|target| target.shard == shard).collect();
         let routes = targets
@@ -253,11 +278,11 @@ impl Scheduler {
             clock: None,
         })
     }
-    #[cfg(test)]
-    pub fn take(&mut self, now: Duration) -> Result<Option<Work>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take(&mut self, now: Duration) -> Result<Option<Work<N>>> {
         self.take_allowed(now, |_| true)
     }
-    pub fn take_allowed(&mut self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Result<Option<Work>> {
+    pub fn take_allowed(&mut self, now: Duration, allowed: impl Fn(&FocusedJob) -> bool) -> Result<Option<Work<N>>> {
         if self.active.is_some()
             || self.clock.as_ref().is_some_and(|clock| clock.pending_job.is_some() || clock.sequence != self.sequence)
         {
@@ -347,7 +372,7 @@ impl Scheduler {
         let admitted = self.active.as_ref().ok_or_else(|| locate_error!(state_failed()))?;
         now.checked_sub(admitted.started).ok_or_else(|| locate_error!(state_failed()))
     }
-    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion> {
+    fn completion(&self, index: usize, now: Duration, outcome: &Outcome, cost: ReadCost) -> Result<Completion<N>> {
         let mut pending = self.jobs[index].clone();
         let elapsed = self.elapsed(now)?;
         pending.attempts = pending.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
@@ -371,7 +396,7 @@ impl Scheduler {
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn wait(&self, now: Duration) -> Duration {
         self.wait_allowed(now, |_| true)
     }
@@ -394,7 +419,7 @@ impl Scheduler {
         pending: &FocusedAdmission,
         now: Duration,
         allowed: &impl Fn(&FocusedJob) -> bool,
-        deadlines: &PeriodicDeadlines,
+        deadlines: &PeriodicDeadlines<'_>,
     ) -> Option<Duration> {
         if pending.status != FocusStatus::Pending || !allowed(&pending.job) {
             return None;
@@ -405,7 +430,7 @@ impl Scheduler {
     fn static_index(&self, key: &str) -> Result<usize> {
         self.jobs.iter().position(|pending| pending.job.key == key).ok_or_else(|| locate_error!(state_failed()))
     }
-    fn work(&self, key: &WorkKey) -> Result<Work> {
+    fn work(&self, key: &WorkKey) -> Result<Work<N>> {
         match key {
             WorkKey::Scheduled { key } => Ok(Work::Scheduled(self.jobs[self.static_index(key)?].job.clone())),
             WorkKey::Focused { key } => self
@@ -455,7 +480,7 @@ impl Scheduler {
         }
         Ok(resource)
     }
-    fn periodic_ready_at(&self, pending: &ScheduledJob) -> Duration {
+    fn periodic_ready_at(&self, pending: &ScheduledJob<N>) -> Duration {
         pending
             .due
             .max(self.resources.get(&pending.job.resource).map_or(Duration::ZERO, |state| {
@@ -469,7 +494,7 @@ impl Scheduler {
     }
 }
 
-impl ScheduledJob {
+impl<N> ScheduledJob<N> {
     fn continuation_after(&self, outcome: &Outcome) -> Result<bool> {
         if !matches!(outcome, Outcome::ContinueBatch) {
             return Ok(false);
@@ -497,7 +522,7 @@ impl ScheduledJob {
         failure_delay(self.job.schedule.every_seconds, self.failures) + jitter(&self.job, self.attempts)
     }
 }
-fn jitter(job: &Job, attempt: u32) -> Duration {
+fn jitter<N>(job: &Job<N>, attempt: u32) -> Duration {
     let hash = digest(format!("{}:{attempt}", job.key).as_bytes());
     let random = u64::from_str_radix(&hash[..16], 16).expect("SHA-256 is hexadecimal");
     Duration::from_secs(random % (u64::from(job.schedule.jitter_seconds) + 1))

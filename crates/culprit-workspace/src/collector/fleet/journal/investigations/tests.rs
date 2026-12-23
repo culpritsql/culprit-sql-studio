@@ -1,12 +1,12 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
+use crate::collector::fleet::admission_state::FocusedJob;
+use crate::collector::fleet::admission_state::WorkKey;
+use crate::collector::fleet::schedule::Scheduler;
+use crate::collector::fleet::schedule::Work;
 use crate::collector::fleet::scheduler::ADMISSION_START_WINDOW;
 use crate::collector::fleet::scheduler::FocusEnrollment;
-use crate::collector::fleet::scheduler::FocusedJob;
 use crate::collector::fleet::scheduler::Outcome;
-use crate::collector::fleet::scheduler::Scheduler;
-use crate::collector::fleet::scheduler::Work;
-use crate::collector::fleet::scheduler::WorkKey;
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -64,7 +64,7 @@ impl Fixture {
         (journal, scheduler)
     }
     fn focused_job(&self, intent: &DiagnosticInvestigationIntent) -> FocusedJob {
-        crate::collector::fleet::scheduler::focused_job(intent, &self.inventory.targets[0], 60).unwrap()
+        crate::collector::fleet::schedule::focused_job(intent, &self.inventory.targets[0], 60).unwrap()
     }
 }
 fn wall(seconds: i64) -> DateTime<Utc> {

@@ -1,7 +1,6 @@
 use super::*;
-use culprit_core::telemetry::NativeDataset;
-use culprit_mssql_portable::capture::MssqlDataset;
-use culprit_protocol::{SourceWorkState, collector_fleet::ActivityPolicy};
+use crate::fleet::journal::{ScheduleDomain, ScheduleJournal};
+use culprit_protocol::collector_fleet::ActivityPolicy;
 
 fn catalog_inventory() -> FleetInventory {
     let mut inventory = single_target(900);
@@ -13,7 +12,7 @@ fn catalog_inventory() -> FleetInventory {
     inventory
 }
 
-fn settings(scheduler: &Scheduler) -> &ScheduledJob {
+fn settings(scheduler: &Scheduler) -> &ScheduledJob<&'static str> {
     scheduler.jobs.iter().find(|pending| pending.job.schedule.id == "settings").unwrap()
 }
 
@@ -91,9 +90,9 @@ fn only_the_named_stable_catalogs_receive_half_period_grace_capped_at_five_minut
     }
     for dataset in [
         SnapshotDataset::Operational,
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
+        SnapshotDataset::Native("wait-counters"),
         SnapshotDataset::Statistics,
-        SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::MissingIndexes)),
+        SnapshotDataset::Native("missing-indexes"),
         SnapshotDataset::CurrentRequestWork,
         SnapshotDataset::RetainedPlans,
     ] {
@@ -110,9 +109,7 @@ fn due_activity_history_and_live_snapshots_remain_hard_even_beside_a_stable_cata
         ScheduledCollection::ResourceHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::DeadlockHistory { window_seconds: 300, overlap_seconds: 30 },
         ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational },
-        ScheduledCollection::Snapshot {
-            dataset: SnapshotDataset::Native(NativeDataset::Mssql(MssqlDataset::WaitCounters)),
-        },
+        ScheduledCollection::Snapshot { dataset: SnapshotDataset::Native("wait-counters") },
     ] {
         let mut inventory = catalog_inventory();
         let hard = &mut inventory.targets[0].schedules[0];
@@ -242,13 +239,22 @@ fn required_deadline_rejects_legacy_missing_or_forged_grace_and_clock_anchors() 
     }
 }
 
+struct UnusedIntent;
+impl ScheduleDomain for UnusedIntent {
+    type Intent = ();
+    type Checkpoint = ();
+    const MAX_FOCUSED_STAGES_PER_EPISODE: usize = 1;
+    fn identity(_: &()) -> Result<IntentIdentity<'_>> {
+        Err(state_failed())
+    }
+}
+
 #[tokio::test]
 async fn the_existing_fleet_journal_roundtrip_keeps_the_original_catalog_deadline() {
-    use crate::collector::fleet::journal::FleetJournal;
     let directory = tempfile::tempdir().unwrap();
     let inventory = catalog_inventory();
     let path = directory.path().join("fleet");
-    let journal = FleetJournal::open(&path, &inventory, "one").await.unwrap();
+    let journal = ScheduleJournal::<UnusedIntent>::open(&path, &inventory, "one").await.unwrap();
     let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
     let state = scheduler.initial_state(Duration::ZERO, wall(0)).unwrap();
     scheduler.persisted(journal.initialize_scheduler(state).await.unwrap()).unwrap();
@@ -262,7 +268,7 @@ async fn the_existing_fleet_journal_roundtrip_keeps_the_original_catalog_deadlin
     let initial = serde_json::to_value(&journal.scheduler().await.unwrap().unwrap().jobs[&key]).unwrap();
     drop(scheduler);
     drop(journal);
-    let reopened = FleetJournal::open(&path, &inventory, "one").await.unwrap();
+    let reopened = ScheduleJournal::<UnusedIntent>::open(&path, &inventory, "one").await.unwrap();
     let saved = reopened.scheduler().await.unwrap().unwrap();
     assert_eq!(serde_json::to_value(&saved.jobs[&key]).unwrap(), initial);
     assert_eq!(initial["protected_deadline"]["remaining_ms"], serde_json::json!(300_000));

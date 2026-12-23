@@ -1,5 +1,5 @@
 use super::*;
-use crate::collector::fleet::{scheduler::Job, test_support::*, work::Checkpoint};
+use crate::collector::fleet::{schedule::Job, test_support::*, work::Checkpoint};
 use culprit_model::{CaptureIdentity, coverage::StateSourceCoverage, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{CollectionStatus, FleetGap, FleetGapReason, FleetWork, SourceWorkState, TelemetryRange};
 use tokio_util::sync::CancellationToken;

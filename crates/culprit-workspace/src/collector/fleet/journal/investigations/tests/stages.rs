@@ -101,7 +101,7 @@ async fn enroll_at(
     at: u64,
 ) -> FocusedJob {
     let target = fixture.inventory.targets.iter().find(|target| target.subject == intent.subject()).unwrap();
-    let job = crate::collector::fleet::scheduler::focused_job(intent, target, 60).unwrap();
+    let job = crate::collector::fleet::schedule::focused_job(intent, target, 60).unwrap();
     let update = enrollment(scheduler, job.clone(), at);
     scheduler.persisted(journal.enqueue_focused(intent.clone(), update).await.unwrap()).unwrap();
     job
@@ -182,7 +182,7 @@ async fn completed_database_and_shared_stages_survive_a_failed_retirement_restar
         let target = fixture.inventory.targets.iter().find(|target| target.subject == newer.subject()).unwrap();
         let update = enrollment(
             &mut scheduler,
-            crate::collector::fleet::scheduler::focused_job(&newer, target, 60).unwrap(),
+            crate::collector::fleet::schedule::focused_job(&newer, target, 60).unwrap(),
             180,
         );
         assert!(journal.enqueue_focused(newer, update).await.is_err(), "each completed physical stage stays completed");

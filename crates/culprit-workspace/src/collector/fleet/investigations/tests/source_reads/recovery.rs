@@ -7,9 +7,9 @@ use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileO
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::fleet::FleetJournal;
+use crate::collector::fleet::admission_state::FocusStatus;
 use crate::collector::fleet::investigations::Investigations;
-use crate::collector::fleet::scheduler::FocusStatus;
-use crate::collector::fleet::scheduler::Scheduler;
+use crate::collector::fleet::schedule::Scheduler;
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;

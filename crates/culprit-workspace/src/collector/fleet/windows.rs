@@ -1,7 +1,7 @@
 //! Rolling history catches up in bounded windows. Clock rollback cannot move a confirmed checkpoint backwards.
 
 use super::{
-    scheduler::state_failed,
+    admission_state::state_failed,
     work::{Checkpoint, parse_time},
 };
 use chrono::{DateTime, TimeDelta, Utc};

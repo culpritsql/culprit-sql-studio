@@ -6,8 +6,8 @@ use crate::collector::diagnostics::record_investigation;
 use crate::collector::fleet::FleetBackend;
 use crate::collector::fleet::FleetJournal;
 use crate::collector::fleet::admission::AdmittedBackend;
+use crate::collector::fleet::admission_state::FocusedJob;
 use crate::collector::fleet::scheduler::FocusRetry;
-use crate::collector::fleet::scheduler::FocusedJob;
 use crate::collector::fleet::scheduler::Outcome;
 use crate::collector::fleet::storage::CaptureStorage;
 use crate::collector::fleet::work;
@@ -46,7 +46,7 @@ impl Investigations {
     ) -> Result<WorkResult> {
         let intent =
             journal.focused_intent(&job.key).await?.ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
-        if !crate::collector::fleet::scheduler::matches_intent(job, &intent) {
+        if !crate::collector::fleet::schedule::matches_intent(job, &intent) {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));
         }
         let ready = match self.revalidate(backend, storage, job, &intent, cancellation).await? {
