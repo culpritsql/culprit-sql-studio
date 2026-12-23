@@ -89,3 +89,6 @@ impl CollectorConfig {
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::InvalidContract.error()
 }
+
+#[cfg(test)]
+mod tests;

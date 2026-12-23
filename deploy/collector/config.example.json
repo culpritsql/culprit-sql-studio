@@ -39,7 +39,7 @@
   },
   "limits": {
     "max_bytes": 1073741824,
-    "max_captures": 256
+    "max_captures": 8192
   },
   "credentials": {
     "source": {

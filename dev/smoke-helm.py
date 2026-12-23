@@ -108,7 +108,8 @@ def validate_rendered_config(binary, values):
         validated = subprocess.run([*command, str(staged), "--json"], check=True, capture_output=True, text=True, timeout=30)
         if values.get("connections", {}).get("pilot", {}).get("engine") == "mssql":
             example = json.loads((ROOT / "deploy/collector/config.example.json").read_text())
-            assert collector_cfg["monitoring"] == example["monitoring"], "Collector and Helm monitoring defaults differ"
+            for section in ("limits", "monitoring"):
+                assert collector_cfg[section] == example[section], f"Collector and Helm {section} defaults differ"
             preview = json.loads(validated.stdout)["monitoring_preview"]
             recipes = {entry["recipe_id"]: entry["every_seconds"] for entry in preview["automatic"]}
             assert {"mssql.activity", "mssql.resource-history", "mssql.query-history",

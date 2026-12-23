@@ -2251,6 +2251,8 @@ a minute nothing else may start ahead of it. It then waits only for the steps th
 them may take as long as one request to the destination: five minutes at most by default.
 
 On the scratch volume, the files of all batches that are being sent take up to 1 GiB together.
+With the shipped limits, the outbox, the journals and these files take at most about 6 GiB, so they fit the shipped
+volume of 10 GiB. Enlarge the volume before you raise `max_bytes`: the outbox can take three times that much on disk.
 
 Delivery holds up to 128 MiB of manifests in memory. It asks ADX four things at a time and accepts up to 16 MiB for each
 answer, so the answers take up to 64 MiB before they are parsed. The memory limit of 2 GiB in the shipped Kubernetes files

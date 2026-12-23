@@ -58,7 +58,7 @@ collector:
   healthListen: "0.0.0.0:9098"
   limits:
     max_bytes: 1073741824
-    max_captures: 256
+    max_captures: 8192
   monitoring:
     kind: standard
     budget:
