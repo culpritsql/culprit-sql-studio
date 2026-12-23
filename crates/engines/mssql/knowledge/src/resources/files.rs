@@ -1,6 +1,6 @@
 //! Native file catalog values and the exact population behind their sizes.
 use crate::row::valid_counter;
-use culprit_model::{Counter, Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
+use culprit_model::{Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -198,7 +198,7 @@ impl MssqlDatabaseFile {
 mod tests {
     use super::*;
     use culprit_model::{
-        FileKind, ResetMarker,
+        Counter, FileKind, ResetMarker,
         resources::{FileIoContext, FileIoCounters, FileScope},
     };
 
