@@ -277,8 +277,9 @@ pub(super) mod tests {
         };
         assert_eq!(records.len(), 1);
         let encoded = serde_json::to_string(&records).unwrap();
-        for canary in ["private-deadlock-canary", "private-host", "private-user"] {
-            assert!(!encoded.contains(canary));
+        assert!(!encoded.contains("private-deadlock-canary"), "a value from a deadlock's statement left: {encoded}");
+        for name in ["private-host", "private-user"] {
+            assert!(encoded.contains(name), "{name} names a session in the deadlock: {encoded}");
         }
         assert!(next_cursor.is_some());
         let EventPage::Page { records, next_cursor } =

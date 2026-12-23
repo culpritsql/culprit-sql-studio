@@ -791,23 +791,23 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
     let expected_owners = full_roster.engines().map(|engine| engine.id()).collect::<Vec<_>>();
     check.0.lock().unwrap().clear();
     let mut full = vec![];
-    analyze_original_for_findings(
-        &original,
-        capture.range_id(),
-        &pipeline,
-        &catalogs,
-        &full_roster,
-        &mut |report| {
-            let assessment = report.assessments.iter().find(|assessment| {
-                assessment.check == "archive-check-scope"
-            }).expect("the extension must be assessed");
-            assert_eq!(
-                serde_json::to_string(assessment).unwrap(),
-                r#"{"check":"archive-check-scope","title":"Archive check scope","status":"unavailable","reason":"This query capture does not include the evidence needed for this assessment."}"#,
-            );
-            inspect_missing(&mut full, report)
-        },
-    )
+    analyze_original_for_findings(&original, capture.range_id(), &pipeline, &catalogs, &full_roster, &mut |report| {
+        let assessment = report
+            .assessments
+            .iter()
+            .find(|assessment| assessment.check == "archive-check-scope")
+            .expect("the extension must be assessed");
+        assert_eq!(assessment.title, "Archive check scope");
+        assert_eq!(assessment.status, culprit_model::check_evidence::CheckStatus::Unavailable);
+        assert!(assessment.assessed_queries.is_empty());
+        let reason = assessment.reason.as_ref().expect("an unavailable check says why");
+        assert_eq!(reason.text(), "This query capture does not include the evidence needed for this assessment.");
+        let recipe = serde_json::to_value(reason.source()).unwrap();
+        let sentences = recipe["messages"].as_array().expect("our own sentence carries its recipe");
+        let keys = sentences.iter().map(|sentence| sentence["key"].as_str().unwrap()).collect::<Vec<_>>();
+        assert_eq!(keys, ["engine.collected_analysis.not_captured"]);
+        inspect_missing(&mut full, report)
+    })
     .unwrap();
     assert_eq!(full.len(), 1);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());

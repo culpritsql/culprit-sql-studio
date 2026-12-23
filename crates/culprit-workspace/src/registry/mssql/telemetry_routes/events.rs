@@ -217,8 +217,9 @@ async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_
     };
     assert_eq!(records.len(), 1);
     let encoded = serde_json::to_string(&records).unwrap();
-    for canary in ["private-deadlock-canary", "private-host", "private-user"] {
-        assert!(!encoded.contains(canary));
+    assert!(!encoded.contains("private-deadlock-canary"), "a value from a deadlock's statement left: {encoded}");
+    for name in ["private-host", "private-user"] {
+        assert!(encoded.contains(name), "{name} names a session in the deadlock: {encoded}");
     }
     let row = export_roundtrip(&description, "observation", records[0].clone());
     assert!(row.record_id.is_some());

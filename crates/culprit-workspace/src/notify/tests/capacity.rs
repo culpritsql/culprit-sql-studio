@@ -143,8 +143,8 @@ async fn degradation_recovery_and_second_degradation_arrive_in_order() {
     assert_eq!(result.events_emitted, 3);
     let sent = sent_events(&transport);
     let key = culprit_notify::deterministic_dedup_key(culprit_notify::AlertCategory::EvidenceAvailability, &["shop"]);
-    for event in &sent {
-        assert_eq!(event["resource_alias"], culprit_model::REDACTED_PLACEHOLDER);
+    for (event, alias) in sent.iter().zip(["first", "clear", "second"]) {
+        assert_eq!(event["resource_alias"], alias, "an alert names the connection of its own observation");
         assert_eq!(event["dedup_key"], key);
     }
     let sequence: Vec<_> =

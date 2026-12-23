@@ -397,10 +397,8 @@ fn workload_completeness_and_its_explanation_agree_for_partial_missing_and_empty
         (Some(outcome(sources::WORKLOAD, SourceState::NotApplicable, None)), None),
         (Some(outcome(sources::QUERY_COSTS, SourceState::Partial, Some("missing details"))), None),
         (Some(outcome(sources::WORKLOAD, SourceState::Partial, Some("partial counters"))), Some("partial counters")),
-        (
-            Some(outcome(sources::WORKLOAD, SourceState::Unavailable, None)),
-            Some("workload was not completely collected."),
-        ),
+        (Some(outcome(sources::WORKLOAD, SourceState::Partial, None)), Some("workload was only partly collected.")),
+        (Some(outcome(sources::WORKLOAD, SourceState::Unavailable, None)), Some("workload was unavailable.")),
     ] {
         let mut counters = fields();
         counters.workload = Some(workload(vec![query("q1")]));

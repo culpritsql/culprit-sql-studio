@@ -497,10 +497,12 @@ pub fn source_problem(outcomes: &[SourceOutcome], names: &[&str]) -> Option<Stri
 pub fn source_gap(outcomes: &[SourceOutcome], names: &[&str]) -> Option<LocalizedText> {
     names.iter().find_map(|name| {
         let outcome = source_outcome(outcomes, name)?;
-        matches!(outcome.state, SourceState::Partial | SourceState::Unavailable).then(|| {
-            let unexplained = || crate::message!("evidence.named_source_partial", name = *name).into();
-            outcome.reason.clone().unwrap_or_else(unexplained)
-        })
+        let unexplained = match outcome.state {
+            SourceState::Partial => crate::message!("evidence.named_source_partial", name = *name),
+            SourceState::Unavailable => crate::message!("evidence.named_source_unavailable", name = *name),
+            SourceState::Collected | SourceState::Empty | SourceState::NotApplicable => return None,
+        };
+        Some(outcome.reason.clone().unwrap_or_else(|| unexplained.into()))
     })
 }
 

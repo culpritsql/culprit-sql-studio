@@ -42,10 +42,10 @@ fn slot_inspection_replays_only_for_owners_of_the_postgres_grammar() {
         assert!(culprit_model::with_engine_advice_fragments(foreign, decode).is_err());
         let profile = owner.spec();
         let granted = granted_advice(profile, Some(&advice)).unwrap();
-        let query = granted.strip_suffix("slot_name='consumer''s_slot';").unwrap();
+        assert!(granted.ends_with("slot_name='consumer''s_slot';"), "{id:?}: {granted}");
         let redacted =
             advice.render(culprit_model::AdviceDisclosure::Redacted, profile.dialect(), profile.grammar()).unwrap();
-        assert_eq!(redacted, format!("{query}slot_name=?;"), "{id:?}");
+        assert_eq!(redacted, granted, "the slot is a name: {id:?}");
     }
 }
 
