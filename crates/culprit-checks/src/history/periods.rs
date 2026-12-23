@@ -3,9 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::trends::{self, Counters, QueryMeta, StepKind};
 use culprit_model::changes::{
-    ChangeRequest, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, iso, resolve,
+    ChangeRequest, CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, resolve,
 };
-use culprit_model::{Result, format, t, workload::TimelineSource};
+use culprit_model::{
+    Result,
+    format::{self, iso_from_epoch as iso},
+    t,
+    workload::TimelineSource,
+};
 
 /// The plan identity of a scan comparison is local to this query and pair of periods.
 /// No shape, identifier or unkeyed hash of the shape crosses the comparison boundary.

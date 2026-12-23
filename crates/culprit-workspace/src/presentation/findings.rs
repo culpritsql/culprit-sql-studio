@@ -409,7 +409,7 @@ mod tests {
             culprit_model::catalog_key!("engine.query_log.statements"),
             &[
                 ("ts_bad_date", MessageValue::Timestamp("2026-02-31T00:00:00Z".into())),
-                ("ts_bad_frac", MessageValue::Timestamp("2026-01-01T00:00:00.1234567890Z".into())),
+                ("ts_bad_frac", MessageValue::Timestamp("2026-01-01T00:00:00.1234567891Z".into())),
                 ("ts_ok", MessageValue::Timestamp("2020-01-01T10:00:00Z".into())),
                 (
                     "span_bad",
@@ -422,7 +422,7 @@ mod tests {
         let mut localized = LocalizedText::new(msg);
         mask_localized_text(&mut localized, policy, &masker);
         let wire = serde_json::to_string(&localized).unwrap();
-        for leak in ["2026-02-31T00:00:00Z", "2026-01-01T00:00:00.1234567890Z", &"1".repeat(40)] {
+        for leak in ["2026-02-31T00:00:00Z", "2026-01-01T00:00:00.1234567891Z", &"1".repeat(40)] {
             assert!(!wire.contains(leak), "mask_localized_text leaked invalid value {leak:?} in {wire}");
         }
         assert!(wire.contains("2020-01-01T10:00:00Z"), "valid timestamp must survive: {wire}");

@@ -43,9 +43,8 @@ fn number_value(v: &Value) -> Option<f64> {
 
 fn moment_from_value(v: &Value) -> Option<Moment> {
     if let Some(s) = v.as_str() {
-        if let Some(epoch) = culprit_model::format::epoch_seconds(s) {
-            let zoned = s.ends_with('Z') || s.rfind(['+', '-']).is_some_and(|p| p > 10);
-            return Some(Moment { epoch, zoned });
+        if let Some(at) = Moment::read(s) {
+            return Some(at);
         }
         if let Ok(n) = s.trim().parse::<f64>()
             && let Some(m) = moment_from_epoch_number(n)
@@ -223,6 +222,17 @@ mod tests {
         assert!(sqlite().recognizes(r#"{"sql": "SELECT * FROM orders", "ms": 1.2}"#));
         assert!(!sqlite().recognizes(r#"{"sql": "SELECT * FROM orders"}"#));
         assert!(!sqlite().recognizes(r#"{"sql": "INSERT INTO orders(id) VALUES (1)", "error_code": 5}"#));
+    }
+
+    #[test]
+    fn a_time_is_dated_only_when_the_log_names_its_zone() {
+        for (at, zoned) in
+            [("2026-10-15 12:00:00 UTC", true), ("2026-10-15 14:00:00+02", true), ("2026-10-15 12:00:00", false)]
+        {
+            let line = serde_json::json!({"sql": "SELECT 1", "ms": 2, "ts": at}).to_string();
+            let read = entry(&line).unwrap().at.unwrap();
+            assert_eq!((read.epoch, read.zoned), (1_792_065_600.0, zoned), "{at}");
+        }
     }
 
     #[test]

@@ -112,49 +112,14 @@ pub fn days(days: f64) -> String {
     t!("common.days", count = count, n = days_counted(days))
 }
 
-/// Seconds since the epoch for an RFC 3339 or query-log timestamp (UTC offsets honoured).
+/// Seconds since the epoch for an RFC 3339 time. A clock without an offset is no moment: read it with
+/// [`crate::time::parse_clock`] and say what it means.
 pub fn epoch_seconds(text: &str) -> Option<f64> {
-    let dt = timestamp(text)?;
-    Some(dt.timestamp() as f64 + f64::from(dt.timestamp_subsec_nanos()) / 1_000_000_000.0)
+    timestamp(text).map(crate::time::seconds)
 }
 
 pub(crate) fn timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::Datelike;
-    let t = text.trim();
-    let dt = if let Ok(dt) = crate::parse_utc_instant(t) { dt } else { parse_log_timestamp(t)? };
-    if !(1..=9999).contains(&dt.year()) {
-        return None;
-    }
-    Some(dt)
-}
-
-fn parse_log_timestamp(text: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::{DateTime, NaiveDateTime, Utc};
-    const MAX_STAMP_BYTES: usize = 64;
-    if text.len() > MAX_STAMP_BYTES {
-        return None;
-    }
-    if let Some(stem) = text.strip_suffix(" UTC").or_else(|| text.strip_suffix(" Z")).or_else(|| text.strip_suffix('Z'))
-    {
-        for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-            if let Ok(naive) = NaiveDateTime::parse_from_str(stem.trim_end(), fmt) {
-                return Some(naive.and_utc());
-            }
-        }
-    }
-    for fmt in
-        ["%Y-%m-%d %H:%M:%S%.f %#z", "%Y-%m-%d %H:%M:%S%.f%#z", "%Y-%m-%dT%H:%M:%S%.f %#z", "%Y-%m-%dT%H:%M:%S%.f%#z"]
-    {
-        if let Ok(dt) = DateTime::parse_from_str(text, fmt) {
-            return Some(dt.with_timezone(&Utc));
-        }
-    }
-    for fmt in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%dT%H:%M:%S%.f"] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(text, fmt) {
-            return Some(naive.and_utc());
-        }
-    }
-    None
+    crate::parse_utc_instant(text).ok()
 }
 
 /// An ISO 8601 UTC timestamp (whole seconds) for seconds since 1970: [`epoch_seconds`] the other way.
@@ -437,15 +402,16 @@ mod tests {
         for t in ["1970-01-01T00:00:00Z", "2026-10-15T12:00:01Z", "2000-02-29T23:59:59Z", "2100-03-01T00:00:00Z"] {
             assert_eq!(iso_from_epoch(epoch_seconds(t).unwrap()), t);
         }
-        // Rails writes the offset after a space.
-        assert_eq!(epoch_seconds("2026-10-15 14:00:01 +0200"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 14:30:01 +0230"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 14:00:01+02"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:01.123456+00"), epoch_seconds("2026-10-15T12:00:01.123456Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:01 UTC"), epoch_seconds("2026-10-15T12:00:01Z"));
-        assert_eq!(epoch_seconds("2026-10-15 12:00:05.120"), epoch_seconds("2026-10-15T12:00:05.120Z"));
         assert_eq!(epoch_seconds("2026-02-31T00:00:00Z"), None);
         assert_eq!(epoch_seconds("2026-10-15T24:00:00Z"), None);
+    }
+
+    #[test]
+    fn a_clock_without_its_offset_gives_no_age() {
+        for local in ["2026-10-01 06:00:00", "2026-10-01T06:00:00"] {
+            assert_eq!(epoch_seconds(local), None, "{local}");
+            assert_eq!(age_between("2026-10-01T00:00:00Z", local), None, "{local}");
+        }
     }
 
     use super::*;
@@ -485,38 +451,16 @@ mod tests {
     fn ages_between_timestamps() {
         assert_eq!(epoch_seconds("1970-01-02T00:00:00Z"), Some(86_400.0));
         assert_eq!(epoch_seconds("2026-10-01T02:00:00+02:00"), epoch_seconds("2026-10-01T00:00:00Z"));
-        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01 06:00:00").as_deref(), Some("6 h"));
+        assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T06:00:00Z").as_deref(), Some("6 h"));
         assert_eq!(age_between("2026-10-02T00:00:00Z", "2026-10-01T00:00:00Z"), None);
     }
 
     #[test]
-    fn epoch_seconds_and_age_between_cover_log_formats_bounds_and_rejections() {
-        let base = epoch_seconds("2026-10-01T00:00:00Z").unwrap();
-        for same in [
-            " 2026-10-01T00:00:00Z ",
-            "2026-10-01 00:00:00 UTC",
-            "2026-10-01 00:00:00 Z",
-            "2026-10-01 00:00:00Z",
-            "2026-10-01 02:00:00 +0200",
-            "2026-10-01 02:00:00+02:00",
-            "2026-10-01T02:00:00 +0200",
-            "2026-10-01T02:00:00+0200",
-            "2026-10-01 00:00:00",
-            "2026-10-01T00:00:00",
-        ] {
-            assert_eq!(epoch_seconds(same), Some(base), "{same}");
-        }
-        assert_eq!(epoch_seconds("2026-10-01 00:00:00.500 UTC"), Some(base + 0.5));
-        assert_eq!(epoch_seconds("2026-10-01T00:00:00.250"), Some(base + 0.25));
+    fn epoch_seconds_and_age_between_cover_bounds_and_rejections() {
         assert!(epoch_seconds("0001-01-01T00:00:00Z").is_some());
         assert!(epoch_seconds("9999-12-31T23:59:59Z").is_some());
-        for bad in [
-            "",
-            "not-a-timestamp",
-            "2026-02-30T00:00:00Z",
-            "0000-01-01T00:00:00Z",
-            &format!("2026-10-01 00:00:00.{} UTC", "0".repeat(50)),
-        ] {
+        for bad in ["", "not-a-timestamp", "2026-02-30T00:00:00Z", &format!("2026-10-01T00:00:00.{}Z", "0".repeat(50))]
+        {
             assert_eq!(epoch_seconds(bad), None, "{bad}");
         }
         assert_eq!(age_between("2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z").as_deref(), Some("0 ms"));

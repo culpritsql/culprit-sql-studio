@@ -65,19 +65,18 @@ pub(crate) fn leading_timestamp(line: &str) -> Option<(Moment, &str)> {
     }
     let mut stamp = t[..after_time].replace(',', ".");
     let mut rest = &t[after_time..];
-    let zoned_inline = stamp.ends_with('Z') || stamp.get(19..).is_some_and(|s| s.contains(['+', '-']));
-    let mut zoned = zoned_inline;
-    if !zoned_inline {
-        let next = rest.trim_start();
-        if let Some(zone) = next.split_whitespace().next().filter(|z| is_zone(z)) {
-            stamp.push(' ');
-            stamp.push_str(zone);
-            rest = &next[zone.len()..];
-            zoned = true;
-        }
+    let at = Moment::read(&stamp)?;
+    if at.zoned {
+        return Some((at, rest));
     }
-    let epoch = culprit_model::format::epoch_seconds(&stamp)?;
-    Some((Moment { epoch, zoned }, rest))
+    let next = rest.trim_start();
+    if let Some(zone) = next.split_whitespace().next().filter(|z| is_zone(z)) {
+        stamp.push(' ');
+        stamp.push_str(zone);
+        rest = &next[zone.len()..];
+        return Some((Moment::read(&stamp)?, rest));
+    }
+    Some((at, rest))
 }
 
 fn is_zone(word: &str) -> bool {

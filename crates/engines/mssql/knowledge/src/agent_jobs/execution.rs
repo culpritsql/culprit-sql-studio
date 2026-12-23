@@ -1,6 +1,6 @@
 //! Interpret the clocks, status and stored step name of an original SQL Agent history row.
 use super::MssqlAgentHistory;
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime};
 use culprit_model::{JobExecutionLabel, JobExecutionLabelOrigin, JobExecutionStatus, i18n::Message, message};
 
 impl MssqlAgentHistory {
@@ -32,12 +32,19 @@ impl MssqlAgentHistory {
             .map(|name| JobExecutionLabel { text: name.clone(), origin: JobExecutionLabelOrigin::Stored })
     }
 
-    pub fn local_start(&self) -> Option<String> {
+    /// The Agent keeps its server-local clock as two numbers, `YYYYMMDD` and `HHMMSS`, to the second.
+    pub(super) fn local_clock(&self) -> Option<NaiveDateTime> {
         let date = self.run_date.parse::<u32>().ok()?;
         let time = self.run_time.parse::<u32>().ok()?;
-        let day = NaiveDate::from_ymd_opt((date / 10000).try_into().ok()?, date / 100 % 100, date % 100)?;
-        let time = NaiveTime::from_hms_opt(time / 10000, time / 100 % 100, time % 100)?;
-        Some(day.and_time(time).format("%Y-%m-%dT%H:%M:%S").to_string())
+        NaiveDate::from_ymd_opt((date / 10000).try_into().ok()?, date / 100 % 100, date % 100)?.and_hms_opt(
+            time / 10000,
+            time / 100 % 100,
+            time % 100,
+        )
+    }
+
+    pub fn local_start(&self) -> Option<String> {
+        self.local_clock().map(|start| start.format("%Y-%m-%dT%H:%M:%S").to_string())
     }
     pub fn duration_seconds(&self) -> Option<String> {
         self.elapsed_seconds().map(|seconds| seconds.to_string())

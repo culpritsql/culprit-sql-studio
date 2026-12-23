@@ -23,13 +23,17 @@ pub fn parse_zero_offset(value: &str) -> Result<DateTime<Utc>> {
     Ok(time.with_timezone(&Utc))
 }
 
-fn parse_instant(value: &str) -> Result<DateTime<FixedOffset>> {
+/// Whether a clock is short enough to read and no finer than a nanosecond, which Chrono would cut off silently.
+pub(crate) fn fits_an_instant(value: &str) -> bool {
     const NANOSECOND_DIGITS: usize = 9;
-    if value.len() > MAX_INSTANT_BYTES
-        || value.split_once('.').is_some_and(|(_, fraction)| {
-            fraction.bytes().take_while(u8::is_ascii_digit).skip(NANOSECOND_DIGITS).any(|digit| digit != b'0')
+    value.len() <= MAX_INSTANT_BYTES
+        && value.split_once('.').is_none_or(|(_, fraction)| {
+            fraction.bytes().take_while(u8::is_ascii_digit).skip(NANOSECOND_DIGITS).all(|digit| digit == b'0')
         })
-    {
+}
+
+fn parse_instant(value: &str) -> Result<DateTime<FixedOffset>> {
+    if !fits_an_instant(value) {
         return Err(Error::invalid(t!("collection.invalid_source")));
     }
     DateTime::parse_from_rfc3339(value)
@@ -64,7 +68,7 @@ impl UtcInstant {
     }
 
     pub fn epoch_seconds(&self) -> f64 {
-        self.moment.timestamp() as f64 + f64::from(self.moment.timestamp_subsec_nanos()) / 1_000_000_000.0
+        crate::time::seconds(self.moment)
     }
 
     /// The one spelling every source's text for this moment shares, with all nine decimals.

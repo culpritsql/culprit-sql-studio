@@ -246,7 +246,15 @@ fn locator_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         Some(_) => return None,
         None => id,
     };
-    let time = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.fZ").ok()?;
+    id_time(timestamp)
+}
+
+/// The time a scan writes as its ID.
+pub(crate) fn id_time(id: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    if id.len() > "YYYYMMDDTHHMMSS.123456789Z".len() {
+        return None;
+    }
+    let time = chrono::NaiveDateTime::parse_from_str(id, "%Y%m%dT%H%M%S%.fZ").ok()?;
     Some(time.and_utc())
 }
 

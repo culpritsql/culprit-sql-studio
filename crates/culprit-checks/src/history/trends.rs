@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use super::{HistoryReader, HistoryWindow};
 use culprit_model::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, ResetMarker, WorkloadKind,
-    changes::iso,
+    format::iso_from_epoch as iso,
     period::epoch,
     plan::PortablePlan,
     resources::CountBaseline,

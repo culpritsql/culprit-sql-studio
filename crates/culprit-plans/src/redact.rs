@@ -3,12 +3,13 @@
 use culprit_model::i18n::{matches_catalog_phrase, matches_catalog_signed_ints};
 use culprit_model::plan::{
     MAX_PLAN_BYTES, PlanConversionIssue, PlanExecutionMode, PlanIndexColumns, PlanNode, PlanParentRelationship,
-    PortablePlan as Plan, is_hex_hash, is_iso_timestamp, is_server_version, is_valid_decoded_plan_ident,
-    is_valid_subplan_name, plan_redaction_codes as codes, redact_json_prop_for_profile,
-    redact_plan_expression_for_grammar, sanitize_plan_index_hint, sanitize_scanner_identifier_keep,
-    sanitize_sql_type_name, strip_expression_db_qualifiers,
+    PortablePlan as Plan, is_hex_hash, is_server_version, is_valid_decoded_plan_ident, is_valid_subplan_name,
+    plan_redaction_codes as codes, redact_json_prop_for_profile, redact_plan_expression_for_grammar,
+    sanitize_plan_index_hint, sanitize_scanner_identifier_keep, sanitize_sql_type_name, strip_expression_db_qualifiers,
 };
-use culprit_model::{PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile};
+use culprit_model::{
+    PlanPolicy, PlanProfile, Properties, catalog_key, dialect::GrammarProfile, redact::is_valid_timestamp,
+};
 
 pub use culprit_model::plan::is_measurement;
 use culprit_model::sql::redact_expression_for_grammar;
@@ -100,7 +101,7 @@ fn redact_prop_value(key: &str, value: &str, policy: PlanRedaction) -> Option<St
                     .unwrap_or_else(|| "…".into())
             }
             codes::PROP_TIMESTAMP => {
-                if is_iso_timestamp(value) {
+                if is_valid_timestamp(value) {
                     value.to_owned()
                 } else {
                     "…".into()

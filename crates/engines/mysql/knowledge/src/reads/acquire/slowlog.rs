@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 
 use crate::reads::session::Value;
-use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch};
+use culprit_model::format::iso_from_epoch as iso;
+use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch, sql_timestamp};
 use culprit_model::{
     Result, t,
     waits::{WaitClass, WaitStat},
@@ -48,12 +49,13 @@ pub async fn period_stats(
     if probe.performance_schema || !probe.slow_log_table() {
         return Ok(None);
     }
-    let runs = read(conn, &probe.database, &sql_time(&baseline.start), Some(&sql_time(&recent.end))).await?;
+    let runs = read(conn, &probe.database, &baseline.start, Some(&recent.end)).await?;
     let logged_since = runs.iter().map(|r| r.at).reduce(f64::min);
     Ok(Some(periods(&runs, baseline, recent, logged_since, host.owner().grammar())))
 }
 
-/// TIME(6) columns as milliseconds, whatever protocol the server answers with.
+/// The runs logged from `since` to `until`, two UTC times. TIME(6) columns become milliseconds, whatever protocol the
+/// server answers with.
 pub async fn read(
     conn: &mut impl crate::reads::session::QueryRead,
     database: &str,
@@ -71,9 +73,10 @@ pub async fn read_runs(
     until: Option<&str>,
 ) -> Result<(Vec<Run>, bool)> {
     let sql = crate::workload::slow_log_query(until.is_some(), MAX_ROWS as u32);
-    let mut params = vec![Value::from(database), Value::from(since)];
+    let clock = |at: &str| sql_timestamp(at).map(Value::from).ok_or_else(crate::reads::native::invalid);
+    let mut params = vec![Value::from(database), clock(since)?];
     if let Some(until) = until {
-        params.push(Value::from(until));
+        params.push(clock(until)?);
     }
     let rows = query_with(conn, &sql, params).await?;
     let truncated = rows.len() >= MAX_ROWS;
@@ -434,27 +437,6 @@ fn query_trend(runs: &[Run], prints: &[fingerprint::Fingerprint], key: &str, tim
     trend
 }
 
-/// `YYYY-MM-DDTHH:MM:SSZ` for seconds since 1970 (UTC).
-pub fn iso(epoch: f64) -> String {
-    let secs = epoch.floor() as i64;
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
-}
-
-/// `2026-10-11T07:00:00Z` → `2026-10-11 07:00:00`, the form MySQL compares DATETIME and TIMESTAMP values with.
-pub fn sql_time(iso: &str) -> String {
-    iso.trim_end_matches('Z').replace('T', " ")
-}
-
 /// Each statement shape's runs in two periods, straight from the log.
 pub fn periods(
     runs: &[Run],
@@ -627,7 +609,9 @@ mod tests {
         crate::reads::testing::complete(async {
             let mut reader = LoggedRead { rows: vec![native_run(Value::Null)], parameters: vec![], sql: String::new() };
             let (runs, truncated) =
-                read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
+                read_runs(&mut reader, "shop", "2026-11-13T07:00:00Z", Some("2026-11-13T10:00:00+01:00"))
+                    .await
+                    .unwrap();
             assert_eq!(
                 reader.parameters,
                 [Value::from("shop"), Value::from("2026-11-13 07:00:00"), Value::from("2026-11-13 09:00:00")]
@@ -649,7 +633,9 @@ mod tests {
                 sql: String::new(),
             };
             let (runs, truncated) =
-                read_runs(&mut reader, "shop", "2026-11-13 07:00:00", Some("2026-11-13 09:00:00")).await.unwrap();
+                read_runs(&mut reader, "shop", "2026-11-13T07:00:00Z", Some("2026-11-13T10:00:00+01:00"))
+                    .await
+                    .unwrap();
             assert_eq!(runs.len(), culprit_model::limits::MAX_RESULT_ROWS);
             assert!(truncated, "reaching the native LIMIT cannot prove the entire requested range was read");
         });
@@ -657,14 +643,6 @@ mod tests {
 
     fn run(at: f64, ms: f64, sql: &str) -> Run {
         Run { at, at_text: iso(at), ms, lock_ms: Some(0.5), rows_sent: 1.0, rows_examined: 100.0, sql: sql.into() }
-    }
-
-    #[test]
-    fn iso_times() {
-        assert_eq!(iso(0.0), "1970-01-01T00:00:00Z");
-        assert_eq!(iso(1_791_734_400.0), "2026-10-11T16:00:00Z");
-        assert_eq!(culprit_model::period::epoch(&iso(1_791_734_461.0)), Some(1_791_734_461.0));
-        assert_eq!(sql_time("2026-10-11T07:00:00Z"), "2026-10-11 07:00:00");
     }
 
     #[test]

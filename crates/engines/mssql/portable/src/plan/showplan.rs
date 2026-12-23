@@ -5,8 +5,9 @@ use std::ops::Range;
 
 use culprit_model::GrammarProfile;
 use culprit_model::plan::{
-    MAX_PLAN_BYTES, is_iso_timestamp, is_scanner_identifier, sanitize_scanner_identifier_keep, sanitize_sql_type_name,
+    MAX_PLAN_BYTES, is_scanner_identifier, sanitize_scanner_identifier_keep, sanitize_sql_type_name,
 };
+use culprit_model::redact::is_valid_timestamp;
 use culprit_model::sql::{redact_expression_for_grammar, redact_sql_for_grammar};
 
 mod vocabulary;
@@ -601,7 +602,7 @@ fn redact_attr_value(element: &str, attr: &str, decoded: &str, grammar: &Grammar
         }
         AttrClass::HexHash => (!is_showplan_hex(decoded)).then(|| "…".to_string()),
         AttrClass::Version => (!is_dotted_version(decoded)).then(|| "…".to_string()),
-        AttrClass::Timestamp => (!is_iso_timestamp(decoded)).then(|| "…".to_string()),
+        AttrClass::Timestamp => (!is_valid_timestamp(decoded)).then(|| "…".to_string()),
         AttrClass::MemoryFeedback => match redaction::memory_feedback_state(decoded) {
             None => Some(String::new()),
             Some(culprit_model::plan_facts::PlanMemoryGrantFeedbackState::Unrecognized) => Some("…".to_string()),

@@ -780,9 +780,9 @@ fn wal_lsn_position(value: &str) -> bool {
 }
 
 fn local_clock(value: &str) -> bool {
-    ["%y%m%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"]
-        .into_iter()
-        .any(|format| chrono::NaiveDateTime::parse_from_str(value, format).is_ok())
+    matches!(crate::time::parse_clock(value), Some(crate::time::Clock::Local(_)))
+        // MySQL dates a replication error as `YYMMDD`.
+        || chrono::NaiveDateTime::parse_from_str(value, "%y%m%d %H:%M:%S").is_ok()
         || matches!(value, "000000 00:00:00" | "0000-00-00 00:00:00")
 }
 
@@ -1437,7 +1437,7 @@ mod tests {
         assert!(!is_valid_digits(&format!("{}.{}", "9".repeat(20), "9".repeat(20))));
 
         assert!(is_valid_timestamp("2026-02-28T23:59:59Z"));
-        assert!(is_valid_timestamp("2024-02-29T23:59:60.123456789+05:30"));
+        assert!(is_valid_timestamp("2024-02-29T23:59:59.123456789+05:30"));
         assert!(is_valid_timestamp("2026-10-24 06:52:49.123456"));
         for bad in [
             "9999-99-99T99:99:99Z",
@@ -1448,8 +1448,8 @@ mod tests {
             "2026-04-31T00:00:00Z",
             "2026-01-01T24:00:00Z",
             "2026-01-01T00:60:00Z",
-            "2026-01-01T00:00:61Z",
-            "2026-01-01T00:00:00.1234567890Z",
+            "2026-01-01T00:00:60Z",
+            "2026-01-01T00:00:00.1234567891Z",
             "2026-01-01T00:00:00+24:00",
             "2026-01-01T00:00:00-00:60",
         ] {

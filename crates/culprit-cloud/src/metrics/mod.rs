@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use culprit_model::changes::{epoch, short_time};
 use culprit_model::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
+pub(crate) use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::{
     EngineId,
     error::{Error, ErrorCode, Result},
@@ -170,12 +171,6 @@ fn write_cache(store: &dyn MetricsCache, cache: &Cache) {
 
 fn now() -> f64 {
     chrono::Utc::now().timestamp() as f64
-}
-
-pub(crate) fn iso(seconds: f64) -> String {
-    chrono::DateTime::from_timestamp(seconds.floor() as i64, 0)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-        .unwrap_or_default()
 }
 
 /// CloudWatch and Azure report `2026-10-11T12:05:00+00:00` or `…Z`; keep one form so series line up.

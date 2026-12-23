@@ -52,90 +52,9 @@ pub fn is_valid_digits(raw: &str) -> bool {
     }
 }
 
-fn parse_ascii_u16(bytes: &[u8]) -> Option<u16> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let mut value = 0u16;
-    for &b in bytes {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        value = value.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
-    }
-    Some(value)
-}
-
-fn days_in_month(year: u16, month: u16) -> u16 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
-
-/// True when calendar/clock components represent a real date and time (supporting leap second `60`).
-pub fn is_valid_calendar_clock(year: u16, month: u16, day: u16, hour: u16, minute: u16, second: u16) -> bool {
-    (1..=12).contains(&month)
-        && (1..=days_in_month(year, month)).contains(&day)
-        && hour <= 23
-        && minute <= 59
-        && second <= 60
-}
-
-/// True when `raw` is a validated ISO-8601 / RFC-3339 or SQL offset-free timestamp (`YYYY-MM-DD[T ]HH:MM:SS[.f{1..=9}][Z|±HH:MM]`).
+/// Whether `raw` is a date and time and nothing else, with or without an offset.
 pub fn is_valid_timestamp(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    if !(19..=35).contains(&bytes.len()) {
-        return false;
-    }
-    if !(bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && matches!(bytes[10], b'T' | b' ')
-        && bytes[13] == b':'
-        && bytes[16] == b':')
-    {
-        return false;
-    }
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        parse_ascii_u16(&bytes[0..4]),
-        parse_ascii_u16(&bytes[5..7]),
-        parse_ascii_u16(&bytes[8..10]),
-        parse_ascii_u16(&bytes[11..13]),
-        parse_ascii_u16(&bytes[14..16]),
-        parse_ascii_u16(&bytes[17..19]),
-    ) else {
-        return false;
-    };
-    if !is_valid_calendar_clock(year, month, day, hour, minute, second) {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if !(1..=9).contains(&frac) {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    if rest.is_empty() || rest == b"Z" {
-        return true;
-    }
-    if rest.len() == 6
-        && matches!(rest[0], b'+' | b'-')
-        && rest[3] == b':'
-        && let (Some(tz_hour), Some(tz_minute)) = (parse_ascii_u16(&rest[1..3]), parse_ascii_u16(&rest[4..6]))
-    {
-        return tz_hour <= 23 && tz_minute <= 59;
-    }
-    false
+    crate::time::parse_clock(raw).is_some()
 }
 
 /// Shared recursive message redaction walker used by snapshot redaction (`redact_scoped_message`)

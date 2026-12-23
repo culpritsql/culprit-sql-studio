@@ -3,7 +3,7 @@
 //! differences between Culprit's earlier scans, snapped to the scans it has.
 
 use culprit_core::Changes;
-pub use culprit_model::changes::{ChangeRequest, iso, resolve};
+pub use culprit_model::changes::{ChangeRequest, resolve};
 use culprit_model::{Engine, Roster, error::Result, t, workload::TimelineSource};
 use culprit_portable_roster::PlanView;
 

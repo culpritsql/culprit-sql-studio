@@ -1,6 +1,6 @@
 //! SQL Agent retains separate history rows for a job outcome and each executed step.
 use super::{AgentObservation, AgentRowRef, JOBS, MssqlAgentHistory, MssqlAgentJobsMetadata};
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{NaiveDateTime, TimeDelta};
 use culprit_model::{JobExecutionStatus, MeasurementScope, ObservationBounds, SharedResourceKind};
 use culprit_protocol::{CollectionTarget, SourcePartition, scheduler::SchedulerOriginal};
 use std::collections::BTreeMap;
@@ -98,10 +98,7 @@ fn contains_step(run: &MssqlAgentHistory, step: &MssqlAgentHistory) -> bool {
 }
 
 fn local_interval(row: &MssqlAgentHistory) -> Option<(NaiveDateTime, NaiveDateTime)> {
-    // Both rows use the Agent's server-local clock with whole-second precision.
-    let date = NaiveDate::parse_from_str(&row.run_date, "%Y%m%d").ok()?;
-    let clock = row.run_time.parse::<u32>().ok()?;
-    let start = date.and_hms_opt(clock / 10000, clock / 100 % 100, clock % 100)?;
+    let start = row.local_clock()?;
     let seconds = i64::try_from(row.elapsed_seconds()?).ok()?;
     Some((start, start.checked_add_signed(TimeDelta::try_seconds(seconds)?)?))
 }

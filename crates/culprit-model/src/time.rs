@@ -178,12 +178,54 @@ const LOCAL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
 /// A clock an engine sent without an offset. It has its own type, so it can't pass for a UTC moment.
 pub fn parse_local_time(at: &str) -> Option<chrono::NaiveDateTime> {
-    use chrono::Timelike as _;
-    if at.len() > crate::MAX_INSTANT_BYTES {
+    if !crate::wire_leaves::fits_an_instant(at) {
         return None;
     }
-    // Second 60 is refused here for the same reason as in a UTC moment.
-    chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok().filter(|time| time.nanosecond() < 1_000_000_000)
+    chrono::NaiveDateTime::parse_from_str(at, LOCAL_TIME_FORMAT).ok().filter(within_a_minute)
+}
+
+/// Second 60 is refused here for the same reason as in a UTC moment.
+fn within_a_minute(time: &impl chrono::Timelike) -> bool {
+    time.nanosecond() < 1_000_000_000
+}
+
+/// A clock from a log or a database's own text. Only one that names its offset is a moment, so each reader has to say
+/// what it does with the other kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Clock {
+    Utc(DateTime<Utc>),
+    Local(chrono::NaiveDateTime),
+}
+
+impl Clock {
+    /// The clock's own reading as if its zone were UTC. Fit for a difference between two clocks of one source, or for
+    /// a limit that days decide. It is never when something happened.
+    pub fn read_as_utc(self) -> DateTime<Utc> {
+        match self {
+            Self::Utc(time) => time,
+            Self::Local(time) => time.and_utc(),
+        }
+    }
+}
+
+/// Seconds since 1970, with the fraction.
+pub fn seconds(at: DateTime<Utc>) -> f64 {
+    at.timestamp() as f64 + f64::from(at.timestamp_subsec_nanos()) / 1_000_000_000.0
+}
+
+/// Read a date and a time with a `T` or a space between them, and an offset after them if there is one: `Z`, `UTC`,
+/// `+02`, `+0200` or `+02:00`, with or without a space before it.
+pub fn parse_clock(text: &str) -> Option<Clock> {
+    if !crate::wire_leaves::fits_an_instant(text) {
+        return None;
+    }
+    let (date, time) = text.split_at_checked("YYYY-MM-DD".len())?;
+    let iso = format!("{date}T{}", time.strip_prefix([' ', 'T'])?);
+    if let Some(utc) = ["UTC", "Z"].into_iter().find_map(|zone| iso.strip_suffix(zone)) {
+        return parse_local_time(utc.trim_end()).map(|time| Clock::Utc(time.and_utc()));
+    }
+    let offset = DateTime::parse_from_str(&iso, "%Y-%m-%dT%H:%M:%S%.f%#z").ok().filter(within_a_minute);
+    offset.map(|time| Clock::Utc(time.to_utc())).or_else(|| parse_local_time(&iso).map(Clock::Local))
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, crate::EngineOwners)]
@@ -437,6 +479,32 @@ mod tests {
         let long = format!("2026-01-02T03:04:05.{}", "0".repeat(50));
         for other in ["2026-01-02T03:04:05Z", "2026-01-02T03:04:05+02:00", "2026-01-02T03:04:60", &long] {
             assert!(!valid_local_time(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_clock_is_a_moment_only_when_it_names_its_offset() {
+        let moment = parse_utc_instant("2026-10-15T12:00:01.5Z").unwrap();
+        for utc in [
+            "2026-10-15T12:00:01.5Z",
+            "2026-10-15 12:00:01.5 UTC",
+            "2026-10-15 12:00:01.500000+00",
+            "2026-10-15 14:00:01.5 +0200",
+            "2026-10-15T07:30:01.500-04:30",
+        ] {
+            assert_eq!(parse_clock(utc), Some(Clock::Utc(moment)), "{utc}");
+        }
+        for local in ["2026-10-15 12:00:01.5", "2026-10-15T12:00:01.500"] {
+            assert_eq!(parse_clock(local), Some(Clock::Local(moment.naive_utc())), "{local}");
+        }
+        for neither in [
+            "2026-10-15",
+            "2026-02-30 12:00:01",
+            "2026-10-15 12:00:60 UTC",
+            "2026-10-15 12:00:01 CET",
+            "2026-10-15 12:00:01.1234567891",
+        ] {
+            assert_eq!(parse_clock(neither), None, "{neither}");
         }
     }
 

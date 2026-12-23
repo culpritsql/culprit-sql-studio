@@ -1,6 +1,7 @@
 //! End-of-range policy for engines that declare catalog partition bounds.
 use crate::Words;
 use culprit_model::catalog::{PartitionExpiryFacts, TableStat, TableStorage};
+use culprit_model::time::{parse_clock, seconds};
 use culprit_model::{CheckId, Fix, Severity, format, t};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -57,12 +58,10 @@ struct Boundary<'a> {
 
 impl<'a> Boundary<'a> {
     fn new(row: usize, name: &'a str, literal: &'a str) -> Option<Self> {
-        let epoch = if literal.len() == 10 {
-            format::epoch_seconds(&format!("{literal}T00:00:00Z"))?
-        } else {
-            format::epoch_seconds(literal)?
-        };
-        Some(Self { row, name, literal, epoch })
+        let clock =
+            if literal.len() == 10 { parse_clock(&format!("{literal} 00:00:00"))? } else { parse_clock(literal)? };
+        // The column may have no time zone. The limit is reported in days, so its own clock is close enough.
+        Some(Self { row, name, literal, epoch: seconds(clock.read_as_utc()) })
     }
 }
 

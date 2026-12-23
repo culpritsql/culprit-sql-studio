@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use culprit_model::dialect::grammar::GrammarProfile;
 use culprit_model::sql::fingerprint::{fingerprint_for_grammar, id};
+use culprit_model::time::{Clock, parse_clock, seconds};
 use culprit_model::workload::{LoggedFailure, QueryStat, RequestEvidence, StatementOrigin, Workload};
 
 pub use formats::formats;
@@ -28,6 +29,14 @@ pub use formats::formats;
 pub struct Moment {
     pub epoch: f64,
     pub zoned: bool,
+}
+
+impl Moment {
+    /// A time as a log writes it, with or without its zone.
+    fn read(text: &str) -> Option<Self> {
+        let clock = parse_clock(text.trim())?;
+        Some(Self { epoch: seconds(clock.read_as_utc()), zoned: matches!(clock, Clock::Utc(_)) })
+    }
 }
 
 /// One statement as the log recorded it.

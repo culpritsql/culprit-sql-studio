@@ -11,6 +11,7 @@ use crate::{
         session::{Scope, SessionHost, TAG},
     },
 };
+use culprit_model::format::{epoch_seconds, iso_from_epoch};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::key;
 use culprit_model::plan::PlanKind;
@@ -179,10 +180,8 @@ async fn slow_log_workload(
     options: &SnapshotOptions,
 ) -> Result<Option<CollectedWorkload>> {
     let now = culprit_model::period::epoch(&probe.now).ok_or_else(crate::reads::native::invalid)?;
-    let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
-    let (runs, truncated) =
-        slowlog::read_runs(conn, &probe.database, &slowlog::sql_time(&since), Some(&slowlog::sql_time(&probe.now)))
-            .await?;
+    let since = iso_from_epoch(now - f64::from(options.window_in_minutes()) * 60.0);
+    let (runs, truncated) = slowlog::read_runs(conn, &probe.database, &since, Some(&probe.now)).await?;
     if runs.is_empty() {
         return Ok(None);
     }
@@ -545,8 +544,8 @@ async fn attach_samples(
     }
     if probe.slow_log_table() && kept.iter().any(&wanted) {
         let now = culprit_model::period::epoch(&probe.now).unwrap_or(0.0);
-        let since = slowlog::iso(now - f64::from(options.window_in_minutes()) * 60.0);
-        if let Ok(runs) = slowlog::read(conn, &probe.database, &slowlog::sql_time(&since), None).await {
+        let since = iso_from_epoch(now - f64::from(options.window_in_minutes()) * 60.0);
+        if let Ok(runs) = slowlog::read(conn, &probe.database, &since, None).await {
             let keyed: Vec<(String, &str)> =
                 runs.iter().map(|r| (fingerprint(&r.sql, grammar).key, r.sql.as_str())).collect();
             for d in kept.iter_mut().filter(|d| wanted(d)) {
@@ -588,21 +587,7 @@ use crate::workload::no_plans_words;
 
 /// Hours between two RFC 3339 UTC timestamps.
 fn hours_between(start: &str, end: &str) -> Option<f64> {
-    Some((epoch(end)? - epoch(start)?) / 3600.0)
-}
-
-fn epoch(text: &str) -> Option<f64> {
-    let (date, time) = text.trim_end_matches('Z').split_once('T')?;
-    let mut d = date.split('-').map(|p| p.parse::<i64>());
-    let (y, m, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
-    let mut t = time.split(':').map(|p| p.parse::<f64>());
-    let (h, mi, s) = (t.next()?.ok()?, t.next()?.ok()?, t.next().unwrap_or(Ok(0.0)).ok()?);
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    Some(days as f64 * 86_400.0 + h * 3600.0 + mi * 60.0 + s)
+    Some((epoch_seconds(end)? - epoch_seconds(start)?) / 3600.0)
 }
 
 #[cfg(test)]

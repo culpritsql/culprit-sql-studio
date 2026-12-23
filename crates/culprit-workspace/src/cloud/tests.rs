@@ -19,8 +19,8 @@ impl culprit_cloud::MetricsProvider for Measurements {
     }
     async fn read(&self, _: &serde_json::Value, start: f64, end: f64) -> Result<CloudSignals> {
         use culprit_model::{
-            changes::iso,
             cloud::{CloudProvider, ThrottleEpisode, ThrottleKind},
+            format::iso_from_epoch as iso,
             resources::SignalStatus,
         };
         self.0.lock().unwrap().push((start, end));

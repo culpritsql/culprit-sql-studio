@@ -1128,45 +1128,6 @@ pub fn is_hex_hash(s: &str) -> bool {
         .is_some_and(|hex| (8..=128).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-pub fn is_iso_timestamp(s: &str) -> bool {
-    // Accepts canonical UTC timestamps and ISO-8601 date-times like `2026-10-11T07:44:16.82`.
-    if crate::time::is_canonical_utc_instant(s) {
-        return true;
-    }
-    let bytes = s.as_bytes();
-    if bytes.len() < 19 || bytes.len() > 35 {
-        return false;
-    }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4)
-        && bytes[4] == b'-'
-        && digits(5..7)
-        && bytes[7] == b'-'
-        && digits(8..10)
-        && matches!(bytes[10], b'T' | b' ')
-        && digits(11..13)
-        && bytes[13] == b':'
-        && digits(14..16)
-        && bytes[16] == b':'
-        && digits(17..19))
-    {
-        return false;
-    }
-    let mut rest = &bytes[19..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if frac == 0 || frac > 9 {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    match rest {
-        b"" | b"Z" => true,
-        [b'+' | b'-', h1, h2, b':', m1, m2] => [h1, h2, m1, m2].into_iter().all(u8::is_ascii_digit),
-        _ => false,
-    }
-}
-
 pub fn is_server_version(s: &str, allowed_suffixes: &[&str]) -> bool {
     if s.is_empty() || s.len() > 48 {
         return false;

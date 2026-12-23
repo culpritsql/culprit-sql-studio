@@ -394,3 +394,15 @@ fn round40_critical10_showplan_top_level_text_and_cdata_fail_closed() {
         assert_eq!(redact_native_in(&out, policy), out);
     }
 }
+
+#[test]
+fn a_statistics_date_stays_only_when_it_is_a_real_one() {
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
+    let policy = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::MSSQL).plan_policy();
+    for (input, expected) in
+        [("2026-10-11T07:44:16.82", "2026-10-11T07:44:16.82"), ("2026-13-45T99:99:99", "…"), ("987654321", "…")]
+    {
+        let raw = format!(r#"<ShowPlanXML><StatisticsInfo LastUpdate="{input}"/></ShowPlanXML>"#);
+        assert_eq!(attribute(&redact_native_in(&raw, policy), "StatisticsInfo", "LastUpdate"), expected, "{input}");
+    }
+}

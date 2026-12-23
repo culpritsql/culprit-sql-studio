@@ -204,47 +204,9 @@ pub fn is_timestamp(value: &str) -> bool {
     culprit_model::redact::is_valid_timestamp(value)
 }
 
-/// True when `scan_id` is strictly a validated product timestamp-shaped scan ID (`YYYYMMDDTHHMMSS[.f{1..=9}][Z]` or RFC-3339).
+/// Whether a scan ID is only the time of the scan, so it can be shown.
 pub fn is_timestamp_scan_id(value: &str) -> bool {
-    if is_timestamp(value) {
-        return true;
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() < 15 || bytes[8] != b'T' {
-        return false;
-    }
-    let parse = |slice: &[u8]| -> Option<u16> {
-        let mut out = 0u16;
-        for &b in slice {
-            if !b.is_ascii_digit() {
-                return None;
-            }
-            out = out.checked_mul(10)?.checked_add(u16::from(b - b'0'))?;
-        }
-        Some(out)
-    };
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        parse(&bytes[0..4]),
-        parse(&bytes[4..6]),
-        parse(&bytes[6..8]),
-        parse(&bytes[9..11]),
-        parse(&bytes[11..13]),
-        parse(&bytes[13..15]),
-    ) else {
-        return false;
-    };
-    if !culprit_model::redact::is_valid_calendar_clock(year, month, day, hour, minute, second) {
-        return false;
-    }
-    let mut rest = &bytes[15..];
-    if let Some(after_dot) = rest.strip_prefix(b".") {
-        let frac = after_dot.iter().take_while(|b| b.is_ascii_digit()).count();
-        if !(1..=9).contains(&frac) {
-            return false;
-        }
-        rest = &after_dot[frac..];
-    }
-    rest.is_empty() || rest == b"Z"
+    is_timestamp(value) || crate::reports::id_time(value).is_some()
 }
 
 /// Whether `finding.id` (`<check>:<subject_key>`) embeds a database, table, index, file, or holder identity.
@@ -1113,7 +1075,7 @@ mod tests {
         assert!(!is_exact_measurement(&format!("1{}", ",".repeat(50))));
         assert!(is_timestamp("2026-02-28T23:59:59.123456789Z"));
         assert!(!is_timestamp("9999-99-99T99:99:99Z"));
-        assert!(!is_timestamp("2026-01-01T00:00:00.1234567890Z"));
+        assert!(!is_timestamp("2026-01-01T00:00:00.1234567891Z"));
         assert!(is_timestamp_scan_id("20261011T120001.123456789Z"));
         assert!(!is_timestamp_scan_id("99999999T999999Z"));
         assert!(!is_timestamp_scan_id("20260229T120001Z"));

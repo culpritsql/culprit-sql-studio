@@ -44,9 +44,7 @@ impl Format for Rails {
 fn started_at(line: &str) -> Option<Moment> {
     let rest = line.trim_start().strip_prefix("Started ")?;
     let at = rest.rfind(" at ")?;
-    let stamp = rest[at + 4..].trim();
-    let epoch = culprit_model::format::epoch_seconds(stamp)?;
-    Some(Moment { epoch, zoned: stamp.contains(['+', 'Z']) || stamp.rfind('-').is_some_and(|p| p > 10) })
+    Moment::read(&rest[at + 4..])
 }
 
 /// `  Product Load (12.4ms)  SELECT …  [[binds]]`: whether it came from the query cache, how long, and the SQL.

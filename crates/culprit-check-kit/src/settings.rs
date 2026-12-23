@@ -336,6 +336,7 @@ mod tests {
         let a = parse_epoch_seconds("2026-10-01T00:00:00Z").unwrap();
         let b = parse_epoch_seconds("2026-10-01T02:00:00+02:00").unwrap();
         assert_eq!(a, b);
-        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00").unwrap(), 10.5);
+        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11T12:00:00Z"), Some(10.5));
+        assert_eq!(days_between("2026-10-01T00:00:00Z", "2026-10-11 12:00:00"), None);
     }
 }

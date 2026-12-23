@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::events::EventLink;
-use crate::format::{self, digits};
+use crate::format::{self, digits, iso_from_epoch};
 pub use crate::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, sql_timestamp};
 use crate::workload::{TerminalHistoryWording, TimelineSource};
 use crate::{Error, NativeIdentity, Profile, Result, t};
@@ -65,16 +65,6 @@ impl ChangeRequest {
     }
 }
 
-pub fn iso(seconds: f64) -> String {
-    iso_second(seconds.floor() as i64)
-}
-
-fn iso_second(seconds: i64) -> String {
-    chrono::DateTime::from_timestamp(seconds, 0)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-        .unwrap_or_default()
-}
-
 const MIN_RECENT_SECONDS: u32 = 15 * 60;
 const MAX_RECENT_SECONDS: u32 = 24 * 60 * 60;
 
@@ -113,9 +103,12 @@ pub fn resolve_native_default(
         i128::from(at.timestamp()) * NANOS + i128::from(at.timestamp_subsec_nanos())
     };
     let (baseline, recent) = default_starts(ticks(first), ticks(end), NANOS);
-    let baseline = iso_second(baseline.div_euclid(NANOS) as i64);
-    let recent = iso_second(recent.div_euclid(NANOS) as i64);
-    Ok((Period { start: baseline, end: recent.clone() }, Period { start: recent, end: iso_second(end.timestamp()) }))
+    let baseline = iso_from_epoch(baseline.div_euclid(NANOS) as f64);
+    let recent = iso_from_epoch(recent.div_euclid(NANOS) as f64);
+    Ok((
+        Period { start: baseline, end: recent.clone() },
+        Period { start: recent, end: iso_from_epoch(end.timestamp() as f64) },
+    ))
 }
 
 fn parse_request_time(field: &str, value: &Option<String>) -> Result<Option<f64>> {
@@ -158,8 +151,8 @@ pub fn resolve(request: &ChangeRequest, history: (f64, f64)) -> Result<(Period, 
         return Err(Error::invalid(t!("engine.changes.baseline_empty")));
     }
     Ok((
-        Period { start: iso(baseline_start), end: iso(baseline_end) },
-        Period { start: iso(recent_start), end: iso(recent_end) },
+        Period { start: iso_from_epoch(baseline_start), end: iso_from_epoch(baseline_end) },
+        Period { start: iso_from_epoch(recent_start), end: iso_from_epoch(recent_end) },
     ))
 }
 
