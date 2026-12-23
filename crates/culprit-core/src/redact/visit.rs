@@ -100,7 +100,8 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             visit(SensitiveKind::FilterFingerprint, filter);
         }
     }
-    for point in snapshot.contention_before.iter().flat_map(|baseline| baseline.indexes.values()) {
+    let contention = snapshot.mssql().and_then(|facts| facts.contention_before.as_ref());
+    for point in contention.iter().flat_map(|baseline| baseline.indexes.values()) {
         if let Some(owner) = &point.source_owner {
             visit_resource_identity(owner, visit);
         }
@@ -112,7 +113,7 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
     for reference in escalations
         .iter()
         .filter_map(|b| b.reference.as_ref())
-        .chain(snapshot.contention_before.iter().filter_map(|b| b.reference.as_ref()))
+        .chain(contention.iter().filter_map(|b| b.reference.as_ref()))
         .chain(snapshot.sizes_before.iter().filter_map(|b| b.reference.as_ref()))
         .chain(snapshot.evictions_before.iter().map(|b| &b.reference))
         .chain(compilations.iter().filter_map(|b| b.reference.as_ref()))

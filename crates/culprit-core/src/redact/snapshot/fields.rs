@@ -17,9 +17,7 @@ use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
 use culprit_model::{MissingCapability, SensitiveKind, ServerInfo, SharedResourceIdentity};
-use culprit_mssql::catalog::index_operations::contention::{
-    IndexContention, IndexLockCounts, history::ContentionBaseline,
-};
+use culprit_mssql::catalog::index_operations::contention::IndexContention;
 
 /// Fields an earlier pass masked, because withdrawing one read also records a gap in the coverage fields.
 fn masked<T>(_: T) {}
@@ -56,7 +54,6 @@ impl SnapshotShare<'_, '_> {
             deadlocks,
             constraints,
             histograms,
-            contention_before,
             evictions_before,
             sizes_before,
             sources,
@@ -159,14 +156,6 @@ impl SnapshotShare<'_, '_> {
             redact_deadlock_report(report, profile, || culprit_model::t!("core.redact.deadlock_omitted"));
         }
 
-        if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
-            public(taken_at);
-            for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
-                public((reset, waits, wait_ms));
-                self.resource_owner(source_owner.as_mut());
-            }
-            self.reference(reference.as_mut());
-        }
         if let Some(CountBaseline { reference, measurement, count, restarted }) = evictions_before {
             public((count, restarted));
             self.reference(Some(reference));

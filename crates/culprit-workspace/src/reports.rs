@@ -505,7 +505,6 @@ impl CounterBaselineSnapshot {
             deadlocks: None,
             constraints: Vec::new(),
             histograms: None,
-            contention_before: None,
             evictions_before: None,
             sizes_before: None,
             redaction_stamps: None,
@@ -1574,9 +1573,11 @@ mod tests {
         let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let owner = roster.require(&engine_ids::MSSQL).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
-        assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
+        assert_eq!(current.mssql().unwrap().contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(
             current
+                .mssql()
+                .unwrap()
                 .contention_before
                 .as_ref()
                 .unwrap()
@@ -1591,7 +1592,7 @@ mod tests {
         unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
-        assert!(current.contention_before.is_none());
+        assert!(current.mssql().unwrap().contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1859,8 +1859,8 @@ fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<Owne
     }
     if let Some(hours) = before_hours {
         before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).expect("a time") - hours * 3600.0);
-        s.contention_before = s.index_baselines_from(&before).contention;
-        assert!(s.contention_before.is_some(), "a comparable earlier scan");
+        s.mssql_mut().unwrap().contention_before = s.index_baselines_from(&before).contention;
+        assert!(s.mssql().unwrap().contention_before.is_some(), "a comparable earlier scan");
     }
     run("hot-rows", &s)
 }

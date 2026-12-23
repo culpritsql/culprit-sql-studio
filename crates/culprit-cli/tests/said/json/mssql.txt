@@ -176,7 +176,6 @@ snapshot.constraints[].kind = "foreign-key"  (first of 2, #3e30f71d)
 snapshot.constraints[].name = "fk_child_parent"  (first of 2, #6676c2ea)
 snapshot.constraints[].schema = "archive"  (all 2)
 snapshot.constraints[].table = "child"  (all 2)
-snapshot.contention_before = null
 snapshot.deadlocks.counted = null
 snapshot.deadlocks.counted_since = null
 snapshot.deadlocks.deadlocks[].advice_engine = "mssql"

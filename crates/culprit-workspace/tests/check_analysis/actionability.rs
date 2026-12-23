@@ -212,7 +212,7 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
         .unwrap()
     };
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
-    s.contention_before = s.index_baselines_from(&old).contention;
+    s.mssql_mut().unwrap().contention_before = s.index_baselines_from(&old).contention;
     let f = classify(s.clone());
     assert_eq!(f.actionability, Actionability::History);
     assert!(f.title.starts_with("No new lock waits"));
@@ -236,8 +236,10 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     // The same growth over a period extending outside the selected window is undated context.
     s.options = Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
-    s.contention_before.as_mut().unwrap().indexes.values_mut().for_each(|c| c.waits = 1000.0);
-    assert!(s.contention_before.as_ref().unwrap().since(&s.index_counters(), &s.indexes[0].base).is_none());
+    s.mssql_mut().unwrap().contention_before.as_mut().unwrap().indexes.values_mut().for_each(|c| c.waits = 1000.0);
+    assert!(
+        s.mssql().unwrap().contention_before.as_ref().unwrap().since(&s.index_counters(), &s.indexes[0].base).is_none()
+    );
     assert_eq!(classify(s.clone()).actionability, Actionability::Information);
     old.server.started_at = None;
     assert!(s.index_baselines_from(&old).contention.is_some());

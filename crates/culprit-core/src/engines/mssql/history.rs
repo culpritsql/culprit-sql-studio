@@ -35,7 +35,11 @@ impl NativeHistory for Mssql {
             .as_ref()
             .and_then(|b| b.reference.as_ref())
             .map(|scan| BaselineReference::new(BaselinePurpose::Compilation, &scan.taken_at, Some(scan)));
-        escalations.into_iter().chain(compilations).collect()
+        let contention = facts
+            .contention_before
+            .as_ref()
+            .map(|b| BaselineReference::new(BaselinePurpose::Contention, &b.taken_at, b.reference.as_ref()));
+        escalations.into_iter().chain(compilations).chain(contention).collect()
     }
 
     fn plan_recovery(

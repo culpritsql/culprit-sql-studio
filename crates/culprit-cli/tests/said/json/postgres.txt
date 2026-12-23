@@ -131,7 +131,6 @@ snapshot.constraints[].kind = "check"
 snapshot.constraints[].name = "wide_touched_positive"
 snapshot.constraints[].schema = "archive"
 snapshot.constraints[].table = "wide"
-snapshot.contention_before = null
 snapshot.deadlocks.counted = 1.0
 snapshot.deadlocks.counted_since = "2026-10-11T07:01:50Z"
 snapshot.deadlocks.deadlocks = []

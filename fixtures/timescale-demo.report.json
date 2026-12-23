@@ -728,7 +728,6 @@
     ],
     "connection": "timescale-demo",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": {
       "counted": 0.0,
       "counted_since": null,

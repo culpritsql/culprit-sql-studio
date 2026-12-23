@@ -205,7 +205,6 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
         deadlocks: None,
         constraints: vec![],
         histograms: None,
-        contention_before: None,
         evictions_before: None,
         sizes_before: None,
         sources: vec![],

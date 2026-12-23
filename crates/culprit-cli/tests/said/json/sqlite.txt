@@ -102,7 +102,6 @@ snapshot.columns[].schema = "main"  (all 17)
 snapshot.columns[].table = "customers"  (first of 17, #967607ab)
 snapshot.connection = "sqlite-demo"
 snapshot.constraints = []
-snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 214.635166
 snapshot.environment = "development"

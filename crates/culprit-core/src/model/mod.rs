@@ -202,8 +202,6 @@ mod telemetry_model {
                 pub constraints: Vec<culprit_model::catalog::ConstraintIssue>,
                 /// Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
                 pub histograms: Option<Vec<culprit_model::catalog::ColumnHistogram>>,
-                /// Per-index lock counters read by an earlier scan of this database; absent without comparable history.
-                pub contention_before: Option<culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline>,
                 /// pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
                 /// since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan
                 /// that read them.

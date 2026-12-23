@@ -3668,7 +3668,6 @@
         "table": "child"
       }
     ],
-    "contention_before": null,
     "deadlocks": {
       "counted": null,
       "counted_since": null,

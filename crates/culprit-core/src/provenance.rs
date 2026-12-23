@@ -32,9 +32,6 @@ impl Snapshot {
         };
         let owner = crate::engines::native_spec_for_id(&engine).history();
         owner.baseline_references(self).into_iter().for_each(&mut record);
-        if let Some(b) = &self.contention_before {
-            record(BaselineReference::new(BaselinePurpose::Contention, &b.taken_at, b.reference.as_ref()));
-        }
         if let Some(b) = &self.evictions_before {
             let reference =
                 BaselineReference::new(BaselinePurpose::Evictions, &b.reference.taken_at, Some(&b.reference));

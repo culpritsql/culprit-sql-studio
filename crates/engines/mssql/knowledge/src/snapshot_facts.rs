@@ -1,8 +1,10 @@
 //! What only SQL Server has: what a scan read and, in the fields named `_before`, what an earlier scan counted. A field
 //! is absent when its read returned nothing or was never made; the scan's `sources` say which.
 use crate::{
-    catalog::index_operations::contention::history::EscalationBaseline, plan_cache::PlanCacheUse,
-    query_store::compilation::baseline::CompilationBaseline, suspect_pages::SuspectPagesRead,
+    catalog::index_operations::contention::history::{ContentionBaseline, EscalationBaseline},
+    plan_cache::PlanCacheUse,
+    query_store::compilation::baseline::CompilationBaseline,
+    suspect_pages::SuspectPagesRead,
     workload_advice::TuningAdvice,
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,10 @@ pub struct MssqlSnapshotFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub compilations_before: Option<CompilationBaseline>,
+    /// Each index's lock counters as an earlier scan of this database read them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub contention_before: Option<ContentionBaseline>,
 }
 
 impl MssqlSnapshotFacts {

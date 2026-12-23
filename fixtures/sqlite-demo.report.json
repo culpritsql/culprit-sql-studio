@@ -1023,7 +1023,6 @@
     ],
     "connection": "sqlite-demo",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": null,
     "duration_ms": 214.635166,
     "environment": "development",

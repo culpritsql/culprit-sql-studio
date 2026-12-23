@@ -106,7 +106,6 @@ snapshot.columns[].schema = "public"  (all 9)
 snapshot.columns[].table = "customers"  (first of 9, #b32d0114)
 snapshot.connection = "yugabyte-demo"
 snapshot.constraints = []
-snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 1622.433166
 snapshot.environment = "local"

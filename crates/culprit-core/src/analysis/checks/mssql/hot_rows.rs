@@ -12,7 +12,7 @@ check!(HotRowsCheck: culprit_mssql::hot_rows::DECLARATION, kit = run);
 fn contention(snapshot: &Snapshot, counters: &IndexPopulation<'_>, workload: &IndexWorkload<'_>) -> ContentionRead {
     ContentionRead::observe(
         counters,
-        snapshot.contention_before.as_ref(),
+        snapshot.mssql().and_then(|facts| facts.contention_before.as_ref()),
         snapshot.options.as_ref().map(|o| o.window_in_minutes()),
         workload,
     )

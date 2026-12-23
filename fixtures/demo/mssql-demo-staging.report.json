@@ -1373,7 +1373,6 @@
     ],
     "connection": "mssql-demo-staging",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": {
       "counted": null,
       "counted_since": null,

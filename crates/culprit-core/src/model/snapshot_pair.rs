@@ -15,7 +15,7 @@ use crate::{
 };
 use culprit_model::error::Result;
 use culprit_mssql::catalog::{
-    index_operations::contention::{IndexContention, history::ContentionBaseline},
+    index_operations::contention::IndexContention,
     projection::{MssqlIndexExt, MssqlTableExt},
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -47,7 +47,6 @@ pub struct SnapshotNative {
     pub wait_categories: BTreeMap<usize, String>,
     pub pressure: Option<PressureNative>,
     pub facts: Option<NativeSnapshotFacts>,
-    pub contention_before: Option<ContentionBaseline>,
     pub redaction_stamps: Option<culprit_model::RedactionStamps>,
 }
 
@@ -88,7 +87,6 @@ impl SnapshotNative {
             wait_categories: BTreeMap::new(),
             pressure: None,
             facts: None,
-            contention_before: None,
             redaction_stamps: None,
         }
     }
@@ -254,7 +252,6 @@ impl TryFrom<SnapshotDraft> for Snapshot {
             wait_categories,
             pressure: native_pressure,
             facts: draft.native,
-            contention_before: draft.contention_before,
             redaction_stamps: draft.redaction_stamps,
         };
         let base = SnapshotBase::assemble(
@@ -337,7 +334,6 @@ impl Snapshot {
             deadlocks: base.deadlocks,
             constraints: base.constraints,
             histograms: base.histograms,
-            contention_before: native.contention_before,
             evictions_before: base.evictions_before,
             sizes_before: base.sizes_before,
             sources: base.sources,

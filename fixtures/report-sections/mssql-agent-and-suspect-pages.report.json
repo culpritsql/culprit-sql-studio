@@ -52,7 +52,6 @@
     "deadlocks": null,
     "constraints": [],
     "histograms": null,
-    "contention_before": null,
     "evictions_before": null,
     "sizes_before": null,
     "identity": {

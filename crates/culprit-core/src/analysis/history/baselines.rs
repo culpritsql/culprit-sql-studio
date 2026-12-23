@@ -93,6 +93,6 @@ pub fn apply_operations(
     operations::compare_in(&baselines.closest.0, snapshot, engine);
     if let Some(facts) = snapshot.mssql_mut() {
         facts.escalations_before = baselines.escalations().and_then(|(_, points)| points.escalations.clone());
+        facts.contention_before = baselines.contention().and_then(|(_, points)| points.contention.clone());
     }
-    snapshot.contention_before = baselines.contention().and_then(|(_, points)| points.contention.clone());
 }

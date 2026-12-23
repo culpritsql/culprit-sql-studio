@@ -1044,7 +1044,7 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
             reference: reference.clone(),
             ..Default::default()
         });
-    snapshot.contention_before =
+    snapshot.mssql_mut().unwrap().contention_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::ContentionBaseline {
             reference,
             ..Default::default()
@@ -1064,7 +1064,10 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
         shared.mssql().unwrap().escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database,
         shared.identity
     );
-    assert_eq!(shared.contention_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+    assert_eq!(
+        shared.mssql().unwrap().contention_before.as_ref().unwrap().reference.as_ref().unwrap().database,
+        shared.identity
+    );
 }
 
 #[test]

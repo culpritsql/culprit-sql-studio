@@ -279,7 +279,7 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
     let roster = culprit_portable_roster::builtin_roster();
     let previous = before();
     let mut current = after();
-    current.contention_before = current.index_baselines_from(&previous).contention;
+    current.mssql_mut().unwrap().contention_before = current.index_baselines_from(&previous).contention;
     current.mssql_mut().unwrap().escalations_before = current.index_baselines_from(&previous).escalations;
     crate::redact::stamp_snapshot_for_test(&mut current);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
@@ -288,6 +288,8 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
     assert!(!serialized.contains("native-cluster-private"));
     assert_eq!(
         shared
+            .mssql()
+            .unwrap()
             .contention_before
             .as_ref()
             .unwrap()

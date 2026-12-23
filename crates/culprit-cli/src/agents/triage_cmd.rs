@@ -302,7 +302,6 @@ fn load_or_empty_snapshot(
         deadlocks: None,
         constraints: Vec::new(),
         histograms: None,
-        contention_before: None,
         evictions_before: None,
         sizes_before: None,
         sources: Vec::new(),

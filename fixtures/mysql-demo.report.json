@@ -2284,7 +2284,6 @@
     ],
     "connection": "mysql-demo",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": {
       "counted": null,
       "counted_since": null,

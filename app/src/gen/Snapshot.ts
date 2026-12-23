@@ -3,7 +3,6 @@ import type { CollectorNote } from "./CollectorNote";
 import type { ColumnHistogram } from "./ColumnHistogram";
 import type { ColumnInfo } from "./ColumnInfo";
 import type { ConstraintIssue } from "./ConstraintIssue";
-import type { ContentionBaseline } from "./ContentionBaseline";
 import type { CountBaseline } from "./CountBaseline";
 import type { DatabaseIdentity } from "./DatabaseIdentity";
 import type { DeadlockReport } from "./DeadlockReport";
@@ -64,10 +63,6 @@ constraints: Array<ConstraintIssue>,
  * Column histograms (MySQL 8, MariaDB); `None` when the engine has none or they couldn't be read.
  */
 histograms: Array<ColumnHistogram> | null, 
-/**
- * Per-index lock counters read by an earlier scan of this database; absent without comparable history.
- */
-contention_before: ContentionBaseline | null, 
 /**
  * pg_stat_statements' eviction rounds an earlier scan counted, set from the scans Culprit keeps: what tells rounds
  * since then from old ones, since the count outlives restarts and a higher limit. `None` without an earlier scan

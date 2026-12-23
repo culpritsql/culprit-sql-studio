@@ -167,7 +167,6 @@
     "columns": [],
     "connection": "mssql-section-fixture",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": null,
     "duration_ms": 15.0,
     "environment": "local",

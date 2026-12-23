@@ -2597,7 +2597,6 @@
         "table": "wide"
       }
     ],
-    "contention_before": null,
     "deadlocks": {
       "counted": 1.0,
       "counted_since": "2026-10-11T07:01:50Z",

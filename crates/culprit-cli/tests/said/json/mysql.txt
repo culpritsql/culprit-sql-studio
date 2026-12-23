@@ -160,7 +160,6 @@ snapshot.columns[].schema = "[redacted]"  (all 23)
 snapshot.columns[].table = "customers"  (first of 23, #3742c1f6)
 snapshot.connection = "mysql-demo"
 snapshot.constraints = []
-snapshot.contention_before = null
 snapshot.deadlocks.counted = null
 snapshot.deadlocks.counted_since = null
 snapshot.deadlocks.deadlocks = []

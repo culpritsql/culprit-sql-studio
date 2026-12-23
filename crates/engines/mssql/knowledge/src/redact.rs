@@ -2,7 +2,10 @@
 
 pub mod snapshot;
 
-use crate::catalog::index_operations::contention::{IndexEscalationCounts, history::EscalationBaseline};
+use crate::catalog::index_operations::contention::{
+    IndexEscalationCounts, IndexLockCounts,
+    history::{ContentionBaseline, EscalationBaseline},
+};
 use crate::query_store::compilation::baseline::CompilationBaseline;
 use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_model::redact::{
@@ -272,6 +275,7 @@ pub fn redact_snapshot_facts(
         suspect_pages,
         escalations_before,
         compilations_before,
+        contention_before,
     } = facts;
     culprit_model::redact::public(plan_cache);
     // Never shared. The snapshot has recorded the gap by now.
@@ -294,6 +298,16 @@ pub fn redact_snapshot_facts(
         culprit_model::redact::public((source, source_state, points));
         if let Some(context) = context {
             culprit_protocol::redact::redact_read_context(context, lookup);
+        }
+        redact_scan(reference, lookup);
+    }
+    if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
+        culprit_model::redact::public(taken_at);
+        for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {
+            culprit_model::redact::public((reset, waits, wait_ms));
+            if let Some(owner) = source_owner {
+                redact_resource_identity(owner, lookup);
+            }
         }
         redact_scan(reference, lookup);
     }

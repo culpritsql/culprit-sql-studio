@@ -98,7 +98,6 @@ snapshot.columns[].schema = "[redacted]"  (all 2)
 snapshot.columns[].table = "async_events"  (first of 2, #454c63c1)
 snapshot.connection = "test"
 snapshot.constraints = []
-snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 137.176875
 snapshot.environment = "development"

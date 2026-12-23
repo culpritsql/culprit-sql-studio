@@ -1085,7 +1085,6 @@
     ],
     "connection": "yugabyte-demo",
     "constraints": [],
-    "contention_before": null,
     "deadlocks": null,
     "duration_ms": 1622.433166,
     "environment": "local",
