@@ -138,7 +138,14 @@ fn add_contexts<N: NativeSessionDetails, L: ActivityLock, Source>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::request_work::page_waits::{PageWaitRelation, PageWaitRequestState, RequestPageEvidence};
+    use crate::{
+        activity::MssqlActivityPoint,
+        request_work::page_waits::{PageWaitRelation, PageWaitRequestState, RequestPageEvidence},
+        test_support::{
+            activity::{ActivitySource, frame, idle, receipts, session},
+            page_waits::writer,
+        },
+    };
     use culprit_model::{DatabaseIdentity, EngineId, NativeIdentity, SharedResourceIdentity, SharedResourceKind};
 
     #[test]
@@ -174,5 +181,40 @@ mod tests {
         assert!(!missing.confirms_disappearance(PageWaitRelation::NoLongerObserved, last, Some(last)));
         assert!(!PageWaitRequestState::Changed.confirms_disappearance(wait, last, Some(last)));
         assert!(!PageWaitRequestState::Unverified.confirms_disappearance(wait, last, Some(last)));
+    }
+
+    /// Session 42 waits for a lock of session 55, in a read of both that came from this partition.
+    fn blocked(partition: SourcePartition, change: fn(&mut MssqlActivityPoint)) -> PageWaitBlockingParticipation {
+        let (focus, mut context, _) = writer();
+        context.partition = partition;
+        let mut waiter = focus.waiter.participant.original;
+        let owner = session("55");
+        waiter.wait.as_mut().unwrap().owners =
+            vec![ActivityWaitOwner::Session { id: owner.id, generation: Some(owner.generation) }];
+        change(&mut waiter);
+        let rows = [waiter, idle("55", "tx-55")];
+        let mut source = ActivitySource::read(&context, &context.observed_from, rows.len());
+        source.snapshot.epoch = Some("native-epoch".into());
+        let receipts = receipts(&source, &rows);
+        let participation = participation(&frame(&source, &rows, &receipts, true), &rows[0].key, false).unwrap();
+        assert_eq!(participation.reported_owners, rows[0].wait.as_ref().unwrap().owners);
+        participation
+    }
+
+    /// Without the process that supplied the rows, session 55 may be any session with that number.
+    #[test]
+    fn the_session_that_blocks_a_page_is_named_only_in_a_read_whose_server_is_known() {
+        let local = writer().1.partition;
+        let named = blocked(local.clone(), |_| {});
+        assert!(named.issues.is_empty(), "{:?}", named.issues);
+        let [context] = named.contexts.as_slice() else { panic!("{:?}", named.contexts) };
+        assert_eq!(context.reference.activity.session, session("55"));
+
+        let route = blocked(SourcePartition::Target, |_| {});
+        assert_eq!((route.contexts.len(), route.issues), (0, vec![Issue::NativeScopeUnqualified]));
+        let unknown = blocked(local.clone(), |waiter| waiter.blocking_status = ActivityBlockingStatus::Unknown);
+        assert_eq!((unknown.contexts.len(), unknown.issues), (0, vec![Issue::WaitOwnerUnavailable]));
+        let nobody = blocked(local, |waiter| waiter.wait.as_mut().unwrap().owners.clear());
+        assert_eq!((nobody.contexts.len(), nobody.issues), (0, vec![Issue::WaitOwnerUnavailable]));
     }
 }

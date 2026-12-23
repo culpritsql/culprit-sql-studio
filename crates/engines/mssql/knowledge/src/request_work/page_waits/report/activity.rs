@@ -101,3 +101,6 @@ impl<N: NativeSessionDetails, L: ActivityLock, Source> PageActivity<'_, RequestP
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

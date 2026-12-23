@@ -307,3 +307,17 @@ async fn too_many_requested_lock_points_keep_the_existing_native_actor_without_s
     assert!(observed.frame.rows.iter().all(culprit_protocol::activity::ActivityFrameParticipant::is_valid));
     assert_eq!(current.close().await, SourceShutdown::Quiescent);
 }
+
+/// Another login under the same session number is another program, whose requests say nothing about this one.
+#[tokio::test]
+async fn the_requests_of_a_waiter_are_all_known_only_for_its_own_login() {
+    let lookup = crate::activity::reads::held::blocking::fixture::native_lookup().await;
+    let mut first = endpoint(entries());
+    first[1] = fields(&first[1], &[("native_login", Val::Text("2020-01-01T07:00:01".into()))]);
+    let mut current = reader(replies(first, endpoint(entries())), CollectionBudget::default());
+    let observed = current.capture_focused_blocking_with_profile(&lookup, None).await.unwrap();
+    let complete = |session| object_points(&observed.frame.rows, session)[0].waiter_complete_request_population;
+    assert!(!complete("42"));
+    assert!(complete("55"));
+    assert_eq!(current.close().await, SourceShutdown::Quiescent);
+}

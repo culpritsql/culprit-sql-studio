@@ -1,15 +1,24 @@
 //! What a read was about: its dataset, its database and the rows its header may claim.
 use super::{Fact, Header, header, page_waits, rows};
 use crate::{
-    authority::fixture, columnstore_rowgroups::ColumnstoreSelection, dataset::MssqlDataset,
-    operations::full_text_populations::FullTextSelection, plan_cache::memory::CacheEntryMemoryFocus,
+    activity::MssqlActivityPoint, authority::fixture, columnstore_rowgroups::ColumnstoreSelection,
+    dataset::MssqlDataset, operations::full_text_populations::FullTextSelection,
+    plan_cache::memory::CacheEntryMemoryFocus, request_work::memory::focused::ActivityRequestMemoryFocusResult,
+    test_support::activity::ActivitySource,
 };
-use culprit_model::NativeIdentity;
+use culprit_model::{NativeIdentity, SourceContinuity};
 use culprit_mssql_portable::reports::{
+    focus::{FocusSourceState, RequestMemoryMembership},
     full_text::{MssqlFullTextPopulationMetadata, MssqlFullTextPopulationTarget},
     table_memory::MssqlTableMemoryMetadata,
 };
-use culprit_protocol::DatasetFields::{self, Native};
+use culprit_protocol::{
+    ActivityWaitClass, CollectionSubject, CollectionTarget,
+    DatasetFields::{self, Native},
+    NativeReadContext, SourcePartition,
+    activity::{ActivityRequestFocus, SnapshotSelectionFocus},
+    source_observation::CollectionSource,
+};
 
 const TIMES: (&str, &str) = ("2026-10-01T12:00:00Z", "2026-10-01T12:00:05Z");
 
@@ -314,4 +323,91 @@ fn a_sample_defines_nothing_in_the_catalog() {
         assert_eq!(fact.retained_catalog_dataset::<MssqlDataset>(), None::<DatasetFields<MssqlDataset>>, "{fact:?}");
         assert!(!fact.is_valid_definition() && fact.definition_key().is_err(), "{fact:?}");
     }
+}
+
+/// The later read of one request's memory grant, which found the request without one.
+fn request_memory(focus: &ActivityRequestFocus<MssqlActivityPoint>) -> (Fact, Header) {
+    let (from, until) = ("2026-11-13T10:01:00Z", "2026-11-13T10:01:01Z");
+    let scope = Fact::FocusedRequestMemoryScope {
+        result: Box::new(ActivityRequestMemoryFocusResult {
+            focus: focus.clone(),
+            observed_from: from.into(),
+            observed_until: until.into(),
+            source: FocusSourceState::Matched,
+            membership: RequestMemoryMembership::NotObserved,
+            subject: None,
+            resource: None,
+            peers: vec![],
+        }),
+    };
+    let own = header(scope.snapshot_dataset().unwrap(), (from, until), "request memory", 0);
+    assert!(scope.snapshot_scope_covers_request(&own));
+    (scope, own)
+}
+
+/// Another process of the server, or another request, can have a grant that says nothing about this one.
+#[test]
+fn a_memory_read_of_one_request_counts_only_for_it_and_where_it_ran() {
+    let (writer, context, _) = page_waits::writer();
+    let mut focus = writer.waiter.participant;
+    focus.original.wait.as_mut().unwrap().class = Some(ActivityWaitClass::ExecutionGrant);
+    let (scope, own) = request_memory(&focus);
+    let here = ActivitySource::read(&context, &context.observed_until, 0);
+    let mut restarted = context.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut restarted.partition else { unreachable!() };
+    *epoch = Some("another-epoch".into());
+    let restarted = ActivitySource::read(&restarted, &context.observed_until, 0);
+    assert!(scope.focused_partition_is_consistent(&here, &own));
+    assert!(!scope.focused_partition_is_consistent(&restarted, &own));
+
+    let selected = |source: &ActivitySource, focus: &ActivityRequestFocus<MssqlActivityPoint>| {
+        let focus = SnapshotSelectionFocus::Request(Box::new(focus.clone()));
+        scope.matches_focused_selection(source, &CollectionSubject::Database, &focus, None)
+    };
+    assert!(selected(&here, &focus) && !selected(&restarted, &focus));
+    let mut earlier = focus.clone();
+    earlier.original_observed_at = "2026-11-13T09:59:58Z".into();
+    assert!(earlier.is_valid() && !selected(&here, &earlier), "the same request at another moment");
+}
+
+/// Where a read came from.
+struct Origin {
+    source: &'static str,
+    context: NativeReadContext,
+}
+
+impl CollectionSource for Origin {
+    type Observation = ();
+    fn observation(&self) -> &() {
+        &()
+    }
+    fn source_name(&self) -> &str {
+        self.source
+    }
+    fn continuity(&self) -> &SourceContinuity {
+        &SourceContinuity::Unverified
+    }
+    fn target_partition(&self) -> (&CollectionTarget, &SourcePartition) {
+        (&self.context.target, &self.context.partition)
+    }
+    fn partition_is_consistent(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_read_of_one_table_is_explained_only_when_its_source_and_its_server_are_known() {
+    let source = crate::operations::table_memory::MSSQL_TABLE_MEMORY_SOURCE;
+    let (scope, own) = (table_memory(true), header(Native(MssqlDataset::TableMemory), TIMES, source, 1));
+    let explained = |source, partition: Option<SourcePartition>| {
+        let mut context = fixture::local().0;
+        context.partition = partition.unwrap_or(context.partition);
+        scope.selected_read(&own, &Origin { source, context }).is_ok()
+    };
+    assert!(explained(source, None));
+    assert!(!explained("another read", None));
+    assert!(!explained(source, Some(SourcePartition::Target)), "a route to some server");
+    let sample = Fact::Queue(rows::queue(crate::operations::queues::QueueKind::WorkerTasks));
+    let origin = Origin { source, context: fixture::local().0 };
+    assert!(sample.selected_read(&own, &origin).is_err());
 }

@@ -1,4 +1,6 @@
 //! Small SQL Server captures for the tests of this package and of those that publish its evidence.
+#[cfg(test)]
+pub mod activity;
 pub mod counter_ratios;
 pub mod cpu_pools;
 pub mod indexed_views;
