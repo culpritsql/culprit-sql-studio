@@ -17,6 +17,8 @@ BUDGET = "dev/budgets.toml"
 GUARD = re.compile(r"dev/(check-boundaries|boundary_\w+)\.py")
 NAME_LOOKUP = re.compile(r'\.(?:optional_)?saved_route\((?!")')
 TIMESTAMP = re.compile(r"parse_from_rfc3339|Rfc3339|parse_rfc3339")
+# A format string, a date built from numbers that were read, or a hand-written calendar (days in 400 years, days to 1970).
+CLOCK = re.compile(r"\bparse_from_str\(|\bfrom_ymd(?:_opt)?\((?!\s*-?\d)|\b146_?097\b|\b719_?(?:468|162|163)\b")
 
 
 def git(root, *args):
@@ -44,11 +46,16 @@ def timestamp_files(root):
     return sum(bool(TIMESTAMP.search(text)) for text in production(root, "crates", "app/src-tauri"))
 
 
+def clock_files(root):
+    return sum(bool(CLOCK.search(text)) for text in production(root, "crates", "app/src-tauri"))
+
+
 def name_lookups(root):
     return sum(len(NAME_LOOKUP.findall(text)) for text in production(root, "crates/culprit-workspace"))
 
 
-COUNTS = {"guard-lines": guard_lines, "name-lookups": name_lookups, "timestamp-files": timestamp_files}
+COUNTS = {"clock-files": clock_files, "guard-lines": guard_lines, "name-lookups": name_lookups,
+          "timestamp-files": timestamp_files}
 
 
 def tightest(root):

@@ -37,7 +37,8 @@ class BudgetHistory(unittest.TestCase):
 
     def budget(self, guard, clocks, loosened=""):
         limits = "".join(f"{name} = {value}\n" for name, value in
-                         (("guard-lines", guard), ("name-lookups", 0), ("timestamp-files", clocks)) if value is not None)
+                         (("clock-files", 0), ("guard-lines", guard), ("name-lookups", 0),
+                          ("timestamp-files", clocks)) if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
     def commit(self, **limits):
@@ -58,7 +59,7 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "guard-lines 10, name-lookups 0, timestamp-files 2\n"))
+        self.assertEqual(self.check(), (False, "clock-files 0, guard-lines 10, name-lookups 0, timestamp-files 2\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
@@ -76,6 +77,16 @@ class BudgetHistory(unittest.TestCase):
             "fn read() { a.saved_route(name)?; a.optional_saved_route(&name)?; a.capture_saved_route(name, row)?; }\n"
             '#[test]\nfn reads() { a.saved_route("shop"); }\n')
         self.assertRefused("name-lookups: 2 now, and the limit is 0.")
+
+    def test_each_way_to_read_a_clock_counts(self):
+        source = self.root / "crates/clock/src"
+        for reader in ('NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")', "NaiveDate::from_ymd_opt(year, 1, 1)",
+                       "let era = days.div_euclid(146_097);", "let days = days + 719468;"):
+            with self.subTest(reader):
+                (source / "reader.rs").write_text(reader)
+                self.assertRefused("clock-files: 1 now, and the limit is 0.")
+        (source / "reader.rs").write_text("NaiveDate::from_ymd_opt(1900, 1, 1); serde_json::from_str(text);")
+        self.assertFalse(self.check()[0])
 
     def test_tests_do_not_count(self):
         (self.root / "crates/clock/src/clock_tests.rs").write_text("Rfc3339\n")

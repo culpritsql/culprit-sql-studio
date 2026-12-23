@@ -8,6 +8,10 @@
 #   timestamp-files = { reason = "Why it is no longer counted" }
 
 [limits]
+# Production Rust files that read a clock or a date themselves: with a format string, from its numbers, or with a
+# hand-written calendar. `culprit_model::time` reads the clocks. The others read a form nothing else has: a date without
+# a time, an HTTP date, MySQL's YYMMDD, a report ID, and SQL Server Agent's date and time numbers.
+clock-files = 6
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
 guard-lines = 9515
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
