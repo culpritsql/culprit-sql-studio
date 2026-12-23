@@ -69,7 +69,7 @@ pub(super) fn recovery() -> Vec<String> {
 pub(crate) fn compiler() -> Vec<String> {
     let mut statements = projections(pages::sql::focused_observation);
     statements.push(crate::request_work::compiler::GATEWAY_SQL.to_owned());
-    statements.push(sql::details(false, QueryPolicy::SerialMetadata));
+    statements.push(sql::details(false, QueryPolicy::Activity));
     statements
 }
 
