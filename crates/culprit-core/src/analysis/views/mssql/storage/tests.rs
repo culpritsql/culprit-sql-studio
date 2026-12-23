@@ -62,7 +62,7 @@ fn exact_quantities_zero_unknown_and_native_size_populations_are_not_summed_or_g
     assert!(serde_json::to_value(report).unwrap().get("severity").is_none());
 }
 #[test]
-fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals_with_an_explicit_gap() {
+fn saved_and_shared_storage_say_the_same_as_the_scan() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -72,21 +72,10 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
     crate::facts::mssql::set_storage_read(&mut snapshot, Some(Box::new(read))).unwrap();
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let replay = explain_snapshot(&restored).unwrap().unwrap();
-    assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(crate::facts::mssql::storage_read(&shared).is_none());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-file-guid-canary"));
-    assert!(
-        shared
-            .sources
-            .iter()
-            .any(|source| source.source == crate::source_id::FILE_CAPACITY && source.state == SourceState::Unavailable)
-    );
+    for copy in [restored, crate::test_support::shared(&snapshot)] {
+        let replay = explain_snapshot(&copy).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(&original).unwrap(), serde_json::to_value(replay).unwrap());
+    }
 }
 #[test]
 fn original_native_count_partial_bodies_and_oversized_declared_counts_remain_distinct() {

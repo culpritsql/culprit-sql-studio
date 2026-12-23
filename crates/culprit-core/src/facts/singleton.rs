@@ -2,7 +2,7 @@
 //! Keyed samples and recorded histories are separate populations.
 
 use super::{EngineFact, NativeFact, NativeSlot};
-use crate::RecordedProviderAcquisition;
+use crate::ProviderAcquisitionSummary;
 use crate::observation::PROVIDER_ACQUISITION;
 use crate::telemetry::MaintenanceProgressSnapshot;
 use crate::telemetry::StatementCounterSnapshot;
@@ -211,7 +211,7 @@ macro_rules! shared_field {
 
 shared_field!(Posture(PostureSnapshot) => posture, set set_posture, edit posture_mut);
 shared_field!(StatementWork(StatementCounterSnapshot) => statement_work, set set_statement_work, edit statement_work_mut, take take_statement_work);
-shared_field!(ProviderAcquisition(RecordedProviderAcquisition) => provider_acquisition, set set_provider_acquisition);
+shared_field!(ProviderAcquisition(ProviderAcquisitionSummary) => provider_acquisition, set set_provider_acquisition);
 
 impl SnapshotDraft {
     pub fn index_usage_scope(&self) -> Option<IndexUsageScope> {

@@ -180,7 +180,7 @@ fn a_metric_key_that_is_too_long_leaves_an_explicit_gap() {
 }
 
 #[test]
-fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
+fn a_shared_scan_keeps_the_managed_instances_resources_and_their_receipt() {
     let roster = culprit_portable_roster::builtin_roster();
     let (source, mut records) = crate::test_support::captures::instance_resources();
     let owner = roster.require(&source.target.engine()).unwrap();
@@ -215,13 +215,6 @@ fn sharing_withdraws_the_native_managed_instance_original_and_its_receipt() {
         Some(Box::new(RecordedManagedInstanceResourceRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(matches!(
-        crate::facts::mssql::managed_instance_resources(&shared),
-        Some(RecordedManagedInstanceResourceRead::Unavailable { .. })
-    ));
-    let bytes = serde_json::to_string(&shared).unwrap();
-    for private in ["private-mi-service-name", "native-resource-sharing", "9007199254740993"] {
-        assert!(!bytes.contains(private), "{private}");
-    }
+    let resources = crate::facts::mssql::managed_instance_resources;
+    assert_eq!(resources(&crate::test_support::shared(&snapshot)), resources(&snapshot));
 }

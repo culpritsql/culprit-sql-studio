@@ -112,7 +112,7 @@ fn a_saved_declared_section_requires_its_recorded_title_even_if_the_words_match(
 fn repeated_historical_sources_keep_their_own_title_and_message_positions() {
     use culprit_mssql_portable::reports::performance::PerformanceCounterPopulation;
     let first = message!("view.performance_counters.summary.unavailable");
-    let second = message!("view.performance_counters.sharing_withheld");
+    let second = message!("view.performance_counters.invalid");
     let reports = vec![
         culprit_mssql::resources::performance::report::unavailable(PerformanceCounterPopulation::SharedServer, &first),
         culprit_mssql::resources::performance::report::unavailable(

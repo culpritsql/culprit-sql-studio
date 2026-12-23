@@ -105,7 +105,7 @@ pub use samples::NativeSamples;
 pub use scan::NativeScan;
 pub use sections::NativeSections;
 pub use settings::NativeSettings;
-pub use snapshot_redaction::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
+pub use snapshot_redaction::{NativeSnapshotRedaction, SharingGap};
 pub use source_scope::NativeSourceScope;
 pub use statements::{NativeStatementCounters, RetainedStatements};
 pub use vocabulary::NativeSourceVocabulary;

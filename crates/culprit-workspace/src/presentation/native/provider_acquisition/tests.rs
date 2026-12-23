@@ -75,7 +75,7 @@ fn presentation_cap_and_withdrawal_do_not_replace_or_invent_original_accounting(
     assert!(text.contains(&t!("view.provider_acquisition.presentation", shown = "5", recorded = "6")));
     let ProviderAcquisitionReport::Available { readers, .. } = &report else { panic!("available") };
     assert_eq!(readers.len(), 6);
-    let withdrawn = ProviderAcquisitionReport::Unavailable { reason: t!("view.provider_acquisition.sharing_withheld") };
-    assert_eq!(provider_acquisition(&withdrawn), t!("view.provider_acquisition.sharing_withheld"));
-    assert_eq!(provider_acquisition_brief(&withdrawn), t!("view.provider_acquisition.sharing_withheld"));
+    let withdrawn = ProviderAcquisitionReport::Unavailable { reason: t!("view.provider_acquisition.invalid") };
+    assert_eq!(provider_acquisition(&withdrawn), t!("view.provider_acquisition.invalid"));
+    assert_eq!(provider_acquisition_brief(&withdrawn), t!("view.provider_acquisition.invalid"));
 }

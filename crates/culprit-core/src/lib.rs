@@ -44,7 +44,7 @@ pub use engines::{
     NativePageSummarizer, NativePressure, NativeQueryHistory, NativeReplication, NativeRequests,
     NativeRetainedSettings, NativeSamples, NativeScan, NativeSections, NativeSettings, NativeSnapshotRedaction,
     NativeSourceScope, NativeSourceVocabulary, NativeStatementCounters, PreparedSettings, QualifiedDiagnosticInput,
-    ReplicationDetails, RetainedJobContext, RetainedStatements, SharedResourceCounters, SharingGap, native_spec,
+    ReplicationDetails, RetainedJobContext, RetainedStatements, SharingGap, native_spec,
 };
 pub use engines::{ResolvedReport, ResolvedSnapshot};
 pub use finding::{Finding, Report};
@@ -126,7 +126,7 @@ pub use crate::reports::maintenance_blocking_report::MaintenanceBlockingReport;
 pub use crate::reports::maintenance_progress_report::{MaintenanceProgressEntry, MaintenanceProgressReport};
 pub use crate::reports::page_wait_report::{PageWaitActivityEvidence, page_wait_blocking_participation};
 pub use crate::reports::provider_acquisition_report::{
-    ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport, RecordedProviderAcquisition,
+    ObservedProbeAttempt, ObservedScanAttempt, ProviderAcquisitionReport,
 };
 pub use crate::reports::retained_failure_report::RetainedFailureReport;
 pub use crate::reports::source_overhead_report::{

@@ -16,9 +16,8 @@ fn absent_originals_do_not_create_history_or_healthy_zero() {
 #[test]
 fn explicit_withdrawals_preserve_each_raw_family_without_fabricated_native_context() {
     let mut snapshot = snapshot();
-    let original = RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
-    };
+    let original =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.change_capture.history.invalid") };
     crate::facts::mssql::set_change_capture(
         &mut snapshot,
         serde_json::from_value(serde_json::json!({"cdc":[original.clone()],"change_feed":[original.clone()]})).unwrap(),
@@ -58,9 +57,8 @@ fn a_foreign_snapshot_does_not_publish_withdrawn_sql_server_change_history() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/sqlite-demo.json")))
             .unwrap();
-    let original = RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.change_capture.history.sharing_withheld"),
-    };
+    let original =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.change_capture.history.invalid") };
     let saved = snapshot.observations.clone();
     assert!(
         crate::facts::mssql::set_change_capture(

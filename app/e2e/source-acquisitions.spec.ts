@@ -10,7 +10,7 @@ async function inject(page: Page, withheld = false) {
     const current = getState().report;
     if (current.status !== "ready") throw new Error("The demo report must be ready");
     const report = structuredClone(current.report);
-    setShared(report, { kind: "source_acquisitions", body: withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.sharing_withheld"] }]
+    setShared(report, { kind: "source_acquisitions", body: withheld ? [{ kind: "unavailable", reason: words["view.source_overhead.invalid_saved"] }]
       : Array.from({ length: 13 }, (_, index) => historicalAcquisition(index)) });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/source-acquisitions.ts", withheld, words: english });
@@ -36,11 +36,11 @@ test("historical acquisition metadata is folded and paged independently of curre
   await region.getByRole("button", { name: english["ui.common.next"], exact: true }).click();
   await expect(cards).toHaveCount(3); await expect(cards.first().getByRole("heading", { name: "original-capture-10" })).toBeVisible();
 });
-test("sharing withdrawal stays visible without historical clocks or invented zero work", async ({ page }) => {
+test("an acquisition that cannot be read stays visible without historical clocks or invented zero work", async ({ page }) => {
   await openConnection(page, "mssql-demo"); await inject(page, true);
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.source_overhead.title"], exact: true }).first();
   await region.locator(".evidence-head").first().click();
-  await expect(region).toContainText(english["view.source_overhead.sharing_withheld"]);
+  await expect(region).toContainText(english["view.source_overhead.invalid_saved"]);
   await expect(region).not.toContainText("2020-01-01"); await expect(region).not.toContainText("9007199254740993");
 });

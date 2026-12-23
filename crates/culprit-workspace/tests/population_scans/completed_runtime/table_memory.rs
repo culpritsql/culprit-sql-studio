@@ -194,42 +194,16 @@ async fn wrong_saved_connection_cancelled_original_or_unconfirmed_scan_never_pub
     }
 }
 #[tokio::test]
-async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_native_owner_or_measurements() {
+async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = table_memory_evidence(TableMemoryCase::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = captured.read(ScanAttachment::TABLE_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TABLE_MEMORY, original).await.unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    let replay = culprit_core::analysis::analyze_admitted(
-        serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
-        &[],
-        roster,
-        owner,
-    )
-    .unwrap();
-    assert_eq!(reports(&replay).len(), 1);
-    assert!(reports(&replay)[0].original.is_none());
-    assert_eq!(reports(&replay)[0].source.state, SourceState::Unavailable);
-    assert_eq!(reports(&replay)[0].native_rows, None);
-    assert!(reports(&replay)[0].metrics.is_empty());
-    assert!(matches!(
-        culprit_core::facts::mssql::TABLE_MEMORY.copies(&replay.snapshot).as_slice(),
-        [RecordedOperationalRead::Unavailable { .. }]
-    ));
-    let text = serde_json::to_string(&culprit_core::facts::mssql::TABLE_MEMORY.copies(&replay.snapshot)).unwrap();
-    for private in [
-        "9007199254740993",
-        "private-machine-canary",
-        "private-instance-canary",
-        "private-process-and-database-canary",
-        "manifest_sha256",
-    ] {
-        assert!(!text.contains(private), "{private}");
-    }
+    let shared = shared_replay(&workspace, &report);
+    assert_same_section(shared.sections.table_memory(), report.sections.table_memory());
+    assert_eq!(
+        culprit_core::facts::mssql::TABLE_MEMORY.copies(&shared.snapshot),
+        culprit_core::facts::mssql::TABLE_MEMORY.copies(&report.snapshot)
+    );
 }

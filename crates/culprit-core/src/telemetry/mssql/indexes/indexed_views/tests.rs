@@ -3,7 +3,7 @@ use culprit_mssql::test_support::indexed_views::view;
 
 #[test]
 fn saved_catalog_reason_preserves_original_bytes_until_explicit_reader_localization() {
-    let message = culprit_model::message!("view.indexed_views.sharing_withheld");
+    let message = culprit_model::message!("view.indexed_views.invalid");
     let original = culprit_model::i18n::scope("en", || MssqlIndexedViewCatalog {
         source: culprit_model::coverage::SourceOutcome {
             source: culprit_model::SourceId::parse(culprit_model::coverage::sources::INDEXES)

@@ -45,7 +45,7 @@ test("native NULL, unavailable and future descriptions remain bounded plain text
 });
 test("withdrawn original remains visible without native entries or a replacement current scope", () => {
   const view = indexConfigurationReport(); view.entries = []; view.dataset = null; view.source_state = "unavailable";
-  view.summary = t("view.index_configuration.sharing_withheld"); view.native_rows = null;
+  view.summary = t("view.index_configuration.invalid"); view.native_rows = null;
   const html = renderToStaticMarkup(<IndexConfigurations reports={[view]} />);
   expect(html).toContain(view.summary); expect(html).toContain(t("ui.dashboard.status.unavailable")); expect(html).not.toContain("9007199254740993");
 });

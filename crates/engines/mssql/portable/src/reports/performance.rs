@@ -160,7 +160,6 @@ pub struct PerformanceCounterReport<Context> {
     pub observed_counter_rows: u32,
     pub presented_counter_rows: u32,
     pub entries_limited: bool,
-    pub fields_withheld: bool,
     /// Requested fields/instances without a retained value, never invented native rows or measured zeroes.
     pub missing_fields: Vec<Metric>,
     pub title: culprit_model::i18n::ReportText,

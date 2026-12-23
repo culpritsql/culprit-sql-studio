@@ -64,7 +64,7 @@ impl RequiredAnswers for MysqlFact {
     }
 
     fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
-        self.withdraw_for_sharing()
+        self.snapshot_disposition()
     }
 
     fn redact_for_sharing(
@@ -75,6 +75,15 @@ impl RequiredAnswers for MysqlFact {
         labels: &mut SourceLabels<'_, '_>,
         lookup: &StampLookup<'_>,
     ) -> FactShareDisposition {
+        match self {
+            Self::GroupReplication(read) => {
+                read.prepare_for_sharing(culprit_model::message!("view.group_replication.invalid"), lookup);
+            }
+            Self::Galera(read) => {
+                read.prepare_for_sharing(culprit_model::message!("view.galera.invalid"), lookup);
+            }
+            _ => {}
+        }
         self.redact_for_sharing(lookup, |raw| labels.name(raw))
     }
 

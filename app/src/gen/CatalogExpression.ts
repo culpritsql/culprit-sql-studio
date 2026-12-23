@@ -3,6 +3,7 @@ import type { DefinitionPayload } from "./DefinitionPayload";
 import type { Sha256Digest } from "./Sha256Digest";
 
 /**
- * A bounded catalog expression retains its native version independently of redacted literals.
+ * A bounded catalog expression retains its native version independently of redacted literals. A shared copy has no
+ * native version.
  */
 export type CatalogExpression = { native_sha256: Sha256Digest | null, payload: DefinitionPayload, };

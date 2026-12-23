@@ -91,11 +91,11 @@ fn only_what_all_databases_share_is_measured_for_the_server() {
 /// A sample belongs inside the read that interprets it. Alone in a shared report it would claim more than it knows.
 #[test]
 fn a_shared_report_holds_no_loose_samples() {
-    for rows::Row { mut fact, .. } in rows::all() {
-        assert!(matches!(fact.withdraw_for_sharing(), FactShareDisposition::OutsideSnapshot), "{fact:?}");
+    for rows::Row { fact, .. } in rows::all() {
+        assert!(matches!(fact.snapshot_disposition(), FactShareDisposition::OutsideSnapshot), "{fact:?}");
     }
-    let mut read = Fact::PageWaits(Box::new(page_waits::snapshot()));
-    assert!(matches!(read.withdraw_for_sharing(), FactShareDisposition::Keep), "its statements can be masked");
+    let read = Fact::PageWaits(Box::new(page_waits::snapshot()));
+    assert!(matches!(read.snapshot_disposition(), FactShareDisposition::Keep), "its statements can be masked");
 }
 
 #[test]

@@ -58,10 +58,9 @@ impl<'a, 's> SnapshotShare<'a, 's> {
         shared: &mut Snapshot,
         redact_nested_plan: impl Fn(&BuiltinPlan) -> Result<BuiltinPlan, E>,
     ) -> Result<(), E> {
-        // Withdraw original reads and record their gaps before masking source coverage.
-        shared.withdraw_declared_originals_for_sharing();
         self.workload(shared, &redact_nested_plan)?;
         self.resources_and_waits(shared);
+        // Drop loose rows and reads that aren't valid, and record their gaps, before masking source coverage.
         self.withdraw_observations(shared);
         self.resource_counters(shared);
         self.coverage(shared);
@@ -91,7 +90,7 @@ impl<'a, 's> SnapshotShare<'a, 's> {
 #[cfg(test)]
 mod tests {
     use super::SnapshotShare;
-    use crate::{NativeSnapshotRedaction, SharedResourceCounters, SharingGap};
+    use crate::{NativeSnapshotRedaction, SharingGap};
     use culprit_model::StampLookup;
     use culprit_model::lookup_observer::observe_policy;
     use culprit_model::native_counters::NativeCounterSet;
@@ -117,16 +116,12 @@ mod tests {
         fn resource_counters(
             &self,
             _counters: Vec<NativeCounterSet>,
-            _profile: &culprit_model::Profile,
             _lookup: &StampLookup<'_>,
-        ) -> SharedResourceCounters {
-            SharedResourceCounters {
-                withheld: None,
-                counters: Err(SharingGap {
-                    source: crate::source_id::RESOURCES,
-                    reason: culprit_model::message!("collection.invalid_source"),
-                }),
-            }
+        ) -> Result<Vec<NativeCounterSet>, Vec<SharingGap>> {
+            Err(vec![SharingGap {
+                source: crate::source_id::RESOURCES,
+                reason: culprit_model::message!("collection.invalid_source"),
+            }])
         }
     }
 

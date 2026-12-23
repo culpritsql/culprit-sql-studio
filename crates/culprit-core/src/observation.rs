@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::facts::EngineFact;
 use crate::telemetry::{DiagnosticRevision, SnapshotDataset, StatementCounterSnapshot};
-use crate::{RecordedProviderAcquisition, RecordedSourceAcquisition};
+use crate::{ProviderAcquisitionSummary, RecordedSourceAcquisition};
 use culprit_model::catalog::IndexUsageScope;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::resources::{OperationalCounter, SequenceCapacity};
@@ -253,7 +253,7 @@ pub enum ObservationBody {
     Posture(Box<PostureSnapshot>),
     StatementWork(Box<StatementCounterSnapshot>),
     SourceAcquisition(RecordedSourceAcquisition),
-    ProviderAcquisition(Box<RecordedProviderAcquisition>),
+    ProviderAcquisition(Box<ProviderAcquisitionSummary>),
 
     // Portable captured operational sample rows
     OperationalSpace(OperationalSpace),

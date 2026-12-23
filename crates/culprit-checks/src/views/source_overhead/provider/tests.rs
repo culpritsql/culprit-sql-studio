@@ -3,7 +3,6 @@ use crate::views::source_overhead::tests::NoSession;
 use culprit_check_kit::test_support::profile::{ID, engine};
 use culprit_model::{
     error_detail::DeliveryProblem,
-    message,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     reports::source_overhead::SourceNativeIntervalExplanation,
 };
@@ -182,8 +181,7 @@ fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_wi
             _ => edited.engine = Some(EngineId::from_static("fixture-second")),
         };
         assert!(edited.is_valid());
-        let recorded = RecordedProviderAcquisition::Available { summary: Box::new(edited) };
-        let report = explain_scan(&recorded, &ID, "orders-demo");
+        let report = explain_scan(&edited, &ID, "orders-demo");
         assert!(matches!(report, ProviderAcquisitionReport::Unavailable { .. }));
     }
 }
@@ -203,21 +201,13 @@ fn a_total_needs_every_readers_count() {
     assert_eq!(total(|reader| reader.setup_queries = None), None);
 }
 
-/// The scan's own read is told. A reason saved in its place is told instead.
 #[test]
-fn a_scan_tells_its_own_read_or_why_there_is_none() {
-    let raw = summary(false, true);
-    let recorded = RecordedProviderAcquisition::Available { summary: Box::new(raw) };
+fn a_scan_tells_only_its_own_read() {
+    let recorded = summary(false, true);
     let told = |engine, connection| {
         matches!(explain_scan(&recorded, &engine, connection), ProviderAcquisitionReport::Available { .. })
     };
     assert!(told(ID, "orders-demo"));
     assert!(!told(ID, "orders"));
     assert!(!told(EngineId::from_static("fixture-second"), "orders-demo"));
-    let missing = message!("view.source_overhead.initial_missing");
-    let recorded = RecordedProviderAcquisition::<NoSession>::Unavailable { reason: missing.clone() };
-    let ProviderAcquisitionReport::Unavailable { reason } = explain_scan(&recorded, &ID, "orders-demo") else {
-        panic!("nothing was saved")
-    };
-    assert_eq!(reason, missing.render());
 }

@@ -136,7 +136,7 @@ operations, the lifetime of each projection and the handling of missing evidence
 | Consumer | Selected policy | Responsibility |
 |---|---|---|
 | [Snapshot sharing](../crates/culprit-core/src/redact/snapshot.rs) | [`snapshot_redaction()`](../crates/culprit-core/src/engines/native/snapshot_redaction.rs) | Sanitize a page summary, resource counters, tuning advice or statement grants. |
-| [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`source_vocabulary()`](../crates/culprit-core/src/engines/native/vocabulary.rs) | Recognize the source names, settings, replication terms and error codes that may remain public. |
+| [Source labels](../crates/culprit-core/src/redact/sources.rs) | [`source_vocabulary()`](../crates/culprit-core/src/engines/native/vocabulary.rs) | Recognize the source names, replication terms and error codes that may remain public. |
 | [Scan coverage](../crates/culprit-workspace/src/scan.rs) | [`scan()`](../crates/culprit-core/src/engines/native/scan.rs) | Supply the source declaration and account for optional evidence. |
 | Catalog and drift | [`catalog()`](../crates/culprit-core/src/engines/native/catalog.rs) | Interpret partitions, definitions and index eligibility. The destination owns drift SQL. |
 | Snapshot comparisons | [`history()`](../crates/culprit-core/src/engines/native/history.rs) | Apply prior measurements and decide whether a plan comparison proves recovery. |
@@ -145,9 +145,8 @@ operations, the lifetime of each projection and the handling of missing evidence
 
 During export, `SnapshotShare` gets redaction and vocabulary from the same registration.
 Each export owns one mutable label map. Core walks the plans once, drops rejected page summaries
-and records one gap while continuing with later plans. `SharedResourceCounters` can report both
-a withheld family and a failure to validate the remaining counters. An independent plan
-attachment still needs its own engine from the request roster.
+and records one gap while continuing with later plans. An independent plan attachment still needs
+its own engine from the request roster.
 
 For example, a SQL Server sharing change belongs in the
 [SQL Server adapter](../crates/culprit-core/src/engines/mssql/sharing.rs) and its
@@ -546,8 +545,7 @@ an original capture with the report; it does not prove continuity with the curre
 `OperationalStats.database_performance_counters` retains either the unchanged `CapturedOperationalRead` or a typed
 unavailable marker. Analysis keeps selected-database and shared-server reports in separate collection entries,
 with explicit native populations, original bounds and independent source outcomes. These historical inputs never
-enter workload grading, query joins or the shared-counter sample vector. Sharing withdraws the indivisible original
-and retains an unavailable selected-database population without reconstructing identity from the later scan.
+enter workload grading, query joins or the shared-counter sample vector.
 
 Cleanup explanations consume existing typed retention populations or native operational facts. SQL Server retains
 PVS and oldest-transaction facts through separate `CleanupSnapshot` reads, with independent acquisition bounds;
@@ -1345,8 +1343,13 @@ an unredacted collection or recorded event to a shared replay.
 
 Sharing hides the values of the user's tables: literals and parameters in statements and plans, predicates, histogram
 bounds, partition keys, lock keys and the text of an engine's errors. It shows every name, login, application, host,
-session, path and known setting, since a reader needs them to find what is at fault. Redaction version 2 uses the admitted
+session, path and setting, since a reader needs them to find what is at fault. Redaction version 2 uses the admitted
 engine's grammar to scan statements. Unsupported or incomplete input must fail closed.
+
+A read that holds none of these values stays in a shared copy as it was collected, with its receipt. If a captured read
+holds one, `hide_for_sharing` hides that field, and the read's origin says `shared_copy`. A digest of text with literals
+counts as one, since a guess can confirm it. A saved file can hold a read that is not valid, or a loose row that no scan
+stores. Those stay out, and the coverage names the reads.
 
 No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
 [`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never

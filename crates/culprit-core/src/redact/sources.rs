@@ -78,10 +78,6 @@ impl<'a, 's> SourceLabels<'a, 's> {
         Self::new(owner, spec.source_vocabulary(), spec.samples(), spec.record_profile(), lookup)
     }
 
-    pub(super) fn withholds_replication_topology_source(&self, source: &str) -> bool {
-        self.inner.policy().vocabulary.withholds_replication_topology_source(source)
-    }
-
     /// Only published reads occupy local ordinals. If the post-projection check refuses a
     /// read, a second sharing pass will see only the gap and must assign the same labels.
     pub(crate) fn try_read<T>(

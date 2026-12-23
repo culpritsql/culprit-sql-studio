@@ -34,6 +34,6 @@ test("independent original histories fold, page by keyboard and remain bounded o
   expect(await original.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: info.outputPath("change-capture-history-paged-narrow.png") });
   await setHistory(page, true);
-  await expect(cdc).toContainText(english["view.change_capture.history.sharing_withheld"]);
+  await expect(cdc).toContainText(english["view.change_capture.history.invalid"]);
   await expect(page.getByText(english["ui.health.empty"], { exact: true })).toHaveCount(0);
 });

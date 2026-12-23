@@ -35,27 +35,6 @@ pub(crate) fn slow_log_threshold_ms(settings: &[Setting]) -> Option<f64> {
     (seconds >= 0.0 && milliseconds.is_finite()).then_some(milliseconds)
 }
 
-/// Only named public configuration and statement-coverage rows enter a shared snapshot.
-/// Other global status rows include arbitrary strings and native node identities.
-pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
-    match scope {
-        "server" => {
-            name == culprit_model::catalog::REPLICA_SETTING
-                || all_setting_names().chain(EXTRA_CONFIGURATION_NAMES.iter().copied()).any(|key| key == name)
-        }
-        "status" => matches!(
-            name,
-            DIGEST_LOST
-                | "performance_schema.untracked_statements"
-                | UNTRACKED_MS
-                | "performance_schema.consumer.statements_digest"
-                | "performance_schema.consumer.events_statements_current"
-                | "performance_schema.consumer.global_instrumentation"
-        ),
-        _ => false,
-    }
-}
-
 #[derive(Clone, Copy)]
 pub enum VariableSet {
     Configuration,

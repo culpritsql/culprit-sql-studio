@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn unavailable_original_never_acquires_clock_population_or_aggregate_memory_proof() {
-        let report = unavailable(&culprit_model::message!("view.numa_nodes.sharing_withheld"));
+        let report = unavailable(&culprit_model::message!("view.numa_nodes.invalid"));
         let nodes = report.numa_nodes.unwrap();
         assert!(nodes.context.is_none() && nodes.populations.is_empty());
         assert!(!nodes.read_complete);

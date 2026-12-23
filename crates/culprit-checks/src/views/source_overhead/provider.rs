@@ -6,33 +6,26 @@ use culprit_protocol::{
     SourceAdmissionRoute,
     provider_observation::{
         ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReadCoverage, ProviderReadDisposition,
-        ProviderReadKind, ProviderReaderSummary, ProviderSetupAccounting, RecordedProviderAcquisition,
+        ProviderReadKind, ProviderReaderSummary, ProviderSetupAccounting,
     },
     read_metrics::NativeSummary,
 };
 use serde::Serialize;
 
 pub fn explain_scan<Summary>(
-    recorded: &RecordedProviderAcquisition<Summary>,
+    summary: &ProviderAcquisitionSummary<Summary>,
     engine: &EngineId,
     connection: &str,
 ) -> ProviderAcquisitionReport<Summary>
 where
     Summary: NativeSummary + ExplainNativeWork + Serialize + Clone,
 {
-    match recorded {
-        RecordedProviderAcquisition::Available { summary } => {
-            let route_matches = matches!(summary.route.as_ref(), Some(SourceAdmissionRoute::SavedConnection { name }) if name == connection);
-            if summary.kind != ProviderReadKind::Scan || summary.engine.as_ref() != Some(engine) || !route_matches {
-                invalid()
-            } else {
-                explain(summary)
-            }
-        }
-        RecordedProviderAcquisition::Unavailable { reason } => {
-            ProviderAcquisitionReport::Unavailable { reason: reason.render() }
-        }
+    let route_matches =
+        matches!(summary.route.as_ref(), Some(SourceAdmissionRoute::SavedConnection { name }) if name == connection);
+    if summary.kind != ProviderReadKind::Scan || summary.engine.as_ref() != Some(engine) || !route_matches {
+        return invalid();
     }
+    explain(summary)
 }
 
 fn invalid<Summary>() -> ProviderAcquisitionReport<Summary> {

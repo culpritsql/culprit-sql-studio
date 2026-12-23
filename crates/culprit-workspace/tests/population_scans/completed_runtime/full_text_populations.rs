@@ -1,7 +1,7 @@
 use super::*;
 use crate::capture_fixtures::full_text_populations::FullTextPopulationCase;
 use crate::capture_fixtures::full_text_populations::full_text_population_evidence;
-use culprit_model::{coverage::SourceState, plan::digest};
+use culprit_model::plan::digest;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::capture_history::MAX_RECORDED_OPERATIONAL_READS;
 use culprit_workspace::LocalSnapshotAnalysis;
@@ -99,9 +99,8 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let mut contradictory = first;
     contradictory.origin.capture.manifest_sha256 = digest(b"different-original-manifest");
     assert!(contradictory.is_valid(), "untrusted saved structural validity is not collection consistency");
-    let marker = RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.full_text_populations.sharing_withheld"),
-    };
+    let marker =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.full_text_populations.invalid") };
     let mut populations = vec![original];
     populations.extend(std::iter::repeat_n(marker, MAX_RECORDED_OPERATIONAL_READS + 1));
     populations.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
@@ -127,7 +126,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     );
 }
 #[tokio::test]
-async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_native_work() {
+async fn a_capture_stays_with_its_connection_and_a_shared_scan_keeps_it() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
@@ -140,28 +139,10 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     let original = captured.read(ScanAttachment::FULL_TEXT_POPULATIONS).await;
     let report = attach(&workspace, "shop", ScanAttachment::FULL_TEXT_POPULATIONS, original).await.unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    let replay = culprit_core::analysis::analyze_admitted(
-        serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
-        &[],
-        roster,
-        owner,
-    )
-    .unwrap();
-    let [report] = replay.sections.full_text_populations().unwrap() else { panic!() };
-    assert!(report.original.is_none());
-    assert!(report.native_rows.is_none());
-    assert!(report.entries.is_empty());
-    assert_eq!(report.source.state, SourceState::Unavailable);
-    let raw =
-        serde_json::to_string(&culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&replay.snapshot)).unwrap();
-    for private in ["native-machine", "native-member", "original-process-and-db", "manifest_sha256", "original.invalid"]
-    {
-        assert!(!raw.contains(private));
-    }
+    let shared = shared_replay(&workspace, &report);
+    assert_same_section(shared.sections.full_text_populations(), report.sections.full_text_populations());
+    assert_eq!(
+        culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&shared.snapshot),
+        culprit_core::facts::mssql::FULL_TEXT_POPULATIONS.copies(&report.snapshot)
+    );
 }

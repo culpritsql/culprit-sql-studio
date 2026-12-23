@@ -186,30 +186,13 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
 }
 
 #[test]
-fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
+fn a_shared_scan_names_its_memory_clerks() {
     let mut original = snapshot();
     original.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample(0)]);
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &original;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private clerk name"));
-    let report = explain_snapshot(&shared).unwrap().unwrap();
-    assert_eq!(report.header.status, SectionStatus::Unavailable);
-    assert!(report.body.entries.is_empty());
-    let again = {
-        let snapshot: &crate::SnapshotDraft = &shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    let report = explain_snapshot(&again).unwrap().unwrap();
-    assert_eq!(report.header.status, SectionStatus::Unavailable);
-    assert!(!report.header.unavailable_reasons.is_empty());
-    assert_eq!(
-        original.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap()[0].properties["name"],
-        "private clerk name"
-    );
+    let section = |snapshot| serde_json::to_value(explain_snapshot(snapshot).unwrap().unwrap()).unwrap();
+    let shared = crate::test_support::shared(&original);
+    assert!(section(&shared).to_string().contains("private clerk name"));
+    assert_eq!(section(&shared), section(&original));
 }
 
 mod captured;

@@ -237,10 +237,6 @@ impl super::NativeSourceVocabulary for Mysql {
         culprit_mysql_knowledge::redact::public_evidence_issues(source)
     }
 
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_mysql_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
         culprit_mysql_knowledge::redact::replica_statuses(role)
     }

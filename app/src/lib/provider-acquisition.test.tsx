@@ -92,9 +92,9 @@ test("current work stays folded, paged and text-only with exact integers and no 
 });
 test("withdrawn current accounting stays unavailable without another observation's clocks or native identity", () => {
   const html = renderToStaticMarkup(
-    <ProviderAcquisition report={{ kind: "unavailable", reason: t("view.provider_acquisition.sharing_withheld") }} />,
+    <ProviderAcquisition report={{ kind: "unavailable", reason: t("view.provider_acquisition.invalid") }} />,
   );
-  expect(html).toContain(t("view.provider_acquisition.sharing_withheld"));
+  expect(html).toContain(t("view.provider_acquisition.invalid"));
   expect(html).not.toContain(CURRENT_TEMPLATE_ID);
   expect(html).not.toContain("2026-11-21");
   expect(renderToStaticMarkup(<ProviderAcquisition report={null} />)).toBe("");

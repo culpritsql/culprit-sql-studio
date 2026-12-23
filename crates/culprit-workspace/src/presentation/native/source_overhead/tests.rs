@@ -141,11 +141,11 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
         report: Box::new(view),
     };
     let withheld =
-        culprit_core::HistoricalSourceOverhead::Unavailable { reason: t!("view.source_overhead.sharing_withheld") };
+        culprit_core::HistoricalSourceOverhead::Unavailable { reason: t!("view.source_overhead.invalid_saved") };
     let text = historical_source_overhead(&[first.clone(), withheld.clone(), withheld.clone(), first]);
     assert!(text.contains("9007199254740993"));
     assert!(text.contains(&t!("view.source_overhead.limit.historical")));
-    assert!(text.contains(&t!("view.source_overhead.sharing_withheld")));
+    assert!(text.contains(&t!("view.source_overhead.invalid_saved")));
     assert!(text.contains(&t!("view.source_overhead.history_overflow", shown = "3", recorded = "4")));
     assert!(!text.contains("private-archive-digest"));
     assert!(!text.contains("overhead_preview_canary"));
@@ -153,9 +153,9 @@ fn bounded_saved_history_uses_the_same_canonical_observations_and_marks_withdraw
 #[test]
 fn withdrawn_saved_metadata_has_no_borrowed_total_clock_or_current_identity() {
     let text = historical_source_overhead(&[culprit_core::HistoricalSourceOverhead::Unavailable {
-        reason: t!("view.source_overhead.sharing_withheld"),
+        reason: t!("view.source_overhead.invalid_saved"),
     }]);
-    assert!(text.contains(&t!("view.source_overhead.sharing_withheld")));
+    assert!(text.contains(&t!("view.source_overhead.invalid_saved")));
     assert!(!text.contains("2026-11-17"));
     assert!(!text.contains("9007199254740993"));
 }

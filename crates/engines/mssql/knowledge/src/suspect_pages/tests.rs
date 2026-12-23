@@ -93,13 +93,6 @@ fn measured_zero_and_unknown_native_clock_survive_the_settled_projection() {
     assert!(section.last_reported_time_without_offset.is_none());
     assert_eq!(section.source_state, SourceState::Collected);
     assert!((READ.meaning)(None, &coverage).unwrap().is_none());
-
-    let shared = (READ.share)(section);
-    assert_eq!(shared.source_state, SourceState::Unavailable);
-    assert!(shared.active_rows.is_none());
-    assert!(shared.observed_at.is_none());
-    assert!(shared.unavailable_reason.is_some());
-    assert_eq!(read.rows[0].row.active_rows, Counter::new(0));
 }
 
 #[test]

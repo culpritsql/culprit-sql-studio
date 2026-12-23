@@ -14,8 +14,8 @@ async function inject(page: Page, withheld = false) {
       const original = tableMemoryReport(index);
       return withheld ? {
         ...original, original: null, native_rows: null, observed_rows: 0, read_complete: false,
-        source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.table_memory.sharing_withheld"] } },
-        summary: words["view.table_memory.sharing_withheld"], metrics: [],
+        source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.table_memory.invalid"] } },
+        summary: words["view.table_memory.invalid"], metrics: [],
       } : original;
     }) });
     setState({ report: { ...current, report } });
@@ -55,7 +55,7 @@ test("withdrawn table-memory originals retain unavailable history without measur
   await page.locator('[data-tile="health"]').click();
   const region = page.getByRole("region", { name: english["view.table_memory.title"], exact: true }).first();
   await region.locator(".evidence-head").first().click();
-  await expect(region).toContainText(english["view.table_memory.sharing_withheld"]);
+  await expect(region).toContainText(english["view.table_memory.invalid"]);
   await expect(region).not.toContainText("original-table-0");
   await expect(region).not.toContainText("9007199254740993");
   await expect(region.locator("dd")).toHaveCount(0);

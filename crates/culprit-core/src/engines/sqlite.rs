@@ -170,8 +170,4 @@ impl super::NativeSourceVocabulary for Sqlite {
     fn recognizes_word(&self, word: &str) -> bool {
         culprit_sqlite_knowledge::checks::is_error_code(word)
     }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_sqlite_knowledge::file::recognizes_public_setting(scope, name)
-    }
 }

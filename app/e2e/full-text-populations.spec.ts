@@ -13,8 +13,8 @@ async function inject(page: Page, unavailable = false) {
     await setScanId(report, `full-text-presentation-${unavailable ? "withdrawn" : "recorded"}`);
     const original = fullTextPopulationReport();
     setNative(report, { kind: "full_text_populations", body: [unavailable ? { ...original, original: null, native_rows: null, observed_rows: 0,
-      read_complete: false, entries: [], summary: words["view.full_text_populations.sharing_withheld"],
-      source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.full_text_populations.sharing_withheld"] } } } : original] });
+      read_complete: false, entries: [], summary: words["view.full_text_populations.invalid"],
+      source: { source: original.source.source, state: "unavailable" as const, reason: { text: words["view.full_text_populations.invalid"] } } } : original] });
     setState({ report: { ...current, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/full-text-populations.ts", unavailable, words: english });
 }
@@ -41,7 +41,7 @@ test("original full-text populations use bounded folded context, native local ti
   await inject(page, true);
   await expect(region.locator("details[open]")).toHaveCount(0);
   await region.locator(":scope > details").filter({ has: page.locator(".evidence-head").first() }).locator(":scope > summary").click();
-  await expect(region).toContainText(english["view.full_text_populations.sharing_withheld"]);
+  await expect(region).toContainText(english["view.full_text_populations.invalid"]);
   await expect(region.locator("dd")).toHaveCount(0);
   await expect(region).not.toContainText("2019-12-31T18:00:00.007");
 });

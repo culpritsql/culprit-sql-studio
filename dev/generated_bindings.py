@@ -290,7 +290,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     ObjectDefinitionRecord
     SourceAcquisitionSeal CapturedSourceAcquisition SourceOverheadCaptureSummary SourceOverheadReport
     CollectedSourceOverheadAnalysis HistoricalSourceOverhead
-    RecordedProviderAcquisition ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
+    ProviderAcquisitionReport ObservedProbeAttempt ObservedScanAttempt
     DiagnosticReport
     HeadKind
     ConnectionSecurity ConnectionSecurityInfo

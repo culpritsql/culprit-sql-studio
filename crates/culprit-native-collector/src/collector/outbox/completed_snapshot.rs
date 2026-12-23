@@ -70,6 +70,7 @@ impl CompletedSnapshot {
             capture: self.original.capture.clone(),
             source_sha256: self.original.source_sha256.clone(),
             positions: vec![position],
+            shared_copy: self.original.shared_copy,
         };
         original
             .references(&self.source, [row.record.clone()], false)

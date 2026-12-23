@@ -56,7 +56,7 @@ fn change_feed_native_fields_are_escaped_and_fixed_entry_field_and_text_budgets_
 #[test]
 fn withdrawn_change_feed_has_no_fabricated_read_window_or_healthy_empty() {
     let r = culprit_mssql::operations::change_feed::unavailable(&culprit_model::message!(
-        "view.change_capture.history.sharing_withheld"
+        "view.change_capture.history.invalid"
     ));
     assert!(r.context.is_none());
     let text = change_feed(&r);

@@ -102,7 +102,7 @@ fn body_completion_native_partial_and_duplicate_component_identity_are_independe
     assert!(HyperscaleLogComponentRead::from_source(&source, vec![], true).is_err());
 }
 #[test]
-fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_gap() {
+fn a_shared_scan_keeps_the_log_components() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -145,12 +145,7 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
         )),
     )
     .unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let text = serde_json::to_string(&shared).unwrap();
-    assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());
-    assert!(!text.contains("11111111-2222-3333-4444-555555555555"));
-    assert!(shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
-        && source.state == culprit_model::coverage::SourceState::Unavailable));
-    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(again).unwrap());
+    let components = crate::facts::mssql::hyperscale_log_components;
+    assert!(components(&snapshot).is_some());
+    assert_eq!(components(&crate::test_support::shared(&snapshot)), components(&snapshot));
 }

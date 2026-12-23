@@ -26,8 +26,8 @@ test("a failed historical attempt stays visible in Health independently from cur
   expect(html).toContain("original-capture-0"); expect(html).not.toContain(t("ui.health.empty"));
 });
 test("withdrawn metadata and absent history do not borrow another capture or render zero acquisition work", () => {
-  const html = renderToStaticMarkup(<SourceAcquisitions reports={[{ kind: "unavailable", reason: t("view.source_overhead.sharing_withheld") }]} />);
-  expect(html).toContain(t("view.source_overhead.sharing_withheld")); expect(html).not.toContain("9007199254740993");
+  const html = renderToStaticMarkup(<SourceAcquisitions reports={[{ kind: "unavailable", reason: t("view.source_overhead.invalid_saved") }]} />);
+  expect(html).toContain(t("view.source_overhead.invalid_saved")); expect(html).not.toContain("9007199254740993");
   expect(html).not.toContain("2020-01-01"); expect(html).not.toContain(ACQUISITION_TEMPLATE_ID);
   expect(renderToStaticMarkup(<SourceAcquisitions reports={[]} />)).toBe("");
 });

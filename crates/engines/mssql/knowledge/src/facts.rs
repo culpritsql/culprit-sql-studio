@@ -548,73 +548,25 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    /// Withhold originals whose indivisible receipts cannot authorize a rewritten body.
-    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
+    /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
+    pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::ManagedInstanceResources(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.mi_resources.sharing_withheld"))
-            }
-            Self::PoolSettings(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.pool_settings.sharing_withheld"))
-            }
-            Self::IndexedViewOriginal(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.indexed_views.sharing_withheld"))
-            }
-            Self::IndexConfiguration(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.index_configuration.sharing_withheld"))
-            }
-            Self::TableMemory(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.table_memory.sharing_withheld"))
-            }
-            Self::ProcessCpuOriginal(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.process_cpu.sharing_withheld"))
-            }
-            Self::NumaNodes(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.numa_nodes.sharing_withheld"))
-            }
-            Self::FullTextPopulation(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.full_text_populations.sharing_withheld"))
-            }
-            Self::DatabasePerformanceCounters(read) => {
-                read.withhold_for_sharing(culprit_model::message!("view.performance_counters.sharing_withheld"))
-            }
-            Self::ChangeCapture(read) => read.withdraw_for_sharing(),
-            Self::HyperscaleLogComponents(_) => {
-                return FactShareDisposition::DropAndRecordUnavailable {
-                    order: 0,
-                    source: crate::resources::hyperscale_log_components::HYPERSCALE_LOG_COMPONENTS_SOURCE,
-                    message: culprit_model::message!("view.hyperscale_log_components.sharing_withheld"),
-                };
-            }
-            Self::Storage(_) => {
-                return FactShareDisposition::DropAndRecordUnavailable {
-                    order: 1,
-                    source: crate::operations::storage::FILE_CAPACITY.name,
-                    message: culprit_model::message!("view.storage.sharing_withheld"),
-                };
-            }
-            Self::TempdbMetadataMemory(_) => {
-                return FactShareDisposition::DropAndRecordUnavailable {
-                    order: 2,
-                    source: crate::read_sources::resources::TEMPDB_METADATA_MEMORY.id,
-                    message: culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"),
-                };
-            }
-            Self::MemoryClerks(_) => {
-                return FactShareDisposition::DropAndRecordUnavailable {
-                    order: 3,
-                    source: crate::read_sources::resources::MEMORY_CLERKS.id,
-                    message: culprit_model::message!("collected.memory_clerks.sharing_withheld"),
-                };
-            }
-            Self::DatabasePropertiesRead(_) => {
-                return FactShareDisposition::DropAndRecordUnavailable {
-                    order: 5,
-                    source: crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-                    message: culprit_model::message!("view.database_properties.sharing_withheld"),
-                };
-            }
-            Self::IndexedViews(_)
+            Self::ManagedInstanceResources(_)
+            | Self::PoolSettings(_)
+            | Self::IndexedViewOriginal(_)
+            | Self::IndexConfiguration(_)
+            | Self::TableMemory(_)
+            | Self::ProcessCpuOriginal(_)
+            | Self::NumaNodes(_)
+            | Self::FullTextPopulation(_)
+            | Self::DatabasePerformanceCounters(_)
+            | Self::ChangeCapture(_)
+            | Self::HyperscaleLogComponents(_)
+            | Self::Storage(_)
+            | Self::TempdbMetadataMemory(_)
+            | Self::MemoryClerks(_)
+            | Self::DatabasePropertiesRead(_)
+            | Self::IndexedViews(_)
             | Self::CachedRuntime(_)
             | Self::QueryCompilation(_)
             | Self::AgentJobs { .. }
@@ -623,7 +575,7 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::Cleanup(_)
             | Self::PageWaits(_)
             | Self::TaskSpaceRead(_)
-            | Self::CompilerAdmission(_) => {}
+            | Self::CompilerAdmission(_) => FactShareDisposition::Keep,
             // Bare samples, questions and selections are private to the read that interprets them.
             Self::SourceQuestion(_)
             | Self::FocusedRequestMemoryScope { .. }
@@ -710,9 +662,8 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
             | Self::CacheEntryMemorySelection(_)
             | Self::PageWaitTasksSelection { .. }
             | Self::PageWaitWritersSelection(_)
-            | Self::PageTaskHoldersSelection(_) => return FactShareDisposition::OutsideSnapshot,
+            | Self::PageTaskHoldersSelection(_) => FactShareDisposition::OutsideSnapshot,
         }
-        FactShareDisposition::Keep
     }
 
     pub fn redact_compilation_sample(
@@ -727,14 +678,11 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         }
     }
 
-    pub fn is_withheld_replication_fact(&self) -> bool {
-        matches!(self, Self::HyperscaleReplica(_) | Self::AzureReplicaState(_))
-    }
-
     pub fn visit_replication_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
         match self {
             Self::AvailabilityGroup(sample) => crate::redact::visit_availability_replica(sample, visit),
             Self::GeoLink(sample) => crate::redact::visit_geo_link(sample, visit),
+            Self::HyperscaleReplica(replica) => crate::redact::visit_hyperscale_replica(replica, visit),
             _ => {}
         }
     }
@@ -746,6 +694,9 @@ impl<NativeSession: RequestSession, Lock: ActivityLock, Source, Row>
         match self {
             Self::AvailabilityGroup(sample) => crate::redact::redact_availability_replica(sample, lookup),
             Self::GeoLink(sample) => crate::redact::redact_geo_link(sample, lookup),
+            Self::HyperscaleReplica(replica) => crate::redact::redact_hyperscale_replica(replica, lookup),
+            // Its IDs, clocks and counts hold nothing to hide.
+            Self::AzureReplicaState(_) => {}
             _ => return Err(culprit_protocol::CollectionStop::InvalidPage.error()),
         }
         Ok(())

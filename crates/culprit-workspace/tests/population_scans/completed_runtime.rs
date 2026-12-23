@@ -62,6 +62,22 @@ async fn attach(
     .await
 }
 
+/// Opens the shared copy of a report after it was saved. Each area that holds nothing to hide must say the same in it.
+fn shared_replay(workspace: &Workspace, report: &culprit_core::Report) -> culprit_core::Report {
+    let roster = workspace.roster();
+    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
+    )
+    .unwrap();
+    let saved = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
+    culprit_core::analysis::analyze_admitted(saved, &[], roster, owner).unwrap()
+}
+
+fn assert_same_section(shared: impl serde::Serialize, original: impl serde::Serialize) {
+    assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(original).unwrap());
+}
+
 /// A real second row keeps a missing connection from standing in for a provenance refusal.
 async fn assert_mssql_capture_cannot_move(
     workspace: &Workspace,

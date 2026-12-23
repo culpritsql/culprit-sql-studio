@@ -39,7 +39,7 @@ test("Health folds indexed views separately from table indexes and resets a with
     const views = sectionBody(report, "native", "indexed_views")!;
     setNative(report, { kind: "indexed_views", body: views.map((view) => ({ ...view, entries: [], context: null, native_index_rows: null, observed_index_rows: 0, observed_view_indexes: 0, source: { source: "indexes", state: "unavailable", reason: { text: reason } }, summary })) });
     setState({ report: { ...current, report } });
-  }, { storePath: "/e2e/report-store.ts", reason: english["view.indexed_views.sharing_withheld"], summary: english["view.indexed_views.unavailable"] });
+  }, { storePath: "/e2e/report-store.ts", reason: english["view.indexed_views.invalid"], summary: english["view.indexed_views.unavailable"] });
   await expect(region.getByText("reporting.Revenue · ix_revenue", { exact: true })).toHaveCount(0);
   // Folded, the summary reads beside the title.
   await expect(region.getByText(english["view.indexed_views.unavailable"], { exact: true }).filter({ visible: true })).toBeVisible();

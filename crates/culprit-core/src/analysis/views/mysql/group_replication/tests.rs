@@ -261,7 +261,7 @@ fn qualified_empty_and_unavailable_are_historical_context_and_withdrawal_loses_i
     assert!(empty.entries.is_empty());
     assert!(empty.sources.iter().all(|s| s.state == SourceState::Empty));
     assert!(empty.limitations.contains(&t!("view.group_replication.limit.coverage")));
-    let withdrawn = unavailable(&culprit_model::message!("view.group_replication.sharing_withheld"));
+    let withdrawn = unavailable(&culprit_model::message!("view.group_replication.invalid"));
     assert!(withdrawn.original.is_none());
     assert_eq!(withdrawn.native_rows, None);
     assert!(withdrawn.entries.is_empty());

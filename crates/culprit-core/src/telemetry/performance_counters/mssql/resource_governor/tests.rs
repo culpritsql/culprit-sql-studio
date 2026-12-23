@@ -12,7 +12,6 @@ use culprit_model::{
 use culprit_mssql::resources::performance::{
     MSSQL_RESOURCE_GOVERNOR_COUNTER_KIND, MSSQL_RESOURCE_GOVERNOR_COUNTER_PROFILE, MssqlResourceGovernorCounterSet,
     PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
-    PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
 };
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{CollectionTarget, SourcePartition};
@@ -107,10 +106,8 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
 }
 
 #[test]
-fn a_shared_governor_counter_keeps_its_name_and_loses_its_properties() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_governor_counter_keeps_its_name_and_properties() {
     let (_, sample) = original();
-    let exact = sample.counters[0].value.clone();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -120,17 +117,10 @@ fn a_shared_governor_counter_keeps_its_name_and_loses_its_properties() {
         state: culprit_model::coverage::SourceState::Collected,
         reason: None,
     }];
-    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample]);
-    crate::redact::stamp_snapshot_for_test(&mut snapshot);
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let samples = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
-    assert_eq!(samples.len(), 1);
-    assert_eq!(samples[0].counters[0].value, exact);
-    assert_eq!(samples[0].properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).map(String::as_str), Some("true"));
-    assert!(MssqlResourceGovernorCounterSet::from_sample(&samples[0]).is_err());
-    let text = serde_json::to_string(samples).unwrap();
-    assert!(text.contains("name-matching-a-database"));
-    assert!(!text.contains("2019-12-31T22:00:00.0000000"));
+    snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![sample.clone()]);
+    let shared = crate::test_support::shared(&snapshot);
+    let samples = shared.pressure.as_ref().unwrap().native.resource_counters.as_deref();
+    assert_eq!(samples, Some([sample].as_slice()));
 }
 
 #[test]

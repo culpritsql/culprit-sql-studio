@@ -1349,7 +1349,7 @@ async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gat
     assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 }
 #[tokio::test]
-async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_sharing_withdraws_it() {
+async fn saved_and_shared_scans_reread_the_current_accounting_without_the_source() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
     let ws = saved(home.path(), &state);
@@ -1366,19 +1366,11 @@ async fn saved_scan_rereads_current_accounting_source_free_and_whole_input_shari
     );
     assert!(displayed.get("evidence").is_none(), "display keeps the curated report without replay bodies");
     let saved = ws.reports().latest("pilot", Default::default()).unwrap().unwrap();
-    let Some(culprit_core::RecordedProviderAcquisition::Available { summary }) = saved.snapshot.provider_acquisition()
-    else {
-        panic!("saved original")
-    };
-    assert_eq!(summary.as_ref(), &expected);
+    assert_eq!(saved.snapshot.provider_acquisition(), Some(&expected));
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
     let shared =
         culprit_core::redact::redact_snapshot_in(&crate::fixture_admission::admit_snapshot(&saved.snapshot)).unwrap();
-    assert!(matches!(
-        shared.provider_acquisition(),
-        Some(culprit_core::RecordedProviderAcquisition::Unavailable { .. })
-    ));
-    assert!(!serde_json::to_string(&shared).unwrap().contains(&expected.observation_id));
+    assert_eq!(shared.provider_acquisition(), Some(&expected));
 }
 
 #[tokio::test]

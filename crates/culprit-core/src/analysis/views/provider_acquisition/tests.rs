@@ -1,8 +1,5 @@
 use super::explain_snapshot;
-use crate::{
-    ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReaderSummary, RecordedProviderAcquisition,
-    telemetry::ReadWorkSummary,
-};
+use crate::{ProviderAcquisitionReport, ProviderAcquisitionSummary, ProviderReaderSummary, telemetry::ReadWorkSummary};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 use culprit_protocol::ReadQueryMetrics;
 use culprit_protocol::SourceAdmissionRoute;
@@ -59,13 +56,11 @@ fn summary() -> ProviderAcquisitionSummary {
     }
 }
 #[test]
-fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_it_indivisibly() {
+fn a_shared_scan_tells_what_reading_it_cost() {
     let raw = summary();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/postgres-demo.json")).unwrap();
-    snapshot.set_provider_acquisition(Some(Box::new(RecordedProviderAcquisition::Available {
-        summary: Box::new(raw.clone()),
-    })));
+    snapshot.set_provider_acquisition(Some(Box::new(raw.clone())));
     let decoded: crate::SnapshotDraft = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap();
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
@@ -74,8 +69,6 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
-    assert!(matches!(shared.provider_acquisition(), Some(RecordedProviderAcquisition::Unavailable { .. })));
-    assert!(matches!(*explain_snapshot(&shared).unwrap(), ProviderAcquisitionReport::Unavailable { .. }));
-    assert!(!serde_json::to_string(&shared).unwrap().contains(&raw.observation_id));
-    assert!(matches!(snapshot.provider_acquisition(), Some(RecordedProviderAcquisition::Available { .. })));
+    assert_eq!(shared.provider_acquisition(), Some(&raw));
+    assert!(matches!(*explain_snapshot(&shared).unwrap(), ProviderAcquisitionReport::Available { .. }));
 }

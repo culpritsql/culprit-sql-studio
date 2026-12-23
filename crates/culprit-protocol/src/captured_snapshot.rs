@@ -65,6 +65,10 @@ pub struct CapturedSnapshotOrigin {
     pub capture: DiagnosticCaptureRef,
     pub source_sha256: String,
     pub positions: Vec<CapturedSnapshotPosition>,
+    /// Sharing hid a field of some rows. Their digests are those of the copy, and `capture` names the original.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub shared_copy: bool,
 }
 impl CapturedSnapshotOrigin {
     /// Compute a structural descriptor binding. This does not authenticate the manifest or original positions.
@@ -73,7 +77,7 @@ impl CapturedSnapshotOrigin {
         capture: DiagnosticCaptureRef,
         positions: Vec<CapturedSnapshotPosition>,
     ) -> Result<Self> {
-        Ok(Self { capture, source_sha256: capture_digest(source)?, positions })
+        Ok(Self { capture, source_sha256: capture_digest(source)?, positions, shared_copy: false })
     }
 
     pub fn validate<S: CapturedSource>(

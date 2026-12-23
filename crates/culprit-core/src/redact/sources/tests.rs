@@ -151,7 +151,7 @@ fn public_native_gaps_replay_only_for_the_admitted_source_owner_and_argument_fre
     let lookup = StampLookup::unstamped();
     let mut labels = SourceLabels::for_test(&owner, &lookup);
     let source = culprit_mysql_knowledge::jobs::SOURCE;
-    let reason = culprit_model::message!("view.mysql_events.sharing_withheld");
+    let reason = culprit_model::message!("view.jobs.invalid");
     let mut read = outcome(source);
     read.state = SourceState::Unavailable;
     let mut forged = serde_json::to_value(LocalizedText::new(reason.clone())).unwrap();

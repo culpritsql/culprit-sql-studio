@@ -1,7 +1,6 @@
 use super::*;
 use crate::capture_fixtures::managed_instance_resources::ManagedInstanceResourceCase;
 use crate::capture_fixtures::managed_instance_resources::managed_instance_resource_case;
-use culprit_model::coverage::SourceState;
 use culprit_protocol::SourceShutdown;
 use culprit_protocol::provider_observation::ProviderReadKind;
 #[tokio::test]
@@ -58,17 +57,8 @@ async fn selected_original_mi_history_settles_once_and_survives_source_free_save
             expected
         );
         assert_eq!(state.factories.load(Ordering::SeqCst), 1);
-        let roster = workspace.roster();
-        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-        let shared = culprit_core::redact::redact_snapshot_in(
-            &culprit_core::ResolvedSnapshot::open(&replay.snapshot, roster, owner).unwrap(),
-        )
-        .unwrap();
-        let shared = culprit_core::analysis::analyze_admitted(shared, &[], roster, owner).unwrap();
-        let report = shared.sections.managed_instance_resources().unwrap();
-        assert_eq!(report.source_state, SourceState::Unavailable);
-        assert!(report.intervals.is_empty());
-        assert!(report.native_rows.is_none() && report.observed_at.is_none());
+        let shared = shared_replay(&workspace, &replay);
+        assert_eq!(serde_json::to_value(shared.sections.managed_instance_resources()).unwrap(), expected);
     }
 }
 #[tokio::test]

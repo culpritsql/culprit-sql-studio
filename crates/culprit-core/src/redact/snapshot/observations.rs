@@ -1,5 +1,6 @@
 use super::{Snapshot, SnapshotShare};
 use crate::ObservationBody;
+use crate::observation::PROVIDER_ACQUISITION;
 use crate::redact::statement_work;
 use culprit_model::i18n::Message;
 use culprit_protocol::redact::FactShareDisposition;
@@ -33,16 +34,6 @@ impl SnapshotShare<'_, '_> {
         let mut withheld = Withdrawals::default();
         let mut invalid_progress = Vec::new();
         shared.observations.retain_mut(|obs| match &mut obs.body {
-            ObservationBody::ProviderAcquisition(recorded) => {
-                **recorded = crate::RecordedProviderAcquisition::Unavailable {
-                    reason: culprit_model::message!("view.provider_acquisition.sharing_withheld"),
-                };
-                true
-            }
-            ObservationBody::SourceAcquisition(recorded) => {
-                recorded.withhold_for_sharing(culprit_model::message!("view.source_overhead.sharing_withheld"));
-                true
-            }
             ObservationBody::Engine(fact) => {
                 if !withheld.retain(fact.withdraw_for_sharing(self.lookup)) {
                     return false;
@@ -74,6 +65,20 @@ impl SnapshotShare<'_, '_> {
             | ObservationBody::LogFailure(_)
             | ObservationBody::IndexUsageScope(_)
             | ObservationBody::StatementWork(_) => true,
+            // What a read cost holds counts and clocks. Its statements were left out when it was saved.
+            ObservationBody::ProviderAcquisition(summary) => {
+                summary.is_valid()
+                    || withheld.retain(FactShareDisposition::DropAndRecordUnavailable {
+                        order: 6,
+                        source: PROVIDER_ACQUISITION,
+                        message: culprit_model::message!("view.provider_acquisition.invalid"),
+                    })
+            }
+            ObservationBody::SourceAcquisition(recorded) => {
+                recorded
+                    .prepare_for_sharing(culprit_model::message!("view.source_overhead.invalid_saved"), self.lookup);
+                true
+            }
             // A bare sample has no enclosing read to establish its publication
             // policy. Classify by payload, independent of source, key or validity.
             ObservationBody::OperationalSpace(_)

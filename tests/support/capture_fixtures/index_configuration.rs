@@ -127,3 +127,19 @@ fn configuration(case: IndexConfigurationCase, parent: Parent<'_>) -> MssqlIndex
     assert!(configuration.is_valid());
     configuration
 }
+
+/// Gives the first index a filter with this SQL.
+#[allow(dead_code)]
+pub fn plant_filter(rows: &mut [TelemetryRecord], sql: &str) {
+    let TelemetryRecord::Operational(row) = &mut rows[0] else { panic!("not an index") };
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlIndex(index),
+    )) = &mut row.body
+    else {
+        panic!("not an index")
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let grammar = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().grammar();
+    let most = culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
+    index.filter = Some(culprit_model::catalog::CatalogExpression::sql_for_grammar(sql, grammar, most));
+}

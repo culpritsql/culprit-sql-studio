@@ -221,14 +221,10 @@ impl CollectedPopulationScan {
         if !summary.is_valid() {
             return Err(culprit_model::error_detail::DeliveryProblem::Integrity.error());
         }
-        self.requested.snapshot.set_provider_acquisition(Some(Box::new(
-            culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
-        )));
         for population in &mut self.populations {
-            population.snapshot.set_provider_acquisition(Some(Box::new(
-                culprit_core::RecordedProviderAcquisition::Available { summary: Box::new(summary.clone()) },
-            )));
+            population.snapshot.set_provider_acquisition(Some(Box::new(summary.clone())));
         }
+        self.requested.snapshot.set_provider_acquisition(Some(Box::new(summary)));
         Ok(())
     }
     /// The caller must settle the scan's native owner before attaching independently captured evidence.

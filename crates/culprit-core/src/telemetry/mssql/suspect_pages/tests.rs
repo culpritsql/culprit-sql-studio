@@ -248,44 +248,19 @@ fn scan_read(target: culprit_model::identity::DatabaseIdentity) -> SuspectPagesR
 }
 
 #[test]
-fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let baseline: crate::SnapshotDraft =
+fn a_shared_scan_keeps_its_suspect_pages_and_no_loose_row() {
+    let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    for (has_witness, has_sample) in [(true, true), (true, false), (false, true), (false, false)] {
-        let mut snapshot = baseline.clone();
-        let read = has_witness.then(|| scan_read(snapshot.identity.clone().unwrap()));
-        snapshot.mssql_mut().unwrap().suspect_pages = read;
-        if has_sample {
-            let mut loose_row = point();
-            loose_row.row.database = "private-copied-selected-database".into();
-            snapshot.observations.push(row(loose_row));
-        }
-        snapshot.sources.clear();
-        let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        assert!(redacted.mssql_suspect_pages().is_none());
-        let outcome = redacted.sources.iter().find(|source| source.source == crate::source_id::SUSPECT_PAGES);
-        if has_witness || has_sample {
-            let outcome = outcome.unwrap();
-            assert_eq!(outcome.state, SourceState::Unavailable);
-            assert_eq!(outcome.reason.as_ref().unwrap().message(), culprit_mssql::suspect_pages::sharing_withheld());
-        } else {
-            assert!(outcome.is_none());
-        }
-        let json = serde_json::to_value(&redacted).unwrap();
-        let retained: crate::Snapshot = serde_json::from_value(json.clone()).unwrap();
-        let retained = retained.into_draft().unwrap();
-        assert_eq!(
-            json,
-            serde_json::to_value(
-                crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &retained)).unwrap()
-            )
-            .unwrap()
-        );
-        assert!(!json.to_string().contains("private-process"));
-        assert!(!json.to_string().contains("private-copied-selected-database"));
-    }
+    let read = scan_read(snapshot.identity.clone().unwrap());
+    snapshot.mssql_mut().unwrap().suspect_pages = Some(read);
+    let mut loose_row = point();
+    loose_row.row.database = "another-database".into();
+    snapshot.observations.push(row(loose_row));
+    let shared = crate::test_support::shared(&snapshot);
+    assert!(shared.mssql_suspect_pages().is_some());
+    assert_eq!(shared.mssql_suspect_pages(), snapshot.mssql_suspect_pages());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("another-database"));
 }
 
 #[test]

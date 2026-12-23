@@ -180,60 +180,19 @@ fn missing_original_body_preserves_native_counts_without_zero_or_a_counter_lifet
 }
 
 #[test]
-fn sharing_withdraws_the_indivisible_original_with_a_typed_selected_gap_and_no_shared_source_transfer() {
+fn a_shared_scan_keeps_the_selected_databases_counters() {
     let mut scan = snapshot(captured(original()));
     crate::redact::stamp_snapshot_for_test(&mut scan);
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &scan;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    let marker = crate::facts::mssql::database_performance_counters(&shared).unwrap();
-    assert_eq!(
-        marker,
-        &RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
-        }
-    );
-    assert_eq!(
-        shared.sources.iter().find(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS).unwrap().state,
-        SourceState::Collected
-    );
-    let restored: Snapshot = serde_json::from_value(serde_json::to_value(&shared).unwrap()).unwrap();
-    let report = {
-        let snapshot = restored;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    };
-    assert_eq!(report.sections.performance_counters().unwrap_or_default().len(), 2);
-    let selected = &report.sections.performance_counters().unwrap_or_default()[1];
-    assert_eq!(selected.population, PerformanceCounterPopulation::SelectedDatabase);
-    assert_eq!(selected.source_state, Some(SourceState::Unavailable));
-    assert!(selected.context.is_none() && selected.database.is_none() && selected.native_database_id.is_none());
-    assert!(selected.entries.is_empty());
-    let again = {
-        let snapshot: &crate::SnapshotDraft = &shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert_eq!(
-        crate::facts::mssql::database_performance_counters(&again),
-        crate::facts::mssql::database_performance_counters(&shared)
-    );
-    let text = serde_json::to_string(&shared).unwrap();
-    for private in
-        ["original-immutable-manifest", "database_guid", "recovery_fork_guid", "database_file_guid", "instance_epoch"]
-    {
-        assert!(!text.contains(private), "{private}");
-    }
+    let shared = crate::test_support::shared(&scan);
+    let counters = crate::facts::mssql::database_performance_counters;
+    assert!(counters(&scan).is_some());
+    assert_eq!(counters(&shared), counters(&scan));
 }
 
 #[test]
 fn unavailable_marker_roundtrips_without_acquiring_original_identity_or_shared_scope() {
-    let recorded = RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.performance_counters.sharing_withheld"),
-    };
+    let recorded =
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.performance_counters.invalid") };
     let decoded = serde_json::from_slice(&serde_json::to_vec(&recorded).unwrap()).unwrap();
     let report =
         explain_recorded(&decoded, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL)).unwrap();

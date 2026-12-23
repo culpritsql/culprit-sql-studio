@@ -2,4 +2,8 @@
 import type { CapturedSnapshotPosition } from "./CapturedSnapshotPosition";
 import type { DiagnosticCaptureRef } from "./DiagnosticCaptureRef";
 
-export type CapturedSnapshotOrigin = { capture: DiagnosticCaptureRef, source_sha256: string, positions: Array<CapturedSnapshotPosition>, };
+export type CapturedSnapshotOrigin = { capture: DiagnosticCaptureRef, source_sha256: string, positions: Array<CapturedSnapshotPosition>, 
+/**
+ * Sharing hid a field of some rows. Their digests are those of the copy, and `capture` names the original.
+ */
+shared_copy?: boolean, };

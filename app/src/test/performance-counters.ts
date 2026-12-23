@@ -14,7 +14,7 @@ export function performanceCounterReport(count = 12): PerformanceCounterReport {
     population: "shared-server", context: null, native_source: null, database: null, native_database_id: null,
     source_state: "partial", source_reason: null, read_complete: false,
     native_observations: 1, observed_observations: 1, native_counter_rows: count,
-    observed_counter_rows: count, presented_counter_rows: count, entries_limited: false, fields_withheld: false,
+    observed_counter_rows: count, presented_counter_rows: count, entries_limited: false,
     title: t("view.performance_counters.title"), summary: t("view.performance_counters.summary.partial"),
     limitations: [t("view.performance_counters.limit.scope"), t("view.performance_counters.limit.lifetime"),
       t("view.performance_counters.limit.cause"), t("view.performance_counters.limit.overlap")],

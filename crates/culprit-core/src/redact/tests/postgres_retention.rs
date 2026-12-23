@@ -153,9 +153,8 @@ fn a_holder_of_another_database_is_no_evidence_about_this_one() {
 }
 
 #[test]
-fn captured_cleanup_receipts_cannot_be_reissued_for_a_different_body() {
+fn loose_rows_of_the_collector_stay_out_of_a_shared_scan() {
     use crate::{Observation, facts::PostgresFact};
-    use culprit_postgres_knowledge::paged_capture::POSTGRES_CLEANUP_SOURCE;
     let mut snapshot = fixture();
     // A standalone capture is qualified by its own source and identity digest.
     let mut holder = slot(PRIVATE, &snapshot.server.database);
@@ -175,7 +174,6 @@ fn captured_cleanup_receipts_cannot_be_reissued_for_a_different_body() {
     assert!(observation.is_valid());
     snapshot.observations.push(observation);
     let copy = shared(&snapshot);
-    assert_eq!(copy.source_outcome(POSTGRES_CLEANUP_SOURCE).unwrap().state, SourceState::Unavailable);
     assert_eq!(copy.observations.len() + 2, snapshot.observations.len());
     assert!(!serde_json::to_string(&copy).unwrap().contains(PRIVATE));
 }

@@ -2,8 +2,8 @@ use super::{CollectionDescription, group_point_fits_source, group_replication_co
 use crate::telemetry::MysqlReplicationGauge;
 use crate::telemetry::SourceObservation;
 use crate::telemetry::{
-    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, RecordedOperationalRead,
-    ReplicationGauge, TelemetryRecord,
+    CollectionRequest, CollectionSelection, DiagnosticOriginalCondition, ExportedRecord, ReplicationGauge,
+    TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset, StateSnapshotDescription};
 use culprit_model::Counter;
@@ -244,28 +244,6 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
     let CollectionSubject::Shared { resource } = &mut wrong.subject else { panic!() };
     resource.kind = SharedResourceKind::Pool;
     assert!(wrong.validate().is_err());
-}
-#[test]
-fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut snapshot: crate::SnapshotDraft =
-        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
-            .unwrap();
-    crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
-        &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.group_replication.invalid"),
-        }],
-    );
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(
-        matches!(&crate::facts::mysql::GROUP_REPLICATION.copies(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&culprit_model::message!("view.group_replication.sharing_withheld"))
-    );
-    assert_eq!(
-        crate::facts::mysql::GROUP_REPLICATION
-            .copies(&crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()),
-        crate::facts::mysql::GROUP_REPLICATION.copies(&shared)
-    );
 }
 
 #[test]

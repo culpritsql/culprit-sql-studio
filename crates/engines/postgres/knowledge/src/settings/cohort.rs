@@ -120,7 +120,6 @@ pub enum PostgresSettingsAcquisitionGap {
     ContextUnavailable,
     SourceChanged,
     ReadFailed,
-    SharingWithheld,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -240,15 +239,14 @@ impl PostgresSettingsRead {
         RecordedConfiguration { settings, coverage }
     }
 
-    /// Sharing withholds the raw cohort and acquisition; it neither rewrites a native member nor grants a new one.
-    pub fn withdraw_for_sharing(&mut self) {
-        self.observations.clear();
-        self.population_complete = false;
-        self.acquisition = PostgresSettingsAcquisition::Unqualified {
-            before: None,
-            after: None,
-            reason: PostgresSettingsAcquisitionGap::SharingWithheld,
-        };
+    /// A shared copy shows every setting, without passwords.
+    pub fn redact_for_sharing(&mut self) {
+        for row in &mut self.observations {
+            let values = [&mut row.value, &mut row.value_in_use, &mut row.value_for_secondary, &mut row.default_value];
+            for value in values.into_iter().flatten() {
+                *value = culprit_model::without_secrets(value).into_owned();
+            }
+        }
     }
 
     pub fn prepare_retained(

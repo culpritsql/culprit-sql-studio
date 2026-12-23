@@ -5,8 +5,6 @@ use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
 use culprit_core::Report;
 use culprit_model::{
-    SectionStatus,
-    coverage::SourceState,
     error_detail::{CollectionStop, DeliveryProblem},
     identity::SharedResourceKind,
 };
@@ -122,52 +120,16 @@ async fn conflicting_original_or_unconfirmed_scan_shutdown_cannot_publish_metada
 }
 
 #[tokio::test]
-async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeatable_unavailable_family() {
+async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = tempdb_metadata_memory_evidence(TempdbMetadataMemoryCase::Reserved);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = captured.read(ScanAttachment::TEMPDB_METADATA_MEMORY).await;
     let report = attach(&workspace, "shop", ScanAttachment::TEMPDB_METADATA_MEMORY, original).await.unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&shared).is_none());
-    assert!(culprit_core::facts::mssql::tempdb_metadata_memory(&report.snapshot).is_some());
-    let source =
-        shared.sources.iter().find(|source| source.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY).unwrap();
-    assert_eq!(source.state, SourceState::Unavailable);
-    assert_eq!(
-        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
-        Some(culprit_model::message!("view.tempdb_metadata_memory.sharing_withheld"))
-    );
-    assert!(
-        culprit_core::analysis::analyze_admitted(shared.clone(), &[], roster, owner)
-            .unwrap()
-            .sections
-            .section("tempdb_metadata_memory")
-            .is_some_and(|section| section.header.status == SectionStatus::Unavailable)
-    );
-    let again = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        again
-            .sources
-            .iter()
-            .find(|source| source.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY)
-            .unwrap()
-            .reason
-            .as_ref()
-            .and_then(culprit_model::LocalizedText::source)
-            .cloned(),
-        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
-    );
-    let text = serde_json::to_string(&shared).unwrap();
-    for private in ["native-instance-a", "native-instance-namespace", "native_consumer_id", "CapturedOperationalRead"] {
-        assert!(!text.contains(private), "{private}");
-    }
+    let shared = shared_replay(&workspace, &report);
+    let section = |report: &Report| serde_json::to_value(report.sections.section("tempdb_metadata_memory")).unwrap();
+    assert!(section(&report).is_object());
+    assert_eq!(section(&shared), section(&report));
+    let read = culprit_core::facts::mssql::tempdb_metadata_memory;
+    assert_eq!(read(&shared.snapshot), read(&report.snapshot));
 }

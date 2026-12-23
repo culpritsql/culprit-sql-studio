@@ -516,7 +516,7 @@ async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_histo
     assert_eq!(cpu.populations[1].entries.len(), 1);
 }
 #[test]
-fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_sharing_withdraws_proof() {
+fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_after_sharing() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let [a, b] = crate::capture_fixtures::instance_resources::process_cpu_profile::process_cpu_interval_originals(
@@ -556,15 +556,12 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
         &culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap(),
     )
     .unwrap();
-    assert!(
-        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS
-            .copies(&shared)
-            .iter()
-            .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
+    assert_eq!(
+        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.copies(&shared),
+        culprit_core::facts::mssql::PROCESS_CPU_ORIGINALS.copies(&snapshot)
     );
-    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let text = serde_json::to_string(&shared.sections.instance_resources()).unwrap();
-    assert!(!text.contains("controlled-cpu") && !text.contains("total_cpu_usage_ms"));
+    let shared = replay_cpu_originals(&shared, &roster, owner);
+    assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(report).unwrap());
 }
 
 #[tokio::test]

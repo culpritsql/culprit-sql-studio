@@ -23,10 +23,7 @@ pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
 
 pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
     match source {
-        crate::jobs::SOURCE => &[
-            culprit_model::catalog_key!("view.jobs.invalid"),
-            culprit_model::catalog_key!("view.mysql_events.sharing_withheld"),
-        ],
+        crate::jobs::SOURCE => &[culprit_model::catalog_key!("view.jobs.invalid")],
         SESSION_MEMORY_SOURCE => &[culprit_model::catalog_key!("view.session_memory.invalid_capture")],
         culprit_model::coverage::sources::REPLICATION => &[culprit_model::catalog_key!("view.replication.invalid")],
         _ => &[],
@@ -34,16 +31,15 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
 }
 
 impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
-    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
+    /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
+    pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::GroupReplication(read) => {
-                read.withhold_for_sharing(message!("view.group_replication.sharing_withheld"))
-            }
-            Self::Galera(read) => read.withhold_for_sharing(message!("view.galera.sharing_withheld")),
-            Self::ClusterHealth(_)
+            Self::GroupReplication(_)
+            | Self::Galera(_)
+            | Self::ClusterHealth(_)
             | Self::SessionMemorySnapshot(_)
             | Self::ScheduledEvents { .. }
-            | Self::ErrorLog(_) => {}
+            | Self::ErrorLog(_) => FactShareDisposition::Keep,
             Self::MysqlErrorLog(_)
             | Self::MysqlScheduledEvent(_)
             | Self::MysqlGroupReplication(_)
@@ -53,9 +49,8 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
             | Self::MysqlEventsScope { .. }
             | Self::GroupReplicationScope { .. }
             | Self::GaleraScope { .. }
-            | Self::MetadataLockContextScope(_) => return FactShareDisposition::OutsideSnapshot,
+            | Self::MetadataLockContextScope(_) => FactShareDisposition::OutsideSnapshot,
         }
-        FactShareDisposition::Keep
     }
 
     pub fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
@@ -75,16 +70,11 @@ impl<Row, Read, Focus> MysqlFact<Row, Read, Focus> {
         Row: ScheduledEventRecord,
     {
         match self {
-            Self::ScheduledEvents { snapshot, read_complete } => {
-                let message = if snapshot.is_valid_read(*read_complete) {
-                    message!("view.mysql_events.sharing_withheld")
-                } else {
-                    message!("view.jobs.invalid")
-                };
+            Self::ScheduledEvents { snapshot, read_complete } if !snapshot.is_valid_read(*read_complete) => {
                 return FactShareDisposition::DropAndRecordUnavailable {
                     order: 2,
                     source: crate::jobs::SOURCE,
-                    message,
+                    message: message!("view.jobs.invalid"),
                 };
             }
             Self::ErrorLog(evidence) => {

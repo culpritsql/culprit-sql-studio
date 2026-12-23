@@ -1,7 +1,7 @@
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
 use crate::{Pressure, SnapshotDraft as Snapshot};
+use culprit_model::MeasurementScope;
 use culprit_model::Result;
-use culprit_model::{MeasurementScope, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -139,7 +139,7 @@ fn foreign_engine_scope_source_and_unordered_bounds_refuse_measured_scheduler_co
 }
 
 #[test]
-fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_withdraws_private_native_details() {
+fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_a_shared_scan_says_the_same() {
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.pressure = Some(Pressure {
@@ -154,19 +154,8 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     });
     let report = super::super::snapshot_resources(&snapshot).schedulers().unwrap().unwrap();
     assert!(report.context.is_none() && report.read_complete.is_none() && report.native_rows.is_none());
-    let original = serde_json::to_value(&snapshot).unwrap();
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(super::super::snapshot_resources(&shared).schedulers().is_err());
-    let parent = super::super::explain_snapshot(&shared).unwrap().unwrap();
-    let withheld = parent.schedulers.as_deref().unwrap();
-    assert_eq!(withheld.source_state, SourceState::Unavailable);
-    assert!(withheld.entries.is_empty());
-    assert!(withheld.limitations.contains(&t!("view.schedulers.invalid")));
-    assert_eq!(serde_json::to_value(&snapshot).unwrap(), original);
-    let json = serde_json::to_string(&shared).unwrap();
-    assert!(!json.contains("HIDDEN ONLINE"));
+    let shared = crate::test_support::shared(&snapshot);
+    let kept = super::super::snapshot_resources(&shared).schedulers().unwrap().unwrap();
+    assert!(serde_json::to_string(&shared).unwrap().contains("HIDDEN ONLINE"));
+    assert_eq!(serde_json::to_value(kept).unwrap(), serde_json::to_value(report).unwrap());
 }

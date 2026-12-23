@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn unavailable_original_does_not_regain_clock_identity_or_zero_count_in_compact_output() {
         let report = culprit_mysql_knowledge::replication_reports::galera::unavailable(&culprit_model::message!(
-            "view.galera.sharing_withheld"
+            "view.galera.invalid"
         ));
         let value = value(report.public_view(), redacted_policy());
         assert!(value["original_read_bounds"].is_null());

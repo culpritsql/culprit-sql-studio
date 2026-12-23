@@ -351,12 +351,11 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
         Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Conflict))
     );
     assert_eq!(originals.len(), 5);
-    let mut full = vec![
-        RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.table_memory.sharing_withheld")
-        };
-        MAX_RECORDED_OPERATIONAL_READS
-    ];
+    let mut full =
+        vec![
+            RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
+            MAX_RECORDED_OPERATIONAL_READS
+        ];
     let before = full.clone();
     assert_eq!(
         CollectionStop::from_error(&RecordedOperationalRead::append(&mut full, Box::new(first)).unwrap_err()),
@@ -365,8 +364,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
     assert_eq!(full, before);
 }
 #[test]
-fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_every_table_memory_read() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -377,27 +375,8 @@ fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_
             RecordedOperationalRead::Captured { read: Box::new(captured(source(), point(), "c")) },
         ],
     );
-    let before = serde_json::to_value(crate::facts::mssql::TABLE_MEMORY.copies(&snapshot)).unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert_eq!(crate::facts::mssql::TABLE_MEMORY.iter(&shared).count(), 2);
-    assert!(
-        crate::facts::mssql::TABLE_MEMORY
-            .copies(&shared)
-            .iter()
-            .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
-    );
-    let text = serde_json::to_string(&crate::facts::mssql::TABLE_MEMORY.copies(&shared)).unwrap();
-    for private in
-        ["9007199254740993", "original-process-and-database", "member", "created_without_offset", "manifest_sha256"]
-    {
-        assert!(!text.contains(private), "{private}");
-    }
-    assert_eq!(
-        crate::facts::mssql::TABLE_MEMORY
-            .copies(&crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()),
-        crate::facts::mssql::TABLE_MEMORY.copies(&shared)
-    );
-    assert_eq!(serde_json::to_value(crate::facts::mssql::TABLE_MEMORY.copies(&snapshot)).unwrap(), before);
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::TABLE_MEMORY.copies(&shared), crate::facts::mssql::TABLE_MEMORY.copies(&snapshot));
 }
 
 #[test]

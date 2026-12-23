@@ -52,7 +52,6 @@ pub const PERFORMANCE_COUNTER_PROFILE: &str = "sqlserver-performance-counters-v2
 pub const PERFORMANCE_COUNTER_PROFILE_PROPERTY: &str = "performance_profile";
 pub const PERFORMANCE_COUNTER_CLOCK_PROPERTY: &str = "counter_observed_at";
 pub const PERFORMANCE_COUNTER_ROWS_PROPERTY: &str = "native_counter_rows";
-pub const PERFORMANCE_COUNTER_WITHHELD_PROPERTY: &str = "performance_fields_withheld";
 
 #[derive(Clone, Copy, Debug)]
 pub enum PerformanceCounterInstances {
@@ -117,7 +116,6 @@ impl PerformanceCounterProfile {
     pub fn candidate(&self, sample: &NativeCounterSet) -> bool {
         database_performance_candidate(sample)
             || self.matches(sample)
-            || sample.properties.contains_key(PERFORMANCE_COUNTER_WITHHELD_PROPERTY)
             || sample.counters.iter().any(|counter| {
                 self.field(&counter.native_object, &counter.native_name, counter.native_instance.as_deref()).is_some()
             })

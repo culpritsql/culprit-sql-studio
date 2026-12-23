@@ -502,8 +502,7 @@ fn an_unrelated_sample_cannot_borrow_a_native_snapshot_source_or_dataset() {
 }
 
 #[test]
-fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_counters() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_a_captured_read_and_the_live_counters_beside_it() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let live = NativeCounterSet {
@@ -523,40 +522,12 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
     };
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![live]);
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read()))).unwrap();
-    let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
-    let live = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
-    assert_eq!(live.len(), 1);
-    assert_eq!(live[0].counters[0].value.integer(), Some(17));
-    let text = serde_json::to_string(&shared).unwrap();
-    for private in [
-        "original-private",
-        "private-native-group",
-        "unrelated-private-native-source",
-        "private-instance-owner",
-        "source_sha256",
-        "payload_sha256",
-    ] {
-        assert!(!text.contains(private), "{private}");
-    }
-    let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
-    assert_eq!(source.state, SourceState::Unavailable);
-    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    assert!(crate::facts::mssql::memory_clerks(&repeated).is_none());
-    assert_eq!(
-        repeated
-            .sources
-            .iter()
-            .find(|source| source.source == crate::source_id::MEMORY_CLERKS)
-            .unwrap()
-            .reason
-            .as_ref()
-            .and_then(culprit_model::LocalizedText::source)
-            .cloned(),
-        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
-    );
-    assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap());
+    let shared = crate::test_support::shared(&snapshot);
+    let live = |snapshot: &crate::SnapshotDraft| {
+        serde_json::to_value(&snapshot.pressure.as_ref().unwrap().native.resource_counters).unwrap()
+    };
+    assert_eq!(live(&shared), live(&snapshot));
+    assert_eq!(crate::facts::mssql::memory_clerks(&shared), crate::facts::mssql::memory_clerks(&snapshot));
 }
 
 #[test]
@@ -635,10 +606,10 @@ fn replay_deduplicates_exact_originals_after_json_without_merging_distinct_captu
     assert!(first.is_valid() && second.is_valid());
     let mut originals = vec![
         RecordedOperationalRead::Captured { read: Box::new(first.clone()) },
-        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") },
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") },
         RecordedOperationalRead::Captured { read: Box::new(second) },
         RecordedOperationalRead::Captured { read: Box::new(first.clone()) },
-        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.sharing_withheld") },
+        RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") },
     ];
     let before = serde_json::to_vec(&originals).unwrap();
     originals = serde_json::from_slice(&before).unwrap();

@@ -181,7 +181,7 @@ fn foreign_engine_missing_header_database_scopes_and_unknown_column_substitutes_
     }
 }
 #[test]
-fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a_current_catalog_repair() {
+fn original_receipts_reject_tampering_and_a_shared_copy_keeps_them() {
     let original = captured();
     assert!(original.is_valid());
     let refs = original.captured_references().unwrap();
@@ -199,27 +199,8 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
     )
     .unwrap();
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(matches!(crate::facts::mssql::pool_settings(&shared), Some(RecordedPoolSettingsRead::Unavailable { .. })));
-    let rendered = {
-        let snapshot = shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        let owner = roster.require(&snapshot.server.engine).unwrap();
-        crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
-    }
-    .sections
-    .section(super::owner::SECTION.id)
-    .unwrap()
-    .clone();
-    assert_eq!(rendered.header.status, SectionStatus::Unavailable);
-    assert_eq!(rendered.header.unavailable_reasons.len(), 1);
-    assert_eq!(rendered.body, Default::default());
-    let serialized = serde_json::to_string(&snapshot).unwrap();
-    assert!(serialized.contains("d0e01675-5323-4923-9c60-13eb0f9f7abc"));
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::pool_settings(&shared), crate::facts::mssql::pool_settings(&snapshot));
 }
 
 fn member_database(server: &str) -> culprit_model::identity::DatabaseIdentity {

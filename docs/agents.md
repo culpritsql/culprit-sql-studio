@@ -136,8 +136,8 @@ are not allocations attributable to the selected database or its queries. It doe
 connection. It can inspect failed or provisional attempts with no source/database identity; it reads no native result
 files and starts no database work. A provisional manifest is explicitly incomplete and cannot be retained as sealed
 saved-scan history. Sealed successful and failed attempts can be attached through the existing saved-report intake;
-these historical measurements do not describe the current scan or prove database/member continuity. Sharing
-withdraws the whole original. Regular scan/probe acquisition metrics remain a separate unavailable seam.
+these historical measurements do not describe the current scan or prove database/member continuity. Regular scan/probe
+acquisition metrics remain a separate unavailable seam.
 
 Operational analyses share one authenticated original read. Results keep native source coverage and acquisition
 clocks independently of local verification bytes. Details return at most five entries with explicit presentation

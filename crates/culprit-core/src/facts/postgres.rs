@@ -105,7 +105,7 @@ impl RequiredAnswers for PostgresFact {
     }
 
     fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
-        self.withdraw_for_sharing()
+        self.snapshot_disposition()
     }
 
     fn redact_for_sharing(

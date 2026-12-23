@@ -18,6 +18,6 @@ test("canonical interval fields preserve wide totals zero and unavailable layout
 test("native partial coverage and unavailable originals do not render stale interval quantities or a healthy zero", () => {
   const history = managedInstanceResourceReport(); history.source_state = "partial"; history.read_complete = false;
   expect(renderToStaticMarkup(<ManagedInstanceResources report={history} />)).toContain(t("ui.common.read_partial"));
-  history.source_state = "unavailable"; history.native_source = null; history.native_rows = null; history.recorded_rows = null; history.summary = t("view.mi_resources.sharing_withheld");
+  history.source_state = "unavailable"; history.native_source = null; history.native_rows = null; history.recorded_rows = null; history.summary = t("view.mi_resources.invalid");
   const html = renderToStaticMarkup(<ManagedInstanceResourceIntervals report={history} />); expect(html).not.toContain("9007199254740993"); expect(html).not.toContain(">0<"); expect(html).toContain(t("ui.dashboard.status.unavailable"));
 });

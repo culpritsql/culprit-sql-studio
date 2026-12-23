@@ -97,8 +97,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let public =
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(&scan, &roster).unwrap())
             .unwrap();
-    assert!(culprit_core::facts::mssql::memory_clerks(&public).is_none());
-    assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE_PHYSICAL_ID));
+    assert_eq!(culprit_core::facts::mssql::memory_clerks(&public), culprit_core::facts::mssql::memory_clerks(&scan));
     let mut tampered = original.clone();
     let SourceObservation::Snapshot {
         scope:

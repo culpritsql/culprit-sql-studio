@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn mixed_native_and_catalog_reasons_merge_without_losing_authority_or_changing_state() {
         let source = Source { name: "mixed-test", reads: "test", delivers: &[] };
-        let message = crate::message!("view.indexed_views.sharing_withheld");
+        let message = crate::message!("view.indexed_views.invalid");
         let mut coverage = Coverage::default();
         coverage.recorded(&source, SourceState::Collected, Some("native <raw> context".into()));
         coverage.recorded(&source, SourceState::Unavailable, message.clone());
@@ -241,7 +241,7 @@ mod tests {
     fn saved_reasons_reject_a_stale_independent_message_field_even_when_reason_is_null() {
         let raw = serde_json::json!({
             "source": "indexes", "state": "unavailable", "reason": null,
-            "reason_message": { "kind": "catalog", "key": "view.indexed_views.sharing_withheld", "arguments": {} }
+            "reason_message": { "kind": "catalog", "key": "view.indexed_views.invalid", "arguments": {} }
         });
         assert!(serde_json::from_value::<SourceOutcome>(raw).is_err());
     }

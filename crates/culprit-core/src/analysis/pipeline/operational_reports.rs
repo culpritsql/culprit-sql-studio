@@ -195,14 +195,12 @@ mod tests {
         let attach = |snapshot: &mut Snapshot| {
             crate::facts::mysql::GALERA.replace_for_test(
                 snapshot,
-                vec![RecordedOperationalRead::Unavailable {
-                    reason: culprit_model::message!("view.galera.sharing_withheld"),
-                }],
+                vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.galera.invalid") }],
             );
             crate::facts::mysql::GROUP_REPLICATION.replace_for_test(
                 snapshot,
                 vec![RecordedOperationalRead::Unavailable {
-                    reason: culprit_model::message!("view.group_replication.sharing_withheld"),
+                    reason: culprit_model::message!("view.group_replication.invalid"),
                 }],
             );
         };

@@ -3,7 +3,7 @@
 use super::{CapturedSnapshotOrigin, CapturedSnapshotPosition, CapturedSource};
 use crate::{
     DatasetFields, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext, StateSnapshotDescription,
-    capture_history::OperationalReceipt, invalid_page,
+    capture_history::OperationalReceipt, custody::canonical::CanonicalRecord, invalid_page,
 };
 use culprit_model::{CaptureIdentity, Result, StateSourceCoverage};
 use serde::{Deserialize, Serialize};
@@ -142,6 +142,20 @@ where
     pub fn captured_references(&self) -> Result<Vec<DiagnosticEvidenceRef>> {
         self.description.validate_population(&self.observations, self.read_complete)?;
         self.origin.references(&self.description, self.records(), self.read_complete)
+    }
+
+    /// Hide a field of the rows for a shared copy. `hide` tells which rows it changed.
+    pub fn hide_for_sharing(&mut self, mut hide: impl FnMut(&mut Row) -> bool) -> Result<()> {
+        let capture = &self.origin.capture.capture;
+        for (row, position) in self.observations.iter_mut().zip(&mut self.origin.positions) {
+            if hide(row) {
+                let record: Source::Record = row.clone().into();
+                let changed = CanonicalRecord::reconstruct(&self.description, capture, &record)?;
+                position.payload_sha256 = changed.payload_sha256().to_owned();
+                self.origin.shared_copy = true;
+            }
+        }
+        Ok(())
     }
 
     fn records(&self) -> impl Iterator<Item = Source::Record> + '_ {

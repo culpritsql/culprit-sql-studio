@@ -56,31 +56,9 @@ fn failed_route_history_keeps_original_clocks_unknown_identity_and_cost_qualific
     assert_eq!(snapshot.source_acquisitions_vec(), original);
 }
 #[test]
-fn sharing_withdraws_each_indivisible_input_and_reanalysis_keeps_no_hash_body_or_native_measurement() {
+fn a_shared_scan_keeps_what_reading_the_source_cost() {
     let mut snapshot = snapshot();
-    let original = original();
-    let digest = original.manifest_sha256.clone();
-    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { read: original }]);
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert!(matches!(shared.source_acquisitions_vec().as_slice(), [RecordedSourceAcquisition::Unavailable { .. }]));
-    let report = explain(&shared);
-    assert!(matches!(report.as_slice(),[HistoricalSourceOverhead::Unavailable{reason}]
-        if reason==&culprit_model::t!("view.source_overhead.sharing_withheld")));
-    let encoded = serde_json::to_string(&report).unwrap();
-    assert!(!encoded.contains(&digest));
-    assert!(!encoded.contains("2020-01-01"));
-    assert_eq!(
-        {
-            let snapshot: &crate::SnapshotDraft = &shared;
-            let roster =
-                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-            crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-        }
-        .source_acquisitions_vec(),
-        shared.source_acquisitions_vec()
-    );
+    snapshot.set_source_acquisitions(vec![RecordedSourceAcquisition::Captured { read: original() }]);
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(shared.source_acquisitions_vec(), snapshot.source_acquisitions_vec());
 }

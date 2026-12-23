@@ -42,10 +42,6 @@ file_pragmas! {
     Encoding = "encoding",
 }
 
-pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
-    matches!(scope, "file" | "database") && FilePragma::from_name(name).is_some()
-}
-
 impl FilePragma {
     pub const fn name(self) -> &'static str {
         Self::NAMES[self as usize]

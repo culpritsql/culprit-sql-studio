@@ -50,9 +50,8 @@ fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
 
 #[test]
 fn withdrawn_cdc_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_mssql::operations::cdc::unavailable(&culprit_model::message!(
-        "view.change_capture.history.sharing_withheld"
-    ));
+    let r =
+        culprit_mssql::operations::cdc::unavailable(&culprit_model::message!("view.change_capture.history.invalid"));
     assert!(r.context.is_none());
     let text = cdc(&r);
     assert!(text.contains(&r.summary));

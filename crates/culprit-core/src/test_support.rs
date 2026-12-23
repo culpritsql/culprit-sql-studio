@@ -10,6 +10,13 @@ pub(crate) fn snapshot<'a>(roster: &'a Roster, wire: &'a crate::SnapshotDraft) -
     crate::ResolvedSnapshot::resolve(wire, roster).expect("fixture snapshot engines must be admitted by its roster")
 }
 
+/// The shared copy of a snapshot, as another reader opens it.
+pub(crate) fn shared(wire: &crate::SnapshotDraft) -> crate::SnapshotDraft {
+    let roster = culprit_portable_roster::builtin_roster();
+    let copy = crate::redact::redact_snapshot_in(&snapshot(&roster, wire)).unwrap();
+    serde_json::from_slice(&serde_json::to_vec(&copy).unwrap()).unwrap()
+}
+
 pub(crate) fn plan<'a>(
     roster: &Roster,
     wire: &'a culprit_portable_roster::BuiltinPlan,

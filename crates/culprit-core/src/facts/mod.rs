@@ -375,10 +375,6 @@ impl EngineFact {
         ))
     }
 
-    pub(crate) fn is_withheld_replication_fact(&self) -> bool {
-        ask!(replication, self, |fact| fact.is_withheld_replication_fact(), false)
-    }
-
     pub(crate) fn redact_replication_for_sharing(
         &mut self,
         lookup: &culprit_model::StampLookup<'_>,

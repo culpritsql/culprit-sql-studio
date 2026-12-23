@@ -6,7 +6,7 @@ fn shared(input: &SnapshotDraft) -> SnapshotDraft {
 }
 
 #[test]
-fn shared_configuration_retains_measurements_and_declared_states_without_private_values() {
+fn a_shared_copy_keeps_every_setting_without_its_passwords() {
     let mut snapshot: SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
     let setting = |name: &str, value: &str, default: &str| culprit_model::catalog::Setting {
@@ -16,61 +16,15 @@ fn shared_configuration_retains_measurements_and_declared_states_without_private
         scope: "server".into(),
     };
     snapshot.settings = vec![
-        setting("log_output", "TABLE,FILE", "private_destination"),
-        setting("sort_buffer_size", "4MB", "2MB"),
-        setting("slow_query_log", "off", "on"),
-        setting("log_error", "/private_destination/error.log", ""),
-        setting("log_output", "TABLE,private_destination", "FILE"),
+        setting("log_error", "/var/log/mysql/error.log", ""),
+        setting("a_setting_of_a_newer_server", "TABLE,FILE", "FILE"),
+        setting("primary_conninfo", "host=replica-1 password=hunter2-canary", "password=hunter3-canary"),
     ];
     let projected = shared(&snapshot);
-    let mut expected = snapshot.settings[..3].to_vec();
-    expected[0].default_value = None;
-    assert_eq!(projected.settings, expected);
-    assert_eq!(shared(&projected).settings, expected);
-    assert!(!serde_json::to_string(&projected).unwrap().contains("private_destination"));
-}
-
-#[test]
-fn shared_settings_require_a_native_name_and_scope_before_accepting_a_measurement() {
-    let fixtures = [
-        (include_str!("../../../../../fixtures/mysql-demo.json"), "server", "max_connections"),
-        (
-            include_str!("../../../../../fixtures/mssql-demo.json"),
-            "database",
-            "query_store_options.current_storage_size_mb",
-        ),
-        (include_str!("../../../../../fixtures/postgres-demo.json"), "server", "shared_buffers"),
-        (include_str!("../../../../../fixtures/postgres-demo.json"), "session", "work_mem"),
-        (include_str!("../../../../../fixtures/postgres-demo.json"), "database", "datfrozenxid_age"),
-        (include_str!("../../../../../fixtures/yugabyte-demo.json"), "node", "yb_bnl_batch_size"),
-        (include_str!("../../../../../fixtures/yugabyte-demo.json"), "session", "work_mem"),
-        (include_str!("../../../../../fixtures/sqlite-demo.json"), "database", "page_count"),
-        (include_str!("../../../../../fixtures/yugabyte-demo.json"), "YSQL node", "yb_bnl_batch_size"),
-        (include_str!("../../../../../fixtures/sqlite-demo.json"), "file", "page_count"),
-        (include_str!("../../../../../fixtures/clickhouse-demo.json"), "server", ""),
-    ];
-    for (fixture, scope, name) in fixtures {
-        let mut input: SnapshotDraft = serde_json::from_str(fixture).unwrap();
-        let setting = |name: &str, scope: &str, value: &str| culprit_model::catalog::Setting {
-            name: name.into(),
-            value: value.into(),
-            default_value: None,
-            scope: scope.into(),
-        };
-        let expected = (!name.is_empty()).then(|| setting(name, scope, "42")).into_iter().collect::<Vec<_>>();
-        input.settings = expected.clone();
-        input.settings.extend([
-            setting("private_setting_key", scope, "733181"),
-            setting(name, "private_scope", "42"),
-            setting("private_setting_key", scope, "on"),
-            setting("application_name", scope, "733181"),
-            setting("query_store_options.private_key", "database", "42"),
-        ]);
-        let projected = shared(&input);
-        assert_eq!(projected.settings, expected, "{name}");
-        assert_eq!(shared(&projected).settings, expected, "{name}");
-        assert_eq!(input.settings.len(), expected.len() + 5);
-    }
+    assert_eq!(projected.settings[..2], snapshot.settings[..2]);
+    assert!(projected.settings[2].value.contains("host=replica-1"));
+    assert!(!serde_json::to_string(&projected).unwrap().contains("-canary"));
+    assert_eq!(shared(&projected).settings, projected.settings);
 }
 
 #[test]

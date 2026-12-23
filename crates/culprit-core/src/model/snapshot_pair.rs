@@ -185,26 +185,6 @@ impl Snapshot {
 }
 
 impl SnapshotDraft {
-    pub(crate) fn withdraw_declared_originals_for_sharing(&mut self) {
-        use crate::{ObservationBody, observation::DeclaredSample};
-
-        let mut had_suspect_page_samples = false;
-        self.observations.retain(|row| match &row.body {
-            ObservationBody::DeclaredSample(sample) => match sample {
-                DeclaredSample::SuspectPages(_) => {
-                    had_suspect_page_samples = true;
-                    false
-                }
-            },
-            _ => true,
-        });
-        let read = self.mssql_mut().and_then(|facts| facts.suspect_pages.take());
-        if let Some((source, reason)) = culprit_mssql::suspect_pages::withdraw_original(read, had_suspect_page_samples)
-        {
-            self.record_unavailable_evidence(source, reason);
-        }
-    }
-
     pub(crate) fn set_portable_workload(
         &mut self,
         workload: Option<portable_workload::Workload>,

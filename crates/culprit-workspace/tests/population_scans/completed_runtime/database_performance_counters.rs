@@ -264,50 +264,15 @@ async fn conflict_or_unconfirmed_scan_shutdown_cannot_publish_a_counter_attachme
 }
 
 #[tokio::test]
-async fn sharing_keeps_an_independent_typed_database_gap_and_the_shared_population() {
+async fn a_shared_scan_keeps_the_captured_read_and_what_it_says() {
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
     let captured = Captured::from_source("shop", source, rows).await;
     let (_home, workspace, _) = captured.workspace(with_shared_counters(), SourceShutdown::Quiescent);
     let analysis = captured.read(ScanAttachment::DATABASE_PERFORMANCE_COUNTERS).await;
     let report = attach(&workspace, "shop", ScanAttachment::DATABASE_PERFORMANCE_COUNTERS, analysis).await.unwrap();
-    let roster = workspace.roster();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        culprit_core::facts::mssql::database_performance_counters(&shared),
-        Some(RecordedOperationalRead::Unavailable { .. })
-    ));
-    let reparsed: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    let replay = culprit_core::analysis::analyze_admitted(reparsed, &[], roster, owner).unwrap();
-    assert_eq!(replay.sections.performance_counters().unwrap().len(), 2);
-    assert_eq!(replay.sections.performance_counters().unwrap()[0].population, Population::SharedServer);
-    assert_eq!(replay.sections.performance_counters().unwrap()[0].source_state, Some(SourceState::Collected));
-    assert_eq!(selected(&replay).population, Population::SelectedDatabase);
-    assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));
-    assert!(selected(&replay).context.is_none() && selected(&replay).native_database_id.is_none());
-    assert!(selected(&replay).entries.is_empty());
-    let text = serde_json::to_string(&shared).unwrap();
-    for private in [
-        "private-database-guid-canary",
-        "private-fork-guid-canary",
-        "private-file-guid-canary",
-        "private-process-canary",
-        "private-member-canary",
-    ] {
-        assert!(!text.contains(private), "{private}");
-    }
-    assert_eq!(
-        culprit_core::facts::mssql::database_performance_counters(
-            &culprit_core::redact::redact_snapshot_in(
-                &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap()
-            )
-            .unwrap()
-        ),
-        culprit_core::facts::mssql::database_performance_counters(&shared),
-    );
+    let shared = shared_replay(&workspace, &report);
+    assert_same_section(shared.sections.performance_counters(), report.sections.performance_counters());
+    assert_eq!(original(&shared), original(&report));
 }
 
 #[tokio::test]
@@ -354,7 +319,7 @@ async fn cancelled_local_verification_or_foreign_capture_receipt_cannot_open_the
 }
 
 #[tokio::test]
-async fn saved_common_inputs_replay_independently_of_selected_database_counters_and_withdraw_on_sharing() {
+async fn saved_common_inputs_replay_independently_of_selected_database_counters_and_survive_sharing() {
     use crate::capture_fixtures::performance_counters::common::CommonPerformanceCounterCase;
     use crate::capture_fixtures::performance_counters::common::common_performance_counter_evidence;
     let (source, rows) = database_performance_counter_evidence(Case::Exact);
@@ -395,15 +360,6 @@ async fn saved_common_inputs_replay_independently_of_selected_database_counters_
     let restored = workspace.reports().at("shop", &id).unwrap();
     assert_eq!(serde_json::to_value(restored.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
     assert_eq!(state.factories.load(Ordering::SeqCst), 1, "offline replay does not open a provider");
-    let roster = workspace.roster();
-    let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    let shared_snapshot = culprit_core::redact::redact_snapshot_in(
-        &culprit_core::ResolvedSnapshot::open(&restored.snapshot, roster, owner).unwrap(),
-    )
-    .unwrap();
-    let replay = culprit_core::analysis::analyze_admitted(shared_snapshot, &[], roster, owner).unwrap();
-    assert!(replay.sections.performance_counters().unwrap()[0].fields_withheld);
-    assert!(replay.sections.performance_counters().unwrap()[0].entries.is_empty());
-    assert_eq!(selected(&replay).source_state, Some(SourceState::Unavailable));
-    assert!(selected(&replay).entries.is_empty());
+    let shared = shared_replay(&workspace, &restored);
+    assert_eq!(serde_json::to_value(shared.sections.performance_counters().unwrap_or_default()).unwrap(), expected);
 }

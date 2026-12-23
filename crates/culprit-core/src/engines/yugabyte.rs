@@ -209,11 +209,7 @@ impl super::NativeScan for Yugabyte {
         crate::source_id::bind_scan_sources!(culprit_yugabyte_knowledge::scan_sources::SCAN_SOURCES)
     }
 }
-impl super::NativeSourceVocabulary for Yugabyte {
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_yugabyte_knowledge::settings::recognizes_public_setting(scope, name)
-    }
-}
+impl super::NativeSourceVocabulary for Yugabyte {}
 
 impl super::NativeReplication for Yugabyte {
     fn lag_advice(&self) -> culprit_checks::replica_lag::NativeAdvice {

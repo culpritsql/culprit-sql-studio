@@ -53,7 +53,7 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
     report.source_state = SourceState::Unavailable;
     assert!(super::value(&report, granted_policy())["intervals"].as_array().unwrap().is_empty());
     let report = culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
-        "view.mi_resources.sharing_withheld"
+        "view.mi_resources.invalid"
     ));
     let value = super::value(&report, granted_policy());
     assert!(value["native_rows"].is_null());

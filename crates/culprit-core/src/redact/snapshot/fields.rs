@@ -137,9 +137,7 @@ impl SnapshotShare<'_, '_> {
                 *sizes = named.filter_map(|(original, shared)| Some((shared, sizes.remove(&original)?))).collect();
             }
         }
-        redact_catalog_settings(settings, profile, |scope, name| {
-            self.vocabulary.recognizes_public_setting(scope, name)
-        });
+        redact_catalog_settings(settings);
 
         for wait in waits {
             self.waits.redact_stat(wait);

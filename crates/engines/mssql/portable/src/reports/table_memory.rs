@@ -9,7 +9,7 @@ use ts_rs::TS;
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 #[ts(export)]
 pub struct TableMemoryReport<NativeContext> {
-    /// One indivisible original scope/target/clock; sharing withdraws it rather than manufacturing a masked owner.
+    /// One indivisible original scope/target/clock.
     pub original: Option<TableMemoryOrigin<NativeContext>>,
     pub source: SourceOutcome,
     pub read_complete: bool,

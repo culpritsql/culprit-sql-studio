@@ -6,6 +6,6 @@ import type { TableMemoryOrigin } from "./TableMemoryOrigin";
 
 export type TableMemoryReport<NativeContext> = { 
 /**
- * One indivisible original scope/target/clock; sharing withdraws it rather than manufacturing a masked owner.
+ * One indivisible original scope/target/clock.
  */
 original: TableMemoryOrigin<NativeContext> | null, source: SourceOutcome, read_complete: boolean, native_rows: number | null, observed_rows: number, title: ReportText, summary: string, metrics: Array<Metric>, limitations: Array<string>, };

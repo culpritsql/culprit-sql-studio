@@ -669,7 +669,6 @@ fn export_protocol_declarations() {
     provider_observation::ProviderReadDisposition::export(&config).unwrap();
     provider_observation::ProviderReaderSummary::<()>::export(&config).unwrap();
     provider_observation::ProviderAcquisitionSummary::<()>::export(&config).unwrap();
-    provider_observation::RecordedProviderAcquisition::<()>::export(&config).unwrap();
     provider_observation::ProviderAcquisitionReport::<()>::export(&config).unwrap();
     provider_observation::ObservedProbeAttempt::<()>::export(&config).unwrap();
     provider_observation::ObservedScanAttempt::<(), ()>::export(&config).unwrap();

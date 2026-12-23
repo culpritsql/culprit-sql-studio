@@ -560,8 +560,7 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
 }
 
 #[test]
-fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preserving_other_replication_history() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_the_hyperscale_replicas_and_the_read_they_come_from() {
     let mut context = native_context(culprit_portable_roster::engine_ids::MSSQL);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let local = "91487244-730d-4b83-8e49-d482241c7288";
@@ -607,25 +606,13 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
     };
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let redacted = shared_read(&shared);
-    assert!(redacted.is_valid());
-    assert!(redacted.context.topology_scope().is_none());
-    assert_eq!(redacted.observations.len(), 1);
-    assert!(matches!(
-        redacted.observations[0].fact,
-        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(_)))
-    ));
-    let source = redacted.sources.iter().find(|source| source.source == MSSQL_HYPERSCALE_REPLICAS_SOURCE).unwrap();
-    assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
-    assert_eq!(source.records, 0);
-    assert!(!source.complete_scope);
+    let shared = crate::test_support::shared(&original);
+    assert_eq!(shared_read(&shared), shared_read(&original));
     assert_shared_once_and_twice(&original, &shared);
 }
 
 #[test]
-fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_turning_it_into_healthy_zero() {
-    let roster = culprit_portable_roster::builtin_roster();
+fn a_shared_scan_keeps_the_progress_of_the_local_replica() {
     let mut context = native_context(culprit_portable_roster::engine_ids::MSSQL);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let replica_id = "91487244-730d-4b83-8e49-d482241c7288";
@@ -662,14 +649,8 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
     };
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let read = shared_read(&shared);
-    assert!(read.is_valid());
-    assert!(read.context.topology_scope().is_none());
-    assert!(read.observations.is_empty());
-    assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
-    assert_eq!(read.sources[0].records, 0);
-    assert!(!read.sources[0].complete_scope);
+    let shared = crate::test_support::shared(&original);
+    assert_eq!(shared_read(&shared), shared_read(&original));
     assert_shared_once_and_twice(&original, &shared);
 }
 

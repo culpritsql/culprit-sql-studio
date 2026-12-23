@@ -30,7 +30,6 @@ fn saved_report() -> Report {
         observed_counter_rows: 12,
         presented_counter_rows: 12,
         entries_limited: false,
-        fields_withheld: false,
         missing_fields: vec![Metric::text("missing field", "unknown")],
         title: culprit_model::message!("view.performance_counters.title").into(),
         summary: "partial".into(),
@@ -96,7 +95,7 @@ fn saved_counter_collection_keeps_independent_qualifications_and_withdrawn_selec
     let mut selected = report.sections.performance_counters().unwrap_or_default()[0].clone();
     selected.population = culprit_mssql_portable::reports::performance::PerformanceCounterPopulation::SelectedDatabase;
     selected.source_state = Some(SourceState::Unavailable);
-    selected.summary = culprit_model::t!("view.performance_counters.sharing_withheld");
+    selected.summary = culprit_model::t!("view.performance_counters.invalid");
     selected.source_reason = Some(culprit_model::i18n::ReportText::display_only(selected.summary.clone()));
     selected.native_observations = None;
     selected.native_counter_rows = None;

@@ -260,7 +260,7 @@ fn saved_report_populations_keep_each_native_scope_counts_bounds_and_detail_limi
 
 #[test]
 fn withdrawn_selected_population_has_explicit_scope_and_unknown_original_counts() {
-    let reason = culprit_model::message!("view.performance_counters.sharing_withheld");
+    let reason = culprit_model::message!("view.performance_counters.invalid");
     let selected = culprit_mssql::resources::performance::report::unavailable(
         PerformanceCounterPopulation::SelectedDatabase,
         &reason,

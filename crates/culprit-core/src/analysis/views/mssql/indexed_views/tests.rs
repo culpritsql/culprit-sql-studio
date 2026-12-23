@@ -216,9 +216,7 @@ fn current_table_candidate_admission_is_exact_schema_and_never_uses_saved_origin
     crate::facts::mssql::set_indexed_views(&mut snapshot, None).unwrap();
     crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
         &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
-        }],
+        vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.indexed_views.invalid") }],
     );
     assert!(permits(&snapshot, "dbo", "Revenue"));
     let duplicate = snapshot.tables[0].clone();
@@ -345,9 +343,7 @@ fn missing_index_candidates_share_current_parent_admission_with_the_advisor() {
     // A retained original is not current catalog admission, even if its names match a removed subject.
     crate::facts::mssql::INDEXED_VIEW_ORIGINALS.replace_for_test(
         &mut snapshot,
-        vec![RecordedOperationalRead::Unavailable {
-            reason: culprit_model::message!("view.indexed_views.sharing_withheld"),
-        }],
+        vec![RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.indexed_views.invalid") }],
     );
     assert!(merge_candidates(&snapshot).is_empty());
 }

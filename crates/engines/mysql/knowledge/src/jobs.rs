@@ -243,7 +243,7 @@ pub fn decode_event(row: &impl NativeEvidenceRow, database: &str) -> Result<Mysq
     let event = MysqlScheduledEvent {
         observed_at: UtcInstant::try_from(canonical_time(&text("observed_at")?)?)?,
         schema,
-        name: text("event_name")?,
+        name: culprit_model::without_secrets(&text("event_name")?).into_owned(),
         status: row.native_text("status")?.map(|value| MysqlEventStatus::from_native(&value)),
         event_type: row.native_text("event_type")?.map(|value| MysqlEventType::from_native(&value)),
         time_zone: row.native_text("time_zone")?,

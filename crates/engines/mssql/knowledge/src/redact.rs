@@ -19,11 +19,44 @@ use culprit_protocol::{CollectionStop, ObservationReadContext};
 
 use crate::memory_failures::MemoryFailureSnapshot;
 use crate::native_failures::extended_events::MssqlExtendedEventsSnapshot;
+use crate::replication::hyperscale::MssqlHyperscaleReplica;
 use crate::replication::samples::{AvailabilityReplicaSample, GeoReplicationSample};
 use crate::request_work::page_waits::{MappedPageTarget, PageTargetIdentityBasis, PageTargetScope};
 use crate::resources::instance::InstanceResourceRead;
 use crate::resources::log_rates::ConfiguredLogRateRead;
+use crate::resources::performance::{
+    DATABASE_PERFORMANCE_NAME_PROPERTY, MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, PERFORMANCE_COUNTER_CLOCK_PROPERTY,
+    PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+};
+use crate::resources::schedulers::MSSQL_SCHEDULER_FIELDS;
 use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+
+/// Whether each performance counter fits the list that Culprit reads. Other counters have checks of their own.
+pub fn valid_performance_counters(samples: &[culprit_model::native_counters::NativeCounterSet]) -> bool {
+    use crate::resources::performance::PROFILE;
+    samples.iter().filter(|sample| PROFILE.matches(sample)).all(|sample| PROFILE.validate(sample).is_ok())
+}
+
+/// What our readers write beside a counter: names, clocks, states and counts. Schedulers list their own fields.
+#[rustfmt::skip]
+const COUNTER_PROPERTIES: &[&str] = &[
+    // Memory clerks.
+    "aggregation", "memory_node_id", "name", "type",
+    // Performance counters and Resource Governor.
+    PERFORMANCE_COUNTER_CLOCK_PROPERTY, PERFORMANCE_COUNTER_PROFILE_PROPERTY, PERFORMANCE_COUNTER_ROWS_PROPERTY,
+    DATABASE_PERFORMANCE_NAME_PROPERTY, "catalog_name_matches", "catalog_visibility",
+    MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY, "resource_governor_native_rows", "resource_governor_instance_id",
+    "resource_governor_instance_epoch", "resource_governor_elastic_pool_id", "resource_governor_anchor_id",
+    "resource_governor_pool_process_epoch", "group_id", "pool_id", "resource_name",
+    // Processors.
+    "observed_at", "started_at_ticks", "sample_ms_ticks", "engine_edition", "major", "host_logical_processors",
+    "host_platform", "process_utilization", "record_ms_ticks", "statistics_started_without_offset", "system_idle",
+    "native_null_columns", "unavailable_columns",
+];
+
+pub fn known_counter_property(name: &str) -> bool {
+    COUNTER_PROPERTIES.contains(&name) || MSSQL_SCHEDULER_FIELDS.iter().any(|field| field.name == name)
+}
 
 pub fn replica_statuses(role: ReplicaRole) -> ReplicaStatuses {
     if role != ReplicaRole::Replica {
@@ -52,51 +85,21 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
     use culprit_model::catalog_key;
     const ISSUES: &[(&str, &[culprit_model::i18n::CatalogKey<'static>])] = &[
         (resources::CONFIGURED_LOG_RATES.id, &[catalog_key!("view.configured_log_rates.invalid")]),
-        (
-            resources::HYPERSCALE_LOG_COMPONENTS.id,
-            &[
-                catalog_key!("view.hyperscale_log_components.invalid"),
-                catalog_key!("view.hyperscale_log_components.sharing_withheld"),
-            ],
-        ),
+        (resources::HYPERSCALE_LOG_COMPONENTS.id, &[catalog_key!("view.hyperscale_log_components.invalid")]),
         (
             resources::PERFORMANCE_COUNTERS.id,
             &[catalog_key!("view.counter_ratios.invalid"), catalog_key!("view.performance_counters.invalid")],
         ),
-        (
-            resources::TEMPDB_METADATA_MEMORY.id,
-            &[
-                catalog_key!("view.tempdb_metadata_memory.invalid"),
-                catalog_key!("view.tempdb_metadata_memory.sharing_withheld"),
-            ],
-        ),
-        (
-            resources::MEMORY_CLERKS.id,
-            &[
-                catalog_key!("collected.memory_clerks.invalid"),
-                catalog_key!("collected.memory_clerks.sharing_withheld"),
-            ],
-        ),
+        (resources::TEMPDB_METADATA_MEMORY.id, &[catalog_key!("view.tempdb_metadata_memory.invalid")]),
+        (resources::MEMORY_CLERKS.id, &[catalog_key!("collected.memory_clerks.invalid")]),
         (
             crate::catalog::database_properties::DATABASE_PROPERTIES_SOURCE,
-            &[
-                catalog_key!("view.database_properties.invalid"),
-                catalog_key!("view.database_properties.sharing_withheld"),
-            ],
+            &[catalog_key!("view.database_properties.invalid")],
         ),
         (resources::INSTANCE_RESOURCES.id, &[catalog_key!("view.instance_resources.invalid")]),
-        (
-            crate::operations::storage::FILE_CAPACITY.name,
-            &[catalog_key!("view.storage.invalid"), catalog_key!("view.storage.sharing_withheld")],
-        ),
-        (
-            crate::suspect_pages::SOURCE,
-            &[catalog_key!("view.suspect_pages.invalid"), catalog_key!("view.suspect_pages.sharing_withheld")],
-        ),
-        (
-            crate::agent_jobs::JOBS,
-            &[catalog_key!("view.jobs.invalid"), catalog_key!("view.mssql_agent_jobs.sharing_withheld")],
-        ),
+        (crate::operations::storage::FILE_CAPACITY.name, &[catalog_key!("view.storage.invalid")]),
+        (crate::suspect_pages::SOURCE, &[catalog_key!("view.suspect_pages.invalid")]),
+        (crate::agent_jobs::JOBS, &[catalog_key!("view.jobs.invalid")]),
         (crate::plan_capture::cache::CACHED_RUNTIME_READ_SOURCE, &[catalog_key!("view.completed_spills.invalid")]),
         (query_store::COMPILATION_GATEWAYS.id, &[catalog_key!("view.compiler_admission.invalid")]),
         (query_store::QUERY_COMPILATION.id, &[catalog_key!("view.compilation.invalid")]),
@@ -160,6 +163,20 @@ pub fn visit_geo_link(sample: &GeoReplicationSample, visit: &mut dyn FnMut(Sensi
         visit(SensitiveKind::HostEndpoint, server);
     }
     if let Some(database) = &sample.partner_database {
+        visit(SensitiveKind::DatabaseName, database);
+    }
+}
+
+pub fn redact_hyperscale_replica(replica: &mut MssqlHyperscaleReplica, lookup: &StampLookup<'_>) {
+    pseudonymize(&mut replica.replica_server_name, SensitiveKind::HostEndpoint, lookup);
+    pseudonymize(&mut replica.replica_database_name, SensitiveKind::DatabaseName, lookup);
+}
+
+pub fn visit_hyperscale_replica(replica: &MssqlHyperscaleReplica, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+    if let Some(server) = &replica.replica_server_name {
+        visit(SensitiveKind::HostEndpoint, server);
+    }
+    if let Some(database) = &replica.replica_database_name {
         visit(SensitiveKind::DatabaseName, database);
     }
 }
@@ -237,30 +254,6 @@ pub fn redact_page_server_read_summary(summary: &mut PageServerReadSummary) -> R
     Ok(())
 }
 
-/// Partition memory-clerk candidates from MSSQL performance-counter sets and mask remaining counters.
-pub fn redact_mssql_resource_counters(
-    samples: Vec<culprit_model::native_counters::NativeCounterSet>,
-    profile: &culprit_model::Profile,
-    lookup: &StampLookup<'_>,
-) -> (bool, Result<Vec<culprit_model::native_counters::NativeCounterSet>>) {
-    let (clerks, counters): (Vec<_>, Vec<_>) =
-        samples.into_iter().partition(crate::resources::memory_clerks::memory_clerk_candidate);
-    let perf_profile = crate::resources::performance::profile_for_owner(profile);
-    let redacted = culprit_model::redact::redact_resource_counters(
-        counters,
-        crate::resources::performance::PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
-        |sample| match perf_profile.filter(|profile| profile.matches(sample)) {
-            Some(profile) => {
-                profile.validate(sample)?;
-                Ok(true)
-            }
-            None => Ok(false),
-        },
-        lookup,
-    );
-    (!clerks.is_empty(), redacted)
-}
-
 /// Every fact is masked here or said to be public.
 pub fn redact_snapshot_facts(
     facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
@@ -277,9 +270,7 @@ pub fn redact_snapshot_facts(
         compilations_before,
         contention_before,
     } = facts;
-    culprit_model::redact::public(plan_cache);
-    // Never shared. The snapshot has recorded the gap by now.
-    *suspect_pages = None;
+    culprit_model::redact::public((plan_cache, suspect_pages));
     if let Some(tuning) = tuning {
         redact_tuning_advice(tuning, grammar, failure_omitted, recommendation_reason_omitted);
     }

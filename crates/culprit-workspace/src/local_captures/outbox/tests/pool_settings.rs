@@ -130,8 +130,7 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     assert!(names.iter().all(|name| section.value(name).is_some()));
     let checked = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
-    let report = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
-    let pool = report.sections.section("pool_settings").unwrap();
-    assert_eq!(pool.header.status, culprit_model::SectionStatus::Unavailable);
-    assert_eq!(pool.body, Default::default());
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, owner).unwrap();
+    let pool = shared.sections.section("pool_settings").unwrap();
+    assert_eq!(serde_json::to_value(pool).unwrap(), serde_json::to_value(section).unwrap());
 }

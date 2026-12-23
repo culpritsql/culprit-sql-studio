@@ -23,9 +23,8 @@ mod answers;
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let roster = culprit_portable_roster::builtin_roster();
-    let unavailable = || RecordedOperationalRead::Unavailable {
-        reason: culprit_model::message!("view.table_memory.sharing_withheld"),
-    };
+    let unavailable =
+        || RecordedOperationalRead::Unavailable { reason: culprit_model::message!("view.table_memory.invalid") };
     let samples = vec![
         Observation::database(
             "file_capacity",

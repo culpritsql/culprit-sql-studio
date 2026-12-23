@@ -47,29 +47,19 @@ pub fn public_evidence_issues(source: &str) -> &'static [culprit_model::i18n::Ca
 }
 
 impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Actor, Original, Conflicts, Replay> {
-    pub fn withdraw_for_sharing(&mut self) -> FactShareDisposition {
+    /// Complete reads are evidence of their own. A shared report keeps them with their receipts.
+    pub fn snapshot_disposition(&self) -> FactShareDisposition {
         match self {
-            Self::SettingsRead(read) => {
-                read.withdraw_for_sharing();
-                FactShareDisposition::Keep
-            }
-            // An original actor or receipt cannot be replaced. The separately
-            // validated retention population remains available for projection.
-            Self::Retention(_) | Self::RetentionCoverage(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 6,
-                source: crate::paged_capture::POSTGRES_CLEANUP_SOURCE,
-                message: message!("core.redact.collection_omitted"),
-            },
-            Self::PostgresTransactionMetadata(_) => FactShareDisposition::DropAndRecordUnavailable {
-                order: 7,
-                source: crate::transaction_metadata::POSTGRES_TRANSACTION_METADATA_SOURCE,
-                message: message!("core.redact.collection_omitted"),
-            },
-            Self::MultixactFreezeAge(_)
+            Self::SettingsRead(_)
+            | Self::MultixactFreezeAge(_)
             | Self::TimescaleJobs { .. }
             | Self::LogFailures(_)
             | Self::MaintenanceProgressRead(_) => FactShareDisposition::Keep,
-            Self::SourceQuestion(_)
+            // The collector's rows. A scan holds the same cleanup holders in its own read.
+            Self::Retention(_)
+            | Self::RetentionCoverage(_)
+            | Self::PostgresTransactionMetadata(_)
+            | Self::SourceQuestion(_)
             | Self::ReadableSecondaryRecoveryScope
             | Self::PostgresLog(_)
             | Self::TimescaleJobState(_)
@@ -104,6 +94,7 @@ impl<Row, Focus, Actor, Original, Conflicts, Replay> PostgresFact<Row, Focus, Ac
         Row: SharedSchedulerRow,
     {
         match self {
+            Self::SettingsRead(read) => read.redact_for_sharing(),
             Self::TimescaleJobs { snapshot, read_complete } => {
                 if redact_scheduler_snapshot(snapshot, *read_complete, lookup).is_err() {
                     return FactShareDisposition::DropAndRecordUnavailable {

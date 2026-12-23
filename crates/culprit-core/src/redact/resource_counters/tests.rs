@@ -1,4 +1,4 @@
-use crate::SnapshotDraft as Snapshot;
+use crate::{SnapshotDraft as Snapshot, test_support::shared};
 use culprit_model::{
     MeasurementScope,
     coverage::{SourceOutcome, SourceState},
@@ -13,27 +13,14 @@ use culprit_mssql::resources::processor::MssqlProcessCpuPoint;
 use std::collections::BTreeMap;
 
 #[test]
-fn process_cpu_sharing_withdraws_native_identity_and_clock_qualification_without_changing_exact_values() {
+fn a_shared_scan_keeps_the_process_cpu_clock() {
     let sample: NativeCounterSet = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/process-cpu.sample.json"
     )))
     .unwrap();
-    let values = sample.counters.iter().map(|value| value.value.clone()).collect::<Vec<_>>();
     assert!(MssqlProcessCpuPoint::from_sample(&sample).is_ok());
-    let mut wrap = snapshot(vec![sample.clone()]);
-    crate::redact::stamp_snapshot_for_test(&mut wrap);
-    let stamps = wrap.redaction_stamps.unwrap();
-    let shared = culprit_model::redact::redact_resource_counters(
-        vec![sample],
-        culprit_mssql::resources::performance::PERFORMANCE_COUNTER_WITHHELD_PROPERTY,
-        |_| Ok(false),
-        &stamps.lookup(),
-    )
-    .unwrap();
-    assert_eq!(shared[0].counters.iter().map(|value| value.value.clone()).collect::<Vec<_>>(), values);
-    assert!(MssqlProcessCpuPoint::from_sample(&shared[0]).is_err());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("2020-01-01T12:00:00.5Z"));
+    assert_eq!(counters(&shared(&snapshot(vec![sample.clone()]))), Some([sample].as_slice()));
 }
 
 fn clerk() -> NativeCounterSet {
@@ -90,108 +77,48 @@ fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
     snapshot
 }
 
+fn counters(snapshot: &Snapshot) -> Option<&[NativeCounterSet]> {
+    snapshot.pressure.as_ref().unwrap().native.resource_counters.as_deref()
+}
+
 #[test]
-fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut original = snapshot(vec![clerk(), other()]);
-    crate::redact::stamp_snapshot_for_test(&mut original);
-    assert!(
-        original
-            .pressure
-            .as_ref()
-            .unwrap()
-            .native
-            .resource_counters
-            .as_ref()
-            .unwrap()
-            .iter()
-            .all(NativeCounterSet::is_valid)
-    );
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].is_valid());
-    assert_eq!(rows[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
-    assert_eq!(rows[0].counters[0].unit, CounterUnit::Count);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("clerk_private"));
+fn a_shared_scan_keeps_memory_clerks_beside_the_other_counters() {
+    let original = snapshot(vec![clerk(), other()]);
+    let shared = shared(&original);
+    assert_eq!(counters(&shared), counters(&original));
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
-    assert_eq!(source.state, SourceState::Unavailable);
-    assert_eq!(
-        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
-        Some(culprit_model::message!("collected.memory_clerks.sharing_withheld"))
-    );
-    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
-    let source_again = again.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
-    assert_eq!(
-        source_again.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
-        source.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned()
-    );
-    assert_eq!(source_again.state, SourceState::Unavailable);
-    assert_eq!(
-        serde_json::to_value(&again.pressure.as_ref().unwrap().native.resource_counters).unwrap(),
-        serde_json::to_value(&shared.pressure.as_ref().unwrap().native.resource_counters).unwrap()
-    );
-    assert!(serde_json::to_string(&original).unwrap().contains("clerk_private_name_canary"));
+    assert_eq!(source.state, SourceState::Collected);
 }
 
+/// A saved file can hold counters that no reader writes. They stay out, and each area they belong to says so.
 #[test]
-fn withheld_clerks_and_invalid_remaining_counters_report_both_gaps_on_replay() {
-    let mut invalid = other();
-    invalid.counters.push(invalid.counters[0].clone());
-    assert!(!invalid.is_valid());
-    let original = snapshot(vec![clerk(), invalid]);
-    let roster = culprit_portable_roster::builtin_roster();
-    let share = |snapshot: &Snapshot| {
-        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, snapshot)).unwrap()
-    };
-    let shared = share(&original);
-    assert!(shared.pressure.as_ref().unwrap().native.resource_counters.is_none());
-    for (source, reason) in [
-        (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.sharing_withheld")),
-        (crate::source_id::PERFORMANCE_COUNTERS, culprit_model::message!("view.counter_ratios.invalid")),
-    ] {
-        let gap = shared.sources.iter().find(|row| row.source == source).unwrap();
-        assert_eq!(gap.state, SourceState::Unavailable);
-        assert_eq!(gap.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(&reason));
+fn counters_that_are_not_valid_leave_a_gap_for_each_area() {
+    for repeated in [0, 1] {
+        let mut sets = vec![clerk(), other()];
+        let counter = sets[repeated].counters[0].clone();
+        sets[repeated].counters.push(counter);
+        assert!(!sets[repeated].is_valid());
+        let copy = shared(&snapshot(sets));
+        assert!(counters(&copy).is_none());
+        for (source, reason) in [
+            (crate::source_id::MEMORY_CLERKS, culprit_model::message!("collected.memory_clerks.invalid")),
+            (crate::source_id::PERFORMANCE_COUNTERS, culprit_model::message!("view.counter_ratios.invalid")),
+        ] {
+            let gap = copy.sources.iter().find(|row| row.source == source).unwrap();
+            assert_eq!(gap.state, SourceState::Unavailable);
+            assert_eq!(gap.reason.as_ref().and_then(culprit_model::LocalizedText::source), Some(&reason));
+        }
+        assert_eq!(serde_json::to_value(shared(&copy)).unwrap(), serde_json::to_value(&copy).unwrap());
     }
-    let again = share(&shared);
-    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&again).unwrap());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
 }
 
 #[test]
-fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_counters() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut malformed = clerk();
-    malformed.counters.push(malformed.counters[0].clone());
-    assert!(!malformed.is_valid());
-    let mut s = snapshot(vec![malformed, other()]);
-    crate::redact::stamp_snapshot_for_test(&mut s);
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &s)).unwrap();
-    assert!(!serde_json::to_string(&shared).unwrap().contains("clerk_private"));
-    let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].is_valid());
-    assert!(
-        shared
-            .sources
-            .iter()
-            .any(|source| source.source == crate::source_id::MEMORY_CLERKS && source.state == SourceState::Unavailable)
-    );
-    assert!(
-        !shared.sources.iter().any(|source| source.source == crate::source_id::PERFORMANCE_COUNTERS
-            && source.state == SourceState::Unavailable)
-    );
-}
-
-#[test]
-fn foreign_engines_do_not_partition_mssql_memory_clerks_or_withhold_mssql_topology_sources() {
+fn another_engines_scan_gets_no_gap_for_sql_servers_memory_clerks() {
     use crate::telemetry::ReplicationSnapshot;
     use culprit_model::coverage::StateSourceCoverage;
     use culprit_mssql::replication::hyperscale::MSSQL_HYPERSCALE_REPLICAS_SOURCE;
     use culprit_protocol::ObservationReadContext;
 
-    let roster = culprit_portable_roster::builtin_roster();
     let mut pg: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     pg.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![clerk(), other()]);
     pg.pressure.as_mut().unwrap().native.replication = Some(Box::new(ReplicationSnapshot {
@@ -203,8 +130,7 @@ fn foreign_engines_do_not_partition_mssql_memory_clerks_or_withhold_mssql_topolo
         sources: vec![StateSourceCoverage::not_applicable(MSSQL_HYPERSCALE_REPLICAS_SOURCE.into())],
         observations: vec![],
     }));
-    crate::redact::stamp_snapshot_for_test(&mut pg);
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &pg)).unwrap();
+    let shared = shared(&pg);
     // PostgreSQL must NOT strip the clerk-shaped NativeCounterSet or record an MSSQL memory-clerks gap.
     assert_eq!(shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap().len(), 2);
     assert!(!shared.sources.iter().any(|s| s.source == crate::source_id::MEMORY_CLERKS));

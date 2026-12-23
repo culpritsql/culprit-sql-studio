@@ -331,8 +331,7 @@ reanalysis; ordinary scans neither discover an outbox nor acquire clerks.
 `culprit scan CONNECTION --evidence-outbox DIRECTORY --hyperscale-log-components-capture OBSERVATION` attaches
 one verified component capture through that same reader and scan owner. Choose exactly one capture attachment.
 The original database incarnation must positively match the scan; the original member, clocks, rows and receipts
-remain unchanged. Saved reports replay the evidence without retaining an outbox connection. Sharing withholds
-the complete carrier and records an explicit gap.
+remain unchanged. Saved and shared reports replay the evidence without retaining an outbox connection.
 
 Selected-database properties use the existing database-settings catalog read during a scan. Selected database
 Operational captures retain the same finite point in their first-clock dispatch; other clock and authority reads
@@ -340,8 +339,7 @@ remain independent. `culprit collect evidence analyze --config FILE --range SHA2
 replays that original Operational evidence without reconnecting to the source. Health folds the same shared
 interpretation under **Selected database properties**. Native codes, descriptions, connected updateability,
 catalog read-only flag and unknown fields remain separate. Query Store enablement is not its actual capture mode;
-no property alone establishes a problem or authorizes a configuration change. Sharing deliberately withholds this
-carrier and records an explicit evidence gap.
+no property alone establishes a problem or authorizes a configuration change.
 
 Recorded diagnostic history is a separate read-only workflow. Use
 `culprit collect evidence analyze --config FILE --range SHA256 --analysis incident-history`
@@ -2299,13 +2297,13 @@ The scan's native owner settles before attachment. Saved reports reanalyze only 
 retain up to 32 independent capture revisions, refuse conflicting copies and expose any imported overflow.
 The consistency fingerprint detects changed saved bodies; it supplies no native scope or cost authority.
 The app's existing report reads show this history in a folded Health disclosure without collector credentials or
-an Outbox reader. Sharing withdraws the entire original, including its hash, clock, counters and references.
+an Outbox reader. A shared report keeps it unchanged.
 These historical observations never describe the current scan's acquisition or establish a current DB/member join.
 Normal Provider scans and connection tests now carry their own current acquisition observation. The observation
 starts before authentication and the deferred native factory, follows the existing source gate and admission
 journal, and keeps the original call result separate from actual source settlement. Saved scans retain this input
 for source-free reanalysis; failed attempts return the same typed projection directly. This is not an Outbox
-capture, seal or proof of a current database identity. Sharing withdraws the original observation as a whole.
+capture, seal or proof of a current database identity. A shared report keeps it unchanged.
 
 CLI scan/doctor/connection-test output, MCP `scan`, the app scan failure view, connection tests and the existing
 Health disclosure use the same pure projection. Historical attachments remain separate. Reader query admissions,

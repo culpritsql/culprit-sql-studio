@@ -66,7 +66,7 @@ fn terminal_native_labels_and_compact_intervals_are_bounded_escaped_and_leave_or
     assert!(!output.contains('�'));
     assert_eq!(serde_json::to_value(&report).unwrap(), original);
     let unavailable = culprit_mssql::resources::managed_instance::report::unavailable(&culprit_model::message!(
-        "view.mi_resources.sharing_withheld"
+        "view.mi_resources.invalid"
     ));
     let value = public_json(&unavailable, granted_policy());
     assert!(value["native_rows"].is_null());

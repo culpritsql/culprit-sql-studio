@@ -27,7 +27,7 @@ async function inject(page: Page, scenario: "shared" | "unavailable" | "both" = 
     copyDetail(report, fixture, "performance_counters"); report.snapshot.sources = fixture.snapshot.sources;
     setState({ report: { ...state.report, report } });
   }, { storePath: "/e2e/report-store.ts", fixturePath: "/src/test/performance-counters.ts", scenario,
-    withheld: english["view.performance_counters.sharing_withheld"] });
+    withheld: english["view.performance_counters.invalid"] });
 }
 
 test("performance counters remain folded and page exact values with missing fields kept unknown", async ({ page }) => {
@@ -66,7 +66,7 @@ test("a withdrawn selected population keeps its scope and does not change shared
   await expect(shared).toBeVisible();
   await expect(selected).toBeVisible();
   await expect(selected).toContainText(english["ui.dashboard.status.unavailable"]);
-  await expect(selected).toContainText(english["view.performance_counters.sharing_withheld"]);
+  await expect(selected).toContainText(english["view.performance_counters.invalid"]);
   await expect(selected.locator("article")).toHaveCount(0);
   await expect(selected).not.toContainText("9007199254740993");
   await shared.locator(".evidence-head").first().click();

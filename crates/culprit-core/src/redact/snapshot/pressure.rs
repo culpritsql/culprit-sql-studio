@@ -55,16 +55,13 @@ impl SnapshotShare<'_, '_> {
         );
         let Some(pressure) = &mut shared.pressure else { return };
         let Some(counters) = pressure.native.resource_counters.take() else { return };
-        let projected = self.redaction.resource_counters(counters, self.profile, self.lookup);
-        let failure = match projected.counters {
-            Ok(masked) => {
-                pressure.native.resource_counters = Some(masked);
-                None
+        match self.redaction.resource_counters(counters, self.lookup) {
+            Ok(cleaned) => pressure.native.resource_counters = Some(cleaned),
+            Err(gaps) => {
+                for gap in gaps {
+                    shared.record_unavailable_evidence(gap.source, gap.reason);
+                }
             }
-            Err(gap) => Some(gap),
-        };
-        for gap in [projected.withheld, failure].into_iter().flatten() {
-            shared.record_unavailable_evidence(gap.source, gap.reason);
         }
     }
 

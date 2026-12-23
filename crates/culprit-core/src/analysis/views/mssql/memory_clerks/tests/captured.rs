@@ -191,25 +191,12 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
 }
 
 #[test]
-fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_inputs() {
+fn a_shared_scan_keeps_captured_memory_clerks() {
     let mut snapshot = snapshot();
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = None;
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured()))).unwrap();
-    let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
-    let shared = {
-        let snapshot: &crate::SnapshotDraft = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    let report = explain_snapshot(&shared).unwrap().unwrap();
-    assert_eq!(report.header.status, SectionStatus::Unavailable);
-    assert!(report.body.entries.is_empty());
-    assert!(report.body.values.is_empty());
-    let repeated = {
-        let snapshot: &crate::SnapshotDraft = &shared;
-        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
-        crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
-    };
-    assert_eq!(explain_snapshot(&repeated).unwrap().unwrap().header.status, SectionStatus::Unavailable);
-    assert_eq!(before, serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap());
+    let shared = crate::test_support::shared(&snapshot);
+    assert_eq!(crate::facts::mssql::memory_clerks(&shared), crate::facts::mssql::memory_clerks(&snapshot));
+    let section = |snapshot| serde_json::to_value(explain_snapshot(snapshot).unwrap().unwrap()).unwrap();
+    assert_eq!(section(&shared), section(&snapshot));
 }

@@ -342,19 +342,16 @@ pub fn visit_resource_measurement_fields(
 }
 
 /// Retain counter relationships through sharing without exposing native object/instance or arbitrary properties.
+/// The engine tells which properties its readers write. The value of any other stays hidden.
 pub fn redact_resource_counters(
     mut samples: Vec<NativeCounterSet>,
-    withheld_property: &str,
-    validate_withheld: impl Fn(&NativeCounterSet) -> Result<bool>,
+    known_property: impl Fn(&str) -> bool,
     lookup: &StampLookup<'_>,
 ) -> Result<Vec<NativeCounterSet>> {
     if samples.iter().any(|sample| !sample.is_valid()) {
         return Err(CollectionStop::InvalidPage.error());
     }
     for sample in &mut samples {
-        // The values that the validation reads are gone from a copy that was shared before.
-        let already_withheld = sample.properties.get(withheld_property).is_some_and(|value| value == "true");
-        let withheld = already_withheld || validate_withheld(sample)?;
         redact_native_identity(&mut sample.identity, lookup);
         sample.identity.qualifiers = sample
             .identity
@@ -370,21 +367,11 @@ pub fn redact_resource_counters(
         )?;
         let mut properties = BTreeMap::new();
         for (key, value) in std::mem::take(&mut sample.properties) {
-            if key == withheld_property {
-                continue;
-            }
-            if properties
-                .insert(
-                    lookup.mask(SensitiveKind::PropertyKey, &key),
-                    lookup.mask(SensitiveKind::PropertyValue, &value),
-                )
-                .is_some()
-            {
+            let kind =
+                if known_property(&key) { SensitiveKind::NativeQualifierValue } else { SensitiveKind::PropertyValue };
+            if properties.insert(lookup.mask(SensitiveKind::PropertyKey, &key), lookup.mask(kind, &value)).is_some() {
                 return Err(CollectionStop::InvalidPage.error());
             }
-        }
-        if withheld {
-            properties.insert(withheld_property.into(), "true".into());
         }
         sample.properties = properties;
     }
@@ -902,33 +889,13 @@ pub fn redact_catalog_schema_names<'a>(
     }
 }
 
-pub fn redact_catalog_settings(
-    settings: &mut Vec<crate::catalog::Setting>,
-    profile: &crate::Profile,
-    recognizes_public_setting: impl Fn(&str, &str) -> bool,
-) {
-    if settings.is_empty() {
-        return;
+/// Every setting is shown. Only a password inside a value is cut.
+pub fn redact_catalog_settings(settings: &mut [crate::catalog::Setting]) {
+    for setting in settings {
+        for value in std::iter::once(&mut setting.value).chain(&mut setting.default_value) {
+            *value = crate::without_secrets(value).into_owned();
+        }
     }
-    let catalog = profile.catalog;
-    let public = |value: &str| {
-        value.is_empty()
-            || value.eq_ignore_ascii_case("on")
-            || value.eq_ignore_ascii_case("off")
-            || crate::plan::is_measurement(value.strip_prefix('-').unwrap_or(value))
-            || catalog.public_setting_states.iter().any(|state| value.eq_ignore_ascii_case(state))
-    };
-    settings.retain_mut(|setting| {
-        let server_default =
-            setting.scope == "server" && catalog.default_setting_values.iter().any(|(name, _)| *name == setting.name);
-        if !server_default && !recognizes_public_setting(&setting.scope, &setting.name) {
-            return false;
-        }
-        if setting.default_value.as_deref().is_some_and(|value| !public(value)) {
-            setting.default_value = None;
-        }
-        public(&setting.value)
-    });
 }
 
 pub fn redact_partition_parent(partition_of: &mut Option<String>, grammar: &crate::dialect::grammar::GrammarProfile) {
@@ -1040,17 +1007,19 @@ mod tests {
             }],
             ratios: Vec::new(),
             ratio_gaps: Vec::new(),
-            properties: BTreeMap::from([("owner".into(), "private-owner".into())]),
+            properties: BTreeMap::from([
+                ("owner".into(), "private-owner".into()),
+                ("source".into(), "Server=db1;Password=Sup3rS3cret".into()),
+            ]),
         };
         let stamps = stamps_for(|visit| visit_resource_counter_set(&sample, visit));
-        let redacted =
-            redact_resource_counters(vec![sample], "withheld_marker", |_| Ok(true), &stamps.lookup()).unwrap();
+        let redacted = redact_resource_counters(vec![sample], |name| name == "source", &stamps.lookup()).unwrap();
         let wire = serde_json::to_string(&redacted).unwrap();
-        for name in ["private-obj", "secret_q", "secret_v", "PrivateObject", "inst-1", "boot-1"] {
+        for name in ["private-obj", "secret_q", "secret_v", "PrivateObject", "inst-1", "boot-1", "db1"] {
             assert!(wire.contains(name), "hid {name}");
         }
         assert!(!wire.contains("private-owner"), "nobody has vouched for the value of this property");
-        assert_eq!(redacted[0].properties.get("withheld_marker").map(String::as_str), Some("true"));
+        assert!(!wire.contains("Sup3rS3cret"));
 
         let mut repl = NativeReplicationSample::new(NativeCounterSet {
             identity: NativeIdentity::new("sender-1")

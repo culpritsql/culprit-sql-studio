@@ -14,7 +14,6 @@ const WITHHELD: &[(&str, &str)] = &[
     ("sections[]", "native detail sections have no masked form"),
     ("snapshot.observations[].key", "an observation that doesn't confirm its key can hold any text there"),
     ("snapshot.observations[].identity*", "an observation that doesn't confirm its identity can hold any text there"),
-    ("snapshot.settings[]", "a setting can hold a path, a host or an account, so only known ones are shared"),
     ("snapshot.server.missing[].fix*", "a fix can name accounts and hosts"),
     ("snapshot.workload.source_label*", "the label can quote the name of a log file"),
     ("snapshot.workload.queries[].plan.raw", "the engine's own plan document"),

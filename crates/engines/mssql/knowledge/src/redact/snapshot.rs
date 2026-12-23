@@ -31,9 +31,14 @@ fn project_source(name: &mut String, labels: &mut impl SourceLabels) {
 }
 
 fn agent_jobs_disposition(valid: bool) -> FactShareDisposition {
-    let message =
-        if valid { message!("view.mssql_agent_jobs.sharing_withheld") } else { message!("view.jobs.invalid") };
-    FactShareDisposition::DropAndRecordUnavailable { order: 1, source: crate::agent_jobs::JOBS, message }
+    if valid {
+        return FactShareDisposition::Keep;
+    }
+    FactShareDisposition::DropAndRecordUnavailable {
+        order: 1,
+        source: crate::agent_jobs::JOBS,
+        message: message!("view.jobs.invalid"),
+    }
 }
 
 pub fn cached_runtime_disposition(

@@ -87,15 +87,6 @@ pub const ADVICE: SettingsRead = SettingsRead::new(&[ADVICE_NAMES]);
 pub const SELECTED: SettingsRead = SettingsRead::new(&[SCAN_NAMES, ADVICE_NAMES, COLLECTION_NAMES]);
 
 /// A selected session setting can carry a client-supplied application name.
-pub fn recognizes_public_setting(scope: &str, name: &str) -> bool {
-    match scope {
-        "server" if name == culprit_model::catalog::REPLICA_SETTING => true,
-        "server" | "session" => name != APPLICATION_NAME && SELECTED.names().any(|key| key == name),
-        "database" => name == DATABASE_FROZEN_XID_AGE,
-        _ => false,
-    }
-}
-
 const PRIMARY_MAINTENANCE_SETTINGS: &[&str] = &[
     "autovacuum",
     "autovacuum_vacuum_scale_factor",

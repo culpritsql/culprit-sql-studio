@@ -24,6 +24,7 @@ impl NativeEngineSpec for Postgres {
         retained_settings: NativeRetainedSettings,
         scan: NativeScan,
         sections: NativeSections,
+        snapshot_redaction: NativeSnapshotRedaction,
         source_scope: NativeSourceScope,
         source_vocabulary: NativeSourceVocabulary,
         statements: NativeStatementCounters,
@@ -39,7 +40,6 @@ impl NativeEngineSpec for Postgres {
         publication: NativeOperationalPublication,
         query_history: NativeQueryHistory,
         samples: NativeSamples,
-        snapshot_redaction: NativeSnapshotRedaction,
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_protocol::editor::EditorCatalogQueries> {
@@ -176,6 +176,12 @@ impl super::NativePressure for Postgres {
         counters: &culprit_model::native_counters::NativeCounterSet,
     ) -> Option<culprit_model::resources::ConnectionOutcomeProfile> {
         culprit_postgres_knowledge::connection_outcomes::profile(source, counters)
+    }
+}
+
+impl super::NativeSnapshotRedaction for Postgres {
+    fn known_counter_property(&self, name: &str) -> bool {
+        culprit_postgres_knowledge::memory::known_counter_property(name)
     }
 }
 
@@ -364,10 +370,6 @@ impl super::NativeSourceVocabulary for Postgres {
 
     fn public_evidence_issues(&self, source: &str) -> &'static [culprit_model::i18n::CatalogKey<'static>] {
         culprit_postgres_knowledge::redact::public_evidence_issues(source)
-    }
-
-    fn recognizes_public_setting(&self, scope: &str, name: &str) -> bool {
-        culprit_postgres_knowledge::settings::recognizes_public_setting(scope, name)
     }
 
     fn replica_statuses(&self, role: culprit_model::resources::ReplicaRole) -> culprit_model::redact::ReplicaStatuses {
