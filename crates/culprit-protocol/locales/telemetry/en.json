@@ -81,7 +81,6 @@
   "native_logs.not_regular_file": "Choose a regular local log file; devices, pipes and directories are not supported.",
   "native_logs.partial": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
   "native_logs.read_failed": "The supplied local log file could not be read.",
-  "native_logs.unsupported_format": "This build does not include the selected native log format.",
   "recipe_qualification.cli.about": "Measure and administer qualifications for a saved connection",
   "recipe_qualification.cli.inspect": "Show qualifications issued for this saved connection",
   "recipe_qualification.cli.revoke": "Revoke this saved connection’s recipe qualification and release its evidence pin",

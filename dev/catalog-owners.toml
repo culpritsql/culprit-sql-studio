@@ -2670,7 +2670,6 @@ keys = [
   "native_logs.not_regular_file",
   "native_logs.partial",
   "native_logs.read_failed",
-  "native_logs.unsupported_format",
 ]
 
 [owners."feature.warehouse"]

@@ -6041,7 +6041,6 @@
   "native_logs.not_regular_file": "Choose a regular local log file; devices, pipes and directories are not supported.",
   "native_logs.partial": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
   "native_logs.read_failed": "The supplied local log file could not be read.",
-  "native_logs.unsupported_format": "This build does not include the selected native log format.",
   "notify.cli.about": "Experimental: evaluate an alert batch and deliver notifications through configured sinks. Culprit does not write that batch itself",
   "notify.cli.config": "Path to the notification routes and policy configuration JSON file",
   "notify.cli.dry_run": "Evaluate deduplication transitions without dispatching HTTP deliveries",
