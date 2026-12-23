@@ -798,7 +798,9 @@ async fn owned_selection_and_route_replay_preserve_stamps_only_with_provenance_a
     let shared = culprit_core::redact::redact_finding_in(&untrusted, &admitted).unwrap();
     assert!(shared.title.contains(&file_token));
     assert!(!shared.title.contains(&forged));
-    assert!(!shared.title.contains("4729"));
+    // The token's own digits are random, so they can hold any number.
+    let around_the_token = shared.title.replace(&file_token, "");
+    assert!(!around_the_token.contains("4729"), "{around_the_token}");
 
     // 1. Workspace-owned selection, finding export, and route replay keep keyed stamps when
     //    both `_culprit_owner` and the workspace redaction key are valid.
