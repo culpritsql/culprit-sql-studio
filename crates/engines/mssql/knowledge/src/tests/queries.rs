@@ -3,7 +3,7 @@ use culprit_check_kit::{
     counter_period::CounterWindow,
     engine_policy::AnalysisPolicies,
     index_remedy::{IndexCatalog, IndexFix, IndexShape},
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
 use culprit_model::{
     DatabaseIdentity, MeasurementScope, NativeQueryIdentity, ResetMarker, Severity, SnapshotBase, WorkloadKind,
@@ -171,10 +171,12 @@ fn plan_forced(fixture: &FixtureScan, failures: f64) -> Vec<Finding> {
         }],
         hints: Vec::new(),
     };
-    let queries = fixture.native_queries::<MssqlPlanFacts>();
-    let inputs =
-        OptimizerInputs::bind(OneIndex(fixture), fixture.origin(), None, Some(&advice), &queries, fixture.plans());
-    findings(fixture, &TuningCheck::bind(inputs.unwrap()))
+    findings_prepared(fixture, |fixture| {
+        let queries = fixture.native_queries::<MssqlPlanFacts>();
+        let (catalog, origin) = (OneIndex(fixture), fixture.origin());
+        let inputs = OptimizerInputs::bind(catalog, origin, None, Some(&advice), &queries, fixture.plans());
+        run(fixture, &TuningCheck::bind(inputs.unwrap()))
+    })
 }
 
 fn forcing_fails(failures: f64) -> Vec<Finding> {
@@ -240,7 +242,7 @@ fn replaced_plan(slower: f64, total_ms: f64) -> Vec<Finding> {
         })
         .workload(|workload| workload.total_time_ms = total_ms)
         .admit();
-    findings(&fixture, &PlanRegression::bind(fixture.base()))
+    findings_prepared(&fixture, |fixture| run(fixture, &PlanRegression::bind(fixture.base())))
 }
 
 fn setting_off(queries: bool) -> Vec<Finding> {

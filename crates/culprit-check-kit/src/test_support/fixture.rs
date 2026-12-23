@@ -235,6 +235,18 @@ impl FixtureScan {
         self
     }
 
+    /// The same scan of the same owner with other shared rows.
+    pub(super) fn with_base(&self, base: SnapshotBase) -> Self {
+        Self {
+            base,
+            engine: self.engine,
+            roster: Roster::new([self.engine.spec()], &[]).unwrap(),
+            policies: self.policies.clone(),
+            contributions: self.contributions.clone(),
+            file_stamps: self.file_stamps.clone(),
+        }
+    }
+
     pub fn base(&self) -> &SnapshotBase {
         &self.base
     }

@@ -79,6 +79,11 @@ fn transaction_ids_that_vacuum_leaves_to_age_report() {
     assert_eq!(severity(transactions(500.0 * MILLION, "200000000")), Some(Severity::Medium));
     assert_eq!(severity(transactions(1_000.0 * MILLION - 1.0, "500000000")), None);
     assert_eq!(severity(transactions(1_200.0 * MILLION, "200000000")), Some(Severity::High));
+
+    // Nobody read the database's own age, so its oldest table's counts.
+    let oldest_table = healthy().table("orders", |table| table.xid_age = Some(500.0 * MILLION)).admit();
+    let check = XidAgeDiagnosis::bind(oldest_table.contributed(Vec::new()));
+    assert_eq!(severity(findings(&oldest_table, &check)), Some(Severity::Medium));
 }
 
 #[test]
@@ -108,7 +113,7 @@ fn tables_that_waste_space_or_updates_report() {
     let empty_space = |bytes, of, dead_rows| {
         let fixture = healthy()
             .table("orders", |table| {
-                (table.data_bytes, table.dead_rows) = (Some(of), dead_rows);
+                (table.data_bytes, table.total_bytes, table.dead_rows) = (Some(of), Some(of), dead_rows);
                 storage(table).bloat_bytes = Some(bytes);
             })
             .admit();

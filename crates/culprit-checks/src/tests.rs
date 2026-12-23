@@ -11,7 +11,7 @@ use culprit_model::{
 };
 
 use crate::{
-    indexes::{AdmittedCatalog, CatalogFacts, catalog::Usage},
+    indexes::{AdmittedCatalog, CatalogFacts, catalog::Usage, filter_groups::PreparedScans},
     pipeline::finalize_and_rank_findings,
 };
 
@@ -82,6 +82,12 @@ fn one_step_plan(table: &str, kind: NodeKind, change: impl FnOnce(&mut PlanNode)
         insights: None,
         view: None,
     }
+}
+
+/// The full scans of that catalog, with an index to look for on every table.
+fn prepared_scans(fixture: &FixtureScan) -> PreparedScans<'_> {
+    let catalog = admitted_catalog(fixture, 10.0);
+    PreparedScans::admit(catalog, &fixture.scan(), fixture.roster(), |_, _| true).unwrap()
 }
 
 #[test]

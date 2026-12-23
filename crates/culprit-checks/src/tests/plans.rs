@@ -2,7 +2,7 @@
 
 use culprit_check_kit::{
     plan_warnings::NativeWarnings,
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    test_support::{ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
 use culprit_model::{
     EngineId, Fix, Severity,
@@ -11,10 +11,9 @@ use culprit_model::{
     plan::{InsightArea, NoNativePlanFacts, PlanInsight, PlanRegistration, PlanWarning, PortablePlanRule},
 };
 
-use super::admitted_catalog;
+use super::prepared_scans;
 use crate::{
     indexes::{
-        filter_groups::PreparedScans,
         filtered_scan::{FilteredCheck, Measurements},
         scan_heavy::ScanHeavyCheck,
     },
@@ -40,12 +39,6 @@ fn full_scan(kept: f64, total_ms: f64, other_work: f64) -> ScanFixture {
         .other_work(other_work)
 }
 
-fn prepared<T>(fixture: &FixtureScan, check: impl FnOnce(&PreparedScans<'_>) -> T) -> T {
-    let scan = fixture.scan();
-    let catalog = admitted_catalog(fixture, 10.0);
-    check(&PreparedScans::admit(catalog, &scan, fixture.roster(), |_, _| true).unwrap())
-}
-
 /// Nothing is too large to carry in the new index, and there is no disabled index to rebuild.
 struct SmallColumns;
 
@@ -63,7 +56,9 @@ impl Measurements for SmallColumns {
 fn a_full_scan_that_an_index_would_replace_reports() {
     let filtered = |kept, total_ms, other_work| {
         let fixture = full_scan(kept, total_ms, other_work).admit();
-        prepared(&fixture, |scans| findings(&fixture, &FilteredCheck::bind(scans, fixture.policies(), SmallColumns)))
+        findings_prepared(&fixture, |fixture| {
+            run(fixture, &FilteredCheck::bind(&prepared_scans(fixture), fixture.policies(), SmallColumns))
+        })
     };
     assert_reports("filtered-scan:app.orders(status)", Severity::High, filtered(100.0, 100_000_000.0, 0.0));
 
@@ -83,7 +78,7 @@ fn a_full_scan_that_an_index_would_replace_reports() {
 fn full_reads_are_graded_by_the_time_of_the_statement_behind_them() {
     let read_in_full = |total_ms, other_work| {
         let fixture = full_scan(TABLE_ROWS, total_ms, other_work).admit();
-        prepared(&fixture, |scans| severity(findings(&fixture, &ScanHeavyCheck::bind(scans))))
+        severity(findings_prepared(&fixture, |fixture| run(fixture, &ScanHeavyCheck::bind(&prepared_scans(fixture)))))
     };
     assert_eq!(read_in_full(6_000_000.0, 0.0), Some(Severity::High));
     assert_eq!(read_in_full(5_999_999.0, 0.0), Some(Severity::Medium));

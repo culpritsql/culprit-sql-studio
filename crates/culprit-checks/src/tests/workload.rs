@@ -7,10 +7,11 @@ use culprit_check_kit::{
     query_health::{FailureSource, StatementPolicy},
     recorded_waits::IntervalHistoryPolicy,
     statistics::{StaleStatistics, StatisticsAssessment},
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
 };
 use culprit_model::{
     Counter, Fix, Severity,
+    coverage::{SourceState, sources},
     finding::Finding,
     resources::{Replica, ReplicaCondition, ReplicaRole},
     workload::{QueryCosts, StatementTemporaryWork, assessment::StatementMetric},
@@ -103,8 +104,10 @@ fn log_volume(gigabytes: f64, row_bytes: f64, share: f64) -> Vec<Finding> {
             query.costs = Some(QueryCosts { log_bytes: Some(bytes), log_share: Some(share), ..Default::default() });
         })
         .admit();
-    let catalog = admitted_catalog(&fixture, 10.0);
-    findings(&fixture, &LogVolumeDiagnosis::bind(fixture.policies(), fixture.plans(), catalog))
+    findings_prepared(&fixture, |fixture| {
+        let catalog = admitted_catalog(fixture, 10.0);
+        run(fixture, &LogVolumeDiagnosis::bind(fixture.policies(), fixture.plans(), catalog))
+    })
 }
 
 /// A statement with `share` of the database time that wrote one block to a temporary file.
@@ -129,6 +132,8 @@ pub(super) fn spill(share: f64) -> Vec<Finding> {
 fn stale_statistics(changed: f64, read_ms: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .table("orders", |table| table.modifications_since_analyze = Some(changed))
+        // This owner counts the changes of each table, not of its statistics.
+        .source(sources::STATISTICS, SourceState::NotApplicable)
         .query("lookup", LOOKUP, |query| {
             query.total_time_ms = read_ms * 10.0;
             query.mean_time_ms = query.total_time_ms / query.executions;
@@ -141,27 +146,27 @@ fn stale_statistics(changed: f64, read_ms: f64) -> Vec<Finding> {
             stale: catalog
                 .tables
                 .iter()
-                .map(|table| StaleStatistics {
-                    schema: table.schema.clone(),
-                    table: table.name.clone(),
-                    rows: table.rows.unwrap(),
-                    modifications: table.modifications_since_analyze.unwrap(),
-                    last_updated: None,
-                    names: Vec::new(),
-                    each: Vec::new(),
+                .filter_map(|table| {
+                    Some(StaleStatistics {
+                        schema: table.schema.clone(),
+                        table: table.name.clone(),
+                        rows: table.rows?,
+                        modifications: table.modifications_since_analyze?,
+                        last_updated: None,
+                        names: Vec::new(),
+                        each: Vec::new(),
+                    })
                 })
                 .collect(),
         },
         ..owner
     };
     let fixture = with_owner(fixture, owner);
-    let check = StaleStatsDiagnosis::bind(
-        admitted_catalog(&fixture, 10.0),
-        fixture.plans(),
-        fixture.policies(),
-        fixture.contributed(BTreeMap::new()),
-    );
-    findings(&fixture, &check)
+    findings_prepared(&fixture, |fixture| {
+        let checked_loads = fixture.contributed(BTreeMap::new());
+        let catalog = admitted_catalog(fixture, 10.0);
+        run(fixture, &StaleStatsDiagnosis::bind(catalog, fixture.plans(), fixture.policies(), checked_loads))
+    })
 }
 
 fn replica(change: impl FnOnce(&mut Replica)) -> Vec<Finding> {

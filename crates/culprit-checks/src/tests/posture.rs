@@ -1,4 +1,4 @@
-use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings, severity};
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, findings_prepared, run, severity};
 use culprit_model::{Environment, PostureSnapshot, Severity};
 
 use crate::posture::{self, PostureInput};
@@ -8,7 +8,9 @@ macro_rules! posture {
     ($rule:ident, $environment:ident, $field:ident: $value:expr) => {{
         let fixture = ScanFixture::healthy().with(|fields| fields.environment = Environment::$environment).admit();
         let seen = PostureSnapshot { $field: Some($value), ..Default::default() };
-        findings(&fixture, &posture::$rule::bind(PostureInput::bind(fixture.base(), Some(&seen))))
+        findings_prepared(&fixture, |fixture| {
+            run(fixture, &posture::$rule::bind(PostureInput::bind(fixture.base(), Some(&seen))))
+        })
     }};
 }
 

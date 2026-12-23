@@ -7,6 +7,7 @@ use super::*;
 fn documents() -> ScanFixture {
     ScanFixture::healthy().table("documents", |table| {
         table.rows = Some(32.0 * 1024.0);
+        table.data_bytes = Some(GB);
         table.in_row_bytes = Some(0.1 * GB);
         table.lob_bytes = Some(0.9 * GB);
     })
@@ -46,6 +47,7 @@ fn half_grew(then: f64) -> Severity {
     let half = documents().with(|fields| {
         let table = &mut fields.tables[0];
         table.rows = table.rows.map(|rows| rows / 2.0);
+        table.data_bytes = Some(0.5 * GB);
         table.in_row_bytes = Some(0.05 * GB);
         table.lob_bytes = Some(0.45 * GB);
     });

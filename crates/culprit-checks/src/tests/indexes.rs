@@ -1,6 +1,6 @@
 use culprit_check_kit::{
     settings::parse_epoch_seconds,
-    test_support::{FixtureScan, ScanFixture, assert_reports, findings, severity},
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings_prepared, run, severity},
 };
 use culprit_model::{
     Severity,
@@ -9,17 +9,16 @@ use culprit_model::{
     plan::{INDEX_KEEPS_AT_MOST, NodeKind, PortablePlan},
 };
 
-use super::{admitted_catalog, one_step_plan};
-use crate::indexes::{
-    CatalogCheck, CatalogRule, filter_groups::PreparedScans, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck,
-};
+use super::{admitted_catalog, one_step_plan, prepared_scans};
+use crate::indexes::{CatalogCheck, CatalogRule, foreign_keys::ForeignKeyCheck, scan_heavy::ScanHeavyCheck};
 
 const MB: f64 = 1024.0 * 1024.0;
 
 /// Run one catalog rule on indexes whose reads were counted for `watched_days`.
 fn catalog(fixture: ScanFixture, rule: CatalogRule, watched_days: f64) -> Vec<Finding> {
-    let fixture = fixture.admit();
-    findings(&fixture, &CatalogCheck::bind(admitted_catalog(&fixture, watched_days), rule))
+    findings_prepared(&fixture.admit(), |fixture| {
+        run(fixture, &CatalogCheck::bind(admitted_catalog(fixture, watched_days), rule))
+    })
 }
 
 /// Two indexes on the same columns, where the one to drop takes `size_bytes`.
@@ -46,16 +45,21 @@ fn customer_orders(rows: f64, deletes: f64, delete_rule: Option<&str>) -> ScanFi
 }
 
 fn foreign_key_with(rows: f64, deletes: f64, delete_rule: Option<&str>, indexes_read: bool) -> Vec<Finding> {
-    let fixture = customer_orders(rows, deletes, delete_rule).admit();
-    let catalog = admitted_catalog(&fixture, 10.0);
-    findings(&fixture, &ForeignKeyCheck::bind(catalog, |_| indexes_read, fixture.plans(), fixture.policies()))
+    foreign_keys_of(&customer_orders(rows, deletes, delete_rule).admit(), indexes_read)
 }
 
-/// A table of 50,000 rows read in full `scans` times a day, for `rows_read` rows a day.
+fn foreign_keys_of(fixture: &FixtureScan, indexes_read: bool) -> Vec<Finding> {
+    findings_prepared(fixture, |fixture| {
+        let catalog = admitted_catalog(fixture, 10.0);
+        run(fixture, &ForeignKeyCheck::bind(catalog, |_| indexes_read, fixture.plans(), fixture.policies()))
+    })
+}
+
+/// A table read in full `scans` times a day, for `rows_read` rows a day.
 fn full_scans(scans: f64, rows_read: f64) -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .table("events", |table| {
-            table.rows = Some(50_000.0);
+            table.rows = Some(rows_read / scans);
             table.seq_scans = Some(scans * 10.0);
             table.seq_rows_read = Some(rows_read * 10.0);
         })
@@ -64,9 +68,7 @@ fn full_scans(scans: f64, rows_read: f64) -> Vec<Finding> {
 }
 
 fn full_scans_of(fixture: &FixtureScan) -> Vec<Finding> {
-    let scan = fixture.scan();
-    let scans = PreparedScans::admit(admitted_catalog(fixture, 10.0), &scan, fixture.roster(), |_, _| true).unwrap();
-    findings(fixture, &ScanHeavyCheck::bind(&scans))
+    findings_prepared(fixture, |fixture| run(fixture, &ScanHeavyCheck::bind(&prepared_scans(fixture))))
 }
 
 fn unread(size_bytes: f64) -> ScanFixture {
@@ -151,9 +153,7 @@ fn a_foreign_key_slows_only_statements_an_index_would_help() {
                 query.plan = Some(full_read(kept));
             })
             .admit();
-        let catalog = admitted_catalog(&fixture, 10.0);
-        let check = ForeignKeyCheck::bind(catalog, |_| true, fixture.plans(), fixture.policies());
-        findings(&fixture, &check)[0].queries.len()
+        foreign_keys_of(&fixture, true)[0].queries.len()
     };
     assert_eq!(slowed(INDEX_KEEPS_AT_MOST), 1);
     assert_eq!(slowed(INDEX_KEEPS_AT_MOST + 0.01), 0);
@@ -207,7 +207,9 @@ fn index_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(unread), None, "an index may be there, but nobody read them");
 
     assert_eq!(severity(full_scans(49.0, 5e6)), None);
-    assert_eq!(severity(full_scans(100.0, 4.9e6)), None);
+    assert_eq!(severity(full_scans(50.0, 4.9e6)), None);
+    assert_eq!(severity(full_scans(50.0, 5e6)), Some(Low));
+    assert_eq!(severity(full_scans(101.0, 5e6)), None, "a table under 50,000 rows");
     assert_eq!(severity(full_scans(100.0, 5e6)), Some(Low));
     // Rows alone never make it worse: nothing here says how much of the database's time they take.
     assert_eq!(severity(full_scans(100_000.0, 1e12)), Some(Low));

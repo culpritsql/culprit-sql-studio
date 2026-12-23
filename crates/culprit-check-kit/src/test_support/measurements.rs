@@ -1,0 +1,146 @@
+//! A scan without one of its measurements. A rule that reads a value as zero when nobody measured it gives itself away.
+
+use std::collections::BTreeMap;
+
+use culprit_model::{Coverage, SnapshotBase, SnapshotBaseFields};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use super::FixtureScan;
+use crate::evidence::requirements::{Observation, QueryMeasure, Requirement};
+
+/// What keeps a check quiet when it is known. Without it the check may show the problem, but only as Low: how long the
+/// counters have been counting, that an index is too new to have been read, and that sessions are long although many of
+/// them start.
+pub(super) const MAY_SHOW_AS_LOW: [&str; 3] =
+    ["pressure.uptime_hours", "indexes[].created_at_latest", "the signal session-length"];
+
+/// Says which file it is, so without it the finding is about another file.
+const PART_OF_A_NAME: &str = "pressure.files[].stats_reset";
+
+/// Whether [`FixtureScan::without_each_measurement`] loses all evidence that a check requires. What an owner hands to
+/// its check beside the shared rows stays whole, and so does a value that every shared row must have.
+pub fn is_blanked(requires: &[Requirement<'_>]) -> bool {
+    requires.iter().all(|requirement| match requirement {
+        Requirement::Query(measure) => !matches!(
+            measure,
+            QueryMeasure::InternalRetries | QueryMeasure::FamiliesOrPlanCache | QueryMeasure::ParameterSpread
+        ),
+        Requirement::Observed(observation, _) => {
+            matches!(observation, Observation::SyncStatsWaits | Observation::RequestCounts)
+        }
+        Requirement::Pressure { .. }
+        | Requirement::CurrentDatabaseQueue(_)
+        | Requirement::Tables(_)
+        | Requirement::IndexCatalog
+        | Requirement::IndexHistory
+        | Requirement::ForeignKeys
+        | Requirement::Statistics
+        | Requirement::Settings
+        | Requirement::Deadlocks => true,
+        Requirement::Additional(_)
+        | Requirement::Source(_)
+        | Requirement::Posture(_)
+        | Requirement::ConfigurationApplicability
+        | Requirement::Unknown
+        | Requirement::Incomplete(_) => false,
+    })
+}
+
+/// Every place in a scan, by a path that is the same for all rows of a list and all operators of a plan.
+pub type Places = BTreeMap<String, Vec<String>>;
+
+pub fn places(value: &Value) -> Places {
+    let mut places = Places::new();
+    find(value, "", "", &mut places);
+    places
+}
+
+fn find(value: &Value, at: &str, path: &str, places: &mut Places) {
+    match value {
+        Value::Null => return,
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                let at = format!("{at}/{}", name.replace('~', "~0").replace('/', "~1"));
+                find(value, &at, &format!("{path}.{name}"), places);
+            }
+        }
+        Value::Array(rows) => {
+            let path = path.strip_suffix(".children").map_or_else(|| format!("{path}[]"), str::to_owned);
+            for (index, row) in rows.iter().enumerate() {
+                find(row, &format!("{at}/{index}"), &path, places);
+            }
+        }
+        _ => {}
+    }
+    places.entry(path.to_owned()).or_default().push(at.to_owned());
+}
+
+/// A number, a time, a yes-or-no, or a whole row or section that holds some.
+pub fn is_measured(path: &str, value: &Value) -> bool {
+    let of_a_plan = path.contains(".plan.") || path.ends_with(".plan");
+    match value {
+        Value::Null => false,
+        Value::Number(_) | Value::Bool(_) => true,
+        Value::String(text) => text.len() >= 20 && text.as_bytes()[10] == b'T' && text.ends_with('Z'),
+        Value::Object(_) | Value::Array(_) => !path.is_empty() && !of_a_plan,
+    }
+}
+
+/// `value` once without each thing it measured, in every row that has it. A value that can't say "unknown" is skipped.
+fn without_each<T: Serialize + DeserializeOwned>(value: &T) -> impl Iterator<Item = (String, T)> {
+    let whole = serde_json::to_value(value).unwrap();
+    let measured: Vec<_> =
+        places(&whole).into_iter().filter(|(path, at)| is_measured(path, whole.pointer(&at[0]).unwrap())).collect();
+    measured.into_iter().filter_map(move |(path, places)| {
+        let mut less = whole.clone();
+        for place in &places {
+            // What lies inside something that was already blanked is gone with it.
+            if let Some(value) = less.pointer_mut(place) {
+                *value = Value::Null;
+            }
+        }
+        Some((path, serde_json::from_value(less).ok()?))
+    })
+}
+
+impl FixtureScan {
+    /// This scan once without each thing its shared rows measured, and the name of what is gone.
+    pub(super) fn without_each_measurement(&self) -> Vec<(String, Self)> {
+        let with = |fields| self.with_base(SnapshotBase::assemble(fields, Coverage::default()).unwrap());
+        let mut scans = Vec::new();
+        macro_rules! blank {
+            ($($section:ident),*) => {$(
+                for (path, less) in without_each(&self.base().fields().$section) {
+                    let fields = SnapshotBaseFields { $section: less, ..self.base().fields().clone() };
+                    scans.push((format!("{}{path}", stringify!($section)), with(fields)));
+                }
+            )*};
+        }
+        blank!(
+            workload,
+            tables,
+            indexes,
+            foreign_keys,
+            statistics,
+            constraints,
+            histograms,
+            missing_indexes,
+            settings,
+            waits,
+            resources,
+            pressure,
+            query_families,
+            deadlocks
+        );
+        scans.retain(|(lost, _)| lost != PART_OF_A_NAME);
+        // A signal has no value to lose: nobody measured it when its row is missing.
+        let signals = self.base().fields().pressure.iter().flat_map(|pressure| &pressure.signals);
+        scans.extend(signals.enumerate().map(|(at, signal)| {
+            let mut fields = self.base().fields().clone();
+            fields.pressure.as_mut().unwrap().signals.remove(at);
+            (format!("the signal {}", signal.key), with(fields))
+        }));
+        scans
+    }
+}

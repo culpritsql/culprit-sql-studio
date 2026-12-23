@@ -2,17 +2,69 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-use culprit_model::{Severity, finding::Finding};
+use culprit_model::{Error, Severity, finding::Finding};
 
-use super::FixtureScan;
+use super::{FixtureScan, measurements::MAY_SHOW_AS_LOW};
 use crate::Check;
 
-/// What a check says about a scan that production would admit.
+/// What a check says about a scan that production would admit. It also gets the same scan without each thing that was
+/// measured, and may not say more about that one: a rule that reads a missing value as zero fails here.
+#[track_caller]
 pub fn findings(fixture: &FixtureScan, check: &dyn Check) -> Vec<Finding> {
-    assert!(check.declaration().applies(fixture.engine()), "{} is not for this engine", check.declaration().id);
-    let found = check.run(&fixture.scan()).unwrap();
-    fixture.roster().admit_value(&found).unwrap();
-    found
+    findings_prepared(fixture, |fixture| run(fixture, check))
+}
+
+/// [`findings`] of a check that is bound to one scan's rows: `prepare` binds it again to each lesser scan.
+#[track_caller]
+pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -> Run) -> Vec<Finding> {
+    let full = prepare(fixture);
+    assert!(full.refused.is_none(), "{:?}", full.refused);
+    fixture.roster().admit_value(&full.found).unwrap();
+    let mut problems = Vec::new();
+    let mut ran = false;
+    for (lost, less) in fixture.without_each_measurement() {
+        let less = prepare(&less);
+        ran |= less.refused.is_none();
+        problems.extend(unfounded(&full, &less, &lost).map(|problem| format!("{problem} without {lost}")));
+    }
+    assert!(ran, "a check that is bound to one scan's rows is run by `findings_prepared`");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    full.found
+}
+
+/// One run of a check.
+pub struct Run {
+    found: Vec<Finding>,
+    /// Finding nothing would mean that nothing is wrong.
+    looked: bool,
+    refused: Option<Error>,
+}
+
+pub fn run(fixture: &FixtureScan, check: &dyn Check) -> Run {
+    let (scan, declaration) = (fixture.scan(), check.declaration());
+    assert!(declaration.applies(fixture.engine()), "{} is not for this engine", declaration.id);
+    match check.run(&scan) {
+        Ok(found) => Run { found, looked: declaration.can_assess_absence(&scan), refused: None },
+        Err(refused) => Run { found: Vec::new(), looked: false, refused: Some(refused) },
+    }
+}
+
+/// What a check says with less evidence that it didn't say with more. A finding that needed the evidence may leave its
+/// place to one that is no worse.
+fn unfounded(more: &Run, less: &Run, lost: &str) -> impl Iterator<Item = String> {
+    let find = |run: &Run, finding: &Finding| run.found.iter().find(|other| other.id == finding.id).cloned();
+    let left = more.found.iter().filter(|before| find(less, before).is_none()).map(|before| before.severity).max();
+    let said_more = less.found.iter().filter_map(move |now| match find(more, now) {
+        Some(before) if now.severity > before.severity => {
+            Some(format!("{} goes from {:?} to {:?}", now.id, before.severity, now.severity))
+        }
+        None if Some(now.severity) > left.max(MAY_SHOW_AS_LOW.contains(&lost).then_some(Severity::Low)) => {
+            Some(format!("{} appears, {:?}", now.id, now.severity))
+        }
+        _ => None,
+    });
+    let gone = more.found.iter().filter(move |before| less.looked && find(less, before).is_none());
+    said_more.chain(gone.map(|before| format!("{} counts as fixed", before.id)))
 }
 
 /// The check reports this one finding and nothing else. [`checks_without_a_scan`] looks for these calls.

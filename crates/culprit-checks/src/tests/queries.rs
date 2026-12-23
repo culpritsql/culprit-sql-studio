@@ -2,7 +2,7 @@ use culprit_check_kit::{
     engine_policy::PlanAnalysisPolicy,
     lock_advice::LockHolder,
     recorded_waits::{IntervalHistoryPolicy, WaitSource},
-    test_support::{ScanFixture, assert_reports, findings, severity},
+    test_support::{FixtureScan, ScanFixture, assert_reports, findings, findings_prepared, run, severity},
     workload_family::FamilyPolicy,
 };
 use culprit_model::{
@@ -65,8 +65,14 @@ fn heavy_runs(runs_a_day: f64, a_day: f64, share: f64) -> Vec<Finding> {
         })
         .other_work(total / share - total)
         .admit();
-    let (catalog, history) = (admitted_catalog(&fixture, 10.0), IntervalHistoryPolicy::NONE);
-    findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history))
+    heavy_of(&fixture)
+}
+
+fn heavy_of(fixture: &FixtureScan) -> Vec<Finding> {
+    findings_prepared(fixture, |fixture| {
+        let (catalog, history) = (admitted_catalog(fixture, 10.0), IntervalHistoryPolicy::NONE);
+        run(fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history))
+    })
 }
 
 /// A statement that waited `wait` of its `total` milliseconds a day for its client, with `share` of the database's time.
@@ -121,7 +127,13 @@ fn two_plans_in(runs: f64, slow_ms: f64, slow_runs: f64) -> Vec<Finding> {
             query.mean_time_ms = query.total_time_ms / query.executions;
         })
         .admit();
-    findings(&fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
+    parameter_sensitive(&fixture)
+}
+
+fn parameter_sensitive(fixture: &FixtureScan) -> Vec<Finding> {
+    findings_prepared(fixture, |fixture| {
+        run(fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
+    })
 }
 
 /// Runs of one statement, counted by how long they took: from so many milliseconds, to so many, how many runs.
@@ -137,7 +149,7 @@ fn run_times(buckets: &[(f64, f64, u64)]) -> Vec<Finding> {
             query.spread = Some(Spread { distributions: vec![distribution], ..Default::default() });
         })
         .admit();
-    findings(&fixture, &ParameterSensitiveDiagnosis::bind(fixture.base(), fixture.policies(), |_| Ok(None)))
+    parameter_sensitive(&fixture)
 }
 
 /// `copies` of one statement that differ in their literals.
@@ -216,6 +228,7 @@ fn documents() -> Vec<Finding> {
     let fixture = ScanFixture::healthy()
         .table("documents", |table| {
             table.rows = Some(32.0 * 1024.0);
+            table.data_bytes = Some(GB);
             table.in_row_bytes = Some(0.1 * GB);
             table.lob_bytes = Some(0.9 * GB);
         })
@@ -336,10 +349,7 @@ fn a_recent_statement_is_told_by_what_the_scans_measured() {
                 });
             })
             .admit();
-        let (catalog, history) = (admitted_catalog(&fixture, 10.0), IntervalHistoryPolicy::NONE);
-        let found =
-            findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history));
-        found[0].summary.starts_with("Its entry in ")
+        heavy_of(&fixture)[0].summary.starts_with("Its entry in ")
     };
     assert!(recent(500.0, 500_000.0));
     assert!(!recent(499.0, 500_000.0));
@@ -376,10 +386,7 @@ fn a_title_names_the_reads_from_a_thousand_a_row() {
                 query.logical_reads = Some(query.executions * 10.0 * reads);
             })
             .admit();
-        let (catalog, history) = (admitted_catalog(&fixture, 10.0), IntervalHistoryPolicy::NONE);
-        let found =
-            findings(&fixture, &HeavyDiagnosis::bind(fixture.plans(), catalog, Box::new(CountersOnly), history));
-        found[0].title.clone()
+        heavy_of(&fixture)[0].title.clone()
     };
     assert!(title(1_000.0).contains("for every row it returns"), "{}", title(1_000.0));
     assert!(!title(999.0).contains("for every row it returns"), "{}", title(999.0));
