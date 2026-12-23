@@ -4,7 +4,6 @@ use super::{
     CollectionDescription, ExecutionProfileCase, ExecutionProfileFixture, SourceReadExecutionScope, SourceReadFocus,
     TelemetryRecord, basis_with_exchange_wait, current_execution_profile_result, fixture_from_basis,
 };
-#[cfg(test)]
 use culprit_model::Counter;
 use culprit_model::plan::facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 use culprit_model::plan::{DefinitionPayload, NodeKind, PayloadUnavailable, digest};

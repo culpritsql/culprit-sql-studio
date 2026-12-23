@@ -17,7 +17,6 @@ use crate::capture_fixtures::{
     query_compilation_evidence,
 };
 use culprit_core::telemetry::NativeDataset;
-#[cfg(test)]
 use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
