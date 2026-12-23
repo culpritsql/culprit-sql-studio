@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use culprit_check_kit::{
-    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, EngineAnalysisPolicyProvider},
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy},
     query_health::{FailureSource, StatementPolicy},
     recorded_waits::IntervalHistoryPolicy,
     statistics::{StaleStatistics, StatisticsAssessment},
@@ -36,8 +36,7 @@ const LOOKUP: &str = "SELECT id, total FROM app.orders WHERE customer_id = 7";
 
 /// Policies are declared once per engine for the life of a program, so a test leaks its few bytes.
 fn with_owner(fixture: FixtureScan, owner: EngineAnalysisPolicy) -> FixtureScan {
-    let owner: &'static dyn EngineAnalysisPolicyProvider = Box::leak(Box::new(owner));
-    fixture.with_policies(AnalysisPolicies::new([owner]).unwrap())
+    fixture.with_policies(AnalysisPolicies::new([&*Box::leak(Box::new(owner))]).unwrap())
 }
 
 /// A statement that sends `rows` rows a run. The fixture's window is ten days.

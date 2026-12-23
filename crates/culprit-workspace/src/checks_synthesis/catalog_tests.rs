@@ -387,12 +387,12 @@ async fn two_configuration_reads_in_one_millisecond_keep_the_change_and_both_exa
 
 #[tokio::test]
 async fn archived_configuration_comparisons_obey_the_installed_measurement_policy() {
-    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, EngineAnalysisPolicyProvider};
+    use culprit_check_kit::engine_policy::{AnalysisPolicies, EngineAnalysisPolicy};
 
     static OWNER: culprit_model::EngineId = engine_ids::MSSQL;
     static EXCLUDING: EngineAnalysisPolicy =
         EngineAnalysisPolicy { non_config_settings: &["maxdop"], ..EngineAnalysisPolicy::default_for(&OWNER) };
-    let policies = AnalysisPolicies::new([&EXCLUDING as &'static dyn EngineAnalysisPolicyProvider]).unwrap();
+    let policies = AnalysisPolicies::new([&EXCLUDING]).unwrap();
     let pipeline = culprit_core::analysis::Pipeline::builtin().with_policies(Arc::new(policies));
     let configured = ChecksSynthesizer::new_in(
         Arc::new(pipeline),

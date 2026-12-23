@@ -330,10 +330,7 @@ mod tests {
             non_config_settings: &["custom_non_config_metric"],
             ..EngineAnalysisPolicy::default_for(&PG_ID)
         };
-        let policies = AnalysisPolicies::new([
-            &CUSTOM_PG_POLICY as &'static dyn culprit_check_kit::engine_policy::EngineAnalysisPolicyProvider
-        ])
-        .unwrap();
+        let policies = AnalysisPolicies::new([&CUSTOM_PG_POLICY]).unwrap();
 
         let custom_wait = Metric::new("Custom wait", 152_000.0, Unit::Ms).keyed("custom.total.wait.metric");
         assert_eq!(

@@ -1,6 +1,6 @@
 use crate::{
     CheckDecl, OptInCheck,
-    engine_policy::{AnalysisPolicies, PlanAnalysisPolicy},
+    engine_policy::{AnalysisPolicies, EngineAnalysisPolicy, PlanAnalysisPolicy},
 };
 use culprit_model::finding::DashboardSignalSlot;
 use culprit_model::workload::QueryStat;
@@ -133,7 +133,7 @@ pub struct Scan<'s> {
     contributions: &'s Contributions,
     file_stamps: Option<&'s culprit_model::RedactionStamps>,
     application_positions: OnceLock<Vec<usize>>,
-    plan_rules: &'static PlanAnalysisPolicy,
+    policy: Option<&'static EngineAnalysisPolicy>,
     pub(crate) opt_in_checks: &'static [OptInCheck],
 }
 
@@ -155,7 +155,7 @@ impl<'s> Scan<'s> {
             contributions,
             file_stamps: None,
             application_positions: OnceLock::new(),
-            plan_rules: policies.plan_for_engine(engine),
+            policy: policies.get(engine),
             opt_in_checks: policies.opt_in_checks(engine),
         };
         if scan.server().engine != engine.id() {
@@ -174,8 +174,13 @@ impl<'s> Scan<'s> {
         declaration.applies(self.engine, self.opt_in_checks)
     }
 
+    /// What this scan's engine answers about its own evidence, if it registered a policy.
+    pub fn policy(&self) -> Option<&'static EngineAnalysisPolicy> {
+        self.policy
+    }
+
     pub fn plan_rules(&self) -> &'static PlanAnalysisPolicy {
-        self.plan_rules
+        self.policy.map_or(&PlanAnalysisPolicy::DEFAULT, |policy| policy.plan)
     }
 
     /// Bind the admitted snapshot's projection without exposing the underlying label map to checks.
