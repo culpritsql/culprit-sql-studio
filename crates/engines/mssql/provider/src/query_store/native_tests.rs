@@ -425,17 +425,24 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     assert!(cache.counters().iter().all(culprit_model::native_counters::NativeCounterSample::is_valid));
     assert_eq!(operations.close().await, SourceShutdown::Quiescent);
     let mut wait_reader = crate::read::ReadSession::new(pool.clone(), CollectionBudget::default());
-    let native_waits = crate::waits::read(&mut wait_reader, crate::waits::Scope::Server, crate::waits::MAX_WAIT_TYPES)
-        .await
-        .map_err(crate::read::ReadError::into_error)
-        .unwrap();
+    let native_waits = culprit_mssql_knowledge::activity::reads::waits::read(
+        &mut wait_reader,
+        culprit_mssql_knowledge::activity::reads::waits::Scope::Server,
+        culprit_mssql_knowledge::activity::reads::waits::MAX_WAIT_TYPES,
+    )
+    .await
+    .map_err(crate::read::ReadError::into_error)
+    .unwrap();
     assert!(!native_waits.is_empty());
     assert!(native_waits.iter().all(|row| {
         culprit_model::ids::valid_evidence_key(&row.name)
             && row.scope == MeasurementScope::Server
             && row.counts() != Default::default()
     }));
-    let sampled = crate::pressure::sample(&mut wait_reader, crate::waits::Scope::Server, 1).await.unwrap();
+    let sampled =
+        crate::pressure::sample(&mut wait_reader, culprit_mssql_knowledge::activity::reads::waits::Scope::Server, 1)
+            .await
+            .unwrap();
     assert!(sampled.seconds >= 1.0);
     assert!(sampled.categories.iter().all(|row| row.wait_ms.is_some_and(|ms| ms.is_finite() && ms >= 0.0)));
     assert_eq!(wait_reader.close().await, SourceShutdown::Quiescent);

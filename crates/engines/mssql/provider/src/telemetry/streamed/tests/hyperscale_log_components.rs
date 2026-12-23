@@ -17,10 +17,14 @@ fn only_native_log_rate_wait_types_are_classified_for_the_new_source_question() 
         "RBIO_RG_STORAGE_CHECKPOINT",
         "RBIO_RG_MIGRATION_TARGET",
     ] {
-        assert_eq!(crate::waits::activity_wait_class(wait), Some(ActivityWaitClass::LogRateGovernance), "{wait}");
+        assert_eq!(
+            culprit_mssql_knowledge::activity::waits::activity_wait_class(wait),
+            Some(ActivityWaitClass::LogRateGovernance),
+            "{wait}"
+        );
     }
     for wait in ["WRITELOG", "PAGEIOLATCH_SH", "RBIO_RG_UNKNOWN", "LOG_RATE_GOVERNOR_FOREIGN"] {
-        assert_eq!(crate::waits::activity_wait_class(wait), None, "{wait}");
+        assert_eq!(culprit_mssql_knowledge::activity::waits::activity_wait_class(wait), None, "{wait}");
     }
 }
 

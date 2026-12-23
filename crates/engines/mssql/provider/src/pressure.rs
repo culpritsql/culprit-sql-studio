@@ -20,7 +20,7 @@ pub(crate) async fn sample<R: NativeRead>(
 }
 
 #[cfg(test)]
-use crate::{probe::Probe, waits};
+use crate::probe::Probe;
 #[cfg(test)]
 use culprit_mssql_knowledge::resources::scan_pressure::history::{HistoryRead, project_history};
 #[cfg(test)]
@@ -167,7 +167,7 @@ mod tests {
         use culprit_protocol::CollectionStop;
         for reason in [CollectionStop::TimedOut, CollectionStop::Cancelled, CollectionStop::CancellationUnconfirmed] {
             let mut reader = FakeRead::new(vec![
-                Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
+                Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 10)]),
                 Err(ReadError::Stopped(reason)),
             ]);
             let result = tokio::time::timeout(Duration::from_millis(50), sample(&mut reader, WaitScope::Database, 60))
@@ -182,9 +182,9 @@ mod tests {
         use crate::{read::ReadError, resources::test_support::FakeRead};
         use culprit_protocol::CollectionStop;
         let mut reader = FakeRead::new(vec![
-            Ok(vec![crate::waits::tests::row("WRITELOG", 10)]),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 10)]),
             Ok(vec![crate::performance::tests::row()]),
-            Ok(vec![crate::waits::tests::row("WRITELOG", 20)]),
+            Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 20)]),
             Err(ReadError::Stopped(CollectionStop::TimedOut)),
         ]);
         let error = sample(&mut reader, WaitScope::Database, 0).await.err().unwrap();

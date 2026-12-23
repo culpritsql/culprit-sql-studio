@@ -52,8 +52,8 @@ pub(super) fn native_counters(prefix: &str) -> Vec<Rec> {
 fn reader(prefix: &str) -> FakeRead {
     FakeRead::new(vec![
         Ok(vec![
-            crate::waits::tests::row("THREADPOOL", 10_000),
-            crate::waits::tests::row("RESOURCE_SEMAPHORE", 20_000),
+            culprit_mssql_knowledge::activity::reads::waits::fixture::row("THREADPOOL", 10_000),
+            culprit_mssql_knowledge::activity::reads::waits::fixture::row("RESOURCE_SEMAPHORE", 20_000),
         ]),
         Ok(native_counters(prefix)),
     ])
@@ -244,7 +244,7 @@ async fn unconfirmed_close_invalidates_both_histories_and_a_missing_counter_sour
     assert_eq!(uncertain.closed, 1);
 
     let mut partial = FakeRead::new(vec![
-        Ok(vec![crate::waits::tests::row("THREADPOOL", 1000)]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("THREADPOOL", 1000)]),
         Err(ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denied"))),
     ]);
     let history = history_from(&mut partial, false).await;

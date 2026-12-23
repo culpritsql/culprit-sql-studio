@@ -1,24 +1,15 @@
-use super::*;
+use super::{fixture::row, *};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    activity::waits::{categories, deltas, is_lock_wait_type, mechanism, totals, wait_type_category},
+    row::{Val, replace},
+    session::{ReadError, scripted::FakeRead},
+    sql_parameter::SqlParameter,
 };
 use culprit_model::{
     Counter, MeasurementScope,
     waits::{WaitClass, WaitMechanism},
 };
-use culprit_mssql_knowledge::activity::waits::mechanism;
 use culprit_protocol::CollectionStop;
-
-pub(crate) fn row(wait: &str, ms: i64) -> Rec {
-    Rec::of(&[
-        ("wait_type", Val::Text(wait.into())),
-        ("waiting_tasks_count", Val::Int(3)),
-        ("wait_time_ms", Val::Int(ms)),
-        ("signal_wait_time_ms", Val::Int(2)),
-        ("max_wait_time_ms", Val::Int(7)),
-    ])
-}
 
 #[tokio::test]
 async fn raw_counters_keep_idle_types_exact_integers_scope_and_unknown_reset_evidence() {
@@ -26,7 +17,7 @@ async fn raw_counters_keep_idle_types_exact_integers_scope_and_unknown_reset_evi
     for database in [true, false] {
         let mut reader = FakeRead::new(vec![Ok(native.clone())]);
         let scope = if database { Scope::Database } else { Scope::Server };
-        let counters = read(&mut reader, scope, 500).await.map_err(crate::read::ReadError::into_error).unwrap();
+        let counters = read(&mut reader, scope, 500).await.map_err(ReadError::into_error).unwrap();
         assert_eq!(counters.len(), 3);
         assert_eq!(counters[0].wait_time_ms.get(), 9_007_199_254_740_993);
         assert_eq!(counters[0].scope, if database { MeasurementScope::Database } else { MeasurementScope::Server });
@@ -59,15 +50,15 @@ async fn deltas_subtract_exact_counters_before_converting_to_display_numbers() {
         Ok(vec![row("WRITELOG", 9_007_199_254_740_992)]),
         Ok(vec![row("WRITELOG", 9_007_199_254_740_993)]),
     ]);
-    let before = read(&mut reader, Scope::Database, 500).await.map_err(crate::read::ReadError::into_error).unwrap();
-    let after = read(&mut reader, Scope::Database, 500).await.map_err(crate::read::ReadError::into_error).unwrap();
+    let before = read(&mut reader, Scope::Database, 500).await.map_err(ReadError::into_error).unwrap();
+    let after = read(&mut reader, Scope::Database, 500).await.map_err(ReadError::into_error).unwrap();
     assert_eq!(deltas(&before, &after).unwrap()["WRITELOG"], (1.0, 0.0, 0.0));
 }
 
 #[tokio::test]
 async fn missing_or_regressing_counters_including_idle_waits_invalidate_the_short_sample() {
     let mut reader = FakeRead::new(vec![Ok(vec![row("WRITELOG", 10), row("SLEEP_TASK", 50)])]);
-    let before = read(&mut reader, Scope::Database, 500).await.map_err(crate::read::ReadError::into_error).unwrap();
+    let before = read(&mut reader, Scope::Database, 500).await.map_err(ReadError::into_error).unwrap();
     let mut absent = before.clone();
     absent.pop();
     assert!(deltas(&before, &absent).is_err());
@@ -171,7 +162,7 @@ async fn pool_waits_share_the_exact_decoder_with_parameterized_lookahead_and_no_
     let counters = read(&mut reader, Scope::ElasticPool, 2).await.unwrap();
     assert_eq!(counters[0].scope, MeasurementScope::Pool);
     assert_eq!(reader.calls[0].limit, 3);
-    assert!(matches!(reader.calls[0].parameters[0], crate::read::Parameter::Integer(3)));
+    assert!(matches!(reader.calls[0].parameters[0], SqlParameter::Integer(3)));
     assert!(
         reader.calls[0].sql.contains("TOP (@P1)")
             && reader.calls[0].sql.contains("ORDER BY wait_type")
@@ -180,7 +171,7 @@ async fn pool_waits_share_the_exact_decoder_with_parameterized_lookahead_and_no_
     let mut reader = FakeRead::new(vec![Ok(vec![row("WRITELOG", 10), row("OTHER", 10), row("SLEEP_TASK", 10)])]);
     assert!(matches!(
         read(&mut reader, Scope::ElasticPool, 2).await,
-        Err(crate::read::ReadError::Stopped(CollectionStop::RowLimit))
+        Err(ReadError::Stopped(CollectionStop::RowLimit))
     ));
     assert_eq!(reader.calls.len(), 1);
     let mut reader = FakeRead::new(vec![]);

@@ -499,7 +499,7 @@ async fn profiled_azure_sql_settings_and_waits_bind_the_same_database_and_verify
         Ok(vec![azure_identity.clone()]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![super::super::tests::pressure(false)]),
-        Ok(vec![crate::waits::tests::row("WRITELOG", 91)]),
+        Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 91)]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![azure_identity]),
     ];

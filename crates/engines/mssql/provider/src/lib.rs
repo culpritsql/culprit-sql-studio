@@ -146,8 +146,6 @@ mod value;
 #[cfg(test)]
 mod version_store;
 #[cfg(test)]
-mod waits;
-#[cfg(test)]
 mod words;
 #[cfg(any(test, feature = "native-test-support"))]
 mod workload;

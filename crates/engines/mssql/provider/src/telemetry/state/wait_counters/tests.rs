@@ -27,8 +27,8 @@ fn replies(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![super::super::tests::clock(false, FROM)]),
         Ok(vec![
-            crate::waits::tests::row("WRITELOG", 9_007_199_254_740_993),
-            crate::waits::tests::row("SLEEP_TASK", 10),
+            culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 9_007_199_254_740_993),
+            culprit_mssql_knowledge::activity::reads::waits::fixture::row("SLEEP_TASK", 10),
         ]),
         Ok(vec![super::super::tests::clock(false, UNTIL)]),
         Ok(vec![member(edition, FINAL)]),
