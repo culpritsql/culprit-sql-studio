@@ -1,13 +1,13 @@
 mod managed_instance;
 use super::super::*;
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::ReadResult;
 use crate::resources::test_support::refusal;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    telemetry::frozen::{self, FrozenCapture},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::frozen;
+use crate::telemetry::frozen::FrozenCapture;
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     catalog::reads::settings::capture::SettingsRequest,
     resources::counter_capture::{CounterRead, CounterRows},

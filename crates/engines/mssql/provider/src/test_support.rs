@@ -4,8 +4,6 @@ use std::time::Duration;
 use tiberius::{AuthMethod, Config, EncryptionLevel};
 #[cfg(any(test, feature = "native-test-support"))]
 mod actual_plans;
-#[cfg(any(test, feature = "native-test-support"))]
-pub(crate) mod archive_rows;
 pub(crate) mod cost_receipts;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod full_scan;

@@ -5,6 +5,7 @@ use crate::row::{NativeRow, Val};
 use crate::session::ReadResult;
 use crate::session::scripted::FakeRead;
 use culprit_protocol::CollectionBudget;
+use culprit_protocol::SourceShutdown;
 
 pub fn context() -> NativeRow {
     crate::activity::reads::held::database_context::fixture::row(5)
@@ -80,4 +81,12 @@ pub fn successful() -> ActivityReader<FakeRead> {
         Ok(vec![details(42, "SELECT * FROM dbo.orders WHERE id=42")]),
         Ok(vec![context()]),
     ])
+}
+
+pub fn set_shutdown(reader: &mut ActivityReader<FakeRead>, shutdown: SourceShutdown) {
+    reader.fixture_session_mut().shutdown = shutdown;
+}
+
+pub fn closed(reader: &ActivityReader<FakeRead>) -> u32 {
+    reader.session().closed
 }

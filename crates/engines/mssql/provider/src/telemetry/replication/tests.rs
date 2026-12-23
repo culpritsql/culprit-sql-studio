@@ -87,7 +87,7 @@ pub(in crate::telemetry) async fn approved() -> FakeRead {
     let (target, partition) = (context.target, context.partition);
     let approval = crate::telemetry::scripted_profile::builtin(target, partition, context.database_writable, || true);
     let mut replies = replies(3);
-    replies.insert(3, Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    replies.insert(3, Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     FakeRead::new(replies).with_generation(1).with_binding(approval.guard().clone())
 }
 

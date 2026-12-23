@@ -1,11 +1,10 @@
-use crate::{
-    read::{NativeRead, Parameter, ReadError, ReadResult},
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    telemetry::history_tests::{authority, native_platform, pressure},
-    value::{Rec, Val},
-};
+use crate::read::{NativeRead, Parameter, ReadError, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::history_tests::{authority, native_platform, pressure};
+use crate::value::{Rec, Val};
 use culprit_model::ErrorCode;
 use culprit_mssql_knowledge::database_identity::acquisition::DatabaseAcquisition;
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;

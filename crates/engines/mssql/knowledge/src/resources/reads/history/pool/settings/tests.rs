@@ -1,12 +1,10 @@
-use super::super::test_support::{settings_layout, settings_member, settings_point};
 use super::*;
-use crate::read::SqlServerSession;
-use crate::resources::test_support::refusal;
-use crate::{
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::reads::history::pool::fixture::{settings_layout, settings_member, settings_point};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::{FakeRead, refusal};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const POINT: &str = "2020-01-01T06:00:02Z";
 async fn owner() -> Context {
@@ -15,7 +13,7 @@ async fn owner() -> Context {
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
     owner
 }
-fn replies() -> Vec<ReadResult<Vec<Rec>>> {
+fn replies() -> Vec<ReadResult<Vec<NativeRow>>> {
     vec![Ok(settings_layout()), Ok(vec![settings_point(POINT)])]
 }
 #[tokio::test]
@@ -29,11 +27,11 @@ async fn selected_native_singleton_keeps_pool_units_nullable_zero_and_configurat
     assert_eq!(read.values[0].value.as_deref(), Some("0"));
     assert_eq!(read.values[3].value, None);
     assert_eq!(
-        culprit_mssql_knowledge::resources::pool::settings::mssql_pool_setting_unit(&read.values[5].name),
+        crate::resources::pool::settings::mssql_pool_setting_unit(&read.values[5].name),
         Some("io-operations-per-second")
     );
     assert!(read.values.iter().all(|row| row.catalog.scope() == culprit_model::MeasurementScope::Pool
-        && row.nature == culprit_mssql_knowledge::query_store::options::OptionNature::Configuration
+        && row.nature == crate::query_store::options::OptionNature::Configuration
         && row.value_in_use.is_none()
         && row.is_valid()));
     assert_eq!(reader.queries(), 2);

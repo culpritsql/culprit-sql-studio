@@ -22,7 +22,7 @@ pub(crate) async fn sample<R: NativeRead>(
 #[cfg(test)]
 use crate::probe::Probe;
 #[cfg(test)]
-use culprit_mssql_knowledge::resources::scan_pressure::history::{HistoryRead, project_history};
+use culprit_mssql_knowledge::resources::scan_pressure::history::project_history;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::resources::scan_pressure::signals::{
     oldest_transaction_signal, pending_grants_signal, resource_signals, threadpool_now_signal, version_store_signal,
@@ -42,20 +42,11 @@ mod tests {
         resources::{Signal, SignalStatus},
     };
     use culprit_mssql_knowledge::resources::scan_pressure::signals::scheduling_share;
-    use std::collections::HashMap;
 
     use super::*;
+    use culprit_mssql_knowledge::scan::signals::fixture::counters;
     mod lifetimes;
     mod wait_counters;
-
-    fn counters(ple: f64) -> HashMap<String, f64> {
-        HashMap::from([
-            ("Batch Requests/sec".to_string(), 7_200_000.0),
-            ("SQL Compilations/sec".to_string(), 3_600_000.0),
-            ("SQL Re-Compilations/sec".to_string(), 0.0),
-            ("Page life expectancy".to_string(), ple),
-        ])
-    }
 
     fn signal<'a>(signals: &'a [Signal], key: &str) -> &'a Signal {
         signals.iter().find(|s| s.key == key).expect(key)
@@ -183,7 +174,7 @@ mod tests {
         use culprit_protocol::CollectionStop;
         let mut reader = FakeRead::new(vec![
             Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 10)]),
-            Ok(vec![crate::performance::tests::row()]),
+            Ok(vec![culprit_mssql_knowledge::resources::reads::performance::fixture::performance_row()]),
             Ok(vec![culprit_mssql_knowledge::activity::reads::waits::fixture::row("WRITELOG", 20)]),
             Err(ReadError::Stopped(CollectionStop::TimedOut)),
         ]);

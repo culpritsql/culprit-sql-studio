@@ -1,22 +1,17 @@
+use super::fixture::{base, expected};
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::native_counters::CounterUnit;
-use culprit_mssql_knowledge::resources::performance::resource_governor_requested_rows;
+use crate::resources::performance::resource_governor_requested_rows;
+use crate::resources::reads::performance::MAX_COUNTERS;
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::native_counters::{CounterNature, CounterUnit};
+use culprit_model::{MeasurementScope, ResetMarker};
 
-fn expected() -> instance::Context {
-    instance::observation(&instance::test_support::metadata())
-        .unwrap()
-        .context_from_epoch(&instance::test_support::epoch(100))
-        .unwrap()
-        .unwrap()
-}
-fn base() -> Rec {
-    super::super::tests::instance_row("2020-01-01T12:00:00.5Z")
-}
-fn workload(name: &str, code: i64, value: i64) -> Rec {
+mod common;
+mod detailed;
+mod locks;
+
+fn workload(name: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &base(),
         &[
@@ -32,7 +27,7 @@ fn workload(name: &str, code: i64, value: i64) -> Rec {
         ],
     )
 }
-fn pool() -> Rec {
+fn pool() -> NativeRow {
     replace(
         &workload("Active memory grants count", 65_792, 0),
         &[
@@ -110,8 +105,8 @@ async fn unknown_native_type_is_retained_without_fabricating_gauge_or_cumulative
 
 #[tokio::test]
 async fn ordinary_query_does_not_select_governor_rows_or_metadata_and_uses_the_same_type_decoder() {
-    let mut reader = FakeRead::new(vec![Ok(vec![super::super::tests::row()])]);
-    let read = super::super::read(&mut reader, MAX_COUNTERS).await.unwrap();
+    let mut reader = FakeRead::new(vec![Ok(vec![crate::resources::reads::performance::fixture::performance_row()])]);
+    let read = crate::resources::reads::performance::read(&mut reader, MAX_COUNTERS).await.unwrap();
     assert!(read.resource_governor.is_empty());
     for forbidden in ["Workload Group Stats", "Resource Pool Stats", "dm_resource_governor", "sys.dm_os_sys_info"] {
         assert!(!reader.calls[0].sql.contains(forbidden), "{forbidden}");
@@ -148,9 +143,3 @@ async fn owner_clock_masked_id_native_name_duplicate_and_row_limit_refuse_withou
         assert_eq!(reader.calls.len(), 1, "{name}");
     }
 }
-
-mod common;
-
-mod detailed;
-
-mod locks;

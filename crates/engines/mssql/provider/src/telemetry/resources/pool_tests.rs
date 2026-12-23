@@ -1,10 +1,10 @@
 use super::*;
-use crate::resources::{
-    pool::test_support::*,
-    test_support::{FakeRead, inventory_row, replace},
-};
+use crate::resources::pool::test_support::*;
+use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use culprit_model::{NativeIdentity, SharedResourceIdentity};
+use culprit_mssql_knowledge::resources::reads::history::fixture::inventory_row;
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::row;
 
 fn subject() -> CollectionSubject {
     CollectionSubject::Shared {

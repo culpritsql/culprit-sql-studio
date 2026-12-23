@@ -154,7 +154,15 @@ fn available() -> Layout {
 #[tokio::test]
 async fn one_selected_window_query_preserves_native_interval_totals_and_exact_decimal_strings() {
     let mut reader = StreamRead::new(vec![Ok(vec![first()])]);
-    let result = read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.unwrap();
+    let result = read(
+        &mut reader,
+        &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+        &available(),
+        2,
+        &owner(),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.native_rows, 1);
     assert!(!result.limited);
     assert_eq!(reader.buffered.calls.len(), 1);
@@ -188,7 +196,10 @@ async fn native_nulls_and_unsupported_columns_remain_independent_without_an_alte
         &[("avg_cpu_percent", Val::Null), ("virtual_core_count", Val::Null), ("io_bytes_written", Val::Null)],
     );
     let mut reader = StreamRead::new(vec![Ok(vec![row])]);
-    let result = read(&mut reader, &crate::resources::test_support::window(), &layout, 2, &owner()).await.unwrap();
+    let result =
+        read(&mut reader, &culprit_mssql_knowledge::resources::reads::history::fixture::window(), &layout, 2, &owner())
+            .await
+            .unwrap();
     assert_eq!(result.records[0].cpu_metric().value, None);
     assert_eq!(result.records[0].virtual_core_count, None);
     assert!(reader.buffered.calls[0].sql.contains("CAST(NULL AS nvarchar(256)) AS io_bytes_written"));
@@ -247,14 +258,32 @@ fn contradictory_or_duplicate_layout_rows_are_not_an_available_native_contract()
 async fn selected_prefix_validates_its_one_lookahead_before_retaining_a_partial_result() {
     let second = frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z");
     let mut reader = StreamRead::new(vec![Ok(vec![first(), second.clone()])]);
-    let result = read(&mut reader, &crate::resources::test_support::window(), &available(), 1, &owner()).await.unwrap();
+    let result = read(
+        &mut reader,
+        &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+        &available(),
+        1,
+        &owner(),
+    )
+    .await
+    .unwrap();
     assert!(result.limited);
     assert_eq!(result.native_rows, 2);
     assert_eq!(result.records.len(), 1);
     assert_eq!(reader.buffered.calls.len(), 1);
     let malformed = replace(&second, &[("io_request", Val::Text("-1".into()))]);
     let mut reader = StreamRead::new(vec![Ok(vec![first(), malformed])]);
-    assert!(read(&mut reader, &crate::resources::test_support::window(), &available(), 1, &owner()).await.is_err());
+    assert!(
+        read(
+            &mut reader,
+            &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+            &available(),
+            1,
+            &owner()
+        )
+        .await
+        .is_err()
+    );
 }
 #[tokio::test]
 async fn current_observer_and_historical_row_refusals_never_trigger_another_read() {
@@ -269,25 +298,61 @@ async fn current_observer_and_historical_row_refusals_never_trigger_another_read
     ] {
         let mut reader = StreamRead::new(vec![Ok(vec![replace(&first(), &changes)])]);
         assert!(
-            read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.is_err(),
+            read(
+                &mut reader,
+                &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+                &available(),
+                2,
+                &owner()
+            )
+            .await
+            .is_err(),
             "{label}"
         );
         assert_eq!(reader.buffered.calls.len(), 1, "{label}");
     }
     for rows in [vec![first(), first()], vec![frame("2020-01-01T06:00:15Z", "2020-01-01T06:00:30Z"), first()]] {
         let mut reader = StreamRead::new(vec![Ok(rows)]);
-        assert!(read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.is_err());
+        assert!(
+            read(
+                &mut reader,
+                &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+                &available(),
+                2,
+                &owner()
+            )
+            .await
+            .is_err()
+        );
     }
 }
 #[tokio::test]
 async fn empty_native_frame_preserves_a_current_observer_but_never_manufactures_a_sample() {
     let mut reader = StreamRead::new(vec![Ok(vec![empty_frame()])]);
-    let result = read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.unwrap();
+    let result = read(
+        &mut reader,
+        &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+        &available(),
+        2,
+        &owner(),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.native_rows, 0);
     assert!(result.records.is_empty());
     let contradictory = replace(&empty_frame(), &[("io_request", Val::Text("0".into()))]);
     let mut reader = StreamRead::new(vec![Ok(vec![contradictory])]);
-    assert!(read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.is_err());
+    assert!(
+        read(
+            &mut reader,
+            &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+            &available(),
+            2,
+            &owner()
+        )
+        .await
+        .is_err()
+    );
 }
 
 #[tokio::test]
@@ -299,7 +364,10 @@ async fn unsupported_cpu_column_does_not_hide_known_native_storage_or_interval_i
     assert_eq!(layout.native.cpu, MssqlCatalogAvailability::Unsupported);
     let row = replace(&first(), &[("avg_cpu_percent", Val::Null)]);
     let mut reader = StreamRead::new(vec![Ok(vec![row])]);
-    let read = read(&mut reader, &crate::resources::test_support::window(), &layout, 2, &owner()).await.unwrap();
+    let read =
+        read(&mut reader, &culprit_mssql_knowledge::resources::reads::history::fixture::window(), &layout, 2, &owner())
+            .await
+            .unwrap();
     assert_eq!(read.records[0].cpu_metric().value, None);
     assert_eq!(read.records[0].io_request.as_deref(), Some("9007199254740993"));
     assert!(reader.buffered.calls[0].sql.contains("CAST(NULL AS nvarchar(256)) AS avg_cpu_percent"));
@@ -313,8 +381,16 @@ async fn unsupported_cpu_column_does_not_hide_known_native_storage_or_interval_i
 async fn a_late_native_stream_failure_withholds_the_earlier_batch_without_a_fallback_read() {
     let mut reader = StreamRead::new(vec![Ok(vec![first()])]);
     reader.fail_after_first = true;
-    let error =
-        read(&mut reader, &crate::resources::test_support::window(), &available(), 2, &owner()).await.err().unwrap();
+    let error = read(
+        &mut reader,
+        &culprit_mssql_knowledge::resources::reads::history::fixture::window(),
+        &available(),
+        2,
+        &owner(),
+    )
+    .await
+    .err()
+    .unwrap();
     assert_eq!(CollectionStop::from_error(&error), CollectionStop::TimedOut);
     assert_eq!(reader.buffered.calls.len(), 1);
 }

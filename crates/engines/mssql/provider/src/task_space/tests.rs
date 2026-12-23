@@ -1,5 +1,5 @@
 use super::*;
-use crate::activity::memory::tests::{closed, set_shutdown};
+use culprit_mssql_knowledge::activity::reads::held::memory::fixture::{closed, set_shutdown};
 use culprit_mssql_knowledge::activity::reads::held::tempdb::fixture::{reader, replies, task};
 
 use culprit_model::SourceState;

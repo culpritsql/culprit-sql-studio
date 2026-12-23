@@ -24,7 +24,7 @@ fn log_row() -> Rec {
 }
 fn io_rows(edition: i64) -> Vec<Rec> {
     let row = replace(
-        &crate::storage_io::tests::row(),
+        &culprit_mssql_knowledge::resources::reads::storage_io::fixture::storage_io_row(),
         &[("database_id", Val::Int(7)), ("engine_edition", Val::Int(edition))],
     );
     let log = replace(&row, &[("file_id", Val::Int(2)), ("native_type", Val::Text("1".into()))]);

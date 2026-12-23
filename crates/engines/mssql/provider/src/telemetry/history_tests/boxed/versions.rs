@@ -4,6 +4,7 @@ use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_mssql_knowledge::query_store::{
     definitions::StoredDefinition, history::HistoryMetadata, reads::history::read_bodies,
 };
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::query_definitions::hydration::{
     BodyKind, BodyRequest, BodyVersion, DefinitionBody, DefinitionLookup, HistoryDefinitions,
 };

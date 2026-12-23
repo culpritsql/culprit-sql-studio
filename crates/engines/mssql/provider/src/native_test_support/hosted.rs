@@ -36,7 +36,7 @@ pub mod scripted {
         culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(edition)
     }
     pub fn instance_pressure() -> NativeRow {
-        crate::resources::test_support::instance_pressure_row()
+        culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()
     }
     pub fn activity_metadata(session: i64) -> NativeRow {
         culprit_mssql_knowledge::activity::reads::held::fixture::metadata(session)
@@ -57,10 +57,10 @@ pub mod scripted {
         culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()
     }
     pub fn schedulers_row() -> NativeRow {
-        crate::test_support::archive_rows::schedulers_row()
+        culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()
     }
     pub fn schedulers_columns() -> Vec<NativeRow> {
-        crate::schedulers::fixture_columns()
+        culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()
     }
     pub fn compilation_row() -> NativeRow {
         culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()

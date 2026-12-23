@@ -88,9 +88,9 @@ fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![crate::instance::test_support::epoch(100)]),
         Ok(vec![authority("2020-01-01T06:00:00Z")]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::status_row()]),
-        Ok(vec![crate::resources::test_support::instance_pressure_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::scan_row()]),
-        Ok(vec![crate::resources::test_support::instance_pressure_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::cdc::fixture::error_row()]),
         Ok(vec![Rec::of(&[
             ("observed_at", Val::Text("2020-01-01T06:00:01Z".into())),

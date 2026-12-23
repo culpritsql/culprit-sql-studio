@@ -1,22 +1,26 @@
-use super::test_support::*;
+use super::fixture::{latest_row, row, window};
 use super::*;
-use crate::value::Val;
-use culprit_model::{
-    MeasurementScope::{Database, Server},
-    plan::digest,
-    resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit, signal_id::DATA_IO},
-};
-use culprit_mssql_knowledge::resources::readable_history::MssqlResourceReplicaRole;
-use culprit_mssql_knowledge::resources::reads::history::fixture::{latest_row, row};
+use crate::resources::readable_history::MssqlResourceReplicaRole;
+use crate::resources::reads::latest;
+use crate::row::{Val, replace};
+use crate::scan::resources::snapshot_from;
+use crate::session::scripted::FakeRead;
+use culprit_model::MeasurementScope::{Database, Server};
+use culprit_model::plan::digest;
+use culprit_model::resources::signal_id::DATA_IO;
+use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic, ResourceUnit};
+use culprit_protocol::SourceShutdown;
 
 #[tokio::test]
 async fn native_tick_resource_bounds_match_inventory_pages_and_preserve_the_receipt() {
     let from = culprit_model::parse_utc_instant("2020-01-01T07:59:59.999999912+02:00").unwrap();
     let until = culprit_model::parse_utc_instant("2020-01-01T06:00:30.000000001Z").unwrap();
     let window = Window::new(from, until).unwrap();
-    let mut io =
-        FakeRead::new(vec![Ok(vec![super::test_support::inventory_row()]), Ok(vec![row("2020-01-01T06:00:30Z")])]);
-    let inventory = super::inventory(&mut io, &window).await.unwrap();
+    let mut io = FakeRead::new(vec![
+        Ok(vec![crate::resources::reads::history::fixture::inventory_row()]),
+        Ok(vec![row("2020-01-01T06:00:30Z")]),
+    ]);
+    let inventory = crate::resources::reads::history::inventory(&mut io, &window).await.unwrap();
     assert_eq!(inventory.history.from, from.to_rfc3339());
     assert_eq!(inventory.history.until, until.to_rfc3339());
     let samples =
@@ -25,12 +29,12 @@ async fn native_tick_resource_bounds_match_inventory_pages_and_preserve_the_rece
     assert_eq!(
         io.calls[0].parameters,
         vec![
-            Parameter::Text("2020-01-01T06:00:00.0000000Z".into()),
-            Parameter::Text("2020-01-01T06:00:30.0000001Z".into()),
+            SqlParameter::Text("2020-01-01T06:00:00.0000000Z".into()),
+            SqlParameter::Text("2020-01-01T06:00:30.0000001Z".into()),
         ]
     );
     assert_eq!(&io.calls[1].parameters[1..3], &io.calls[0].parameters[..]);
-    assert_eq!(io.calls[1].parameters[3], Parameter::Text("2020-01-01T06:00:15.0000000Z".into()));
+    assert_eq!(io.calls[1].parameters[3], SqlParameter::Text("2020-01-01T06:00:15.0000000Z".into()));
     assert!(windowed(&mut io, &window, Some("2020-01-01T06:00:15.000000001Z"), 10).await.is_err());
     assert_eq!(io.calls.len(), 2);
 }
@@ -72,7 +76,7 @@ async fn snapshot_and_export_keep_the_same_native_values_precision_and_scopes() 
     assert_eq!(snapshot_reader.calls[0].sql, sql::DATABASE.retained());
     assert_eq!(export_reader.calls[0].sql, sql::DATABASE.windowed());
     assert_eq!(export_reader.calls[0].limit, 11);
-    assert!(matches!(&export_reader.calls[0].parameters[0], Parameter::Integer(11)));
+    assert!(matches!(&export_reader.calls[0].parameters[0], SqlParameter::Integer(11)));
 }
 #[tokio::test]
 async fn unknown_metrics_do_not_become_zero_pressure_and_shared_cpu_does_not_replace_database_cpu() {
@@ -87,12 +91,12 @@ async fn unknown_metrics_do_not_become_zero_pressure_and_shared_cpu_does_not_rep
     assert_eq!(summary.data_io, Some(20.0));
     assert_eq!(summary.data_io_peak, Some(20.0));
     assert_eq!(summary.memory, None);
-    let signals = crate::pressure::resource_signals(&summary);
+    let signals = crate::resources::scan_pressure::signals::resource_signals(&summary);
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].key, DATA_IO);
     assert_eq!(samples[0].value(Metric::Cpu), Some(0.0));
     assert_eq!(samples[0].value(Metric::InstanceCpu), Some(70.0));
-    let empty = crate::pressure::resource_signals(&Summary::default());
+    let empty = crate::resources::scan_pressure::signals::resource_signals(&Summary::default());
     assert!(empty.is_empty());
 }
 #[tokio::test]
@@ -158,12 +162,12 @@ async fn latest_samples_keep_native_zero_unknown_and_future_clock_values() {
         Ok(vec![latest_row("2020-01-01T06:02:00.0000001Z")]),
         Ok(vec![]),
     ]);
-    let latest = super::latest(&mut io).await.map_err(ReadError::into_error).unwrap().unwrap();
+    let latest = crate::resources::reads::latest(&mut io).await.map_err(ReadError::into_error).unwrap().unwrap();
     assert_eq!(latest.age_seconds(), Some(15));
     assert_eq!(latest.sample.value(Metric::Cpu), Some(0.0));
-    let latest = super::latest(&mut io).await.map_err(ReadError::into_error).unwrap().unwrap();
+    let latest = crate::resources::reads::latest(&mut io).await.map_err(ReadError::into_error).unwrap().unwrap();
     assert_eq!(latest.age_seconds(), None);
-    assert!(super::latest(&mut io).await.map_err(ReadError::into_error).unwrap().is_none());
+    assert!(crate::resources::reads::latest(&mut io).await.map_err(ReadError::into_error).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -221,7 +225,7 @@ async fn incompatible_accounting_populations_keep_raw_samples_without_a_pooled_p
     let summary = Summary::from_samples(&samples);
     assert_eq!(summary.data_io, None);
     assert_eq!(summary.data_io_peak, None);
-    assert!(crate::pressure::resource_signals(&summary).is_empty());
+    assert!(crate::resources::scan_pressure::signals::resource_signals(&summary).is_empty());
 }
 
 #[test]
@@ -244,7 +248,7 @@ async fn unchanged_admission_projection_needs_no_unrequested_profile_and_cannot_
         .filter(|(name, _)| !["engine_edition", "database_edition", "replica_id"].contains(name))
         .map(|(name, value)| (name, value.clone()))
         .collect();
-    let mut io = FakeRead::new(vec![Ok(vec![crate::value::Rec::of(&fields)])]);
+    let mut io = FakeRead::new(vec![Ok(vec![crate::row::NativeRow::of(&fields)])]);
     let latest = latest(&mut io).await.unwrap().unwrap();
     assert_eq!(latest.sample.data_io_accounting, DataIoAccounting::Unknown);
     assert_eq!(latest.sample.value(Metric::DataIo), Some(20.0));

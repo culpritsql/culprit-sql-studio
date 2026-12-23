@@ -1,10 +1,14 @@
-use super::test_support::*;
+use super::fixture::row;
 use super::*;
-use crate::resources::test_support::{FakeRead, replace, window};
-use crate::value::Val;
+use crate::resources::pool::fixture::identity_row;
+use crate::resources::reads::history::fixture::window;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::Result;
 use culprit_model::resources::{ResourceMetricSample, ResourceStatistic, ResourceUnit};
 use culprit_protocol::CollectionTarget;
-fn decode_metrics(row: &Rec, pricing: PoolPricing) -> Result<Vec<ResourceMetricSample>> {
+
+fn decode_metrics(row: &NativeRow, pricing: PoolPricing) -> Result<Vec<ResourceMetricSample>> {
     Ok(PoolResourceSample::decode(row, pricing)?.into_parts().1)
 }
 
@@ -68,7 +72,7 @@ fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limit
     assert_eq!(metric("workers").statistic, ResourceStatistic::Maximum);
     assert!(metrics.iter().all(|metric| metric.period_ms.is_none()));
     let pool = SharedResourceIdentity {
-        engine: culprit_mssql_knowledge::ID,
+        engine: crate::ID,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-server"),
         native: NativeIdentity::new("fixture-pool"),
@@ -115,7 +119,7 @@ fn pool_accounting_cannot_borrow_a_member_database_hyperscale_profile() {
         ("database_edition", Val::Text("Hyperscale".into())),
         ("replica_id", Val::Text("91487244-730d-4b83-8e49-d482241c7288".into())),
     ]);
-    let (at, metrics) = PoolResourceSample::decode(&Rec::of(&fields), PoolPricing::Vcore).unwrap().into_parts();
+    let (at, metrics) = PoolResourceSample::decode(&NativeRow::of(&fields), PoolPricing::Vcore).unwrap().into_parts();
     assert_eq!(at, "2020-01-01T06:00:15.000000000Z");
     let keys: Vec<&str> = metrics.iter().map(|metric| metric.key.as_str()).collect();
     assert_eq!(

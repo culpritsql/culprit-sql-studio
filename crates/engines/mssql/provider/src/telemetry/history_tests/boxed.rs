@@ -1,17 +1,15 @@
 //! Scripted boxed/Managed Instance replies exercise the same reader, decoder, cursor and completion owner.
 //! These are adapter controls, not native Managed Instance compatibility or cost acceptance.
 use super::*;
-use crate::{
-    query_store::catalog_sql as sql,
-    read::{ReadError, ReadResult},
-    resources::test_support::instance_pressure_row,
-};
+use crate::query_store::catalog_sql as sql;
+use crate::read::{ReadError, ReadResult};
 use culprit_model::{
     ErrorCode,
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
     workload::RuntimePopulationMembership,
 };
 use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
 mod versions;
 

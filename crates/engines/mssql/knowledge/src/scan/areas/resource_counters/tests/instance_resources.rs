@@ -1,11 +1,15 @@
-use super::*;
-use crate::{
-    resources::test_support::{instance_pressure_row, replace},
-    value::Val,
-};
-use culprit_model::Counter;
+use crate::resources::instance::INSTANCE_RESOURCES_SOURCE;
+use crate::resources::reads::history::fixture::instance_pressure_row;
+use crate::resources::reads::memory_clerks::fixture::row as memory_row;
+use crate::resources::reads::schedulers::fixture::{fixture_columns, schedulers_row as scheduler_row};
+use crate::row::{Val, replace};
+use crate::scan::areas::resource_counters::collect_from;
+use crate::scan::areas::resource_counters::fixture::{state, successful};
+use crate::session::scripted::FakeRead;
+use culprit_model::{Counter, Error, ErrorCode, SourceState};
+use culprit_protocol::{CollectionStop, ObservationReadContext, SourceShutdown};
 
-fn native_shared_point(row: crate::value::Rec) -> FakeRead {
+fn native_shared_point(row: crate::row::NativeRow) -> FakeRead {
     FakeRead::new(vec![Ok(vec![memory_row()]), Ok(fixture_columns()), Ok(vec![scheduler_row()]), Ok(vec![row])])
 }
 
@@ -96,7 +100,7 @@ async fn terminal_source_work_and_unconfirmed_final_close_cannot_publish_staged_
         CollectionStop::SourceChanged,
         CollectionStop::CancellationUnconfirmed,
     ] {
-        let mut reader = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(stop))]);
+        let mut reader = FakeRead::new(vec![Err(crate::session::ReadError::Stopped(stop))]);
         let read = collect_from(&mut reader, true, true, true, None).await;
         assert!(read.counters.is_none() && read.instance_resources.is_none());
         assert_eq!(state(&read.coverage, INSTANCE_RESOURCES_SOURCE), SourceState::Unavailable);

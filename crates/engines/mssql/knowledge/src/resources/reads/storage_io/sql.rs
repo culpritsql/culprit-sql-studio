@@ -124,3 +124,6 @@ fn dynamic_expression(sql: &str) -> String {
         crate::sql_parameter::nested_sql(after)
     )
 }
+
+#[cfg(test)]
+mod tests;

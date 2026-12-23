@@ -1,10 +1,9 @@
 //! Native-shaped replies shared by pool state decoding and the sealed Workspace original.
-use crate::{
-    read::ReadResult,
-    resources::{pool::test_support::settings_member, test_support::replace},
-    value::{Rec, Val},
-};
+use crate::read::ReadResult;
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::settings_member;
 use culprit_protocol::CollectionSubject;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 use {crate::read::ReadSession, culprit_model::Result, culprit_protocol::CollectionBudget};
@@ -55,7 +54,7 @@ fn roster() -> Vec<Rec> {
 }
 fn counter() -> Rec {
     extend(
-        &crate::test_support::archive_rows::instance_row(AT),
+        &culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(AT),
         &[
             ("engine_edition", Val::Int(5)),
             ("database_edition", Val::Text("General Purpose".into())),
@@ -104,7 +103,7 @@ pub(super) fn counters() -> Vec<Rec> {
 }
 pub(super) fn file() -> Rec {
     replace(
-        &crate::test_support::archive_rows::storage_io_row(),
+        &culprit_mssql_knowledge::resources::reads::storage_io::fixture::storage_io_row(),
         &[
             ("database_id", Val::Int(7)),
             ("database_name", Val::Text("fixture-db".into())),
@@ -137,8 +136,8 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![pool_pressure()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![pool_pressure()]),
-        Ok(crate::schedulers::fixture_columns()),
-        Ok(vec![crate::test_support::archive_rows::schedulers_row()]),
+        Ok(culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()]),
         Ok(vec![pool_pressure()]),
         Ok(counters()),
         Ok(vec![pool_pressure()]),

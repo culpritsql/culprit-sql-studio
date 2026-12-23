@@ -1,25 +1,18 @@
+use super::fixture::{fixture_columns, schedulers_row as row};
 use super::*;
-use crate::read::SqlServerSession;
-use crate::resources::test_support::refusal;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
-use culprit_model::{
-    ErrorCode, MeasurementScope, ResetMarker,
-    native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample},
-};
-use culprit_mssql_knowledge::resources::{
-    native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue},
-    schedulers::MssqlSchedulerPoint,
-};
+use crate::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue};
+use crate::resources::schedulers::MssqlSchedulerPoint;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::SqlServerSession;
+use crate::session::scripted::{FakeRead, refusal};
+use culprit_model::native_counters::{CounterNature, CounterUnit, MeasurementValue, NativeCounterSample};
+use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
 use culprit_protocol::SourceShutdown;
 
-pub(crate) use crate::test_support::archive_rows::schedulers_row as row;
 fn counter<'a>(sample: &'a NativeCounterSet, name: &str) -> &'a NativeCounterSample {
     sample.counters.iter().find(|counter| counter.key == name).unwrap()
 }
-fn metadata_without(names: &[&str]) -> Vec<Rec> {
+fn metadata_without(names: &[&str]) -> Vec<NativeRow> {
     fixture_columns().into_iter().filter(|row| !names.contains(&row.string("name").as_str())).collect()
 }
 

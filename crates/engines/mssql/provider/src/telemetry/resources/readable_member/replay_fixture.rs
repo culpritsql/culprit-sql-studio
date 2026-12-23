@@ -1,7 +1,8 @@
 //! Synthetic native history rows for the decoder and authenticated writer fixtures.
 use crate::read::ReadResult;
-use crate::resources::test_support::{inventory_row, replace};
+use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::history::fixture::inventory_row;
 use culprit_mssql_knowledge::resources::reads::history::fixture::row;
 
 pub(super) const LOGICAL: &str = "11111111-1111-1111-1111-111111111111";

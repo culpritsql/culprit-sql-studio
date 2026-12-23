@@ -22,6 +22,9 @@ use crate::scan_workload::QueryStat;
 use crate::session::SqlServerSession;
 use crate::sources;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 /// Each original workload keeps its native query incarnation and runtime population. Borrowing participants
 /// avoids a pooled workload and permits one independent native acquisition for every selected population.
 pub struct QueryParticipant<'a> {
@@ -329,3 +332,6 @@ async fn files(
     let rows = crate::resources::reads::storage_io::read(&mut reader, selection, 10_000).await;
     crate::session::finish(&mut reader, rows).await.map(|rows| crate::resources::reads::storage_io::display(&rows))
 }
+
+#[cfg(test)]
+mod tests;

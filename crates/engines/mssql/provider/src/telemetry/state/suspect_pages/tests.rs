@@ -1,14 +1,13 @@
 use super::super::*;
+use crate::backup_history::tests as backup_fixtures;
+use crate::instance::test_support::{epoch, metadata};
+use crate::operations::native;
+use crate::read::ReadResult;
+use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen::tests::{Scripted, scripted};
-use crate::{
-    backup_history::tests as backup_fixtures,
-    instance::test_support::{epoch, metadata},
-    operations::native,
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::{Rec, Val},
-};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::local_point::{LocalPoint, LocalPointSample};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use std::sync::atomic::Ordering;
 
 fn budget() -> CollectionBudget {

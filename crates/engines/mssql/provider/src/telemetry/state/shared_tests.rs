@@ -1,10 +1,9 @@
 use super::*;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::{Rec, Val},
-};
+use crate::instance::test_support::{epoch, metadata};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_mssql_knowledge::operations::storage::OperationalRows;
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 
 pub(in crate::telemetry) fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
@@ -31,9 +30,11 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
         Ok(vec![replace(&instance_pressure_row(), &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))])]),
-        Ok(crate::schedulers::fixture_columns()),
-        Ok(vec![crate::schedulers::tests::row()]),
-        Ok(vec![crate::performance::tests::instance_row("2020-01-01T06:02:00.5Z")]),
+        Ok(culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns()),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::schedulers::fixture::schedulers_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::performance::fixture::instance_row(
+            "2020-01-01T06:02:00.5Z",
+        )]),
         Ok(vec![replace(
             &culprit_mssql_knowledge::resources::reads::processors::fixture::row(),
             &[("observed_at", Val::Text("2020-01-01T06:02:00.5Z".into()))],

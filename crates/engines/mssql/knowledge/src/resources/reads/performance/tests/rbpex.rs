@@ -1,10 +1,16 @@
-use super::*;
-use culprit_model::native_counters::{CounterRatioIssue, CounterRatioSupport};
+use crate::resources::performance::{CounterRead, counter_query};
+use crate::resources::reads::performance::fixture::performance_row as row;
+use crate::resources::reads::performance::{MAX_COUNTERS, application, read, sampled_rates};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::native_counters::{CounterRatioIssue, CounterRatioSupport, MAX_NATIVE_COUNTERS};
+use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_protocol::CollectionStop;
 
-fn hs(row: &Rec) -> Rec {
+fn hs(row: &NativeRow) -> NativeRow {
     replace(row, &[("engine_edition", Val::Int(5)), ("database_edition", Val::Text("Hyperscale".into()))])
 }
-fn input(name: &str, value: i64, native_type: i64) -> Rec {
+fn input(name: &str, value: i64, native_type: i64) -> NativeRow {
     hs(&replace(
         &row(),
         &[
@@ -16,7 +22,7 @@ fn input(name: &str, value: i64, native_type: i64) -> Rec {
         ],
     ))
 }
-fn pair(numerator: i64, base: i64) -> Vec<Rec> {
+fn pair(numerator: i64, base: i64) -> Vec<NativeRow> {
     vec![
         input("RBPEX cache hit ratio", numerator, 537_003_264),
         input("RBPEX cache hit ratio base", base, 1_073_939_712),

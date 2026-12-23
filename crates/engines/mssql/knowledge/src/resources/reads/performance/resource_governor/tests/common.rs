@@ -1,7 +1,13 @@
-use super::*;
-use culprit_model::native_counters::{CounterRatioKind, NativeCounterRatio};
+use crate::resources::performance::PerformanceRead;
+use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
+use crate::resources::reads::performance::resource_governor::read;
+use crate::resources::reads::performance::{MAX_COUNTERS, application};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::native_counters::{CounterNature, CounterRatioKind, CounterUnit, NativeCounterRatio};
+use culprit_model::{MeasurementScope, ResetMarker};
 
-fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> Rec {
+fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &base(),
         &[
@@ -13,7 +19,7 @@ fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> Re
         ],
     )
 }
-fn pair(hits: i64, total: i64) -> Vec<Rec> {
+fn pair(hits: i64, total: i64) -> Vec<NativeRow> {
     vec![
         native("Buffer Manager", "Buffer cache hit ratio", "", 537_003_264, hits),
         native("Buffer Manager", "Buffer cache hit ratio base", "", 1_073_939_712, total),
@@ -37,7 +43,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
     assert_eq!(read.native_rows, 7);
-    let profile = &culprit_mssql_knowledge::resources::performance::PROFILE;
+    let profile = &crate::resources::performance::PROFILE;
     assert!(profile.common_requested(&read.sample));
     let free = read.sample.counters.iter().find(|counter| counter.native_name == "Free Space in tempdb (KB)").unwrap();
     assert_eq!(free.value.integer(), Some(9007199254740993));
@@ -59,7 +65,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("TOP (@P1)"));
     assert!(
-        matches!(reader.calls[0].parameters.as_slice(), [crate::read::Parameter::Integer(bound)] if *bound as usize == reader.calls[0].limit)
+        matches!(reader.calls[0].parameters.as_slice(), [crate::sql_parameter::SqlParameter::Integer(bound)] if *bound as usize == reader.calls[0].limit)
     );
     assert!(sql.find("TOP (@P1)").unwrap() < sql.find("JOIN sys.dm_resource_governor").unwrap());
     for field in profile.common_fields {
@@ -119,9 +125,9 @@ async fn foreign_instance_object_duplicate_or_changed_native_owner_refuses_witho
 }
 #[tokio::test]
 async fn default_selection_has_no_common_extension_and_suffix_does_not_authorize_meaning() {
-    let mut reader = FakeRead::new(vec![Ok(vec![super::super::super::tests::row()])]);
-    let baseline = super::super::super::read(&mut reader, MAX_COUNTERS).await.unwrap();
-    let profile = &culprit_mssql_knowledge::resources::performance::PROFILE;
+    let mut reader = FakeRead::new(vec![Ok(vec![crate::resources::reads::performance::fixture::performance_row()])]);
+    let baseline = crate::resources::reads::performance::read(&mut reader, MAX_COUNTERS).await.unwrap();
+    let profile = &crate::resources::performance::PROFILE;
     assert!(!profile.common_requested(&baseline.sample));
     for field in profile.common_fields {
         assert!(!reader.calls[0].sql.contains(&format!("N'{}'", field.native_name)), "{}", field.native_name);

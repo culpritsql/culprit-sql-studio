@@ -65,7 +65,10 @@ impl Store {
         ]);
         vec![
             (&["sys.dm_db_resource_stats"], vec![pressure()]),
-            (&["scheduler_population_rows"], vec![crate::resources::test_support::instance_pressure_row()]),
+            (
+                &["scheduler_population_rows"],
+                vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()],
+            ),
             (&["query_capture_mode_desc"], vec![options]),
             (&["start_time=CONVERT(datetimeoffset,@P2,127)"], vec![interval]),
             (

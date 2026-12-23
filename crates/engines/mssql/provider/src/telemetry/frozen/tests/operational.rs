@@ -1,10 +1,8 @@
 //! What a database, a server and a pool answer when every family of their current state can be read.
 use super::*;
-use crate::{
-    schedulers::fixture_columns,
-    telemetry::state::{local_operational, pool_operational, shared_tests, tests},
-    value::{Rec, Val},
-};
+use crate::telemetry::state::{local_operational, pool_operational, shared_tests, tests};
+use crate::value::{Rec, Val};
+use culprit_mssql_knowledge::resources::reads::schedulers::fixture::fixture_columns;
 use culprit_mssql_knowledge::{
     operations::reads::current::OperationalRequest,
     resources::{native_fields::MssqlNativeField, schedulers::MSSQL_SCHEDULER_FIELDS},

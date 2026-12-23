@@ -1,15 +1,13 @@
 use super::*;
+use crate::read::{ReadError, ReadResult, ReadSession};
 use crate::resources::test_support::refusal;
-use crate::{
-    read::{ReadError, ReadResult, ReadSession},
-    resources::{
-        pool::test_support::{settings_layout, settings_member, settings_point},
-        test_support::{FakeRead, replace},
-    },
-    telemetry::state::tests::{clock, pressure},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::state::tests::{clock, pressure};
+use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceState};
+use culprit_mssql_knowledge::resources::reads::history::pool::fixture::{
+    settings_layout, settings_member, settings_point,
+};
 use culprit_mssql_knowledge::{ID, resources::pool::settings::bounded_budget};
 use culprit_protocol::{CollectionStop, CollectionTarget, SourceShutdown};
 

@@ -8,6 +8,8 @@ use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
 
 pub mod context;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 
 pub const MAX_NATIVE_FILES: usize = 10_000;
@@ -177,3 +179,6 @@ pub fn display(rows: &[FileIoCounters]) -> Vec<FileIo> {
     files.truncate(MAX_DISPLAY_FILES);
     files
 }
+
+#[cfg(test)]
+mod tests;

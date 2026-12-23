@@ -1,6 +1,14 @@
-use super::*;
+use crate::resources::performance::{CounterRead, PerformanceRead, counter_query};
+use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
+use crate::resources::reads::performance::resource_governor::read;
+use crate::resources::reads::performance::{MAX_COUNTERS, application};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::native_counters::{CounterRatioIssue, CounterRatioKind, NativeCounterRatio};
-fn native(name: &str, code: i64, value: i64) -> Rec {
+use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
+
+fn native(name: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &base(),
         &[
@@ -12,7 +20,7 @@ fn native(name: &str, code: i64, value: i64) -> Rec {
         ],
     )
 }
-fn pair(wait: i64, count: i64) -> Vec<Rec> {
+fn pair(wait: i64, count: i64) -> Vec<NativeRow> {
     vec![native("Average Wait Time (ms)", 1073874176, wait), native("Average Wait Time Base", 1073939712, count)]
 }
 fn average(read: &PerformanceRead) -> &NativeCounterRatio {
@@ -33,7 +41,7 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
     assert!(application(&read.sample.counters).is_empty());
     assert_eq!(average(&read).issues(&read.sample), [CounterRatioIssue::IntervalRequired]);
     assert!(average(&read).percent(&read.sample).is_none());
-    for field in culprit_mssql_knowledge::resources::performance::PROFILE
+    for field in crate::resources::performance::PROFILE
         .detailed_fields
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::Locks)

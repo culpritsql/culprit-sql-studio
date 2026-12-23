@@ -1,12 +1,13 @@
+use super::fixture::performance_row as row;
 use super::*;
-pub(crate) use crate::test_support::archive_rows::instance_row;
-pub(crate) use crate::test_support::archive_rows::performance_row as row;
-use crate::value::Rec;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::ResetMarker;
 use culprit_model::native_counters::{CounterUnit, MeasurementValue};
+
+mod families;
+mod rbpex;
+
 #[tokio::test]
 async fn native_meaning_scope_and_precision_survive_application_projection_and_export() {
     let gauge = replace(
@@ -87,7 +88,3 @@ async fn sampled_rates_subtract_exact_values_and_skip_missing_reset_or_changed_c
     changed[0].native_object = "another-instance:SQL Statistics".into();
     assert!(sampled_rates(&before, &changed, 2.0).is_empty());
 }
-
-mod rbpex;
-
-mod families;

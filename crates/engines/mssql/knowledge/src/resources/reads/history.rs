@@ -180,3 +180,6 @@ impl Summary {
         Self { data_io_accounting: accounting.unwrap_or_default(), data_io, data_io_peak, memory: mean(&memory) }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,7 @@
 use super::*;
-use crate::resources::test_support::{FakeRead, instance_pressure_row, replace};
-use crate::value::{Rec, Val};
+use crate::resources::reads::history::fixture::instance_pressure_row;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 
 #[tokio::test]
 async fn healthy_native_instance_point_uses_one_read_without_azure_percentages_or_retry() {
@@ -230,7 +231,7 @@ async fn malformed_shape_types_clock_or_incoherent_native_counts_fail_closed() {
         assert_eq!(reader.calls.len(), 1);
     }
     let fields = instance_pressure_row();
-    let missing = Rec::of(
+    let missing = NativeRow::of(
         &fields
             .columns()
             .filter(|(name, _)| *name != "process_physical_low")

@@ -7,6 +7,9 @@ use crate::sources;
 use culprit_model::{Coverage, Result};
 use culprit_protocol::CollectionBudget;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const MAX_ROWS: u32 = 200;
 pub const MAX_QUERIES: u32 = 9; // Local owner3 +columns1 +grants1 +guarded SQL1 +local recheck3; Azure needs6.
 
@@ -82,3 +85,6 @@ pub async fn collect_from<R: SqlServerSession>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

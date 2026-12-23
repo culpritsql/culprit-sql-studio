@@ -37,7 +37,7 @@ fn script(edition: i64, visible: bool, links: bool, empty: bool, after: Rec) -> 
     replies.extend(native_owner(edition, authority(edition, Some(true), FROM)));
     replies.push(Ok(vec![clock(visible, FROM)]));
     if visible {
-        replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+        replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
         replies.push(Ok(if empty {
             vec![]
         } else {

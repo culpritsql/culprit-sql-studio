@@ -1,16 +1,12 @@
 //! What a server answers about one selected table or index, or about its change capture.
 use super::*;
-use crate::{
-    cache_entry_memory::tests::AT,
-    columnstore_rowgroups, full_text_populations,
-    resources::test_support::{instance_pressure_row, replace},
-    table_memory,
-    telemetry::{
-        held::tests::server::{Answer, HOST, PORT, Server},
-        state::tests::pressure,
-    },
-    value::{Rec, Val},
-};
+use crate::cache_entry_memory::tests::AT;
+use crate::resources::test_support::replace;
+use crate::telemetry::held::tests::server::{Answer, HOST, PORT, Server};
+use crate::telemetry::state::tests::pressure;
+use crate::value::{Rec, Val};
+use crate::{columnstore_rowgroups, full_text_populations, table_memory};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{
     activity::reads::page_server_reads::Availability,
     catalog::reads::table_memory::capture::TableMemoryRequest,

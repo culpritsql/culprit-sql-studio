@@ -1,5 +1,16 @@
-use super::*;
-fn native(name: &str, code: i64, value: i64) -> Rec {
+use crate::resources::performance::{CounterRead, counter_query};
+use crate::resources::reads::performance::resource_governor::fixture::{base, expected};
+use crate::resources::reads::performance::resource_governor::read;
+use crate::resources::reads::performance::{MAX_COUNTERS, application};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
+use culprit_model::native_counters::{CounterNature, CounterUnit};
+use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_mssql_portable::reports::performance::PerformanceCounterFamily;
+use culprit_protocol::CollectionStop;
+
+fn native(name: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &base(),
         &[
@@ -11,8 +22,8 @@ fn native(name: &str, code: i64, value: i64) -> Rec {
         ],
     )
 }
-fn rows() -> Vec<Rec> {
-    culprit_mssql_knowledge::resources::performance::PROFILE
+fn rows() -> Vec<NativeRow> {
+    crate::resources::performance::PROFILE
         .detailed_fields
         .iter()
         .filter(|field| field.family == PerformanceCounterFamily::AccessMethods)
@@ -46,7 +57,7 @@ async fn six_access_inputs_share_one_existing_dispatch_and_exact_suffix_without_
     assert!(!reader.calls[0].sql.contains("LIKE N'%Access Methods%'"));
     assert!(!reader.calls[0].sql.contains("ORDER BY"));
     let mut ordinary = FakeRead::new(vec![Ok(rows())]);
-    assert!(super::super::super::read(&mut ordinary, MAX_COUNTERS).await.is_err());
+    assert!(crate::resources::reads::performance::read(&mut ordinary, MAX_COUNTERS).await.is_err());
     assert_eq!(ordinary.calls.len(), 1);
 }
 #[tokio::test]

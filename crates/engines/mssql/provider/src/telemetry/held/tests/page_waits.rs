@@ -212,7 +212,7 @@ async fn scans_and_frozen_collection_produce_the_same_exact_index_point_and_qual
         culprit_mssql_knowledge::scan::areas::page_waits::collect_from(&mut scan_reader, false).await;
     let scan = scan.unwrap();
     assert_eq!(coverage.outcomes()[0].state, SourceState::Partial);
-    assert_eq!(crate::activity::memory::tests::closed(&scan_reader), 1);
+    assert_eq!(culprit_mssql_knowledge::activity::reads::held::memory::fixture::closed(&scan_reader), 1);
     let mut supplied = culprit_mssql_knowledge::activity::reads::held::page_targets::fixture::replies(rows);
     supplied.push(Ok(vec![context()]));
     let mut source = Reader::new(reader(supplied), PagePopulation::Database);

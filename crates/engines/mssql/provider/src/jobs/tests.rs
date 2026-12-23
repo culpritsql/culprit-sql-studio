@@ -1,14 +1,12 @@
 use super::*;
+use crate::instance::test_support::{epoch, metadata};
+use crate::read::ReadResult;
 use crate::read::SqlServerSession;
 use crate::read::{FrozenReader, ReadSession};
 use crate::resources::test_support::refusal;
+use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::frozen::tests::opening;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    read::ReadResult,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    value::Val,
-};
+use crate::value::Val;
 use crate::{
     read::{ReadError, integer, text},
     value::Rec,
@@ -20,6 +18,7 @@ use culprit_mssql_knowledge::agent_jobs::reads::{MAX_SOURCE_QUERIES, layout};
 use culprit_mssql_knowledge::agent_jobs::{
     MssqlAgentAccess, MssqlAgentAvailability, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility,
 };
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::session::FrozenRequest;
 use culprit_protocol::CollectionTarget;
 use culprit_protocol::{CollectionBudget, CollectionSubject};

@@ -138,7 +138,10 @@ fn replies_with_properties(
             })
         });
     }
-    replies.extend([Ok(vec![pressure(false)]), Ok(vec![crate::storage_io::tests::row()])]);
+    replies.extend([
+        Ok(vec![pressure(false)]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::storage_io::fixture::storage_io_row()]),
+    ]);
     for _ in culprit_mssql_knowledge::operations::reads::queues::KINDS {
         replies.extend([
             Ok(vec![pressure(false)]),

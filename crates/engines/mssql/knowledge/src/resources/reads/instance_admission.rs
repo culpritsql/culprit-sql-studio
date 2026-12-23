@@ -20,3 +20,6 @@ pub async fn admit_instance_resources<R: SqlServerSession>(reader: &mut R) -> Re
     let point: InstancePressurePoint = read_instance_pressure(reader).await?;
     point.admit().map_err(ReadError::Stopped)
 }
+
+#[cfg(test)]
+mod tests;

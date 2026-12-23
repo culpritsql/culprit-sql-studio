@@ -47,12 +47,12 @@ fn local_replies<D: CatalogRecipe>(edition: i64) -> Vec<ReadResult<Vec<Rec>>> {
     if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(FROM)]));
     }
-    replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     if D::READ == CatalogRead::IndexOperations {
         replies
             .push(Ok(vec![culprit_mssql_knowledge::catalog::reads::index_operations::fixture::layout_row(true, &[])]));
     }
-    replies.push(Ok(vec![crate::resources::test_support::instance_pressure_row()]));
+    replies.push(Ok(vec![culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row()]));
     replies.extend(local_owner(edition, local_authority(edition, UNTIL)));
     if D::READ != CatalogRead::IndexOperations {
         replies.push(Ok(vec![clock(UNTIL)]));

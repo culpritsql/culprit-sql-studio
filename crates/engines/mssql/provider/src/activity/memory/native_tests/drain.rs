@@ -176,7 +176,8 @@ mod tests {
 
     #[tokio::test]
     async fn native_shortfall_rejects_non_shortfall_zero_required_and_non_next_candidate_waiters() {
-        use crate::{activity::memory::tests, resources::test_support::replace, value::Val};
+        use crate::resources::test_support::replace;
+        use crate::value::Val;
         let holder = replace(
             &culprit_mssql_knowledge::activity::reads::held::memory::fixture::row(),
             &[

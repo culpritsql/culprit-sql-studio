@@ -1,8 +1,13 @@
-use super::*;
-use culprit_model::native_counters::{CounterRatioKind, CounterUnit};
-use culprit_mssql_knowledge::resources::performance::PerformanceCounterInstances;
+use crate::resources::performance::{CounterRead, PerformanceCounterInstances, counter_query};
+use crate::resources::reads::performance::fixture::performance_row as row;
+use crate::resources::reads::performance::{MAX_COUNTERS, application, read, specs};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::native_counters::{CounterNature, CounterRatioKind, CounterUnit};
+use culprit_protocol::CollectionStop;
+use std::collections::BTreeSet;
 
-fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> Rec {
+fn native(object: &str, name: &str, instance: &str, code: i64, value: i64) -> NativeRow {
     replace(
         &row(),
         &[

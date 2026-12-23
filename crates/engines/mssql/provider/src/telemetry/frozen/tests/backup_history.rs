@@ -6,9 +6,10 @@ use crate::instance::test_support::epoch;
 use crate::read::FrozenReader;
 use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
-use crate::resources::test_support::{instance_pressure_row, replace};
+use crate::resources::test_support::replace;
 use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, SourceState};
+use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::resources::reads::history::fixture::latest_row;
 use culprit_mssql_knowledge::{
     backup_history::{

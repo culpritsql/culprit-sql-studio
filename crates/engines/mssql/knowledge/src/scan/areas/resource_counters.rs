@@ -11,6 +11,9 @@ use culprit_protocol::ObservationReadContext;
 
 use std::time::SystemTime;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 #[derive(Default)]
 pub struct SharedResourceRead {
     pub counters: Option<Vec<NativeCounterSet>>,
@@ -123,3 +126,6 @@ pub async fn collect_from<R: SqlServerSession>(
 fn with_permission_hint(error: culprit_model::Error, grant: Option<&str>) -> culprit_model::Error {
     if let Some(grant) = grant { crate::sources::permission_hint(error, || grant) } else { error }
 }
+
+#[cfg(test)]
+mod tests;

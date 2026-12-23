@@ -46,7 +46,7 @@ pub(crate) fn authority(at: &str) -> Rec {
 }
 pub(crate) fn frame(name: &str) -> Rec {
     let row = replace(
-        &super::super::tests::row(),
+        &culprit_mssql_knowledge::resources::reads::performance::fixture::performance_row(),
         &[
             ("counter_observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
             ("native_object", Val::Text("SQLServer:Databases".into())),

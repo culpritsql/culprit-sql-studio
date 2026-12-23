@@ -1,11 +1,9 @@
 use super::*;
+use crate::resources::test_support::FakeRead;
 use crate::resources::test_support::refusal;
-use crate::{
-    read::ReadError,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
-use culprit_model::{Error, ErrorCode, MeasurementScope, ResetMarker, resources::signal_id};
+use culprit_model::resources::signal_id;
+use culprit_model::{ErrorCode, MeasurementScope, ResetMarker};
+use culprit_mssql_knowledge::scan::signals::fixture::native_counters;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 pub(super) fn probe(started_at: Option<&str>) -> Probe {
@@ -26,30 +24,6 @@ pub(super) fn probe(started_at: Option<&str>) -> Probe {
     }
 }
 
-pub(super) fn native_counters(prefix: &str) -> Vec<Rec> {
-    [
-        ("SQL Statistics", "Batch Requests/sec", 2000, 272_696_576),
-        ("SQL Statistics", "SQL Compilations/sec", 600, 272_696_576),
-        ("SQL Statistics", "SQL Re-Compilations/sec", 100, 272_696_576),
-        ("Buffer Manager", "Page life expectancy", 400, 65_792),
-        ("General Statistics", "Logins/sec", 1000, 272_696_576),
-        ("General Statistics", "Connection Reset/sec", 9000, 272_696_576),
-    ]
-    .into_iter()
-    .map(|(family, name, value, native_type)| {
-        replace(
-            &crate::performance::tests::row(),
-            &[
-                ("native_object", Val::Text(format!("{prefix}:{family}"))),
-                ("native_name", Val::Text(name.into())),
-                ("native_type", Val::Int(native_type)),
-                ("value", Val::Int(value)),
-            ],
-        )
-    })
-    .collect()
-}
-
 fn reader(prefix: &str) -> FakeRead {
     FakeRead::new(vec![
         Ok(vec![
@@ -58,74 +32,6 @@ fn reader(prefix: &str) -> FakeRead {
         ]),
         Ok(native_counters(prefix)),
     ])
-}
-
-#[tokio::test]
-async fn history_terminal_stops_close_the_owner_without_dispatching_performance_counters() {
-    let errors = [
-        CollectionStop::TimedOut,
-        CollectionStop::Cancelled,
-        CollectionStop::CancellationUnconfirmed,
-        CollectionStop::QueryLimit,
-        CollectionStop::ByteLimit,
-        CollectionStop::PageLimit,
-        CollectionStop::Pressure,
-        CollectionStop::PressureUnavailable,
-        CollectionStop::SourceChanged,
-    ]
-    .map(CollectionStop::error)
-    .into_iter()
-    .chain([
-        Error::new(ErrorCode::Timeout, "fixture timeout"),
-        Error::new(ErrorCode::ConnectionFailed, "fixture connection failure"),
-        Error::new(ErrorCode::AuthFailed, "fixture authentication failure"),
-    ]);
-    for error in errors {
-        let mut io = FakeRead::new(vec![Err(ReadError::Source(error.clone())), Ok(native_counters("SQLServer"))]);
-        let HistoryRead { waits, counters, .. } = history_from(&mut io, false).await;
-        assert_eq!(io.calls.len(), 1, "terminal failure must not dispatch another source: {error:?}");
-        assert_eq!(io.closed, 1, "the same owner must still settle its source work");
-        for result in [waits.map(|_| ()), counters.map(|_| ())] {
-            let stopped = result.unwrap_err();
-            assert_eq!(stopped.code, error.code);
-            assert_eq!(stopped.detail, error.detail);
-        }
-    }
-}
-
-#[tokio::test]
-async fn history_terminal_stop_keeps_an_unconfirmed_close_stronger_than_the_original_error() {
-    let mut io =
-        FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::TimedOut)), Ok(native_counters("SQLServer"))]);
-    io.shutdown = SourceShutdown::Unconfirmed;
-    let HistoryRead { waits, counters, .. } = history_from(&mut io, false).await;
-    assert_eq!(io.calls.len(), 1);
-    assert_eq!(io.closed, 1);
-    for result in [waits.map(|_| ()), counters.map(|_| ())] {
-        assert_eq!(CollectionStop::from_error(&result.unwrap_err()), CollectionStop::CancellationUnconfirmed);
-    }
-}
-
-#[tokio::test]
-async fn history_independent_source_gaps_keep_performance_evidence_without_retrying_waits() {
-    for error in [
-        Error::new(ErrorCode::PermissionDenied, "fixture denied"),
-        CollectionStop::SourceUnavailable.error(),
-        CollectionStop::RowLimit.error(),
-    ] {
-        let mut io = FakeRead::new(vec![Err(ReadError::Source(error.clone())), Ok(native_counters("SQLServer"))]);
-        let HistoryRead { waits, counters, .. } = history_from(&mut io, false).await;
-        assert_eq!(io.calls.len(), 2);
-        assert_eq!(io.closed, 1);
-        assert!(io.calls[0].sql.contains("sys.dm_os_wait_stats"));
-        assert!(io.calls[1].sql.contains("sys.dm_os_performance_counters"));
-        let failed = waits.unwrap_err();
-        assert_eq!(failed.code, error.code);
-        assert_eq!(failed.detail, error.detail);
-        let counters = counters.unwrap();
-        assert_eq!(counters.native_rows, 6);
-        assert_eq!(counters.sample.counters.len(), 6);
-    }
 }
 
 #[tokio::test]

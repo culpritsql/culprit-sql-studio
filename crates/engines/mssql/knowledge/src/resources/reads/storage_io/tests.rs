@@ -1,10 +1,7 @@
+use super::fixture::storage_io_row as row;
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
-
-pub(crate) use crate::test_support::archive_rows::storage_io_row as row;
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 
 #[tokio::test]
 async fn native_file_identity_and_integer_costs_survive_export_and_application_projection() {
@@ -68,7 +65,7 @@ async fn database_and_tempdb_reads_never_enumerate_other_databases_or_retry_a_fa
         );
         assert_eq!(reader.calls.len(), 1, "metadata qualification shares the bounded counter statement");
     }
-    let mut reader = FakeRead::new(vec![Err(crate::read::ReadError::Stopped(CollectionStop::TimedOut))]);
+    let mut reader = FakeRead::new(vec![Err(crate::session::ReadError::Stopped(CollectionStop::TimedOut))]);
     assert!(read(&mut reader, Selection::DatabaseAndSharedTempdb, 100).await.is_err());
     assert_eq!(reader.calls.len(), 1);
 }
@@ -209,7 +206,7 @@ async fn overflow_duplicate_native_ids_and_invalid_counters_are_explicit_source_
     }
 }
 
-fn hyperscale(native_type: &str, updateability: Val) -> Rec {
+fn hyperscale(native_type: &str, updateability: Val) -> NativeRow {
     replace(
         &row(),
         &[

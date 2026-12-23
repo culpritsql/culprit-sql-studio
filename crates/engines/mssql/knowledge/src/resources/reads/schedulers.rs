@@ -2,6 +2,8 @@
 //! Native field availability selects the projection; a failed query never triggers a broader fallback.
 //! https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-objects/sys-dm-os-schedulers-transact-sql
 pub mod fields;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 
 use crate::resources::MSSQL_SCHEDULER_OBJECT;
 use crate::resources::schedulers::{MAX_MSSQL_SCHEDULERS, MSSQL_SCHEDULER_FIELDS};
@@ -58,3 +60,6 @@ pub(crate) fn templates() -> [String; 3] {
     let [base, complete] = NativeFieldLayout::declared_layouts(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS);
     [inventory_sql(NATIVE_OBJECT, MSSQL_SCHEDULER_FIELDS), select_sql(&base), select_sql(&complete)]
 }
+
+#[cfg(test)]
+mod tests;

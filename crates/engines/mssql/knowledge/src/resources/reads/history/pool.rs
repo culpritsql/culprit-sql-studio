@@ -10,6 +10,8 @@ use crate::session::one;
 pub mod current;
 pub mod native;
 pub use current::CurrentContext;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod settings;
 pub use settings::{Context as SettingsContext, read as read_settings};
 
@@ -93,3 +95,6 @@ pub async fn windowed<R: SqlServerSession>(
         .collect::<Result<Vec<_>>>()
         .map_err(ReadError::from)
 }
+
+#[cfg(test)]
+mod tests;

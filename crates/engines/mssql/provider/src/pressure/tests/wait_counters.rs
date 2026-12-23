@@ -22,7 +22,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
                 culprit_mssql_knowledge::activity::reads::waits::fixture::row("SLEEP_TASK", 2),
                 culprit_mssql_knowledge::activity::reads::waits::fixture::row("BACKGROUND_NATIVE_WAIT", 1),
             ]),
-            Ok(lifetimes::native_counters("SQLServer")),
+            Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
         ]);
         let history = history_from(&mut reader, azure).await;
         let context = history.wait_context.clone().unwrap();
@@ -73,7 +73,10 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
             SourceState::Unavailable,
         ),
     ] {
-        let mut reader = FakeRead::new(vec![rows, Ok(lifetimes::native_counters("SQLServer"))]);
+        let mut reader = FakeRead::new(vec![
+            rows,
+            Ok(culprit_mssql_knowledge::scan::signals::fixture::native_counters("SQLServer")),
+        ]);
         reader.shutdown = shutdown;
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
