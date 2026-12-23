@@ -417,7 +417,7 @@ fn in_buckets(ran: &[(usize, f64)], first: &str, last: &str) -> QueryStat {
     for &(i, r) in ran {
         executions[i] = Some(r);
     }
-    q.trend = Some(QueryTrend { time_ms: executions.clone(), executions });
+    q.trend = Some(QueryTrend { time_ms: executions.clone(), executions, ..Default::default() });
     q
 }
 
@@ -490,7 +490,8 @@ fn running_totals(runs: f64, time_ms: f64) -> (Workload, QueryStat) {
     // 283.5 days at 388 runs a day, a third of all the time.
     let mut q = statement(110_000.0, None, None);
     q.total_time_ms = 333_333.0;
-    q.trend = Some(QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    q.trend =
+        Some(QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3], ..Default::default() });
     (w, q)
 }
 

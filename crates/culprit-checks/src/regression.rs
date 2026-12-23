@@ -162,7 +162,7 @@ pub fn regression_cases<'s, P, C, V: PlanVariantTiming, W>(
             let (time_ms, executions) = (0..timeline.len())
                 .map(|i| timeline.statement_bucket(trend, i).map_or((None, None), |(t, r)| (Some(t), Some(r))))
                 .unzip();
-            let s = shift(&QueryTrend { time_ms, executions }, timeline.len())?;
+            let s = shift(&QueryTrend { time_ms, executions, ..Default::default() }, timeline.len())?;
             regression_of(workload, started_at, timeline, q, s)
         })
         .collect();
@@ -576,6 +576,7 @@ mod tests {
         QueryTrend {
             time_ms: means.iter().map(|m| Some(m * runs)).collect(),
             executions: means.iter().map(|_| Some(runs)).collect(),
+            ..Default::default()
         }
     }
 
@@ -608,6 +609,7 @@ mod tests {
             let trend = QueryTrend {
                 time_ms: buckets.iter().map(|bucket| bucket.map(|(runs, average)| runs * average)).collect(),
                 executions: buckets.iter().map(|bucket| bucket.map(|(runs, _)| runs)).collect(),
+                ..Default::default()
             };
             shift(&trend, buckets.len()).map(|shift| shift.start)
         };

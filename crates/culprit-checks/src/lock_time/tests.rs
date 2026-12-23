@@ -194,6 +194,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
             query.trend = Some(culprit_model::workload::QueryTrend {
                 time_ms: vec![Some(1000.0), Some(1000.0)],
                 executions: vec![Some(500.0), Some(500.0)],
+                ..Default::default()
             });
             workload.timeline = Some(Timeline {
                 source: TimelineSource::Scans,

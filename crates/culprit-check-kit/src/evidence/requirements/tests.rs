@@ -295,6 +295,7 @@ fn snapshot_base_assesses_all_portable_query_measures_from_actual_fields() {
     q.trend = Some(QueryTrend {
         time_ms: vec![Some(10.0), Some(12.0), Some(15.0), Some(20.0)],
         executions: vec![Some(1.0), Some(1.0), Some(1.0), Some(1.0)],
+        ..Default::default()
     });
 
     let mut w = workload(vec![q]);

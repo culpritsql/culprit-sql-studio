@@ -54,7 +54,11 @@ fn six_days(burst: &str, ran: &[(usize, f64)]) -> Snapshot {
         for &(i, r) in ran {
             executions[i] = Some(r);
         }
-        q.trend = Some(QueryTrend { time_ms: executions.iter().map(|e| e.map(|e| e * mean)).collect(), executions });
+        q.trend = Some(QueryTrend {
+            time_ms: executions.iter().map(|e| e.map(|e| e * mean)).collect(),
+            executions,
+            ..Default::default()
+        });
         q.executions = runs;
         q.total_time_ms = runs * mean;
         let (first, last) = (ran.first().expect("runs").0, ran.last().expect("runs").0);

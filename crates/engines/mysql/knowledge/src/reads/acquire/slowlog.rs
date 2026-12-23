@@ -425,7 +425,8 @@ fn timeline(runs: &[Run], start: &str, end: &str) -> Option<(Timeline, f64)> {
 
 fn query_trend(runs: &[Run], prints: &[fingerprint::Fingerprint], key: &str, timeline: &Timeline) -> QueryTrend {
     let len = timeline.len();
-    let mut trend = QueryTrend { time_ms: vec![Some(0.0); len], executions: vec![Some(0.0); len] };
+    let mut trend =
+        QueryTrend { time_ms: vec![Some(0.0); len], executions: vec![Some(0.0); len], ..Default::default() };
     let starts: Vec<f64> = timeline.starts.iter().filter_map(|s| culprit_model::period::epoch(s)).collect();
     for (run, _) in runs.iter().zip(prints).filter(|(_, p)| p.key == key) {
         let i = starts.iter().rposition(|s| *s <= run.at).unwrap_or(0);

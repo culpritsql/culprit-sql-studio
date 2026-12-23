@@ -215,7 +215,8 @@ impl<'a> TimelineRead<'a> {
         let width = ((duration + MAX_BUCKETS - 1) / MAX_BUCKETS).max(MIN_BUCKET_SECONDS);
         let count = ((duration + width - 1) / width) as usize;
         let mut trends = BTreeMap::new();
-        let empty = QueryTrend { time_ms: vec![Some(0.0); count], executions: vec![Some(0.0); count] };
+        let empty =
+            QueryTrend { time_ms: vec![Some(0.0); count], executions: vec![Some(0.0); count], ..Default::default() };
         for query in workload.queries.iter().take(MAX_FAMILIES) {
             let family = query.id.parse::<u64>().map_err(|_| invalid_response())?;
             trends.insert(family.to_string(), empty.clone());

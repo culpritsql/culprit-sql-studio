@@ -22,7 +22,11 @@ fn slowed(bucket_hours: f64, averages: [f64; 10], others: f64, started_at: Optio
             query.executions = runs * 10.0;
             query.total_time_ms = time.iter().sum();
             query.mean_time_ms = query.total_time_ms / query.executions;
-            query.trend = Some(QueryTrend { time_ms: time.map(Some).to_vec(), executions: vec![Some(runs); 10] });
+            query.trend = Some(QueryTrend {
+                time_ms: time.map(Some).to_vec(),
+                executions: vec![Some(runs); 10],
+                ..Default::default()
+            });
         })
         .workload(|workload| {
             workload.timeline = Some(Timeline {

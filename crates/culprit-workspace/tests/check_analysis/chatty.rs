@@ -646,6 +646,7 @@ fn chatty_statements_say_what_their_round_trips_do_in_english() {
         q.trend = Some(culprit_model::workload::QueryTrend {
             time_ms: vec![Some(400.0); 3],
             executions: vec![Some(20_000.0); 3],
+            ..Default::default()
         });
         w.total_executions = w.queries.iter().map(|q| q.executions).sum();
         let found = crate::check_analysis::run("chatty-query", &scanned);

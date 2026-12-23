@@ -492,6 +492,7 @@ fn timeline_from_scans<P, C, V, W>(
         workload.queries[position].trend = Some(QueryTrend {
             time_ms: merged.iter().map(|s| s.queries[i].map(|v| round(v[0]))).collect(),
             executions: merged.iter().map(|s| s.queries[i].map(|v| v[1].round())).collect(),
+            ..Default::default()
         });
     }
 }

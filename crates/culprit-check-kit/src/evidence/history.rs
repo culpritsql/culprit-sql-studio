@@ -216,6 +216,7 @@ mod tests {
         query.trend = Some(culprit_model::workload::QueryTrend {
             executions: vec![Some(1.0), None, Some(0.0), Some(1.0)],
             time_ms: vec![],
+            ..Default::default()
         });
         assert_eq!(longest_return(&workload, &query), None);
         query.trend.as_mut().unwrap().executions[1] = Some(0.0);

@@ -336,7 +336,11 @@ fn a_recent_statement_is_told_by_what_the_scans_measured() {
                 query.executions = 1_000.0;
                 query.mean_time_ms = 1_000.0;
                 query.total_time_ms = 1_000_000.0;
-                query.trend = Some(QueryTrend { time_ms: vec![Some(runs * 1_000.0)], executions: vec![Some(runs)] });
+                query.trend = Some(QueryTrend {
+                    time_ms: vec![Some(runs * 1_000.0)],
+                    executions: vec![Some(runs)],
+                    ..Default::default()
+                });
             })
             .other_work(9_000_000.0)
             .workload(|workload| {

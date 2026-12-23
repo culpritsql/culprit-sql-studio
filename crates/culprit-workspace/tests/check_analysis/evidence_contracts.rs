@@ -907,6 +907,7 @@ fn incomplete_statement_timeline_cannot_verify_a_disappearing_regression() {
         query.trend = Some(QueryTrend {
             time_ms: vec![Some(1_000.0), Some(1_000.0), Some(10_000.0), Some(10_000.0)],
             executions: vec![Some(100.0); 4],
+            ..Default::default()
         });
     }
     let affected = workload.queries[0].id.clone();

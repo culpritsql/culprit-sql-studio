@@ -226,6 +226,15 @@ impl<P, C, V, W> Workload<P, C, V, W> {
         self.share(time_ms) * self.share_weight(q)
     }
 
+    /// Mark in each statement's trend the buckets that don't account for it, so a chart needn't know the rule.
+    pub fn mark_unknown_trend_buckets(&mut self) {
+        let Some(timeline) = &self.timeline else { return };
+        for trend in self.queries.iter_mut().filter_map(|query| query.trend.as_mut()) {
+            let unknown: Vec<_> = (0..timeline.len()).map(|i| timeline.statement_bucket(trend, i).is_none()).collect();
+            trend.unknown = unknown.contains(&true).then_some(unknown);
+        }
+    }
+
     pub fn is_cumulative(&self) -> bool {
         !self.windowed
     }
@@ -1180,7 +1189,7 @@ impl Timeline {
     /// statement wasn't tracked, in a bucket the source can't account for in full ([`Timeline::unknown`]), and where
     /// the statement ran more than the whole database did (a counter misread in a saved scan, not a run). Every reading
     /// of a statement's trend (its rate over Culprit's scans, a regression, the app's charts) takes its buckets from
-    /// here; the app mirrors it (`statementBucket` in `app/src/components/Trends.tsx`).
+    /// here. A report carries the answer as [`QueryTrend::unknown`].
     pub fn statement_bucket(&self, trend: &QueryTrend, i: usize) -> Option<(f64, f64)> {
         let (time, runs) = measured_bucket(&trend.time_ms, &trend.executions, i)?;
         let (all_time, all_runs) = self.complete_totals(i)?;
@@ -1195,6 +1204,11 @@ impl Timeline {
 pub struct QueryTrend {
     pub time_ms: Vec<Option<f64>>,
     pub executions: Vec<Option<f64>>,
+    /// Buckets that don't account for the statement, by index ([`Timeline::statement_bucket`]). Set while a report is
+    /// prepared. `None` when every bucket does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unknown: Option<Vec<bool>>,
 }
 
 impl QueryTrend {

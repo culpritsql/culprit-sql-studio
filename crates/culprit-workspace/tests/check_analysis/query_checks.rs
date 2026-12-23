@@ -1876,8 +1876,11 @@ fn measured_by_scans(name: &str, id: &str, runs: f64, time_ms: f64) -> Snapshot 
         executions: vec![Some(5_000.0); 3],
         unknown: None,
     });
-    query(&mut s, id).trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    query(&mut s, id).trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(time_ms); 3],
+        executions: vec![Some(runs); 3],
+        ..Default::default()
+    });
     s
 }
 
@@ -2060,8 +2063,11 @@ fn with_scans(id: &str, runs: f64, time_ms: f64) -> Snapshot {
         }))
         .expect("timeline"),
     );
-    query(&mut s, id).trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    query(&mut s, id).trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(time_ms); 3],
+        executions: vec![Some(runs); 3],
+        ..Default::default()
+    });
     s
 }
 
@@ -2297,14 +2303,18 @@ fn a_stopped_statement_never_takes_a_heavy_place_of_one_that_runs() {
         q.trend = Some(culprit_model::workload::QueryTrend {
             time_ms: vec![Some(2_000.0 - 100.0 * i as f64); 3],
             executions: vec![Some(10.0); 3],
+            ..Default::default()
         });
     }
     // An insert that stopped two and a half days ago: most of the totals since the reset, none of the scans.
     let stopped = query(&mut s, "4911431806993420100");
     (stopped.executions, stopped.total_time_ms, stopped.mean_time_ms) = (100_000.0, 10_000_000.0, 100.0);
     (stopped.first_seen, stopped.last_seen) = (None, Some("2026-10-09T00:00:00Z".into()));
-    stopped.trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(0.0); 3], executions: vec![Some(0.0); 3] });
+    stopped.trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(0.0); 3],
+        executions: vec![Some(0.0); 3],
+        ..Default::default()
+    });
     let total: f64 = s.workload.as_ref().unwrap().queries.iter().map(|q| q.total_time_ms).sum();
     s.workload.as_mut().unwrap().total_time_ms = total;
 

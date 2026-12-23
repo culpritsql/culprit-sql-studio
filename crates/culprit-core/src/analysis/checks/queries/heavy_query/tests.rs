@@ -1085,8 +1085,11 @@ fn with_scans_of(mut s: Snapshot, id: &str, runs: f64, time_ms: f64) -> Snapshot
         }))
         .expect("timeline"),
     );
-    query_mut(&mut s, id).trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(time_ms); 3], executions: vec![Some(runs); 3] });
+    query_mut(&mut s, id).trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(time_ms); 3],
+        executions: vec![Some(runs); 3],
+        ..Default::default()
+    });
     s
 }
 

@@ -262,8 +262,11 @@ fn a_share_over_the_scans_is_graded_on_their_amount_not_the_totals() {
         .expect("timeline"),
     );
     let q = &mut w.queries[0];
-    q.trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(3_000.0); 3], executions: vec![Some(10.0); 3] });
+    q.trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(3_000.0); 3],
+        executions: vec![Some(10.0); 3],
+        ..Default::default()
+    });
     // Its totals: 1,000 runs of a minute since the reset, 25 minutes a day and 30% of the database's.
     (q.executions, q.mean_time_ms, q.total_time_ms) = (1_000.0, 60_000.0, 60_000_000.0);
     w.total_time_ms = 200_000_000.0;
@@ -805,8 +808,11 @@ fn over_scans() -> (Snapshot, QueryStat) {
         .expect("timeline"),
     );
     let q = &mut w.queries[0];
-    q.trend =
-        Some(culprit_model::workload::QueryTrend { time_ms: vec![Some(3_000.0); 3], executions: vec![Some(10.0); 3] });
+    q.trend = Some(culprit_model::workload::QueryTrend {
+        time_ms: vec![Some(3_000.0); 3],
+        executions: vec![Some(10.0); 3],
+        ..Default::default()
+    });
     (q.executions, q.mean_time_ms, q.total_time_ms) = (1_000.0, 60_000.0, 60_000_000.0);
     w.total_time_ms = 200_000_000.0;
     let q = s.workload.as_ref().unwrap().queries[0].clone();

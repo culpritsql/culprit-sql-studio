@@ -153,6 +153,11 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("observed runtime groups do not establish complete membership", |snapshot, _| {
             runtime_populations::qualify(snapshot)
         }),
+        step("statement trends name the buckets that don't account for them", |snapshot, _| {
+            if let Some(workload) = &mut snapshot.workload {
+                workload.mark_unknown_trend_buckets();
+            }
+        }),
         step("index availability and maintenance follow the engine", |s, context| {
             let profile = context.engine.profile();
             for index in &mut s.indexes {
@@ -603,6 +608,22 @@ mod tests {
                 && metric.text.as_deref() == Some("9007199254740993"))
         );
         assert!(entry.metrics.iter().any(|metric| metric.is("common.metric.compile_memory_last") && metric.text.as_deref() == Some("0 KiB")));
+    }
+
+    #[test]
+    fn a_report_carries_which_trend_buckets_account_for_a_statement() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+        let timeline = snapshot.workload.as_mut().unwrap().timeline.as_mut().unwrap();
+        let mut unknown = vec![false; timeline.len()];
+        unknown[0] = true;
+        timeline.unknown = Some(unknown);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let report = crate::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let trends: Vec<_> = report.snapshot.queries().iter().filter_map(|query| query.trend.as_ref()).collect();
+        assert!(!trends.is_empty());
+        assert!(trends.iter().all(|trend| trend.unknown.as_ref().is_some_and(|unknown| unknown[0])));
     }
 
     #[test]

@@ -18,10 +18,10 @@ export function planColor(index: number): string {
   return PLAN_COLORS[index % PLAN_COLORS.length]!;
 }
 
-type Measurements = Pick<Timeline, "time_ms" | "executions">;
+/** The database's own buckets, or what one statement ran in each of them. */
+type Measurements = Pick<Timeline, "time_ms" | "executions"> & { unknown?: Timeline["unknown"] };
 const MIN_BASELINE_BUCKETS = 4;
 const PARTIAL_START_FRACTION = 0.35;
-const COUNTER_ROUNDING_TOLERANCE = 0.5;
 
 function measuredBucket(source: Measurements, i: number): [number, number] | null {
   const time = source.time_ms[i];
@@ -30,7 +30,7 @@ function measuredBucket(source: Measurements, i: number): [number, number] | nul
   return [time, runs];
 }
 
-function completeTotals(t: Timeline, i: number): [number, number] | null {
+function completeTotals(t: Measurements, i: number): [number, number] | null {
   // An omitted vector means all buckets were complete. An explicit one needs a flag for every bucket.
   return t.unknown != null && t.unknown[i] !== false ? null : measuredBucket(t, i);
 }
@@ -214,23 +214,11 @@ export function WorkloadTrend({ timeline, windowStart, flags, onSelect, selectio
   );
 }
 
-/** What a statement ran in bucket `i`, `[time ms, runs]`, where the bucket accounts for it: null where it wasn't
- * tracked, in a bucket the source can't account for in full, and where it ran more than the whole database did (a
- * counter misread). Mirrors culprit_model::Timeline::statement_bucket. */
-export function statementBucket(t: Timeline, q: QueryStat, i: number): [number, number] | null {
-  const statement = q.trend && measuredBucket(q.trend, i);
-  const totals = completeTotals(t, i);
-  if (!statement || !totals) return null;
-  const [time, runs] = statement;
-  const [allTime, allRuns] = totals;
-  return time <= allTime + COUNTER_ROUNDING_TOLERANCE && runs <= allRuns + COUNTER_ROUNDING_TOLERANCE ? statement : null;
-}
-
 /** Average duration per run, bucket by bucket; gaps where the query didn't run or the source can't tell. */
-function meanPoints(q: QueryStat, t: Timeline, b: Bucket[]): (number | null)[] {
-  if (!q.trend) return [];
+function meanPoints({ trend }: QueryStat, b: Bucket[]): (number | null)[] {
+  if (!trend) return [];
   return b.map((_, i) => {
-    const known = statementBucket(t, q, i);
+    const known = completeTotals(trend, i);
     if (!known || known[1] === 0) return null;
     const mean = known[0] / known[1];
     return Number.isFinite(mean) ? mean : null;
@@ -256,13 +244,13 @@ function linePath(points: (number | null)[], b: Bucket[], x: (t: number) => numb
 /** Whether a query has enough readings for a sparkline (three), so a table can drop a column of dashes. */
 export function hasSparkline(query: QueryStat, timeline: Timeline | null | undefined): boolean {
   if (!timeline) return false;
-  return meanPoints(query, timeline, bucketsOf(timeline)).filter((p) => p != null).length >= 3;
+  return meanPoints(query, bucketsOf(timeline)).filter((p) => p != null).length >= 3;
 }
 
 /** A tiny line of the query's average duration over the window, for the Queries table. */
 export function Sparkline({ query, timeline, alert }: { query: QueryStat; timeline: Timeline | null | undefined; alert?: boolean }) {
   const b = useMemo(() => (timeline ? bucketsOf(timeline) : []), [timeline]);
-  const points = useMemo(() => (timeline ? meanPoints(query, timeline, b) : []), [query, timeline, b]);
+  const points = useMemo(() => meanPoints(query, b), [query, b]);
   const known = points.filter((p): p is number => p != null);
   // Two points draw as a stray tick, not a trend: show a trend from three readings.
   if (known.length < 3) return <span className="spark-empty">—</span>;
@@ -281,11 +269,11 @@ export function Sparkline({ query, timeline, alert }: { query: QueryStat; timeli
 /** The query's time per run and how often it ran, on one time axis, with a flag where each plan first ran. */
 export function QueryTrend({ query, timeline, onSince }: { query: QueryStat; timeline: Timeline; onSince?: (at: number) => void }) {
   const b = useMemo(() => bucketsOf(timeline), [timeline]);
-  const points = useMemo(() => meanPoints(query, timeline, b), [query, timeline, b]);
+  const points = useMemo(() => meanPoints(query, b), [query, b]);
   const known = points.filter((p): p is number => p != null);
   if (b.length < 2 || known.length < 2) return null;
   // Runs only where the bucket accounts for them: never one the source can't account for, so never a false peak.
-  const runs = b.map((_, i) => statementBucket(timeline, query, i)?.[1] ?? null);
+  const runs = b.map((_, i) => (query.trend && completeTotals(query.trend, i)?.[1]) ?? null);
   const maxMean = Math.max(...known);
   const maxRuns = Math.max(...runs.map((r) => r ?? 0), 1e-9);
   const { plans, changes } = planStarts(query);
