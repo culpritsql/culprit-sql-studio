@@ -1136,38 +1136,33 @@ fn throttle_observations_bound_both_delays_at_construction() {
 }
 
 #[test]
-fn sanitized_alert_replaces_the_database_name_with_the_shared_placeholder() {
+fn an_alert_names_its_resource_and_its_database_on_one_short_line() {
     let roster = culprit_portable_roster::builtin_roster();
-    let planted = "QqDbName7kLp2";
-    let event = |engine: Option<culprit_model::EngineId>, database_name: Option<&str>| {
-        RedactedAlertEvent {
-            dedup_key: "leak-database-name".into(),
-            category: AlertCategory::HighFinding,
-            transition: AlertTransition::Triggered,
-            severity: AlertSeverity::High,
-            engine,
-            resource_alias: "shop".into(),
-            database_name: database_name.map(str::to_owned),
-            environment: Some("production".into()),
-            headline: "headline".into(),
-            summary: "summary".into(),
-            culprit_query: None,
-            victim_summary: None,
-            developer_action: None,
-            verification: None,
-            proximity_marks: Vec::new(),
-            observed_at: "2026-01-01T00:00:00Z".into(),
-            deep_link: None,
-        }
-        .sanitized_in(&roster)
+    let named = |resource: &str, database: Option<&str>| {
+        let event: RedactedAlertEvent = serde_json::from_value(serde_json::json!({
+            "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
+            "engine": "postgres", "resource_alias": resource, "database_name": database, "environment": null,
+            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "verification": null, "observed_at": "2026-01-01T00:00:00Z", "deep_link": null,
+        }))
+        .unwrap();
+        event.sanitized_in(&roster)
     };
-    for engine in [Some(culprit_model::EngineId::from_static("postgres")), None] {
-        let sanitized = event(engine, Some(planted));
-        assert_eq!(sanitized.database_name.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-        let json = serde_json::to_string(&sanitized).unwrap();
-        assert!(!json.contains(planted), "{json}");
+    let event = named("orders-prod", Some("orders"));
+    assert_eq!((&*event.resource_alias, event.database_name.as_deref()), ("orders-prod", Some("orders")));
+    assert_eq!(event.summary, "The active incident episode on orders-prod has resolved.");
+    assert_eq!(named("orders-prod", None).database_name, None);
+    for (raw, shown) in [
+        ("shop\nprod\u{202e}", "shop prod".into()),
+        ("Server=shop;Password=PRIVATE", "Server=shop;Password=…".into()),
+        (&*"é".repeat(200), "é".repeat(128) + "…"),
+        ("\n", culprit_model::REDACTED_PLACEHOLDER.into()),
+    ]
+    {
+        let event = named(raw, Some(raw));
+        assert_eq!((&event.resource_alias, event.database_name.as_ref()), (&shown, Some(&shown)));
+        assert_eq!(named(&shown, None).resource_alias, shown, "a queued alert reads back as it was");
     }
-    assert_eq!(event(Some(culprit_model::EngineId::from_static("postgres")), None).database_name, None);
 }
 
 #[test]
@@ -1312,12 +1307,10 @@ fn alert_prose_fields_are_withheld_when_engine_is_missing_or_unadmitted() {
 }
 
 #[test]
-fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_replay() {
+fn alert_publication_shows_two_names_withholds_other_text_and_rejects_it_on_journal_replay() {
     const PRIVATE: &str = "QqPrivateAlert7cX2";
     let at = "2026-11-25T12:00:00Z";
     let mut incident = sample_incident("1", "active", at, at);
-    incident.connection_alias = PRIVATE.into();
-    incident.database_name = Some(PRIVATE.into());
     incident.environment = Some(PRIVATE.into());
     incident.title = PRIVATE.into();
     incident.victim_summary = PRIVATE.into();
@@ -1325,7 +1318,6 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
     incident.verification = PRIVATE.into();
     incident.culprit_query = Some(format!("SELECT id FROM orders WHERE token = '{PRIVATE}'"));
     let mut availability = sample_availability(at);
-    availability.connection_alias = PRIVATE.into();
     availability.context_issues = vec![PRIVATE.into()];
     availability.state = PRIVATE.into();
     let mut regression = sample_regression(at);
@@ -1344,6 +1336,8 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
     .unwrap();
     let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
     assert_eq!(events.len(), 3);
+    assert_eq!(events[0].resource_alias, "orders-prod");
+    assert!(events[2].headline.contains(&events[2].resource_alias));
     for event in &events {
         let wire = serde_json::to_string(event).unwrap();
         assert!(!wire.contains(PRIVATE), "{wire}");
@@ -1367,7 +1361,7 @@ fn alert_publication_withholds_bare_private_text_and_rejects_it_on_journal_repla
         ("headline", PRIVATE.into()),
         ("summary", PRIVATE.into()),
         ("developer_action", PRIVATE.into()),
-        ("resource_alias", PRIVATE.into()),
+        ("resource_alias", format!("orders;Pwd={PRIVATE}")),
         ("culprit_query", format!("SELECT '{PRIVATE}'")),
         ("deep_link", format!("https://archive.example.org/?resource={PRIVATE}")),
     ] {

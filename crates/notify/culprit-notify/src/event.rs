@@ -1,9 +1,12 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, deterministic_dedup_key, valid_queue_timestamp};
-use culprit_model::{Environment, REDACTED_PLACEHOLDER, Roster, i18n, sql::redact_sql_for_grammar, t};
+use culprit_model::{
+    Environment, REDACTED_PLACEHOLDER, Roster, format, i18n, sql::redact_sql_for_grammar, t, without_secrets,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const MAX_QUERY_CHARS: usize = 2048;
+const MAX_NAME_CHARS: usize = 128;
 const CORRELATION_DIGEST_HEX: usize = 32;
 
 /// Untrusted alert fields. Only a sanitized event may enter a delivery route.
@@ -53,7 +56,8 @@ impl RedactedAlertEvent {
             severity: self.severity,
             dedup_key: self.dedup_key.clone(),
             engine: self.engine.as_ref(),
-            has_database: self.database_name.is_some(),
+            resource: &self.resource_alias,
+            database: self.database_name.as_deref(),
             environment: self.environment.as_deref(),
             observed_at: &self.observed_at,
             culprit_query: self.culprit_query.as_deref(),
@@ -63,7 +67,7 @@ impl RedactedAlertEvent {
     // Only closed category/transition facts can select a frame. None of the free text on *AlertInput
     // distinguishes a product sentence from untrusted engine text.
     fn public_words(&self) -> (String, String) {
-        let alias = REDACTED_PLACEHOLDER;
+        let alias = &self.resource_alias;
         let headline = match self.category {
             AlertCategory::EvidenceAvailability => {
                 return if self.transition == AlertTransition::AvailabilityRecovered {
@@ -120,14 +124,15 @@ impl RedactedAlertEvent {
     }
 }
 
-/// Only these inputs have a typed disclosure rule. Free text stays private.
+/// Only these inputs have a typed disclosure rule. Free text stays private, and no login, host or session is among them.
 pub(crate) struct AlertFacts<'a> {
     pub category: AlertCategory,
     pub transition: AlertTransition,
     pub severity: AlertSeverity,
     pub dedup_key: String,
     pub engine: Option<&'a culprit_model::EngineId>,
-    pub has_database: bool,
+    pub resource: &'a str,
+    pub database: Option<&'a str>,
     pub environment: Option<&'a str>,
     pub observed_at: &'a str,
     pub culprit_query: Option<&'a str>,
@@ -170,8 +175,8 @@ impl AlertFacts<'_> {
             } else {
                 String::new()
             },
-            resource_alias: REDACTED_PLACEHOLDER.to_owned(),
-            database_name: self.has_database.then(|| REDACTED_PLACEHOLDER.to_owned()),
+            resource_alias: shown_name(self.resource),
+            database_name: self.database.map(shown_name),
             environment: self
                 .environment
                 .filter(|value| {
@@ -189,6 +194,19 @@ impl AlertFacts<'_> {
             verification: None,
             proximity_marks: Vec::new(),
         }
+    }
+}
+
+/// A name comes from outside. It goes out on one line, short, without a password in it and unable to turn the text around
+/// it. Each target escapes the rest for its own markup.
+fn shown_name(raw: &str) -> String {
+    let breaks_line = |ch: char| {
+        ch.is_control() || matches!(ch, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let line = without_secrets(raw).replace(breaks_line, " ");
+    match line.trim() {
+        "" => REDACTED_PLACEHOLDER.to_owned(),
+        name => format::text_excerpt(name, MAX_NAME_CHARS),
     }
 }
 

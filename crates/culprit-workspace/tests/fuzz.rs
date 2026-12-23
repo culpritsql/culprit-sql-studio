@@ -935,10 +935,10 @@ mod leak {
             transition: culprit_notify::AlertTransition::Triggered,
             severity: culprit_notify::AlertSeverity::High,
             engine: Some(engine.clone()),
-            resource_alias: LOGIN.into(),
+            resource_alias: SERVER.into(),
             database_name: Some(DATABASE.into()),
             environment: Some(TENANT.into()),
-            headline: format!("headline {VALUE}"),
+            headline: format!("headline {VALUE} {LOGIN}"),
             summary: format!("summary {VALUE} {TABLE}"),
             culprit_query: Some(sql.into()),
             victim_summary: Some(format!("victim {VALUE}")),
@@ -949,8 +949,9 @@ mod leak {
             deep_link: Some(format!("https://{HOST}/alerts/{DATABASE}")),
         };
         let first = serde_json::to_string(&event.sanitized_in(roster)).unwrap();
-        // An alert goes to a service outside, so it holds no name either.
-        for name in [LOGIN, DATABASE, TENANT, HOST] {
+        // An alert goes to a service outside, so it names the resource and the database and nothing else.
+        assert!(hidden_names(&first, &[SERVER, DATABASE]).is_empty(), "{first}");
+        for name in [LOGIN, TENANT, HOST] {
             assert_eq!(window(&first, name), None, "alert | {name}");
         }
         let replay: culprit_notify::RedactedAlertEvent = serde_json::from_str(&first).unwrap();

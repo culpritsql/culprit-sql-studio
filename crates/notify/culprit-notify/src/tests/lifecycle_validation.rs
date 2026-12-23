@@ -123,8 +123,8 @@ fn copies_of_the_current_trigger_share_one_event_and_queue_timestamp() {
     later.queued_at = "2026-11-25T13:00:00Z".into();
     bad_copy(later);
 
-    // A private alias never becomes an event field. Change the observed instant while keeping
-    // both the opening's correlation key and the route's queue timestamp unchanged.
+    // Change the name and the observed instant while keeping both the opening's correlation key and the route's
+    // queue timestamp unchanged.
     let mut degraded = sample_availability("2026-11-25T11:59:59Z");
     degraded.connection_alias = "another alias".into();
     other.event = stage_routed_batch(AlertBatchInput {
@@ -138,7 +138,7 @@ fn copies_of_the_current_trigger_share_one_event_and_queue_timestamp() {
     .event;
     let original = alternating().pending_deliveries.pop().unwrap();
     assert_eq!(other.event.dedup_key, original.event.dedup_key);
-    assert_eq!(other.event.resource_alias, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(other.event.resource_alias, "another alias");
     assert_ne!(other.event.observed_at, original.event.observed_at);
     bad_copy(other);
 }

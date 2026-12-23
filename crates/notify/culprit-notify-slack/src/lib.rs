@@ -278,7 +278,7 @@ mod tests {
             sent["blocks"][1]["text"]["text"],
             "Open the saved observation in Culprit to review the evidence and next steps."
         );
-        assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`[redacted]`");
+        assert_eq!(sent["blocks"][2]["fields"][0]["text"], "*Resource:*\n`orders-prod`");
         let key = &sent["blocks"][2]["fields"][3];
         assert_eq!(key["type"], "mrkdwn");
         assert_eq!(key["text"], "*Correlation:*\n`culprit:incident:f966422965c1d0737410fd318566f105`");
@@ -294,8 +294,32 @@ mod tests {
         );
         assert_eq!(sent["channel"], "#db-alerts");
         assert_eq!(sent["blocks"].as_array().unwrap().len(), 4);
-        assert!(!sent.to_string().contains("orders-prod"));
+        assert!(!sent.to_string().contains("archives.example.com"));
     }
+
+    #[test]
+    fn a_name_from_outside_stays_plain_text() {
+        const NAME: &str = "@octocat #7 <!channel> <@U1> [x](https://evil.example) `y` *b* <at>all</at>\n# next";
+        let event: RedactedAlertEvent = serde_json::from_value(json!({
+            "dedup_key": "shop", "category": "incident", "transition": "resolved", "severity": "high",
+            "engine": "postgres", "resource_alias": NAME, "database_name": NAME, "environment": null,
+            "headline": "", "summary": "", "culprit_query": null, "victim_summary": null, "developer_action": null,
+            "verification": null, "observed_at": "2026-11-25T12:00:00Z", "deep_link": null,
+        }))
+        .unwrap();
+        let event = event.sanitized_in(&culprit_portable_roster::builtin_roster());
+        let sent = SlackSink::format_payload(&event, None);
+        let shown = "@octocat #7 &lt;!channel&gt; &lt;@U1&gt; [x](https://evil.example) `y` *b* &lt;at&gt;all&lt;/at&gt; # next";
+        let blocks = &sent["blocks"];
+        for text in [&blocks[0]["text"], &blocks[1]["text"], &blocks[2]["fields"][0]] {
+            assert_eq!(text["type"], "plain_text", "{text}");
+            assert!(text["text"].as_str().unwrap().contains(shown), "{text}");
+        }
+        // The fallback has neither markup nor automatic links and mentions.
+        assert!(sent["text"].as_str().unwrap().contains(shown));
+        assert_eq!((&sent["mrkdwn"], &sent["parse"]), (&json!(false), &json!("none")));
+    }
+
     async fn deliver_reply(response: ObservedHttpResponse) -> Result<SinkDeliveryReceipt> {
         let config = json!({"credential": "slack_ops"});
         let event: RedactedAlertEvent = serde_json::from_value(json!({
