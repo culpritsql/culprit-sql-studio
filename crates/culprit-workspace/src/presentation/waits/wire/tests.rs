@@ -1206,6 +1206,8 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         })
         .unwrap(),
     ]);
+    // The read has its own origin. A scan puts its own there.
+    data.rebind_section_provenance();
     let idx_ev = crate::capture_fixtures::index_configuration::index_configuration_evidence(
         crate::capture_fixtures::index_configuration::IndexConfigurationCase::Partial,
     );
