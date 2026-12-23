@@ -79,7 +79,8 @@ pub(in crate::telemetry) fn pressure(high: bool) -> Rec {
         ],
     )
 }
-pub(super) use crate::operations::native::test_support::{file_row, space_row, temp_space_row};
+pub(super) use crate::operations::native::test_support::temp_space_row;
+pub(super) use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
 
 fn sequence() -> Rec {
     Rec::of(&[

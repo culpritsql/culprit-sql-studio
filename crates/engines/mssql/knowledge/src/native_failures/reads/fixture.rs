@@ -1,0 +1,70 @@
+use crate::row::{NativeRow, Val};
+
+pub fn sys_health_config() -> NativeRow {
+    NativeRow::of(&[
+        ("observed_at", Val::Text("2026-10-11T12:00:01Z".into())),
+        ("event_session_id", Val::Int(65536)),
+        ("target_id", Val::Int(1)),
+        ("target_package", Val::Text("package0".into())),
+        ("file_path_type", Val::Text("nvarchar".into())),
+        ("file_path_bytes", Val::Int(72)),
+        ("file_path", Val::Text("/var/opt/mssql/log/system_health.xel".into())),
+        ("max_file_size_mb", Val::Int(5)),
+        ("max_rollover_files", Val::Int(4)),
+        ("has_error_reported", Val::Int(1)),
+        ("has_attention", Val::Int(1)),
+        ("has_deadlock_report", Val::Int(1)),
+        ("has_event_predicate", Val::Int(0)),
+    ])
+}
+
+pub fn xel_row(file_name: &str, file_offset: i64, timestamp_utc: &str, xml: &str) -> NativeRow {
+    NativeRow::of(&[
+        ("file_name", Val::Text(file_name.into())),
+        ("file_offset", Val::Int(file_offset)),
+        ("timestamp_utc", Val::Text(timestamp_utc.into())),
+        ("event_bytes", Val::Int((xml.len() * 2) as i64)),
+        ("event_xml", Val::Text(xml.into())),
+    ])
+}
+
+pub fn error_xml(at: &str, number: u32, severity: u8, intercepted: bool) -> String {
+    format!(
+        "<event name=\"error_reported\" package=\"sqlserver\" timestamp=\"{at}\"><data name=\"error_number\"><value>{number}</value></data><data name=\"severity\"><value>{severity}</value></data><data name=\"state\"><value>1</value></data><data name=\"is_intercepted\"><value>{intercepted}</value></data><data name=\"message\"><value>private error text</value></data></event>"
+    )
+}
+
+pub fn database_session() -> NativeRow {
+    NativeRow::of(&[
+        ("observed_at", Val::Text("2026-10-11T12:00:01Z".into())),
+        ("event_session_id", Val::Int(65537)),
+        ("generation", Val::Text("2026-10-11T11:55:00.0000000".into())),
+        ("memory_kib", Val::Int(1024)),
+        ("maximum_events", Val::Int(256)),
+        ("has_error_reported", Val::Int(1)),
+        ("has_attention", Val::Int(1)),
+        ("has_deadlock_report", Val::Int(1)),
+        ("has_event_predicate", Val::Int(0)),
+    ])
+}
+
+pub fn database_ring() -> NativeRow {
+    let ring_xml = format!(
+        "<RingBufferTarget truncated=\"0\" eventCount=\"1\" droppedCount=\"0\">{}</RingBufferTarget>",
+        error_xml("2026-10-11T12:00:01.1000000Z", 1222, 16, false)
+    );
+    NativeRow::of(&[
+        ("observed_until", Val::Text("2026-10-11T12:00:02Z".into())),
+        ("target_bytes", Val::Int((ring_xml.len() * 2) as i64)),
+        ("target_xml", Val::Text(ring_xml)),
+    ])
+}
+
+pub fn azure_database() -> NativeRow {
+    NativeRow::of(&[
+        ("database_name", Val::Text("azure-db".into())),
+        ("incarnation", Val::Text("00000000-0000-0000-0000-000000000001".into())),
+        ("physical_incarnation", Val::Text("00000000-0000-0000-0000-000000000002".into())),
+        ("updateability", Val::Text("READ_WRITE".into())),
+    ])
+}

@@ -1,26 +1,14 @@
+use super::fixture::row;
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::ErrorCode;
-pub(crate) fn row(active: i64, retained: i64) -> Rec {
-    Rec::of(&[
-        ("native_error", Val::Int(0)),
-        ("observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
-        ("native_database_id", Val::Int(7)),
-        ("database_name", Val::Text("sample".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("count", Val::Int(active)),
-        ("retained_rows", Val::Int(retained)),
-        ("last_native_at", if active == 0 { Val::Null } else { Val::Text("2019-12-30T15:00:00.123".into()) }),
-    ])
-}
+
 #[tokio::test]
 async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repaired_statuses() {
     let mut io = FakeRead::new(vec![Ok(vec![row(0, 3)])]);
-    let super::super::Facts::SuspectPages(point) =
-        super::super::read(&mut io, super::super::Kind::SuspectPages, 1).await.unwrap()
+    let crate::operations::reads::Facts::SuspectPages(point) =
+        crate::operations::reads::read(&mut io, crate::operations::reads::Kind::SuspectPages, 1).await.unwrap()
     else {
         panic!()
     };
@@ -35,7 +23,7 @@ async fn one_native_aggregate_preserves_all_retained_rows_without_promoting_repa
     assert!(!sql.contains("GROUP BY"));
     assert_eq!(
         sql,
-        &super::super::Kind::SuspectPages.sql(),
+        &crate::operations::reads::Kind::SuspectPages.sql(),
         "the reader must dispatch the complete builder batch unchanged"
     );
     assert!(sql.ends_with("END CATCH;"), "the batch must not acquire a trailing SELECT hint");

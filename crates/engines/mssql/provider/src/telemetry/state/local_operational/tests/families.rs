@@ -3,6 +3,7 @@ use super::*;
 use crate::resources::test_support::refusal;
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::cleanup::capture::CleanupRow;
+use culprit_mssql_knowledge::operations::reads::fixture::space_row;
 
 const LOG_READ: usize = 6;
 const IO_READ: usize = 10;

@@ -1,11 +1,8 @@
+use super::fixture::{epoch, metadata};
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::{Error, ErrorCode, SharedResourceKind};
-
-use super::test_support::{epoch, metadata};
 
 #[tokio::test]
 async fn instance_identity_ignores_the_member_database_and_keeps_process_lifetime_separate() {

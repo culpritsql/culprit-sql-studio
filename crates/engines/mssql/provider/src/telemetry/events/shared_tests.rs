@@ -1,17 +1,16 @@
 use super::*;
+use crate::deadlocks::tests::file_row;
+use crate::instance::test_support::{epoch, metadata};
 use crate::plan_fixture::deadlocks::{KEY_LOOKUP_XDL, event};
+use crate::resources::test_support::{FakeRead, replace};
 use crate::telemetry::{
     held::{self, tests::Captured},
     history_tests::declared::captured,
 };
-use crate::{
-    deadlocks::{system_health::tests::configuration, tests::file_row},
-    instance::test_support::{epoch, metadata},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::value::{Rec, Val};
 use culprit_model::{ErrorCode, NativeIdentity, SharedResourceIdentity};
 use culprit_mssql_knowledge::capture_recipes::CaptureRead;
+use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
 
 const FROM: &str = "2020-01-01T06:00:00Z";
 const UNTIL: &str = "2020-01-01T06:01:00Z";

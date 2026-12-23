@@ -1,6 +1,13 @@
-use super::*;
+use crate::agent_jobs::reads::fixture::{layout_rows, replies};
+use crate::agent_jobs::reads::{bounded_budget, layout};
+use crate::agent_jobs::{MssqlAgentAccess, MssqlAgentMetadataRecheck, MssqlAgentObject, MssqlAgentVisibility};
+use crate::row::{NativeRow, Val, integer, replace};
+use crate::scan::areas::jobs::collect_from;
+use crate::session::SqlServerSession;
+use crate::session::scripted::FakeRead;
+use culprit_protocol::CollectionBudget;
 
-fn native_layout(sysadmin: i64, server_permission: Val) -> Vec<Rec> {
+fn native_layout(sysadmin: i64, server_permission: Val) -> Vec<NativeRow> {
     layout_rows()
         .iter()
         .map(|row| {
@@ -48,7 +55,7 @@ async fn a_native_server_grant_admits_services_with_null_object_select_without_e
             .observations
             .iter()
             .filter_map(|row| match &row.row {
-                culprit_mssql_knowledge::agent_jobs::AgentRow::Context(point) => Some(point),
+                crate::agent_jobs::AgentRow::Context(point) => Some(point),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -92,7 +99,7 @@ async fn a_missing_relevant_server_permission_column_cannot_become_available() {
             if integer(row, "kind").unwrap() != 5 {
                 return row.clone();
             }
-            Rec::of(
+            NativeRow::of(
                 &row.columns()
                     .filter(|(name, _)| *name != "service_visibility")
                     .map(|(name, value)| (name, value.clone()))

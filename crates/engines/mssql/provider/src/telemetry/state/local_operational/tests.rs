@@ -1,12 +1,12 @@
 //! Local file-census refusals retain their native premises while independent Operational readers report unavailable.
 use super::super::*;
 use crate::instance::test_support::{epoch, metadata_of};
-use crate::operations::native::test_support::{file_row, space_row};
 use crate::read::ReadResult;
 use crate::resources::test_support::refusal;
 use crate::resources::test_support::{FakeRead, replace};
 use crate::value::{Rec, Val};
 use culprit_model::Counter;
+use culprit_mssql_knowledge::operations::reads::fixture::{file_row, space_row};
 use culprit_mssql_knowledge::resources::reads::history::fixture::instance_pressure_row;
 use culprit_mssql_knowledge::{operations::storage::OperationalRows, resources::files::StorageFileSizeBasis};
 use std::future::Future;

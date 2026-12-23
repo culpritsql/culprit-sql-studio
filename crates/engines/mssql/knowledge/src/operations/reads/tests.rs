@@ -1,11 +1,11 @@
+use super::fixture::{file_row, space_row};
 use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::Counter;
-use culprit_model::FileKind;
-use test_support::*;
+use crate::operations::reads::log;
+use crate::operations::storage::OperationalRows as Facts;
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::{Counter, FileKind};
+
 #[tokio::test]
 async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_files_keep_separate_meanings() {
     let group = replace(&space_row(), &[("total", Val::Int(9_007_199_254_740_993)), ("used", Val::Int(0))]);
@@ -36,7 +36,7 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
 }
 #[tokio::test]
 async fn sparse_filestream_unknown_and_null_fields_do_not_become_allocated_disk_totals_or_used_zero() {
-    use culprit_mssql_knowledge::resources::files::StorageFileSizeBasis;
+    use crate::resources::files::StorageFileSizeBasis;
     for (snapshot, native_type, basis) in [
         (Some(false), 2, StorageFileSizeBasis::ContainerUsed),
         (Some(true), 0, StorageFileSizeBasis::SnapshotMaximum),
@@ -104,7 +104,7 @@ async fn native_profile_and_canonical_admission_share_one_classification_and_rej
         let mut io = FakeRead::new(vec![Ok(vec![row])]);
         let Facts::Files { files, .. } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
         assert_eq!(files[0].kind, FileKind::Data);
-        assert_eq!(files[0].size_basis, culprit_mssql_knowledge::resources::files::StorageFileSizeBasis::Unknown);
+        assert_eq!(files[0].size_basis, crate::resources::files::StorageFileSizeBasis::Unknown);
         assert_eq!(files[0].is_sparse, sparse);
         assert!(files[0].database_is_snapshot.is_none() && files[0].is_valid());
         assert_eq!(io.calls.len(), 1);
@@ -132,7 +132,7 @@ async fn file_snapshot_basis_uses_original_catalog_name_without_filtering_or_add
     assert_eq!(files.row_count(), 2);
     assert_eq!(native.calls.len(), 1);
     let sql = &native.calls[0].sql;
-    assert!(sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
+    assert!(sql.starts_with(crate::database_identity::catalog::BINDING));
     assert!(sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS database_is_snapshot"));
     assert!(sql.contains("@culprit_catalog_current_name AS database_name,@culprit_catalog_current_id AS database_id"));
     assert!(sql.contains("FROM sys.database_files"));

@@ -35,7 +35,7 @@ pub(crate) mod tests {
 
     fn scan_configuration() -> Rec {
         crate::resources::test_support::replace(
-            &system_health::tests::configuration(),
+            &culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration(),
             &[("observed_at", Val::Text("2026-10-11T12:10:00Z".into()))],
         )
     }

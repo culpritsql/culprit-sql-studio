@@ -82,3 +82,6 @@ pub fn query(kind: Kind) -> String {
     );
     if kind == Kind::TempLog { sql } else { crate::database_identity::catalog::bind(&sql) }
 }
+
+#[cfg(test)]
+mod tests;

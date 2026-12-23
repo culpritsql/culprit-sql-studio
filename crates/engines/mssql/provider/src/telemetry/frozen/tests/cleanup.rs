@@ -27,7 +27,7 @@ pub(super) fn replies(adr: bool) -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![authority()]),
-        Ok(vec![crate::open_transactions::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::open_transactions::fixture::row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::fixture::row()]),
         Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(3, 16, 1, 1)]),
         Ok(vec![Rec::of(&[("adr", Val::Int(i64::from(adr)))])]),
@@ -57,7 +57,7 @@ fn azure_replies_from(primary: &Rec) -> Vec<ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![azure_platform()]),
         Ok(vec![primary.clone()]),
-        Ok(vec![crate::open_transactions::tests::row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::open_transactions::fixture::row()]),
         Err(refusal(ErrorCode::PermissionDenied, 300)),
         Ok(vec![culprit_mssql_knowledge::operations::reads::version_store::persistent::fixture::layout(5, 12, 1, 1)]),
         Ok(vec![Rec::of(&[("adr", Val::Int(1))])]),
@@ -223,7 +223,7 @@ async fn backwards_native_boundary_and_partial_horizon_keep_their_distinct_meani
     assert_eq!(capture.close().await, SourceShutdown::Quiescent);
     let mut rows = replies(false);
     rows[3] = Ok(vec![replace(
-        &crate::open_transactions::tests::row(),
+        &culprit_mssql_knowledge::operations::reads::open_transactions::fixture::row(),
         &[("confirmed", Val::Int(0)), ("snapshot_isolation", Val::Int(0))],
     )]);
     let (mut capture, _) = self::capture(rows, &budget);

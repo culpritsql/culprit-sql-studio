@@ -1,12 +1,12 @@
-use super::super::{GovernanceProjection, azure_query_detail, read_azure_detail};
-use crate::{
-    query_store::window_sql::{self, FrozenWindow, WindowVerification, tests::azure_row},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::database_identity::{GovernanceProjection, azure_query_detail, read_azure_detail};
+use crate::query_store::reads::window_sql;
+use crate::query_store::reads::window_sql::fixture::azure_row;
+use crate::query_store::reads::window_sql::{FrozenWindow, WindowVerification};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
 
-fn row() -> Rec {
+fn row() -> NativeRow {
     let original = azure_row();
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
@@ -17,7 +17,7 @@ fn row() -> Rec {
         ("configured_log_instance", Val::Null),
         ("configured_log_observed_at", Val::Text("2020-01-01T07:00:00Z".into())),
     ]);
-    Rec::of(&fields)
+    NativeRow::of(&fields)
 }
 
 #[tokio::test]
@@ -49,8 +49,8 @@ fn identity_only_and_final_authority_templates_do_not_acquire_configuration() {
         "7afc6f6af049f0264ede7654c26d425c67643e17ba73c2693cc6e572a2de265a"
     );
     assert_eq!(
-        crate::query_store::runtime::layout_query(GovernanceProjection::Identity),
-        crate::query_store::runtime::LAYOUT
+        crate::query_store::reads::runtime::layout_query(GovernanceProjection::Identity),
+        crate::query_store::reads::runtime::LAYOUT
     );
     for edition in [3, 5, 8] {
         for final_read in [false, true] {

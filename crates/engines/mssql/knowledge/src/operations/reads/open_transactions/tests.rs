@@ -1,31 +1,13 @@
+use super::fixture::row;
 use super::*;
-use crate::resources::test_support::refusal;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::Counter;
-use culprit_model::{SourceState, resources::TransactionActivity};
+use crate::operations::transactions::oldest_open_transaction;
+use crate::row::{Val, replace};
+use crate::scan::areas::open_transactions::{collect_with, record_application_result};
+use crate::session::scripted::{FakeRead, refusal};
+use culprit_model::resources::TransactionActivity;
+use culprit_model::{Counter, Coverage, SourceState};
+use culprit_protocol::{CollectionStop, SourceShutdown};
 
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        ("confirmed", Val::Int(1)),
-        ("session_id", Val::Text("42".into())),
-        ("session_generation", Val::Text("2020-01-01T07:00:00.1533333".into())),
-        ("transaction_id", Val::Text("9007199254740993".into())),
-        ("transaction_generation", Val::Text("2020-01-01T07:58:30.1533333".into())),
-        ("native_observed_at", Val::Text("2020-01-01T08:00:00.1533333".into())),
-        ("program_name", Val::Null),
-        ("status", Val::Text("running".into())),
-        ("log_record_count", Val::Int(0)),
-        ("log_bytes_used", Val::Int(0)),
-        ("begin_lsn", Val::Null),
-        ("row_version_participant", Val::Int(1)),
-        ("snapshot_isolation", Val::Int(1)),
-        ("transaction_sequence_number", Val::Int(9_007_199_254_740_993)),
-        ("versioning_age_seconds", Val::Int(30)),
-    ])
-}
 #[tokio::test]
 async fn oldest_native_holder_keeps_identity_ticks_precise_counters_and_two_different_ages() {
     let mut reader = FakeRead::new(vec![Ok(vec![row()])]);
@@ -61,8 +43,8 @@ async fn row_version_writers_are_distinct_from_snapshot_isolation_and_own_sessio
     assert_eq!(raw.snapshot_isolation, Some(false));
     assert_eq!(raw.begin_lsn.as_deref(), Some("1234567890123456789012345"));
     assert_eq!(reader.calls[0].sql, reader.calls[1].sql, "the native grammar stays static");
-    assert!(matches!(reader.calls[0].parameters[0], Parameter::Integer(0)));
-    assert!(matches!(reader.calls[1].parameters[0], Parameter::Integer(1)));
+    assert!(matches!(reader.calls[0].parameters[0], SqlParameter::Integer(0)));
+    assert!(matches!(reader.calls[1].parameters[0], SqlParameter::Integer(1)));
 }
 #[tokio::test]
 async fn a_successful_empty_horizon_is_a_measurement_and_a_failure_is_unavailable() {

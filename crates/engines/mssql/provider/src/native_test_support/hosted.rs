@@ -45,13 +45,13 @@ pub mod scripted {
         crate::activity::memory::fields::columns()
     }
     pub fn space_row() -> NativeRow {
-        crate::operations::native::test_support::space_row()
+        culprit_mssql_knowledge::operations::reads::fixture::space_row()
     }
     pub fn temp_space_row() -> NativeRow {
         crate::operations::native::test_support::temp_space_row()
     }
     pub fn file_row() -> NativeRow {
-        crate::operations::native::test_support::file_row()
+        culprit_mssql_knowledge::operations::reads::fixture::file_row()
     }
     pub fn memory_clerks_row() -> NativeRow {
         culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()

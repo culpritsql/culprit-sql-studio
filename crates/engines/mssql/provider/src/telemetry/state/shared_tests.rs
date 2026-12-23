@@ -24,8 +24,8 @@ fn replies(final_identity: Rec) -> Vec<crate::read::ReadResult<Vec<Rec>>> {
         Ok(vec![epoch(100)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:00Z")]),
         Ok(vec![super::tests::temp_space_row()]),
-        Ok(vec![crate::operations::native::test_support::temp_log_layout_row()]),
-        Ok(vec![crate::operations::native::test_support::temp_log_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_layout_row()]),
+        Ok(vec![culprit_mssql_knowledge::operations::reads::fixture::temp_log_row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::memory_clerks::fixture::row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::layout_row()]),
         Ok(vec![culprit_mssql_knowledge::resources::reads::tempdb_metadata_memory::fixture::row()]),
@@ -169,8 +169,10 @@ async fn unavailable_tempdb_log_keeps_the_independent_data_population_and_does_n
         ("usage_columns", Val::Int(2), ErrorCode::Unsupported),
     ] {
         let mut replies = replies(metadata());
-        replies[LOG_LAYOUT_REPLY] =
-            Ok(vec![replace(&crate::operations::native::test_support::temp_log_layout_row(), &[(field, value)])]);
+        replies[LOG_LAYOUT_REPLY] = Ok(vec![replace(
+            &culprit_mssql_knowledge::operations::reads::fixture::temp_log_layout_row(),
+            &[(field, value)],
+        )]);
         replies.remove(LOG_LAYOUT_REPLY + 1).expect("the omitted log-usage reply must be a successful native read");
         let mut source = operational(FakeRead::new(replies), &subject(), &budget()).unwrap();
         let frame = source.observe().await.unwrap();

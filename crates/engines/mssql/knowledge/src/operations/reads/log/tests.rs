@@ -1,12 +1,13 @@
-use super::*;
-use crate::{
-    operations::native::test_support::{temp_log_layout_row, temp_log_row},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::Counter;
-use culprit_model::{FileKind, resources::FileScope};
-use culprit_mssql_knowledge::resources::space::StoragePopulation;
+use crate::operations::reads::fixture::{temp_log_layout_row, temp_log_row};
+use crate::operations::reads::{Kind, read};
+use crate::operations::storage::OperationalRows as Facts;
+use crate::resources::space::StoragePopulation;
+use crate::row::{Val, replace};
+use crate::session::ReadError;
+use crate::session::scripted::FakeRead;
+use culprit_model::resources::FileScope;
+use culprit_model::{Counter, FileKind};
+use culprit_protocol::CollectionStop;
 
 #[tokio::test]
 async fn shared_log_uses_the_original_bounded_projection_with_native_database_two_and_exact_quantities() {
@@ -39,7 +40,7 @@ async fn shared_log_uses_the_original_bounded_projection_with_native_database_tw
 #[test]
 fn current_log_catalog_selection_is_bound_without_changing_the_shared_tempdb_or_default_population() {
     let sql = Kind::Log.sql();
-    assert!(sql.starts_with(culprit_mssql_knowledge::database_identity::catalog::BINDING));
+    assert!(sql.starts_with(crate::database_identity::catalog::BINDING));
     assert!(sql.contains("FROM sys.databases WHERE name=@culprit_catalog_current_name) AS reuse_wait"));
     assert!(!sql.contains("WHERE database_id=DB_ID()"));
     let shared = Kind::TempLog.sql();

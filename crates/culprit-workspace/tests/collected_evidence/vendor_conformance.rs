@@ -396,7 +396,7 @@ fn database_property_contracts() -> Vec<Value> {
 // These exact compiled owners bind the new existing corpus and its single native acquisition contract.
 fn suspect_page_contracts() -> Vec<Value> {
     vec![
-        json!({"path":"crates/engines/mssql/provider/src/operations/native/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/operations/native/suspect_pages.rs")))}),
+        json!({"path":"crates/engines/mssql/knowledge/src/operations/reads/suspect_pages.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/operations/reads/suspect_pages.rs")))}),
         json!({"path":"crates/engines/mssql/provider/src/operations/native.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/operations/native.rs")))}),
         json!({"path":"crates/engines/mssql/provider/src/operations.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/provider/src/operations.rs")))}),
         json!({"path":"crates/engines/mssql/knowledge/src/local_point.rs","sha256":digest(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../engines/mssql/knowledge/src/local_point.rs")))}),

@@ -203,3 +203,9 @@ fn window_columns(edition: i64) -> &'static str {
         "DB_NAME() AS database_name,CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition,CAST(DATABASEPROPERTYEX(DB_NAME(),'Updateability') AS nvarchar(32)) AS updateability,CAST(0 AS bigint) AS native_identity_rows,CAST(NULL AS varchar(36)) AS incarnation,CAST(NULL AS varchar(36)) AS physical_incarnation"
     }
 }
+
+#[cfg(test)]
+mod log_rates_tests;
+
+#[cfg(test)]
+mod tests;

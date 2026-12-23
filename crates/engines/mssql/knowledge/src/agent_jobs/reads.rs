@@ -4,6 +4,8 @@ pub mod inventory;
 pub mod layout;
 mod native;
 pub use native::{ReadSubject, capture};
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod sql;
 use crate::{
     row::{NativeRow, integer, invalid_data, optional_integer, optional_text, text},
@@ -33,3 +35,6 @@ pub fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 pub fn unsupported() -> Error {
     Error::new(ErrorCode::Unsupported, culprit_model::t!("view.mssql_agent_jobs.unavailable"))
 }
+
+#[cfg(test)]
+mod tests;

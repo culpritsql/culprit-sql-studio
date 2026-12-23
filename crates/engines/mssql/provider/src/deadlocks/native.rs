@@ -172,9 +172,9 @@ mod tests {
 
     #[tokio::test]
     async fn interactive_report_preserves_the_same_distinct_ids_as_the_shared_native_file_reader() {
-        use crate::deadlocks::system_health::tests::configuration;
         use crate::resources::test_support::replace;
         use crate::value::Rec;
+        use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
         let at = "2020-01-01T06:00:01.1234567Z";
         let first = file_row(at, &event(at));
         let second = replace(&first, &[("file_offset", Val::Int(1024))]);
@@ -214,8 +214,8 @@ mod tests {
 
     #[tokio::test]
     async fn system_health_uses_native_configured_paths_and_rechecks_the_same_owner_without_flushing_views() {
-        use crate::deadlocks::system_health::tests::configuration;
         use crate::resources::test_support::replace;
+        use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
         for (path, pattern) in [
             ("/var/opt/mssql/log/system_health.xel", "/var/opt/mssql/log/system_health_*.xel"),
             (r"C:\SQL logs\health's events.xel", r"C:\SQL logs\health's events_*.xel"),
@@ -253,8 +253,8 @@ mod tests {
 
     #[tokio::test]
     async fn unavailable_or_changed_native_file_configuration_never_becomes_successful_empty_history() {
-        use crate::deadlocks::system_health::tests::configuration;
         use crate::resources::test_support::replace;
+        use culprit_mssql_knowledge::deadlock_history::reads::system_health::fixture::configuration;
         let mut io = FakeRead::new(vec![Ok(vec![replace(
             &configuration(),
             &[("file_path", Val::Text("system_health.xel".into()))],

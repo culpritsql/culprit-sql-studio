@@ -17,6 +17,8 @@ use crate::session::{ReadError, SqlServerSession};
 use culprit_model::Result;
 use culprit_protocol::CollectionStop;
 pub const MAX_OPERATION_ROWS: usize = 10_000;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 pub mod log;
 pub mod suspect_pages;
 
@@ -139,3 +141,6 @@ pub const TEMP_SQL: &str =
  FROM tempdb.sys.dm_db_file_space_usage";
 
 use crate::catalog::sql::SEQUENCES_SQL;
+
+#[cfg(test)]
+mod tests;

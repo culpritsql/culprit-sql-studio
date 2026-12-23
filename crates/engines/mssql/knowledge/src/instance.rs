@@ -130,3 +130,6 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
+
+#[cfg(test)]
+mod tests;

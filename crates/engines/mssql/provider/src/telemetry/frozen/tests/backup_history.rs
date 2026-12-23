@@ -92,7 +92,7 @@ async fn azure_boxed_and_mi_readers_use_the_original_authority_exact_paid_profil
         let frame = reader.observe().await.unwrap();
         assert_eq!(
             frame.context.target.database().unwrap().incarnation.as_deref(),
-            if edition == 5 { Some(native::DATABASE) } else { None }
+            if edition == 5 { Some(culprit_mssql_knowledge::backup_history::fixture::DATABASE) } else { None }
         );
         assert_eq!(frame.context.has_qualified_local_owner(), edition != 5);
         assert_eq!(frame.coverage.state, SourceState::Partial);
@@ -191,7 +191,10 @@ async fn caller_row_limit_keeps_one_bounded_prefix_after_validating_the_native_l
     assert_eq!(frame.records.len(), 1);
     assert!(reader.verify().await.unwrap());
     let _ = reader.close().await;
-    let foreign = replace(&second, &[("database_guid", Val::Text(native::PHYSICAL.into()))]);
+    let foreign = replace(
+        &second,
+        &[("database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into()))],
+    );
     let (mut reader, _) = self::reader(replies(3, vec![native::msdb_row(), foreign]), &limited);
     assert!(reader.observe().await.is_err());
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -202,8 +205,8 @@ async fn frame_role_or_database_drift_cannot_be_repaired_by_the_same_final_autho
     let budget = CollectionBudget::default();
     for (field, value) in [
         ("selected_database_id", Val::Int(8)),
-        ("selected_database_guid", Val::Text(native::PHYSICAL.into())),
-        ("selected_recovery_fork_guid", Val::Text(native::PHYSICAL.into())),
+        ("selected_database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into())),
+        ("selected_recovery_fork_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into())),
         ("updateability", Val::Text("READ_ONLY".into())),
         ("updateability", Val::Null),
     ] {
@@ -240,7 +243,17 @@ async fn final_recreation_process_role_socket_or_metadata_changes_withhold_verif
                 };
                 rows[10] = Ok(vec![replace(
                     &native::local(3, "2020-01-01T06:00:02Z"),
-                    &[(field, Val::Text(if change == "role" { "READ_ONLY" } else { native::PHYSICAL }.into()))],
+                    &[(
+                        field,
+                        Val::Text(
+                            if change == "role" {
+                                "READ_ONLY"
+                            } else {
+                                culprit_mssql_knowledge::backup_history::fixture::PHYSICAL
+                            }
+                            .into(),
+                        ),
+                    )],
                 )]);
             }
         }

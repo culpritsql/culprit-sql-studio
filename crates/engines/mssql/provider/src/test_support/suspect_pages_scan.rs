@@ -22,16 +22,16 @@ pub async fn operational_scan_acquisition(
     let database = identity.database.clone();
     let responses = vec![
         Ok(vec![replace(
-            &crate::operations::native::test_support::space_row(),
+            &culprit_mssql_knowledge::operations::reads::fixture::space_row(),
             &[("database_name", Val::Text(database.clone()))],
         )]),
         Ok(vec![
             replace(
-                &crate::operations::native::test_support::space_row(),
+                &culprit_mssql_knowledge::operations::reads::fixture::space_row(),
                 &[("database_name", Val::Text(database.clone()))],
             ),
             replace(
-                &crate::operations::native::test_support::file_row(),
+                &culprit_mssql_knowledge::operations::reads::fixture::file_row(),
                 &[("database_name", Val::Text(database.clone()))],
             ),
         ]),

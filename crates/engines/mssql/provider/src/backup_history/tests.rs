@@ -9,6 +9,7 @@ use crate::{
     value::Rec,
 };
 use culprit_model::UtcInstant;
+use culprit_mssql_knowledge::backup_history::fixture::{DATABASE, PHYSICAL, azure_authority};
 use culprit_mssql_knowledge::backup_history::{
     self as contract, MssqlBackupHistoryProfile,
     reads::{Authority, metadata, read},
@@ -21,9 +22,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU32, Ordering},
 };
-pub(crate) const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) const FORK: &str = "30000000-0000-0000-0000-000000000003";
-pub(crate) const PHYSICAL: &str = "40000000-0000-0000-0000-000000000004";
 const FILE: &str = "50000000-0000-0000-0000-000000000005";
 pub(crate) fn platform(edition: i64, at: &str) -> Rec {
     let major = Val::Text(if edition == 5 { "12" } else { "16" }.into());
@@ -39,14 +38,6 @@ pub(crate) fn local(edition: i64, at: &str) -> Rec {
             ("observed_at", Val::Text(at.into())),
         ],
     )
-}
-pub(crate) fn azure_authority() -> Rec {
-    Rec::of(&[
-        ("database_name", Val::Text("shop".into())),
-        ("incarnation", Val::Text(DATABASE.into())),
-        ("physical_incarnation", Val::Text(PHYSICAL.into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-    ])
 }
 pub(crate) fn metadata_row(edition: i64, at: &str) -> Rec {
     Rec::of(&[

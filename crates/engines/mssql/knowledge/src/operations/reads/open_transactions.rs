@@ -6,6 +6,9 @@ use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use culprit_model::{Counter, NativeActivityIdentity, Result};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 // Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
 pub const OLDEST: &str = r#"WITH candidates AS (SELECT
  CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END AS confirmed,
@@ -83,3 +86,6 @@ fn transaction(row: &NativeRow) -> Result<MssqlCleanupTransaction> {
         versioning_age_seconds: optional_count(row, "versioning_age_seconds")?,
     })
 }
+
+#[cfg(test)]
+mod tests;

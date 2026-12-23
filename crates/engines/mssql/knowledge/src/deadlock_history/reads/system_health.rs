@@ -9,6 +9,9 @@ use culprit_model::plan::digest;
 use culprit_model::time::canonical_time;
 use culprit_model::{Error, ErrorCode, Result, t};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 const MAX_CONFIGURED_PATH_BYTES: i64 = 8_000;
 const MAX_SAFE_FILE_SIZE_MB: i64 = 10;
 const MAX_SAFE_ROLLOVER_FILES: i64 = 10;
@@ -173,3 +176,6 @@ pub fn configured_pattern(path: &str) -> Result<String> {
 fn unavailable() -> Error {
     Error::new(ErrorCode::Unsupported, t!("provider.mssql.deadlocks.configured_file_unavailable"))
 }
+
+#[cfg(test)]
+mod tests;

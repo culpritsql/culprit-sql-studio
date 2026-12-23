@@ -564,5 +564,7 @@ pub fn last_full_backup(report: &BackupHistoryReport) -> Option<FullBackupAge<'_
     })
 }
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 #[cfg(test)]
 mod tests;

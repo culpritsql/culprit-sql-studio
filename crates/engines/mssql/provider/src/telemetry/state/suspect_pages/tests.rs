@@ -25,7 +25,7 @@ pub(in crate::telemetry) fn replies() -> Vec<ReadResult<Vec<Rec>>> {
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:00Z")]),
         Ok(vec![instance_pressure_row()]),
         Ok(vec![replace(
-            &crate::operations::native::suspect_pages::tests::row(0, 3),
+            &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 3),
             &[("database_name", Val::Text("shop".into()))],
         )]),
         Ok(vec![super::super::tests::clock(true, "2020-01-01T06:00:01Z")]),
@@ -68,7 +68,7 @@ async fn selected_history_uses_existing_one_native_aggregate_and_original_final_
 async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispatch() {
     let mut rows = replies();
     rows[6] = Ok(vec![replace(
-        &crate::operations::native::suspect_pages::tests::row(0, 0),
+        &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 0),
         &[("native_error", Val::Int(229))],
     )]);
     let mut source = source(rows);
@@ -84,7 +84,7 @@ async fn original_denial_is_separate_from_empty_and_never_adds_a_fallback_dispat
 async fn suspect_pages_native_scan_and_selected_capture_agree_on_positive_zero_and_denial() {
     for (native_error, active, total) in [(0, 2, 4), (0, 0, 0), (229, 0, 0)] {
         let batch = replace(
-            &crate::operations::native::suspect_pages::tests::row(active, total),
+            &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(active, total),
             &[("database_name", Val::Text("shop".into())), ("native_error", Val::Int(native_error))],
         );
         let mut rows = replies();
@@ -117,7 +117,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
         if change == "final-generation" {
             rows[10] = Ok(vec![replace(
                 &backup_fixtures::local(3, "2020-01-01T06:00:02Z"),
-                &[("database_guid", Val::Text(backup_fixtures::PHYSICAL.into()))],
+                &[("database_guid", Val::Text(culprit_mssql_knowledge::backup_history::fixture::PHYSICAL.into()))],
             )]);
         } else if change != "socket" {
             let (name, value) = match change {
@@ -126,7 +126,7 @@ async fn point_id_role_native_clock_socket_or_final_database_change_refuses_orig
                 _ => ("observed_at", Val::Text("2019-01-01T00:00:00Z".into())),
             };
             let point = replace(
-                &crate::operations::native::suspect_pages::tests::row(0, 3),
+                &culprit_mssql_knowledge::operations::reads::suspect_pages::fixture::row(0, 3),
                 &[("database_name", Val::Text("shop".into())), (name, value)],
             );
             rows[6] = Ok(vec![point]);

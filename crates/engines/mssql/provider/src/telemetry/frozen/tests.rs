@@ -230,8 +230,9 @@ async fn servers<D: FrozenRequest + Clone>(
 }
 
 pub(in crate::telemetry) async fn agent_jobs(read: &CaptureRead) -> Vec<Captured> {
-    use crate::jobs::tests::fixtures::{azure, request, server};
+    use crate::jobs::tests::fixtures::{request, server};
     use culprit_mssql_knowledge::agent_jobs::MssqlAgentObject::{Activity, Services, Sessions};
+    use culprit_mssql_knowledge::agent_jobs::reads::fixture::azure;
     let instance = || request().0;
     let scripts = vec![
         ("SQL Server 2019", instance(), server("15", None)),
