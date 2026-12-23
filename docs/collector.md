@@ -2240,6 +2240,10 @@ available for current observations; exhausting the remaining budget backpressure
 observations and older backlog receive delivery work. Verified
 manifests are cached within bounded process-local limits; restarting reopens their authoritative recovery commits.
 
+An answer from the warehouse that can't be read counts as a failed request, whatever its HTTP status. The range is tried
+again after at most five minutes, like after any failed request. Delivery gives a range up only after 10,000 failures, or
+at once when the warehouse shows other rows than the archive has, or when its tables or the destination have changed.
+
 If the archive lists a range but answers that its manifest is missing or damaged, delivery reports the range once, counts
 it with its own quarantined ranges and goes on with the next one. After a restart it looks at the range again. When the
 archive doesn't answer at all, the search stops and tries again later.
@@ -2494,6 +2498,7 @@ The body of `/ready` names every reason, also when it answers 200, and puts the 
 | `outbox-full` | 200 | The outbox has reached a limit, so reads wait for room. |
 | `archive-silent` | 200 | The archive doesn't answer. Reads go on while the outbox has room. |
 | `delivery-behind` | 200 | At least 5,000 archived captures aren't in the warehouse yet. The text names the warehouse. The archive keeps them and takes new ones, so nothing is lost while it has storage. |
+| `delivery-set-aside` | 200 | Delivery has given up archived captures, and it doesn't come back to them by itself. The text gives their number and the command that sends them again. |
 | `archive-behind` | 200 | The oldest finished capture has waited for the archive for more than ten minutes. A failed step is tried again after at most five, so it failed more than once or the archive is too slow. |
 | `diagnosis-stale` | 200 | An analysis starts over again and again, and the later captures of its database wait. |
 | `analysis-failed` | 200 | Analyses have failed. |
@@ -2654,6 +2659,13 @@ startup reports the current Outbox, archive and delivery quarantines, including 
 startup recovery in the Outbox report once. Startup shows up to 128 individual records per journal and gives the
 number omitted. Totals by rule cover every quarantined record, including omitted records. Individual details
 beyond the startup limit for archive and delivery are outside the current CLI status surface.
+
+Ranges that delivery has quarantined stay on the archive's list of unfinished ranges, each in a row of its own. To send
+them again, remove the cause that their rule names, stop the collector and run
+`culprit collect service send-again --config collector.json`. The next start finds them in the archive and delivers them
+like new ones. On Kubernetes, set the replicas to 0 and run the command in a one-off pod with the image, the
+configuration, the volume and the user of the collector. The archive's own quarantines are captures in the Outbox, and
+the command doesn't touch them.
 
 `culprit_collector_quarantined_current` is a gauge grouped by `owner` (`archive`, `delivery`, or `outbox`) and `rule`.
 Each owner tracks up to 128 distinct rule names, groups absent or invalid names under `unknown`, and counts entries

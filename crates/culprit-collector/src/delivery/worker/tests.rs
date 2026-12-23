@@ -1,6 +1,9 @@
 use super::*;
 use crate::delivery::scripted::{Machine, ScriptedOutbox, ScriptedStore, ScriptedWarehouse, captures};
-use culprit_evidence::{analytical::test_support::FixtureDomain, delivery::object_store::state::order_key};
+use culprit_evidence::{
+    analytical::test_support::FixtureDomain,
+    delivery::{object_store::state::order_key, recovery::RecoveryOrder},
+};
 use culprit_protocol::DeliveryPhase;
 use std::sync::atomic::Ordering;
 use tokio::time::{sleep, sleep_until};
@@ -159,6 +162,34 @@ async fn a_range_that_always_fails_uses_up_its_own_attempts_and_no_others() {
     assert_eq!(warehouse.sent(&failing.range_id).len(), 3);
     assert!(others.iter().all(|range| warehouse.sent(&range.range_id).len() == 1));
     assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().pending, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_range_that_was_set_aside_is_sent_again_after_the_journal_forgets_it() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ScriptedStore::new();
+    let outbox = ScriptedOutbox::new(&store);
+    let ranges = captures(1..=3);
+    let mut warehouse = ScriptedWarehouse::arriving_after(0);
+    warehouse.refused = [ranges[0].range_id.clone()].into();
+    let mut machine = Machine::new(root.path());
+    machine.policy.max_attempts = 3;
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    outbox.finish(ranges.clone());
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    let mut machine = machine.restarted(root.path());
+    assert_eq!(machine.analytical.health_reader().backlog().await.unwrap().quarantined, 1);
+
+    assert_eq!(machine.analytical.forget_quarantined().await.unwrap(), 1);
+    assert_eq!(machine.analytical.forget_quarantined().await.unwrap(), 0, "it leaves the others alone");
+    warehouse.refused.clear();
+    let mut worker = machine.worker(&outbox, &store, &warehouse);
+    run(&mut worker, sleep(secs(200))).await.0.unwrap();
+    drop(worker);
+    assert_eq!(ranges.iter().map(|range| warehouse.sent(&range.range_id).len()).collect::<Vec<_>>(), [4, 1, 1]);
+    let left = store.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap();
+    assert!(left.range_ids.is_empty(), "the archive still waits for {:?}", left.range_ids);
 }
 
 /// Without a pause such a range would be due again at once, and the test's clock would never move on.

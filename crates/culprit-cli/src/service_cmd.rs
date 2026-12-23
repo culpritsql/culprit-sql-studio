@@ -3,7 +3,8 @@ use crate::outbox_cmd::{
 };
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
-use culprit_model::error::{Error, Result};
+use culprit_model::error::{Error, ErrorDetail, Result};
+use culprit_model::error_detail::DeliveryProblem;
 use culprit_native_collector::collector::service::{
     ArchiveOutage, DeliveryJournalRole, GroupWait, ServiceReporter, SourceNotice, UnreadableRecord, WaitReason,
 };
@@ -31,6 +32,11 @@ pub(crate) enum ServiceCommand {
     },
     #[command(about=culprit_model::t!("service.cli.init"))]
     Init {
+        #[arg(long,help=culprit_model::t!("service.cli.config"))]
+        config: PathBuf,
+    },
+    #[command(about=culprit_model::t!("service.cli.send_again"))]
+    SendAgain {
         #[arg(long,help=culprit_model::t!("service.cli.config"))]
         config: PathBuf,
     },
@@ -67,6 +73,22 @@ pub(crate) async fn run(
         ServiceCommand::Init { config } => {
             runtime.initialize(&CollectorConfig::from_file(&config)?).await?;
             out.done(&culprit_model::t!("service.cli.initialized"));
+            Ok(0)
+        }
+        ServiceCommand::SendAgain { config } => {
+            let ranges = match runtime.send_again(&CollectorConfig::from_file(&config)?).await {
+                Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Fenced)) => {
+                    return Err(error.with_message(culprit_model::t!("service.cli.still_running")));
+                }
+                ranges => ranges?,
+            };
+            let count = culprit_model::format::count(f64::from(ranges));
+            let message = culprit_model::t!("service.cli.sent_again", count = count);
+            if out.format() == Format::Json {
+                out.json(&serde_json::json!({"ok": true, "message": message, "ranges": ranges}));
+            } else {
+                out.done(&message);
+            }
             Ok(0)
         }
         ServiceCommand::Run { config, max_work, delivery_only, .. } => {
@@ -534,7 +556,6 @@ mod tests {
     }
 
     use clap::Parser;
-    use culprit_model::error_detail::DeliveryProblem;
 
     #[test]
     fn service_exit_stderr_preserves_the_os_code_and_omits_the_private_path_and_sentence() {
@@ -584,6 +605,11 @@ mod tests {
         assert!(crate::Cli::try_parse_from(args.into_iter().chain(["--delivery-only", "--max-work", "1"])).is_err());
         assert!(
             crate::Cli::try_parse_from(["culprit", "collect", "service", "validate", "--config", "collector.json"])
+                .is_ok()
+        );
+        // The text of `/ready` tells people to run this one.
+        assert!(
+            crate::Cli::try_parse_from(["culprit", "collect", "service", "send-again", "--config", "collector.json"])
                 .is_ok()
         );
     }

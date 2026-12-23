@@ -48,6 +48,7 @@ reason_codes! {
     OutboxFull, "outbox-full", false;
     ArchiveSilent, "archive-silent", false;
     DeliveryBehind, "delivery-behind", false;
+    DeliverySetAside, "delivery-set-aside", false;
     ArchiveBehind, "archive-behind", false;
     DiagnosisStale, "diagnosis-stale", false;
     AnalysisFailed, "analysis-failed", false;
@@ -106,6 +107,7 @@ impl State {
         }
         reasons.extend(self.outbox_reasons(now));
         reasons.extend(self.undelivered.as_ref().and_then(Undelivered::reason));
+        reasons.extend(self.undelivered.as_ref().and_then(Undelivered::set_aside));
         reasons.extend(self.held_groups(now));
         reasons.extend(self.late_reads(now));
         if self.stale_input.is_some() {

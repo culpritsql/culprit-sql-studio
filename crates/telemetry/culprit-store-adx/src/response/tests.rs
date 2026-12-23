@@ -1,5 +1,5 @@
 use super::{Column, MAX_RESPONSE_BYTES, QueryTable, parse};
-use culprit_model::Result;
+use culprit_model::{ErrorDetail, Result, error_detail::DeliveryProblem};
 use serde_json::{Value, json};
 
 fn reply() -> Value {
@@ -58,34 +58,37 @@ fn partial_rows_and_http_success_cannot_hide_cancellation_or_late_failure() {
     assert!(parse(br#"{"error":{"message":"secret"}}"#, &schema(), 1000, MAX_RESPONSE_BYTES).is_err());
 }
 #[test]
-fn ambiguous_tables_wrong_projections_and_progressive_responses_are_refused() {
+fn an_answer_that_cannot_be_read_is_a_failed_request_and_other_columns_are_a_changed_table() {
+    let problem = |value: &Value| decode(value).err().unwrap().detail;
+    let unreadable = Some(ErrorDetail::Delivery(DeliveryProblem::Transport));
     let mut value = reply();
     value[0]["IsProgressive"] = json!(true);
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     value[0]["Version"] = json!("v3.0");
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     value[1]["Columns"][1]["ColumnType"] = json!("real");
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     let mut value = reply();
     value[1]["Columns"][1]["ColumnName"] = json!("RecordId");
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     value[1]["Rows"][0] = json!(["native"]);
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     let duplicate = value[1].clone();
     value.as_array_mut().unwrap().insert(2, duplicate);
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     let mut duplicate = value[1].clone();
     duplicate["TableId"] = json!(1);
     value.as_array_mut().unwrap().insert(2, duplicate);
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
     let mut value = reply();
     value.as_array_mut().unwrap().push(json!({"FrameType":"DataSetCompletion","HasErrors":false,"Cancelled":false}));
-    assert!(decode(&value).is_err());
+    assert_eq!(problem(&value), unreadable);
+    assert_eq!(problem(&json!("<html>502 Bad Gateway</html>")), unreadable);
 }
 #[test]
 fn response_and_row_budgets_are_enforced_before_receipts_can_be_used() {

@@ -107,6 +107,12 @@ impl<H: SourceHost> CollectorRuntime<H> {
     pub async fn initialize(&self, config: &CollectorConfig) -> Result<()> {
         ConfiguredAdapters::new(config, SourceMode::Collect, self)?.open(RecoveryStart::Initialize).await.map(|_| ())
     }
+    /// Lets the next start send every range again that delivery had set aside, and returns their number. Refused while
+    /// a collector uses this state. Neither the archive nor the warehouse is asked.
+    pub async fn send_again(&self, config: &CollectorConfig) -> Result<u32> {
+        let contract = ConfiguredAdapters::new(config, SourceMode::DeliveryOnly, self)?.contract;
+        restore::send_again(&config.state, &contract).await
+    }
     /// The host must first establish that the previous source owner is quiescent.
     /// A storage epoch fences writes, never an orphan SQL request. Delivery-only mode needs no source assertion.
     pub async fn run(

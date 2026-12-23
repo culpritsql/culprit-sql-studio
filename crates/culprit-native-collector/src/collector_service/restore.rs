@@ -67,6 +67,15 @@ impl Journals {
     }
 }
 
+/// How many ranges the next start sends again, because delivery had set them aside.
+pub async fn send_again(state: &Path, contract: &Contract) -> Result<u32> {
+    let path = state.join("delivery");
+    match existing(&path, || DeliveryJournal::open(&path, contract.clone()))? {
+        Some(journal) => journal.forget_quarantined().await,
+        None => Ok(0),
+    }
+}
+
 /// Cancellation settles any write already in progress. Only a fully restored epoch can reach activation.
 pub async fn recover(
     run: &ServiceRun<'_>,

@@ -28,4 +28,12 @@ impl Undelivered {
         }
         Some(Reason::new(ReasonCode::DeliveryBehind, text))
     }
+
+    /// Delivery doesn't come back to these by itself, so somebody has to know of the first one.
+    pub fn set_aside(&self) -> Option<Reason> {
+        let count = Some(self.backlog.quarantined).filter(|count| *count > 0)?;
+        let count = format::count(f64::from(count));
+        let text = t!("collector.ready.delivery_set_aside", count = count, store = self.store);
+        Some(Reason::new(ReasonCode::DeliverySetAside, text))
+    }
 }

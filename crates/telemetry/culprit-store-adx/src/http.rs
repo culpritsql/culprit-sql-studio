@@ -154,12 +154,12 @@ pub(crate) fn audience(origin: &str, bytes: &[u8]) -> Result<Audience> {
     if bytes.len() as u64 > METADATA_BYTES {
         return Err(DeliveryProblem::Capacity.error());
     }
-    let metadata: Value = serde_json::from_slice(bytes).map_err(|_| DeliveryProblem::Integrity.error())?;
+    let metadata: Value = serde_json::from_slice(bytes).map_err(|_| response::unreadable())?;
     let advertised = metadata
         .get("AzureAD")
         .and_then(|azure| azure.get("KustoServiceResourceId"))
         .and_then(Value::as_str)
-        .ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
+        .ok_or_else(response::unreadable)?;
     Audience::kusto(origin, advertised)
 }
 #[allow(clippy::too_many_arguments)]

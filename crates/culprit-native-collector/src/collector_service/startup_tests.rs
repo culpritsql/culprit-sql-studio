@@ -3,6 +3,7 @@ use super::*;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::delivery::evidence::PreparedRange;
+use crate::collector::delivery::journal::DeliveryJournal;
 use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending as drain_diagnostics};
@@ -393,6 +394,21 @@ async fn cyclic_oversized_or_nonterminating_recovery_cursors_are_bounded() {
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert!(store.calls.lock().unwrap().len() <= MAX_RESTORE_PAGES);
     }
+}
+
+#[tokio::test]
+async fn sending_again_needs_a_stopped_collector_and_makes_no_journal() {
+    let root = tempfile::tempdir().unwrap();
+    let contract =
+        Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
+    assert_eq!(restore::send_again(root.path(), &contract).await.unwrap(), 0);
+    let path = root.path().join("delivery");
+    assert!(!path.exists());
+    let running = DeliveryJournal::create(&path, contract.clone()).unwrap();
+    let error = restore::send_again(root.path(), &contract).await.unwrap_err();
+    assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
+    drop(running);
+    assert_eq!(restore::send_again(root.path(), &contract).await.unwrap(), 0);
 }
 
 #[tokio::test]

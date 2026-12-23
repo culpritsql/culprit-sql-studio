@@ -161,6 +161,18 @@ fn a_long_outage_of_the_warehouse_is_named_before_an_archive_that_falls_behind()
 }
 
 #[test]
+fn the_first_capture_that_delivery_sets_aside_is_named_with_the_command_that_sends_it_again() {
+    let health = two_pools();
+    health.source_disabled().unwrap();
+    health.backlog("ADX", DeliveryBacklog { pending: 1, ..Default::default() }, 1).unwrap();
+    is(&health, true, &[], "delivery comes back to the one that waits");
+    health.backlog("ADX", DeliveryBacklog { pending: 1, quarantined: 3, ..Default::default() }, 4).unwrap();
+    is(&health, true, &["delivery-set-aside"], "nobody else comes back to them");
+    let line = health.readiness().unwrap().1.remove(0);
+    assert!(line.contains("ADX") && line.contains(": 3.") && line.contains("service send-again"), "{line}");
+}
+
+#[test]
 fn a_held_group_and_a_diagnosis_that_goes_stale_are_both_named_and_only_the_others_can_be_late() {
     let health = two_pools();
     health.stale_input(Some(StaleInput { moved: None, collected_until_ms: None })).unwrap();

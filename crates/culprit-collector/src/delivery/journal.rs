@@ -417,6 +417,16 @@ impl Journal {
         tx.execute("DELETE FROM delivery_manifests WHERE id=?1", [id]).map_err(failed)?;
         tx.commit().map_err(failed)
     }
+    fn forget_quarantined(&self) -> Result<u32> {
+        let forgotten = self
+            .connection
+            .execute(
+                "DELETE FROM delivery_manifests WHERE id IN (SELECT id FROM deliveries WHERE phase='quarantined')",
+                [],
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        u32::try_from(forgotten).map_err(|_| locate_error!(integrity()))
+    }
     fn quarantine_counts(&self) -> Result<QuarantineCounts> {
         let mut statement = self.connection.prepare(
             "SELECT CASE WHEN json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END FROM deliveries WHERE phase='quarantined' ORDER BY ordinal",
@@ -732,6 +742,11 @@ impl DeliveryJournal {
                 move |journal| journal.forget(&id)
             })
             .await
+    }
+    /// The archive still lists what this journal set aside. Once it is forgotten here, the next scan finds it and
+    /// delivers it like any range that delivery never had.
+    pub async fn forget_quarantined(&self) -> Result<u32> {
+        self.state.run(|| |journal: &mut Journal| journal.forget_quarantined()).await
     }
     pub async fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
         self.state
