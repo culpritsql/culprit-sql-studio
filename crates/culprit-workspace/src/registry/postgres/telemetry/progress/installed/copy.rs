@@ -213,7 +213,7 @@ async fn live_copy_uses_the_same_typed_point_without_a_fake_phase_or_completion_
     let live = progress::project("42", captured);
     assert_eq!(live.running, Some(true));
     assert!(live.current_work.as_ref().unwrap().is_valid());
-    assert!(live.phase.is_none() && live.phase_percent.is_none() && live.estimate.is_none());
+    assert!(live.phase.is_none() && live.phase_fraction.is_none() && live.estimate.is_none());
     assert!(live.note.as_ref().is_some_and(|caption| caption.contains("9007199254740993")));
     assert!(live.request_key.is_some());
 }

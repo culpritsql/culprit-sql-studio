@@ -329,7 +329,7 @@ pub struct MysqlProgress {
     pub plan: Option<culprit_model::plan::PlanWire<culprit_model::plan::NoNativePlanFacts>>,
     pub nodes: Vec<culprit_model::actual::NodeProgress>,
     pub phase: Option<String>,
-    pub phase_percent: Option<f64>,
+    pub phase_fraction: Option<f64>,
     pub note: Option<String>,
     pub current_work: Option<Box<MysqlCurrentRequestRead>>,
     pub session_context: Option<Box<culprit_protocol::activity::SessionProgressContext>>,

@@ -101,7 +101,7 @@ test("a step's progress and its missed estimate come from the record", () => {
 });
 
 test("phase progress has its own caption and never becomes whole-statement completion", () => {
-  const phase = renderToStaticMarkup(<QueryProgressMeters progress={progressObservation({ phase: "Sorting <native>", phase_percent: 0.65 })} />);
+  const phase = renderToStaticMarkup(<QueryProgressMeters progress={progressObservation({ phase: "Sorting <native>", phase_fraction: 0.65 })} />);
   expect(phase).toContain('data-progress-scope="phase"');
   expect(phase).toContain('aria-valuenow="65"');
   expect(phase).toContain(t("ui.query_progress.phase_only"));

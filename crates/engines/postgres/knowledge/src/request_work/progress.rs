@@ -27,13 +27,13 @@ pub fn actor_elapsed_ms(elapsed_ms: Option<&str>) -> Option<f64> {
     elapsed_ms.and_then(|value| value.parse().ok())
 }
 
-/// Project a maintenance progress point into `(phase_label, phase_fraction, phase_percent_basis)`.
+/// Project a maintenance progress point into `(phase_label, phase_fraction, phase_basis)`.
 pub fn maintenance_phase(
     point: &PostgresMaintenanceProgressObservation,
     view: &str,
 ) -> (String, Option<f64>, Option<String>) {
     let fraction = phase_fraction(point);
-    (phase_label(point), fraction, fraction.map(|_| phase_percent_basis(view)))
+    (phase_label(point), fraction, fraction.map(|_| phase_basis(view)))
 }
 
 /// Supply PostgreSQL's fallback note only when neither a maintenance phase nor a COPY note was observed.
@@ -70,8 +70,8 @@ pub fn build_query_progress<Plan, Work, Page>(
             if let Some(point) = point {
                 let (label, fraction, basis) = maintenance_phase(point, source);
                 progress.phase = Some(label);
-                progress.phase_percent = fraction;
-                progress.phase_percent_basis = basis;
+                progress.phase_fraction = fraction;
+                progress.phase_basis = basis;
             }
         }
         CapturedPostgresPhase::CurrentWork { point, snapshot } => {
@@ -110,7 +110,7 @@ pub fn phase_label(point: &PostgresMaintenanceProgressObservation) -> String {
     format!("{}: {}", point.command.as_native(), point.phase)
 }
 
-pub fn phase_percent_basis(view: &str) -> String {
+pub fn phase_basis(view: &str) -> String {
     t!("provider.postgres.progress.basis", view = view)
 }
 
@@ -162,7 +162,7 @@ mod tests {
             work: PostgresMaintenanceWork::Vacuum { progress: Default::default() },
         };
         assert_eq!(phase_label(&point), "VACUUM: scanning heap");
-        assert!(phase_percent_basis("pg_stat_progress_vacuum").contains("pg_stat_progress_vacuum"));
+        assert!(phase_basis("pg_stat_progress_vacuum").contains("pg_stat_progress_vacuum"));
     }
 
     #[test]

@@ -61,19 +61,19 @@ fn admit_owner_progress_field(value: &mut Option<String>, allow: impl FnOnce(&st
     }
 }
 
-/// Validate `QueryProgress` `state`, `wait`, `phase`, and `phase_percent_basis` strictly against the owner's declared
+/// Validate `QueryProgress` `state`, `wait`, `phase`, and `phase_basis` strictly against the owner's declared
 /// session states, `wait_rules()`, and closed progress vocabularies.
 pub fn redact_query_progress_fields(
     profile: &culprit_model::Profile,
     state: &mut Option<String>,
     wait: &mut Option<String>,
     phase: &mut Option<String>,
-    phase_percent_basis: &mut Option<String>,
+    phase_basis: &mut Option<String>,
 ) {
     admit_owner_progress_field(state, |text| profile.is_public_session_state(text));
     admit_owner_progress_field(wait, |text| is_public_progress_wait(profile, text));
     admit_owner_progress_field(phase, |text| profile.is_public_progress_phase(text));
-    admit_owner_progress_field(phase_percent_basis, |text| profile.is_public_progress_phase_basis(text));
+    admit_owner_progress_field(phase_basis, |text| profile.is_public_progress_phase_basis(text));
 }
 
 use culprit_protocol::redact::FactShareDisposition;

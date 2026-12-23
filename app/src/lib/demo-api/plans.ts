@@ -32,7 +32,7 @@ function replayProgress({ knownConnection, reportName }: PlanAccess, fallbackEng
     const idle: QueryProgress = {
       session, engine, taken_at: now, running: live?.state === "idle" ? false : null, state: live?.state ?? null, wait: null, wait_class: null, wait_ms: null, elapsed_ms: null, cpu_ms: null,
       logical_reads: null, rows_examined: null, statement: null, plan: null, nodes: [], estimate: null,
-      hot_node: null, phase: null, phase_percent: null, phase_percent_basis: null, note: null, current_work: null, current_work_report: null,
+      hot_node: null, phase: null, phase_fraction: null, phase_basis: null, note: null, current_work: null, current_work_report: null,
       session_context: null, request_key: null,
     };
     if (live?.state === "active") {

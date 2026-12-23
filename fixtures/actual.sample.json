@@ -2062,7 +2062,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -2499,7 +2499,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -2936,7 +2936,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -3373,7 +3373,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -3810,7 +3810,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -4247,7 +4247,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -4684,7 +4684,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -5121,7 +5121,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -5558,7 +5558,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -5995,7 +5995,7 @@
     ],
     "note": null,
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mssql",
      "facts": {
@@ -6386,7 +6386,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -6688,7 +6688,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -6990,7 +6990,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7292,7 +7292,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7594,7 +7594,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -7896,7 +7896,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8198,7 +8198,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8500,7 +8500,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -8802,7 +8802,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -9104,7 +9104,7 @@
     "nodes": [],
     "note": "MySQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan MySQL is executing, how long it has run and how many rows it has examined so far. ALTER TABLE and other long statements report stage progress when performance_schema stage events are on.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "mysql",
      "facts": {
@@ -9408,7 +9408,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -9867,7 +9867,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -10326,7 +10326,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -10785,7 +10785,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -11244,7 +11244,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -11703,7 +11703,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -12162,7 +12162,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -12621,7 +12621,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -13080,7 +13080,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {
@@ -13539,7 +13539,7 @@
     "nodes": [],
     "note": "PostgreSQL doesn't report how far a running query has got, operator by operator. Culprit shows the plan PostgreSQL estimated for it and how long it has been running. CREATE INDEX, VACUUM, ANALYZE, CLUSTER and COPY report their own progress.",
     "phase": null,
-    "phase_percent": null,
+    "phase_fraction": null,
     "plan": {
      "engine": "postgres",
      "facts": {

@@ -687,7 +687,7 @@ pub struct ReportingProfile {
     pub session_states: &'static [&'static str],
     /// Whether a `QueryProgress::phase` string belongs to this engine's closed public phase vocabulary.
     pub is_public_progress_phase: fn(&str) -> bool,
-    /// Whether a `QueryProgress::phase_percent_basis` string belongs to this engine's closed public basis vocabulary.
+    /// Whether a `QueryProgress::phase_basis` string belongs to this engine's closed public basis vocabulary.
     pub is_public_progress_phase_basis: fn(&str) -> bool,
     /// Whether a `QueryProgress::wait` string belongs to this engine's closed public wait vocabulary.
     pub is_public_progress_wait: fn(&str) -> bool,

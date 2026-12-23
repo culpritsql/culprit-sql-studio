@@ -4,7 +4,7 @@ use culprit_model::disclosure::{SqlDisclosure, project_insights, publish_plan};
 use culprit_model::reports::advice::{CleanupKind, IndexAdvice};
 use culprit_model::{Roster, Severity, format, interactive::ResultSet, plan::PlanNode, t};
 use culprit_plans::view::{StepShare, hottest_step_in};
-use culprit_workspace::presentation::mask::IdentityMasker;
+use culprit_workspace::presentation::{mask::IdentityMasker, records};
 use serde_json::{Value, json};
 
 use super::{BLUE, BOLD, DIM, Format, GREEN, Out, RED, YELLOW, bar, kb, plan_kind};
@@ -31,10 +31,9 @@ pub(super) fn query_progress_json(
     roster: &Roster,
 ) -> culprit_model::error::Result<Value> {
     let projected = super::disclosure::query_progress(progress, masker, roster)?;
-    let mut value = json!(projected);
-    if again {
-        value["plan"] = Value::Null;
-    }
+    let mut value = records::progress(&projected)?;
+    // The plan of one execution doesn't change, so `--watch` sends it once.
+    value["plan"] = if again { Value::Null } else { json!(projected.plan) };
     Ok(value)
 }
 
@@ -341,7 +340,7 @@ impl Out {
         }
         self.line(self.paint(BOLD, &head.join(" · ")));
         if let Some(phase) = &progress.phase {
-            let pct = progress.phase_percent.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
+            let pct = progress.phase_fraction.map(|p| format!(" · {}", format::percent(p))).unwrap_or_default();
             self.line(format_args!("{phase}{pct}"));
         }
         if let Some(estimate) = &progress.estimate {

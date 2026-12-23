@@ -38,8 +38,8 @@ use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskS
 
 use crate::presentation::findings::{self, FixSql};
 use crate::presentation::mask::{
-    IdentityMasker, is_timestamp, mask_activity_key, mask_finding_id_str, mask_localized_text, mask_native_identity,
-    project_generic_section, project_jobs_section, project_report_text, project_section_header,
+    IdentityMasker, is_exact_measurement, is_timestamp, mask_activity_key, mask_finding_id_str, mask_localized_text,
+    mask_native_identity, project_generic_section, project_jobs_section, project_report_text, project_section_header,
 };
 
 fn mask_string(value: &mut String, policy: SqlDisclosure) {
@@ -114,7 +114,10 @@ fn project_metrics(metrics: &mut [culprit_model::Metric], policy: SqlDisclosure)
     for culprit_model::Metric { label, value, unit, text, key } in metrics {
         public((value, unit, key));
         mask_string(label, policy);
-        mask_opt_string(text, policy);
+        // A text that is only a number is a count too large for `value`, and no more private than one.
+        if !text.as_deref().is_some_and(is_exact_measurement) {
+            mask_opt_string(text, policy);
+        }
     }
 }
 
@@ -1104,8 +1107,8 @@ pub fn query_progress(
         estimate,
         hot_node,
         phase,
-        phase_percent,
-        phase_percent_basis,
+        phase_fraction,
+        phase_basis,
         note,
         current_work,
         current_work_report,
@@ -1123,12 +1126,12 @@ pub fn query_progress(
         rows_examined,
         nodes,
         hot_node,
-        phase_percent,
+        phase_fraction,
     ));
 
     *session = masker.mask_if(policy, SensitiveKind::SessionId, session);
     withhold_invalid_instant(taken_at);
-    culprit_core::redact::redact_query_progress_fields(owner.spec(), state, wait, phase, phase_percent_basis);
+    culprit_core::redact::redact_query_progress_fields(owner.spec(), state, wait, phase, phase_basis);
     use culprit_protocol::query_progress::StatementEstimate;
     match estimate {
         Some(StatementEstimate::Command { fraction, basis }) => {
@@ -1390,7 +1393,7 @@ mod tests {
         progress.wait = Some("CANARY_WAIT".into());
         progress.phase = Some("CANARY_PHASE".into());
         progress.estimate = Some(StatementEstimate::Command { fraction: 0.5, basis: "CANARY_BASIS".into() });
-        progress.phase_percent_basis = Some("CANARY_PHASE_BASIS".into());
+        progress.phase_basis = Some("CANARY_PHASE_BASIS".into());
         query_progress(&mut progress, policy, &masker, &roster).unwrap();
         assert_eq!(progress.taken_at, "…", "an unparseable progress time is withheld");
         assert_eq!(progress.page_server_reads.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
@@ -1398,7 +1401,7 @@ mod tests {
         assert_eq!(progress.wait.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(progress.phase.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
         assert_eq!(progress.estimate.unwrap().basis(), culprit_model::REDACTED_PLACEHOLDER);
-        assert_eq!(progress.phase_percent_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(progress.phase_basis.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
 
         let mut kept =
             culprit_core::QueryProgress::unobserved("42", culprit_portable_roster::engine_ids::MSSQL, kept_at.into());

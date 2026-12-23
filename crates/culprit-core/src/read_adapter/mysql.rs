@@ -219,7 +219,7 @@ pub fn bind_mysql_progress(read: MysqlProgress) -> Result<crate::QueryProgress> 
     progress.plan = read.plan.map(|plan| culprit_portable_roster::BuiltinPlan::new(plan.into_parts().0)).transpose()?;
     progress.nodes = read.nodes;
     progress.phase = read.phase;
-    progress.phase_percent = read.phase_percent;
+    progress.phase_fraction = read.phase_fraction;
     progress.note = read.note;
     progress.current_work =
         read.current_work.map(|work| bind_mysql_current_request(*work, None).map(Box::new)).transpose()?;

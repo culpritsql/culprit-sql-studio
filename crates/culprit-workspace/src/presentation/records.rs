@@ -5,7 +5,7 @@
 
 use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
-use culprit_core::{QueryStat, Report, ResolvedReport};
+use culprit_core::{QueryProgress, QueryStat, Report, ResolvedReport};
 use culprit_model::Roster;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
@@ -16,6 +16,15 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::ops::Deref;
+
+/// How far along a running statement is. Its plan is left out, because each door draws it in its own way.
+pub fn progress(progress: &QueryProgress) -> Result<Value> {
+    let mut record = value(progress)?;
+    if let Value::Object(fields) = &mut record {
+        fields.remove("plan");
+    }
+    Ok(record)
+}
 
 /// How much of a statement a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,14 +200,17 @@ fn keep(record: Value, fields: &[&str]) -> Map<String, Value> {
     kept
 }
 
-/// The one way an agent's answer is shorter than the record: `text` is cut to `text_chars`, and a number keeps three
-/// decimals, or three digits when it is below one.
+/// The fields that hold a statement.
+const STATEMENTS: [&str; 3] = ["text", "sql", "statement"];
+
+/// The one way an agent's answer is shorter than the record: a statement is cut to `text_chars`, and a number keeps
+/// three decimals, or three digits when it is below one.
 pub fn shorten(record: &mut Value, policy: SqlDisclosure, text_chars: usize) {
     match record {
         Value::Object(fields) => {
             for (name, value) in fields {
                 match value {
-                    Value::String(text) if name == "text" => {
+                    Value::String(text) if STATEMENTS.contains(&name.as_str()) => {
                         *text = super::statement::bounded_template(text, policy, text_chars);
                     }
                     value => shorten(value, policy, text_chars),

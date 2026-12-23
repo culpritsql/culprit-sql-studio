@@ -83,10 +83,10 @@ fn live_mysql_stage_reports_only_phase_progress() {
         taken_at: "2020-01-01T06:00:00Z".into(),
         running: Some(true),
         phase: Some("copy to tmp table".into()),
-        phase_percent: Some(0.375),
+        phase_fraction: Some(0.375),
         ..Default::default()
     })
     .unwrap();
-    assert_eq!(progress.phase_percent, Some(0.375));
+    assert_eq!(progress.phase_fraction, Some(0.375));
     assert!(progress.estimate.is_none() && progress.request_key.is_none());
 }

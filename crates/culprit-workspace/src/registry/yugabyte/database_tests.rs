@@ -228,7 +228,7 @@ async fn live_copy_progress_keeps_native_counters_and_rejects_retained_results_a
     assert!(progress.running == Some(true) && progress.statement.as_deref().unwrap().starts_with("/* leading"));
     assert!(progress.phase.as_deref().unwrap().contains("rows reported processed"));
     assert!(progress.note.as_deref().unwrap().contains("completed transactions"));
-    assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+    assert!(progress.estimate.is_none() && progress.phase_fraction.is_none() && progress.nodes.is_empty());
     assert!(progress.plan.is_none(), "native command progress does not require an estimated query plan");
     assert!(!progress.phase.as_deref().unwrap().contains("source file"), "STDIN has no known file size");
     let global = provider.fixture_connector().connect_observed(INTERACTIVE).await.unwrap();
@@ -315,7 +315,7 @@ async fn live_index_progress_reports_backfill_rows_without_a_guessed_percentage(
                 provider.query_progress(&id, false).await.map(culprit_core::facts::yugabyte::bind_progress).unwrap();
             let running = progress.running == Some(true);
             if progress.phase.is_some() {
-                assert!(progress.estimate.is_none() && progress.phase_percent.is_none() && progress.nodes.is_empty());
+                assert!(progress.estimate.is_none() && progress.phase_fraction.is_none() && progress.nodes.is_empty());
                 let backfilling = progress.phase.as_deref().unwrap().contains("table rows processed");
                 seen.push(progress);
                 if backfilling {

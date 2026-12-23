@@ -308,7 +308,7 @@ culprit live shop --progress 64 --watch                    # refresh every secon
 
 Actual plans in JSON carry `actual`: `elapsed_ms`, `cpu_ms`, `logical_reads`, `physical_reads`, `memory_granted_kb` / `memory_used_kb`, `spilled`, `slowest_node` (own time), and `worst_estimate_node` with `worst_estimate` (×, positive = more rows than estimated), measured where the bad estimate *starts*. Text output shows each operator's share of the time when the plan has per-operator timing, of the estimated cost otherwise, and says which.
 
-`--progress` returns `running`, `elapsed_ms`, `cpu_ms`, `logical_reads`, `percent` with `percent_basis`, `hot_node`, `phase`/`phase_percent` (Postgres CREATE INDEX…, MySQL stages), `nodes` (SQL Server: `state` pending/running/done, `rows`, `est_rows` per operator), the `plan`, and a `note` when the engine can only say less. MCP: `last_actual_plan` and `query_progress`.
+`--progress` returns `running`, `elapsed_ms`, `cpu_ms`, `logical_reads`, `estimate` (how far along the statement is: `fraction` from 0 to 1, and its `kind`: `operator-rows` when Culprit weighs the rows each operator has read, `command` with a `basis` when the engine reports it), `phase` with its own `phase_fraction` and `phase_basis` (Postgres CREATE INDEX…, MySQL stages), `nodes` (SQL Server, per operator: `node_id`, `state` pending/running/done, `rows`, `est_rows`, `fraction` from 0 to 1, `over_estimate`), `hot_node` (the `node_id` doing most of the work now), the `plan`, and a `note` when the engine can only say less. MCP: `last_actual_plan`, and `query_progress`, which returns the same fields, with the plan as text in `tree` and the `operator` of each node.
 
 ## What changed between two periods
 

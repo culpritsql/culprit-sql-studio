@@ -189,7 +189,7 @@ async fn owned_live_projection_closes_on_success_error_and_unconfirmed_completio
             let live = result.unwrap();
             assert_eq!(live.running, Some(true));
             assert!(live.current_work.is_some());
-            assert!(live.phase_percent.is_some());
+            assert!(live.phase_fraction.is_some());
         }
     }
     let mut io = reader(after(), Err(CollectionStop::TimedOut.error()), statement(&[]));
@@ -370,7 +370,7 @@ async fn mariadb_native_live_plan_keeps_operator_points_but_never_sums_stage_com
         assert_eq!(live.running, (!changed).then_some(true));
         assert_eq!(live.plan.is_some(), with_plan && !changed);
         assert_eq!(live.nodes.is_empty(), changed);
-        assert!(live.phase_percent.is_none());
+        assert!(live.phase_fraction.is_none());
         assert_eq!(io.closed, 1);
     }
 }

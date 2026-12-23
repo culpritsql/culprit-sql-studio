@@ -45,7 +45,11 @@ hot_node: number | null,
 /**
  * A separately measured phase cannot stand in for whole-command progress.
  */
-phase: string | null, phase_percent: number | null, phase_percent_basis: string | null, 
+phase: string | null, 
+/**
+ * How far along this phase is, 0..1 like `estimate`.
+ */
+phase_fraction: number | null, phase_basis: string | null, 
 /**
  * Why the view is coarser than full per-operator progress on this engine or server, in plain language.
  */

@@ -38,6 +38,7 @@ mod type_schema_tests;
 
 const TEXT_SHORT: usize = 300;
 const TEXT_FULL: usize = 8_000;
+const STATEMENT: usize = 2_000;
 const CELL: usize = 1_000;
 
 fn round(value: f64, places: i32) -> f64 {
@@ -373,54 +374,20 @@ pub fn progress_at_publication(
     masker: &IdentityMasker<'_>,
     roster: &culprit_model::Roster,
 ) -> Result<Value> {
-    let tree = plan.map(|view| plan_tree_in(view, policy));
-    let label = |id: u32| {
-        plan.and_then(|view| {
-            view.wire()
-                .nodes()
-                .into_iter()
-                .find(|node| node.id == id)
-                .map(|node| node_label(node, plan_disclosure(view, policy)))
-        })
-    };
-    let page_server_reads_report = progress
-        .page_server_reads_report
-        .as_deref()
-        .map(|report| culprit_workspace::presentation::waits::wire::page_server_reads::explanation(report, policy));
     let mut disclosed = progress.clone();
     culprit_workspace::presentation::disclosure::query_progress(&mut disclosed, policy, masker, roster)?;
-    Ok(json!({
-        "session": disclosed.session,
-        "running": disclosed.running,
-        "state": disclosed.state,
-        "wait": disclosed.wait,
-        "elapsed_ms": disclosed.elapsed_ms,
-        "cpu_ms": disclosed.cpu_ms,
-        "logical_reads": disclosed.logical_reads,
-        "page_server_reads": disclosed.page_server_reads,
-        "page_server_reads_report": page_server_reads_report,
-        "rows_examined": disclosed.rows_examined,
-        "percent": disclosed.estimate.as_ref().map(|estimate| round(estimate.fraction() * 100.0, 1)),
-        "percent_basis": disclosed.estimate.as_ref().map(|estimate| estimate.basis()),
-        "phase": disclosed.phase,
-        "phase_percent": disclosed.phase_percent.map(|p| round(p * 100.0, 1)),
-        "phase_percent_basis": disclosed.phase_percent_basis,
-        "request_key": disclosed.request_key,
-        "session_context": disclosed.session_context,
-        "current_work": disclosed.current_work,
-        "current_work_report": disclosed.current_work_report,
-        "busiest_operator": disclosed.hot_node.and_then(label),
-        "operators": disclosed.nodes.iter().map(|n| json!({
-            "id": n.node_id,
-            "operator": label(n.node_id),
-            "state": n.state,
-            "rows": n.rows,
-            "estimated_rows": n.est_rows.map(|rows| round(rows, 0)),
-        })).collect::<Vec<_>>(),
-        "plan": tree,
-        "note": disclosed.note,
-        "statement": disclosed.statement.as_deref().map(|sql| bounded_template(sql, policy, 2000)),
-    }))
+    let mut answer = records::progress(&disclosed)?;
+    records::shorten(&mut answer, policy, STATEMENT);
+    // The plan is sent as text, which has no step numbers, so each step says which operator it is.
+    if let (Some(view), Some(steps)) = (plan, answer["nodes"].as_array_mut()) {
+        let operators = view.wire().nodes();
+        for (step, progress) in steps.iter_mut().zip(&disclosed.nodes) {
+            let operator = operators.iter().find(|node| node.id == progress.node_id);
+            step["operator"] = json!(operator.map(|node| node_label(node, plan_disclosure(view, policy))));
+        }
+    }
+    answer["tree"] = json!(plan.map(|view| plan_tree_in(view, policy)));
+    Ok(answer)
 }
 
 fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
@@ -986,15 +953,7 @@ mod tests {
         let value =
             progress_at_publication(&observed, None, SqlDisclosure::redacted(engine), &masker, &roster).unwrap();
         assert_eq!(value["page_server_reads"], "9007199254740993");
-        assert_eq!(
-            value["page_server_reads_report"],
-            culprit_workspace::presentation::waits::wire::page_server_reads::explanation(
-                observed.page_server_reads_report.as_deref().unwrap(),
-                SqlDisclosure::redacted(engine),
-            ),
-        );
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
-        assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
@@ -1024,6 +983,67 @@ mod tests {
             "MCP query_progress must publish the shared disclosure count, not a second copy of the rule"
         );
         assert_ne!(value["page_server_reads"], "12 pages");
+    }
+
+    #[test]
+    fn progress_is_the_shared_record_with_the_plan_drawn_as_text() {
+        let roster = culprit_portable_roster::builtin_roster();
+        for demo in [
+            include_str!("../../../fixtures/mssql-demo.report.json"),
+            include_str!("../../../fixtures/pg-demo.report.json"),
+            include_str!("../../../fixtures/yugabyte-demo.report.json"),
+            include_str!("../../../fixtures/mysql-demo.report.json"),
+            include_str!("../../../fixtures/sqlite-demo.report.json"),
+        ] {
+            let report: Report = serde_json::from_str(demo).unwrap();
+            let plan = report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+            let owner = roster.require(&plan.engine).unwrap();
+            let steps: Vec<_> = plan.nodes().iter().map(|node| (node.id, node.op.clone())).collect();
+            let mut progress = culprit_core::QueryProgress::unobserved("42", owner.id(), "2026-01-01T12:00:00Z".into());
+            progress.running = Some(true);
+            progress.statement = Some("SELECT 1".into());
+            progress.phase_fraction = Some(0.375);
+            progress.estimate =
+                Some(culprit_protocol::query_progress::StatementEstimate::OperatorRows { fraction: 0.4204 });
+            progress.hot_node = steps.last().map(|(id, _)| *id);
+            progress.nodes = steps
+                .iter()
+                .map(|(id, _)| {
+                    let mut step = culprit_model::actual::NodeProgress {
+                        node_id: *id,
+                        state: culprit_model::actual::NodeState::Running,
+                        rows: Some(12_345.0),
+                        est_rows: Some(50_000.0),
+                        elapsed_ms: Some(3.5),
+                        cpu_ms: None,
+                        logical_reads: None,
+                        fraction: None,
+                        over_estimate: None,
+                    };
+                    step.assess();
+                    step
+                })
+                .collect();
+            progress.plan = Some(plan);
+            let view = PlanView::resolve(progress.plan.as_ref().unwrap(), &roster).unwrap();
+            for access in [AgentAccess::Query, AgentAccess::Stats] {
+                let policy = test_policy(owner, access);
+                let masker = IdentityMasker::unstamped();
+                let mut answer = progress_at_publication(&progress, Some(view), policy, &masker, &roster).unwrap();
+                let mut shared = progress.clone();
+                culprit_workspace::presentation::disclosure::query_progress(&mut shared, policy, &masker, &roster)
+                    .unwrap();
+                assert!(!answer.as_object_mut().unwrap().remove("tree").unwrap().as_str().unwrap().is_empty());
+                for (step, (_, op)) in answer["nodes"].as_array_mut().unwrap().iter_mut().zip(&steps) {
+                    let operator = step.as_object_mut().unwrap().remove("operator").unwrap();
+                    assert!(access == AgentAccess::Stats || operator.as_str().unwrap().starts_with(op.as_str()));
+                }
+                assert_eq!(answer["phase_fraction"], 0.375);
+                let mut record = records::progress(&shared).unwrap();
+                records::shorten(&mut record, policy, STATEMENT);
+                assert_eq!(answer, record, "{}", owner.id().as_str());
+            }
+        }
     }
 
     #[test]

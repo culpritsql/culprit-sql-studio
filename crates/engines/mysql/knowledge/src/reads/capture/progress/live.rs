@@ -134,7 +134,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
             && total > 0
             && done <= total
         {
-            progress.phase_percent = Some(done as f64 / total as f64);
+            progress.phase_fraction = Some(done as f64 / total as f64);
         }
     }
     progress.note = plan.note;
@@ -147,7 +147,7 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
         }
     }
     // A stage's native work estimate is never the completion percentage of the whole statement.
-    if progress.note.is_none() && progress.phase_percent.is_none() {
+    if progress.note.is_none() && progress.phase_fraction.is_none() {
         progress.note = Some(match flavor {
             Flavor::Mysql => no_operator_progress(),
             Flavor::Mariadb => mariadb_no_analyze(),

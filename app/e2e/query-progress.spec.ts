@@ -40,7 +40,7 @@ test("unavailable and independent observations keep polling, clear plans and a s
 
   const next = progressObservation({
     request_key: "native-request-b", plan: progressPlan("Replacement native plan"), phase: "Native sorting phase",
-    phase_percent: 0.65, current_work_report: currentWorkReport(),
+    phase_fraction: 0.65, current_work_report: currentWorkReport(),
   });
   expect(next.statement).toBe(original.statement);
   await replaceProgress(page, next);

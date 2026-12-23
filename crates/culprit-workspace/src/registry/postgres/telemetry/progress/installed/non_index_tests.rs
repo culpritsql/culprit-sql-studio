@@ -316,7 +316,7 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
     assert!(no_io.calls.is_empty());
     let progress = project("42", captured);
     assert!(progress.phase.is_none());
-    assert!(progress.phase_percent.is_none());
+    assert!(progress.phase_fraction.is_none());
     assert!(progress.estimate.is_none());
     assert_eq!(progress.note.as_deref(), Some("COPY FROM FILE · 12 rows so far"));
     assert!(progress.current_work.as_ref().unwrap().is_valid());

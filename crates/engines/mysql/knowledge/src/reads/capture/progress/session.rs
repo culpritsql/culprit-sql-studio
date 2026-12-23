@@ -69,7 +69,7 @@ impl Capture {
         progress.state = point.state.clone().or(Some(point.command));
         if let Some((index, total, percent)) = point.stage {
             progress.phase = Some(super::live::mariadb_phase(point.state.as_deref(), index, total));
-            progress.phase_percent = percent;
+            progress.phase_fraction = percent;
         }
         progress.session_context = Some(Box::new(session_context));
         progress

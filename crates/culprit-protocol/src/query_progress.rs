@@ -71,8 +71,9 @@ pub struct QueryProgress<Plan, Work, PageReport> {
     pub hot_node: Option<u32>,
     /// A separately measured phase cannot stand in for whole-command progress.
     pub phase: Option<String>,
-    pub phase_percent: Option<f64>,
-    pub phase_percent_basis: Option<String>,
+    /// How far along this phase is, 0..1 like `estimate`.
+    pub phase_fraction: Option<f64>,
+    pub phase_basis: Option<String>,
     /// Why the view is coarser than full per-operator progress on this engine or server, in plain language.
     pub note: Option<String>,
     pub current_work: Option<Box<Work>>,
@@ -106,8 +107,8 @@ impl<Plan, Work, PageReport> QueryProgress<Plan, Work, PageReport> {
             estimate: None,
             hot_node: None,
             phase: None,
-            phase_percent: None,
-            phase_percent_basis: None,
+            phase_fraction: None,
+            phase_basis: None,
             note: None,
             current_work: None,
             current_work_report: None,
