@@ -17,7 +17,7 @@ ROSTER = frozenset({"Engine.ts", "DatabaseProduct.ts", "engines.json",
 PLAN_MODEL = frozenset(name + ".ts" for name in """
     Severity Unit Metric Period UtcInstant Sha256Digest SqlIdent PlanRelationKind PlanRelationName
     PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation PortablePlan
-    ActualSummary ActivityClient Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
+    ActualSummary ActivityClient ClientName Deadlock DeadlockFix DeadlockFixKind DeadlockFixMessages DeadlockGroup DeadlockMessages DeadlockPattern DeadlockProcess
     DeadlockReport DeadlockResource DefinitionPayload ExecutionProtection ExportFile ExportFormat ExportNote ExportOptions
     Guess InsightArea LockHolder Message MessageValue NativeLogIssue NativeLogLimits NativeLogProblem NodeKind NodeRuntime
     PayloadUnavailable PlanAccessRows PlanAutomaticIndex PlanChangedColumn PlanConversion PlanConversionIssue

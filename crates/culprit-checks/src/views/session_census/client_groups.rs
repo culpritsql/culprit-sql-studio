@@ -189,9 +189,13 @@ fn entry<R>(
             t!("view.session_census.field.session_database_name"),
             key.database.name().map(str::to_owned),
         ),
-        Field::text("host", t!("view.session_census.field.host"), key.host.clone()),
-        Field::text("application", t!("view.session_census.field.application"), key.application.clone()),
-        Field::text("library", t!("view.session_census.field.library"), key.library.clone()),
+        Field::text("host", t!("view.session_census.field.host"), key.host.clone().map(String::from)),
+        Field::text(
+            "application",
+            t!("view.session_census.field.application"),
+            key.application.clone().map(String::from),
+        ),
+        Field::text("library", t!("view.session_census.field.library"), key.library.clone().map(String::from)),
         Field::number(
             "observed_sessions",
             t!("view.session_census.groups.field.sessions"),

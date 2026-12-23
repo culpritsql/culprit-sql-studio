@@ -115,7 +115,7 @@ fn actor(id: &str) -> MssqlWorkerRequest {
     row.key.session.generation = format!("2020-01-01T07:00:{:02}.1533333", id.parse::<u32>().unwrap_or(0) % 60);
     row.wait = None;
     row.waiting_on_lock = None;
-    row.client.as_mut().unwrap().application = Some(format!("db-client-{id}"));
+    row.client.as_mut().unwrap().application = Some(format!("db-client-{id}").into());
     MssqlWorkerRequest {
         observation: row,
         before_check: Some(TaskRequestCheck {

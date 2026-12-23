@@ -122,7 +122,7 @@ impl Provider for ClickHouseBinding {
             .into_iter()
             .map(|r| Session {
                 id: r.id,
-                user: Some(r.user),
+                user: Some(r.user.into()),
                 database: Some(r.database),
                 maintenance: culprit_model::StatementMaintenance::classify_for_grammar(
                     &r.sql,

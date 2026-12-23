@@ -229,8 +229,8 @@ fn print_deadlock(
         let tag = if p.victim { out.red(&rolled_back) } else { " ".repeat(rolled_back.chars().count()) };
         let who = [
             p.session.as_deref().map(|s| t!("cli.deadlocks.session", session = s)),
-            p.application.clone(),
-            p.login.clone(),
+            p.application.clone().map(String::from),
+            p.login.clone().map(String::from),
         ]
         .into_iter()
         .flatten()

@@ -3,8 +3,8 @@ use super::*;
 use crate::reads::session::Value;
 use crate::{activity::ActivityRow, session_context::MysqlSessionContext};
 use culprit_model::{
-    ActivityKey, ActivityScopeBasis, Counter, Error, ErrorCode, NativeActivityIdentity, StateSourceCoverage,
-    UtcInstant,
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, Error, ErrorCode, NativeActivityIdentity,
+    StateSourceCoverage, UtcInstant,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     time::canonical_time,
 };
@@ -196,8 +196,8 @@ pub fn decode(row: &Rec, database: &str, instrumentation_enabled: bool) -> Resul
         statement_identity,
         client: Some(ActivityClient {
             application: None,
-            user: row.native_text("user_name")?,
-            host: row.native_text("host")?,
+            user: row.native_text("user_name")?.map(ClientName::from),
+            host: row.native_text("host")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         statement_maintenance: None,

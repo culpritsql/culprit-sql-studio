@@ -84,7 +84,7 @@ pub fn decode(row: &Row) -> Result<ReplicationPoint> {
         if name == "backend_start" {
             identity = identity.qualified("backend_start", &value);
         }
-        properties.insert(name.into(), value);
+        properties.insert(name.into(), culprit_model::without_secrets(&value).into_owned());
     }
     // Logical slot database labels qualify the decoded workload, not ownership of server-wide WAL positions.
     let scope = MeasurementScope::Server;

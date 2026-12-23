@@ -1348,6 +1348,10 @@ bounds, partition keys, lock keys and the text of an engine's errors. It shows e
 session, path and known setting, since a reader needs them to find what is at fault. Redaction version 2 uses the admitted
 engine's grammar to scan statements. Unsupported or incomplete input must fail closed.
 
+No output shows a password. A client chooses the name that it reports, and some report their whole connection string.
+[`ClientName`](../crates/culprit-model/src/client_name.rs) replaces the password when the name is read, so it never
+reaches a snapshot, a finding's ID or the archive. Give this type to every field that holds what a client reports.
+
 A shared finding keeps its title, summary, fix and steps. A check's words run once more under the
 [recorder](../crates/culprit-model/src/i18n/recording.rs), so each text has a recipe: a catalog message and its typed
 arguments. The [masker](../crates/culprit-checks/src/finding_names/text.rs) reads the recipe, never the finished

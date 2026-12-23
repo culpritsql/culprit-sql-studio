@@ -1,11 +1,11 @@
 //! Keep the recipe behind each text of a finding, so sharing can hide a value and keep the fixed words around it.
 
-use culprit_model::carries_secret;
 use culprit_model::dialect::GrammarProfile;
 use culprit_model::finding::{Finding, FindingMessages};
 use culprit_model::i18n::{Message, Recording};
 use culprit_model::redact::identity_kind_for_key;
 use culprit_model::sql::redact_key_for_grammar;
+use culprit_model::without_secrets;
 
 /// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
 /// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
@@ -76,21 +76,17 @@ pub const NAMES: &[&str] = &[
 /// lengths in a declaration of parameters are what its sentence is about.
 const WHOLE: &[&str] = &["by", "declaration", "declarations", "source"];
 
-/// The argument as a shared copy shows it, or nothing when its role can hold a value from a query or a password is part
-/// of it.
+/// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
 pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
-    if carries_secret(value) {
-        return None;
-    }
     if NAMES.contains(&role) && !WHOLE.contains(&role) {
         return Some(shown_name(value, grammar));
     }
-    (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| value.to_owned())
+    (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| without_secrets(value).into_owned())
 }
 
 /// The name of something as a shared copy shows it. An index can be on an expression, which can hold a literal.
 pub fn shown_name(name: &str, grammar: &GrammarProfile) -> String {
-    redact_key_for_grammar(name, grammar)
+    redact_key_for_grammar(&without_secrets(name), grammar)
 }
 
 /// `recorded` is the same finding, worded during `recording`. A text without a recipe has none here, and sharing

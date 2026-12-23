@@ -1167,7 +1167,7 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, 
         waiting_on_lock,
     } = session;
     public((resource_usage, progress_eligible, state, wait, wait_ms, elapsed_ms, transaction_ms, cpu_ms, reads));
-    public((maintenance, waiting_on_lock));
+    public((user, application, host, maintenance, waiting_on_lock));
     *sql_context = None;
     *activity_key = None;
     *action_target = None;
@@ -1175,9 +1175,6 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, 
     mask_opt_string(command, policy);
     *id = masker.mask(SensitiveKind::SessionId, id);
     *blocked_by = masker.mask_opt(policy, SensitiveKind::SessionId, blocked_by.as_deref());
-    *user = masker.mask_opt(policy, SensitiveKind::LoginName, user.as_deref());
-    *application = masker.mask_opt(policy, SensitiveKind::NativeIdentity, application.as_deref());
-    *host = masker.mask_opt(policy, SensitiveKind::HostEndpoint, host.as_deref());
     *database = masker.mask_opt(policy, SensitiveKind::DatabaseName, database.as_deref());
     if let Some(sql) = sql {
         *sql = policy.sql(sql).into_owned();

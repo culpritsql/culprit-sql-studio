@@ -228,7 +228,7 @@ async fn recent_client_group_omission_counts_use_the_existing_response_cap_witho
         .map(|index| {
             let mut row = first.as_ref().clone();
             row.key.session.id = (61 + index).to_string();
-            row.client.as_mut().unwrap().application = Some(format!("fixture-client-{index}"));
+            row.client.as_mut().unwrap().application = Some(format!("fixture-client-{index}").into());
             let Some(SessionNativeContext::Mssql(native)) =
                 row.session_context.as_deref_mut().unwrap().native.as_deref_mut()
             else {

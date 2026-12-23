@@ -67,9 +67,9 @@ fn writer_and_reader_keep_the_original_target_guarded_sql_and_distinct_investiga
     let report = report_with(PageWriterCase::TargetWriter, true, true, |row| {
         for (index, candidate) in row.candidates.iter_mut().enumerate() {
             candidate.request.as_mut().unwrap().client = Some(ActivityClient {
-                application: Some(format!("source-application-{index}")),
-                user: Some(format!("source-user-{index}")),
-                host: Some(format!("source-host-{index}")),
+                application: Some(format!("source-application-{index}").into()),
+                user: Some(format!("source-user-{index}").into()),
+                host: Some(format!("source-host-{index}").into()),
             });
         }
     });
@@ -204,7 +204,7 @@ fn sql_and_database_labels_are_escaped_bounded_excerpts_without_changing_the_rep
         recompile_on_execution: None,
     });
     report.entries[0].client = Some(ActivityClient {
-        application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512))),
+        application: Some(format!("app\u{1b}[0m\n{}", "λ".repeat(512)).into()),
         user: Some("user\r\tname".into()),
         host: Some("host\u{7}name".into()),
     });

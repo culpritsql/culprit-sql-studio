@@ -183,9 +183,12 @@ mod tests {
 
     #[test]
     fn a_metric_shows_a_name_only_when_its_check_says_it_is_one() {
-        for (text, is_name, shown) in
-            [("ix_total", true, "ix_total"), ("ix_total", false, WITHHELD), ("lower('secret')", true, "lower('?')")]
-        {
+        for (text, is_name, shown) in [
+            ("ix_total", true, "ix_total"),
+            ("ix_total", false, WITHHELD),
+            ("lower('secret')", true, "lower('?')"),
+            ("TCP://sync:pa55@replica.example", true, "TCP://sync:…@replica.example"),
+        ] {
             let mut finding = unworded_finding();
             finding.metrics = vec![Metric::text("", text)];
             let named = is_name.then(|| (0, MessageValue::Text(text.into())));

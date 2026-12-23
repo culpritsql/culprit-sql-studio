@@ -31,8 +31,8 @@ async fn graph_participants_keep_later_client_context_separate_from_the_exact_or
         for record in &mut rows {
             let TelemetryRecord::Activity(row) = record else { panic!() };
             row.client = Some(ActivityClient {
-                application: Some(format!("later-application-{}", row.key.session.id)),
-                user: Some(format!("later-login-{}", row.key.session.id)),
+                application: Some(format!("later-application-{}", row.key.session.id).into()),
+                user: Some(format!("later-login-{}", row.key.session.id).into()),
                 host: Some("later-client-host".into()),
             });
         }

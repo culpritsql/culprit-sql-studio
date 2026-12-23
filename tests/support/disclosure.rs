@@ -8,6 +8,8 @@
 pub const VALUE: &str = "ZzqVal9mX4qR";
 pub const HEX: &str = "F00DCAFEBABE1234";
 pub const TAG: &str = "Zzq7PTag6dLx";
+/// A password that a client reports as part of its own name.
+pub const PASSWORD: &str = "ZzqPw5hT2kWd";
 
 /// Names, which every shared output that has them shows.
 pub const DATABASE: &str = "QqDbName7kLp2";
@@ -26,6 +28,14 @@ pub const SESSION: &str = "7713406";
 /// A node's ID and a role's number, as a statement source names them.
 pub const NODE: &str = "9e7c41d05ab2f3868bd1c06e4f27a935";
 pub const ROLE: &str = "3987654321";
+
+/// What an application reports that gives its whole connection string as its name, and what a reader sees of it.
+pub fn reported_client() -> String {
+    format!("Server=tcp:zz;App={APPLICATION};Pwd={PASSWORD}")
+}
+/// Not every package that shares this file plants a client.
+#[allow(dead_code)]
+pub const SHOWN_CLIENT: &str = "Server=tcp:zz;App=QqAppl9sKw3t;Pwd=…";
 
 pub fn planted_sql() -> String {
     format!(
@@ -78,7 +88,7 @@ pub fn violation(output: &str) -> Option<String> {
     if let Some(part) = hex_window(&folded, &HEX.to_ascii_lowercase()) {
         return Some(format!("private marker {HEX} at {part}"));
     }
-    for marker in [VALUE, TAG] {
+    for marker in [VALUE, TAG, PASSWORD] {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {
             return Some(format!("private marker {marker} at {part}"));
         }

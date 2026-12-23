@@ -1,6 +1,6 @@
 //! Parse saved SQL Server graphs and native event envelopes without I/O.
 use culprit_model::{
-    Error, Result,
+    ClientName, Error, Result,
     deadlock::{Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for},
     message,
     plan::deadlock::redact_for_policy,
@@ -157,9 +157,9 @@ pub fn parse_deadlock_node(node: Node, source: &str, at: Option<String>) -> Opti
                 session: attr(p, "spid"),
                 statement: frame.map(|(_, t)| t).or_else(|| child(p, "inputbuf").and_then(text_of)),
                 procedure,
-                login: attr(p, "loginname"),
-                host: attr(p, "hostname"),
-                application: attr(p, "clientapp"),
+                login: attr(p, "loginname").map(ClientName::from),
+                host: attr(p, "hostname").map(ClientName::from),
+                application: attr(p, "clientapp").map(ClientName::from),
                 database: attr(p, "currentdbname"),
                 isolation: attr(p, "isolationlevel").map(|i| i.split(" (").next().unwrap_or(&i).to_string()),
                 wait_mode: attr(p, "lockMode"),

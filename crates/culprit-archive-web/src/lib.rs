@@ -534,6 +534,9 @@ mod tests {
         WarehouseWindowQuery,
     };
 
+    #[path = "../../../../tests/support/disclosure.rs"]
+    #[allow(dead_code)]
+    mod disclosure_probe;
     mod fleet_fixture;
     mod window_comparison;
 
@@ -1844,7 +1847,7 @@ mod tests {
         .unwrap();
         let caller = DerivedCaller {
             client: Some(ActivityClient {
-                application: Some("canary_app".into()),
+                application: Some(disclosure_probe::reported_client().into()),
                 user: Some("canary_user".into()),
                 host: Some("canary_host".into()),
             }),
@@ -1968,13 +1971,14 @@ mod tests {
         assert_eq!(ok_resp.status, 200);
         let wire = String::from_utf8(ok_resp.body).unwrap();
         assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
+        assert_eq!(disclosure_probe::violation(&wire), None, "/api/archive/incident");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
         let incident = &ok_json["report"]["incidents"][0];
         for shown in [incident, &incident["affected_queries"][0], &incident["candidate_queries"][0]] {
             let client = &shown["caller"]["client"];
             assert_eq!(
                 [&client["application"], &client["user"], &client["host"]],
-                ["canary_app", "canary_user", "canary_host"]
+                [disclosure_probe::SHOWN_CLIENT, "canary_user", "canary_host"]
             );
         }
         let published_sql = ok_json["report"]["incidents"][0]["affected_queries"][0]["sql"]["text"].as_str().unwrap();
@@ -2092,7 +2096,10 @@ mod tests {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
-        assert_eq!(win_json["incidents"]["incidents"][0]["caller"]["client"]["application"], "canary_app");
+        assert_eq!(
+            win_json["incidents"]["incidents"][0]["caller"]["client"]["application"],
+            disclosure_probe::SHOWN_CLIENT
+        );
         let presented_fix_sql = win_json["telemetry"]["deadlocks"][0]["fixes"][0]["sql"]
             .as_str()
             .expect("AdviceSql must be presented as a rendered string under AdviceDisclosure::Redacted");

@@ -4,7 +4,7 @@ use crate::row::{NativeRow, boolean, invalid_data, optional_boolean, optional_co
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
-use culprit_model::{Counter, NativeActivityIdentity, Result};
+use culprit_model::{ClientName, Counter, NativeActivityIdentity, Result};
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod fixture;
@@ -75,7 +75,7 @@ fn transaction(row: &NativeRow) -> Result<MssqlCleanupTransaction> {
         transaction: NativeActivityIdentity { id: text(row, "transaction_id")?, generation: begin },
         observed_time_without_offset: now,
         age_seconds: (elapsed >= chrono::Duration::zero()).then(|| Counter::new(elapsed.num_seconds() as u64)),
-        program: optional_text(row, "program_name")?,
+        program: optional_text(row, "program_name")?.map(ClientName::from),
         native_status: optional_text(row, "status")?,
         log_record_count: optional_count(row, "log_record_count")?,
         log_bytes_used: optional_count(row, "log_bytes_used")?,

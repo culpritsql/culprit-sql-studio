@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{activity::wait_category, reads::ScanRow};
 use culprit_model::{
-    SignalScope, format,
+    ClientName, SignalScope, format,
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
@@ -97,7 +97,7 @@ pub fn decode_oldest_transaction(row: &impl ScanRow) -> OpenTransaction {
     OpenTransaction {
         session: row.string("session"),
         seconds: row.number("seconds").unwrap_or(0.0),
-        program: row.text("program").filter(|s| !s.is_empty()),
+        program: row.text("program").filter(|s| !s.is_empty()).map(ClientName::from),
         activity: if row.text("command").as_deref() == Some("Sleep") {
             TransactionActivity::IdleInTransaction
         } else {

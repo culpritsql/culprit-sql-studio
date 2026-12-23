@@ -3,7 +3,7 @@ use culprit_model::plan::deadlock::{
     Deadlock, DeadlockPolicy, DeadlockProcess, DeadlockResource, LockHolder, classify_for,
 };
 use culprit_model::plan::{ClockWitness, DeadlockCodec};
-use culprit_model::{Result, t};
+use culprit_model::{ClientName, Result, t};
 
 fn deadlock_policy() -> DeadlockPolicy {
     let values = crate::PLAN_POLICY.plan;
@@ -263,8 +263,8 @@ pub fn parse_at(text: &str, at: Option<String>) -> Vec<Deadlock> {
             victim: victim.as_deref() == Some(t.id.as_str()),
             session: t.thread,
             statement: (!t.statement.is_empty()).then(|| t.statement.join(" ")),
-            login: t.user,
-            host: t.host,
+            login: t.user.map(ClientName::from),
+            host: t.host.map(ClientName::from),
             id: t.id,
             ..Default::default()
         })

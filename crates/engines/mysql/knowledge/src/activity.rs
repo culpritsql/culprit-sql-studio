@@ -1,6 +1,6 @@
 //! Foreground requests, process list and InnoDB lock observations. A native wait is not a query attribution.
 
-use culprit_model::{Counter, EngineOwners, UtcInstant};
+use culprit_model::{ClientName, Counter, EngineOwners, UtcInstant};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -62,8 +62,8 @@ pub struct ActivityRow {
     pub event_id: Option<Counter>,
     pub timer_start: Option<Counter>,
     pub observed_at: UtcInstant,
-    pub actor: Option<String>,
-    pub client: Option<String>,
+    pub actor: Option<ClientName>,
+    pub client: Option<ClientName>,
     pub command: String,
     pub state: Option<String>,
     pub elapsed_seconds: Option<Counter>,

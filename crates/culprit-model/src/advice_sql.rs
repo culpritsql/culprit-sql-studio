@@ -1117,7 +1117,7 @@ impl AdviceSql {
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     // Always validate the identifier shape so a malformed name is refused at every level.
                     let rendered = render_identifier(value, *quote, dialect, grammar)?;
-                    if disclosure.allows_original() || !sensitive.hides(value) {
+                    if disclosure.allows_original() || !sensitive.hides() {
                         out.push_str(&rendered);
                     } else {
                         out.push_str(sensitive.sql_placeholder());
@@ -1223,7 +1223,7 @@ impl AdviceSql {
                 }
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     render_identifier(value, *quote, dialect, grammar)?;
-                    parts.push(if sensitive.hides(value) {
+                    parts.push(if sensitive.hides() {
                         AdvicePart::redacted_identifier(*sensitive)
                     } else {
                         part.clone()

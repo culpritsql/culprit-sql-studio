@@ -145,7 +145,7 @@ fn add_candidate(
     request.key = original.key.clone();
     request.statement_identity = Some(original.statement_identity.clone());
     request.statement = culprit_model::plan::DefinitionPayload::sql_with_grammar(sql, PROFILE.grammar());
-    request.client.as_mut().unwrap().application = Some(format!("application-{session}-{request_id}"));
+    request.client.as_mut().unwrap().application = Some(format!("application-{session}-{request_id}").into());
     if relation == PageWriterRelation::TargetObjectWrite {
         current.binding = Some(
             MssqlPageWritePlanProof::new(

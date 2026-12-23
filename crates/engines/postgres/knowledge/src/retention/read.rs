@@ -1,6 +1,7 @@
 //! One bounded cleanup reader for scans and capture. Native horizons and session generations never collapse.
 use super::*;
 use crate::family::iso_micros as iso;
+use culprit_model::ClientName;
 use culprit_protocol::NativeRow;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -332,9 +333,9 @@ pub fn decode(row: &impl NativeRow) -> Result<RetentionObservation> {
         }
     }
     let client = ActivityClient {
-        application: optional(&values, "program")?.filter(|value| !value.is_empty()),
-        user: optional(&values, "username")?,
-        host: optional(&values, "host")?,
+        application: optional(&values, "program")?.filter(|value| !value.is_empty()).map(ClientName::from),
+        user: optional(&values, "username")?.map(ClientName::from),
+        host: optional(&values, "host")?.map(ClientName::from),
     };
     let age_seconds = optional(&values, "seconds")?.map(|age| age.parse::<f64>().map_err(|_| invalid())).transpose()?;
     let observation = RetentionObservation {

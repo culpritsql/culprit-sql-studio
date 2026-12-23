@@ -3,7 +3,7 @@ use crate::{
     relation_locks::PostgresLockPoint,
     transaction_metadata::{ActorWitness, TransactionActor},
 };
-use culprit_model::{ActivityKey, ActivityScopeBasis, GrammarProfile, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, GrammarProfile, Result};
 use culprit_protocol::{
     CollectionStop, NativeRow, Session,
     activity::{
@@ -171,9 +171,9 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
         activity_key: None,
         action_target: None,
         id: text("pid").unwrap_or_default().into(),
-        user: text("username").map(str::to_owned),
-        application: text("application_name").map(str::to_owned).filter(|value| !value.is_empty()),
-        host: text("host").map(str::to_owned),
+        user: text("username").map(ClientName::from),
+        application: text("application_name").filter(|value| !value.is_empty()).map(ClientName::from),
+        host: text("host").map(ClientName::from),
         database: text("database").map(str::to_owned),
         command: if active {
             record.sql.as_deref().and_then(leading_keyword).map(|value| value.to_uppercase())

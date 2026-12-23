@@ -247,7 +247,7 @@ fn group_presentation_cap_does_not_replace_observed_population_or_drop_raw_rows(
         .map(|i| {
             let mut row = read.observations[0].clone();
             row.key.session.id = (100 + i).to_string();
-            row.client.as_mut().unwrap().host = Some(format!("native-client-{i}"));
+            row.client.as_mut().unwrap().host = Some(format!("native-client-{i}").into());
             row
         })
         .collect();

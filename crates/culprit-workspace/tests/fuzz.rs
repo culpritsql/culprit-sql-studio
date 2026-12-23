@@ -457,20 +457,31 @@ mod leak {
     use super::config;
     use super::disclosure_probe::*;
     use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
-    use culprit_core::{ChangeEvent, LiveState, QueryProgress, SnapshotDraft};
+    use culprit_core::{
+        ChangeEvent, LiveState, ObservationBody, QueryProgress, SnapshotDraft,
+        facts::{EngineFact, MssqlFact},
+        telemetry::{TaskSpaceSnapshot, TelemetryRecord},
+    };
     use culprit_model::disclosure::SqlDisclosure;
     use culprit_model::plan::export::ExportOptions;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
     use culprit_model::sql::redact_sql_for_grammar;
     use culprit_model::{
-        EngineId, LocalizedText, MeasurementScope,
+        EngineId, LocalizedText, MeasurementScope, NativeActivityIdentity, NativeIdentity,
         changes::{ChangeStatus, QueryChange},
+        coverage::{SourceOutcome, SourceState},
         deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource},
         events::{EventAction, EventKind, EventLink, EventSource},
         identity::DatabaseIdentity,
+        plan::{ActivityClient, PayloadUnavailable},
+        resources::{CleanupHolder, TransactionActivity},
         workload::TimelineSource,
     };
     use culprit_portable_roster::engine_ids;
+    use culprit_postgres_knowledge::retention::{
+        CleanupHorizon, RetentionCoverage, RetentionHorizon, RetentionObservation, RetentionSnapshot,
+        RetentionSourceCoverage,
+    };
     use culprit_workspace::export::{report_html_in, report_markdown_in, verification_markdown};
     use culprit_workspace::presentation::disclosure::{self, index_advice, query_progress};
     use culprit_workspace::presentation::mask::IdentityMasker;
@@ -491,6 +502,7 @@ mod leak {
             statement: Some(sql.into()),
             login: Some(LOGIN.into()),
             host: Some(HOST.into()),
+            application: Some(reported_client().into()),
             database: Some(DATABASE.into()),
             ..Default::default()
         };
@@ -623,7 +635,78 @@ mod leak {
             since_hours: 1.0,
             ..Default::default()
         });
+        plant_clients(engine, &mut snapshot);
         snapshot
+    }
+
+    /// A client also reaches a report through the request that a task works for and the session that keeps old rows.
+    fn plant_clients(engine: &EngineId, snapshot: &mut SnapshotDraft) {
+        let client = Some(ActivityClient {
+            application: Some(reported_client().into()),
+            user: Some(LOGIN.into()),
+            host: Some(HOST.into()),
+        });
+        if engine == &engine_ids::MSSQL {
+            let (read, tasks) = crate::capture_fixtures::task_space::task_space_evidence_cases().remove(0);
+            let Some(TelemetryRecord::Operational(task)) = tasks.into_iter().next() else {
+                panic!("no task in the fixture")
+            };
+            let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TaskSpace(mut space))) = task.body else {
+                panic!("another fact in the task fixture")
+            };
+            let request = space.request.as_mut().unwrap();
+            request.client = client;
+            request.database = Some(DATABASE.into());
+            let read = read.observation.snapshot().unwrap();
+            snapshot.sources.push(SourceOutcome {
+                source: culprit_model::SourceId::parse(space.source.as_str()).unwrap(),
+                state: SourceState::Collected,
+                reason: None,
+            });
+            let tasks = TaskSpaceSnapshot {
+                source: space.source.clone(),
+                observed_from: read.observed_from.clone(),
+                observed_until: read.observed_until.clone(),
+                observations: vec![*space],
+            };
+            culprit_core::facts::mssql::set_task_space(snapshot, Some(tasks)).unwrap();
+        } else if engine == &engine_ids::POSTGRES {
+            let source = "pg_stat_activity";
+            snapshot.pressure.get_or_insert_default().native.retention = Some(RetentionSnapshot {
+                coverage: RetentionCoverage {
+                    native_sources: vec![source.into()],
+                    qualified_horizons: vec![CleanupHorizon::Data],
+                },
+                sources: vec![RetentionSourceCoverage { source: source.into(), state: SourceState::Collected }],
+                holders: vec![RetentionObservation {
+                    source: source.into(),
+                    identity: NativeIdentity::new(source).qualified("native_id", SESSION),
+                    observed_at: snapshot.taken_at.clone(),
+                    scope: MeasurementScope::Database,
+                    holder: CleanupHolder::Session,
+                    name: SESSION.into(),
+                    horizons: vec![RetentionHorizon {
+                        protects: vec![CleanupHorizon::Data],
+                        native_name: "xmin".into(),
+                        native_value: "100".into(),
+                        transactions_behind: Some(culprit_model::Counter::new(50_000_000)),
+                    }],
+                    session: Some(NativeActivityIdentity {
+                        id: SESSION.into(),
+                        generation: "2026-01-01T00:00:00.000001Z".into(),
+                    }),
+                    unresolved_session_id: None,
+                    transaction: None,
+                    query: None,
+                    client,
+                    activity: TransactionActivity::IdleInTransaction,
+                    native_state: None,
+                    age_seconds: Some(7_200.0),
+                    database: Some(DATABASE.into()),
+                    code_ownership: PayloadUnavailable::NotCollected,
+                }],
+            });
+        }
     }
 
     fn disclosure_outputs(hits: &mut Hits, engine: &EngineId, sql: &str, roster: &culprit_model::Roster) {
@@ -702,18 +785,19 @@ mod leak {
             }],
         };
         let session = serde_json::json!({
-            "id": SESSION, "state": "running", "sql": sql, "user": LOGIN, "application": APPLICATION, "host": HOST,
-            "database": DATABASE, "command": VALUE,
+            "id": SESSION, "state": "running", "sql": sql, "user": LOGIN, "host": HOST, "database": DATABASE,
+            "command": VALUE,
         });
-        let live: LiveState = serde_json::from_value(serde_json::json!({
+        let mut live: LiveState = serde_json::from_value(serde_json::json!({
             "sessions": [session], "notes": [VALUE], "idle_in_transaction": [SESSION], "waits": [],
             "taken_at": "2026-01-01T00:00:00Z", "session_actions": [], "blocking": null,
         }))
         .unwrap();
+        live.sessions[0].application = Some(reported_client().into());
         hits.project("live", label, live, |mut live| {
             disclosure::live(&mut live, policy, &masker);
             let missing =
-                hidden_names(&serde_json::to_string(&live).unwrap(), &[DATABASE, LOGIN, APPLICATION, HOST, SESSION]);
+                hidden_names(&serde_json::to_string(&live).unwrap(), &[DATABASE, LOGIN, SHOWN_CLIENT, HOST, SESSION]);
             assert!(missing.is_empty(), "live | {label} | hid {missing:?}");
             Ok(live)
         });
@@ -894,8 +978,9 @@ mod leak {
         let mut found = Vec::new();
         for engine in engines() {
             let owner = roster.require(&engine).unwrap();
-            let report =
-                culprit_core::analysis::analyze_admitted(marked_snapshot(&engine), &[], roster, owner).unwrap();
+            let mut snapshot = marked_snapshot(&engine);
+            plant_clients(&engine, &mut snapshot);
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(&report, roster).unwrap();
             let shared = disclosure::report(&admitted).unwrap();
             let json = |report: &culprit_core::Report| serde_json::to_value(report).unwrap();
@@ -904,11 +989,11 @@ mod leak {
             if let Some(leak) = violation(&text) {
                 found.push(format!("{}: {leak}", engine.as_str()));
             }
-            let mut names = vec![DATABASE, HOST, LOGIN, TENANT, SOURCE];
-            if report.snapshot.pressure.is_some() {
-                names.extend([APPLICATION, SESSION]);
-            }
-            found.extend(hidden_names(&text, &names).iter().map(|name| format!("{}: hid {name}", engine.as_str())));
+            // Two engines record the login of a session in a scan.
+            let login = [engine_ids::MSSQL, engine_ids::POSTGRES].contains(&engine).then_some(LOGIN);
+            let names = [DATABASE, HOST, TENANT, SOURCE, SHOWN_CLIENT, SESSION].into_iter().chain(login);
+            let hidden = hidden_names(&text, &names.collect::<Vec<_>>());
+            found.extend(hidden.iter().map(|name| format!("{}: hid {name}", engine.as_str())));
             let changed = comparison.differences(&json(&report), &shared_json);
             found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
         }

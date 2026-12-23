@@ -142,14 +142,22 @@ impl<Native> Participant<'_, Native> {
             Field::text(
                 "application",
                 t!("view.session_census.field.application"),
-                client.and_then(|value| value.application.clone()),
+                client.and_then(|value| value.application.clone()).map(String::from),
             ),
-            Field::text("login", t!("view.session_census.field.login"), client.and_then(|value| value.user.clone())),
-            Field::text("host", t!("view.session_census.field.host"), client.and_then(|value| value.host.clone())),
+            Field::text(
+                "login",
+                t!("view.session_census.field.login"),
+                client.and_then(|value| value.user.clone()).map(String::from),
+            ),
+            Field::text(
+                "host",
+                t!("view.session_census.field.host"),
+                client.and_then(|value| value.host.clone()).map(String::from),
+            ),
             Field::text(
                 "library",
                 t!("view.session_census.field.library"),
-                context.and_then(|value| value.client_library.clone()),
+                context.and_then(|value| value.client_library.clone()).map(String::from),
             ),
             Field::number(
                 "client_process",

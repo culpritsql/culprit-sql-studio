@@ -59,7 +59,7 @@ fn slot(name: &str, database: &str) -> RetentionObservation {
             started_at: None,
             relationship: RetentionQueryRelationship::PreviousStatement,
         }),
-        client: Some(ActivityClient { application: Some(format!("{PRIVATE}.client")), user: None, host: None }),
+        client: Some(ActivityClient { application: Some(format!("{PRIVATE}.client").into()), user: None, host: None }),
         activity: TransactionActivity::SlotInactive,
         native_state: Some(format!("{PRIVATE}.state")),
         age_seconds: Some(23.0),

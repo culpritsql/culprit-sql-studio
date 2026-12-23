@@ -4,6 +4,7 @@ mod diagnosis;
 pub mod disclosure;
 mod recording;
 
+use crate::ClientName;
 use recording::MessageSlot;
 
 use crate::i18n::{Message, MessageValue};
@@ -23,9 +24,9 @@ pub struct DeadlockProcess {
     pub statement: Option<String>,
     /// Stored procedure or function the statement ran in.
     pub procedure: Option<String>,
-    pub login: Option<String>,
-    pub host: Option<String>,
-    pub application: Option<String>,
+    pub login: Option<ClientName>,
+    pub host: Option<ClientName>,
+    pub application: Option<ClientName>,
     pub database: Option<String>,
     pub isolation: Option<String>,
     /// The lock mode it was waiting for.

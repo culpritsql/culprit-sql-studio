@@ -1,7 +1,7 @@
 //! Session metadata acquired by an activity reader, with the originating engine's native facts.
 use super::ActivitySession;
 use culprit_model::{
-    ActivityKey, Counter,
+    ActivityKey, ClientName, Counter,
     identity::{SessionLifecycle, valid_activity_label},
 };
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub struct ActivitySessionContext<Native> {
     /// Difference of the same-read native sample and login clocks; not current-request duration or a reset epoch.
     pub login_age_ms: Option<Counter>,
     pub last_request_end_age_ms: Option<Counter>,
-    pub client_library: Option<String>,
+    pub client_library: Option<ClientName>,
     /// Client-reported process identity; never the database server process or an authenticated application identity.
     pub client_process_id: Option<String>,
     pub native: Option<Box<Native>>,

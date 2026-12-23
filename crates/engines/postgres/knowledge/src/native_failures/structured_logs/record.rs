@@ -4,7 +4,7 @@ use super::super::log::{
 };
 use super::NativeLogProblem;
 use culprit_model::{
-    Deadlock, GrammarProfile, Result,
+    ClientName, Deadlock, GrammarProfile, Result,
     plan::{ActivityClient, DefinitionPayload, PayloadUnavailable},
     sql::redact_sql_for_grammar,
 };
@@ -295,9 +295,9 @@ pub(super) fn decode(fields: Fields) -> std::result::Result<Option<PostgresLogRe
         leader_process_id: integer(&fields, "leader_pid", IntegerKind::Process)?,
         backend_type: optional_text(&fields, "backend_type")?,
         client: ActivityClient {
-            application: optional_text(&fields, "application_name")?,
-            user: optional_text(&fields, "user")?,
-            host: optional_text(&fields, "remote_host")?,
+            application: optional_text(&fields, "application_name")?.map(ClientName::from),
+            user: optional_text(&fields, "user")?.map(ClientName::from),
+            host: optional_text(&fields, "remote_host")?.map(ClientName::from),
         },
         connection_from: optional_text(&fields, "connection_from")?,
         remote_port: integer(&fields, "remote_port", IntegerKind::Port)?,

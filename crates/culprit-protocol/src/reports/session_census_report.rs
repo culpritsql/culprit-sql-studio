@@ -1,6 +1,8 @@
 //! A census is an observed native population, never a diagnosis or a transport-connection count.
 use crate::{ActivityPopulation, DiagnosticEvidenceRef, NativeReadContext};
-use culprit_model::{ActivityKey, ActivityScopeBasis, Counter, MeasurementScope, SourceOutcome, StateSourceCoverage};
+use culprit_model::{
+    ActivityKey, ActivityScopeBasis, ClientName, Counter, MeasurementScope, SourceOutcome, StateSourceCoverage,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -84,9 +86,9 @@ pub struct SessionCensusReport {
 #[engine_owners(api = culprit_model)]
 pub struct SessionClientGroupKey {
     pub database: SessionClientDatabase,
-    pub host: Option<String>,
-    pub application: Option<String>,
-    pub library: Option<String>,
+    pub host: Option<ClientName>,
+    pub application: Option<ClientName>,
+    pub library: Option<ClientName>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

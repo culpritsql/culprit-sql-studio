@@ -417,8 +417,7 @@ pub fn diagnosis_holders(read: &RetentionSnapshot) -> Vec<culprit_check_kit::mai
                 program: row
                     .client
                     .as_ref()
-                    .and_then(|client| client.application.as_deref().or(client.user.as_deref()))
-                    .map(str::to_owned),
+                    .and_then(|client| client.application.clone().or_else(|| client.user.clone())),
             });
         }
     }

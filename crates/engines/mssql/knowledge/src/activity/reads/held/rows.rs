@@ -5,7 +5,7 @@ use crate::row::{NativeRow, Val};
 use crate::row::{RowError, boolean, integer, invalid_data, optional_count, optional_counter, optional_text, text};
 use crate::sql_time::native_time;
 use culprit_model::plan::{ActivityClient, DefinitionPayload, PayloadUnavailable};
-use culprit_model::{ActivityKey, ActivityScopeBasis, Engine, NativeActivityIdentity, Result};
+use culprit_model::{ActivityKey, ActivityScopeBasis, ClientName, Engine, NativeActivityIdentity, Result};
 use culprit_protocol::activity::{ActivityCounters, ActivityWait};
 use culprit_protocol::{ActivityBlockingStatus, ActivityWaitOwner, TransactionWaitOwner, UnknownWaitOwner};
 
@@ -105,9 +105,9 @@ fn record_using(
         query_hash: optional_text(row, "query_hash")?,
         statement_identity: current_locator.as_ref().map(RequestLocator::identity),
         client: Some(ActivityClient {
-            application: optional_text(row, "program_name")?,
-            user: optional_text(row, "login_name")?,
-            host: optional_text(row, "host_name")?,
+            application: optional_text(row, "program_name")?.map(ClientName::from),
+            user: optional_text(row, "login_name")?.map(ClientName::from),
+            host: optional_text(row, "host_name")?.map(ClientName::from),
         }),
         statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
         statement_maintenance: None,

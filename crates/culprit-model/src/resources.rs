@@ -10,6 +10,7 @@ pub use connection_outcomes::{
 pub use file_identity::StorageIdentities;
 pub use file_io::FileIoCounters;
 
+use crate::ClientName;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -551,7 +552,7 @@ pub struct OpenTransaction {
     pub session: String,
     /// How long it has been open. Zero when the engine doesn't say (a replication slot).
     pub seconds: f64,
-    pub program: Option<String>,
+    pub program: Option<ClientName>,
     /// What it's doing, as a fact: what held-cleanup decides on, and what [`OpenTransaction::state_words`] says.
     pub activity: TransactionActivity,
     /// The engine's own word for what it's doing (PostgreSQL's pg_stat_activity.state), shown as data; `None` where
@@ -1112,10 +1113,12 @@ pub struct Replica {
 }
 
 impl Replica {
-    /// A replica, slot or this server by name, with nothing measured yet.
+    /// A replica, slot or this server by name, with nothing measured yet. PostgreSQL names a standby after the
+    /// application that it reports.
     pub fn new(name: impl Into<String>, role: ReplicaRole) -> Replica {
+        let name: String = name.into();
         Replica {
-            name: name.into(),
+            name: crate::without_secrets(&name).into_owned(),
             role,
             condition: ReplicaCondition::Reported,
             state: None,

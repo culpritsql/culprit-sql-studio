@@ -294,7 +294,7 @@ fn actor(id: u32, sql: &str) -> ActivityObservation {
     actor.waiting_on_lock = Some(true);
     actor.blocking_status = ActivityBlockingStatus::Known;
     actor.client = Some(ActivityClient {
-        application: Some(format!("db-reported-lock-actor-{id}")),
+        application: Some(format!("db-reported-lock-actor-{id}").into()),
         user: Some("native-login".into()),
         host: None,
     });

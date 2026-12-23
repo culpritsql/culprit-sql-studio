@@ -15,7 +15,8 @@ use culprit_model::resources::{
     Pressure as PortablePressure, TransactionActivity,
 };
 use culprit_model::{
-    CheckId, CleanupEvidence, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit, format, key, t,
+    CheckId, CleanupEvidence, ClientName, Engine, EngineRefusal, Fix, MetricKey, Result, ServerInfo, Severity, Unit,
+    format, key, t,
 };
 use std::sync::LazyLock;
 
@@ -56,7 +57,7 @@ pub struct HeldCleanup {
     /// Transactions started since its snapshot (PostgreSQL), or how far behind a slot holds the horizon.
     behind: f64,
     /// The program it comes from, when the server says.
-    program: Option<String>,
+    program: Option<ClientName>,
     severity: Severity,
     confidence: Confidence,
     retention: Option<NativeRetention>,
@@ -221,7 +222,7 @@ fn decide_holder(
         held: t,
         holding,
         behind,
-        program: program.filter(|p| !p.is_empty()).map(str::to_owned),
+        program: program.filter(|p| !p.is_empty()).map(ClientName::from),
         severity,
         confidence: if semantics == CleanupEvidence::SharedUndoReadViews
             || retention.as_ref().is_some_and(|native| !native.complete)

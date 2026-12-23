@@ -166,7 +166,7 @@ async fn a_workspace_keeps_scan_replay_and_agent_tokens_scoped_to_the_saved_conn
     assert!(left.is_keyed() && right.is_keyed());
     for &kind in SensitiveKind::ALL {
         let differs = left.mask(kind, "same-label") != right.mask(kind, "same-label");
-        assert_eq!(differs, kind.hides("same-label"), "{kind:?}");
+        assert_eq!(differs, kind.hides(), "{kind:?}");
     }
     let sql = "SELECT * FROM public.orders";
     assert_ne!(prod.audit_sql_fingerprint(sql).unwrap(), staging.audit_sql_fingerprint(sql).unwrap());

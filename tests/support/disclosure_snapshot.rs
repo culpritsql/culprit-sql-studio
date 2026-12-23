@@ -5,7 +5,7 @@ use culprit_model::{
     EngineId, LocalizedText,
     coverage::{SourceOutcome, SourceState},
     identity::DatabaseIdentity,
-    resources::OpenTransaction,
+    resources::{OpenTransaction, Replica, ReplicaRole},
 };
 use culprit_portable_roster::engine_ids;
 
@@ -79,14 +79,18 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
         message: LocalizedText::raw(markup_probe()),
         table: Some(qualified),
     });
-    if let Some(pressure) = &mut snapshot.pressure {
-        pressure.oldest_transaction = Some(OpenTransaction {
-            session: SESSION.into(),
-            program: Some(APPLICATION.into()),
-            database: Some(DATABASE.into()),
-            ..Default::default()
-        });
-    }
+    let pressure = snapshot.pressure.get_or_insert_default();
+    pressure.oldest_transaction = Some(OpenTransaction {
+        session: SESSION.into(),
+        seconds: 7_200.0,
+        program: Some(reported_client().into()),
+        database: Some(DATABASE.into()),
+        ..Default::default()
+    });
+    // PostgreSQL names a standby after the application that it reports.
+    let mut standby = Replica::new(reported_client(), ReplicaRole::Replica);
+    standby.lag_seconds = Some(7_200.0);
+    pressure.replicas.push(standby);
     plant_source_coverage(&mut snapshot);
     snapshot
 }

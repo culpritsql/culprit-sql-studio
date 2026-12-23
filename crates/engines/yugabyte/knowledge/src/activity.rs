@@ -2,7 +2,7 @@
 
 pub mod local;
 use crate::family::activity::{self, ActivityRow};
-use culprit_model::{Counter, ErrorDetail, Result, message, plan::ActivityClient};
+use culprit_model::{ClientName, Counter, ErrorDetail, Result, message, plan::ActivityClient};
 use culprit_protocol::{CollectionBudget, CollectionStop, NativeRow};
 use std::future::Future;
 
@@ -167,9 +167,9 @@ where
                     .flatten(),
                 database: field("database").map(str::to_owned),
                 client: ActivityClient {
-                    application: field("application_name").map(str::to_owned),
-                    user: field("username").map(str::to_owned),
-                    host: field("live_host").map(str::to_owned),
+                    application: field("application_name").map(ClientName::from),
+                    user: field("username").map(ClientName::from),
+                    host: field("live_host").map(ClientName::from),
                 },
                 state: state.map(str::to_owned),
                 wait,

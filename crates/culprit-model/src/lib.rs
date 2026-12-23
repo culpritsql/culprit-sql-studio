@@ -13,6 +13,7 @@ pub mod check_evidence;
 #[cfg(not(culprit_browser_catalog))]
 pub mod cleanup_report;
 #[cfg(not(culprit_browser_catalog))]
+mod client_name;
 pub mod cloud;
 pub mod cloud_provider;
 pub mod connection_security;
@@ -141,6 +142,7 @@ pub use auth_kind::AuthKind;
 pub use capability::*;
 #[cfg(not(culprit_browser_catalog))]
 pub use check_evidence::{CheckAssessment, CheckEvidence, CheckStatus, PLAN_VARIANT_MIN_RUNS};
+pub use client_name::{ClientName, without_secrets};
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
 #[cfg(not(culprit_browser_catalog))]
@@ -191,7 +193,7 @@ pub use redaction_token::{
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
-pub use secret::{Secret, ZeroizeOnDrop, Zeroizing, carries_secret};
+pub use secret::{Secret, ZeroizeOnDrop, Zeroizing};
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
 #[cfg(not(culprit_browser_catalog))]

@@ -65,7 +65,7 @@ pub fn activity_observation(statement: DefinitionPayload) -> ActivityObservation
         ),
         client: Some(ActivityClient {
             application: Some("collector-name".into()),
-            user: Some(String::new()),
+            user: Some(String::new().into()),
             host: None,
         }),
         statement,

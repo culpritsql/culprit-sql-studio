@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use culprit_core::{Finding, SnapshotDraft};
 use culprit_model::{
-    ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
-    SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity, plan::ActivityClient,
+    ActivityKey, ClientName, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric,
+    NativeActivityIdentity, SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity,
+    plan::ActivityClient,
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
@@ -66,8 +67,8 @@ impl<'a> IdentityMasker<'a> {
     }
 
     pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
-        if raw.is_empty() || !kind.hides(raw) {
-            return raw.to_owned();
+        if raw.is_empty() || !kind.hides() {
+            return culprit_model::without_secrets(raw).into_owned();
         }
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
@@ -390,15 +391,15 @@ pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &Iden
     }
 }
 
-/// The client as its engine reports it. An answer for less access leaves out a name with a password in it.
+/// The client as its engine reports it. An answer for less access checks each name for a password once more, because a
+/// stored record keeps the name as it was.
 pub(crate) fn shown_client(client: Option<&ActivityClient>, policy: SqlDisclosure) -> Option<ActivityClient> {
     let client = client?.clone();
     if policy.allows_original() {
         return Some(client);
     }
     let ActivityClient { application, user, host } = client;
-    let [application, user, host] =
-        [application, user, host].map(|name| name.filter(|name| !culprit_model::carries_secret(name)));
+    let [application, user, host] = [application, user, host].map(|name| name.map(ClientName::from));
     Some(ActivityClient { application, user, host })
 }
 

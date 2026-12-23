@@ -602,9 +602,8 @@ fn redact_replication_properties(
         .into_iter()
         .map(|(name, value)| {
             let public = public_replication_property(&name, &value);
-            let named = public == Some(true) || named_replication_property(&name) && !crate::carries_secret(&value);
-            let redacted = if value.is_empty() || named {
-                value
+            let redacted = if value.is_empty() || public == Some(true) || named_replication_property(&name) {
+                crate::without_secrets(&value).into_owned()
             } else {
                 lookup.mask(replication_property_value_kind(row_kind, &name), &value)
             };

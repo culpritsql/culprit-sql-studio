@@ -4,7 +4,7 @@ use std::path::Path;
 use ts_rs::{Config, ExportError, TS};
 
 use crate::{
-    Ability, Capability, CapabilityAction, CleanupEvidence, CloudProvider, Connect, ConnectionSecurityMode,
+    Ability, Capability, CapabilityAction, CleanupEvidence, ClientName, CloudProvider, Connect, ConnectionSecurityMode,
     ConnectionSecuritySpec, ConstraintValidation, EngineAbilities, EngineFacts, EvidencePresentation, FileKind, Fix,
     IndexState, MaintenanceKind, MeasurementScope, MissingCapability, PartitionTail, PlanningStep, Platform,
     ProductFacts, ReadUnit, Refusal, ServerInfo, SessionAction, SessionIdFormat, SignalScope, StatementMaintenance,
@@ -276,6 +276,7 @@ fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     Unit::export(&config)?;
     Metric::export(&config)?;
     Period::export(&config)?;
+    ClientName::export(&config)?;
     UtcInstant::export(&config)?;
     crate::Digest::export(&config)?;
     SqlIdent::export(&config)?;

@@ -210,7 +210,7 @@ fn task_request_output_preserves_common_count_and_unicode_detail_limits() {
     ));
     let mut entry = report.entries.remove(0);
     let request = entry.recorded_request.as_mut().unwrap();
-    request.client.as_mut().unwrap().application = Some(format!("label\n\x1b[31m{}", "x".repeat(1000)));
+    request.client.as_mut().unwrap().application = Some(format!("label\n\x1b[31m{}", "x".repeat(1000)).into());
     for index in 0..8 {
         let mut row = entry.clone();
         row.title = format!("task-{index}");

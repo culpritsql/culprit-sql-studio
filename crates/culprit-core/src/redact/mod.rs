@@ -133,7 +133,7 @@ pub fn redact_finding_in(
     // A file of the selected database names it as the shared scan does, so that the finding still opens its row.
     let selected = snapshot.wire().server.database.as_str();
     for file in &mut shared.facts.base.storage_files {
-        file.redact_labels(Some(selected), |_, name| name.to_owned());
+        file.redact_labels(Some(selected), |_, name| culprit_model::without_secrets(name).into_owned());
     }
     // A quote or a bracket makes a name look like an expression. The scan's list of tables says that it's a name.
     let is_table = |name: &str| snapshot.wire().tables.iter().any(|t| t.name == name || t.qualified() == name);

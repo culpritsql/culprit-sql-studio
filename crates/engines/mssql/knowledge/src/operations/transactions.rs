@@ -1,7 +1,7 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
 use crate::facts::snapshot::{SnapshotSample, original_rows};
 use culprit_model::{
-    Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
+    ClientName, Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, OpenTransaction, TransactionActivity},
 };
@@ -16,7 +16,7 @@ pub struct MssqlCleanupTransaction {
     pub transaction: NativeActivityIdentity,
     pub observed_time_without_offset: String,
     pub age_seconds: Option<Counter>,
-    pub program: Option<String>,
+    pub program: Option<ClientName>,
     pub native_status: Option<String>,
     pub log_record_count: Option<Counter>,
     pub log_bytes_used: Option<Counter>,

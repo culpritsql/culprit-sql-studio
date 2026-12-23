@@ -277,7 +277,7 @@ fn actor(id: u32, idle: bool) -> ActivityObservation {
     }));
     actor.client = Some(ActivityClient {
         application: None,
-        user: Some(format!("native-login-{id}")),
+        user: Some(format!("native-login-{id}").into()),
         host: Some("native-client".into()),
     });
     actor.wait = (!idle).then(|| ActivityWait {

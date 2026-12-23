@@ -100,12 +100,11 @@ impl SensitiveKind {
         Self::MutationId,
     ];
 
-    /// Whether a shared report hides `label`. A partition key, the filter of an index and a property that nobody has
-    /// vouched for can hold a value of the user's tables. Every other kind names something that a reader needs to find
-    /// what is at fault, so it's shown unless a password is part of it.
-    pub fn hides(self, label: &str) -> bool {
+    /// Whether a shared report hides labels of this kind. A partition key, the filter of an index and a property that
+    /// nobody has vouched for can hold a value of the user's tables. Every other kind names something that a reader
+    /// needs to find what is at fault, so it's shown.
+    pub fn hides(self) -> bool {
         matches!(self, Self::PartName | Self::PartitionId | Self::FilterFingerprint | Self::PropertyValue)
-            || crate::carries_secret(label)
     }
 
     /// Stable ASCII kebab-case domain tag mixed into the workspace HMAC input.
@@ -404,11 +403,12 @@ impl<'a> StampLookup<'a> {
         self.tokens.get(&(kind, raw)).copied()
     }
 
-    /// Show a name, and replace a label that [`SensitiveKind::hides`] with its workspace-stamped token. Never hashes,
-    /// and only preserves token-shaped text when this copy already carries explicit shared provenance.
+    /// Show a name without a password in it, and replace a label that [`SensitiveKind::hides`] with its
+    /// workspace-stamped token. Never hashes, and only preserves token-shaped text when this copy already carries
+    /// explicit shared provenance.
     pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
-        if !kind.hides(raw) {
-            return raw.to_owned();
+        if !kind.hides() {
+            return crate::without_secrets(raw).into_owned();
         }
         if let Some(token) = self.token(kind, raw) {
             token.as_str().to_owned()

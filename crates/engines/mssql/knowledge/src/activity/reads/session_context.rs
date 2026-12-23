@@ -4,7 +4,7 @@ use crate::activity::session_context::{MssqlSessionContext, MssqlSessionTimeToke
 use crate::row::{NativeRow, integer, invalid_data, optional_counter, optional_signed_integer, optional_text, text};
 use crate::sql_time::native_time;
 use culprit_model::identity::SessionLifecycle;
-use culprit_model::{ActivityKey, Result};
+use culprit_model::{ActivityKey, ClientName, Result};
 use culprit_protocol::activity::ActivitySessionContext;
 
 /// Fixed native establishment policy for held request inspection and administrative preflight/final guards.
@@ -37,7 +37,7 @@ pub fn decode(
         lifecycle,
         login_age_ms: if established { age(row, "session_generation")? } else { None },
         last_request_end_age_ms: age(row, "last_request_end")?,
-        client_library: optional_text(row, "client_interface_name")?,
+        client_library: optional_text(row, "client_interface_name")?.map(ClientName::from),
         client_process_id: optional_signed_integer(row, "host_process_id")?.map(|native| native.to_string()),
         native: Some(Box::new(MssqlSessionContext {
             native_state,
