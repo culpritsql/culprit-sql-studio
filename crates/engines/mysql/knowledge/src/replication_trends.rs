@@ -1,5 +1,6 @@
 //! Native replication gauges and their original measurement bindings.
 use crate::{capture_dataset::MysqlCaptureDataset, resource_discovery::InstanceRead};
+use culprit_model::Counter;
 use culprit_model::native_counters::{CounterNature, CounterUnit, NativeCounterSet};
 use culprit_model::{EngineId, MeasurementScope, NativeIdentity, SourceContinuity, StateSourceCoverage, i18n::Message};
 use culprit_protocol::DatasetFields;
@@ -149,8 +150,8 @@ fn group_gauges(stats: &MysqlGroupStatistics) -> Vec<GaugeSample> {
         &binding,
         &stats.member_id,
         [
-            (MysqlReplicationGauge::CertificationQueue, &stats.certification_queue),
-            (MysqlReplicationGauge::ApplierQueue, &stats.applier_queue),
+            (MysqlReplicationGauge::CertificationQueue, stats.certification_queue),
+            (MysqlReplicationGauge::ApplierQueue, stats.applier_queue),
         ],
     )
 }
@@ -162,8 +163,8 @@ fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
         &binding,
         node,
         [
-            (MysqlReplicationGauge::GaleraReceiveQueue, &point.receive_queue),
-            (MysqlReplicationGauge::GaleraSendQueue, &point.send_queue),
+            (MysqlReplicationGauge::GaleraReceiveQueue, point.receive_queue),
+            (MysqlReplicationGauge::GaleraSendQueue, point.send_queue),
         ],
     )
 }
@@ -171,14 +172,11 @@ fn galera_gauges(point: &MariadbGaleraPoint) -> Vec<GaugeSample> {
 fn gauges(
     binding: &NativeIdentity,
     subject: &str,
-    counters: [(MysqlReplicationGauge, &Option<String>); 2],
+    counters: [(MysqlReplicationGauge, Option<Counter>); 2],
 ) -> Vec<GaugeSample> {
     counters
         .into_iter()
-        .filter_map(|(gauge, text)| {
-            let value = text.as_deref()?.parse::<u64>().ok()?;
-            Some(GaugeSample::new(gauge, binding, subject, value))
-        })
+        .filter_map(|(gauge, value)| Some(GaugeSample::new(gauge, binding, subject, value?.get())))
         .collect()
 }
 

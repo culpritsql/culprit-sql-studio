@@ -1,4 +1,5 @@
 use super::*;
+use culprit_model::Counter;
 use culprit_mysql_knowledge::{
     group_replication::MysqlGroupReplicationPoint, member_history::ReplicationMemberCondition,
 };
@@ -13,8 +14,8 @@ fn galera(index: u32, certified: u64, aborted: u64, node: &str) -> Frame {
         unreachable!()
     };
     point.node_uuid = Some(node.into());
-    point.certification_failures = Some(certified.to_string());
-    point.applier_aborts = Some(aborted.to_string());
+    point.certification_failures = Some(Counter::new(certified));
+    point.applier_aborts = Some(Counter::new(aborted));
     frame
 }
 
@@ -32,8 +33,8 @@ fn group(index: u32, conflicts: u64, rolled_back: u64, view: &str, local: bool) 
             if !local {
                 stats.member_id = "aaaaaaaa-1111-4000-8000-000000000001".into();
             }
-            stats.conflicts = Some(conflicts.to_string());
-            stats.local_rollback = Some(rolled_back.to_string());
+            stats.conflicts = Some(Counter::new(conflicts));
+            stats.local_rollback = Some(Counter::new(rolled_back));
             stats.view_id = Some(view.into());
             row.key = point.key().unwrap();
         }
@@ -121,7 +122,7 @@ async fn galera_keeps_material_flow_control_separate_from_conflict_and_queue_cou
         else {
             unreachable!()
         };
-        point.paused_nanoseconds = Some(paused.to_string());
+        point.paused_nanoseconds = Some(Counter::new(paused));
         let parent = history.capture(frame).await;
         let revisions = history.analyze_and_replay(&parent).await;
         let actual: Vec<_> = revisions

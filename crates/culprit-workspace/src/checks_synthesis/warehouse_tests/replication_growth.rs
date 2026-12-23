@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
 use culprit_core::telemetry::MysqlReplicationGauge;
+use culprit_model::Counter;
 use culprit_model::events::EventKind;
 use culprit_mysql_knowledge::incidents::MysqlPurgedGtids;
 use culprit_protocol::{
@@ -37,7 +38,7 @@ fn galera_sample(
     };
     point.observed_from.clone_from(&from);
     point.observed_until.clone_from(&until);
-    point.receive_queue = Some(queue.to_string());
+    point.receive_queue = Some(Counter::new(queue));
     row.key = point.key().unwrap();
     (source, rows)
 }

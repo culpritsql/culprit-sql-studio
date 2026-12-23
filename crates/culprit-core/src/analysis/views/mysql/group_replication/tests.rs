@@ -1,6 +1,7 @@
 use super::{OperationalRows, explain};
 use crate::telemetry::NativeDataset;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mysql_knowledge::replication_reports::group_replication::GroupReplicationReport;
@@ -21,14 +22,14 @@ fn point() -> MysqlGroupReplicationPoint {
         channel: "group_replication_applier".into(),
         observed_at: "2020-01-01T00:00:00.5Z".into(),
         view_id: Some("view-original".into()),
-        certification_queue: Some("0".into()),
-        checked: Some("18446744073709551615".into()),
-        conflicts: Some("9007199254740993".into()),
+        certification_queue: Some(Counter::new(0)),
+        checked: Some(Counter::new(u64::MAX)),
+        conflicts: Some(Counter::new(9_007_199_254_740_993)),
         rows_validating: None,
-        applier_queue: Some("3".into()),
+        applier_queue: Some(Counter::new(3)),
         remote_applied: None,
-        local_proposed: Some("17".into()),
-        local_rollback: Some("1".into()),
+        local_proposed: Some(Counter::new(17)),
+        local_rollback: Some(Counter::new(1)),
     }))
 }
 fn source_with_statistics() -> CollectionDescription {
@@ -159,8 +160,8 @@ fn native_error_unreachable_and_recovery_states_have_exact_meaning_without_chang
             panic!()
         };
         let MysqlGroupReplicationPoint::Statistics(stats) = point.as_mut() else { panic!() };
-        stats.certification_queue = Some("0".into());
-        stats.applier_queue = Some("0".into());
+        stats.certification_queue = Some(Counter::new(0));
+        stats.applier_queue = Some(Counter::new(0));
         let report = report(&source, &rows, true).unwrap();
         assert_eq!(report.entries[0].explanation, culprit_model::i18n::t(key, &[]));
         assert_eq!(report.entries[0].groups[0].fields[1].value.as_deref(), Some("0"));

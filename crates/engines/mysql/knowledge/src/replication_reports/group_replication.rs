@@ -5,6 +5,7 @@ use crate::group_replication::{
     MysqlGroupReplicationPoint, MysqlGroupStatistics, describes_population,
 };
 use culprit_check_kit::replication::MemberReportView;
+use culprit_model::Counter;
 use culprit_model::replication::{ReplicationEntry, ReplicationField, ReplicationFieldGroup};
 use culprit_model::{
     LocalizedText, MeasurementScope, Result, SourceOutcome, SourceState, StateSourceCoverage, format, key,
@@ -157,10 +158,7 @@ fn entry(
         Some("UNREACHABLE") => ReportText::from(message!("view.group_replication.member_unreachable")),
         Some("RECOVERING") => ReportText::from(message!("view.group_replication.member_recovering")),
         _ if stats.is_some_and(|stats| {
-            [&stats.certification_queue, &stats.applier_queue]
-                .into_iter()
-                .flatten()
-                .any(|value| value.parse::<u64>().is_ok_and(|value| value > 0))
+            [stats.certification_queue, stats.applier_queue].into_iter().flatten().any(|queued| queued.get() > 0)
         }) =>
         {
             ReportText::from(message!("view.group_replication.queued"))
@@ -210,47 +208,43 @@ fn entry(
                     quantity(
                         "certification_queue",
                         key!("view.group_replication.field.certification_queue"),
-                        stats.and_then(|s| s.certification_queue.as_deref()),
+                        stats.and_then(|s| s.certification_queue),
                     ),
                     quantity(
                         "applier_queue",
                         key!("view.group_replication.field.applier_queue"),
-                        stats.and_then(|s| s.applier_queue.as_deref()),
+                        stats.and_then(|s| s.applier_queue),
                     ),
                     quantity(
                         "rows_validating",
                         key!("view.group_replication.field.rows_validating"),
-                        stats.and_then(|s| s.rows_validating.as_deref()),
+                        stats.and_then(|s| s.rows_validating),
                     ),
                 ],
             },
             ReplicationFieldGroup {
                 title: t!("view.group_replication.totals"),
                 fields: vec![
-                    quantity(
-                        "checked",
-                        key!("view.group_replication.field.checked"),
-                        stats.and_then(|s| s.checked.as_deref()),
-                    ),
+                    quantity("checked", key!("view.group_replication.field.checked"), stats.and_then(|s| s.checked)),
                     quantity(
                         "conflicts",
                         key!("view.group_replication.field.conflicts"),
-                        stats.and_then(|s| s.conflicts.as_deref()),
+                        stats.and_then(|s| s.conflicts),
                     ),
                     quantity(
                         "remote_applied",
                         key!("view.group_replication.field.remote_applied"),
-                        stats.and_then(|s| s.remote_applied.as_deref()),
+                        stats.and_then(|s| s.remote_applied),
                     ),
                     quantity(
                         "local_proposed",
                         key!("view.group_replication.field.local_proposed"),
-                        stats.and_then(|s| s.local_proposed.as_deref()),
+                        stats.and_then(|s| s.local_proposed),
                     ),
                     quantity(
                         "local_rollback",
                         key!("view.group_replication.field.local_rollback"),
-                        stats.and_then(|s| s.local_rollback.as_deref()),
+                        stats.and_then(|s| s.local_rollback),
                     ),
                 ],
             },
@@ -264,10 +258,8 @@ fn entry(
 fn field(key: &str, label: &'static str, value: Option<&str>) -> ReplicationField {
     ReplicationField { key: key.into(), label: culprit_model::i18n::t(label, &[]), value: value.map(String::from) }
 }
-fn quantity(key: &str, label: &'static str, value: Option<&str>) -> ReplicationField {
-    let mut field = field(key, label, value);
-    field.value = field.value.map(format::digits);
-    field
+fn quantity(key: &str, label: &'static str, value: Option<Counter>) -> ReplicationField {
+    field(key, label, value.map(|value| format::digits(value.into())).as_deref())
 }
 fn limitations() -> Vec<String> {
     vec![

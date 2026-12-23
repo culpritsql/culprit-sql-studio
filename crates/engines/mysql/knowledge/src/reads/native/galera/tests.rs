@@ -4,6 +4,8 @@ use crate::galera::MARIADB_GALERA_FIELDS;
 use crate::reads::testing::Read;
 use crate::reads::{Flavor, native::error_log::context::tests as instances, session::Value};
 #[cfg(test)]
+use culprit_model::Counter;
+#[cfg(test)]
 use culprit_model::ErrorCode;
 use culprit_model::SharedResourceIdentity;
 pub const UID: &str = "iFL88RG7XPipmQ5HOnA9iLqJw6w=";
@@ -95,8 +97,8 @@ fn one_fixed_status_read_keeps_exact_gauges_totals_native_null_and_missing_disti
         let mut reader = Read::with(vec![Ok(rows)]);
         let status = capture_status(&mut reader).await.unwrap();
         let point = status.point("2026-11-13T10:00:00Z", "2026-11-13T10:00:01Z").unwrap();
-        assert_eq!(point.certification_failures.as_deref(), Some("9007199254740993"));
-        assert_eq!(point.local_commits.as_deref(), Some("18446744073709551615"));
+        assert_eq!(point.certification_failures, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(point.local_commits, Some(Counter::new(u64::MAX)));
         assert_eq!(point.ready, None);
         assert!(point.has("wsrep_ready"));
         assert!(!point.has("wsrep_local_send_queue"));

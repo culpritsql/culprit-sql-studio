@@ -4,6 +4,7 @@ use crate::{
     operations::{GroupCounter, GroupKind},
     reads::{Availability, AvailabilityRule, Flavor, NativeEvidenceRow, ServerFeatures, row_text},
 };
+use culprit_model::Counter;
 use culprit_model::{
     Error, ErrorCode, Result, ids::valid_evidence_key as valid_key, plan::digest, time::ObservationBounds,
 };
@@ -66,9 +67,8 @@ pub fn decode_point(
     let member_id = uuid(&row_text(row, "member_id")?)?;
     let channel = row_text(row, "channel")?;
     let observed_at = row_text(row, "observed_at")?;
-    let count = |counter: GroupCounter| -> Result<Option<String>> {
-        Ok(row.unsigned(counter.alias())?.map(|value| value.to_string()))
-    };
+    let count =
+        |counter: GroupCounter| -> Result<Option<Counter>> { Ok(row.unsigned(counter.alias())?.map(Counter::new)) };
     let point = match kind {
         GroupKind::Members => MysqlGroupReplicationPoint::Member(Box::new(MysqlGroupMember {
             group_id,
@@ -200,21 +200,21 @@ pub struct MysqlGroupStatistics {
     #[serde(deserialize_with = "Option::deserialize")]
     pub view_id: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub certification_queue: Option<String>,
+    pub certification_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub checked: Option<String>,
+    pub checked: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub conflicts: Option<String>,
+    pub conflicts: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub rows_validating: Option<String>,
+    pub rows_validating: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub applier_queue: Option<String>,
+    pub applier_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub remote_applied: Option<String>,
+    pub remote_applied: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub local_proposed: Option<String>,
+    pub local_proposed: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub local_rollback: Option<String>,
+    pub local_rollback: Option<Counter>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -267,22 +267,7 @@ impl MysqlGroupReplicationPoint {
                         && row.role.as_deref().is_none_or(valid_key)
                         && row.version.as_deref().is_none_or(valid_key)
                 }
-                Self::Statistics(row) => {
-                    row.view_id.as_deref().is_none_or(valid_key)
-                        && [
-                            &row.certification_queue,
-                            &row.checked,
-                            &row.conflicts,
-                            &row.rows_validating,
-                            &row.applier_queue,
-                            &row.remote_applied,
-                            &row.local_proposed,
-                            &row.local_rollback,
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .all(|value| value.parse::<u64>().is_ok_and(|n| n.to_string() == *value))
-                }
+                Self::Statistics(row) => row.view_id.as_deref().is_none_or(valid_key),
             }
     }
     pub fn key(&self) -> Result<String> {

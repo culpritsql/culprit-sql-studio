@@ -2,6 +2,7 @@
 
 use super::{MARIADB_GALERA_FIELDS, MARIADB_GALERA_SOURCE, MARIADB_SERVER_UID_NAMESPACE};
 use crate::invalid;
+use culprit_model::Counter;
 use culprit_model::{
     Result, SharedResourceIdentity, SharedResourceKind, SourceState, StateSourceCoverage, time::ObservationBounds,
 };
@@ -62,7 +63,7 @@ pub struct MariadbGaleraPoint {
     #[serde(deserialize_with = "Option::deserialize")]
     pub local_state_comment: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub cluster_size: Option<String>,
+    pub cluster_size: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub cluster_state_uuid: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -70,21 +71,21 @@ pub struct MariadbGaleraPoint {
     #[serde(deserialize_with = "Option::deserialize")]
     pub node_uuid: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub receive_queue: Option<String>,
+    pub receive_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub send_queue: Option<String>,
+    pub send_queue: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub certification_failures: Option<String>,
+    pub certification_failures: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub applier_aborts: Option<String>,
+    pub applier_aborts: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub replays: Option<String>,
+    pub replays: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub local_commits: Option<String>,
+    pub local_commits: Option<Counter>,
     #[serde(deserialize_with = "Option::deserialize")]
     pub paused_fraction: Option<String>,
     #[serde(deserialize_with = "Option::deserialize")]
-    pub paused_nanoseconds: Option<String>,
+    pub paused_nanoseconds: Option<Counter>,
 }
 impl MariadbGaleraPoint {
     pub fn is_valid(&self) -> bool {
@@ -106,19 +107,6 @@ impl MariadbGaleraPoint {
                 .into_iter()
                 .flatten()
                 .all(|value| value.len() <= 128)
-            && [
-                &self.cluster_size,
-                &self.receive_queue,
-                &self.send_queue,
-                &self.certification_failures,
-                &self.applier_aborts,
-                &self.replays,
-                &self.local_commits,
-                &self.paused_nanoseconds,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| value.parse::<u64>().is_ok_and(|n| n.to_string() == *value))
             && self
                 .local_state
                 .as_deref()

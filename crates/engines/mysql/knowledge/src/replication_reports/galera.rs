@@ -120,7 +120,7 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
                 key!("view.galera.state_comment"),
                 point.local_state_comment.as_deref(),
             ),
-            quantity(point, "wsrep_cluster_size", key!("view.galera.cluster_size"), point.cluster_size.as_deref()),
+            quantity(point, "wsrep_cluster_size", key!("view.galera.cluster_size"), point.cluster_size),
             text(
                 point,
                 "wsrep_cluster_state_uuid",
@@ -134,18 +134,8 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
             ReplicationFieldGroup {
                 title: t!("view.galera.queues"),
                 fields: vec![
-                    quantity(
-                        point,
-                        "wsrep_local_recv_queue",
-                        key!("view.galera.receive_queue"),
-                        point.receive_queue.as_deref(),
-                    ),
-                    quantity(
-                        point,
-                        "wsrep_local_send_queue",
-                        key!("view.galera.send_queue"),
-                        point.send_queue.as_deref(),
-                    ),
+                    quantity(point, "wsrep_local_recv_queue", key!("view.galera.receive_queue"), point.receive_queue),
+                    quantity(point, "wsrep_local_send_queue", key!("view.galera.send_queue"), point.send_queue),
                 ],
             },
             ReplicationFieldGroup {
@@ -155,21 +145,16 @@ fn entry(row: &MemberRow<'_, MariadbGaleraPoint>, point: &MariadbGaleraPoint) ->
                         point,
                         "wsrep_local_cert_failures",
                         key!("view.galera.certification_failures"),
-                        point.certification_failures.as_deref(),
+                        point.certification_failures,
                     ),
-                    quantity(
-                        point,
-                        "wsrep_local_bf_aborts",
-                        key!("view.galera.applier_aborts"),
-                        point.applier_aborts.as_deref(),
-                    ),
-                    quantity(point, "wsrep_local_replays", key!("view.galera.replays"), point.replays.as_deref()),
-                    quantity(point, "wsrep_local_commits", key!("view.galera.commits"), point.local_commits.as_deref()),
+                    quantity(point, "wsrep_local_bf_aborts", key!("view.galera.applier_aborts"), point.applier_aborts),
+                    quantity(point, "wsrep_local_replays", key!("view.galera.replays"), point.replays),
+                    quantity(point, "wsrep_local_commits", key!("view.galera.commits"), point.local_commits),
                     quantity(
                         point,
                         "wsrep_flow_control_paused_ns",
                         key!("view.galera.paused_ns"),
-                        point.paused_nanoseconds.as_deref(),
+                        point.paused_nanoseconds,
                     ),
                     quantity(
                         point,
@@ -193,12 +178,13 @@ fn text(point: &MariadbGaleraPoint, native: &str, label: &'static str, value: Op
         value: if point.has(native) { value.map(str::to_owned) } else { Some(t!("view.galera.variable_absent")) },
     }
 }
-fn quantity(point: &MariadbGaleraPoint, native: &str, label: &'static str, value: Option<&str>) -> ReplicationField {
-    let mut field = text(point, native, label, value);
-    if let Some(value) = value {
-        field.value = Some(format::digits(value.to_owned()));
-    }
-    field
+fn quantity(
+    point: &MariadbGaleraPoint,
+    native: &str,
+    label: &'static str,
+    value: Option<impl Into<String>>,
+) -> ReplicationField {
+    text(point, native, label, value.map(|value| format::digits(value.into())).as_deref())
 }
 fn boolean(value: bool) -> String {
     if value { t!("view.galera.on") } else { t!("view.galera.off") }

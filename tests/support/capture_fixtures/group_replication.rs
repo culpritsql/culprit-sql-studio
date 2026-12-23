@@ -5,6 +5,7 @@ use super::{
 };
 use culprit_core::telemetry::NativeDataset;
 pub use culprit_core::telemetry::fixture::cases::GroupReplicationCase;
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity,
     coverage::StateSourceCoverage,
@@ -67,13 +68,13 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
         })));
     }
     if !unavailable && !matches!(case, GroupReplicationCase::Empty | GroupReplicationCase::StatisticsDenied) {
-        let value = |n: &str| {
+        let value = |n: u64| {
             if case == GroupReplicationCase::NativeNulls {
                 None
             } else if case == GroupReplicationCase::OnlineZero {
-                Some("0".into())
+                Some(Counter::new(0))
             } else {
-                Some(n.into())
+                Some(Counter::new(n))
             }
         };
         points.push(MysqlGroupReplicationPoint::Statistics(Box::new(MysqlGroupStatistics {
@@ -82,14 +83,14 @@ pub fn group_replication_evidence(case: GroupReplicationCase) -> (CollectionDesc
             channel: "group_replication_applier".into(),
             observed_at: "2020-01-01T00:00:00.5Z".into(),
             view_id: Some("view-original".into()),
-            certification_queue: value("2"),
-            applier_queue: value("3"),
-            rows_validating: value("4"),
-            checked: value("9007199254740993"),
-            conflicts: value("7"),
-            remote_applied: value("13"),
-            local_proposed: value("17"),
-            local_rollback: value("1"),
+            certification_queue: value(2),
+            applier_queue: value(3),
+            rows_validating: value(4),
+            checked: value(9_007_199_254_740_993),
+            conflicts: value(7),
+            remote_applied: value(13),
+            local_proposed: value(17),
+            local_rollback: value(1),
         })));
     }
     let records = points

@@ -1,5 +1,6 @@
 //! MariaDB Galera status projections for scans and selected captures.
 
+use culprit_model::Counter;
 use std::collections::BTreeMap;
 
 use culprit_model::{Error, ErrorCode, Result};
@@ -136,8 +137,8 @@ impl Status {
     fn flag(&self, name: &str) -> Result<Option<bool>> {
         flag(self.text(name))
     }
-    fn count(&self, name: &str) -> Result<Option<String>> {
-        self.text(name).map(|value| value.parse::<u64>().map(|n| n.to_string()).map_err(|_| invalid())).transpose()
+    fn count(&self, name: &str) -> Result<Option<Counter>> {
+        self.text(name).map(|value| value.parse().map(Counter::new).map_err(|_| invalid())).transpose()
     }
     fn state(&self) -> Result<Option<String>> {
         self.text("wsrep_local_state")

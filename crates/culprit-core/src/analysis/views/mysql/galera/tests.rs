@@ -3,6 +3,7 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::Counter;
 use culprit_model::{MeasurementScope, Result, SourceState, format, t};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -25,18 +26,18 @@ fn point() -> MariadbGaleraPoint {
         component_status: Some("Primary".into()),
         local_state: Some("4".into()),
         local_state_comment: Some("Synced".into()),
-        cluster_size: Some("3".into()),
+        cluster_size: Some(Counter::new(3)),
         cluster_state_uuid: Some("aaaaaaaa-0000-4000-8000-000000000001".into()),
         local_state_uuid: Some("aaaaaaaa-0000-4000-8000-000000000001".into()),
         node_uuid: Some("bbbbbbbb-0000-4000-8000-000000000002".into()),
-        receive_queue: Some("2".into()),
-        send_queue: Some("3".into()),
-        certification_failures: Some("9007199254740993".into()),
-        applier_aborts: Some("7".into()),
-        replays: Some("11".into()),
-        local_commits: Some("18446744073709551615".into()),
+        receive_queue: Some(Counter::new(2)),
+        send_queue: Some(Counter::new(3)),
+        certification_failures: Some(Counter::new(9_007_199_254_740_993)),
+        applier_aborts: Some(Counter::new(7)),
+        replays: Some(Counter::new(11)),
+        local_commits: Some(Counter::new(u64::MAX)),
         paused_fraction: Some("0.125000".into()),
-        paused_nanoseconds: Some("123456789".into()),
+        paused_nanoseconds: Some(Counter::new(123_456_789)),
     }
 }
 fn source() -> CollectionDescription {
@@ -112,7 +113,7 @@ fn current_queues_and_wide_independent_totals_remain_visible_without_rate_or_cau
 #[test]
 fn native_null_absent_and_known_zero_are_distinct_without_health_from_zero() {
     let mut point = point();
-    point.receive_queue = Some("0".into());
+    point.receive_queue = Some(Counter::new(0));
     point.certification_failures = None;
     point.available_variables.retain(|name| name != "wsrep_local_send_queue");
     point.send_queue = None;

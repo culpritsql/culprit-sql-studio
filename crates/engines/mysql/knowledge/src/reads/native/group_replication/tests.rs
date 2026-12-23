@@ -3,6 +3,8 @@ use super::*;
 use crate::reads::testing::Read;
 use crate::reads::{native::error_log::context::tests as instance_rows, session::Rec};
 #[cfg(test)]
+use culprit_model::Counter;
+#[cfg(test)]
 use culprit_model::Error;
 
 #[cfg(test)]
@@ -80,9 +82,9 @@ fn native_member_identity_role_and_exact_gauges_totals_keep_null_zero_and_wide_u
         else {
             panic!()
         };
-        assert_eq!(stats.checked.as_deref(), Some("18446744073709551615"));
-        assert_eq!(stats.conflicts.as_deref(), Some("9007199254740993"));
-        assert_eq!(stats.certification_queue.as_deref(), Some("0"));
+        assert_eq!(stats.checked, Some(Counter::new(u64::MAX)));
+        assert_eq!(stats.conflicts, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(stats.certification_queue, Some(Counter::new(0)));
         assert_eq!(stats.rows_validating, None);
     });
 }

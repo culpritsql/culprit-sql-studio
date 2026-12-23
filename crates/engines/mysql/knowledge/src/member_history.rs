@@ -59,12 +59,12 @@ impl ReplicationMemberIdentity {
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
 pub enum ReplicationMemberCounters {
     Galera {
-        certification_failures: Option<String>,
-        applier_aborts: Option<String>,
-        paused_nanoseconds: Option<String>,
+        certification_failures: Option<Counter>,
+        applier_aborts: Option<Counter>,
+        paused_nanoseconds: Option<Counter>,
     },
     MysqlGroup {
-        local_rollbacks: String,
+        local_rollbacks: Counter,
     },
 }
 
@@ -74,13 +74,8 @@ impl ReplicationMemberCounters {
             (
                 Self::Galera { certification_failures, applier_aborts, paused_nanoseconds },
                 ReplicationMemberIdentity::Galera { .. },
-            ) => {
-                let values = [certification_failures, applier_aborts, paused_nanoseconds];
-                values.iter().any(|v| v.is_some()) && values.into_iter().flatten().all(|v| Counter::parse(v).is_ok())
-            }
-            (Self::MysqlGroup { local_rollbacks }, ReplicationMemberIdentity::MysqlGroup { .. }) => {
-                Counter::parse(local_rollbacks).is_ok()
-            }
+            ) => [certification_failures, applier_aborts, paused_nanoseconds].into_iter().any(Option::is_some),
+            (Self::MysqlGroup { .. }, ReplicationMemberIdentity::MysqlGroup { .. }) => true,
             _ => false,
         }
     }
@@ -98,8 +93,8 @@ impl ReplicationMemberCounters {
                 Self::Galera { certification_failures: old_cert, applier_aborts: old_aborts, .. },
                 Self::Galera { certification_failures, applier_aborts, .. },
             ) => {
-                let certification = matching_delta(old_cert.as_deref(), certification_failures.as_deref())?;
-                let aborts = matching_delta(old_aborts.as_deref(), applier_aborts.as_deref())?;
+                let certification = matching_delta(*old_cert, *certification_failures)?;
+                let aborts = matching_delta(*old_aborts, *applier_aborts)?;
                 (certification > 0 || aborts > 0).then_some(MemberImpact::Galera { node, certification, aborts })
             }
             (
@@ -107,7 +102,7 @@ impl ReplicationMemberCounters {
                 Self::MysqlGroup { local_rollbacks: old },
                 Self::MysqlGroup { local_rollbacks },
             ) => {
-                let count = delta(old, local_rollbacks)?;
+                let count = delta(*old, *local_rollbacks)?;
                 (count > 0).then_some(MemberImpact::Group { member: node, count })
             }
             (
@@ -115,7 +110,7 @@ impl ReplicationMemberCounters {
                 Self::Galera { paused_nanoseconds: Some(old), .. },
                 Self::Galera { paused_nanoseconds: Some(current), .. },
             ) => {
-                let nanoseconds = delta(old, current)?;
+                let nanoseconds = delta(*old, *current)?;
                 material_pause(nanoseconds, span).then_some(MemberImpact::FlowControl { nanoseconds })
             }
             _ => None,
@@ -123,12 +118,12 @@ impl ReplicationMemberCounters {
     }
 }
 
-fn delta(old: &str, new: &str) -> Option<u64> {
-    new.parse::<u64>().ok()?.checked_sub(old.parse().ok()?)
+fn delta(old: Counter, new: Counter) -> Option<u64> {
+    new.get().checked_sub(old.get())
 }
 
 // Only the mechanisms present at both endpoints participate. Changed instrumentation breaks comparison.
-fn matching_delta(earlier: Option<&str>, later: Option<&str>) -> Option<u64> {
+fn matching_delta(earlier: Option<Counter>, later: Option<Counter>) -> Option<u64> {
     match (earlier, later) {
         (Some(old), Some(new)) => delta(old, new),
         (None, None) => Some(0),
@@ -338,9 +333,9 @@ pub(crate) fn galera_reading(
         &point.observed_until,
         ReplicationMemberIdentity::Galera { node: node.into(), cluster: cluster.into() },
         ReplicationMemberCounters::Galera {
-            paused_nanoseconds: point.paused_nanoseconds.clone(),
-            certification_failures: point.certification_failures.clone(),
-            applier_aborts: point.applier_aborts.clone(),
+            paused_nanoseconds: point.paused_nanoseconds,
+            certification_failures: point.certification_failures,
+            applier_aborts: point.applier_aborts,
         },
     )
 }
@@ -359,7 +354,7 @@ pub(crate) fn group_reading(
             channel: stats.channel.clone(),
             view: stats.view_id.clone()?,
         },
-        ReplicationMemberCounters::MysqlGroup { local_rollbacks: stats.local_rollback.clone()? },
+        ReplicationMemberCounters::MysqlGroup { local_rollbacks: stats.local_rollback? },
     )
 }
 
