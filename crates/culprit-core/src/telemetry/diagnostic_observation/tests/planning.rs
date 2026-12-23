@@ -6,6 +6,7 @@ use super::{
 };
 use crate::telemetry::ActivityWaitFocus;
 use crate::telemetry::PageWaitFocusPlan;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 type Baseline = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
@@ -116,7 +117,12 @@ fn uncertain_visibility_preserves_the_question_from_its_last_positive_native_row
 
 #[test]
 fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_positive() {
-    for missing in ["epoch", "statement", "request-scope", "wait-type"] {
+    for (missing, part) in [
+        ("epoch", MissingIdentity::Epoch),
+        ("statement", MissingIdentity::Statement),
+        ("request-scope", MissingIdentity::Database),
+        ("wait-type", MissingIdentity::Wait),
+    ] {
         let mut row = actor();
         match missing {
             "statement" => row.statement_identity = None,
@@ -136,13 +142,13 @@ fn missing_native_identity_is_a_typed_unavailable_question_not_a_malformed_posit
         let observed = observe(&baseline, None);
         assert!(observed.focuses.is_empty(), "{missing}");
         let mut pending = observed.checkpoint.episodes[0].clone();
-        assert_eq!(pending.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        assert_eq!(pending.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part }), "{missing}");
         // This is the pending episode supplied to the same planner before the observer records its unavailable result.
         pending.analysis = DiagnosticAnalysisStatus::Pending;
         pending.issue = None;
         assert_eq!(
             pending.plan_page_wait_focus(&baseline.0, &baseline.2[0].1, &baseline.2[0].0).unwrap(),
-            PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity),
+            PageWaitFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity { part }),
             "{missing}",
         );
     }

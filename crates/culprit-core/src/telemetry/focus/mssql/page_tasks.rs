@@ -7,7 +7,10 @@ use crate::telemetry::{
 };
 use culprit_model::error::Result;
 use culprit_mssql::request_work::participant::MssqlRequestFocus;
-use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    ActivityCondition,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+};
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 impl DiagnosticEpisode {
@@ -33,20 +36,21 @@ impl DiagnosticEpisode {
             return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::EvidenceUnavailable));
         }
         let Some(original) = self.signal.activity_key().and_then(|key| frame.row(key)) else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(MissingIdentity::Original.into());
         };
         let Some(reference) = original.reference else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(MissingIdentity::Original.into());
         };
         if *reference != self.first {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let Some(focus) = self.original_request_focus(frame.source(), original.observation, reference)? else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        let focus = match self.original_request_focus(frame.source(), original.observation, reference)? {
+            Ok(focus) => focus,
+            Err(part) => return Ok(part.into()),
         };
         let context = frame.context();
         if !focus.is_page_wait_tasks_focus(context) {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(context.missing_part().unwrap_or(MissingIdentity::Database).into());
         }
         if !self.matches_page_wait_tasks_focus(&focus, context) {
             return Err(culprit_model::locate_error!(CollectionStop::InvalidPage.error()));

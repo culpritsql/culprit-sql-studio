@@ -9,7 +9,10 @@ use crate::telemetry::{
 };
 use culprit_protocol::DiagnosticCaptureRef;
 use culprit_protocol::source_read::{EpisodeQuestion, ReadProgress};
-use culprit_protocol::{ActivityCondition, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    ActivityCondition,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+};
 
 impl DiagnosticEpisode {
     /// Return this question's immutable enrolled focus, or the one original prerequisite that can nominate it.
@@ -92,7 +95,7 @@ impl DiagnosticEpisode {
         }
         let context = focus.original_context(source)?;
         let Ok(execution) = SourceReadExecutionScope::from_context(focus.question, &context) else {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(DiagnosticFocusPlan::Unavailable(SourceReadExecutionScope::refusal(focus.question, &context)));
         };
         self.plan_admissible_read(focus, source, row, &execution)
     }
@@ -122,10 +125,24 @@ impl DiagnosticEpisode {
         }
         focus.basis.validate_canonical_record(source, &row.record)?;
         if !focus.matches_basis(source, row, execution) {
-            return Ok(DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            return Ok(DiagnosticFocusPlan::Unavailable(Self::unmatched_read(focus, source, execution)));
         }
         Ok(DiagnosticFocusPlan::Ready(Box::new(DiagnosticFocus::SourceRead { focus: Box::new(focus.clone()) })))
     }
+
+    fn unmatched_read(
+        focus: &SourceReadFocus,
+        source: &CollectionDescription,
+        execution: &SourceReadExecutionScope,
+    ) -> DiagnosticAnalysisIssue {
+        let original = DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Original };
+        let Ok(context) = focus.original_context(source) else { return original };
+        if SourceReadExecutionScope::from_context(focus.question, &context).is_err() {
+            return SourceReadExecutionScope::refusal(focus.question, &context);
+        }
+        if execution.matches_original_context(&context) { original } else { DiagnosticAnalysisIssue::SourceChanged }
+    }
+
     pub fn enroll_source_read(&self, focus: SourceReadFocus) -> Result<Self> {
         if !self.is_valid() || !self.read_progress().qualifies_for_enrollment(&focus) {
             return Err(culprit_model::locate_error!(invalid()));

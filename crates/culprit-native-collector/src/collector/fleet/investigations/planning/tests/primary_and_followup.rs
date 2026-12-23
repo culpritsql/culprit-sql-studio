@@ -3,7 +3,10 @@
 use super::*;
 use crate::capture_fixtures::current_execution_profile::ExecutionProfileCase;
 use crate::capture_fixtures::current_execution_profile::current_execution_profile_fixture;
-use culprit_protocol::{DiagnosticAnalysisStatus, collector_fleet::DiagnosticAnalysisIssue};
+use culprit_protocol::{
+    DiagnosticAnalysisStatus,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
+};
 
 #[test]
 fn declared_child_refusals_never_remove_the_existing_primary_roster() {
@@ -11,7 +14,7 @@ fn declared_child_refusals_never_remove_the_existing_primary_roster() {
     for issue in [
         DiagnosticAnalysisIssue::CostUnqualified,
         DiagnosticAnalysisIssue::Unsupported,
-        DiagnosticAnalysisIssue::MissingNativeIdentity,
+        DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement },
     ] {
         let mut episode = fixture
             .episode

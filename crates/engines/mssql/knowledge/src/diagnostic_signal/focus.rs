@@ -7,7 +7,7 @@ use crate::{
 use culprit_model::ActivityScopeBasis;
 use culprit_protocol::{
     activity::{ActivityLock, ActivityRequestFocus, ActivityWaitFocus, RequestPoint, RequestSession},
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::MissingIdentity,
     diagnostic_revision::FocusPlan,
 };
 
@@ -62,21 +62,27 @@ impl MssqlDiagnosticSignal {
     pub fn plan_page_wait<N, L>(
         &self,
         native_epoch_present: bool,
-        participant: Option<ActivityRequestFocus<RequestPoint<N, L>>>,
+        participant: Result<ActivityRequestFocus<RequestPoint<N, L>>, MissingIdentity>,
         original: &RequestPoint<N, L>,
     ) -> FocusPlan<ActivityWaitFocus<RequestPoint<N, L>>> {
         let Self::PageWait { statement_identity, resource, .. } = self else {
             return FocusPlan::NotRequired;
         };
-        let Some(participant) = participant else {
-            return FocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity);
+        let participant = match participant {
+            Ok(participant) => participant,
+            Err(part) => return part.into(),
         };
-        if !native_epoch_present
-            || statement_identity.is_none()
-            || original.scope != ActivityScopeBasis::RequestDatabase
-            || original.wait.as_ref().and_then(|wait| wait.native_type.as_ref()).is_none()
-        {
-            return FocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity);
+        if !native_epoch_present {
+            return MissingIdentity::Epoch.into();
+        }
+        if original.scope != ActivityScopeBasis::RequestDatabase {
+            return MissingIdentity::Database.into();
+        }
+        if statement_identity.is_none() {
+            return MissingIdentity::Statement.into();
+        }
+        if original.wait.as_ref().and_then(|wait| wait.native_type.as_ref()).is_none() {
+            return MissingIdentity::Wait.into();
         }
         FocusPlan::Ready(Box::new(ActivityWaitFocus { participant, resource: resource.clone() }))
     }

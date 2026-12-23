@@ -2,7 +2,9 @@
 use super::{ActivityLock, ActivityPoint, ActivitySessionContext, ActivitySnapshotDescription, NativeSessionDetails};
 use crate::{
     CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, NativeReadContext, NativeRecordIdentity,
-    SourcePartition, StatementPayload, TelemetryStream, capture_digest, invalid_page,
+    SourcePartition, StatementPayload, TelemetryStream, capture_digest,
+    collector_fleet::MissingIdentity,
+    invalid_page,
     request_work::RequestOrigin,
     secondary_recovery::{RecoveryFocus, RecoveryRequest},
     valid_key,
@@ -82,13 +84,13 @@ impl<Row> ActivityRequestFocus<Row> {
 }
 
 impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>> {
-    /// The caller authenticates the row and its receipt. A later lookup cannot provide
-    /// a missing epoch, native generation or original statement token.
+    /// The caller authenticates the row and its receipt. A later lookup cannot provide a missing part, so the
+    /// inner error names the first one, from the server down to the statement.
     pub fn from_original(
         source: &impl ActivityFocusSource,
         original: &RequestPoint<N, L>,
         reference: &DiagnosticEvidenceRef,
-    ) -> Result<Option<Self>>
+    ) -> Result<std::result::Result<Self, MissingIdentity>>
     where
         RequestPoint<N, L>: Clone,
     {
@@ -98,14 +100,19 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         if !native.is_valid() || parent.scope_id != reference.source_scope_id {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        let (Some(epoch), Some(statement)) = (&native.epoch, &original.statement_identity) else { return Ok(None) };
+        let Some(epoch) = &native.epoch else { return Ok(Err(MissingIdentity::Epoch)) };
+        if !partition.is_qualified() {
+            return Ok(Err(partition.missing_part().unwrap_or(MissingIdentity::Member)));
+        }
         if !N::profile_for_engine(&target.engine())
             .is_some_and(|profile| original.has_session_generation_authority_for_profile(profile))
-            || !partition.is_qualified()
-            || !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase)
         {
-            return Ok(None);
+            return Ok(Err(MissingIdentity::Session));
         }
+        if !matches!(original.scope, ActivityScopeBasis::RequestDatabase | ActivityScopeBasis::SessionDatabase) {
+            return Ok(Err(MissingIdentity::Database));
+        }
+        let Some(statement) = &original.statement_identity else { return Ok(Err(MissingIdentity::Statement)) };
         let focus = Self {
             parent: reference.clone(),
             target: target.clone(),
@@ -120,7 +127,7 @@ impl<N: RequestSession, L: ActivityLock> ActivityRequestFocus<RequestPoint<N, L>
         if !focus.is_valid() {
             return Err(culprit_model::locate_error!(invalid_page()));
         }
-        Ok(Some(focus))
+        Ok(Ok(focus))
     }
 
     pub fn request_origin(&self) -> RequestOrigin<'_> {

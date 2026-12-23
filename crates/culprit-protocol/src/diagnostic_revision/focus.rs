@@ -1,6 +1,7 @@
 //! One focused capture can revise several eligible episodes. Admission binds the logical
 //! checkpoint owner before any decision can alter the retained history.
 use super::{DiagnosticCommit, DiagnosticRevision, FocusResult, RevisionEpisode};
+use crate::collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity};
 use crate::{CollectionTarget, DiagnosticCaptureRef, DiagnosticCheckpoint, DiagnosticEvidenceRef, invalid_page};
 use culprit_model::Result;
 
@@ -9,8 +10,14 @@ use culprit_model::Result;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FocusPlan<Focus> {
     Ready(Box<Focus>),
-    Unavailable(crate::collector_fleet::DiagnosticAnalysisIssue),
+    Unavailable(DiagnosticAnalysisIssue),
     NotRequired,
+}
+
+impl<Focus> From<MissingIdentity> for FocusPlan<Focus> {
+    fn from(part: MissingIdentity) -> Self {
+        Self::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity { part })
+    }
 }
 
 impl<Focus> FocusPlan<Focus> {

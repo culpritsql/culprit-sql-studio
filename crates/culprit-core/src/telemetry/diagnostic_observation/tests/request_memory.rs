@@ -20,6 +20,7 @@ use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 use culprit_mssql_portable::reports::focus::{FocusSourceState, RequestMemoryMembership};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn memory_actor() -> ActivityObservation {
     let mut row = actor();
@@ -527,7 +528,7 @@ fn a_logical_target_without_a_native_member_cannot_authorize_a_memory_followup()
     let update = observe(&unqualified, None);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
-    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert!(matches!(
         episode.plan_focus(&unqualified.0, &unqualified.2[0].1, &unqualified.2[0].0).unwrap(),
@@ -542,6 +543,8 @@ fn a_logical_target_without_a_native_member_cannot_authorize_a_memory_followup()
     .unwrap();
     assert!(matches!(
         pending.plan_focus(&unqualified.0, &unqualified.2[0].1, &unqualified.2[0].0).unwrap(),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Member
+        })
     ));
 }

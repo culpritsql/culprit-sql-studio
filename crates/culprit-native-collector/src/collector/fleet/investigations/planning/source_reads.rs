@@ -3,7 +3,6 @@
 use super::*;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::collector_fleet::DiagnosticAnalysisIssue;
 
 impl EvidencePlanner<'_> {
     pub(super) async fn source_read(
@@ -32,7 +31,7 @@ impl EvidencePlanner<'_> {
                 outbox,
                 &stage.focus,
                 &episode.id,
-                DiagnosticAnalysisIssue::MissingNativeIdentity,
+                SourceReadExecutionScope::refusal(stage.focus.question, &current),
             )
             .await?;
             return Ok(None);

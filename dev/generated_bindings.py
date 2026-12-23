@@ -283,7 +283,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     SourceReadExecutionScope
     DerivedFinding
     DerivedDiagnosis
-    DiagnosticAnalysisIssue DiagnosticAttemptReceipt DiagnosticInvestigationEvent
+    DiagnosticAnalysisIssue MissingIdentity DiagnosticAttemptReceipt DiagnosticInvestigationEvent
     DiagnosticInvestigationOutcome
     RecipeCostScope
     StatementCounterSnapshot

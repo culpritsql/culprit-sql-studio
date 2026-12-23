@@ -390,6 +390,33 @@ impl DiagnosticAttemptReceipt {
     }
 }
 
+/// The first part of an identity that an observation didn't record. A later read can't supply it for an earlier
+/// row, because by then the same number can belong to another session.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum MissingIdentity {
+    /// The native generation, such as the start time of the server.
+    Epoch,
+    /// The server or replica that answered.
+    Member,
+    /// Whether that server held the writable database or a readable copy.
+    Role,
+    /// The saved row of the participant itself.
+    Original,
+    /// The generation of the session, such as its login time.
+    Session,
+    /// The database that the request ran in.
+    Database,
+    /// The statement. A request between statements has none.
+    Statement,
+    /// The wait that the question is about.
+    Wait,
+    /// The task that held the page.
+    Holder,
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[derive(culprit_model::EngineOwners)]
@@ -397,7 +424,7 @@ impl DiagnosticAttemptReceipt {
 pub enum DiagnosticAnalysisIssue {
     CostUnqualified,
     PolicyChanged,
-    MissingNativeIdentity,
+    MissingNativeIdentity { part: MissingIdentity },
     NativeContextGone,
     SourceChanged,
     SourceUnavailable { code: Option<ErrorCode>, stopped: Option<CollectionStop> },

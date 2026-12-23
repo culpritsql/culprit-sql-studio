@@ -9,7 +9,7 @@ use culprit_protocol::{
         ActivityFocusSource, ActivityFrameEvidence, ActivityLock, ActivityRequestFocus, ActivityWaitFocus,
         RequestPoint, RequestSession,
     },
-    collector_fleet::DiagnosticAnalysisIssue as Issue,
+    collector_fleet::{DiagnosticAnalysisIssue as Issue, MissingIdentity},
     diagnostic_revision::FocusPlan,
 };
 
@@ -35,7 +35,9 @@ where
             || !partition.is_qualified_for(target)
             || !matches!(partition, SourcePartition::InstanceLocal { .. })
         {
-            return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
+            let owner = &frame.context().partition;
+            let part = owner.missing_part().or(partition.missing_part());
+            return Ok(part.unwrap_or(MissingIdentity::Member).into());
         }
         let role = source.observed_role()?;
         if frame.native().database_writable.is_none() || role.is_none() {
@@ -49,22 +51,27 @@ where
             return Ok(FocusPlan::Unavailable(Issue::SourceChanged));
         }
         let Some((original, parent)) = frame.established_row(&page.request.key) else {
-            return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
+            let saved = frame.row(&page.request.key).is_some_and(|row| row.reference.is_some());
+            return Ok(if saved { MissingIdentity::Session } else { MissingIdentity::Original }.into());
         };
-        let (Some(statement), Some(_)) = (&original.statement_identity, &frame.native().epoch) else {
-            return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
+        if frame.native().epoch.is_none() {
+            return Ok(MissingIdentity::Epoch.into());
+        }
+        let Some(statement) = &original.statement_identity else {
+            return Ok(MissingIdentity::Statement.into());
         };
         if source.activity_receipt().is_some_and(|expected| !parent.belongs_to(expected)) {
             return Err(culprit_model::locate_error!(invalid()));
         }
         let Some(page_statement) = page.statement_identity.as_ref() else {
-            return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
+            return Ok(MissingIdentity::Statement.into());
         };
         if original.scope != ActivityScopeBasis::RequestDatabase || page_statement != statement {
             return Err(culprit_model::locate_error!(invalid()));
         }
-        let Some(participant) = ActivityRequestFocus::from_original(frame.source(), original, parent)? else {
-            return Ok(FocusPlan::Unavailable(Issue::MissingNativeIdentity));
+        let participant = match ActivityRequestFocus::from_original(frame.source(), original, parent)? {
+            Ok(participant) => participant,
+            Err(part) => return Ok(part.into()),
         };
         let focus = Self {
             participant,

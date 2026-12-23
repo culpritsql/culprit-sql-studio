@@ -14,7 +14,7 @@ use culprit_protocol::reports::incident_history_report::{
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, DiagnosticLifecycle, NativeRecordIdentity,
     SourceWorkState,
-    collector_fleet::DiagnosticAnalysisIssue,
+    collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     diagnostic_revision::{DiagnosticInvestigationOutcome, DiagnosticRevision, FocusIntent, RevisionEpisode},
     source_observation::DIAGNOSTICS_SOURCE,
     source_read::SourceReadStageState,
@@ -382,7 +382,17 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
     let reason = match issue {
         DiagnosticAnalysisIssue::CostUnqualified => "cost",
         DiagnosticAnalysisIssue::PolicyChanged => "policy",
-        DiagnosticAnalysisIssue::MissingNativeIdentity => "identity",
+        DiagnosticAnalysisIssue::MissingNativeIdentity { part } => match part {
+            MissingIdentity::Epoch => "identity-epoch",
+            MissingIdentity::Member => "identity-member",
+            MissingIdentity::Role => "identity-role",
+            MissingIdentity::Original => "identity-original",
+            MissingIdentity::Session => "identity-session",
+            MissingIdentity::Database => "identity-database",
+            MissingIdentity::Statement => "identity-statement",
+            MissingIdentity::Wait => "identity-wait",
+            MissingIdentity::Holder => "identity-holder",
+        },
         DiagnosticAnalysisIssue::NativeContextGone => "gone",
         DiagnosticAnalysisIssue::SourceChanged => "changed",
         DiagnosticAnalysisIssue::SourceUnavailable {
@@ -400,4 +410,26 @@ fn issue_message(issue: &DiagnosticAnalysisIssue) -> Message {
 }
 fn invalid() -> culprit_model::error::Error {
     DeliveryProblem::Integrity.error()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_missing_part_of_an_identity_has_its_own_sentence() {
+        let sentences = [
+            (MissingIdentity::Epoch, "The start time of the server was not recorded."),
+            (MissingIdentity::Member, "The server that answered could not be identified."),
+            (MissingIdentity::Role, "It was not recorded whether the database was writable or a readable copy."),
+            (MissingIdentity::Original, "The saved session row that this question needs was missing."),
+            (MissingIdentity::Session, "The session could not be told apart from a later one with the same ID."),
+            (MissingIdentity::Database, "The request could not be tied to this database."),
+            (MissingIdentity::Statement, "No active statement was recorded for the request."),
+            (MissingIdentity::Wait, "The wait that this question is about was not recorded."),
+            (MissingIdentity::Holder, "The request that held the page could not be identified."),
+        ];
+        for (part, sentence) in sentences {
+            assert_eq!(issue_message(&DiagnosticAnalysisIssue::MissingNativeIdentity { part }).render(), sentence);
+        }
+    }
 }

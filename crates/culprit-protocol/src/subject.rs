@@ -10,7 +10,7 @@ use culprit_model::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{invalid_page, valid_key};
+use crate::{collector_fleet::MissingIdentity, invalid_page, valid_key};
 
 /// Stable namespace for a retained source, shared by exported captures and replay.
 pub const CAPTURE_SCOPE_DOMAIN: &str = "outbox-source-v1";
@@ -264,6 +264,15 @@ impl SourcePartition {
         !matches!(target, CollectionTarget::ConfiguredConnection(_)) && self.is_valid_for(target) && self.is_qualified()
     }
 
+    /// What a question about one native process lacks here. A target namespace never names a process.
+    pub fn missing_part(&self) -> Option<MissingIdentity> {
+        match self {
+            Self::InstanceLocal { epoch: None, .. } => Some(MissingIdentity::Epoch),
+            Self::Target | Self::InstanceLocal { member: None, .. } => Some(MissingIdentity::Member),
+            Self::InstanceLocal { .. } => None,
+        }
+    }
+
     /// Only a declared target namespace or a known member and native generation can establish continuity.
     pub fn is_qualified(&self) -> bool {
         match self {
@@ -364,6 +373,12 @@ impl NativeReadContext {
             && !matches!(self.target, CollectionTarget::ConfiguredConnection(_))
             && self.partition.is_valid_for(&self.target)
             && ordered_bounds(&self.observed_from, &self.observed_until)
+    }
+
+    /// A shared resource has no role of its own.
+    pub fn missing_part(&self) -> Option<MissingIdentity> {
+        let role_unknown = self.database_writable.is_none() && self.target.database().is_some();
+        self.partition.missing_part().or(role_unknown.then_some(MissingIdentity::Role))
     }
 
     pub fn has_qualified_local_owner(&self) -> bool {

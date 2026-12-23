@@ -1672,7 +1672,7 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{
         DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourcePartition,
-        collector_fleet::DiagnosticAnalysisIssue,
+        collector_fleet::{DiagnosticAnalysisIssue, MissingIdentity},
     };
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
@@ -1686,7 +1686,10 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     assert_eq!(original.first.capture, first.capture);
     assert_eq!(original.lifecycle, DiagnosticLifecycle::Active);
     assert_eq!(original.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(original.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(
+        original.issue,
+        Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+    );
     let (source, row) = outbox.diagnostic_evidence(&original.first).await.unwrap();
     assert_eq!(source.partition, SourcePartition::Target);
     assert_eq!(source.observation.activity().unwrap().database_writable, None);
@@ -1708,7 +1711,10 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
             assert_eq!(next.episodes.len(), 1);
             assert_eq!(next.episodes[0].first, original.first);
             assert_eq!(next.episodes[0].analysis, DiagnosticAnalysisStatus::Unresolved);
-            assert_eq!(next.episodes[0].issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+            assert_eq!(
+                next.episodes[0].issue,
+                Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+            );
         }
     }
     let cleared = cleared.unwrap();
@@ -1749,7 +1755,10 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     assert_eq!(resolved.first, original.first);
     assert_eq!(resolved.lifecycle, DiagnosticLifecycle::Resolved);
     assert_eq!(resolved.analysis, DiagnosticAnalysisStatus::Unresolved);
-    assert_eq!(resolved.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(
+        resolved.issue,
+        Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+    );
     assert_eq!(resolved.recovery.as_ref().unwrap().capture().capture, cleared);
 }
 #[tokio::test]

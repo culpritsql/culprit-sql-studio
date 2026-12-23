@@ -116,6 +116,38 @@ fn shared_member_epoch_requires_the_exact_owner_and_a_valid_native_generation() 
 }
 
 #[test]
+fn a_read_names_the_start_time_then_the_server_then_the_role_it_lacks() {
+    let owner = resource(SharedResourceKind::Instance, "instance-a");
+    let local = |member: Option<&SharedResourceIdentity>, epoch: Option<&str>| SourcePartition::InstanceLocal {
+        member: member.cloned(),
+        epoch: epoch.map(str::to_owned),
+    };
+    let complete = local(Some(&owner), Some("generation"));
+    for (partition, part) in [
+        (local(None, None), Some(MissingIdentity::Epoch)),
+        (local(Some(&owner), None), Some(MissingIdentity::Epoch)),
+        (local(None, Some("generation")), Some(MissingIdentity::Member)),
+        (SourcePartition::Target, Some(MissingIdentity::Member)),
+        (complete.clone(), None),
+    ] {
+        assert_eq!(partition.missing_part(), part, "{partition:?}");
+    }
+
+    let database = DatabaseIdentity::server(ENGINE, "app", "fixture.invalid", 1000, None);
+    let context = |target: CollectionTarget, database_writable| NativeReadContext {
+        target,
+        partition: complete.clone(),
+        database_writable,
+        observed_from: "2026-01-01T00:00:00Z".into(),
+        observed_until: "2026-01-01T00:00:01Z".into(),
+    };
+    assert_eq!(context(database.clone().into(), None).missing_part(), Some(MissingIdentity::Role));
+    assert_eq!(context(database.into(), Some(false)).missing_part(), None);
+    let shared = CollectionTarget::Shared(resource(SharedResourceKind::Pool, "instance-a"));
+    assert_eq!(context(shared, None).missing_part(), None, "a shared resource has no role of its own");
+}
+
+#[test]
 fn shared_requests_require_the_exact_native_resource_and_cannot_fall_back_to_the_connection_database() {
     let pool = |namespace: &str| SharedResourceIdentity {
         engine: ENGINE,

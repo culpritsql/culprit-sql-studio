@@ -2,6 +2,7 @@ use super::*;
 use crate::capture_fixtures::page_task_holders::PageTaskHolderCase;
 use crate::capture_fixtures::page_task_holders::page_task_holder_fixture;
 use culprit_mssql::request_work::mssql_request_statement_identity;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityCondition, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue};
 
 fn population_recipe() -> RecipeDescriptor {
@@ -68,7 +69,7 @@ async fn later_token_visibility_neither_repairs_a_missing_first_token_nor_erases
             Some(if first_token {
                 DiagnosticAnalysisIssue::CostUnqualified
             } else {
-                DiagnosticAnalysisIssue::MissingNativeIdentity
+                DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement }
             })
         );
         harness.capture(frame(10, !first_token)).await;

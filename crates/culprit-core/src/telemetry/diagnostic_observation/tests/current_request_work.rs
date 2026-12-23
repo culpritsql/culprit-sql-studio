@@ -17,6 +17,7 @@ use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
 use culprit_mysql_knowledge::request_work::{MysqlCurrentRequestWork, MysqlStageObservation};
+use culprit_protocol::collector_fleet::MissingIdentity;
 
 fn current_actor() -> ActivityObservation {
     let mut row = actor();
@@ -105,7 +106,9 @@ fn later_token_loss_preserves_the_pinned_original_question_without_borrowing_a_r
     ));
     assert_eq!(
         episode.plan_focus(&later.0, &later.2[0].1, &later.2[0].0).unwrap(),
-        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+        DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+            part: MissingIdentity::Statement
+        })
     );
 }
 
@@ -224,7 +227,7 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
     let update = observe(&frame, None);
     assert!(update.focuses.is_empty());
     let episode = &update.checkpoint.episodes[0];
-    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+    assert_eq!(episode.issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Member }));
     assert_eq!(episode.analysis, DiagnosticAnalysisStatus::Unresolved);
     assert_eq!(episode.first, frame.2[0].0);
     assert_eq!(episode.latest, frame.2[0].0);
@@ -261,7 +264,9 @@ fn logical_original_scope_stays_structural_but_cannot_borrow_current_member_auth
         question.issue = Some(DiagnosticAnalysisIssue::CostUnqualified);
         assert_eq!(
             question.plan_focus(&frame.0, &frame.2[0].1, &frame.2[0].0).unwrap(),
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                part: MissingIdentity::Member
+            })
         );
     }
     assert!(!episode.analysis.needs_work(), "reporting missing authority does not reopen a terminal stage");
@@ -276,7 +281,10 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         let frame = current_frame(1, vec![actor], true);
         let update = observe(&frame, None);
         assert!(update.focuses.is_empty());
-        assert_eq!(update.checkpoint.episodes[0].issue, Some(DiagnosticAnalysisIssue::MissingNativeIdentity));
+        assert_eq!(
+            update.checkpoint.episodes[0].issue,
+            Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement })
+        );
         let observed = &update.checkpoint.episodes[0];
         assert_eq!(observed.analysis, DiagnosticAnalysisStatus::Unresolved);
         assert_eq!(
@@ -292,7 +300,9 @@ fn unsupported_or_missing_native_event_tokens_never_become_a_hash_or_sql_based_f
         .unwrap();
         assert_eq!(
             pending.plan_focus(&frame.0, &frame.2[0].1, &frame.2[0].0).unwrap(),
-            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity)
+            DiagnosticFocusPlan::Unavailable(DiagnosticAnalysisIssue::MissingNativeIdentity {
+                part: MissingIdentity::Statement
+            })
         );
     }
     let mut ordinary = actor();

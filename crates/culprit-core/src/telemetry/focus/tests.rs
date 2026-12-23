@@ -3,6 +3,7 @@ use super::{
     ActivityWaitFocusResult, CollectionDescription, CollectionTarget, DiagnosticEvidenceRef, SourcePartition,
     TelemetryStream,
 };
+use crate::telemetry::ActivityObservation;
 use crate::telemetry::{
     ActivityWait, CollectionRequest, CollectionSelection, DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset,
     SourceObservation, StateSnapshotDescription,
@@ -25,6 +26,7 @@ use culprit_mssql::request_work::participant::MssqlRequestFocus;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::{CompilationAdmissionMembership, FocusSourceState};
 use culprit_protocol::ActivityWaitClass;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{CollectionBudget, REPRESENTATION_VERSION, batch_id};
 use culprit_protocol::{CollectionSubject, NativeRecordIdentity};
 
@@ -130,7 +132,8 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
     let mut without_statement = row.clone();
     without_statement.statement_identity = None;
     let missing = references(&original, std::slice::from_ref(&without_statement)).remove(0);
-    assert!(ActivityRequestFocus::from_original(&original, &without_statement, &missing).unwrap().is_none());
+    let refused = ActivityRequestFocus::from_original(&original, &without_statement, &missing).unwrap();
+    assert_eq!(refused.unwrap_err(), MissingIdentity::Statement);
 
     for field in ["clock", "role", "epoch", "receipt"] {
         let mut changed = wait.clone();
@@ -149,6 +152,86 @@ fn original_request_and_wait_require_the_same_snapshot_clock_role_and_scope_rece
         assert!(!changed.participant.matches_parent(&original, &row, &reference), "{field}");
         assert!(!changed.matches_parent(&original, &row, &reference), "{field}");
     }
+}
+
+/// The row is complete except for one part, so the reason can only come from that part.
+fn refused(change: impl FnOnce(&mut CollectionDescription, &mut ActivityObservation)) -> Option<MissingIdentity> {
+    use crate::telemetry::activity_frame::tests::{references, source};
+    use culprit_protocol::activity::ActivityFocusSource;
+
+    let mut original = source(1);
+    original.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: culprit_portable_roster::engine_ids::MSSQL,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("sample-namespace"),
+            native: NativeIdentity::new("sample-instance"),
+        }),
+        epoch: original.observation.activity().unwrap().epoch.clone(),
+    };
+    let mut row = focus().participant.original;
+    let mut receipt = references(&original, std::slice::from_ref(&row)).remove(0);
+    change(&mut original, &mut row);
+    assert!(original.observation.activity().unwrap().is_valid(), "no server sends this snapshot");
+    // Some of these rows can't be exported on their own. The plan has to name the part all the same.
+    receipt.source_scope_id = original.original_activity().unwrap().scope_id;
+    ActivityRequestFocus::from_original(&original, &row, &receipt).unwrap().err()
+}
+
+/// A login without server rights sees neither when its server started nor whether it saw every request.
+fn hide_start_time(source: &mut CollectionDescription) {
+    source.partition = SourcePartition::Target;
+    let SourceObservation::Activity { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.epoch = None;
+    snapshot.coverage = StateSourceCoverage::observed(source.source.clone(), snapshot.observations, false);
+}
+
+#[test]
+fn a_complete_original_is_not_refused() {
+    assert_eq!(refused(|_, _| ()), None);
+}
+
+#[test]
+fn an_unseen_server_start_time_is_named() {
+    assert_eq!(refused(|source, _| hide_start_time(source)), Some(MissingIdentity::Epoch));
+}
+
+#[test]
+fn a_session_without_an_established_login_time_is_named_as_the_session() {
+    let unborn = |row: &mut ActivityObservation| row.key.session.generation = "1900-01-01T00:00:00.0000000".into();
+    assert_eq!(refused(|_, row| unborn(row)), Some(MissingIdentity::Session));
+}
+
+#[test]
+fn a_request_of_an_unproven_database_is_named_as_the_database() {
+    for scope in [
+        ActivityScopeBasis::TransactionDatabase,
+        ActivityScopeBasis::BlockingReference,
+        ActivityScopeBasis::OtherDatabase,
+        ActivityScopeBasis::InstanceMember,
+    ] {
+        assert_eq!(refused(|_, row| row.scope = scope), Some(MissingIdentity::Database), "{scope:?}");
+    }
+    assert_eq!(refused(|_, row| row.scope = ActivityScopeBasis::SessionDatabase), None);
+}
+
+#[test]
+fn a_request_without_an_active_statement_is_named_as_the_statement() {
+    assert_eq!(refused(|_, row| row.statement_identity = None), Some(MissingIdentity::Statement));
+}
+
+#[test]
+fn the_first_missing_part_is_named_from_the_server_down_to_the_statement() {
+    let forget_request = |row: &mut ActivityObservation| {
+        row.scope = ActivityScopeBasis::OtherDatabase;
+        row.statement_identity = None;
+    };
+    let everything = |source: &mut CollectionDescription, row: &mut ActivityObservation| {
+        hide_start_time(source);
+        forget_request(row);
+    };
+    assert_eq!(refused(everything), Some(MissingIdentity::Epoch));
+    assert_eq!(refused(|_, row| forget_request(row)), Some(MissingIdentity::Database));
 }
 
 #[test]

@@ -13,6 +13,7 @@ use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, So
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_protocol::collector_fleet::MissingIdentity;
 use culprit_protocol::{ActivityPopulation, TelemetryStream};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,
@@ -314,7 +315,7 @@ fn a_start_does_not_invent_a_peak_and_deferred_work_requires_a_machine_reason() 
     pending.analysis = DiagnosticAnalysisStatus::Unresolved;
     pending.issue = None;
     assert!(!pending.is_valid());
-    pending.issue = Some(DiagnosticAnalysisIssue::MissingNativeIdentity);
+    pending.issue = Some(DiagnosticAnalysisIssue::MissingNativeIdentity { part: MissingIdentity::Statement });
     assert!(pending.is_valid());
 }
 

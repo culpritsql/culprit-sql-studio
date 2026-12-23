@@ -468,6 +468,7 @@ fn export_protocol_declarations() {
     EpisodeRevision::export(&config).unwrap();
     collector_fleet::DiagnosticAttemptReceipt::export(&config).unwrap();
     collector_fleet::DiagnosticAnalysisIssue::export(&config).unwrap();
+    collector_fleet::MissingIdentity::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationOutcome::export(&config).unwrap();
     diagnostic_revision::DiagnosticInvestigationEvent::<()>::export(&config).unwrap();
     diagnostic_revision::EpisodeHistory::<(), (), (), ()>::export(&config).unwrap();
