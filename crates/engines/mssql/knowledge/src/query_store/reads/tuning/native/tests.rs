@@ -9,21 +9,26 @@ use culprit_protocol::SourceShutdown;
 #[tokio::test]
 async fn bigint_failures_keep_precision_and_null_or_malformed_values_never_become_zero() {
     let mut reader = FakeRead::new(vec![Ok(vec![forced_row()])]);
-    let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap();
+    let facts = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap().rows;
     let TuningRow::ForcedPlan(value) = &facts[0] else { panic!("forced plan") };
     assert_eq!(value.failures, Counter::new(9_007_199_254_740_993));
     assert_eq!(value.reset, culprit_model::ResetMarker::Unknown);
-    for invalid in [
-        replace(&forced_row(), &[("force_failure_count", Val::Null)]),
-        replace(&forced_row(), &[("force_failure_count", Val::Int(-1))]),
-    ] {
-        assert!(read_kind(&mut FakeRead::new(vec![Ok(vec![invalid])]), Kind::ForcedPlans, &layout(), 3).await.is_err());
-    }
+    let missing = replace(&forced_row(), &[("force_failure_count", Val::Null)]);
+    assert!(read_kind(&mut FakeRead::new(vec![Ok(vec![missing])]), Kind::ForcedPlans, &layout(), 3).await.is_err());
+    let negative = replace(&forced_row(), &[("plan_id", Val::Int(8)), ("force_failure_count", Val::Int(-1))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![negative, forced_row()])]);
+    let read = read_kind(&mut reader, Kind::ForcedPlans, &layout(), 3).await.unwrap().unwrap();
+    assert_eq!(read.rows.len(), 1);
+    let [gap] = read.unread_counts.as_slice() else { panic!("{:?}", read.unread_counts) };
+    assert_eq!((gap.column.as_str(), gap.rows, gap.rows_left_out), ("force_failure_count", 1, true));
+    let unreadable = replace(&recommendation_row(), &[("query_id", Val::Text("-1".into()))]);
+    let mut reader = FakeRead::new(vec![Ok(vec![unreadable])]);
+    assert!(read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.is_err(), "an ID isn't a count");
 }
 #[tokio::test]
 async fn recommendation_time_cpu_and_aborted_counts_drive_the_same_app_projection_without_losing_native_evidence() {
     let mut reader = FakeRead::new(vec![Ok(vec![recommendation_row()])]);
-    let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap();
+    let facts = read_kind(&mut reader, Kind::Recommendations, &layout(), 3).await.unwrap().unwrap().rows;
     let TuningRow::Recommendation(value) = &facts[0] else { panic!("recommendation") };
     assert_eq!(value.regressed.executions, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(value.regressed.stdev_cpu_us, None);
@@ -137,7 +142,8 @@ async fn shared_recommendation_interpretation_requires_finite_means_and_exact_na
         read_kind(&mut FakeRead::new(vec![Ok(vec![recommendation_row()])]), Kind::Recommendations, &layout(), 3)
             .await
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .rows;
     let TuningRow::Recommendation(native) = &facts[0] else { panic!("native recommendation") };
     for (bad, good, expected) in [
         (Some(10.0), Some(2.5), Some(0.75)),

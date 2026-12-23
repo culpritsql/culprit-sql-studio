@@ -49,9 +49,9 @@ mod tests {
         ]);
         let report = read(&mut reader).await;
         assert_eq!(report.parts[0].1.as_ref().unwrap_err().code, ErrorCode::PermissionDenied);
-        assert!(matches!(&report.parts[1].1, Ok(Some(values)) if values.is_empty()));
-        assert!(matches!(&report.parts[2].1, Ok(Some(values)) if values.len() == 1));
-        assert!(matches!(&report.parts[3].1, Ok(Some(values)) if values.is_empty()));
+        assert!(matches!(&report.parts[1].1, Ok(Some(values)) if values.rows.is_empty()));
+        assert!(matches!(&report.parts[2].1, Ok(Some(values)) if values.rows.len() == 1));
+        assert!(matches!(&report.parts[3].1, Ok(Some(values)) if values.rows.is_empty()));
         assert_eq!(reader.calls.len(), 5);
     }
     #[test]

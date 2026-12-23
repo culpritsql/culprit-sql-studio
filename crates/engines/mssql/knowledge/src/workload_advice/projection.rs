@@ -1,6 +1,6 @@
 use super::{
     ForcedPlan, QueryHint, TuningAdvice, TuningRecommendation,
-    capture::{TUNING, TuningRead, TuningRow},
+    capture::{TUNING, TuningRead, TuningRow, TuningRows},
 };
 use culprit_model::{Coverage, plan::DefinitionPayload};
 use culprit_protocol::SourceShutdown;
@@ -25,9 +25,11 @@ impl TuningRead {
             match result {
                 Ok(None) => coverage
                     .not_applicable(kind.source(), culprit_model::message!("provider.mssql.tuning.not_applicable")),
-                Ok(Some(facts)) => {
+                Ok(Some(TuningRows { rows, unread_counts })) => {
                     successful += 1;
-                    let facts = coverage.read_rows(kind.source(), Ok(facts)).unwrap_or_default();
+                    let facts = coverage.read_rows(kind.source(), Ok(rows)).unwrap_or_default();
+                    coverage.unread_counts(kind.source(), &unread_counts);
+                    partial |= unread_counts.iter().any(|count| count.rows_left_out);
                     if !kind.has_complete_attribution(&advice.plan_scope, &facts)
                         || facts.iter().any(|fact| {
                             matches!(

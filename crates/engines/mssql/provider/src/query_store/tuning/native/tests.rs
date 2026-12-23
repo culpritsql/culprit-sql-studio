@@ -22,7 +22,7 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
         ("native_source_name", Val::Text("USER".into())),
     ]);
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone(), replace(&row, &[("replica_group_id", Val::Int(2))])])]);
-    let facts = read_kind(&mut reader, Kind::Hints, &layout(), 3).await.unwrap().unwrap();
+    let facts = read_kind(&mut reader, Kind::Hints, &layout(), 3).await.unwrap().unwrap().rows;
     assert_ne!(facts[0].evidence().key(), facts[1].evidence().key());
     let TuningRow::Hint(value) = &facts[0] else { panic!("hint") };
     assert_eq!(value.failures, Counter::new(9_007_199_254_740_993));
@@ -34,8 +34,11 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     assert!(!serde_json::to_string(&redacted).unwrap().contains("fixture-private-canary"));
     let oversized =
         replace(&row, &[("source_bytes", Val::Int(PAYLOAD_NATIVE_BYTES + 2)), ("query_hint_text", Val::Null)]);
-    let facts =
-        read_kind(&mut FakeRead::new(vec![Ok(vec![oversized])]), Kind::Hints, &layout(), 3).await.unwrap().unwrap();
+    let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![oversized])]), Kind::Hints, &layout(), 3)
+        .await
+        .unwrap()
+        .unwrap()
+        .rows;
     assert!(matches!(
         &facts[0],
         TuningRow::Hint(value) if matches!(value.hint, DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized })
@@ -45,7 +48,8 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope.clone()])]), Kind::Hints, &layout(), 3)
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .rows;
     assert!(matches!(
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown
@@ -54,7 +58,8 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope.clone()])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .rows;
     assert!(matches!(
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Local
@@ -63,7 +68,8 @@ async fn hints_keep_replica_identity_and_hide_oversized_payloads_before_fetching
     let facts = read_kind(&mut FakeRead::new(vec![Ok(vec![null_scope])]), Kind::Hints, &local_layout, 3)
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .rows;
     assert!(matches!(
         &facts[0],
         TuningRow::Hint(value) if value.scope == QueryStoreScope::Unknown

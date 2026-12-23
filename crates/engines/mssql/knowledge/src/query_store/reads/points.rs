@@ -80,12 +80,13 @@ impl QueryPlanRead {
         let remaining = self.admit(io, owner, rows.len()).await?;
         match read_kind(io, kind, layout, remaining).await {
             Ok(Some(batch)) => {
-                if batch.len() > remaining {
+                if batch.rows.len() > remaining {
                     return Err(CollectionStop::RowLimit.error());
                 }
-                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch);
-                let coverage = StateSourceCoverage::observed(source, batch.len() as u32, complete);
-                rows.extend(batch);
+                let complete = kind.has_complete_attribution(&layout.plan_scope(), &batch.rows);
+                let coverage = StateSourceCoverage::observed(source, batch.rows.len() as u32, complete)
+                    .with_unread_counts(batch.unread_counts);
+                rows.extend(batch.rows);
                 Ok(coverage)
             }
             Ok(None) => Ok(StateSourceCoverage::not_applicable(source)),

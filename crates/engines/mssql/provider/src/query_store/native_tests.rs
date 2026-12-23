@@ -415,7 +415,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
     let tuning_layout = crate::query_store::tuning::Layout::read(&mut operations).await.unwrap();
     for kind in crate::query_store::tuning::Kind::ALL {
         let facts = crate::query_store::tuning::read_kind(&mut operations, kind, &tuning_layout, 512).await.unwrap();
-        if let Some(facts) = facts {
+        if let Some(facts) = facts.map(|facts| facts.rows) {
             assert!(facts.iter().all(|row| row.evidence().is_valid()));
             if matches!(kind, crate::query_store::tuning::Kind::Hints) {
                 assert!(facts.iter().any(|fact| matches!(

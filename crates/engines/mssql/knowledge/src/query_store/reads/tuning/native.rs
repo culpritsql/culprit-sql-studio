@@ -1,13 +1,13 @@
 use super::Kind;
 use crate::row::{
-    NativeRow, count, integer, invalid_data, optional_boolean, optional_integer, optional_signed_integer,
-    optional_text, optional_text_count, text,
+    NativeRow, RowError, count, decode_rows, integer, invalid_data, optional_boolean, optional_integer,
+    optional_signed_integer, optional_text, optional_text_count, text,
 };
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::native_time;
 use crate::workload_advice::AutomaticTuningOption;
-use crate::workload_advice::capture::TuningRow;
+use crate::workload_advice::capture::{TuningRow, TuningRows};
 use crate::workload_advice::originals::{
     NativeForcedPlan, NativeQueryHint, NativeTuningRecommendation, TuningPlanStatistics,
 };
@@ -97,7 +97,7 @@ pub async fn read_kind<R: SqlServerSession>(
     kind: Kind,
     layout: &Layout,
     limit: usize,
-) -> Result<Option<Vec<TuningRow>>> {
+) -> Result<Option<TuningRows>> {
     if !layout.available(kind)? {
         return Ok(None);
     }
@@ -119,17 +119,15 @@ pub async fn read_kind<R: SqlServerSession>(
         return Err(CollectionStop::RowLimit.error());
     }
     let mut keys = std::collections::BTreeSet::new();
-    let facts = rows
-        .iter()
-        .map(|row| {
-            let fact = decode(row, kind, layout)?;
-            if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
-                return Err(invalid_data());
-            }
-            Ok(fact)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Some(facts))
+    let mut unread_counts = Vec::new();
+    let rows = decode_rows(&rows, &mut unread_counts, |row| {
+        let fact = decode(row, kind, layout)?;
+        if !fact.evidence().is_valid() || !keys.insert(fact.evidence().key()) {
+            return Err(invalid_data().into());
+        }
+        Ok(fact)
+    })?;
+    Ok(Some(TuningRows { rows, unread_counts }))
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 
@@ -156,7 +154,7 @@ pub(crate) fn templates() -> Vec<String> {
     statements.extend([(false, false), (false, true), (true, false), (true, true)].map(|(r, s)| hints_sql(r, s)));
     statements
 }
-fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow> {
+fn decode(row: &NativeRow, kind: Kind, layout: &Layout) -> Result<TuningRow, RowError> {
     let fact = match kind {
         Kind::Options => TuningRow::Option(AutomaticTuningOption {
             name: text(row, "name")?,
@@ -198,7 +196,7 @@ fn hint_scope(row: &NativeRow, layout: &Layout) -> Result<crate::workload_advice
         _ => QueryStoreScope::Unknown,
     })
 }
-fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecommendation> {
+fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecommendation, RowError> {
     let kind = text(row, "type")?;
     let script = optional_text(row, "script")?;
     let index =
@@ -211,7 +209,7 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         state: optional_text(row, "state")?,
         state_reason: optional_text(row, "state_reason")?,
         score: optional_integer(row, "score")?.map(crate::row::narrow::<u8>).transpose()?,
-        query_id: optional_text_count(row, "query_id")?.map(String::from),
+        query_id: native_id(row, "query_id")?,
         regressed: plan_statistics(row, "regressed")?,
         recommended: plan_statistics(row, "recommended")?,
         script: script
@@ -228,14 +226,18 @@ fn recommendation(row: &NativeRow, layout: &Layout) -> Result<NativeTuningRecomm
         is_revertable: optional_boolean(row, "is_revertable_action")?,
     })
 }
-fn plan_statistics(row: &NativeRow, prefix: &str) -> Result<TuningPlanStatistics> {
+fn plan_statistics(row: &NativeRow, prefix: &str) -> Result<TuningPlanStatistics, RowError> {
     Ok(TuningPlanStatistics {
-        plan_id: optional_text_count(row, &format!("{prefix}_plan_id"))?.map(String::from),
+        plan_id: native_id(row, &format!("{prefix}_plan_id"))?,
         executions: optional_text_count(row, &format!("{prefix}_executions"))?,
         aborted: optional_text_count(row, &format!("{prefix}_aborted"))?,
         avg_cpu_us: json_number(row, &format!("{prefix}_cpu"))?,
         stdev_cpu_us: json_number(row, &format!("{prefix}_cpu_stdev"))?,
     })
+}
+/// An ID that can't be read says nothing about which plan the row means, so unlike a count it fails the read.
+fn native_id(row: &NativeRow, name: &str) -> Result<Option<String>> {
+    Ok(optional_text_count(row, name)?.map(String::from))
 }
 fn json_number(row: &NativeRow, name: &str) -> Result<Option<f64>> {
     optional_text(row, name)?

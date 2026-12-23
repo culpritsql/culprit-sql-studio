@@ -31,7 +31,12 @@ fn attributed(scope: &QueryStoreScope) -> bool {
 
 pub struct TuningRead {
     pub plan_scope: QueryStoreScope,
-    pub parts: Vec<(TuningSource, Result<Option<Vec<TuningRow>>>)>,
+    pub parts: Vec<(TuningSource, Result<Option<TuningRows>>)>,
+}
+#[derive(Debug)]
+pub struct TuningRows {
+    pub rows: Vec<TuningRow>,
+    pub unread_counts: Vec<culprit_model::coverage::UnreadCount>,
 }
 #[derive(Clone, Debug)]
 pub enum TuningRow {

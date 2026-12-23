@@ -341,7 +341,8 @@ async fn native_tuning_points_keep_unknown_plan_scopes_partial_including_empty_r
                 let records = crate::query_store::tuning::read_kind(&mut reader, kind, &layout, 10)
                     .await
                     .unwrap()
-                    .expect("supported native source");
+                    .expect("supported native source")
+                    .rows;
                 assert_eq!(records.len(), count);
                 assert_eq!(
                     kind.has_complete_attribution(&layout.plan_scope(), &records),
