@@ -123,7 +123,8 @@ fn a_waiting_task_is_known_by_the_page_that_was_read_with_it() {
     };
     assert!(signal.is_valid() && !signal.accepts_participant_recovery());
     assert_eq!(question(&signal), "task-page");
-    let changed: [(&str, fn(&mut Signal)); 8] = [
+    type Change = fn(&mut Signal);
+    let changed: [(&str, Change); 8] = [
         ("statement", |signal| {
             let Signal::PageTaskWait { statement_identity, .. } = signal else { unreachable!() };
             statement_identity.id.clear();
