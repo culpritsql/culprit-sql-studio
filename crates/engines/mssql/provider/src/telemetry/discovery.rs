@@ -40,11 +40,10 @@ pub(crate) async fn read_bodies(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        resources::test_support::{FakeRead, instance_pressure_row, replace},
-        telemetry::history_tests::{authority, native_platform, options, pressure},
-        value::{Rec, Val},
-    };
+    use crate::resources::test_support::{FakeRead, instance_pressure_row, replace};
+    use crate::telemetry::history_tests::{authority, native_platform, pressure};
+    use crate::value::{Rec, Val};
+    use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
     use culprit_protocol::CollectionBudget;
     use culprit_protocol::{CollectionStop, SourcePartition};
     fn request() -> IntervalDiscoveryRequest {

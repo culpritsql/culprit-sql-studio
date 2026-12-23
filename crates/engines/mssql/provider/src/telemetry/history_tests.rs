@@ -6,6 +6,7 @@ use culprit_model::{
     Result,
     runtime_measurement::{RuntimeMetricKey, WaitMeasurement},
 };
+use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
 use culprit_mssql_knowledge::query_store::{
     definitions::ReferencedPlan,
     fragment::QueryStoreFragment,
@@ -60,21 +61,6 @@ pub(super) fn authority(edition: i64) -> Rec {
         ],
     )
 }
-pub(crate) fn options(edition: i64, partitioned: bool) -> Rec {
-    Rec::of(&[
-        ("engine_edition", Val::Int(edition)),
-        ("tempdb", Val::Int(1)),
-        ("log_bytes", Val::Int(1)),
-        ("replicas", Val::Int(i64::from(partitioned))),
-        ("waits", Val::Int(1)),
-        ("metadata_visibility", Val::Int(1)),
-        ("actual_state_desc", Val::Text("READ_WRITE".into())),
-        ("query_capture_mode_desc", Val::Text("AUTO".into())),
-        ("variants", Val::Int(1)),
-        ("page_server_read_availability", Val::Int(0)),
-        ("wait_stats_capture_mode_desc", Val::Text("ON".into())),
-    ])
-}
 pub(super) fn description_rows() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     vec![
         Ok(vec![native_platform(5)]),
@@ -86,7 +72,7 @@ pub(super) fn description_rows() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
             ("starts", Val::Text("2020-01-01T06:00:00Z".into())),
             ("ends", Val::Text("2020-01-01T07:00:00Z".into())),
         ])]),
-        Ok(vec![crate::query_store::replicas::tests::row(1, 1, None)]),
+        Ok(vec![culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(1, 1, None)]),
         Ok(vec![Rec::of(&[("plan_id", Val::Int(0))])]),
     ]
 }
@@ -108,9 +94,12 @@ async fn readable_secondary_exports_exact_native_history_without_claiming_local_
         options[0] = replace(&options[0], &[("actual_state_desc", Val::Text(mode.into()))]);
         let Ok(identity) = &mut replies[1] else { unreachable!() };
         identity[0] = replace(&identity[0], &[("updateability", Val::Text("READ_ONLY".into()))]);
-        replies[5] = Ok(vec![crate::query_store::replicas::tests::row(7, 2, None)]);
+        replies[5] = Ok(vec![culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(7, 2, None)]);
         replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
-        replies.extend([Ok(vec![pressure()]), Ok(vec![crate::query_store::tests::runtime_row(3000)])]);
+        replies.extend([
+            Ok(vec![pressure()]),
+            Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::runtime_row(3000)]),
+        ]);
         let mut reader =
             history_reader(FakeRead::new(replies), CollectionBudget::default(), "fixture.invalid".into(), 1433)
                 .unwrap();
@@ -143,8 +132,8 @@ async fn readable_secondary_exports_exact_native_history_without_claiming_local_
 }
 
 fn identified_runtime(group: i64, duration: i64) -> Rec {
-    let runtime = crate::query_store::tests::runtime_row(duration);
-    let metadata = crate::query_store::tests::summary_row();
+    let runtime = culprit_mssql_knowledge::query_store::reads::fixture::runtime_row(duration);
+    let metadata = culprit_mssql_knowledge::query_store::reads::fixture::summary_row();
     let mut fields = runtime.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     for (name, value) in metadata.columns() {
         if !fields.iter().any(|(key, _)| *key == name) {
@@ -175,8 +164,8 @@ fn identified_wait(group: i64, total: i64) -> Rec {
 async fn native_group_binding_reuses_the_catalog_read_and_keeps_query_runtime_and_wait_populations_exact() {
     let mut replies = description_rows();
     replies[5] = Ok(vec![
-        crate::query_store::replicas::tests::row(7, 1, Some("same-role-member")),
-        crate::query_store::replicas::tests::row(1, 1, Some("same-role-member")),
+        culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(7, 1, Some("same-role-member")),
+        culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(1, 1, Some("same-role-member")),
     ]);
     replies[6] = Ok(vec![Rec::of(&[("plan_id", Val::Int(4))])]);
     replies.extend([

@@ -15,7 +15,7 @@ pub fn authority(at: &str) -> NativeRow {
     original::authority(at)
 }
 pub fn row() -> NativeRow {
-    crate::test_support::archive_rows::compilation_row()
+    culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()
 }
 pub fn original_waiter() -> (NativeReadContext, MssqlActivityPoint) {
     (

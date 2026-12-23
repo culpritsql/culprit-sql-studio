@@ -1,14 +1,10 @@
 //! Driver fixtures exercising the declared native workload reads.
-#[cfg(test)]
-use culprit_model::Coverage;
 use culprit_model::snapshot_options::SnapshotOptions;
 pub(crate) use culprit_mssql_knowledge::query_store::reads::workload::{
     WorkloadResult, finish_query_store, read_query_store,
 };
 #[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::query_store::reads::workload::{
-    verify_runtime_window, waits_grant, waits_not_captured,
-};
+pub(crate) use culprit_mssql_knowledge::query_store::reads::workload::{waits_grant, waits_not_captured};
 use culprit_mssql_knowledge::scan_workload::Workload;
 
 #[cfg(test)]
@@ -55,9 +51,6 @@ mod replica_tests;
 #[cfg(test)]
 #[path = "workload/variant_native_tests.rs"]
 mod variant_native_tests;
-#[cfg(test)]
-#[path = "workload/window_tests.rs"]
-mod window_tests;
 
 /// Workload from Query Store over the scan's window. Query Store keeps runtime stats per interval (often an
 /// hour), so the window reaches back to the start of the interval its edge falls in.

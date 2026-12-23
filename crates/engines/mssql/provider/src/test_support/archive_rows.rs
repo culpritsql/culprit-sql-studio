@@ -95,29 +95,3 @@ pub(crate) fn schedulers_row() -> Rec {
         ("spinlock_wait_count", Val::Int(0)),
     ])
 }
-
-pub(crate) fn compilation_row() -> Rec {
-    Rec::of(&[
-        ("query_id", Val::Int(3)),
-        ("context_settings_id", Val::Int(5)),
-        ("object_id", Val::Int(0)),
-        ("query_hash", Val::Text("0123456789ABCDEF".into())),
-        ("query_initial_compile_at", Val::Text("2020-01-01T06:00:00.1533333Z".into())),
-        ("count_compiles", Val::Int(9_007_199_254_740_993)),
-        ("avg_compile_duration", Val::Float(1500.5)),
-        ("last_compile_duration", Val::Int(4300)),
-        ("avg_bind_duration", Val::Float(250.5)),
-        ("last_bind_duration", Val::Int(128)),
-        ("avg_bind_cpu_time", Val::Float(125.5)),
-        ("last_bind_cpu_time", Val::Int(64)),
-        ("avg_optimize_duration", Val::Float(1000.25)),
-        ("last_optimize_duration", Val::Int(2800)),
-        ("avg_optimize_cpu_time", Val::Float(500.125)),
-        ("last_optimize_cpu_time", Val::Int(900)),
-        ("avg_compile_memory_kb", Val::Float(4096.5)),
-        ("last_compile_memory_kb", Val::Int(8192)),
-        ("max_compile_memory_kb", Val::Int(16384)),
-        ("last_compile", Val::Text("2020-01-01T06:01:00Z".into())),
-        ("compiling_s", Val::Int(60)),
-    ])
-}

@@ -1,14 +1,8 @@
-use super::{compilation_snapshot_sql, compilation_sql};
-use crate::value::Rec;
-use crate::{
-    query_store::{costs::Compilation, tests::compilation_row},
-    resources::test_support::replace,
-    value::Val,
-};
+use crate::query_store::compilation::{Compilation, MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns};
+use crate::query_store::reads::costs::{compilation_snapshot_sql, compilation_sql};
+use crate::query_store::reads::fixture::compilation_row;
+use crate::row::{NativeRow, Val, replace};
 use culprit_model::Counter;
-use culprit_mssql_knowledge::query_store::compilation::{
-    MssqlCompilationStage, SYNAPSE_STAGE_TIMING_SENTINELS, columns,
-};
 
 #[test]
 fn shared_projection_changes_only_columns_not_native_membership_caps_or_tagging() {
@@ -115,5 +109,8 @@ fn malformed_or_missing_native_values_fail_closed_without_numeric_coercion() {
         .filter(|(name, _)| *name != "last_compile_duration")
         .map(|(name, value)| (name, value.clone()))
         .collect::<Vec<_>>();
-    assert!(Compilation::decode(&Rec::of(&fields)).is_err(), "absent declared projection column is not native NULL");
+    assert!(
+        Compilation::decode(&NativeRow::of(&fields)).is_err(),
+        "absent declared projection column is not native NULL"
+    );
 }

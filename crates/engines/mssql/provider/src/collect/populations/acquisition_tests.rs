@@ -1,20 +1,16 @@
 use super::*;
+use crate::query_store::Reader;
+use crate::query_store::window_sql::tests::{azure_row, layout_row, row as window_row};
+use crate::read::ReadResult;
 use crate::resources::test_support::refusal;
-use crate::{
-    query_store::{
-        Reader,
-        replicas::tests::row as replica,
-        tests::{definition_row, summary_row},
-        window_sql::tests::{azure_row, layout_row, row as window_row},
-    },
-    read::ReadResult,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use crate::{read::SqlServerSession, sources};
 use culprit_model::Counter;
 use culprit_model::{Coverage, DatabaseIdentity, Error, ErrorCode, SourceState, workload::RuntimePopulationMembership};
 use culprit_mssql_knowledge::ID as MSSQL;
+use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
+use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
 use culprit_mssql_knowledge::scan::fixtures::failed_part;
 use culprit_protocol::SourcePartition;
 
@@ -57,7 +53,7 @@ fn replies(final_window: ReadResult<Vec<Rec>>, final_catalog: Vec<Rec>) -> Vec<R
         Ok(vec![definition]),
         Ok(vec![Rec::of(&[("minutes", Val::Int(60))])]),
         Ok(vec![]),
-        Ok(vec![crate::query_store::tests::compilation_row()]),
+        Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()]),
         Ok(vec![crate::signals::tests::database_compilation_row()]),
         final_window,
         Ok(vec![layout()]),
@@ -98,7 +94,7 @@ async fn compiler_policy_is_read_once_on_workload_owner_then_published_only_afte
             Err(crate::read::ReadError::Stopped(CollectionStop::Cancelled))
         } else {
             Ok(vec![replace(
-                &crate::query_store::tests::compilation_row(),
+                &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
                 &[
                     ("query_initial_compile_at", Val::Text("2020-01-01T06:00:00Z".into())),
                     ("count_compiles", Val::Int(12)),

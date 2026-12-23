@@ -67,3 +67,6 @@ pub fn summary_columns(availability: Availability) -> String {
 }
 
 pub const AVAILABILITY: &str = availability!();
+
+#[cfg(test)]
+mod tests;

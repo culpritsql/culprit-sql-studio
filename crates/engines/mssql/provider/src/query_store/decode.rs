@@ -9,10 +9,7 @@ pub(crate) use culprit_mssql_knowledge::query_store::identity::query_identity;
 #[cfg(test)]
 use crate::value::Rec;
 #[cfg(test)]
-use culprit_model::{
-    Result,
-    runtime_measurement::{MeasurementValue, StatementReferences, WaitMeasurement},
-};
+use culprit_model::runtime_measurement::StatementReferences;
 #[cfg(test)]
 use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
 #[cfg(test)]
@@ -21,18 +18,10 @@ use culprit_mssql_knowledge::row::required_nonnegative_number as number;
 use culprit_protocol::TelemetryStream;
 
 #[cfg(test)]
-pub(crate) fn record(
-    row: &Rec,
-    stream: TelemetryStream,
-    references: StatementReferences,
-) -> Result<QueryStoreFragment> {
-    culprit_mssql_knowledge::query_store::fragment::decode(row, stream, references)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::value::Val;
+    use culprit_mssql_knowledge::query_store::reads::fixture::record;
     #[test]
     fn integer_decode_never_rounds_or_fabricates_missing_counters() {
         let exact = Rec::of(&[("counter", Val::Int(9_007_199_254_740_993))]);
@@ -45,7 +34,7 @@ mod tests {
     #[test]
     fn runtime_and_wait_rows_declare_the_same_population_without_rewriting_raw_keys() {
         let QueryStoreFragment::QueryRuntime(runtime) = record(
-            &super::super::tests::runtime_row(1000),
+            &culprit_mssql_knowledge::query_store::reads::fixture::runtime_row(1000),
             TelemetryStream::QueryRuntime,
             StatementReferences::default(),
         )
@@ -79,6 +68,3 @@ mod tests {
         assert!(!runtime.key.cohort.unwrap().qualifiers.contains_key("plan_id"));
     }
 }
-
-#[cfg(test)]
-mod wait_fragments;

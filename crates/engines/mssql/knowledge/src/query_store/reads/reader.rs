@@ -12,6 +12,8 @@ use culprit_protocol::{CollectionBudget, CollectionStop, SourceShutdown};
 mod authority;
 use authority::{Membership, Profile, Window};
 mod batch;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 mod summaries;
 const MAX_RESULT_ROWS: usize = 10_000;
 // Synapse exposes placeholder count/context/memory values. Only these native SQL Server database profiles
@@ -553,3 +555,27 @@ impl<R: SqlServerSession> Reader<R> {
         self.summaries.is_some()
     }
 }
+
+#[cfg(test)]
+mod datasets_tests;
+
+#[cfg(test)]
+mod batch_tests;
+
+#[cfg(test)]
+mod compilation_profile_tests;
+
+#[cfg(test)]
+mod configured_log_rate_tests;
+
+#[cfg(test)]
+mod interval_filter_tests;
+
+#[cfg(test)]
+mod observed_tests;
+
+#[cfg(test)]
+mod replica_tests;
+
+#[cfg(test)]
+mod tests;

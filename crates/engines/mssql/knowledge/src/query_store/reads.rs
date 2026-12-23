@@ -6,6 +6,8 @@ pub mod costs;
 #[cfg(feature = "plan-codecs")]
 pub mod definitions;
 pub mod families;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 #[cfg(feature = "plan-codecs")]
 pub mod history;
 pub mod intervals;
@@ -34,3 +36,6 @@ pub mod waits;
 pub mod window_sql;
 #[cfg(feature = "plan-codecs")]
 pub mod workload;
+
+#[cfg(test)]
+mod tests;

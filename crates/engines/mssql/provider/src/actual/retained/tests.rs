@@ -28,7 +28,7 @@ fn row() -> Rec {
         ("last_start_without_offset".into(), Val::Text("2020-01-01T08:00:00.003".into())),
     ]);
     let identities = replace(
-        &crate::query_store::tests::summary_row(),
+        &culprit_mssql_knowledge::query_store::reads::fixture::summary_row(),
         &[("query_id", Val::Int(7)), ("definition_plan_id", Val::Int(9))],
     );
     for name in [

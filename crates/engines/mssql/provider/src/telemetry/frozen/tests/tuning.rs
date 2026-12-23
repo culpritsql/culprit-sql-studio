@@ -1,19 +1,17 @@
 use super::{Replies, Scripted, scripted};
 use crate::capture_budgets::bounded;
+use crate::instance::test_support::{epoch, metadata};
+use crate::query_store::tuning::{Kind, Layout};
+use crate::read::ReadError;
 use crate::resources::test_support::refusal;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    query_store::tuning::{
-        Kind, Layout,
-        native::tests::{forced_row, layout_row, option_row, recommendation_row},
-    },
-    read::ReadError,
-    resources::test_support::{FakeRead, instance_pressure_row, replace},
-    telemetry::state::tests::{clock, pressure},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, instance_pressure_row, replace};
+use crate::telemetry::state::tests::{clock, pressure};
+use crate::value::{Rec, Val};
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker, SharedResourceKind, SourceState};
+use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{
+    forced_row, layout_row, option_row, recommendation_row,
+};
 use culprit_mssql_knowledge::{
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
     read_sources,

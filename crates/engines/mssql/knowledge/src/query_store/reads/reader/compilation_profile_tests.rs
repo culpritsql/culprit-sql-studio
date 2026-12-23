@@ -1,16 +1,17 @@
 use super::*;
-use crate::{
-    query_store::window_sql::tests::layout_row,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::query_store::reads::window_sql::fixture::layout_row;
+use crate::row::{Val, replace};
+use crate::session::SqlServerSession;
+use crate::session::scripted::FakeRead;
 
 #[tokio::test]
 async fn readable_but_unsupported_native_profiles_never_dispatch_compilation_select_or_fake_empty() {
     for edition in [0, 1, 6, 7, 9, 12, 99] {
         let layout = replace(&layout_row(), &[("engine_edition", Val::Int(edition))]);
-        let mut reader =
-            Reader::new(FakeRead::new(vec![Ok(vec![layout]), Ok(vec![Rec::of(&[("other_dataset", Val::Int(1))])])]));
+        let mut reader = Reader::new(FakeRead::new(vec![
+            Ok(vec![layout]),
+            Ok(vec![NativeRow::of(&[("other_dataset", Val::Int(1))])]),
+        ]));
         assert_eq!(reader.native_layout().await.unwrap().edition, edition);
         let acquired = reader.queries();
         for ids in [vec!["3".into()], vec![]] {
@@ -41,14 +42,16 @@ async fn absent_native_layout_cannot_assume_sql_server_or_dispatch_discovery() {
 async fn supported_native_profiles_reuse_the_same_query_and_decoder_without_more_metadata() {
     for edition in COMPILATION_NATIVE_EDITIONS {
         let layout = replace(&layout_row(), &[("engine_edition", Val::Int(*edition))]);
-        let mut reader =
-            Reader::new(FakeRead::new(vec![Ok(vec![layout]), Ok(vec![crate::query_store::tests::compilation_row()])]));
+        let mut reader = Reader::new(FakeRead::new(vec![
+            Ok(vec![layout]),
+            Ok(vec![crate::query_store::reads::fixture::compilation_row()]),
+        ]));
         reader.native_layout().await.unwrap();
         let rows = reader.compilations(&["3".into()]).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].observation().is_valid());
         assert_eq!(reader.queries(), 2);
-        assert_eq!(reader.session().calls[1].sql, crate::query_store::costs::compilation_sql());
+        assert_eq!(reader.session().calls[1].sql, crate::query_store::reads::costs::compilation_sql());
     }
 }
 
@@ -59,7 +62,7 @@ async fn compilation_reads_do_not_require_or_invent_a_runtime_replica_population
             replace(&layout_row(), &[("replicas", Val::Int(1)), ("actual_state_desc", Val::Text(mode.into()))]);
         let mut reader = Reader::new(FakeRead::new(vec![
             Ok(vec![layout]),
-            Ok(vec![crate::query_store::tests::compilation_row()]),
+            Ok(vec![crate::query_store::reads::fixture::compilation_row()]),
             Ok(vec![]),
         ]));
         reader.native_layout().await.expect("native compiler profile is independent of runtime replica membership");
@@ -67,13 +70,13 @@ async fn compilation_reads_do_not_require_or_invent_a_runtime_replica_population
         assert_eq!(rows.len(), 1);
         assert!(rows[0].observation().is_valid());
         assert_eq!(reader.queries(), 2);
-        assert_eq!(reader.session().calls[1].sql, crate::query_store::costs::compilation_sql());
+        assert_eq!(reader.session().calls[1].sql, crate::query_store::reads::costs::compilation_sql());
         assert!(reader.population_catalog().is_none(), "compiler metadata does not establish a runtime population");
         assert!(reader.selected_population().unwrap().is_none());
 
         let error = reader.population().await.expect_err("runtime still needs its actual native replica catalog");
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
-        assert_eq!(reader.session().calls[2].sql, crate::query_store::catalog_sql::REPLICAS);
+        assert_eq!(reader.session().calls[2].sql, crate::query_store::reads::catalog_sql::REPLICAS);
         assert_eq!(reader.queries(), 3);
         assert!(reader.population_catalog().is_none(), "an empty native catalog never becomes unpartitioned");
         assert!(reader.compilations(&["3".into()]).await.is_err());

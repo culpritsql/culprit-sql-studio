@@ -1,15 +1,11 @@
 use super::*;
-use crate::{
-    query_store::{
-        Reader,
-        tests::summary_row,
-        window_sql::tests::{layout_row, open_row, row},
-    },
-    read::{ReadError, SqlServerSession},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::SourceState;
+use crate::query_store::reads::fixture::summary_row;
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::window_sql::fixture::{layout_row, open_row, row};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, SqlServerSession};
+use culprit_model::{Coverage, SourceState};
 use culprit_protocol::wait_semantics::WaitCaptureState;
 use culprit_protocol::{CollectionStop, SourceShutdown};
 

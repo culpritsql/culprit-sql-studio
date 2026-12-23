@@ -1,12 +1,12 @@
-use super::Summary;
-use crate::value::{Rec, Val};
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::query_store::reads::waits::Summary;
+use crate::row::{NativeRow, Val};
 use culprit_model::runtime_measurement::{MeasurementValue, StatementReferences};
-use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
 use culprit_protocol::TelemetryStream;
 
 #[test]
 fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_rejected() {
-    let row = Rec::of(&[
+    let row = NativeRow::of(&[
         ("row_id", Val::Int(1)),
         ("plan_id", Val::Int(2)),
         ("replica_group_id", Val::Int(0)),
@@ -22,14 +22,15 @@ fn unknown_raw_categories_survive_export_while_invalid_native_id_and_time_are_re
         ("execution_type_desc", Val::Null),
     ]);
     let QueryStoreFragment::QueryWaits(wait) =
-        super::super::decode::record(&row, TelemetryStream::QueryWaits, StatementReferences::default()).unwrap()
+        crate::query_store::reads::fixture::record(&row, TelemetryStream::QueryWaits, StatementReferences::default())
+            .unwrap()
     else {
         panic!("native wait record")
     };
     assert_eq!(wait.category, "250");
     assert_eq!(wait.total, MeasurementValue::count(40));
     for id in [-1, 256] {
-        let row = Rec::of(&[
+        let row = NativeRow::of(&[
             ("replica_group_id", Val::Null),
             ("wait_category", Val::Int(id)),
             ("wait_category_desc", Val::Text("Lock".into())),

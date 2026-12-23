@@ -27,7 +27,7 @@ impl DefinitionLookup for Index {
 }
 
 fn query() -> Rec {
-    let source = crate::query_store::tests::definition_row(SQL);
+    let source = culprit_mssql_knowledge::query_store::reads::fixture::definition_row(SQL);
     Rec::new(source.columns().map(|(key, value)| (key, value.clone())).chain([("query_text_id", Val::Int(2))]))
 }
 

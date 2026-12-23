@@ -32,7 +32,7 @@ fn server() -> Rec {
     ])
 }
 pub(crate) fn options() -> Rec {
-    crate::query_store::options::tests::row(true, true)
+    culprit_mssql_knowledge::query_store::reads::options::fixture::row(true, true)
 }
 #[tokio::test]
 async fn configured_effective_secondary_and_native_defaults_keep_their_own_meaning() {

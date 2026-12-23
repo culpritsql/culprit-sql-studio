@@ -133,6 +133,9 @@ pub async fn read_kind<R: SqlServerSession>(
 }
 pub use crate::query_store::sql::{forced_plans_sql, recommendations_sql};
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn hints_sql(replica: bool, source: bool) -> String {
     format!(
         "SELECT TOP (@P1) query_hint_id,query_id,{replica} AS replica_group_id,DATALENGTH(query_hint_text) AS source_bytes,CASE WHEN DATALENGTH(query_hint_text)<=@P2 THEN query_hint_text END AS query_hint_text,query_hint_failure_count,last_query_hint_failure_reason_desc,{source} FROM sys.query_store_query_hints ORDER BY query_hint_id{order} OPTION(MAXDOP 1)",
@@ -259,3 +262,6 @@ fn hint_payload(row: &NativeRow) -> Result<DefinitionPayload> {
         _ => Err(invalid_data()),
     }
 }
+
+#[cfg(test)]
+mod tests;

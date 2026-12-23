@@ -26,16 +26,13 @@ use crate::{
 #[cfg(test)]
 use culprit_model::{NativeIdentity, Result};
 #[cfg(test)]
-use culprit_mssql_knowledge::query_store::reads::{layout::NativeLayout, reader::COMPILATION_NATIVE_EDITIONS, runtime};
+use culprit_mssql_knowledge::query_store::reads::layout::NativeLayout;
+#[cfg(test)]
+use culprit_mssql_knowledge::query_store::reads::runtime;
 #[cfg(test)]
 use culprit_protocol::{CollectionStop, SourceShutdown};
 #[cfg(test)]
 mod batch;
-#[cfg(test)]
-mod compilation_profile_tests;
-
-#[cfg(test)]
-mod interval_filter_tests;
 
 #[cfg(test)]
 mod native_compilation;
@@ -48,15 +45,3 @@ mod native_page_server;
 
 #[cfg(test)]
 mod native_population_profile;
-
-#[cfg(test)]
-mod observed_tests;
-
-#[cfg(test)]
-mod replica_tests;
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod configured_log_rate_tests;

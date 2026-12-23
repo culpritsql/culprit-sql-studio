@@ -6,6 +6,9 @@ use culprit_model::NativeQueryIdentity;
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable};
 use culprit_model::workload::StatementOrigin;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub const MAX_RETAINED_STATEMENT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize)]
@@ -72,3 +75,6 @@ pub fn bind_statement<'a>(
     }
     !conflicting
 }
+
+#[cfg(test)]
+mod tests;

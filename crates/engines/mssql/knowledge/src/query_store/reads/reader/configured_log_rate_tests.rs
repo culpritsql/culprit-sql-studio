@@ -1,15 +1,11 @@
 use super::*;
-use crate::{
-    query_store::window_sql::{
-        WindowVerification,
-        tests::{azure_row, layout_row},
-    },
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::query_store::reads::window_sql::WindowVerification;
+use crate::query_store::reads::window_sql::fixture::{azure_row, layout_row};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
 use culprit_model::Counter;
 
-fn metadata() -> Rec {
+fn metadata() -> NativeRow {
     let original = azure_row();
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
@@ -19,14 +15,14 @@ fn metadata() -> Rec {
         ("configured_log_resource_pool", Val::Int(0)),
         ("configured_log_instance", Val::Null),
     ]);
-    Rec::of(&fields)
+    NativeRow::of(&fields)
 }
 
-fn configured_layout(available: i64) -> Rec {
+fn configured_layout(available: i64) -> NativeRow {
     let original = replace(&layout_row(), &[("engine_edition", Val::Int(5))]);
     let mut fields = original.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.push(("configured_log_rate_capability", Val::Int(available)));
-    Rec::of(&fields)
+    NativeRow::of(&fields)
 }
 
 #[tokio::test]

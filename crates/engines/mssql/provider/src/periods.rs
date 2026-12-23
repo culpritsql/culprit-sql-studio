@@ -6,13 +6,13 @@ pub(crate) use culprit_mssql_knowledge::query_store::reads::periods::collect;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::query_store::Reader;
+    use crate::query_store::window_sql::tests::layout_row;
     use crate::read::SqlServerSession;
-    use crate::{
-        query_store::{Reader, replicas::tests::row as replica, window_sql::tests::layout_row},
-        resources::test_support::{FakeRead, replace},
-        value::{Rec, Val},
-    };
+    use crate::resources::test_support::{FakeRead, replace};
+    use crate::value::{Rec, Val};
     use culprit_model::NativeIdentity;
+    use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
     use culprit_protocol::{CollectionStop, SourceShutdown};
 
     fn periods() -> (Period, Period) {
@@ -85,7 +85,7 @@ mod tests {
                     replies.extend([
                         Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Null)])]),
                         Ok(vec![replace(
-                            &crate::query_store::tests::definition_row(""),
+                            &culprit_mssql_knowledge::query_store::reads::fixture::definition_row(""),
                             &[("source_bytes", Val::Null), ("payload", Val::Null)],
                         )]),
                     ]);

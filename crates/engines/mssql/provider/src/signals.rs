@@ -69,8 +69,10 @@ pub(crate) mod tests {
     }
 
     pub(super) fn compilation_identities() -> HashMap<String, NativeQueryIdentity> {
-        let identity =
-            crate::query_store::decode::query_identity(&crate::query_store::tests::compilation_row()).unwrap();
+        let identity = crate::query_store::decode::query_identity(
+            &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
+        )
+        .unwrap();
         [(identity.query_id.clone(), identity)].into()
     }
 
@@ -101,7 +103,7 @@ pub(crate) mod tests {
     async fn query_compilation_is_independent_and_never_survives_unconfirmed_native_shutdown() {
         for shutdown in [culprit_protocol::SourceShutdown::Quiescent, culprit_protocol::SourceShutdown::Unconfirmed] {
             let mut io = FakeRead::new(vec![
-                Ok(vec![crate::query_store::tests::compilation_row()]),
+                Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()]),
                 Ok(vec![database_compilation_row()]),
             ]);
             io.shutdown = shutdown;
@@ -135,7 +137,7 @@ pub(crate) mod tests {
     #[test]
     fn only_compiles_wholly_in_the_selected_period_are_compared_with_its_runs() {
         let c = Compilation::decode(&replace(
-            &crate::query_store::tests::compilation_row(),
+            &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
             &[
                 ("count_compiles", Val::Int(1500)),
                 ("avg_compile_duration", Val::Float(20_000.0)),

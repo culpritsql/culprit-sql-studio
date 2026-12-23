@@ -478,3 +478,6 @@ mod tests {
         assert!(rows.queries.iter().all(|query| query.plan_id.is_none() && query.costs.is_none()));
     }
 }
+
+#[cfg(test)]
+mod window_tests;

@@ -13,6 +13,7 @@ use crate::{
         },
     },
 };
+use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
 use culprit_mssql_knowledge::{
     capture_recipes::CaptureRead,
     query_store::{
@@ -67,7 +68,10 @@ impl Store {
             (&["scheduler_population_rows"], vec![crate::resources::test_support::instance_pressure_row()]),
             (&["query_capture_mode_desc"], vec![options]),
             (&["start_time=CONVERT(datetimeoffset,@P2,127)"], vec![interval]),
-            (&[catalog_sql::REPLICAS], vec![crate::query_store::replicas::tests::row(7, 1, None)]),
+            (
+                &[catalog_sql::REPLICAS],
+                vec![culprit_mssql_knowledge::query_store::reads::replicas::fixture::row(7, 1, None)],
+            ),
             (&[catalog_sql::MAX_PLAN], vec![Rec::of(&[("plan_id", Val::Int(9_000_000))])]),
         ]
     }

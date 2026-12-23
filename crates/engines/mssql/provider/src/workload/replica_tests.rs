@@ -1,15 +1,11 @@
 use super::identity_tests::complete_replies;
 use super::*;
-use crate::{
-    query_store::{
-        Reader,
-        replicas::tests::row as replica,
-        tests::{definition_row, summary_row},
-    },
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::query_store::Reader;
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::{LocalizedText, NativeIdentity, SourceState};
+use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
+use culprit_mssql_knowledge::query_store::reads::replicas::fixture::row as replica;
 use culprit_protocol::SourceShutdown;
 
 fn replies(mode: &str, catalog: Vec<Rec>) -> Vec<crate::read::ReadResult<Vec<Rec>>> {

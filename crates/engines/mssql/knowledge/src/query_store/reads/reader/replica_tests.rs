@@ -1,30 +1,27 @@
 use super::*;
-use crate::{
-    query_store::{
-        replicas::{Population, tests::row as replica},
-        tests::summary_row,
-        window_sql::tests::{layout_row, row as window_row},
-    },
-    read::{ReadError, SqlServerSession},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_mssql_knowledge::query_store::reads::period_sql;
+use crate::query_store::reads::fixture::summary_row;
+use crate::query_store::reads::period_sql;
+use crate::query_store::reads::replicas::Population;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::query_store::reads::window_sql::fixture::{layout_row, row as window_row};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, SqlServerSession};
 
-fn layout() -> Rec {
+fn layout() -> NativeRow {
     replace(
         &layout_row(),
         &[("replicas", Val::Int(1)), ("actual_state_desc", Val::Text("READ_CAPTURE_SECONDARY".into()))],
     )
 }
-fn groups() -> Vec<Rec> {
+fn groups() -> Vec<NativeRow> {
     vec![replica(1, 1, None), replica(7, 2, Some("secondary-native-name"))]
 }
-fn runtime(group: i64) -> Rec {
+fn runtime(group: i64) -> NativeRow {
     replace(&summary_row(), &[("replica_group_id", Val::Int(group)), ("is_forced", Val::Null)])
 }
-fn wait(group: i64) -> Rec {
-    Rec::of(&[
+fn wait(group: i64) -> NativeRow {
+    NativeRow::of(&[
         ("replica_group_id", Val::Int(group)),
         ("plan_id", Val::Int(4)),
         ("wait_category", Val::Int(3)),
@@ -96,14 +93,14 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
         Ok(vec![window_row()]),
         Ok(vec![runtime(7)]),
         Ok(vec![wait(7)]),
-        Ok(vec![Rec::of(&[("minutes", Val::Int(60))])]),
-        Ok(vec![Rec::of(&[
+        Ok(vec![NativeRow::of(&[("minutes", Val::Int(60))])]),
+        Ok(vec![NativeRow::of(&[
             ("replica_group_id", Val::Int(7)),
             ("bucket", Val::Int(bucket)),
             ("total_ms", Val::Float(4.0)),
             ("executions", Val::Int(2)),
         ])]),
-        Ok(vec![Rec::of(&[
+        Ok(vec![NativeRow::of(&[
             ("replica_group_id", Val::Int(7)),
             ("query_id", Val::Int(3)),
             ("bucket", Val::Int(bucket)),
@@ -119,16 +116,11 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
     assert_eq!(summary[0].moments.executions, 2);
     assert_eq!(summary[0].moments.duration_us, 4000.0);
     assert_eq!(reader.waits(60, Some(&["4".into()])).await.unwrap()[0].total_ms, 40);
-    let (timeline, trends) = culprit_mssql_knowledge::query_store::reads::timeline::collect(
-        &mut reader,
-        60,
-        1.0,
-        Some("2020-01-01T07:00:00Z"),
-        &["3".into()],
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let (timeline, trends) =
+        crate::query_store::reads::timeline::collect(&mut reader, 60, 1.0, Some("2020-01-01T07:00:00Z"), &["3".into()])
+            .await
+            .unwrap()
+            .unwrap();
     assert_eq!(timeline.time_ms, [Some(4.0)]);
     assert_eq!(timeline.executions, [Some(2.0)]);
     assert_eq!(trends["3"].time_ms, [Some(4.0)]);
@@ -141,16 +133,16 @@ async fn one_selected_native_group_scopes_runtime_waits_and_trends_to_the_same_f
         assert!(query.sql.contains(&format!("{alias}.replica_group_id=7")), "{}", query.sql);
         assert!(!query.sql.contains("SYSDATETIMEOFFSET()"));
         if index == 3 {
-            assert!(query.sql.contains(super::super::window_sql::MEMBERSHIP));
-            assert!(matches!(&query.parameters[0], Parameter::Text(scope) if scope.contains("id=\"1\"")));
+            assert!(query.sql.contains(crate::query_store::reads::window_sql::MEMBERSHIP));
+            assert!(matches!(&query.parameters[0], SqlParameter::Text(scope) if scope.contains("id=\"1\"")));
         } else {
             assert!(query.sql.contains("i.runtime_stats_interval_id=@P1"));
-            assert!(matches!(query.parameters[0], Parameter::Integer(1)));
+            assert!(matches!(query.parameters[0], SqlParameter::Integer(1)));
         }
     }
     let waits = &reader.session().calls[4];
     assert!(waits.sql.contains("@ids xml=CONVERT(xml,@P2)"));
-    assert!(matches!(&waits.parameters[1], Parameter::Text(plans) if plans.contains("id=\"4\"")));
+    assert!(matches!(&waits.parameters[1], SqlParameter::Text(plans) if plans.contains("id=\"4\"")));
     assert!(reader.select_population(Some(&NativeIdentity::new("1"))).is_err());
     assert_eq!(reader.queries(), 10, "a frozen selection cannot move to another group");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -186,9 +178,10 @@ async fn a_native_reply_from_another_group_never_gets_relabelled_or_attached() {
 
 #[tokio::test]
 async fn malformed_or_failed_catalog_is_unknown_and_cannot_become_unpartitioned_or_healthy() {
-    for catalog in
-        [Ok(vec![Rec::of(&[("replica_group_id", Val::Null)])]), Err(ReadError::Stopped(CollectionStop::QueryLimit))]
-    {
+    for catalog in [
+        Ok(vec![NativeRow::of(&[("replica_group_id", Val::Null)])]),
+        Err(ReadError::Stopped(CollectionStop::QueryLimit)),
+    ] {
         let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout()]), catalog]));
         assert!(reader.summary(60).await.is_err());
         assert!(reader.population_catalog().is_none());
@@ -238,14 +231,18 @@ fn period_comparisons_and_unpartitioned_layouts_use_the_same_native_population_r
     let unpartitioned = runtime::summary_sql(
         false,
         false,
-        crate::query_store::page_server::Availability::NotApplicable,
+        crate::query_store::reads::page_server::Availability::NotApplicable,
         Population::Unpartitioned,
     );
     assert!(unpartitioned.contains("CAST(NULL AS bigint) AS replica_group_id"));
     assert!(!unpartitioned.contains("rs.replica_group_id"));
     assert!(unpartitioned.contains("MAX(CAST(p.is_forced_plan AS int))"));
-    let replica =
-        runtime::summary_sql(false, false, crate::query_store::page_server::Availability::NotApplicable, population);
+    let replica = runtime::summary_sql(
+        false,
+        false,
+        crate::query_store::reads::page_server::Availability::NotApplicable,
+        population,
+    );
     assert!(replica.contains("CAST(NULL AS int) AS is_forced"));
     assert!(!replica.contains("p.is_forced_plan"));
 }

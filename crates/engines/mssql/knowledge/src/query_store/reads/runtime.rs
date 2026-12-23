@@ -236,3 +236,6 @@ pub const LAYOUT: &str = concat!(
     super::layout::columns!(),
     ",\n o.actual_state_desc FROM sys.database_query_store_options o"
 );
+
+#[cfg(test)]
+mod tests;

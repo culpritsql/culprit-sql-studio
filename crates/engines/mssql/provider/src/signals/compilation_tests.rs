@@ -5,16 +5,14 @@ use super::{
     },
     *,
 };
+use crate::read::{NativeRead, ReadError};
 use crate::resources::test_support::refusal;
-use crate::{
-    query_store::tests::compilation_row,
-    read::{NativeRead, ReadError},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::Val;
 use culprit_model::Counter;
 use culprit_model::{ErrorCode, SourceState};
 use culprit_mssql_knowledge::query_store::compilation::CompileHistory;
+use culprit_mssql_knowledge::query_store::reads::fixture::compilation_row;
 use culprit_mssql_knowledge::scan_workload::QueryCosts;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use culprit_protocol::{CollectionStop, SourceShutdown};

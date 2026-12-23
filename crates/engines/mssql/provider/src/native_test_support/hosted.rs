@@ -63,7 +63,7 @@ pub mod scripted {
         crate::schedulers::fixture_columns()
     }
     pub fn compilation_row() -> NativeRow {
-        crate::test_support::archive_rows::compilation_row()
+        culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()
     }
     pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
         crate::workload::demo_workload()

@@ -1,15 +1,12 @@
 //! Native family facts use the existing referenced-definition reader and exact original child lifetime.
-use crate::{
-    query_store::tests::{definition_row, runtime_row, summary_row, variant_definition_row},
-    read::{Parameter, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    telemetry::{
-        history_tests::{description_rows, history_reader, pressure},
-        query_history::HistoryReader,
-    },
-    value::{Rec, Val},
-};
+use crate::query_store::tests::variant_definition_row;
+use crate::read::{Parameter, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::telemetry::history_tests::{description_rows, history_reader, pressure};
+use crate::telemetry::query_history::HistoryReader;
+use crate::value::{Rec, Val};
 use culprit_model::plan::DefinitionPayload;
+use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, runtime_row, summary_row};
 use culprit_mssql_knowledge::query_store::{
     definitions::StoredDefinition,
     history::{HistoryMetadata, HistoryPage, HistoryRow},

@@ -11,7 +11,7 @@ mod tests {
 
     fn options(state: &str) -> Rec {
         crate::resources::test_support::replace(
-            &super::super::history_tests::options(5, true),
+            &culprit_mssql_knowledge::query_store::reads::history::fixture::options(5, true),
             &[("actual_state_desc", Val::Text(state.into()))],
         )
     }

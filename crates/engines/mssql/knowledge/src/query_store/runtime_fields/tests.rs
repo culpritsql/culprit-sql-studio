@@ -1,13 +1,16 @@
 use super::*;
-use crate::{resources::test_support::replace, value::Val};
+use crate::query_store::RuntimeMeasurement;
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::row::{Val, replace};
 use culprit_model::runtime_measurement::{
     MeasurementValue, RuntimeMetricKey as Key, RuntimeMetricUnit as Unit, StatementReferences,
 };
-use culprit_mssql_knowledge::query_store::{RuntimeMeasurement, fragment::QueryStoreFragment};
 use culprit_protocol::TelemetryStream;
-fn decoded(row: &Rec) -> RuntimeMeasurement {
+
+fn decoded(row: &NativeRow) -> RuntimeMeasurement {
     let QueryStoreFragment::QueryRuntime(row) =
-        super::super::decode::record(row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
+        crate::query_store::reads::fixture::record(row, TelemetryStream::QueryRuntime, StatementReferences::default())
+            .unwrap()
     else {
         panic!()
     };
@@ -16,7 +19,7 @@ fn decoded(row: &Rec) -> RuntimeMeasurement {
 }
 #[test]
 fn every_original_statistic_family_maps_native_bigints_floats_units_and_physical_operations_independently() {
-    let mut row = super::super::tests::runtime_row(1000);
+    let mut row = crate::query_store::reads::fixture::runtime_row(1000);
     let families = [
         ("duration", Key::Duration, Unit::Microseconds),
         ("cpu_time", Key::CpuTime, Unit::Microseconds),
@@ -66,7 +69,7 @@ fn every_original_statistic_family_maps_native_bigints_floats_units_and_physical
 #[test]
 fn missing_mean_retains_exact_endpoints_count_and_all_five_independent_page_server_statistics() {
     let row = replace(
-        &super::super::tests::runtime_row(1000),
+        &crate::query_store::reads::fixture::runtime_row(1000),
         &[
             ("avg_duration", Val::Null),
             ("last_duration", Val::Int(9007199254740993)),
@@ -93,12 +96,17 @@ fn missing_mean_retains_exact_endpoints_count_and_all_five_independent_page_serv
 }
 #[test]
 fn optional_native_layouts_compile_typed_nulls_without_references_to_unsupported_columns() {
-    let mut layout =
-        super::super::layout::NativeLayout::decode(&super::super::window_sql::tests::layout_row()).unwrap();
+    let mut layout = crate::query_store::reads::layout::NativeLayout::decode(
+        &crate::query_store::reads::window_sql::fixture::layout_row(),
+    )
+    .unwrap();
     for supported in [false, true] {
         layout.log_bytes = supported;
         layout.tempdb = supported;
-        let sql = super::super::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::First, &layout);
+        let sql = crate::query_store::reads::catalog_sql::runtime(
+            crate::query_store::reads::catalog_sql::HistoryStep::First,
+            &layout,
+        );
         for family in ["log_bytes_used", "tempdb_space_used"] {
             for statistic in ["avg", "last", "min", "max", "stdev"] {
                 let name = format!("{statistic}_{family}");
@@ -124,19 +132,28 @@ fn omitted_or_malformed_native_statistics_fail_instead_of_inventing_null_or_zero
         ("stdev_dop", Val::Float(f64::INFINITY)),
         ("avg_cpu_time", Val::Float(f64::NAN)),
     ] {
-        let row = replace(&super::super::tests::runtime_row(1000), &[(field, value)]);
+        let row = replace(&crate::query_store::reads::fixture::runtime_row(1000), &[(field, value)]);
         assert!(
-            super::super::decode::record(&row, TelemetryStream::QueryRuntime, StatementReferences::default()).is_err()
+            crate::query_store::reads::fixture::record(
+                &row,
+                TelemetryStream::QueryRuntime,
+                StatementReferences::default()
+            )
+            .is_err()
         );
     }
-    let row = super::super::tests::runtime_row(1000);
+    let row = crate::query_store::reads::fixture::runtime_row(1000);
     let values = row
         .columns()
         .filter(|(field, _)| *field != "last_cpu_time")
         .map(|(field, value)| (field, value.clone()))
         .collect::<Vec<_>>();
     assert!(
-        super::super::decode::record(&Rec::of(&values), TelemetryStream::QueryRuntime, StatementReferences::default())
-            .is_err()
+        crate::query_store::reads::fixture::record(
+            &NativeRow::of(&values),
+            TelemetryStream::QueryRuntime,
+            StatementReferences::default()
+        )
+        .is_err()
     );
 }

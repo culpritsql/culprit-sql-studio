@@ -1,15 +1,9 @@
+use super::fixture::row;
 use super::*;
-use crate::{resources::test_support::FakeRead, value::Val};
+use crate::query_store::replicas::MAX_REPLICA_NAME_BYTES;
+use crate::row::Val;
+use crate::session::scripted::FakeRead;
 use culprit_model::NativeIdentity;
-use culprit_mssql_knowledge::query_store::replicas::MAX_REPLICA_NAME_BYTES;
-
-pub(crate) fn row(id: i64, role: i64, name: Option<&str>) -> Rec {
-    Rec::of(&[
-        ("replica_group_id", Val::Int(id)),
-        ("role_type", Val::Int(role)),
-        ("replica_name", name.map_or(Val::Null, |name| Val::Text(name.into()))),
-    ])
-}
 
 #[test]
 fn native_role_history_and_unknown_roles_do_not_become_a_current_member_selector() {
@@ -43,7 +37,7 @@ fn catalog_order_is_stable_and_cannot_hide_duplicate_or_incomplete_native_metada
         vec![row(-1, 1, None)],
         vec![row(1, -1, None)],
         vec![row(1, 256, None)],
-        vec![Rec::of(&[("replica_group_id", Val::Int(1))])],
+        vec![NativeRow::of(&[("replica_group_id", Val::Int(1))])],
         vec![row(1, 1, Some(&"x".repeat(MAX_REPLICA_NAME_BYTES + 1)))],
         (0..=MAX_REPLICA_GROUP_ROWS as i64).map(|id| row(id, 1, None)).collect(),
     ] {

@@ -492,7 +492,7 @@ async fn a_denied_plan_cache_is_unavailable_and_the_capture_completes_on_its_own
 
 #[tokio::test]
 async fn a_failed_tuning_source_preserves_successful_siblings_and_their_individual_coverage() {
-    use crate::query_store::tuning::native::tests::{forced_row, layout_row, option_row};
+    use culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::{forced_row, layout_row, option_row};
     let replies = vec![
         Ok(vec![Rec::of(&[("edition", Val::Int(5))])]),
         Ok(vec![identity()]),

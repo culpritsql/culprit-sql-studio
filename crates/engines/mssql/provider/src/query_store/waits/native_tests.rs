@@ -1,11 +1,9 @@
 //! Only this owned fixture executes application SQL or changes Query Store options.
 use super::*;
-use crate::{
-    conn::{Pool, SessionKind},
-    query_store::{catalog_sql, decode, definitions},
-    read::{NativeRead, Parameter, SqlServerSession},
-    test_support::{batch, config, session_id},
-};
+use crate::conn::{Pool, SessionKind};
+use crate::query_store::{catalog_sql, definitions};
+use crate::read::{NativeRead, Parameter, SqlServerSession};
+use crate::test_support::{batch, config, session_id};
 use culprit_model::{runtime_measurement::StatementReferences, snapshot_options::SnapshotOptions, waits::WaitClass};
 use culprit_mssql_knowledge::query_store::fragment::QueryStoreFragment;
 use culprit_protocol::{
@@ -158,7 +156,7 @@ async fn native_query_store_wait_ids_semantics_and_scan_totals_agree_without_his
         for interval in window.interval_ids() {
             let rows = reader.read(&catalog_sql::waits(crate::query_store::catalog_sql::HistoryStep::First, &reader.observed_native_layout().unwrap()),vec![Parameter::Integer(1000),Parameter::Integer(interval)],1000).await.unwrap();
             for row in rows.into_iter().filter(|row|plans.contains(&row.string("plan_id"))) {
-                let QueryStoreFragment::QueryWaits(raw) = decode::record(&row,TelemetryStream::QueryWaits,StatementReferences::default()).unwrap() else {panic!("native wait")};
+                let QueryStoreFragment::QueryWaits(raw) = culprit_mssql_knowledge::query_store::reads::fixture::record(&row,TelemetryStream::QueryWaits,StatementReferences::default()).unwrap() else {panic!("native wait")};
                 let id = raw.category.parse::<u8>().unwrap();
                 assert_eq!(raw.category,id.to_string(),"raw native category IDs are retained");
                 *raw_totals.entry(id).or_default() += raw.total.integer().unwrap();

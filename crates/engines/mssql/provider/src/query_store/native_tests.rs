@@ -189,9 +189,12 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             if row.string("query_id") != query_id {
                 continue;
             }
-            let QueryStoreFragment::QueryRuntime(raw) =
-                decode::record(&row, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
-            else {
+            let QueryStoreFragment::QueryRuntime(raw) = culprit_mssql_knowledge::query_store::reads::fixture::record(
+                &row,
+                TelemetryStream::QueryRuntime,
+                StatementReferences::default(),
+            )
+            .unwrap() else {
                 unreachable!()
             };
             let n = raw.executions.parse::<u64>().unwrap();

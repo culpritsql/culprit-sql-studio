@@ -19,8 +19,6 @@ pub(crate) mod replicas;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod runtime;
 #[cfg(test)]
-mod runtime_fields;
-#[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::definitions;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) use culprit_mssql_knowledge::query_store::reads::payload;

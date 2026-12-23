@@ -11,6 +11,7 @@ use culprit_model::{
     runtime_measurement::{MeasurementValue, RuntimeMetricUnit},
     workload::RuntimePopulationMembership,
 };
+use culprit_mssql_knowledge::query_store::reads::history::fixture::options;
 use culprit_protocol::runtime_population::MAX_QUERY_HISTORY_DIMENSION_VALUES;
 mod versions;
 
@@ -44,10 +45,10 @@ fn closing(edition: i64, partitioned: bool) -> Vec<ReadResult<Vec<Rec>>> {
     closing
 }
 pub(super) fn query_definition() -> Rec {
-    crate::query_store::tests::definition_row("SELECT retained_value FROM dbo.owned_table")
+    culprit_mssql_knowledge::query_store::reads::fixture::definition_row("SELECT retained_value FROM dbo.owned_table")
 }
 pub(super) fn plan_definition() -> Rec {
-    let row = crate::query_store::tests::summary_row();
+    let row = culprit_mssql_knowledge::query_store::reads::fixture::summary_row();
     let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.extend([
         ("id", Val::Int(4)),

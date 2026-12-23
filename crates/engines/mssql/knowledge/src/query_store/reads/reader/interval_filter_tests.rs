@@ -1,14 +1,10 @@
 use super::*;
-use crate::{
-    query_store::window_sql::{
-        self,
-        tests::{layout_row, row},
-    },
-    resources::test_support::{Call, FakeRead, replace},
-    value::Val,
-};
+use crate::query_store::reads::window_sql;
+use crate::query_store::reads::window_sql::fixture::{layout_row, row};
+use crate::row::{Val, replace};
+use crate::session::scripted::{Call, FakeRead};
 
-fn window_with_ids(ids: &[i64]) -> Rec {
+fn window_with_ids(ids: &[i64]) -> NativeRow {
     let start = chrono::DateTime::parse_from_rfc3339("2020-01-01T06:00:00Z").unwrap();
     let instant = |seconds: usize| (start + chrono::Duration::seconds(seconds as i64)).to_rfc3339();
     let mut xml = String::from("<intervals>");
@@ -34,12 +30,12 @@ fn window_with_ids(ids: &[i64]) -> Rec {
 }
 
 /// Remove the separately bound plan IDs so each case can check its interval parameters.
-async fn selected_waits(metadata: Rec) -> Call {
+async fn selected_waits(metadata: NativeRow) -> Call {
     let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![metadata]), Ok(vec![])]));
     reader.waits(60, Some(&["42".into()])).await.unwrap();
     let mut call = reader.fixture_session_mut().calls.pop().unwrap();
     assert!(call.sql.contains(&format!("@ids xml=CONVERT(xml,@P{})", call.parameters.len())));
-    assert!(matches!(call.parameters.pop(), Some(Parameter::Text(value)) if value == r#"<ids><id id="42"/></ids>"#));
+    assert!(matches!(call.parameters.pop(), Some(SqlParameter::Text(value)) if value == r#"<ids><id id="42"/></ids>"#));
     call
 }
 
@@ -58,7 +54,7 @@ async fn out_of_order_ids_bind_only_consecutive_runs_including_the_largest_nativ
             .contains("WHERE (i.runtime_stats_interval_id=@P1 OR i.runtime_stats_interval_id BETWEEN @P2 AND @P3) AND")
     );
     assert!(
-        matches!(call.parameters.as_slice(), [Parameter::Integer(0), Parameter::Integer(first), Parameter::Integer(i64::MAX)] if *first == i64::MAX - 1)
+        matches!(call.parameters.as_slice(), [SqlParameter::Integer(0), SqlParameter::Integer(first), SqlParameter::Integer(i64::MAX)] if *first == i64::MAX - 1)
     );
 }
 
@@ -68,7 +64,7 @@ async fn a_full_contiguous_window_binds_only_its_endpoints() {
     let call = selected_waits(window_with_ids(&ids)).await;
     assert!(call.sql.contains("WHERE (i.runtime_stats_interval_id BETWEEN @P1 AND @P2) AND"));
     assert!(
-        matches!(call.parameters.as_slice(), [Parameter::Integer(0), Parameter::Integer(last)] if Some(last) == ids.last())
+        matches!(call.parameters.as_slice(), [SqlParameter::Integer(0), SqlParameter::Integer(last)] if Some(last) == ids.last())
     );
 }
 
@@ -78,7 +74,7 @@ async fn fragmented_windows_switch_to_the_original_xml_only_above_the_range_limi
     let inline = selected_waits(window_with_ids(&sparse[..24])).await;
     assert_eq!(inline.parameters.len(), 24);
     for (index, (parameter, id)) in inline.parameters.iter().zip(&sparse).enumerate() {
-        assert!(matches!(parameter, Parameter::Integer(value) if value == id));
+        assert!(matches!(parameter, SqlParameter::Integer(value) if value == id));
         assert!(inline.sql.contains(&format!("i.runtime_stats_interval_id=@P{}", index + 1)));
     }
     let metadata = window_with_ids(&sparse);
@@ -86,5 +82,5 @@ async fn fragmented_windows_switch_to_the_original_xml_only_above_the_range_limi
     let fallback = selected_waits(metadata).await;
     assert!(fallback.sql.contains(window_sql::DECLARATION));
     assert!(fallback.sql.contains(window_sql::MEMBERSHIP));
-    assert!(matches!(fallback.parameters.as_slice(), [Parameter::Text(value)] if value == &xml));
+    assert!(matches!(fallback.parameters.as_slice(), [SqlParameter::Text(value)] if value == &xml));
 }

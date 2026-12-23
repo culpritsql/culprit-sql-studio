@@ -1,24 +1,19 @@
 use super::*;
-use crate::{
-    query_store::{
-        Reader, decode,
-        runtime::PlanSummary,
-        tests::{runtime_row, summary_row},
-        window_sql::{
-            WindowVerification,
-            tests::{azure_row, layout_row},
-        },
-    },
-    read::SqlServerSession,
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::query_store::page_server_reads::decode;
+use crate::query_store::reads::fixture::{runtime_row, summary_row};
+use crate::query_store::reads::reader::Reader;
+use crate::query_store::reads::runtime::PlanSummary;
+use crate::query_store::reads::window_sql::WindowVerification;
+use crate::query_store::reads::window_sql::fixture::{azure_row, layout_row};
+use crate::row::{NativeRow, Val, replace};
+use crate::session::SqlServerSession;
+use crate::session::scripted::FakeRead;
 use culprit_model::runtime_measurement::StatementReferences;
-use culprit_mssql_knowledge::query_store::{fragment::QueryStoreFragment, page_server_reads::decode};
-use culprit_mssql_portable::reports::page_reads::PageServerReadSummary;
+use culprit_mssql_portable::reports::page_reads::{PageServerReadAvailability as Availability, PageServerReadSummary};
 use culprit_protocol::{CollectionStop, SourceShutdown, TelemetryStream};
 
-fn native(row: &Rec) -> Rec {
+fn native(row: &NativeRow) -> NativeRow {
     replace(
         row,
         &[
@@ -32,7 +27,7 @@ fn native(row: &Rec) -> Rec {
     )
 }
 
-fn single_fragment_summary() -> Rec {
+fn single_fragment_summary() -> NativeRow {
     native(&replace(
         &summary_row(),
         &[
@@ -45,7 +40,7 @@ fn single_fragment_summary() -> Rec {
     ))
 }
 
-fn capability(row: &Rec, value: i64) -> Rec {
+fn capability(row: &NativeRow, value: i64) -> NativeRow {
     replace(row, &[("page_server_read_availability", Val::Int(value))])
 }
 
@@ -53,7 +48,8 @@ fn capability(row: &Rec, value: i64) -> Rec {
 fn one_native_decoder_retains_float_and_exact_bigint_statistics_for_both_paths() {
     let raw = native(&runtime_row(1_000));
     let QueryStoreFragment::QueryRuntime(row) =
-        decode::record(&raw, TelemetryStream::QueryRuntime, StatementReferences::default()).unwrap()
+        crate::query_store::reads::fixture::record(&raw, TelemetryStream::QueryRuntime, StatementReferences::default())
+            .unwrap()
     else {
         panic!("runtime")
     };
@@ -110,7 +106,7 @@ fn native_integer_shapes_and_declared_columns_fail_closed_without_coercion() {
         .filter(|(name, _)| *name != "last_page_server_io_reads")
         .map(|(name, value)| (name, value.clone()))
         .collect::<Vec<_>>();
-    assert!(decode(&Rec::of(&fields)).is_err(), "an absent projection column is not native NULL");
+    assert!(decode(&NativeRow::of(&fields)).is_err(), "an absent projection column is not native NULL");
 }
 
 #[test]
@@ -157,7 +153,7 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
         assert_eq!(metadata.matches(&format!("N'{name}'")).count(), 1);
     }
     for unavailable in [Availability::Unknown, Availability::NotApplicable, Availability::Unavailable] {
-        let layout = crate::query_store::layout::NativeLayout::decode(&capability(
+        let layout = crate::query_store::reads::layout::NativeLayout::decode(&capability(
             &layout_row(),
             match unavailable {
                 Availability::Unknown => 2,
@@ -167,13 +163,15 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
             },
         ))
         .unwrap();
-        let raw =
-            crate::query_store::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::First, &layout);
-        let summary = crate::query_store::runtime::summary_sql(
+        let raw = crate::query_store::reads::catalog_sql::runtime(
+            crate::query_store::reads::catalog_sql::HistoryStep::First,
+            &layout,
+        );
+        let summary = crate::query_store::reads::runtime::summary_sql(
             false,
             false,
             unavailable,
-            crate::query_store::replicas::Population::Unpartitioned,
+            crate::query_store::reads::replicas::Population::Unpartitioned,
         );
         for (name, _) in FIELDS {
             assert!(!raw.contains(&format!("r.{name}")));
@@ -184,12 +182,15 @@ fn native_templates_bound_capability_and_preserve_existing_membership_without_un
     assert!(summary.contains("COUNT(DISTINCT rs.execution_type)=1"));
     assert!(summary.contains("COUNT_BIG(*)=1 THEN MAX(rs.last_page_server_io_reads)"));
     assert!(summary.contains("COUNT_BIG(*)=1 THEN MAX(rs.stdev_page_server_io_reads)"));
-    let layout = crate::query_store::layout::NativeLayout::decode(&replace(
+    let layout = crate::query_store::reads::layout::NativeLayout::decode(&replace(
         &capability(&layout_row(), 1),
         &[("replicas", Val::Int(1))],
     ))
     .unwrap();
-    let raw = crate::query_store::catalog_sql::runtime(crate::query_store::catalog_sql::HistoryStep::Continue, &layout);
+    let raw = crate::query_store::reads::catalog_sql::runtime(
+        crate::query_store::reads::catalog_sql::HistoryStep::Continue,
+        &layout,
+    );
     assert!(
         raw.contains("r.runtime_stats_interval_id=@P2") && raw.contains("r.plan_id>@P3 OR r.replica_group_id>=@P5")
     );

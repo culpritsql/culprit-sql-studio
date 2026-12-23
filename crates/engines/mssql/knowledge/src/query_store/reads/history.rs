@@ -4,6 +4,8 @@ mod definitions;
 pub use definitions::read_bodies;
 mod description;
 pub mod discovery;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 use super::catalog_sql as sql;
 use crate::database_identity::acquisition::DatabaseAcquisition;
 use crate::query_store::fragment::QueryStoreFragment;

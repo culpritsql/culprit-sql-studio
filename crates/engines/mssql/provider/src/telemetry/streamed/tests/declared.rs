@@ -135,7 +135,7 @@ pub(in crate::telemetry) async fn cache(read: &CaptureRead, kind: CacheRead) -> 
 
 pub(in crate::telemetry) async fn logical(read: &CaptureRead, kind: LogicalRead) -> Vec<Captured> {
     let row = match kind {
-        LogicalRead::QueryCompilation => crate::test_support::archive_rows::compilation_row(),
+        LogicalRead::QueryCompilation => culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
         LogicalRead::HyperscaleLogComponents => in_this_database(&log::native_row()),
     };
     let server = Server::AzureDatabase(Availability::NotApplicable);

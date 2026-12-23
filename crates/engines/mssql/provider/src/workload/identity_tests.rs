@@ -1,17 +1,13 @@
 use super::*;
+use crate::query_store::Reader;
+use crate::query_store::window_sql::tests::{azure_row, row as window_row};
 use crate::read::SqlServerSession;
+use crate::read::{ReadError, ReadResult};
 use crate::resources::test_support::refusal;
-use crate::{
-    query_store::{
-        Reader,
-        tests::{definition_row, summary_row},
-        window_sql::tests::{azure_row, row as window_row},
-    },
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::{SourceState, plan::DefinitionPayload, workload::StatementOrigin};
+use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
 const SQL: &str = "SELECT 1";

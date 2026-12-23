@@ -1,24 +1,20 @@
 use super::*;
-use crate::resources::test_support::refusal;
-use crate::{
-    query_store::{
-        replicas::tests::row as replica,
-        tests::summary_row,
-        window_sql::tests::{layout_row, row as window_row},
-    },
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_model::{ErrorCode, workload::RuntimePopulationMembership};
+use crate::query_store::reads::fixture::summary_row;
+use crate::query_store::reads::replicas::fixture::row as replica;
+use crate::query_store::reads::window_sql::fixture::{layout_row, row as window_row};
+use crate::row::{Val, replace};
+use crate::session::scripted::{FakeRead, refusal};
+use crate::session::{ReadError, ReadResult, SqlServerSession};
+use culprit_model::ErrorCode;
+use culprit_model::workload::RuntimePopulationMembership;
 
-fn layout() -> Rec {
+fn layout() -> NativeRow {
     replace(&layout_row(), &[("replicas", Val::Int(1))])
 }
-fn runtime(group: Option<i64>) -> Rec {
+fn runtime(group: Option<i64>) -> NativeRow {
     replace(&summary_row(), &[("replica_group_id", group.map(Val::Int).unwrap_or(Val::Null)), ("is_forced", Val::Null)])
 }
-fn reader(rows: Vec<Rec>, mut after: Vec<ReadResult<Vec<Rec>>>) -> Reader<FakeRead> {
+fn reader(rows: Vec<NativeRow>, mut after: Vec<ReadResult<Vec<NativeRow>>>) -> Reader<FakeRead> {
     let mut script = vec![Ok(vec![layout()]), Ok(vec![]), Ok(vec![window_row()]), Ok(rows)];
     script.append(&mut after);
     Reader::new(FakeRead::new(script))
@@ -30,10 +26,10 @@ async fn empty_catalog_uses_one_exact_summary_and_keeps_native_zero_and_unknown_
         let mut reader =
             reader(vec![runtime(Some(group))], vec![Ok(vec![window_row()]), Ok(vec![layout()]), Ok(vec![])]);
         let rows = reader.summary(60).await.unwrap();
-        assert_eq!(rows[0].population, super::super::replicas::Population::ReplicaGroup(group));
+        assert_eq!(rows[0].population, crate::query_store::reads::replicas::Population::ReplicaGroup(group));
         assert_eq!(reader.selected_population().unwrap(), Some(NativeIdentity::new(group.to_string())));
         let catalog = reader.population_catalog().unwrap();
-        let native = super::super::replicas::native_catalog(catalog).unwrap();
+        let native = crate::query_store::reads::replicas::native_catalog(catalog).unwrap();
         assert!(catalog.is_valid() && catalog.partitioned && !catalog.has_complete_membership());
         assert!(matches!(catalog.membership, RuntimePopulationMembership::ObservedWindow { .. }));
         assert!(!native.populations[0].native_properties.contains_key("role_history"));
@@ -115,8 +111,8 @@ async fn unavailable_or_oversized_catalog_cannot_take_the_successfully_empty_rou
     for catalog in [
         Err(ReadError::Stopped(CollectionStop::TimedOut)),
         Err(refusal(ErrorCode::PermissionDenied, 300)),
-        Ok(vec![replica(1, 1, None); super::super::replicas::MAX_REPLICA_GROUP_ROWS + 1]),
-        Ok(vec![Rec::of(&[("replica_group_id", Val::Null)])]),
+        Ok(vec![replica(1, 1, None); crate::query_store::reads::replicas::MAX_REPLICA_GROUP_ROWS + 1]),
+        Ok(vec![NativeRow::of(&[("replica_group_id", Val::Null)])]),
     ] {
         let mut reader = Reader::new(FakeRead::new(vec![Ok(vec![layout()]), catalog]));
         assert!(reader.summary(60).await.is_err());
@@ -161,7 +157,7 @@ async fn a_later_wait_group_cannot_expand_the_original_observed_population() {
         ("wait_category_desc", Val::Text("Lock".into())),
         ("wait_ms", Val::Int(20)),
     ]);
-    let mut reader = reader(vec![original], vec![Ok(vec![Rec::of(&values)])]);
+    let mut reader = reader(vec![original], vec![Ok(vec![NativeRow::of(&values)])]);
     reader.prepare_population_batch(1, 60).await.unwrap();
     reader.select_batch_population(Some(&NativeIdentity::new("1"))).await.unwrap();
     let error = reader.waits(60, None).await.unwrap_err();

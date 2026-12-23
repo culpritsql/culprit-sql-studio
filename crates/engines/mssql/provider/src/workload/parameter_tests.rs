@@ -1,17 +1,14 @@
 //! Exercise native identity and variant enrichment through the real runtime-to-workload producer.
 use super::identity_tests::{complete_replies, length_row, options, plan_row, runtime_replies};
 use super::*;
+use crate::query_store::Reader;
+use crate::query_store::tests::variant_definition_row;
 use crate::read::SqlServerSession;
-use crate::{
-    query_store::{
-        Reader,
-        tests::{definition_row, summary_row, variant_definition_row},
-    },
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
-};
+use crate::read::{ReadError, ReadResult};
+use crate::resources::test_support::{FakeRead, replace};
+use crate::value::{Rec, Val};
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::query_store::reads::fixture::{definition_row, summary_row};
 use culprit_protocol::CollectionStop;
 use culprit_protocol::SourceShutdown;
 

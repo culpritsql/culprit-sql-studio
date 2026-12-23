@@ -37,7 +37,7 @@ pub(super) fn with_authority(before: Rec, after: Rec, shutdown: SourceShutdown, 
     native.shutdown = shutdown;
     StreamingRead {
         native,
-        batches: vec![batch(crate::test_support::archive_rows::compilation_row(), true)].into(),
+        batches: vec![batch(culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(), true)].into(),
         starts: 0,
         pause_batches: false,
     }
@@ -147,7 +147,7 @@ pub fn compilation_cost_fixture(kind: CompilationCostFixture, budget: &Collectio
                     Ok(vec![clock(LAST)]),
                     Ok(vec![after]),
                 ],
-                vec![batch(crate::test_support::archive_rows::compilation_row(), true).unwrap()],
+                vec![batch(culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(), true).unwrap()],
                 budget.clone(),
             );
             logical_capture(io, budget)

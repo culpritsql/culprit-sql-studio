@@ -1,22 +1,17 @@
 use super::*;
-use crate::{
-    query_store::window_sql::{
-        WindowVerification,
-        tests::{layout_row, open_row, row},
-    },
-    read::{ReadError, ReadResult},
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
-use culprit_mssql_knowledge::session::SqlServerSession;
+use crate::query_store::reads::window_sql::WindowVerification;
+use crate::query_store::reads::window_sql::fixture::{layout_row, open_row, row};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadError, ReadResult, SqlServerSession};
 
 #[tokio::test]
 async fn runtime_waits_and_display_use_one_bound_native_population_without_a_second_rolling_clock() {
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![layout_row()]),
         Ok(vec![open_row("2020-01-01T06:00:00Z", 0.0)]),
-        Ok(vec![super::super::tests::summary_row()]),
-        Ok(vec![Rec::of(&[
+        Ok(vec![crate::query_store::reads::fixture::summary_row()]),
+        Ok(vec![NativeRow::of(&[
             ("replica_group_id", Val::Null),
             ("wait_category", Val::Int(3)),
             ("wait_category_desc", Val::Text("Lock".into())),
@@ -40,15 +35,15 @@ async fn runtime_waits_and_display_use_one_bound_native_population_without_a_sec
     let runtime = &reader.session().calls[2];
     let waits = &reader.session().calls[3];
     let verification = &reader.session().calls[4];
-    assert!(runtime.sql.contains(super::super::window_sql::MEMBERSHIP));
+    assert!(runtime.sql.contains(crate::query_store::reads::window_sql::MEMBERSHIP));
     assert!(!runtime.sql.contains("SYSDATETIMEOFFSET()") && !waits.sql.contains("SYSDATETIMEOFFSET()"));
     for query in [runtime, verification] {
         assert!(
-            matches!((query.parameters.as_slice(), &native_scope), ([Parameter::Text(actual)], Parameter::Text(expected)) if actual == expected)
+            matches!((query.parameters.as_slice(), &native_scope), ([SqlParameter::Text(actual)], SqlParameter::Text(expected)) if actual == expected)
         );
     }
     assert!(waits.sql.contains("i.runtime_stats_interval_id=@P1"));
-    assert!(matches!(waits.parameters.as_slice(), [Parameter::Integer(1)]));
+    assert!(matches!(waits.parameters.as_slice(), [SqlParameter::Integer(1)]));
     assert!(reader.window(120).await.is_err());
     assert_eq!(reader.queries(), 5, "a different window cannot silently change a reader's population");
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
@@ -58,7 +53,7 @@ async fn runtime_waits_and_display_use_one_bound_native_population_without_a_sec
 #[tokio::test]
 async fn native_subsecond_recheck_does_not_round_the_endpoint_before_an_observed_execution() {
     let runtime = replace(
-        &super::super::tests::summary_row(),
+        &crate::query_store::reads::fixture::summary_row(),
         &[
             ("first_seen", Val::Text("2020-01-01T06:00:00.1000000Z".into())),
             ("last_seen", Val::Text("2020-01-01T06:00:00.1000000Z".into())),
@@ -80,7 +75,7 @@ async fn native_subsecond_recheck_does_not_round_the_endpoint_before_an_observed
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }
 
-fn with_recheck(recheck: ReadResult<Vec<Rec>>) -> Reader<FakeRead> {
+fn with_recheck(recheck: ReadResult<Vec<NativeRow>>) -> Reader<FakeRead> {
     Reader::new(FakeRead::new(vec![Ok(vec![layout_row()]), Ok(vec![row()]), recheck, Ok(vec![])]))
 }
 

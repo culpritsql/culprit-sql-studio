@@ -14,7 +14,10 @@ impl ProbeRead for FakeRead {
 }
 
 fn row(index: usize) -> Rec {
-    let identity = replace(&crate::query_store::tests::summary_row(), &[("query_id", Val::Int(index as i64 + 1))]);
+    let identity = replace(
+        &culprit_mssql_knowledge::query_store::reads::fixture::summary_row(),
+        &[("query_id", Val::Int(index as i64 + 1))],
+    );
     let mut fields = identity.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
     fields.push(("engine_internal", Val::Int(0)));
     fields.push(("cloud_internal", Val::Int(0)));

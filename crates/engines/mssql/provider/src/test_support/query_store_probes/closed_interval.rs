@@ -147,7 +147,7 @@ mod tests {
     use crate::value::Val;
     #[test]
     fn native_interval_wait_is_finite_exact_and_never_rebinds_a_recycled_query_number() {
-        let runtime_summary = crate::query_store::tests::summary_row();
+        let runtime_summary = culprit_mssql_knowledge::query_store::reads::fixture::summary_row();
         let mut fields = runtime_summary.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
         fields.extend([
             ("id", Val::Int(17)),

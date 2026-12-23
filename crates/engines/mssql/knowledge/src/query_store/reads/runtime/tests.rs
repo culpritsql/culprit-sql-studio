@@ -1,5 +1,6 @@
 use super::*;
-use crate::{query_store::tests::summary_row, resources::test_support::replace, value::Val};
+use crate::query_store::reads::fixture::summary_row;
+use crate::row::{Val, replace};
 
 #[test]
 fn forcing_requires_an_observed_native_boolean_and_never_defaults_missing_to_false() {
@@ -12,7 +13,7 @@ fn forcing_requires_an_observed_native_boolean_and_never_defaults_missing_to_fal
     assert!(PlanSummary::decode(&replace(&summary_row(), &[("is_forced", Val::Int(2))])).is_err());
 }
 
-fn costs(row: &Rec) -> ExecutionCosts {
+fn costs(row: &NativeRow) -> ExecutionCosts {
     PlanSummary::decode(row).unwrap().costs
 }
 
@@ -37,17 +38,17 @@ fn unsupported_log_column_never_appears_in_the_native_statement() {
     let sql = summary_sql(
         false,
         false,
-        crate::query_store::page_server::Availability::NotApplicable,
-        crate::query_store::replicas::Population::Unpartitioned,
+        crate::query_store::reads::page_server::Availability::NotApplicable,
+        crate::query_store::reads::replicas::Population::Unpartitioned,
     );
     assert!(!sql.contains("rs.avg_log_bytes_used"));
     assert!(sql.contains("CAST(NULL AS float) AS log_bytes"));
-    assert!(sql.contains(super::super::window_sql::MEMBERSHIP));
+    assert!(sql.contains(crate::query_store::reads::window_sql::MEMBERSHIP));
     let supported = summary_sql(
         false,
         true,
-        crate::query_store::page_server::Availability::NotApplicable,
-        crate::query_store::replicas::Population::Unpartitioned,
+        crate::query_store::reads::page_server::Availability::NotApplicable,
+        crate::query_store::reads::replicas::Population::Unpartitioned,
     );
     assert!(supported.contains("rs.count_executions>0 AND rs.avg_log_bytes_used IS NULL"));
     assert!(!supported.contains("total_log_bytes"), "no second global runtime relation/denominator read");

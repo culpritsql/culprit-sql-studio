@@ -46,7 +46,7 @@ fn profile_replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
 }
 fn runtime_row(group: Val) -> Rec {
     with_fields(
-        &crate::query_store::tests::summary_row(),
+        &culprit_mssql_knowledge::query_store::reads::fixture::summary_row(),
         &[
             ("runtime_stats_id", Val::Int(9_007_199_254_740_993)),
             ("runtime_stats_interval_id", Val::Int(1)),

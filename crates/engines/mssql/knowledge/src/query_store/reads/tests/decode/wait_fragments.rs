@@ -1,8 +1,11 @@
-use super::*;
-use crate::value::Val;
+use crate::query_store::fragment::QueryStoreFragment;
+use crate::query_store::reads::fixture::record;
+use crate::row::{NativeRow, Val};
+use culprit_model::runtime_measurement::{MeasurementValue, StatementReferences, WaitMeasurement};
+use culprit_protocol::TelemetryStream;
 
-fn row() -> Rec {
-    Rec::of(&[
+fn row() -> NativeRow {
+    NativeRow::of(&[
         ("row_id", Val::Int(19)),
         ("plan_id", Val::Int(4)),
         ("replica_group_id", Val::Int(7)),
@@ -18,15 +21,15 @@ fn row() -> Rec {
         ("stdev_query_wait_time_ms", Val::Float(0.75)),
     ])
 }
-fn changed(name: &str, value: Val) -> Rec {
+fn changed(name: &str, value: Val) -> NativeRow {
     let row = row();
     let fields = row
         .columns()
         .map(|(key, original)| (key, if key == name { value.clone() } else { original.clone() }))
         .collect::<Vec<_>>();
-    Rec::of(&fields)
+    NativeRow::of(&fields)
 }
-fn decode(row: &Rec) -> WaitMeasurement {
+fn decode(row: &NativeRow) -> WaitMeasurement {
     let QueryStoreFragment::QueryWaits(wait) =
         record(row, TelemetryStream::QueryWaits, StatementReferences::default()).unwrap()
     else {
@@ -68,7 +71,7 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
             .map(|(key, value)| (key, value.clone()))
             .collect::<Vec<_>>();
         assert!(
-            record(&Rec::of(&fields), TelemetryStream::QueryWaits, StatementReferences::default()).is_err(),
+            record(&NativeRow::of(&fields), TelemetryStream::QueryWaits, StatementReferences::default()).is_err(),
             "{name}"
         );
     }
@@ -90,8 +93,14 @@ fn explicit_native_nulls_remain_unknown_and_missing_or_malformed_columns_fail_cl
 
 #[test]
 fn native_wait_query_projects_original_fragment_fields_without_grouping_or_extra_statement() {
-    let layout = super::super::layout::NativeLayout::decode(&super::super::window_sql::tests::layout_row()).unwrap();
-    let sql = super::super::catalog_sql::waits(crate::query_store::catalog_sql::HistoryStep::First, &layout);
+    let layout = crate::query_store::reads::layout::NativeLayout::decode(
+        &crate::query_store::reads::window_sql::fixture::layout_row(),
+    )
+    .unwrap();
+    let sql = crate::query_store::reads::catalog_sql::waits(
+        crate::query_store::reads::catalog_sql::HistoryStep::First,
+        &layout,
+    );
     for field in ["wait_category_desc", "execution_type_desc", "last_query_wait_time_ms", "stdev_query_wait_time_ms"] {
         assert!(sql.contains(field), "{field}");
     }

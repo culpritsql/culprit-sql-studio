@@ -21,7 +21,10 @@ mod tests {
                     .map(|code| Error::new(code, "fixture native failure")),
             );
         for failure in failures {
-            let mut reader = FakeRead::new(vec![Ok(vec![native::tests::layout_row()]), Err(failure.clone().into())]);
+            let mut reader = FakeRead::new(vec![
+                Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::layout_row()]),
+                Err(failure.clone().into()),
+            ]);
             let report = read(&mut reader).await;
             assert_eq!(report.parts.len(), Kind::ALL.len());
             for (_, result) in report.parts {
@@ -38,10 +41,10 @@ mod tests {
         use crate::resources::test_support::FakeRead;
         use culprit_model::{Error, ErrorCode};
         let mut reader = FakeRead::new(vec![
-            Ok(vec![native::tests::layout_row()]),
+            Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::layout_row()]),
             Err(Error::new(ErrorCode::PermissionDenied, "fixture denied").into()),
             Ok(vec![]),
-            Ok(vec![native::tests::forced_row()]),
+            Ok(vec![culprit_mssql_knowledge::query_store::reads::tuning::native::fixture::forced_row()]),
             Ok(vec![]),
         ]);
         let report = read(&mut reader).await;
