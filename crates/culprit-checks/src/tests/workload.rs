@@ -11,6 +11,7 @@ use culprit_check_kit::{
 };
 use culprit_model::{
     Counter, Fix, Severity,
+    catalog::{Setting, TableStat},
     coverage::{SourceState, sources},
     finding::Finding,
     resources::{Replica, ReplicaCondition, ReplicaRole},
@@ -128,12 +129,15 @@ pub(super) fn spill(share: f64) -> Vec<Finding> {
     findings(&fixture, &TemporaryWorkDiagnosis)
 }
 
-/// A table of 1,000 rows with `changed` rows since its statistics were updated, read for `read_ms` a day.
-fn stale_statistics(changed: f64, read_ms: f64) -> Vec<Finding> {
+/// A table of 1,000 rows with `changed` rows since its statistics were updated, on a server that allows `allowed`, read
+/// for `read_ms` a day.
+fn stale_statistics(changed: f64, allowed: &str, read_ms: f64) -> Vec<Finding> {
+    const LIMIT: &str = "autovacuum_analyze_threshold";
     let fixture = ScanFixture::healthy()
         .table("orders", |table| table.modifications_since_analyze = Some(changed))
         // This owner counts the changes of each table, not of its statistics.
         .source(sources::STATISTICS, SourceState::NotApplicable)
+        .setting(LIMIT, allowed)
         .query("lookup", LOOKUP, |query| {
             query.total_time_ms = read_ms * 10.0;
             query.mean_time_ms = query.total_time_ms / query.executions;
@@ -141,23 +145,23 @@ fn stale_statistics(changed: f64, read_ms: f64) -> Vec<Finding> {
         .admit();
     let owner = EngineAnalysisPolicy::default_for(fixture.engine().spec().id);
     let owner = EngineAnalysisPolicy {
-        assess_statistics: |catalog| StatisticsAssessment {
-            automatic_updates: false,
-            stale: catalog
-                .tables
-                .iter()
-                .filter_map(|table| {
-                    Some(StaleStatistics {
-                        schema: table.schema.clone(),
-                        table: table.name.clone(),
-                        rows: table.rows?,
-                        modifications: table.modifications_since_analyze?,
-                        last_updated: None,
-                        names: Vec::new(),
-                        each: Vec::new(),
-                    })
+        assess_statistics: |catalog| {
+            let allowed = Setting::named(catalog.settings, LIMIT).map(|limit| limit.value.parse::<f64>().unwrap());
+            let stale = |table: &TableStat| {
+                let modifications = table.modifications_since_analyze?;
+                (modifications > allowed.unwrap_or(50.0)).then_some(StaleStatistics {
+                    schema: table.schema.clone(),
+                    table: table.name.clone(),
+                    rows: table.rows?,
+                    modifications,
+                    threshold_assumed: allowed.is_none(),
+                    last_updated: None,
+                    names: Vec::new(),
+                    each: Vec::new(),
                 })
-                .collect(),
+            };
+            let stale = catalog.tables.iter().filter_map(|table| stale(table)).collect();
+            StatisticsAssessment { automatic_updates: false, stale }
         },
         ..owner
     };
@@ -188,7 +192,7 @@ fn checks_seen_in_the_demo_report() {
     assert_reports("chatty-query:item", Severity::Medium, chatty(60_000.0, 0.0));
     assert_reports("log-volume:import", Severity::Medium, log_volume(1.0, 100.0, 0.5));
     assert_reports("temp-spill:report", Severity::Low, spill(1.0));
-    assert_reports("stale-stats:app.orders", Severity::Medium, stale_statistics(500.0, 60_000.0));
+    assert_reports("stale-stats:app.orders", Severity::Medium, stale_statistics(500.0, "50", 60_000.0));
     assert_reports("replica-lag:reporting", Severity::High, replica(|replica| replica.lag_seconds = Some(600.0)));
 }
 
@@ -256,9 +260,10 @@ fn workload_checks_change_their_mind_at_the_stated_values() {
     assert_eq!(severity(spill(0.009)), None);
     assert_eq!(severity(spill(0.01)), Some(Low));
 
-    assert_eq!(severity(stale_statistics(499.0, 60_000.0)), Some(Low));
-    assert_eq!(severity(stale_statistics(500.0, 59_999.0)), Some(Low));
-    assert_eq!(severity(stale_statistics(500.0, 60_000.0)), Some(Medium));
+    assert_eq!(severity(stale_statistics(499.0, "50", 60_000.0)), Some(Low));
+    assert_eq!(severity(stale_statistics(500.0, "50", 59_999.0)), Some(Low));
+    assert_eq!(severity(stale_statistics(500.0, "50", 60_000.0)), Some(Medium));
+    assert_eq!(severity(stale_statistics(500.0, "500", 60_000.0)), None, "this server allows more");
 }
 
 /// Runs in under twenty hours are never said as so many a day.

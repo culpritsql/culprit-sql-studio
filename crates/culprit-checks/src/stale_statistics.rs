@@ -256,7 +256,11 @@ fn decision(case: StaleTable) -> Result<Decision<StaleTable>> {
 
 fn judge(case: &StaleTable) -> Verdict {
     Verdict {
-        severity: if case.heavy_reads && case.ratio >= 0.5 { Severity::Medium } else { Severity::Low },
+        severity: if case.heavy_reads && case.ratio >= 0.5 && !case.statistic.threshold_assumed {
+            Severity::Medium
+        } else {
+            Severity::Low
+        },
         actionability: if case.auto_update { Actionability::Information } else { Actionability::OptionalImprovement },
         confidence: Confidence::Medium,
         category: Category::Maintenance,

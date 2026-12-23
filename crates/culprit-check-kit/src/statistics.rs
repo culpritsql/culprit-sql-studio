@@ -23,6 +23,8 @@ pub struct StaleStatistics {
     pub rows: f64,
     /// The most changes counted since any of its statistics was updated, and when that one was.
     pub modifications: f64,
+    /// How many changes this server allows wasn't read. The engine's default took its place.
+    pub threshold_assumed: bool,
     pub last_updated: Option<String>,
     pub names: Vec<String>,
     /// Each statistic past its threshold (SQL Server): its name, its changes and when it was last updated, the most

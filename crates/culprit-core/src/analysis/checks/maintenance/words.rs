@@ -339,6 +339,7 @@ fn stale_stats_words() {
     };
     let products = |name: &str, at: Option<&str>, mods: f64| stat("products", name, at, 20_000.0, mods);
     let mut pg = snapshot_with(culprit_portable_roster::engine_ids::POSTGRES);
+    set(&mut pg, "autovacuum_analyze_threshold", "50");
     let t = table(&mut pg, "orders");
     (t.modifications_since_analyze, t.last_analyze) = (Some(1_500_000.0), Some("2026-10-01T00:00:00Z".into()));
     let t = table(&mut pg, "customers");

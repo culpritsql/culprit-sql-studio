@@ -48,6 +48,7 @@ fn stale_statistics(
                 table: s.table.clone(),
                 rows,
                 modifications: mods,
+                threshold_assumed: level.is_none(),
                 last_updated: s.last_updated.clone(),
                 names: Vec::new(),
                 each: Vec::new(),

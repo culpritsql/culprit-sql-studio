@@ -18,6 +18,8 @@ const PROPOSED_SCALE: f64 = 0.01;
 const BACKLOG_SCALE: f64 = 0.02;
 pub(crate) const SCALE_FACTOR: &str = "autovacuum_vacuum_scale_factor";
 const THRESHOLD: &str = "autovacuum_vacuum_threshold";
+const ANALYZE_SCALE_FACTOR: &str = "autovacuum_analyze_scale_factor";
+const ANALYZE_THRESHOLD: &str = "autovacuum_analyze_threshold";
 const DEFAULT_VACUUM_FACTOR: f64 = 0.2;
 const DEFAULT_ANALYZE_FACTOR: f64 = 0.1;
 const DEFAULT_THRESHOLD: f64 = 50.0;
@@ -223,9 +225,14 @@ impl<'a> Autovacuum<'a> {
         if !self.enabled() {
             return None;
         }
-        let base = self.number("autovacuum_analyze_threshold").unwrap_or(DEFAULT_THRESHOLD);
-        let factor = self.number("autovacuum_analyze_scale_factor").unwrap_or(DEFAULT_ANALYZE_FACTOR);
+        let base = self.number(ANALYZE_THRESHOLD).unwrap_or(DEFAULT_THRESHOLD);
+        let factor = self.number(ANALYZE_SCALE_FACTOR).unwrap_or(DEFAULT_ANALYZE_FACTOR);
         Some(base + factor * live)
+    }
+
+    /// The analyze trigger is PostgreSQL's default, because nobody read the server's.
+    pub fn assumes_analyze_trigger(&self) -> bool {
+        self.enabled() && !self.sets(&[ANALYZE_SCALE_FACTOR, ANALYZE_THRESHOLD])
     }
 }
 
