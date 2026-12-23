@@ -48,9 +48,8 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     let mssql = roster.require(&MSSQL).unwrap();
     let mysql = roster.require(&MYSQL).unwrap();
     let expected_rcsi = format!(
-        "{}{}{}",
+        "{}[canary_replay_db]{}",
         culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
         culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
 
@@ -104,7 +103,8 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
         .graph("system_health", culprit_model::MeasurementScope::Database, mssql)
         .expect("valid retained event");
     assert_eq!(projected.advice_engine(), Some(&MSSQL));
-    assert!(projected.processes.iter().all(|p| p.database.is_none() && p.login.is_none()));
+    assert!(projected.processes.iter().all(|p| p.database.as_deref() == Some("canary_replay_db")));
+    assert_eq!(projected.processes[0].login.as_deref(), Some("canary_replay_login"));
     assert_eq!(projected.resources[0].object.as_deref(), Some("canary_replay_db.dbo.orders"));
     assert_eq!(projected.processes[0].procedure.as_deref(), Some("canary_replay_db.dbo.sp_replay"));
     assert_eq!(projected.objects, vec!["canary_replay_db.dbo.orders"]);
@@ -120,9 +120,7 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     let telemetry = WindowTelemetry { deadlocks: vec![projected.clone()], ..Default::default() };
     let presented = culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
     let presented_json = serde_json::to_string(&presented).unwrap();
-    for canary in ["CANARY_REPLAY_VAL", "canary_replay_login"] {
-        assert!(!presented_json.contains(canary), "warehouse replay leaked `{canary}`: {presented_json}");
-    }
+    assert!(!presented_json.contains("CANARY_REPLAY_VAL"), "{presented_json}");
     assert!(presented_json.contains(&expected_rcsi), "warehouse replay lost RCSI SQL: {presented_json}");
     assert!(presented_json.contains("canary_replay_db.dbo.orders"), "warehouse replay lost the table: {presented_json}");
 
@@ -168,7 +166,7 @@ fn warehouse_deadlock_replay_routes_projected_deadlocks_through_redaction() {
     assert_eq!(mysql_projected.resources[0].object.as_deref(), Some("canary_mysql_replay_db.orders"));
     assert_eq!(mysql_projected.processes[0].procedure.as_deref(), Some("canary_mysql_replay_db.sp_replay"));
     assert_eq!(mysql_projected.objects, vec!["canary_mysql_replay_db.orders"]);
-    assert!(mysql_projected.processes.iter().all(|p| p.database.is_none()));
+    assert!(mysql_projected.processes.iter().all(|p| p.database.as_deref() == Some("canary_mysql_replay_db")));
     let mysql_wire = serde_json::to_string(&mysql_projected).unwrap();
     assert!(!mysql_wire.contains("CANARY_MYSQL_REPLAY_VAL"), "MySQL replay leaked val: {mysql_wire}");
 }

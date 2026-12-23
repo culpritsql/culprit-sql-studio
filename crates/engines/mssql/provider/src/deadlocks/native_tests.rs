@@ -116,7 +116,7 @@ async fn native_deadlock_graphs_keep_positions_and_share_the_interactive_parser(
             };
             exported.redact_in(&culprit_mssql_portable::PROFILE);
             assert!(exported.is_valid());
-            assert!(exported.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
+            assert!(exported.processes.iter().all(|process| process.login.is_some() && process.host.is_some()));
             assert_eq!(interactive.scope, Some(MeasurementScope::Server));
             assert!(interactive.deadlocks.iter().any(|known| known.id == graph.id));
             assert_eq!(reader.queries(), 10, "two verified file reads plus one complete interactive read");

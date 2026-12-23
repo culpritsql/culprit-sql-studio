@@ -1,6 +1,4 @@
-//! Closed spellings for native graph labels and graph-local aliases for process links.
-
-use std::collections::BTreeMap;
+//! Closed spellings for native graph labels.
 
 use super::{DeadlockProcess, DeadlockResource};
 use crate::REDACTED_PLACEHOLDER;
@@ -158,58 +156,19 @@ pub fn lock_mode(raw: &str) -> &'static str {
     canonical(raw, EXACT)
 }
 
-/// Aliases are assigned from original data before any edge is rewritten. A duplicate process
-/// cannot be selected, and a dangling reference can never resolve to a newly assigned alias.
-#[derive(Default)]
-pub(super) struct Participants {
-    processes: BTreeMap<String, Option<String>>,
-    sessions: BTreeMap<String, String>,
-}
-
-impl Participants {
-    pub(super) fn project(processes: &mut [DeadlockProcess], resources: &mut [DeadlockResource]) -> Self {
-        let mut labels = Self::default();
-        for (index, process) in processes.iter_mut().enumerate() {
-            let alias = format!("p{}", index + 1);
-            let original = std::mem::replace(&mut process.id, alias.clone());
-            if !original.trim().is_empty() {
-                labels.processes.entry(original).and_modify(|entry| *entry = None).or_insert(Some(alias));
-            }
-            if let Some(session) = process.session.take().filter(|id| !id.trim().is_empty()) {
-                let next = labels.sessions.len() + 1;
-                process.session = Some(labels.sessions.entry(session).or_insert_with(|| format!("s{next}")).clone());
-            }
-            process.isolation = process.isolation.as_deref().map(|value| isolation(value).into());
-            process.wait_mode = process.wait_mode.as_deref().map(|value| lock_mode(value).into());
-        }
-
-        let mut unresolved = BTreeMap::new();
-        for (index, resource) in resources.iter_mut().enumerate() {
-            resource.id = format!("r{}", index + 1);
-            resource.kind = resource_kind(&resource.kind).into();
-            for edge in resource.holders.iter_mut().chain(&mut resource.waiters) {
-                edge.mode = edge.mode.as_deref().map(|value| lock_mode(value).into());
-                edge.process = match labels.processes.get(&edge.process) {
-                    Some(Some(alias)) => alias.clone(),
-                    _ => {
-                        let next = unresolved.len() + 1;
-                        unresolved
-                            .entry(std::mem::take(&mut edge.process))
-                            .or_insert_with(|| format!("u{next}"))
-                            .clone()
-                    }
-                };
-            }
-        }
-        labels
+/// Keep who took part, and close the engine's own words to the spellings that are known. A lock's native ID can hold the
+/// key of a row, so each one gets its place in the graph instead.
+pub(super) fn close_labels(processes: &mut [DeadlockProcess], resources: &mut [DeadlockResource]) {
+    for process in processes {
+        process.isolation = process.isolation.as_deref().map(|value| isolation(value).into());
+        process.wait_mode = process.wait_mode.as_deref().map(|value| lock_mode(value).into());
     }
-
-    pub(super) fn process(&self, raw: &str) -> String {
-        self.processes.get(raw).and_then(Option::as_ref).cloned().unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
-    }
-
-    pub(super) fn session(&self, raw: &str) -> String {
-        self.sessions.get(raw).cloned().unwrap_or_else(|| REDACTED_PLACEHOLDER.into())
+    for (index, resource) in resources.iter_mut().enumerate() {
+        resource.id = format!("r{}", index + 1);
+        resource.kind = resource_kind(&resource.kind).into();
+        for edge in resource.holders.iter_mut().chain(&mut resource.waiters) {
+            edge.mode = edge.mode.as_deref().map(|value| lock_mode(value).into());
+        }
     }
 }
 

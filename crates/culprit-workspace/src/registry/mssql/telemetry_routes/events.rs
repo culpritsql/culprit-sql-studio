@@ -418,12 +418,12 @@ async fn shared_original_source_keeps_named_other_and_unresolved_graphs_without_
     let TelemetryRecord::Deadlock(first) = &records[0] else { panic!() };
     let TelemetryRecord::Deadlock(second) = &records[1] else { panic!() };
     assert_ne!(first.position, second.position, "fractional native clocks remain event identity");
-    assert!(first.processes.iter().all(|process| process.database.is_none()));
+    assert!(first.processes.iter().all(|process| process.database.is_some()));
     assert!(second.processes.iter().all(|process| process.database.is_none()));
     assert!(records.iter().all(|record| matches!(
         record,
         TelemetryRecord::Deadlock(row)
-            if row.processes.iter().all(|process| process.login.is_none() && process.host.is_none() && process.application.is_none())
+            if row.processes.iter().all(|process| process.login.is_some() && process.host.is_some() && process.application.is_some())
     )));
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);

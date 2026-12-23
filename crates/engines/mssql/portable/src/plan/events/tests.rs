@@ -53,7 +53,7 @@ fn deadlocks_reuse_the_native_graph_classifier_and_redaction_without_invented_ut
         expected
             .processes
             .iter()
-            .all(|actor| actor.login.is_none() && actor.host.is_none() && actor.application.is_none())
+            .all(|actor| actor.login.is_some() && actor.host.is_some() && actor.application.is_some())
     );
     assert_eq!(batch.records[0].kind, MssqlExtendedEventKind::DeadlockReport { graphs: 1 });
 }
@@ -145,11 +145,7 @@ fn a_key_lookup_deadlock_in_event_xml_names_its_database_in_the_fix() {
     assert!(batch.issues.is_empty(), "{:?}", batch.issues);
     assert_eq!(batch.deadlocks.len(), 1);
     let graph = &batch.deadlocks[0].1;
-    assert!(
-        graph.processes.iter().all(|p| p.database.is_none()),
-        "redacted XE XML deadlock must clear process.database: {:?}",
-        graph.processes
-    );
+    assert!(graph.processes.iter().all(|p| p.database.as_deref() == Some(canary_db)));
     let rcsi = graph
         .fixes
         .iter()

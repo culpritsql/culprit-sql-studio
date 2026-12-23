@@ -245,11 +245,7 @@ fn a_key_lookup_deadlock_in_an_xel_file_names_its_database_in_the_fix() {
     assert!(batch.stopped.is_none());
     assert_eq!(batch.deadlocks.len(), 1);
     let graph = &batch.deadlocks[0].1;
-    assert!(
-        graph.processes.iter().all(|p| p.database.is_none()),
-        "redacted .xel deadlock must clear process.database: {:?}",
-        graph.processes
-    );
+    assert!(graph.processes.iter().all(|p| p.database.as_deref() == Some(canary_db)));
     let rcsi = graph
         .fixes
         .iter()

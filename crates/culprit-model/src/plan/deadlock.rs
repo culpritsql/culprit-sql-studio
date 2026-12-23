@@ -577,10 +577,14 @@ pub struct DeadlockPolicy {
 }
 
 pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
-    let database = deadlock.processes.iter().find_map(|p| p.database.as_ref()).map(|name| {
-        crate::AdvicePart::sensitive(crate::SensitiveKind::DatabaseName, name, crate::AdviceIdentifierQuote::Strict)
-    });
+    let database = recorded_database(deadlock);
     classify_with_database(policy, deadlock, database);
+}
+
+pub(crate) fn recorded_database(deadlock: &Deadlock) -> Option<crate::AdvicePart> {
+    let name = deadlock.processes.iter().find_map(|process| process.database.as_ref())?;
+    let quote = crate::AdviceIdentifierQuote::Strict;
+    Some(crate::AdvicePart::sensitive(crate::SensitiveKind::DatabaseName, name, quote))
 }
 
 pub(crate) fn classify_with_database(
@@ -738,7 +742,6 @@ fn is_safe_ascii_digits(value: &str) -> bool {
 
 /// What redacting a deadlock's recorded messages needs besides the messages themselves.
 struct MessageRedaction<'a> {
-    participants: disclosure::Participants,
     plan: Option<&'a crate::PlanProfile>,
     grammar: &'a crate::dialect::GrammarProfile,
     /// The who-ran-what story's `first_sql` and `second_sql`, clipped from the two participants' statements after
@@ -751,7 +754,6 @@ impl<'a> MessageRedaction<'a> {
     /// clip the story recorded.
     fn after_redacting(
         processes: &[DeadlockProcess],
-        participants: disclosure::Participants,
         plan: Option<&'a crate::PlanProfile>,
         grammar: &'a crate::dialect::GrammarProfile,
         ) -> Self {
@@ -762,7 +764,7 @@ impl<'a> MessageRedaction<'a> {
                     .map(|sql| crate::sql::scanner::one_line_template(sql, grammar, STORY_SQL_MAX_CHARS))
             })
         });
-        Self { grammar, story_sql, participants, plan }
+        Self { grammar, story_sql, plan }
     }
 }
 
@@ -844,12 +846,13 @@ fn redact_deadlock_text(key: &str, arg_name: &str, text: &str, redaction: &Messa
             "index",
         ) => crate::plan::redact::sanitize_deadlock_identifier(text, grammar)
             .unwrap_or_else(|| crate::REDACTED_PLACEHOLDER.to_owned()),
-        ("core.deadlock.participant.session" | "core.deadlock.participant.session_opening", "id") => {
-            redaction.participants.session(text)
-        }
-        ("core.deadlock.participant.process" | "core.deadlock.participant.process_opening", "id") => {
-            redaction.participants.process(text)
-        }
+        (
+            "core.deadlock.participant.session"
+            | "core.deadlock.participant.session_opening"
+            | "core.deadlock.participant.process"
+            | "core.deadlock.participant.process_opening",
+            "id",
+        ) => text.to_owned(),
         ("core.deadlock.fix.retry.detail_code", "code") | ("core.deadlock.fix.retry.detail_error", "error") => {
             redaction
                 .plan
@@ -893,10 +896,6 @@ fn redact_processes(
             .procedure
             .as_deref()
             .and_then(|proc_name| crate::plan::redact::sanitize_deadlock_identifier(proc_name, grammar));
-        process.login = None;
-        process.host = None;
-        process.application = None;
-        process.database = None;
     }
 }
 
@@ -922,7 +921,7 @@ pub fn redact_processes_and_resources_in(
     profile: &crate::Profile,
 ) {
     let grammar = profile.grammar();
-    disclosure::Participants::project(processes, resources);
+    disclosure::close_labels(processes, resources);
     redact_processes(processes, grammar);
     redact_resources(resources, grammar);
 }
@@ -935,7 +934,7 @@ fn redact_deadlock_body(
     deadlock.id = disclosure::graph_id(&deadlock.id).to_owned();
     deadlock.at = deadlock.at.take().filter(|at| disclosure::is_timestamp(at));
     deadlock.source = disclosure::source(&deadlock.source).into();
-    let participants = disclosure::Participants::project(&mut deadlock.processes, &mut deadlock.resources);
+    disclosure::close_labels(&mut deadlock.processes, &mut deadlock.resources);
     redact_processes(&mut deadlock.processes, grammar);
     redact_resources(&mut deadlock.resources, grammar);
     deadlock.objects = deadlock
@@ -946,7 +945,7 @@ fn redact_deadlock_body(
         .into_iter()
         .collect();
 
-    let redaction = MessageRedaction::after_redacting(&deadlock.processes, participants, plan, grammar);
+    let redaction = MessageRedaction::after_redacting(&deadlock.processes, plan, grammar);
     redact_recorded_prose(&mut deadlock.headline, &mut deadlock.messages.headline, MessageSlot::Headline, &redaction);
     redact_recorded_prose(
         &mut deadlock.explanation,
@@ -965,7 +964,7 @@ fn redact_deadlock_body(
 /// The single shared deadlock redaction path.
 ///
 /// Redaction transforms an already-classified (or raw) deadlock in place without re-classifying:
-/// it scrubs process statements, procedures, client actors, database names, resource objects and
+/// it scrubs process statements, lock IDs, resource objects and
 /// indexes, derived `objects`, recorded message arguments (re-rendering `headline`, `explanation`,
 /// and `fixes[].title/detail`, or withholding unrecorded prose whole), and every `DeadlockFix.sql`,
 /// and is idempotent across repeated invocations.

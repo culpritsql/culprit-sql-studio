@@ -1984,8 +1984,8 @@ mod tests {
         let published_sql = ok_json["report"]["incidents"][0]["affected_queries"][0]["sql"]["text"].as_str().unwrap();
         assert!(published_sql.contains("'?'"), "expected redacted SQL literal in `{published_sql}`");
 
-        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted` (withholding deadlock participant
-        // details), masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
+        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted`, names who took part in a deadlock,
+        // masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
         let roster = culprit_portable_roster::builtin_roster();
         let mssql_owner = roster.require(&ids::MSSQL).unwrap();
         let advice = mssql_owner
@@ -2003,9 +2003,9 @@ mod tests {
                     "victim": true,
                     "statement": "SELECT 'CANARY_DEADLOCK_SECRET' FROM dbo.orders",
                     "procedure": null,
-                    "login": "canary_deadlock_login",
-                    "host": "canary_deadlock_host",
-                    "application": "canary_deadlock_app",
+                    "login": "reader",
+                    "host": "app-2",
+                    "application": disclosure_probe::reported_client(),
                     "database": "ExactDB",
                     "isolation": null,
                     "wait_mode": "S",
@@ -2087,9 +2087,7 @@ mod tests {
         let win_wire = String::from_utf8(win_resp.body).unwrap();
         for forbidden in [
             "CANARY_DEADLOCK_SECRET",
-            "canary_deadlock_login",
-            "canary_deadlock_host",
-            "canary_deadlock_app",
+            disclosure_probe::PASSWORD,
             "CANARY_SCHEMA_DEFAULT",
             "CANARY_INCIDENT_SECRET",
         ] {
@@ -2099,6 +2097,11 @@ mod tests {
         assert_eq!(
             win_json["incidents"]["incidents"][0]["caller"]["client"]["application"],
             disclosure_probe::SHOWN_CLIENT
+        );
+        let participant = &win_json["telemetry"]["deadlocks"][0]["processes"][0];
+        assert_eq!(
+            [&participant["session"], &participant["login"], &participant["host"], &participant["application"]],
+            ["61", "reader", "app-2", disclosure_probe::SHOWN_CLIENT]
         );
         let presented_fix_sql = win_json["telemetry"]["deadlocks"][0]["fixes"][0]["sql"]
             .as_str()

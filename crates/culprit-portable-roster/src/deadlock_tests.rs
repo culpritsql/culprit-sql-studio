@@ -44,25 +44,26 @@ fn a_key_lookup_deadlock_is_named_and_offers_a_covering_index_and_rcsi() {
     let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
     assert!(fixes.iter().any(|(_, sql)| sql.as_ref().is_some_and(|sql| sql.contains("[shop]"))));
 
-    // A retained target may corroborate database scope, never the process-supplied name.
+    // A stored deadlock names the recorded database in the fix. Without one, only the capture of a single database
+    // supports it.
+    let row_versioning = |deadlock: &culprit_model::deadlock::Deadlock| {
+        let fixes = deadlock.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
+        let wanted = Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot);
+        fixes.into_iter().find(|(fix, _)| fix.kind == wanted).unwrap().1
+    };
     for scope in [
         culprit_model::MeasurementScope::Server,
         culprit_model::MeasurementScope::Unknown,
         culprit_model::MeasurementScope::Database,
     ] {
-        culprit_model::deadlock::classify_retained_in(spec, &mut d, scope);
-        let fixes = d.present_fixes(culprit_model::AdvicePresentation::granted_for(owner)).unwrap();
-        let (_, sql) = fixes
-            .iter()
-            .find(|(fix, _)| fix.kind == Some(culprit_model::deadlock::DeadlockFixKind::ReadCommittedSnapshot))
-            .unwrap();
-        if scope == culprit_model::MeasurementScope::Database {
-            let template = sql.as_deref().unwrap();
-            assert!(template.contains(culprit_model::SensitiveKind::DatabaseName.sql_placeholder()));
-            assert!(!template.contains("[shop]"));
-        } else {
-            assert!(sql.is_none());
-        }
+        let mut stored = d.clone();
+        culprit_model::deadlock::classify_retained_in(spec, &mut stored, scope);
+        assert!(row_versioning(&stored).unwrap().contains("[shop]"), "{scope:?}");
+        stored.processes.iter_mut().for_each(|process| process.database = None);
+        culprit_model::deadlock::classify_retained_in(spec, &mut stored, scope);
+        let unnamed = row_versioning(&stored);
+        assert_eq!(unnamed.is_some(), scope == culprit_model::MeasurementScope::Database, "{scope:?}");
+        assert!(unnamed.is_none_or(|sql| sql.contains("[database]")), "{scope:?}");
     }
 }
 
@@ -515,7 +516,7 @@ fn who_ran_what(first: &str, second: &str) -> Deadlock {
 }
 
 #[test]
-fn public_graph_aliases_preserve_only_real_edges_and_are_stable_on_replay() {
+fn a_shared_graph_names_its_participants_and_hides_its_values() {
     let roster = builtin_roster();
     let engine = roster.require(&engine_ids::MSSQL).unwrap();
     let mut graph = who_ran_what("SELECT 'PRIVATE_value'", "DELETE FROM orders");
@@ -523,19 +524,23 @@ fn public_graph_aliases_preserve_only_real_edges_and_are_stable_on_replay() {
     graph.at = Some("PRIVATE_timestamp".into());
     graph.source = "PRIVATE_source".into();
     for (index, process) in graph.processes.iter_mut().enumerate() {
-        process.id = format!("PRIVATE_process_{index}");
-        process.session = Some(format!("PRIVATE_session_{index}"));
+        process.id = format!("process{index}af4e8c8");
+        process.session = Some(format!("5{index}"));
+        process.login = Some(format!("reader{index}").into());
+        process.host = Some(format!("app-{index}").into());
+        process.application = Some(format!("billing-{index};Pwd=PRIVATE_password").into());
+        process.database = Some("shop".into());
         process.isolation = Some("PRIVATE_isolation".into());
         process.wait_mode = Some("PRIVATE_wait".into());
     }
+    let participants = graph.processes.clone();
     for (index, resource) in graph.resources.iter_mut().enumerate() {
-        resource.id = format!("PRIVATE_resource_{index}");
-        resource.holders[0].process = graph.processes[index].id.clone();
-        resource.waiters[0].process = graph.processes[1 - index].id.clone();
+        // SQL Server puts the hash of a row's key here, and PostgreSQL the row's place.
+        resource.id = format!("KEY: 7:72057594043432960 (PRIVATE_key_{index})");
+        resource.holders[0].process = participants[index].id.clone();
+        resource.waiters[0].process = participants[1 - index].id.clone();
         resource.holders[0].mode = Some("PRIVATE_mode".into());
     }
-    // A missing reference that already spells the eventual first alias cannot point at that process.
-    graph.resources[0].holders.push(LockHolder { process: "p1".into(), mode: Some("S".into()) });
     graph.resources[0].kind = "PRIVATE_kind".into();
     culprit_model::deadlock::classify_in(engine.spec(), &mut graph);
     graph.fixes[0].finding = Some("PRIVATE_finding".into());
@@ -550,46 +555,28 @@ fn public_graph_aliases_preserve_only_real_edges_and_are_stable_on_replay() {
         culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::granted_for(engine)).unwrap();
     let public =
         culprit_model::present_json_value(&report, culprit_model::AdvicePresentation::redacted_for(engine)).unwrap();
-    assert_eq!(granted["deadlocks"][0]["processes"][0]["session"], "PRIVATE_session_0");
     assert_eq!(granted["deadlocks"][0]["resources"][0]["kind"], "PRIVATE_kind");
     assert_eq!(granted["note"], "PRIVATE_note");
-    assert!(!public.to_string().contains("PRIVATE_"));
+    assert!(!public.to_string().contains("PRIVATE_"), "{public}");
     culprit_model::deadlock::redact_in(&mut graph, engine.spec());
-    let first = &graph.processes[0];
-    let second = &graph.processes[1];
-    assert_ne!(first.id, second.id);
-    assert_ne!(first.session, second.session);
-    assert_eq!(graph.resources[0].holders[0].process, first.id);
-    assert_eq!(graph.resources[0].waiters[0].process, second.id);
-    assert!(graph.processes.iter().all(|p| p.id != graph.resources[0].holders[1].process));
-    assert_eq!(graph.resources[0].holders[1].mode.as_deref(), Some("S"));
+    for (index, (shared, process)) in graph.processes.iter().zip(&participants).enumerate() {
+        assert_eq!(shared.id, process.id);
+        assert_eq!(shared.session, process.session);
+        assert_eq!(shared.login.as_deref(), Some(&*format!("reader{index}")));
+        assert_eq!(shared.host.as_deref(), Some(&*format!("app-{index}")));
+        assert_eq!(shared.application.as_deref(), Some(&*format!("billing-{index};Pwd=…")));
+        assert_eq!(shared.database.as_deref(), Some("shop"));
+        assert_eq!(public["deadlocks"][0]["processes"][index], serde_json::to_value(shared).unwrap());
+        assert!(graph.explanation.contains(shared.session.as_deref().unwrap()), "{}", graph.explanation);
+    }
+    assert_eq!(graph.resources[0].holders[0].process, participants[0].id);
+    assert_eq!(graph.resources[0].waiters[0].process, participants[1].id);
+    assert_eq!([&*graph.resources[0].id, &*graph.resources[1].id], ["r1", "r2"]);
     assert_eq!(graph.resources[1].kind, "transaction");
-    assert!(graph.explanation.contains(first.session.as_deref().unwrap()));
-    assert!(graph.explanation.contains(second.session.as_deref().unwrap()));
     let once = serde_json::to_string(&graph).unwrap();
-    assert!(!once.contains("PRIVATE_"));
+    assert!(!once.contains("PRIVATE_"), "{once}");
     culprit_model::deadlock::redact_in(&mut graph, engine.spec());
     assert_eq!(serde_json::to_string(&graph).unwrap(), once);
-}
-
-#[test]
-fn ambiguous_participant_ids_cannot_impersonate_a_valid_process() {
-    let roster = builtin_roster();
-    let engine = roster.require(&engine_ids::MSSQL).unwrap();
-    let mut graph = who_ran_what("SELECT 1", "SELECT 2");
-    graph.processes[1].id = graph.processes[0].id.clone();
-    let mut other = graph.processes[0].clone();
-    other.id = "p3".into();
-    graph.processes.push(other);
-    culprit_model::deadlock::redact_in(&mut graph, engine.spec());
-    assert_ne!(graph.processes[0].id, graph.processes[1].id);
-    assert_eq!(graph.processes[0].session, graph.processes[2].session);
-    for reference in [&graph.resources[0].holders[0].process, &graph.resources[0].waiters[0].process] {
-        assert!(graph.processes.iter().all(|p| &p.id != reference));
-    }
-    let once = graph.clone();
-    culprit_model::deadlock::redact_in(&mut graph, engine.spec());
-    assert_eq!(graph, once);
 }
 
 #[test]

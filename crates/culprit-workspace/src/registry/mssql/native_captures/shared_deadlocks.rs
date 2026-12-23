@@ -143,7 +143,7 @@ async fn run(case: Case) {
                 .unwrap();
                 let TelemetryRecord::Deadlock(row) = exported.record else { panic!("native deadlock event") };
                 assert!(row.is_valid());
-                assert!(row.processes.iter().all(|process| process.login.is_none() && process.host.is_none()));
+                assert!(row.processes.iter().all(|process| process.login.is_some() && process.host.is_some()));
             }
         }
         Case::Relative => {

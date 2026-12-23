@@ -1018,7 +1018,7 @@ fn table_ddl_refuses_legacy_text_serializes_empty_items_and_redacts_notes() {
 }
 
 #[test]
-fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_across_live_xe_xml_and_event_history() {
+fn a_live_an_imported_and_a_stored_deadlock_name_their_database_and_hide_literals() {
     use culprit_model::deadlock::{DeadlockFixKind, DeadlockPattern, DeadlockProcess};
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -1053,10 +1053,7 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         .unwrap()
         .remove(0);
     culprit_model::deadlock::redact_in(&mut live_graph, mssql.spec());
-    assert!(
-        live_graph.processes.iter().all(|p| p.database.is_none()),
-        "live redacted deadlock must clear process.database"
-    );
+    assert!(live_graph.processes.iter().all(|p| p.database.as_deref() == Some(canary_live)));
     let live_rcsi = live_graph
         .fixes
         .iter()
@@ -1099,7 +1096,7 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         "an imported deadlock names its database in the fix: {batch_json}"
     );
 
-    // 3. Retained DeadlockEvent::redact_in must clear process.database as well.
+    // 3. A stored deadlock names who took part too.
     let canary_event = "canary_deadlock_event_db";
     let mut event = culprit_protocol::DeadlockEvent {
         position: culprit_model::plan::digest(b"pos"),
@@ -1118,9 +1115,9 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         pattern: DeadlockPattern::Cycle,
     };
     event.redact_in(mssql.spec());
-    assert!(event.processes[0].database.is_none(), "DeadlockEvent::redact_in must clear process.database");
-    let event_json = serde_json::to_string(&event).unwrap();
-    assert!(!event_json.contains(canary_event), "redacted DeadlockEvent leaked db canary: {event_json}");
+    let process = &event.processes[0];
+    assert_eq!((process.database.as_deref(), process.login.as_deref()), (Some(canary_event), Some("sa")));
+    assert_eq!(process.statement.as_deref(), Some("SELECT '?'"));
 }
 
 #[test]
@@ -1310,9 +1307,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let presented_single =
         culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
     let single_json = serde_json::to_string(&presented_single).unwrap();
-    for canary in ["CANARY_WINDOW_VAL", "canary_window_login"] {
-        assert!(!single_json.contains(canary), "redacted window telemetry leaked `{canary}`: {single_json}");
-    }
+    assert!(!single_json.contains("CANARY_WINDOW_VAL") && single_json.contains("canary_window_login"), "{single_json}");
     assert!(
         single_json.contains(&expected_rcsi),
         "window telemetry with classified deadlock must render RCSI SQL as string ({expected_rcsi}): {single_json}"
@@ -1335,9 +1330,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let multi = MultiOwnerWindow { other_engine: POSTGRES, telemetry: telemetry.clone() };
     let presented_multi = culprit_model::present_json_for_owners(&multi, &roster, AdviceDisclosure::Redacted).unwrap();
     let multi_json = serde_json::to_string(&presented_multi).unwrap();
-    for canary in ["CANARY_WINDOW_VAL", "canary_window_login"] {
-        assert!(!multi_json.contains(canary), "multi-owner window leaked `{canary}`: {multi_json}");
-    }
+    assert!(!multi_json.contains("CANARY_WINDOW_VAL") && multi_json.contains("canary_window_login"), "{multi_json}");
     assert!(
         multi_json.contains(&expected_rcsi),
         "multi-owner window must render MSSQL deadlock fix SQL as string ({expected_rcsi}): {multi_json}"
@@ -1532,7 +1525,7 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
     assert_eq!(pg_dl.resources[1].object.as_deref(), Some("canary_pg_db.public.customers"));
     assert_eq!(pg_dl.processes[0].procedure.as_deref(), Some("canary_pg_db.public.fn_checkout"));
     assert_eq!(pg_dl.processes[1].procedure.as_deref(), Some("\"canary_pg_db\".\"public\".\"fn_billing\""));
-    assert!(pg_dl.processes.iter().all(|p| p.database.is_none()));
+    assert!(pg_dl.processes.iter().all(|p| p.database.as_deref() == Some("canary_pg_db")));
     assert_eq!(pg_dl.objects, vec!["canary_pg_db.public.customers", "canary_pg_db.public.orders"]);
     let pg_once = pg_dl.clone();
     culprit_model::deadlock::redact_in(&mut pg_dl, pg.spec());
@@ -1665,7 +1658,7 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
     event.redact_in(mssql.spec());
     assert_eq!(event.resources[0].object.as_deref(), Some("canary_ev_db.dbo.orders"));
     assert_eq!(event.processes[0].procedure.as_deref(), Some("canary_ev_db.dbo.sp_ev"));
-    assert!(event.processes[0].database.is_none());
+    assert_eq!(event.processes[0].database.as_deref(), Some("canary_ev_db"));
     let event_once = event.clone();
     event.redact_in(mssql.spec());
     assert_eq!(event, event_once, "MSSQL DeadlockEvent redaction must be idempotent on pass 2");
@@ -1696,7 +1689,7 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
     mysql_event.redact_in(mysql.spec());
     assert_eq!(mysql_event.resources[0].object.as_deref(), Some("canary_mysql_ev_db.orders"));
     assert_eq!(mysql_event.processes[0].procedure.as_deref(), Some("canary_mysql_ev_db.sp_ev"));
-    assert!(mysql_event.processes[0].database.is_none());
+    assert_eq!(mysql_event.processes[0].database.as_deref(), Some("canary_mysql_ev_db"));
     let mysql_event_once = mysql_event.clone();
     mysql_event.redact_in(mysql.spec());
     assert_eq!(mysql_event, mysql_event_once, "MySQL DeadlockEvent redaction must be idempotent on pass 2");
@@ -2011,7 +2004,7 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
     assert!(unclassified.headline.is_empty(), "redact_in must not classify an unclassified deadlock");
     assert!(unclassified.explanation.is_empty(), "redact_in must not classify an unclassified deadlock");
     assert!(unclassified.fixes.is_empty(), "redact_in must not synthesize fixes on redaction");
-    assert!(unclassified.processes[0].database.is_none());
+    assert_eq!(unclassified.processes[0].database.as_deref(), Some("canary_db"));
     assert_eq!(unclassified.processes[0].procedure.as_deref(), Some("canary_db.dbo.sp_raw"));
     assert_eq!(unclassified.resources[0].object.as_deref(), Some("canary_db.dbo.orders"));
 }
