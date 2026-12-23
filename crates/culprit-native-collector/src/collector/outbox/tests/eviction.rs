@@ -248,7 +248,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(id, contract, vec![]).await.unwrap();
     let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
-    assert_eq!(delivery.next_archive(8).await.unwrap(), [id.clone()]);
+    assert_eq!(delivery.next_archive(8).await.unwrap(), std::slice::from_ref(id));
     delivery.mark_archived(&committed).await.unwrap();
     assert!(delivery.next_archive(1).await.unwrap().is_empty());
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 1, "latest complete baseline stays local");

@@ -253,10 +253,11 @@ async fn an_empty_payload_reads_back_empty_and_the_archive_never_hears_of_it() {
         store.open_object(payload).await.unwrap().read_to_end(&mut bytes).await.unwrap();
         assert!(bytes.is_empty());
     }
-    let memory = blobs.0.lock().unwrap();
-    let asked = memory.objects.keys().chain(memory.reads.keys()).any(|key| key.starts_with("payloads/"));
+    let asked = {
+        let memory = blobs.0.lock().unwrap();
+        memory.objects.keys().chain(memory.reads.keys()).any(|key| key.starts_with("payloads/"))
+    };
     assert!(!asked, "its digest says it all");
-    drop(memory);
     let sha256 = digest(b"rows");
     let lied_about = PayloadObject { object: format!("payloads/{sha256}.ndjson"), sha256, bytes: 0 };
     assert_eq!(failure(store.open_object(&lied_about).await), DeliveryProblem::Integrity);

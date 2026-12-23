@@ -29,7 +29,7 @@ fn pool(databases: usize, other_reads: usize) -> FleetInventory {
         (target.id, target.connection) = (format!("db-{index}"), format!("db-{index}"));
         target.schedules = vec![short("poll", 300, None)];
         for (index, dataset) in datasets.iter().take(other_reads).enumerate() {
-            target.schedules.push(short(format!("other-{index}"), 1_800, Some(dataset.clone())));
+            target.schedules.push(short(format!("other-{index}"), 1_800, Some(*dataset)));
         }
         target
     }));

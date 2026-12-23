@@ -114,7 +114,7 @@ async fn restored_after_a_complete_empty_poll(observation: ActivityObservation) 
     let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &destination).unwrap();
     outbox.recover().await.unwrap();
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
-    assert_eq!(restored.checkpoints[0].episodes, [prior.clone()]);
+    assert_eq!(restored.checkpoints[0].episodes, std::slice::from_ref(&prior));
 
     super::eviction::activity_in_partition(&mut original, "2020-01-01T06:01:00Z", None, partition).await;
     let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();

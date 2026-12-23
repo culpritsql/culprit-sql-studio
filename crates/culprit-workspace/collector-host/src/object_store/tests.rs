@@ -145,7 +145,7 @@ async fn the_first_commit_after_a_crash_writes_the_indexes_that_the_crash_left_o
     }
 
     let store = Store::open(FileObjects::at(&files), contract).await.unwrap();
-    assert_eq!(listed(&store).await, [head.clone()], "the root names it");
+    assert_eq!(listed(&store).await, std::slice::from_ref(head), "the root names it");
     stage_and_commit(&store, &store.acquire().await.unwrap(), Some(head), &second).await.unwrap();
     assert_eq!(saved(), written);
     assert_eq!(listed(&store).await, [head.clone(), second.manifest().range_id.clone()]);
