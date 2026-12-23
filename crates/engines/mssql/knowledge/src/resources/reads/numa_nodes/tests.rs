@@ -1,36 +1,15 @@
-use super::*;
-use crate::read::SqlServerSession;
+use super::{
+    fixture::{layout, row},
+    *,
+};
 use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+    resources::native_fields::MssqlNativeFieldValue,
+    row::{Val, replace, text},
+    session::scripted::FakeRead,
 };
 use culprit_model::native_counters::CounterNature;
-use culprit_mssql_knowledge::resources::native_fields::{MssqlNativeFieldKind, MssqlNativeFieldValue};
-use culprit_mssql_knowledge::resources::numa_nodes::NumaNodeRead;
 use culprit_protocol::SourceShutdown;
-pub(crate) fn layout(kind: MssqlNumaNodeKind) -> Vec<Rec> {
-    crate::native_counter_fields::all_columns(kind.fields())
-}
-pub(crate) fn row(kind: MssqlNumaNodeKind) -> Rec {
-    Rec::of(
-        &kind
-            .fields()
-            .iter()
-            .map(|field| {
-                (
-                    field.name,
-                    match field.kind {
-                        MssqlNativeFieldKind::TextProperty => Val::Text("ONLINE DAC".into()),
-                        MssqlNativeFieldKind::BooleanProperty => Val::Bool(false),
-                        MssqlNativeFieldKind::Identity => Val::Int(0),
-                        MssqlNativeFieldKind::IntegerProperty if field.name.ends_with("mask") => Val::Int(i64::MIN),
-                        _ => Val::Int(17),
-                    },
-                )
-            })
-            .collect::<Vec<_>>(),
-    )
-}
+
 #[tokio::test]
 async fn both_native_populations_use_two_fixed_reads_with_exact_units_signed_masks_and_no_cross_population_join() {
     for kind in MssqlNumaNodeKind::ALL {
@@ -57,7 +36,7 @@ async fn both_native_populations_use_two_fixed_reads_with_exact_units_signed_mas
 async fn absent_columns_native_nulls_and_zero_remain_distinct_and_never_trigger_a_second_reader() {
     let kind = MssqlNumaNodeKind::Memory;
     let mut columns = layout(kind);
-    columns.retain(|row| crate::read::text(row, "name").unwrap() != "target_kb");
+    columns.retain(|row| text(row, "name").unwrap() != "target_kb");
     let native = replace(
         &row(kind),
         &[("target_kb", Val::Null), ("pages_kb", Val::Null), ("locked_page_allocations_kb", Val::Int(0))],
@@ -80,7 +59,7 @@ async fn missing_native_identity_duplicate_ids_overflow_and_malformed_values_ref
         let mut rows = vec![row(kind)];
         let limit = if change == "duplicate" { 2 } else { 1 };
         match change {
-            "identity-layout" => columns.retain(|row| crate::read::text(row, "name").unwrap() != "node_id"),
+            "identity-layout" => columns.retain(|row| text(row, "name").unwrap() != "node_id"),
             "duplicate" | "overflow" => rows.push(row(kind)),
             "negative-count" => rows[0] = replace(&rows[0], &[("cpu_count", Val::Int(-1))]),
             _ => rows[0] = replace(&rows[0], &[("active_worker_count", Val::Float(1.5))]),

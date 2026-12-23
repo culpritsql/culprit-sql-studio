@@ -19,5 +19,5 @@ pub(crate) mod tests;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) fn fixture_columns() -> Vec<crate::value::Rec> {
-    crate::native_counter_fields::all_columns(MSSQL_SCHEDULER_FIELDS)
+    culprit_mssql_knowledge::catalog::reads::native_counter_fields::fixture::all_columns(MSSQL_SCHEDULER_FIELDS)
 }

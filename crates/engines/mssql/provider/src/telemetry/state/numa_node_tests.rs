@@ -26,11 +26,14 @@ fn replies(deny_cpu: bool, changed: bool, final_at: &str) -> FakeRead {
     if deny_cpu {
         replies.push(Err(crate::read::ReadError::Source(Error::new(ErrorCode::PermissionDenied, "fixture denial"))))
     } else {
-        replies.extend([Ok(crate::numa_nodes::tests::layout(cpu)), Ok(vec![crate::numa_nodes::tests::row(cpu)])]);
+        replies.extend([
+            Ok(culprit_mssql_knowledge::resources::reads::numa_nodes::fixture::layout(cpu)),
+            Ok(vec![culprit_mssql_knowledge::resources::reads::numa_nodes::fixture::row(cpu)]),
+        ]);
     }
     replies.extend([
-        Ok(crate::numa_nodes::tests::layout(memory)),
-        Ok(vec![crate::numa_nodes::tests::row(memory)]),
+        Ok(culprit_mssql_knowledge::resources::reads::numa_nodes::fixture::layout(memory)),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::numa_nodes::fixture::row(memory)]),
         Ok(vec![super::tests::clock(false, "2020-01-01T06:02:01Z")]),
         Ok(vec![replace(
             &metadata(),

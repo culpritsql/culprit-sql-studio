@@ -22,3 +22,6 @@ pub async fn read<R: SqlServerSession>(
         .map_err(ReadError::into_error)?;
     NativeFieldLayout::from_catalog(object, fields, rows.into_iter())
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;

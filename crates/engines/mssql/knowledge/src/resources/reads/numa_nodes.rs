@@ -43,3 +43,8 @@ pub async fn read<R: SqlServerSession>(
         })
         .collect()
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;
