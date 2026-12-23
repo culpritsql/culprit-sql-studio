@@ -55,12 +55,9 @@ fn classify_wait_name(native_type: &str) -> Option<WaitClass> {
         wait if is_lock_wait_type(wait) => WaitClass::Lock,
         wait if wait.starts_with("PAGEIOLATCH") || wait.starts_with("BACKUPIO") => WaitClass::Io,
         wait if wait.starts_with("PAGELATCH") || wait.starts_with("LATCH_") => WaitClass::Latch,
-        wait if wait.contains("LOG_RATE_GOVERNOR")
-            || wait.starts_with("LOGBUFFER")
-            || wait.starts_with("HADR_SYNC_COMMIT") =>
-        {
-            WaitClass::Log
-        }
+        // Query Store files these under "Log Rate Governor". A wait has one name, wherever it was read.
+        wait if wait.contains("LOG_RATE_GOVERNOR") => WaitClass::LogGovernance,
+        wait if wait.starts_with("LOGBUFFER") || wait.starts_with("HADR_SYNC_COMMIT") => WaitClass::Log,
         // Resource Governor uses an idle consumer to enforce the pool's CPU cap.
         "RESOURCE_GOVERNOR" | "RESOURCE_GOVERNOR_IDLE" => WaitClass::Cpu,
         "BPSORT" | "HTBUILD" | "HTBUILD_AGG" | "HTBUILD_JOIN" | "HTDELETE" | "HTDELETE_AGG" | "HTDELETE_JOIN"
