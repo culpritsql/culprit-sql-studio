@@ -21,7 +21,7 @@ pub type ActivityRecord = shared::ActivityRecord<Row>;
 
 pub mod blocking;
 pub mod transaction_metadata;
-pub use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unqualified_owner_ids};
+pub use blocking::{BlockingReadOptions, LockProjection, blockers, observe_blocking, unresolved_owners};
 
 pub fn project(record: &ActivityRecord) -> culprit_protocol::Session {
     shared::project(record, culprit_model::sql::leading_keyword)

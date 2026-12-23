@@ -22,7 +22,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::PlanView;
-use culprit_protocol::SessionActionRequest;
+use culprit_protocol::{ActivityWaitOwner, SessionActionRequest};
 use culprit_protocol::{SessionActionOutcome, SessionActionTarget};
 
 mod live_evidence;
@@ -834,18 +834,21 @@ impl Execution<'_> {
                 for lock in &locks {
                     live_evidence::require_lock_owner(lock, owner)?;
                 }
-                let unqualified_owners = live
-                    .activity_census
-                    .iter()
-                    .flat_map(|read| &read.observations)
-                    .filter(|row| !row.has_session_generation_authority_for_profile(engine.spec()))
-                    .map(|row| {
+                let observed = live.activity_census.iter().flat_map(|read| &read.observations);
+                let unresolved = observed
+                    .flat_map(|row| {
                         let session = &row.key.session;
-                        engine.spec().live_session_id(&session.id, &session.generation)
+                        let unmatched = (!row.has_session_generation_authority_for_profile(engine.spec())).then(|| {
+                            let id = engine.spec().live_session_id(&session.id, &session.generation);
+                            ActivityWaitOwner::Session { id, generation: None }
+                        });
+                        let transactions = row.wait.iter().flat_map(|wait| &wait.owners);
+                        let transactions =
+                            transactions.filter(|owner| matches!(owner, ActivityWaitOwner::Transaction { .. }));
+                        unmatched.into_iter().chain(transactions.cloned())
                     })
                     .collect::<Vec<_>>();
-                live.blocking =
-                    culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &locks, &unqualified_owners);
+                live.blocking = culprit_core::blocking::analyze_in(engine.spec(), &live.sessions, &locks, &unresolved);
             }
             self.connections.require_current_route(route)?;
             if route.stored.environment.is_production() {

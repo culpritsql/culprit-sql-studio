@@ -299,7 +299,7 @@ impl Fixture {
             roster.require(&culprit_postgres_portable::ID).unwrap().spec(),
             &sessions,
             &blocked.locks.iter().cloned().map(culprit_core::facts::postgres::bind_backend_lock).collect::<Vec<_>>(),
-            &unqualified_owner_ids(&blocked),
+            &unresolved_owners(&blocked),
         )
         .unwrap();
         assert_eq!(blocking.waiting, 1);

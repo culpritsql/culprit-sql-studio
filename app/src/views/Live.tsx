@@ -91,6 +91,8 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
   const sessions = state?.sessions ?? [];
   const chains = state?.blocking?.chains ?? [];
   const heads = new Set(chains.map((chain) => chain.head));
+  // Someone waits for a lock, and the read couldn't say who holds it: not the same as nobody waiting.
+  const unnamedBlocker = chains.length === 0 && sessions.some((s) => s.waiting_on_lock);
   // The engine's own classification, made in the backend; never read from the native state text.
   const idleInTransaction = new Set(state?.idle_in_transaction ?? []);
   const visible = sessions.filter((s) => showIdle || !census.isIdle(s) || s.blocked_by || heads.has(s.id));
@@ -164,9 +166,9 @@ function LiveSessions({ owner }: { owner: ConnectionInfo }) {
           onLocate={locate}
         />
       ) : (
-        <div className="live-calm good">
-          <span className="pulse" aria-hidden />{" "}
-          {state?.sessions.some((s) => s.waiting_on_lock)
+        <div className={`live-calm ${unnamedBlocker ? "" : "good"}`}>
+          <span className={unnamedBlocker ? "sev medium" : "pulse"} aria-hidden />{" "}
+          {unnamedBlocker
             ? t("ui.live.lock_waits")
             : state?.notes?.length
               ? t("ui.live.limited")

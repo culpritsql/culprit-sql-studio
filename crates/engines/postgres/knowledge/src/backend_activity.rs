@@ -193,10 +193,15 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
             .facts
             .as_ref()
             .and_then(|facts| facts.wait.as_ref())
-            .and_then(|wait| wait.owners.first())
-            .and_then(|owner| match owner {
-                ActivityWaitOwner::Session { id, .. } => Some(id.clone()),
-                _ => None,
+            .and_then(|wait| {
+                let mut owners = wait.owners.iter();
+                let session = owners.clone().find(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
+                session.or_else(|| owners.find(|owner| owner.is_blocker()))
+            })
+            .map(|owner| match owner {
+                ActivityWaitOwner::Session { id: native_id, .. }
+                | ActivityWaitOwner::Transaction { native_id, .. }
+                | ActivityWaitOwner::Unknown { native_id, .. } => native_id.clone(),
             }),
         elapsed_ms: number(if active { "elapsed_ms" } else { "idle_ms" }),
         transaction_ms: number("transaction_ms"),
@@ -217,7 +222,7 @@ pub fn project(record: &ActivityRecord<impl NativeRow>, leading_keyword: fn(&str
 pub struct LiveSessions {
     pub taken_at: String,
     pub sessions: Vec<Session>,
-    pub unqualified_owners: Vec<String>,
+    pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub locks: Vec<LockWait<PostgresLockPoint>>,
     pub session_actions: Vec<culprit_model::SessionAction>,
 }

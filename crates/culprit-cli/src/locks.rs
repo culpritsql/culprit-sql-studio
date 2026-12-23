@@ -260,6 +260,7 @@ mod tests {
         deadlock::{Deadlock, DeadlockReport},
         t,
     };
+    use culprit_protocol::ActivityWaitOwner;
 
     use super::*;
 
@@ -323,7 +324,7 @@ mod tests {
         assert_eq!(report_count_line(&report), "No deadlocks in the last 24 hours.");
     }
 
-    fn blocking_live(unqualified: &[String]) -> LiveState {
+    fn blocking_live(unresolved: &[ActivityWaitOwner]) -> LiveState {
         let sessions: Vec<culprit_protocol::Session> = serde_json::from_value(json!([
             {"id":"20","state":"active","sql":"SELECT original_head","application":"original-owner-program","user":"original-owner-login","host":"original-owner-host"},
             {"id":"10","state":"active","blocked_by":"20","waiting_on_lock":true,"sql":"SELECT waiting_request","wait_ms":5000.0}
@@ -335,7 +336,7 @@ mod tests {
                 .spec(),
             &sessions,
             &[],
-            unqualified,
+            unresolved,
         );
         LiveState {
             idle_in_transaction: Vec::new(),
@@ -370,7 +371,7 @@ mod tests {
 
     #[test]
     fn an_unqualified_blocker_keeps_topology_without_its_independent_client_or_sql() {
-        let live = blocking_live(&["20".into()]);
+        let live = blocking_live(&[ActivityWaitOwner::Session { id: "20".into(), generation: None }]);
         let response = blocking_json(&live);
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"][0]["tree"]["session"], "20");

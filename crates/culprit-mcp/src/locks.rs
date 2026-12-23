@@ -468,7 +468,7 @@ mod tests {
                 .spec(),
             &live.sessions,
             &[],
-            &["20".into()],
+            &[culprit_protocol::ActivityWaitOwner::Session { id: "20".into(), generation: None }],
         );
         let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
         let middle = &response["chains"][0]["tree"]["blocks"][0];

@@ -55,3 +55,24 @@ test("Live counts waiting sessions and marks the blocker from the chains, not fr
   await expect(page.locator('tr[data-session="20"]')).toContainText(mark);
   await expect(page.locator('tr[data-session="30"]')).not.toContainText(mark);
 });
+
+test("A blocker that isn't a session, or that nobody could name, never reads as a quiet server", async ({ page }) => {
+  const live = blockingEvidence();
+  const chain = live.blocking!.chains[0]!;
+  live.blocking!.waiting = 1;
+  chain.head = "0";
+  chain.headline = "Prepared-transaction ownership is reported for 1 blocked session";
+  chain.tree = { ...chain.tree, session: "0", context: null, owner: { kind: "transaction", native_id: "0", owner: "prepared" } };
+  await showLiveActions(page, live);
+  await expect(page.locator(".block-card")).toContainText(chain.headline);
+  await expect(page.locator(".tab-count.warn")).toHaveText("1 waiting");
+
+  live.blocking = null;
+  for (const session of live.sessions) session.blocked_by = null;
+  expect(live.sessions.some((session) => session.waiting_on_lock)).toBe(true);
+  await showLiveActions(page, live);
+  const calm = page.locator(".live-calm");
+  await expect(calm).toContainText(english["ui.live.lock_waits"]);
+  await expect(calm).not.toContainText(english["ui.live.no_blocking"]);
+  await expect(calm).not.toHaveClass(/good/);
+});

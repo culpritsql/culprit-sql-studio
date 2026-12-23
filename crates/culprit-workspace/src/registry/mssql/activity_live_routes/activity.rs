@@ -288,6 +288,24 @@ async fn bound_live_projects_current_prior_quiet_page_waits_and_detail_notes() {
     assert_eq!(trace.close_count(), 1);
 }
 
+/// SQL Server uses ids below zero for an owner that isn't a session. The live row names every owner that blocks, so what
+/// Live counts from its rows can't miss a wait that the census saw.
+#[tokio::test]
+async fn the_live_row_names_a_blocker_exactly_when_the_census_has_one() {
+    for (id, blocks) in [(-2, true), (-3, true), (-4, false), (-5, false), (-6, false)] {
+        let row = replace(&azure_row(42), &[("blocking_session_id", Val::Int(id)), ("blocker_generation", Val::Null)]);
+        let replies = vec![Ok(vec![row]), Ok(vec![details(42, "SELECT id FROM dbo.orders")])];
+        let production = culprit_model::Environment::Production;
+        let (driver, _) =
+            scripted::provider_in_environment("fixture.invalid", 1433, production, Some(1), replies).unwrap();
+        let live = MssqlBinding(driver).live().await.unwrap();
+        let census = live.activity_census.unwrap();
+        let owners = &census.observations[0].wait.as_ref().unwrap().owners;
+        assert_eq!((owners.len(), owners[0].is_blocker()), (1, blocks), "{id}");
+        assert_eq!(live.sessions[0].blocked_by, blocks.then(|| id.to_string()), "{id}");
+    }
+}
+
 #[tokio::test]
 async fn bound_activity_census_preserves_selection_mars_and_idle_connection_evidence() {
     let other =

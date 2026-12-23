@@ -9,15 +9,26 @@ use culprit_protocol::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// `unresolved` holds the owners that no row of `sessions` describes: a session whose row may be an older one with the
+/// same id, or a transaction without a session.
 pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
     classifier: &C,
     sessions: &[Session],
     locks: &[LockWait<Native>],
-    unqualified_owner_ids: &[String],
+    unresolved: &[ActivityWaitOwner],
 ) -> Option<Blocking<Native>> {
     let mut contexts = unique_by_session(sessions.iter().map(|row| (row.id.as_str(), row)));
-    for id in unqualified_owner_ids {
-        contexts.remove(id.as_str());
+    let mut owners = HashMap::new();
+    for owner in unresolved {
+        match owner {
+            ActivityWaitOwner::Session { id, .. } => {
+                contexts.remove(id.as_str());
+            }
+            ActivityWaitOwner::Transaction { native_id, .. } => {
+                owners.insert(native_id.as_str(), owner);
+            }
+            ActivityWaitOwner::Unknown { .. } => {}
+        }
     }
     // A lock is independent evidence. Ambiguous resources lose only the object
     // and lock details, never the observed wait edges or a qualified session.
@@ -28,7 +39,7 @@ pub fn analyze_graph_in<Native: Clone, C: BlockingClassifier + ?Sized>(
             children.entry(blocker).or_default().insert(&s.id);
         }
     }
-    Graph { children, contexts, lock_of, owners: HashMap::new() }.render(classifier)
+    Graph { children, contexts, lock_of, owners }.render(classifier)
 }
 
 pub(super) struct Graph<'a, Native> {
@@ -257,7 +268,7 @@ mod tests {
     use crate::blocking::made_up_engine::{ENGINE, MadeUpEngine};
     use culprit_model::{dialect::MaintenanceKind, reports::dashboard::TileStatus};
     use culprit_protocol::{
-        Session,
+        ActivityWaitOwner, Session, TransactionWaitOwner,
         activity::LockWait,
         blocking::{Blocking, HeadKind},
     };
@@ -298,8 +309,13 @@ mod tests {
         session(id, "waiting", Some(blocker), Some("CUSTOM_READ_LOCK"))
     }
 
-    fn analyze(sessions: &[Session], locks: &[LockWait<()>], unqualified: &[String]) -> Option<Blocking<()>> {
-        analyze_graph_in(&ENGINE, sessions, locks, unqualified)
+    fn analyze(sessions: &[Session], locks: &[LockWait<()>], unresolved: &[ActivityWaitOwner]) -> Option<Blocking<()>> {
+        analyze_graph_in(&ENGINE, sessions, locks, unresolved)
+    }
+
+    /// A session the engine named as the owner, and whose row can't be proven to be the same session.
+    fn unmatched(id: &str) -> ActivityWaitOwner {
+        ActivityWaitOwner::Session { id: id.into(), generation: None }
     }
 
     fn table_lock(waiter: &str, object: &str) -> LockWait<()> {
@@ -323,7 +339,7 @@ mod tests {
             assert_eq!(graph, expected);
             locks.reverse();
         }
-        let one = analyze_graph_in(&ENGINE, &sessions, &locks[..1], &["2".into()]).unwrap();
+        let one = analyze_graph_in(&ENGINE, &sessions, &locks[..1], &[unmatched("2")]).unwrap();
         assert_eq!(one.chains[0].lock.as_ref(), Some(&locks[0]));
         assert!(one.chains[0].tree.children[0].context.is_none());
     }
@@ -485,6 +501,21 @@ mod tests {
         assert_eq!(b.chains[0].waiters, 1);
     }
 
+    /// SQL Server reports these owners as sessions -2 and -3, PostgreSQL a prepared transaction as session 0. None of
+    /// them is a session, and whoever waits for one is blocked all the same.
+    #[test]
+    fn a_transaction_without_a_session_still_blocks_and_is_not_called_a_session() {
+        for owner in [TransactionWaitOwner::Prepared, TransactionWaitOwner::Orphaned, TransactionWaitOwner::Recovery] {
+            let unresolved = [ActivityWaitOwner::Transaction { native_id: "0".into(), owner }];
+            let blocking = analyze(&[waiter("10", "0"), waiter("11", "10")], &[], &unresolved).unwrap();
+            let chain = &blocking.chains[0];
+            assert_eq!((blocking.waiting, blocking.chains.len(), chain.waiters), (2, 1, 2));
+            assert_eq!(chain.tree.owner.as_ref(), Some(&unresolved[0]));
+            assert!(!chain.headline.contains("ession 0"), "{}", chain.headline);
+            assert!(chain.headline.to_lowercase().contains("transaction"), "{}", chain.headline);
+        }
+    }
+
     #[test]
     fn an_unqualified_owner_who_is_also_waiting_keeps_every_topology_edge() {
         let mut intermediate = waiter("20", "30");
@@ -495,7 +526,7 @@ mod tests {
         let sessions = [waiter("10", "20"), intermediate, session("30", "parked", None, None)];
         let locks = [table_lock("10", "shop.orders"), table_lock("20", "shop.orders")];
         let known = analyze(&sessions, &locks, &[]).unwrap();
-        let qualified = analyze(&sessions, &locks, &["20".into()]).unwrap();
+        let qualified = analyze(&sessions, &locks, &[unmatched("20")]).unwrap();
         assert_eq!(qualified.waiting, 2);
         assert_eq!(qualified.chains.len(), 1);
         let chain = &qualified.chains[0];
@@ -528,7 +559,7 @@ mod tests {
         let sessions = [old, waiter("20", "10")];
         let locks = [table_lock("10", "shop.orders"), table_lock("20", "shop.orders")];
         let known = analyze(&sessions, &locks, &[]).unwrap();
-        let qualified = analyze(&sessions, &locks, &["10".into()]).unwrap();
+        let qualified = analyze(&sessions, &locks, &[unmatched("10")]).unwrap();
         assert_eq!(qualified.waiting, known.waiting);
         assert_eq!(qualified.chains.len(), known.chains.len());
         let chain = &qualified.chains[0];

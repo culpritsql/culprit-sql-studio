@@ -44,16 +44,15 @@ struct OwnerContext {
 }
 type Edges = BTreeMap<u32, BTreeSet<u32>>;
 
-pub fn unqualified_owner_ids(frame: &ActivityFrame) -> Vec<String> {
+/// The owners that no row of `frame` describes: a session it couldn't match, or a prepared transaction.
+pub fn unresolved_owners(frame: &ActivityFrame) -> Vec<ActivityWaitOwner> {
     frame
         .records
         .iter()
         .filter_map(|record| record.facts.as_ref())
         .flat_map(|facts| facts.wait.iter().flat_map(|wait| &wait.owners))
-        .filter_map(|owner| match owner {
-            ActivityWaitOwner::Session { id, generation: None } => Some(id.clone()),
-            _ => None,
-        })
+        .filter(|owner| owner.session().is_none())
+        .cloned()
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()

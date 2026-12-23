@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use culprit_protocol::Session;
+use culprit_protocol::{ActivityWaitOwner, Session};
 mod activity;
 mod metadata_queue;
 mod native_lock;
@@ -28,9 +28,9 @@ pub fn analyze_in(
     profile: &culprit_model::Profile,
     sessions: &[Session],
     locks: &[LockWait],
-    unqualified_owner_ids: &[String],
+    unresolved: &[ActivityWaitOwner],
 ) -> Option<Blocking> {
-    culprit_checks::blocking::analyze_graph_in(profile, sessions, locks, unqualified_owner_ids)
+    culprit_checks::blocking::analyze_graph_in(profile, sessions, locks, unresolved)
 }
 
 #[cfg(test)]
