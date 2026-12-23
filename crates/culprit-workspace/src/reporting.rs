@@ -157,6 +157,18 @@ impl crate::Workspace {
         report
     }
 
+    /// A saved report as the app's window receives it. Nothing is hidden from the person at this computer.
+    pub fn report_for_app(
+        &self,
+        alias: &str,
+        preference_scope: &str,
+        target: ReportTarget<'_>,
+    ) -> Result<Option<culprit_model::PresentedJson>> {
+        self.report_for_target(alias, preference_scope, target)?
+            .map(|report| present_report_for_app(self.roster(), report))
+            .transpose()
+    }
+
     pub fn require_local_saved_report(&self, alias: &str) -> Result<LocalSavedReport<'_>> {
         self.local_saved_report(alias)?.ok_or_else(|| crate::store::connection_not_found(alias))
     }
@@ -579,6 +591,16 @@ impl Reports<'_> {
         self.select_from_saved_file(&path, name, row.as_ref(), select)
     }
 
+    /// The brief the app copies for a coding agent. `culprit show` and MCP print the same one, as far as they may.
+    pub fn finding_brief(&self, name: &str, report_id: &str, finding_id: &str) -> Result<String> {
+        let (report, at) = self.select_at(name, report_id, |report| {
+            report.finding_index(finding_id).ok_or_else(|| {
+                Error::not_found(culprit_model::message!("engine.brief.no_finding", id = finding_id.to_owned()))
+            })
+        })?;
+        culprit_core::analysis::agent_brief_in(&resolve_report(&report, self.roster)?, &report.findings[at])
+    }
+
     pub(crate) fn latest_comparison_report(&self, route: &crate::connection::SavedRoute) -> Result<Option<Report>> {
         let directory = self.paths.reports_dir(&route.stored.id);
         let Some(summary) = reports::latest_plan_summary(&directory)? else { return Ok(None) };
@@ -994,6 +1016,13 @@ fn require_same_drift_engine(
         )));
     }
     Ok(())
+}
+
+pub fn present_report_for_app(roster: &Roster, report: Report) -> Result<culprit_model::PresentedJson> {
+    let display = report_for_ui(report)?;
+    let owner = resolve_report(&display, roster)?.snapshot().engine();
+    culprit_model::present_json_for_engine(&display, owner, roster, culprit_model::AdviceDisclosure::Granted)
+        .map(culprit_model::PresentedJson)
 }
 
 /// Strip replay evidence and raw plan XML/JSON and pre-render population labels for UI transport (`D10`).

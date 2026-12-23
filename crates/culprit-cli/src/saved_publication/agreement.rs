@@ -9,7 +9,7 @@
 use super::SavedWorkspace;
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_model::disclosure::{QueryAccess, SqlDisclosure};
-use culprit_model::{AdviceDisclosure, EngineId, format, present_json_for_engine};
+use culprit_model::{EngineId, format};
 use culprit_workspace::presentation::records::{self, QueryDetail};
 use culprit_workspace::{AgentAccess, NewConnection, ReportTarget, Workspace};
 use serde_json::{Value, json};
@@ -214,20 +214,10 @@ impl QueryAccess for EveryStatement {
     }
 }
 
-/// What the app's window receives of the latest scan, by the calls its `latest_report` command makes.
+/// What the app's window receives of the latest scan.
 fn app_record(ws: &Workspace) -> Value {
     let scope = ws.connections().get("demo").unwrap().preference_scope;
-    let report = ws.report_for_target("demo", &scope, ReportTarget::Latest(Default::default())).unwrap().unwrap();
-    let owner = ws.roster().require(&report.snapshot.server.engine).unwrap();
-    present_json_for_engine(&report, owner, ws.roster(), AdviceDisclosure::Granted).unwrap()
-}
-
-/// The brief the app copies for a coding agent, by the calls its `brief` command makes.
-fn app_brief(ws: &Workspace, report_id: &str, finding: &str) -> String {
-    let (report, at) =
-        ws.reports().select_at("demo", report_id, |report| Ok(report.finding_index(finding).unwrap())).unwrap();
-    let admitted = culprit_workspace::resolve_report(&report, ws.roster()).unwrap();
-    culprit_core::analysis::agent_brief_in(&admitted, &report.findings[at]).unwrap()
+    ws.report_for_app("demo", &scope, ReportTarget::Latest(Default::default())).unwrap().unwrap().0
 }
 
 /// Masking hides words and may leave something out. It never states another number and never adds a fact.
@@ -367,7 +357,10 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
             let finding = report["findings"].as_array().unwrap().iter().find(about_a_query).unwrap()["id"].clone();
             let finding = finding.as_str().unwrap();
             let (policy, brief) = if original {
-                (SqlDisclosure::at_publication(engine, &EveryStatement), app_brief(&ws, &saved.snapshot.id, finding))
+                (
+                    SqlDisclosure::at_publication(engine, &EveryStatement),
+                    ws.reports().finding_brief("demo", &saved.snapshot.id, finding).unwrap(),
+                )
             } else {
                 let text = workspace.publish(&["--format", "text", "show", "demo", finding]).await;
                 (SqlDisclosure::redacted(engine), text)

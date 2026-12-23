@@ -147,11 +147,11 @@ pub use event_context::Timeline;
 pub use execution::validate_dashboard_live;
 pub use execution::{Execution, PreparedDashboard, PreparedLive, PreparedPlan, QueryPlanRequest};
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::report_for_ui;
 pub use reporting::{
     DigestOptions, LocalSavedReport, ReportOptions, ReportSelection, ReportTarget, Reports, resolve_report,
     resolve_snapshot,
 };
+pub use reporting::{present_report_for_app, report_for_ui};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
