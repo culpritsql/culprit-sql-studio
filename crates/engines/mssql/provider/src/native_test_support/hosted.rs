@@ -74,7 +74,7 @@ pub mod scripted {
         culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()
     }
     pub fn demo_workload() -> culprit_mssql_knowledge::scan_workload::Workload {
-        crate::workload::demo_workload()
+        culprit_mssql_knowledge::query_store::reads::workload::history::fixture::demo_workload()
     }
     pub fn record_read_error_metrics(
         sql: &str,

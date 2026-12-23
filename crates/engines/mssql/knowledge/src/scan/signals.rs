@@ -335,3 +335,12 @@ async fn files(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
+mod compilation_tests;
+
+#[cfg(test)]
+mod signals_tests;

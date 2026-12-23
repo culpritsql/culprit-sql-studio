@@ -118,7 +118,7 @@ mod tests {
     }
 
     fn cache_result(coverage: culprit_model::Coverage, plan_errors: usize) -> crate::workload::WorkloadResult {
-        let mut workload = crate::workload::demo_workload();
+        let mut workload = culprit_mssql_knowledge::query_store::reads::workload::history::fixture::demo_workload();
         workload.kind = Some(culprit_model::WorkloadKind::PlanCache);
         assert!(!workload.queries.is_empty(), "the regression must preserve a real populated workload");
         crate::workload::WorkloadResult {

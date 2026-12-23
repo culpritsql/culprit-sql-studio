@@ -3,7 +3,5 @@
 mod statement;
 #[cfg(test)]
 pub(crate) use culprit_mssql_knowledge::query_store::compilation::Compilation;
-#[cfg(test)]
-pub(crate) use culprit_mssql_knowledge::query_store::reads::statement::CompilationStatement;
 
 pub(crate) use culprit_mssql_knowledge::query_store::reads::costs::*;

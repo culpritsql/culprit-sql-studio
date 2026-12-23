@@ -1,61 +1,18 @@
-use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::{Rec, Val},
+use super::fixture::{
+    collect_query_compilations, compilation_identities, compilation_reader, database_compilation_row,
+    query_without_costs, unpartitioned_participants,
 };
-
-pub(super) fn query_without_costs() -> QueryStat {
-    let mut query = crate::workload::demo_workload().queries.remove(0);
-    query.id = "3".into();
-    query.costs = None;
-    query
-}
-
-pub(crate) fn database_compilation_row() -> Rec {
-    Rec::of(&[
-        ("compiles", Val::Float(5.0)),
-        ("compile_ms", Val::Float(6000.0)),
-        ("first_compile", Val::Text("2020-01-01T06:00:00Z".into())),
-        ("last_compile", Val::Text("2020-01-01T06:01:00Z".into())),
-    ])
-}
-
-pub(super) fn compilation_identities() -> HashMap<String, NativeQueryIdentity> {
-    let identity = crate::query_store::decode::query_identity(
-        &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
-    )
-    .unwrap();
-    [(identity.query_id.clone(), identity)].into()
-}
-
-pub(super) fn compilation_reader<R: NativeRead>(io: R) -> Reader<R> {
-    Reader::with_test_layout(io, &crate::query_store::window_sql::tests::layout_row()).unwrap()
-}
-
-pub(super) fn unpartitioned_participants<'a>(
-    queries: &'a mut [QueryStat],
-    identities: &'a HashMap<String, NativeQueryIdentity>,
-) -> Vec<QueryParticipant<'a>> {
-    queries
-        .iter_mut()
-        .map(|query| {
-            let identity = identities.get(&query.id);
-            QueryParticipant {
-                query,
-                identity,
-                compilation_statement: None,
-                kind: Some(WorkloadKind::IntervalHistory),
-                runtime_scope: QueryStoreScope::Local,
-            }
-        })
-        .collect()
-}
+use super::*;
+use crate::resources::scan_pressure::signals::connection_reuse_signals;
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use culprit_model::SignalScope;
 
 #[tokio::test]
 async fn query_compilation_is_independent_and_never_survives_unconfirmed_native_shutdown() {
     for shutdown in [culprit_protocol::SourceShutdown::Quiescent, culprit_protocol::SourceShutdown::Unconfirmed] {
         let mut io = FakeRead::new(vec![
-            Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()]),
+            Ok(vec![crate::query_store::reads::fixture::compilation_row()]),
             Ok(vec![database_compilation_row()]),
         ]);
         io.shutdown = shutdown;
@@ -87,7 +44,7 @@ async fn query_compilation_is_independent_and_never_survives_unconfirmed_native_
 #[test]
 fn only_compiles_wholly_in_the_selected_period_are_compared_with_its_runs() {
     let c = Compilation::decode(&replace(
-        &culprit_mssql_knowledge::query_store::reads::fixture::compilation_row(),
+        &crate::query_store::reads::fixture::compilation_row(),
         &[
             ("count_compiles", Val::Int(1500)),
             ("avg_compile_duration", Val::Float(20_000.0)),
@@ -118,9 +75,9 @@ fn same_read_pool_reuse_is_independent_of_unknown_lifetime_and_shared_counters_a
     assert!(connection_reuse_signals(Some(1000.0), None, false).is_empty());
 }
 fn projected_table() -> ProjectedTable {
-    crate::tables::decode(
-        &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
-        &crate::tables::Layout::new(true),
+    crate::catalog::reads::tables::decode(
+        &crate::catalog::reads::tables::fixture::row(),
+        &crate::catalog::reads::tables::Layout::new(true),
     )
     .unwrap()
     .into_table_stat()
@@ -128,7 +85,8 @@ fn projected_table() -> ProjectedTable {
 }
 #[tokio::test]
 async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage() {
-    use crate::{read::ReadError, resources::test_support::FakeRead};
+    use crate::session::ReadError;
+    use crate::session::scripted::FakeRead;
     for failed_read in [1, 2] {
         let mut tables = vec![projected_table()];
         let table_count = tables.len();
@@ -151,7 +109,7 @@ async fn failed_table_detail_reads_preserve_tables_and_report_partial_coverage()
 }
 #[tokio::test]
 async fn trigger_metadata_uses_exact_native_names_and_preserves_colons() {
-    use crate::resources::test_support::FakeRead;
+    use crate::session::scripted::FakeRead;
     let mut upper = projected_table();
     upper.row.schema = "dbo".into();
     upper.row.name = "Items".into();
@@ -159,8 +117,7 @@ async fn trigger_metadata_uses_exact_native_names_and_preserves_colons() {
     let mut lower = upper.clone();
     lower.row.name = "items".into();
     let mut tables = vec![upper, lower];
-    let mut reader =
-        FakeRead::new(vec![Ok(vec![culprit_mssql_knowledge::catalog::reads::triggers::fixture::row()]), Ok(vec![])]);
+    let mut reader = FakeRead::new(vec![Ok(vec![crate::catalog::reads::triggers::fixture::row()]), Ok(vec![])]);
     let mut coverage = Coverage::default();
     coverage.completed(&sources::TABLES, 2);
     attach_table_metadata(&mut reader, &mut tables, &mut coverage).await;

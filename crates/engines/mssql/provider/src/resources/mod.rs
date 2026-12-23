@@ -1,6 +1,4 @@
 //! Driver bindings and fixtures for declared resource reads.
-#[cfg(test)]
-mod admission;
 pub(crate) mod managed_instance;
 #[cfg(any(test, feature = "native-test-support"))]
 pub(crate) mod pool;

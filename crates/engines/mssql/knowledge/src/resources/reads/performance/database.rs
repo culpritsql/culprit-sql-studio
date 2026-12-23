@@ -15,6 +15,9 @@ use culprit_model::native_counters::NativeCounterSet;
 use culprit_model::time::canonical_time;
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+
 pub fn query(limit: usize) -> Result<String> {
     let profile = &PROFILE;
     let counters =
@@ -162,3 +165,6 @@ pub(super) fn captured(
         resource_governor_complete: true,
     })
 }
+
+#[cfg(test)]
+mod tests;

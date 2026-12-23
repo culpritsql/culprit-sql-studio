@@ -1,29 +1,31 @@
+use super::fixture::{authority, frame, frames};
 use super::*;
-use crate::{
-    instance::test_support::{epoch, metadata},
-    read::ReadResult,
-    resources::test_support::{FakeRead, replace},
-    value::Val,
-};
+use crate::instance::fixture::{epoch, metadata};
+use crate::resources::performance::{CounterRead, counter_query};
+use crate::row::{Val, replace};
+use crate::session::scripted::FakeRead;
+use crate::session::{ReadResult, SqlServerSession};
 use culprit_model::measurement::CounterUnit;
-use culprit_mssql_knowledge::session::SqlServerSession;
-use culprit_protocol::SourceShutdown;
+use culprit_model::native_counters::CounterNature;
+use culprit_model::{MeasurementScope, ResetMarker};
+use culprit_protocol::{CollectionStop, SourceShutdown};
+
 pub(crate) struct Reader {
     pub inner: FakeRead,
     pub generation: Option<u64>,
     pub change_at: Option<u32>,
 }
 impl Reader {
-    pub fn new(replies: Vec<ReadResult<Vec<Rec>>>) -> Self {
+    pub fn new(replies: Vec<ReadResult<Vec<NativeRow>>>) -> Self {
         Self { inner: FakeRead::new(replies), generation: Some(1), change_at: None }
     }
 }
 #[async_trait::async_trait]
 impl SqlServerSession for Reader {
     fn engine(&self) -> culprit_model::Engine {
-        crate::conn::standalone_owner()
+        crate::test_support::engine()
     }
-    async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
+    async fn query(&mut self, sql: &str, parameters: Vec<SqlParameter>, limit: usize) -> ReadResult<Vec<NativeRow>> {
         self.inner.query(sql, parameters, limit).await
     }
     fn queries(&self) -> u32 {
@@ -37,40 +39,6 @@ impl SqlServerSession for Reader {
     }
 }
 
-impl NativeRead for Reader {}
-pub(crate) fn authority(at: &str) -> Rec {
-    replace(
-        &culprit_mssql_knowledge::activity::reads::held::database_context::fixture::row(3),
-        &[("observed_at", Val::Text(at.into()))],
-    )
-}
-pub(crate) fn frame(name: &str) -> Rec {
-    let row = replace(
-        &culprit_mssql_knowledge::resources::reads::performance::fixture::performance_row(),
-        &[
-            ("counter_observed_at", Val::Text("2020-01-01T06:00:00.5000000Z".into())),
-            ("native_object", Val::Text("SQLServer:Databases".into())),
-            ("native_name", Val::Text(name.into())),
-            ("native_instance", Val::Text("shop".into())),
-        ],
-    );
-    let mut fields = row.columns().map(|(name, value)| (name, value.clone())).collect::<Vec<_>>();
-    fields.extend([
-        ("selected_database_id", Val::Int(7)),
-        ("selected_database", Val::Text("shop".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("catalog_visible", Val::Int(1)),
-        ("catalog_matches", Val::Int(1)),
-        ("database_created", Val::Text("2019-01-01T04:00:00.3066667".into())),
-        ("database_guid", Val::Text("native-database-guid".into())),
-        ("recovery_fork_guid", Val::Text("native-recovery-fork".into())),
-        ("database_file_guid", Val::Text("native-file-guid".into())),
-    ]);
-    Rec::of(&fields)
-}
-pub(crate) fn frames() -> Vec<Rec> {
-    ["Log Bytes Flushed/sec", "Log Flushes/sec", "Log Flush Wait Time"].map(frame).to_vec()
-}
 async fn owner() -> Context {
     let mut reader =
         Reader::new(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z")])]);
@@ -90,7 +58,7 @@ async fn selected_database_reuses_exact_decoder_and_local_native_identity_key_wi
         && row.native_instance.as_deref() == Some("shop")));
     assert!(read.sample.ratios.is_empty());
     assert_eq!(reader.queries(), 1);
-    assert!(matches!(reader.inner.calls[0].parameters.as_slice(), [Parameter::Integer(7)]));
+    assert!(matches!(reader.inner.calls[0].parameters.as_slice(), [SqlParameter::Integer(7)]));
     assert_eq!(reader.inner.calls[0].limit, 4);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);
 }

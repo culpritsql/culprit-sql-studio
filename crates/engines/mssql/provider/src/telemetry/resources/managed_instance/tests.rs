@@ -1,14 +1,11 @@
 use super::*;
-use crate::{
-    read::{NativeStreamRead, Parameter, ReadResult},
-    resources::{
-        managed_instance::tests::{StreamRead, empty_frame, first, frame, layout_rows, metadata},
-        test_support::replace,
-    },
-    value::{Rec, Val},
-};
+use crate::read::{NativeStreamRead, Parameter, ReadResult};
+use crate::resources::managed_instance::tests::{StreamRead, empty_frame, first, frame, metadata};
+use crate::resources::test_support::replace;
+use crate::value::{Rec, Val};
 use chrono::{DateTime, Utc};
 use culprit_model::SourceState;
+use culprit_mssql_knowledge::resources::reads::history::managed_instance::fixture::layout_rows;
 use culprit_mssql_knowledge::session::SqlServerSession;
 use std::sync::atomic::{AtomicU32, Ordering};
 

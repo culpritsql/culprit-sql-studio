@@ -1,5 +1,7 @@
 //! Documented MI service history uses one bounded selected-window read. Native labels do not identify a host.
 pub mod capture;
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
 use crate::instance;
 use crate::resources::managed_instance::{
     MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS, MssqlManagedInstanceResourceSample,
@@ -99,3 +101,6 @@ impl<'a> HistoryRead<'a> {
         Ok(Read { observed_at: observed.ok_or_else(invalid_data)?, records, native_rows, limited })
     }
 }
+
+#[cfg(test)]
+mod tests;

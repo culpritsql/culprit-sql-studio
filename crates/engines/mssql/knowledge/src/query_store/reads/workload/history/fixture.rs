@@ -2,6 +2,7 @@ use crate::query_store::reads::fixture::{definition_row, summary_row};
 use crate::query_store::reads::window_sql::fixture::row as window_row;
 use crate::query_store::reads::workload::{WorkloadResult, finish_query_store, read_query_store};
 use crate::row::{NativeRow, Val, replace};
+use crate::scan_workload::Workload;
 use crate::session::ReadResult;
 use culprit_model::snapshot_options::SnapshotOptions;
 
@@ -102,4 +103,19 @@ pub fn complete_replies(
         Ok(vec![unavailable_waits_window()]),
     ]);
     replies
+}
+
+pub fn demo_workload() -> Workload {
+    // The saved demo names wait categories for display. Native acquisition carries their typed classes.
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut workload = snapshot["workload"].take();
+    for query in workload["queries"].as_array_mut().unwrap() {
+        for wait in query["waits"].as_array_mut().unwrap() {
+            let category =
+                culprit_model::waits::WaitClass::from_recorded_category(wait["category"].as_str().unwrap()).unwrap();
+            wait["category"] = serde_json::to_value(category).unwrap();
+        }
+    }
+    serde_json::from_value(workload).unwrap()
 }

@@ -54,7 +54,7 @@ fn replies(final_window: ReadResult<Vec<Rec>>, final_catalog: Vec<Rec>) -> Vec<R
         Ok(vec![Rec::of(&[("minutes", Val::Int(60))])]),
         Ok(vec![]),
         Ok(vec![culprit_mssql_knowledge::query_store::reads::fixture::compilation_row()]),
-        Ok(vec![crate::signals::tests::database_compilation_row()]),
+        Ok(vec![culprit_mssql_knowledge::scan::signals::fixture::database_compilation_row()]),
         final_window,
         Ok(vec![layout()]),
         Ok(final_catalog),
