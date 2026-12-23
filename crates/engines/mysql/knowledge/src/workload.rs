@@ -363,13 +363,6 @@ impl DigestRow {
     pub fn mean_ms(&self) -> Option<f64> {
         (self.calls.get() > 0).then(|| self.total_ps.get() as f64 / self.calls.get() as f64 / 1e9)
     }
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.schema = mask_name(&self.schema);
-        self.digest = mask_name(&self.digest);
-        self.sample_sql = None;
-        self.digest_text = None;
-        self
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -391,11 +384,6 @@ impl SlowLogRow {
             && self.elapsed_ms.is_finite()
             && self.elapsed_ms >= 0.0
             && self.lock_ms.is_none_or(|ms| ms.is_finite() && ms >= 0.0)
-    }
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.database = mask_name(&self.database);
-        self.statement = None;
-        self
     }
 }
 

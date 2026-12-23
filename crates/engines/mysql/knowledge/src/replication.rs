@@ -91,23 +91,6 @@ impl ReplicationRow {
             && self.properties.iter().all(|(name, value)| known_property(name) && value.len() <= MAX_PROPERTY_BYTES)
             && self.counters.len() <= GAUGES.len() + TOTALS.len()
     }
-
-    /// Keep counters and native status flags. Free-form text and filter values stay private.
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.properties.retain(|name, _| !FILTER_FIELDS.contains(&name.as_str()));
-        for (name, value) in &mut self.properties {
-            let public = match name.as_str() {
-                "io_running" => matches!(value.as_str(), "Yes" | "No" | "Connecting"),
-                "sql_running" => matches!(value.as_str(), "Yes" | "No"),
-                "withheld_fields" => value.split(',').all(|field| FILTER_FIELDS.contains(&field)),
-                _ => false,
-            };
-            if !value.is_empty() && !public {
-                *value = mask_name(value);
-            }
-        }
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]

@@ -96,13 +96,6 @@ impl SchemaRow {
             && !self.name.to_ascii_lowercase().starts_with("sqlite_")
             && (!self.virtual_table || self.kind == ObjectKind::Table)
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.name = mask_name(&self.name);
-        self.table = mask_name(&self.table);
-        self.definition = None;
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -123,13 +116,6 @@ pub struct ColumnRow {
 impl ColumnRow {
     pub fn is_valid(&self) -> bool {
         label(&self.table) && label(&self.name) && self.hidden <= 3
-    }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self.name = mask_name(&self.name);
-        self.default_expression = None;
-        self
     }
 }
 
@@ -178,16 +164,6 @@ impl IndexRow {
                     && if key.column_id >= 0 { key.column.as_deref().is_some_and(label) } else { key.column.is_none() }
             })
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self.name = mask_name(&self.name);
-        for key in &mut self.keys {
-            key.column = key.column.as_deref().map(&mask_name);
-            key.collation = key.collation.as_deref().map(&mask_name);
-        }
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -213,14 +189,6 @@ impl ForeignKeyRow {
                 .into_iter()
                 .all(|rule| matches!(rule.as_str(), "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL" | "SET DEFAULT"))
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self.column = mask_name(&self.column);
-        self.parent_table = mask_name(&self.parent_table);
-        self.parent_column = self.parent_column.as_deref().map(mask_name);
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
@@ -240,12 +208,6 @@ impl Stat1Row {
 
     pub fn is_valid(&self) -> bool {
         label(&self.table) && self.index.as_deref().is_none_or(label) && (1..=128).contains(&self.estimates.len())
-    }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self.index = self.index.as_deref().map(mask_name);
-        self
     }
 }
 

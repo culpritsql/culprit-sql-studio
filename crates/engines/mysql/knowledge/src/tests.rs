@@ -359,7 +359,7 @@ fn histogram_advice_needs_a_catalog_target_a_fixed_guess_and_an_alternative() {
 }
 
 #[test]
-fn group_rows_bind_the_native_observer_source_and_clock_before_disclosure() {
+fn group_rows_bind_the_native_observer_source_and_clock() {
     use crate::group_replication::{GroupRow, MysqlGroupMember, MysqlGroupReplicationPoint};
 
     let observer = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -380,7 +380,6 @@ fn group_rows_bind_the_native_observer_source_and_clock_before_disclosure() {
     assert!(row.validate_for(group, observer).is_ok());
     assert_eq!(row.point.observed_at(), CLOCK);
     assert_eq!(row.point.source(), operations::GROUP_MEMBERS_SOURCE);
-    assert!(row.clone().into_shared(|_| "hidden".to_owned()).validate_for(group, observer).is_err());
     assert!(row.validate_for(group, remote).is_err());
     assert!(row.validate_for(remote, observer).is_err());
 }

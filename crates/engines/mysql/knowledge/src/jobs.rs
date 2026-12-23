@@ -232,12 +232,6 @@ impl MysqlScheduledEvent {
         self.status.is_some_and(|status| status != MysqlEventStatus::Unknown)
             && self.event_type.is_some_and(|kind| kind != MysqlEventType::Unknown)
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.schema = mask_name(&self.schema);
-        self.name = mask_name(&self.name);
-        self
-    }
 }
 
 pub fn decode_event(row: &impl NativeEvidenceRow, database: &str) -> Result<MysqlScheduledEvent> {

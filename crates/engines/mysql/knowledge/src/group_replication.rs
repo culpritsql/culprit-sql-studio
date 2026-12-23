@@ -313,21 +313,4 @@ impl GroupRow {
         }
         Ok(())
     }
-
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.observer = mask_name(&self.observer);
-        let (group, member, channel) = match &mut self.point {
-            MysqlGroupReplicationPoint::Member(row) => (&mut row.group_id, &mut row.member_id, &mut row.channel),
-            MysqlGroupReplicationPoint::Statistics(row) => {
-                if let Some(view) = &mut row.view_id {
-                    *view = mask_name(view);
-                }
-                (&mut row.group_id, &mut row.member_id, &mut row.channel)
-            }
-        };
-        for name in [group, member, channel] {
-            *name = mask_name(name);
-        }
-        self
-    }
 }

@@ -386,12 +386,6 @@ pub struct FileIoRow {
     pub read_bytes: Option<Counter>,
     pub write_bytes: Option<Counter>,
 }
-impl FileIoRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.file = mask_name(&self.file);
-        self
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(deny_unknown_fields)]
@@ -402,12 +396,6 @@ pub struct TableIoRow {
     pub inserts: Option<Counter>,
     pub updates: Option<Counter>,
     pub deletes: Option<Counter>,
-}
-impl TableIoRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        self.table = mask_name(&self.table);
-        self
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]

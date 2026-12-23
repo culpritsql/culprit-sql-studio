@@ -217,9 +217,6 @@ fn captured_catalog_is_bound_to_the_file_and_its_declared_source() {
     let mut wrong = read.clone();
     wrong.rows[0].row.kind = catalog::ObjectKind::View;
     assert!(reads::Tables::validate(&wrong, &budget).is_err());
-    let shared = read.rows[0].row.clone().into_shared(|_| "masked".into());
-    assert_eq!(shared.name, "masked");
-    assert!(shared.definition.is_none());
 }
 
 #[test]
