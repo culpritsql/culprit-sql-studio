@@ -450,8 +450,8 @@ impl Leading<'_> {
             Some(filter) => ("yes", culprit_check_kit::index_filter::readable_filter(filter)),
             None => ("no", String::new()),
         };
-        let (keys, count, total) =
-            (format::list(leading_keys), leading_keys.len().to_string(), ix.columns.len().to_string());
+        let number = |n: usize| format::digits(n.to_string());
+        let (keys, count, total) = (format::list(leading_keys), number(leading_keys.len()), number(ix.columns.len()));
         match (instead, picked) {
             (Some((id, used)), _) => t!(
                 "check.tuning_advice.create.caveat.leading_not_serving",
