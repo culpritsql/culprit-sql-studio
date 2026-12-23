@@ -1,13 +1,12 @@
-.create function $TABLE$SCOPEEligible(contract:string,store:string,$RESOURCE_ARGcaptured_from:datetime,asof:datetime) {
-let Membership=CulpritPublished$SCOPEV1(contract,store,$RESOURCE_VALUEcaptured_from,asof)
+.create function $OPENING
+let Membership=$PUBLISHED
     | mv-expand Batch=Batches
     | where tostring(Batch.table) == "$TABLE" and tobool(Batch.delivery_required)
     | project RangeId,$RESOURCE_MEMBERSHIP BatchId=tostring(Batch.batch_id), ExpectedRows=tolong(Batch.rows),
         PublishedKind=ResourceKind, PublishedManifest=ManifestSha256, PublishedSchema=SchemaDigest, PublishedOutbox=OutboxId,
         PublishedEpoch=OwnerEpoch, PublishedSequence=CaptureSequence, PublishedReferencesComplete=ReferencesComplete;
     $TABLE
-    | where ContractId == contract and $RESOURCE_FILTER
-    | where CollectedUntil >= captured_from and CollectedUntil <= asof
+    | where $ROWS
     | project $PROJECTION
     | distinct $COLUMNS
     | join kind=leftouter Membership on RangeId, BatchId
