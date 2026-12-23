@@ -1,15 +1,15 @@
 //! Real source-owned admission through normal enrollment, the fleet controller and the sealed Outbox.
 
 use super::*;
-use crate::collector::{
-    fleet::{FleetJournal, FleetRunner},
-    outbox::DiagnosticInput,
-};
 use crate::{NewConnection, secrets::Memory};
 use culprit_model::{AuthKind, Environment};
 use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::DefinitionPayload,
+};
+use culprit_native_collector::collector::{
+    fleet::{FleetJournal, FleetRunner},
+    outbox::DiagnosticInput,
 };
 use culprit_postgres_provider::native_test_support::{self as owned, AutomaticCase, MaintenanceFixture, case};
 use culprit_protocol::{
@@ -159,7 +159,10 @@ async fn prove(fixture: &mut MaintenanceFixture, recover_at_default_cadence: boo
             }
             assert!(matches!(event.schedule.as_str(), "postgres.settings" | "postgres.statement-counters"));
         }
-        assert!(started.elapsed() >= Duration::from_secs(u64::from(crate::collector::fleet::MIN_RESOURCE_GAP_SECONDS)));
+        assert!(
+            started.elapsed()
+                >= Duration::from_secs(u64::from(culprit_native_collector::collector::fleet::MIN_RESOURCE_GAP_SECONDS))
+        );
         fixture.release_and_complete().await;
         if recover_at_default_cadence {
             loop {

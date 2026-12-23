@@ -5,11 +5,11 @@ use culprit_postgres_knowledge::{
 };
 
 use super::owned_fixture::capture_reserved;
-use crate::collector::{
+use culprit_core::telemetry::*;
+use culprit_native_collector::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::Outbox,
 };
-use culprit_core::telemetry::*;
 use culprit_postgres_provider::native_test_support::ReadableSecondaryFixture;
 use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxLimits, collector_fleet::ActivityPolicy};
 
@@ -24,8 +24,12 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
     fixture.establish_database_statistics_epoch().await;
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("outbox");
-    let mut outbox =
-        Outbox::create(crate::collector::capture::test_capture_admission(), &path, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(
+        culprit_native_collector::collector::capture::test_capture_admission(),
+        &path,
+        OutboxLimits::default(),
+    )
+    .unwrap();
     let policies =
         DiagnosticPolicies::for_activity("owned-native-parent", CollectionSubject::Database, ActivityPolicy::default())
             .unwrap();

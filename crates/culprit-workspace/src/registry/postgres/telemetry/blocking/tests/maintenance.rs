@@ -5,9 +5,6 @@ use culprit_postgres_knowledge::maintenance_progress::{
 };
 
 use super::*;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect;
-use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_model::{
     error::{Error, ErrorCode, Result},
@@ -15,6 +12,9 @@ use culprit_model::{
     identity::{BlockingRequestState, FocusedRequestBinding, FocusedRequestMembership},
     plan::{DefinitionPayload, digest},
 };
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::ActivityPolicy;
 use culprit_protocol::text_query::MeteredQuery as _;
 use culprit_protocol::{
@@ -31,9 +31,10 @@ struct ProgressFactory(std::sync::Mutex<Option<NativeReader>>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ProgressFactory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -48,9 +49,10 @@ struct ActivityFactory(std::sync::Mutex<Option<NativeReader>>);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for ActivityFactory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -70,7 +72,7 @@ struct Captured {
 fn outbox() -> (tempfile::TempDir, Outbox) {
     let directory = tempfile::tempdir().unwrap();
     let outbox = Outbox::create(
-        crate::collector::capture::test_capture_admission(),
+        culprit_native_collector::collector::capture::test_capture_admission(),
         &directory.path().join("outbox"),
         OutboxLimits::default(),
     )

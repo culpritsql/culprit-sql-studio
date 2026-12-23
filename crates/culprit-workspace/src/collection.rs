@@ -9,17 +9,17 @@ mod qualification;
 pub use overhead::inspect_source_overhead;
 #[cfg(test)]
 mod tests;
-use crate::collector::capture;
-use crate::collector::capture::SourceFactory;
-use crate::collector::fleet::FleetSourceAdmission;
-use crate::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
-use crate::collector::outbox::Outbox;
 use crate::{Workspace, connection::SavedRoute, source_operation::RouteAdmission};
 use culprit_admission::SourceAdmission;
 use culprit_core::telemetry::{
     CollectionManifest, CollectionRequest, DiagnosticInvestigationLineage, TelemetryRecord, TelemetrySource,
 };
 use culprit_model::{error::Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::capture;
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::fleet::FleetSourceAdmission;
+use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
@@ -305,8 +305,10 @@ impl Workspace {
             let observe_connection = admitted.is_some_and(|admission| admission.investigation.is_none())
                 && !request.collection().is_local_output()
                 && !request.selection.requires_authenticated_parent();
-            let binding =
-                crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+            let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+                id: &route.stored.id,
+                generation: &route.stored.generation,
+            };
             let mut lease = if observe_connection {
                 outbox
                     .reserve_saved_connection(name, &request, binding, &route.revision, route.stored.engine.clone())

@@ -1,6 +1,4 @@
 use super::*;
-use crate::collector::{health::CollectorHealth, outbox::Outbox, service::ServiceReporter};
-use crate::collector_service::{SourceMode, config::*, test_support::*};
 use crate::{
     NewConnection,
     recovery_config::{RecoveryConfig, RecoveryOptions},
@@ -12,6 +10,8 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::{AuthKind, Environment};
+use culprit_native_collector::collector::{health::CollectorHealth, outbox::Outbox, service::ServiceReporter};
+use culprit_native_collector::collector_service::{SourceMode, config::*, test_support::*};
 use culprit_protocol::{
     CollectionBudget, OutboxLimits,
     collector_fleet::{ActivityPolicy, MonitoringPolicy},
@@ -624,8 +624,8 @@ fn clickhouse_configuration_uses_its_password_profile_without_acquiring_it_offli
 
 #[test]
 fn collector_runtime_credentials_and_synthesizer_are_set_once() {
-    use crate::collector::synthesis::{SynthesisInput, Synthesizer};
     use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
+    use culprit_native_collector::collector::synthesis::{SynthesisInput, Synthesizer};
 
     struct UnusedResolver;
     impl CredentialResolver for UnusedResolver {
@@ -735,7 +735,7 @@ async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials
     let guard = culprit_model::limits::OperationGuard::new(ANALYSIS_BUDGET.timeout).unwrap();
     assert!(matches!(
         reopened.delivery().synthesize_pending(&automatic, guard.handle(), ()).await.unwrap(),
-        crate::collector::synthesis::SynthesisTurn::Idle
+        culprit_native_collector::collector::synthesis::SynthesisTurn::Idle
     ));
     assert!(!workspace_path.exists(), "pure installation must not discover credentials or saved source routes");
 }
@@ -743,8 +743,8 @@ async fn normal_host_installs_pure_analysis_without_source_routes_or_credentials
 #[cfg(feature = "store-clickhouse")]
 #[test]
 fn deployment_assets_use_writer_layouts_without_credentials() {
-    use crate::collector_service::deployment_assets;
     use culprit_model::StoreKind;
+    use culprit_native_collector::collector_service::deployment_assets;
 
     let adx = StoreKind::parse("adx").unwrap();
     let clickhouse = StoreKind::parse("clickhouse").unwrap();

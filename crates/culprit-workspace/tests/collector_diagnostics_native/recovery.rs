@@ -13,17 +13,17 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_model::{ErrorCode, ErrorDetail};
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_native_collector::collector::delivery::evidence::PreparedRange;
+use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::recovery::*;
+use culprit_native_collector::collector::delivery::sink::PublishedRange;
+use culprit_native_collector::collector::outbox::DiagnosticInputState;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::{
     CapturedRange, DiagnosticAnalysisStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeRecordIdentity,
 };
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_workspace::collector::delivery::evidence::PreparedRange;
-use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-use culprit_workspace::collector::delivery::recovery::*;
-use culprit_workspace::collector::delivery::sink::PublishedRange;
-use culprit_workspace::collector::outbox::DiagnosticInputState;
 use std::{
     pin::Pin,
     task::{Context, Poll},

@@ -1,6 +1,4 @@
 use super::*;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, ErrorCode};
@@ -10,6 +8,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
     t,
 };
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxCaptureState, OutboxLimits, ReadConnectionOutcome,
     ReadConnectionStage, ReadConnectionUse, ReadQueryMetrics, SourceShutdown, TelemetryStream,
@@ -34,8 +34,9 @@ struct FailingSource {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for FailingSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -208,8 +209,9 @@ struct PendingOpen {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for PendingOpen {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

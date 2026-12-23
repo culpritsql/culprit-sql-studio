@@ -2,11 +2,6 @@
 
 use crate::{
     BlockingPool, ChecksSynthesizer, ProviderRegistration, Workspace,
-    collector::{
-        outbox::{CompletedCaptureBudget, IssuedQualification, OutboxDelivery},
-        synthesis::Synthesizer,
-    },
-    collector_service::{EnrollableSource, SavedSource, SourceHost, SourceProvider, SourcePublication, SourceWorkers},
     connection::{CaptureRoutePublication, native_revision_for},
     qualification_bindings::QualificationBindings,
     store::StoredConnection,
@@ -18,10 +13,17 @@ use culprit_core::{
 };
 use culprit_evidence::delivery::object_store::provider::RecoveryProvider;
 use culprit_model::{AuthKind, EngineId, Result, Roster, error_detail::CollectionStop};
+use culprit_native_collector::{
+    collector::{
+        outbox::{CompletedCaptureBudget, IssuedQualification, OutboxDelivery},
+        synthesis::Synthesizer,
+    },
+    collector_service::{EnrollableSource, SavedSource, SourceHost, SourceProvider, SourcePublication, SourceWorkers},
+};
 use std::{future::Future, path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-pub type CollectorRuntime = crate::collector_service::CollectorRuntime<Workspace>;
+pub type CollectorRuntime = culprit_native_collector::collector_service::CollectorRuntime<Workspace>;
 
 impl SourceProvider for ProviderRegistration {
     fn engine(&self) -> &EngineId {

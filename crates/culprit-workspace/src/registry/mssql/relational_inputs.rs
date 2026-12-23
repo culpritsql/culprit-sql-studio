@@ -5,16 +5,16 @@ use culprit_mssql::plan_cache::definitions::scope::bind_retained_parameter_conte
 use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlRetainedPlanDefinition};
 
 use crate::capture_fixtures::object_definitions::tvp_loops::{TvpLoopCase, tvp_loop_evidence};
-#[cfg(feature = "collector")]
-use crate::collector::{
-    analytical::test_support::LocalCaptureFixture,
-    outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
-};
 use culprit_core::telemetry::*;
 use culprit_model::plan::facts::{PlanParameterComparison, PlanParameterValueState};
 use culprit_model::{
     error_detail::DeliveryProblem,
     plan::{DefinitionPayload, digest},
+};
+#[cfg(feature = "collector")]
+use culprit_native_collector::collector::{
+    analytical::test_support::LocalCaptureFixture,
+    outbox::{CompletedCaptureBudget, CompletedCaptureLookup},
 };
 #[cfg(feature = "collector")]
 use std::time::Duration;
@@ -33,9 +33,9 @@ mod scalar_grant;
 #[cfg(feature = "mssql-native-tests")]
 use super::MssqlBinding;
 #[cfg(feature = "mssql-native-tests")]
-use crate::collector::capture::SourceFactory;
-#[cfg(feature = "mssql-native-tests")]
 use crate::{TelemetryProvider, TelemetryRequest};
+#[cfg(feature = "mssql-native-tests")]
+use culprit_native_collector::collector::capture::SourceFactory;
 #[cfg(feature = "mssql-native-tests")]
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 
@@ -47,7 +47,7 @@ struct OwnedSqlSource(MssqlBinding);
 impl SourceFactory<BuiltinCaptureFiles> for OwnedSqlSource {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
+    ) -> std::sync::Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<BuiltinCaptureFiles>> {
         crate::capture_fixture_roster()
     }
 

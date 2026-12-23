@@ -1,16 +1,16 @@
 //! Run the installed SQL Server binding under the shared sealed capture fixture.
 
 use super::MssqlBinding;
-use crate::collector::{
-    analytical::test_support::{fixture_capture_route, native_capture},
-    capture::{CaptureAdmission, SourceFactory},
-    outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
-};
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
 use culprit_mssql_provider::{MssqlProvider, native_test_support::shutdown_state};
+use culprit_native_collector::collector::{
+    analytical::test_support::{fixture_capture_route, native_capture},
+    capture::{CaptureAdmission, SourceFactory},
+    outbox::{CompletedCaptureBudget, CompletedCaptureLookup, CompletedSnapshot},
+};
 use culprit_protocol::{CollectionBudget, CollectionSubject};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;

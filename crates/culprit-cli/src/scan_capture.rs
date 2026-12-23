@@ -6,7 +6,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationGuard,
 };
-use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::{
     LocalCaptureById, LocalCaptureIdReader, LocalCaptureScan, LocalSavedReport, OutboxLocalCaptureReader,
     ScanAttachment, Workspace,

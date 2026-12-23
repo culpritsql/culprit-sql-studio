@@ -172,7 +172,7 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
 }
 
 fn explain_managed_instance_resources(
-    captured: crate::collector::outbox::CompletedResourceSamples,
+    captured: culprit_native_collector::collector::outbox::CompletedResourceSamples,
     roster: &culprit_model::Roster,
     route_engine: Option<&culprit_model::EngineId>,
 ) -> Result<crate::LocalManagedInstanceResources> {
@@ -189,7 +189,7 @@ fn explain_managed_instance_resources(
 
 pub(super) fn resource_samples(
     analysis: LocalCaptureAnalysisKind,
-    capture: crate::collector::outbox::CompletedResourceSamples,
+    capture: culprit_native_collector::collector::outbox::CompletedResourceSamples,
     roster: &culprit_model::Roster,
     route_engine: Option<&culprit_model::EngineId>,
 ) -> Result<LocalCapturedAnalysis> {

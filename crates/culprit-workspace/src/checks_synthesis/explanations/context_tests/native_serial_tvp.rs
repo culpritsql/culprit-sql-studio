@@ -5,11 +5,6 @@ use culprit_mssql::request_work::execution_profile::{ExecutionInputRows, Executi
 use culprit_mssql::source_read::execution_profile::CurrentExecutionProfileAnswer;
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisInput, SynthesisRequest},
-};
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
@@ -22,6 +17,11 @@ use culprit_model::{
 use culprit_model::{limits::OperationGuard, plan::facts::RelationalInputKind};
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{self, APPLICATION, INPUT_ROWS, SerialInputFixture, SourceEndpoint};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisInput, SynthesisRequest},
+};
 use culprit_protocol::{
     ActivityCondition, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus, DiagnosticLifecycle,
     collector_fleet::ActivityPolicy,

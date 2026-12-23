@@ -3,12 +3,12 @@ mod mssql;
 mod mysql;
 
 use super::CapturedScanEvidence;
-use crate::collector::outbox::{
-    CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
-};
 use crate::{PopulationReports, Workspace};
 use culprit_core::{LocalCaptureAnalysisKind, LocalCaptureReadPlan, Report, telemetry::SnapshotDataset};
 use culprit_model::{error::Result, error_detail::CollectionStop, snapshot_options::SnapshotOptions};
+use culprit_native_collector::collector::outbox::{
+    CaptureRoute, CompletedCaptureBudget, CompletedResourceSamples, CompletedSnapshot, OutboxDelivery,
+};
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

@@ -87,12 +87,12 @@ async fn shared_replication_growth_requires_comparable_originals_and_replays_bot
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn scheduled_replication_growth_uses_the_indexed_earlier_capture_without_source_reads() {
-    use crate::collector::{
+    use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_model::limits::OperationGuard;
     let automatic = AutomaticSynthesis::new(Arc::new(policy(false)), CompletedCaptureBudget::default()).unwrap();
     let (earlier, before) = galera_sample(crate::capture_fixtures::galera::GaleraCase::Queued, 1, 2);
     let mut fixture = Box::pin(LocalCaptureFixture::with_automatic_synthesis(earlier, before, &automatic)).await;

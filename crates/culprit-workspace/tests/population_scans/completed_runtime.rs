@@ -17,18 +17,18 @@ use culprit_model::{
 use culprit_mssql::plan_cache::runtime::read::CachedRuntimeReadOrigin;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::statements::CompletedSpillState;
+use culprit_native_collector::collector::analytical::test_support::fixture_collection_selection;
+use culprit_native_collector::collector::capture;
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::outbox::Outbox;
+use culprit_native_collector::collector::outbox::OutboxDelivery;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::provider_observation::ProviderReadKind;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticEvidenceRef, SourceShutdown,
     TelemetryStream, collector_fleet::DiagnosticAttemptReceipt,
 };
-use culprit_workspace::collector::analytical::test_support::fixture_collection_selection;
-use culprit_workspace::collector::capture;
-use culprit_workspace::collector::capture::SourceFactory;
-use culprit_workspace::collector::outbox::CompletedCaptureBudget;
-use culprit_workspace::collector::outbox::Outbox;
-use culprit_workspace::collector::outbox::OutboxDelivery;
 use culprit_workspace::{
     CompletedCaptureAnalysis, CompletedCaptureScanInput, LocalCaptureAnalysisKind, LocalCaptureById,
     LocalCaptureIdReader, LocalCaptureRequest, LocalCaptureRoute, LocalCapturedAnalysis, OutboxCaptureReader,
@@ -190,7 +190,7 @@ impl Captured {
             budget: CollectionBudget::default(),
         };
         let capture_route =
-            culprit_workspace::collector::outbox::CaptureRoute { id: &route.id, generation: &route.generation };
+            culprit_native_collector::collector::outbox::CaptureRoute { id: &route.id, generation: &route.generation };
         let mut lease = outbox.reserve_saved(connection, &request, capture_route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();
@@ -652,7 +652,7 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
         table_memory::{TableMemoryCase, table_memory_evidence},
         tempdb_metadata_memory::{TempdbMetadataMemoryCase, tempdb_metadata_memory_evidence},
     };
-    use culprit_workspace::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
+    use culprit_native_collector::collector::analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase};
 
     // Bind each original to the correct saved id AND generation. Only its native engine is foreign.
     for (attachment, (source, rows)) in [
@@ -679,7 +679,10 @@ async fn captured_evidence_rejects_unadmitted_or_mismatched_engine_before_openin
     let fixture = LocalCaptureFixture::source_acquisition_on(
         "shop",
         SourceAcquisitionCase::Complete,
-        Some(culprit_workspace::collector::outbox::CaptureRoute { id: binding.id, generation: binding.generation }),
+        Some(culprit_native_collector::collector::outbox::CaptureRoute {
+            id: binding.id,
+            generation: binding.generation,
+        }),
     )
     .await;
     let route = workspace.capture_local_scan("shop", ScanAttachment::SOURCE_OVERHEAD).unwrap();

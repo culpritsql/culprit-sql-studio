@@ -1,8 +1,5 @@
 use super::*;
 use crate::capture_fixtures::Recovery;
-use crate::collector::analytical::encoding::BatchEncoder;
-use crate::collector::delivery::object_store::ObjectRecoveryStore;
-use crate::collector::delivery::recovery::RecoveryStore;
 use crate::evidence::EvidenceRecoveryProvider;
 use async_trait::async_trait;
 use culprit_auth::CredentialResolver;
@@ -20,6 +17,9 @@ use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use culprit_model::error::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
+use culprit_native_collector::collector::delivery::object_store::ObjectRecoveryStore;
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::PublishedResourcePosition;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};

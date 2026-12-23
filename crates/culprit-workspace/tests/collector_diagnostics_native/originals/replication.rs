@@ -286,7 +286,7 @@ fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition()
 
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
-    use culprit_workspace::collector::delivery::{
+    use culprit_native_collector::collector::delivery::{
         object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
@@ -383,7 +383,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
             }
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
             &store,
             &heads.heads[0],
         )

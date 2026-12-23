@@ -255,7 +255,7 @@ impl<'a> Connections<'a> {
     pub(crate) async fn observed_provider_admitted(
         &self,
         name: &str,
-        admission: &crate::collector::fleet::FleetSourceAdmission,
+        admission: &culprit_native_collector::collector::fleet::FleetSourceAdmission,
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         admission.window.check_start()?;

@@ -1645,17 +1645,17 @@ async fn sweep_mssql_local_capture(
     host_canary: &str,
     app_canary: &str,
 ) -> (
-    culprit_workspace::collector::analytical::test_support::LocalCaptureFixture,
+    culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture,
     Arc<dyn culprit_workspace::LocalCaptureReader>,
 ) {
     use culprit_core::telemetry::TelemetryRecord;
     use culprit_model::plan::{ActivityClient, DefinitionPayload};
-    use culprit_protocol::SourceShutdown;
-    use culprit_workspace::OutboxCaptureReader;
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::{CaptureRoute, CompletedCaptureBudget},
     };
+    use culprit_protocol::SourceShutdown;
+    use culprit_workspace::OutboxCaptureReader;
     use culprit_workspace::fixture_admission::{
         cases::MssqlMetadataQueueCase, recorded::mssql_metadata_queue_evidence,
     };

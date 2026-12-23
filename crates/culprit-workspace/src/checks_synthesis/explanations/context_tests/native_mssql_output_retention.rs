@@ -7,11 +7,6 @@
 //!    without inferring HTTP calls, application loops, sustained duration, or network faults.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
-};
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -23,6 +18,11 @@ use culprit_mssql::source_read::output_grant::OutputGrantRetentionAnswer;
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_portable::reports::memory::OutputGrantRetentionStatus;
 use culprit_mssql_provider::native_test_support::{self, OUTPUT_STREAM_ROWS, OutputRetentionFixture, SourceEndpoint};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
+};
 use culprit_protocol::{CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::ActivityPolicy};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;

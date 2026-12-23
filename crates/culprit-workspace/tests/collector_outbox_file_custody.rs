@@ -2,8 +2,8 @@
 use culprit_admission::durable_fs;
 use culprit_core::telemetry::{BuiltinCaptureFiles, DiagnosticInvestigationLineage, ObservationReferences};
 use culprit_model::{Result, t};
-use culprit_workspace::collector::capture::{CaptureAdmission, test_capture_admission};
-use culprit_workspace::collector::capture_files::CaptureFiles;
+use culprit_native_collector::collector::capture::{CaptureAdmission, test_capture_admission};
+use culprit_native_collector::collector::capture_files::CaptureFiles;
 use std::path::Path;
 
 type Writer = CaptureFiles<BuiltinCaptureFiles, ObservationReferences>;
@@ -23,7 +23,7 @@ fn create_bound(
     request: CollectionRequest,
     capture: CaptureIdentity,
     investigation: Option<DiagnosticInvestigationLineage>,
-    binding: Option<culprit_workspace::collector::capture_files::SavedBindingSeal>,
+    binding: Option<culprit_native_collector::collector::capture_files::SavedBindingSeal>,
 ) -> Result<Writer> {
     Writer::create_in(admission, directory, request, capture, investigation, binding)
 }
@@ -505,7 +505,7 @@ fn a_preexisting_predictable_sibling_cannot_block_or_receive_a_manifest_commit()
 #[test]
 fn failed_final_manifest_commit_leaves_the_previous_manifest_incomplete() {
     use culprit_core::telemetry::SourceObservation;
-    use culprit_workspace::collector::capture_files::MAX_MANIFEST_BYTES;
+    use culprit_native_collector::collector::capture_files::MAX_MANIFEST_BYTES;
 
     let temporary = tempfile::tempdir().unwrap();
     let directory = temporary.path().join("observation");

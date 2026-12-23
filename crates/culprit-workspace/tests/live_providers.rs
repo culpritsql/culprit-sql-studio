@@ -615,10 +615,10 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
     use culprit_evidence::analytical::projection;
     use culprit_evidence::delivery::contract::Contract;
     use culprit_model::AuthKind;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{
         CollectionBudget, CollectionStatus, CollectionSubject, TelemetryStream, collector_fleet::ActivityPolicy,
     };
-    use culprit_workspace::collector::outbox::Outbox;
     use culprit_workspace::{NewConnection, Workspace};
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
@@ -686,7 +686,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         drop(outbox);
         outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None }) {
-            use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, drain_pending};
+            use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);
             assert_eq!(manifest.files[0].stream, TelemetryStream::ActivityObservations);
             let policies =

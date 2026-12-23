@@ -121,7 +121,7 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
     if let Some(directory) = args.evidence_outbox {
         let reader = culprit_workspace::OutboxCaptureReader::directory(
             directory,
-            culprit_workspace::collector::outbox::CompletedCaptureBudget::default(),
+            culprit_native_collector::collector::outbox::CompletedCaptureBudget::default(),
             roster.clone(),
         )?;
         server = server.with_local_captures(Arc::new(reader));

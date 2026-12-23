@@ -452,7 +452,7 @@ fn a_source_group_cannot_omit_an_original_fragment_or_borrow_changed_native_valu
 #[tokio::test]
 async fn original_source_reports_and_the_complete_cleanup_negative_use_the_existing_archive_authentication_and_recovery_owner()
  {
-    use culprit_workspace::collector::delivery::{
+    use culprit_native_collector::collector::delivery::{
         object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
@@ -505,7 +505,7 @@ async fn original_source_reports_and_the_complete_cleanup_negative_use_the_exist
         }
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         assert_eq!(heads.heads.len(), 1);
-        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
             &store,
             &heads.heads[0],
         )
@@ -616,7 +616,7 @@ fn a_shared_process_reset_or_changed_retained_slot_never_establishes_event_conti
 
 #[tokio::test]
 async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_archived_incident_work() {
-    use culprit_workspace::collector::delivery::{
+    use culprit_native_collector::collector::delivery::{
         object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
@@ -642,7 +642,7 @@ async fn unresolved_history_stays_canonically_retained_without_invalid_local_or_
     assert!(!original.manifest().reference_coverage.complete);
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     assert!(
-        culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input(
+        culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input(
             &store,
             &committed.manifest().range_id
         )

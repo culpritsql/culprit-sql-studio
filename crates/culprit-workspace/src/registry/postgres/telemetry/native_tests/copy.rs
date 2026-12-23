@@ -3,7 +3,6 @@
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo};
 
 use super::{Factory, owned_fixture, retained_activity};
-use crate::collector::capture::collect_once;
 use culprit_admission::SourceGate;
 use culprit_core::telemetry::*;
 use culprit_model::{
@@ -11,6 +10,7 @@ use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
 };
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{CollectionBudget, CollectionStatus, CollectionSubject, SourceShutdown};
 use tokio_util::sync::CancellationToken;

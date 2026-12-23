@@ -1,9 +1,9 @@
 //! Discovery and definition batches share the same saved-route approval and settlement boundary.
 use super::{FleetSourceAdmission, Workspace};
 use crate::TelemetryProvider;
-use crate::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_core::telemetry::{CollectionRequest, CollectionSelection};
 use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_native_collector::collector::fleet::{FleetMetadataFailure, FleetMetadataResult};
 use culprit_protocol::{
     CollectionBudget, CollectionSubject,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},

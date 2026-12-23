@@ -19,14 +19,6 @@ use culprit_mssql::{
 };
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::{
-        fixture_capture_route,
-        native_capture::{Captured, OwnedCaptures, report_failure},
-    },
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
-};
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -40,6 +32,14 @@ use culprit_model::{
 use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::native_test_support::{
     self, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
+};
+use culprit_native_collector::collector::{
+    analytical::test_support::{
+        fixture_capture_route,
+        native_capture::{Captured, OwnedCaptures, report_failure},
+    },
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
 };
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticLifecycle, collector_fleet::DiagnosticAnalysisIssue,

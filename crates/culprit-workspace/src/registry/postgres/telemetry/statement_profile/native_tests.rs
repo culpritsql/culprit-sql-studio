@@ -2,12 +2,12 @@
 
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
-use crate::collector::{
+use culprit_admission::SourceGate;
+use culprit_model::{error_detail::CollectionStop, plan::digest, time::ObservationBounds};
+use culprit_native_collector::collector::{
     capture::{self},
     outbox::Outbox,
 };
-use culprit_admission::SourceGate;
-use culprit_model::{error_detail::CollectionStop, plan::digest, time::ObservationBounds};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourceShutdown, TelemetryRange,
 };
@@ -46,7 +46,7 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        crate::collector::capture::test_capture_admission(),
+        culprit_native_collector::collector::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

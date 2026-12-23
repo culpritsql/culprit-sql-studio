@@ -19,9 +19,9 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_store_adx::catalog::SchemaCatalog;
 use culprit_store_adx::evidence::*;
-use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

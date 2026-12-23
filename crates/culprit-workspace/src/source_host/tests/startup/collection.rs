@@ -1,13 +1,13 @@
 //! Exercise the service boundary through the public runtime, including the final release of both writers.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::{QualificationFixture, QualificationFixtureCase},
-    fleet::FleetJournal,
-};
 use culprit_auth::{
     BearerTokenProvider, CredentialResolver, DatabaseCredential, DatabaseTokenProvider, DatabaseTokenRequest,
     PasswordCredential,
+};
+use culprit_native_collector::collector::{
+    analytical::test_support::{QualificationFixture, QualificationFixtureCase},
+    fleet::FleetJournal,
 };
 use culprit_portable_roster::engine_ids;
 use std::sync::OnceLock;

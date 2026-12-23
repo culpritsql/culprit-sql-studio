@@ -4,12 +4,12 @@ use culprit_model::{
     Secret,
     error::{Result, local_operation_error_detail},
 };
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_notify::{
     AlertBatchInput, AlertEvaluator, DeduplicationState, DeduplicationStore, DurableFileDeduplicationStore,
     NotificationRoute, RecordedTransport,
 };
 use culprit_protocol::OutboxLimits;
-use culprit_workspace::collector::outbox::Outbox;
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Output, sync::Arc};
 use tokio_util::sync::CancellationToken;

@@ -799,7 +799,7 @@ async fn dropping_resource_discovery_preserves_admission_debt_and_blocks_a_repla
 
 #[tokio::test]
 async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off_collection() {
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
@@ -845,7 +845,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
 
 #[tokio::test]
 async fn fleet_refuses_implicit_cli_sign_in_before_resolving_a_provider() {
-    use culprit_workspace::collector::fleet::FleetBackend;
+    use culprit_native_collector::collector::fleet::FleetBackend;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1192,8 +1192,8 @@ async fn pressure_during_source_verification_withholds_completion_and_closes_own
 
 #[tokio::test]
 async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_capture() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxCaptureState, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1224,8 +1224,8 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
 
 #[tokio::test]
 async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
@@ -1243,8 +1243,8 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
 
 #[tokio::test]
 async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_restart() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Unconfirmed);
     let ws = dir.workspace(state.clone());
@@ -1283,8 +1283,8 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
 
 #[tokio::test]
 async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Blocked);
     let ws = dir.workspace(state.clone());
@@ -1361,8 +1361,8 @@ fn resource_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn a_runtime_provider_can_capture_and_replay_resource_history_without_query_store_files() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ResourceHistory);
     let ws = dir.workspace(state.clone());
@@ -1396,8 +1396,8 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
 }
 #[tokio::test]
 async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     for (scenario, reason) in [
         (Scenario::ExpiredResourceHistory, CollectionStop::RetentionGap),
         (Scenario::ResourceCountMismatch, CollectionStop::SourceChanged),
@@ -1562,11 +1562,11 @@ fn activity_request() -> CollectionRequest {
     }
 }
 async fn analyze_activity_checkpoint(
-    outbox: &mut culprit_workspace::collector::outbox::Outbox,
+    outbox: &mut culprit_native_collector::collector::outbox::Outbox,
 ) -> culprit_core::telemetry::DiagnosticCheckpoint {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, drain_pending};
     use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
-    use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, drain_pending};
     let policies =
         DiagnosticPolicies::for_activity("pilot", CollectionSubject::Database, ActivityPolicy::default()).unwrap();
     drain_pending(outbox, &policies, &CancellationToken::new(), None).await.unwrap();
@@ -1579,8 +1579,8 @@ async fn analyze_activity_checkpoint(
 #[tokio::test]
 async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_restarting_the_episode() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityQualifiedSequence);
     let ws = dir.workspace(state.clone());
@@ -1668,11 +1668,11 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
 #[tokio::test]
 async fn missing_original_native_identity_retires_only_after_resolution_and_keeps_an_unresolved_history() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{
         DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, SourcePartition,
         collector_fleet::DiagnosticAnalysisIssue,
     };
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
@@ -1754,8 +1754,8 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
 #[tokio::test]
 async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive_an_episode() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::OutboxLimits;
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityConflictingRows);
     let ws = dir.workspace(state);
@@ -1773,8 +1773,8 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_polls_as_unknown() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state);
@@ -1799,8 +1799,8 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityUnconfirmed);
     let ws = dir.workspace(state.clone());
@@ -1828,8 +1828,8 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
 }
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_cancels_while_idle_without_another_source_read() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state.clone());
@@ -1853,8 +1853,8 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
 }
 #[tokio::test]
 async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and_qualified_coverage() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -1873,8 +1873,8 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
 
 #[tokio::test(start_paused = true)]
 async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricating_recovery() {
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -1901,8 +1901,8 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
 #[tokio::test]
 async fn activity_monitor_retains_a_native_lock_point_without_turning_request_age_into_blocking_duration() {
     use culprit_core::telemetry::*;
+    use culprit_native_collector::collector::outbox::Outbox;
     use culprit_protocol::{DiagnosticLifecycle, OutboxLimits, monitor::ActivityMonitorOptions};
-    use culprit_workspace::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
     let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
@@ -2037,7 +2037,7 @@ fn operational_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn current_operational_facts_commit_and_replay_without_inventing_unknown_space_usage() {
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalState));
     let mut outbox =
@@ -2076,7 +2076,7 @@ async fn matching_total_rows_cannot_hide_incorrect_per_source_operational_covera
 
 #[tokio::test]
 async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_record_identities() {
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     for (scenario, expected) in [
         (Scenario::PagedOperational, CollectionStatus::Complete),
         (Scenario::PagedWrongCounts, CollectionStatus::Incomplete(CollectionStop::SourceChanged)),
@@ -2182,7 +2182,7 @@ async fn native_query_counters_without_plans_or_replica_dimensions_complete() {
 #[tokio::test]
 async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay() {
     use culprit_core::telemetry::{CollectionSelection, SnapshotDataset};
-    use culprit_workspace::collector::outbox::Outbox;
+    use culprit_native_collector::collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::CumulativeStatements));
     let path = dir.0.path().join("outbox");
@@ -2220,12 +2220,12 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
 
 #[tokio::test]
 async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_debt_quiet() {
-    use culprit_protocol::SourceWorkState;
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
+    use culprit_protocol::SourceWorkState;
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Unconfirmed);
     let workspace = dir.workspace(state.clone());
@@ -2314,12 +2314,12 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
 #[tokio::test]
 async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence_when_capture_fails() {
     use culprit_core::telemetry::{CollectionManifest, ExportedRecord};
-    use culprit_protocol::{OutboxCaptureState, SourceWorkState};
-    use culprit_workspace::collector::{
+    use culprit_native_collector::collector::{
         capture::CollectionAdmissionWindow,
         fleet::{FleetBackend, FleetSourceAdmission},
         outbox::Outbox,
     };
+    use culprit_protocol::{OutboxCaptureState, SourceWorkState};
     let dir = TestDirectory::new();
     let state = State::new(Scenario::LateFailure);
     let workspace = dir.workspace(state.clone());

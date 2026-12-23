@@ -9,15 +9,15 @@ use culprit_model::{ErrorDetail, Result};
 use culprit_mssql::request_work::page_waits::{PageWaitRelation, PageWaitRequestState};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::reports::focus::FocusSourceState;
+use culprit_native_collector::collector::diagnostics::test_support::*;
+use culprit_native_collector::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
+use culprit_native_collector::collector::outbox::{DiagnosticInput, Outbox};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, DiagnosticAnalysisStatus,
     DiagnosticLifecycle, OutboxLimits, SourceShutdown,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue, MIN_ACTIVITY_POLL_SECONDS},
 };
-use culprit_workspace::collector::diagnostics::test_support::*;
-use culprit_workspace::collector::diagnostics::{DiagnosticPolicies, analyze_pending};
-use culprit_workspace::collector::outbox::{DiagnosticInput, Outbox};
 use tokio_util::sync::CancellationToken;
 mod blocking;
 mod originals;
@@ -31,9 +31,9 @@ use crate::capture_fixtures::activity::activity_observation;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect;
 use culprit_read::{FrozenSource, ObservationReader};
-use culprit_workspace::collector::capture::SourceFactory;
-use culprit_workspace::collector::capture::collect;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -43,7 +43,8 @@ use std::{
 };
 
 fn capture_admission()
--> Arc<dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>> {
+-> Arc<dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
+{
     Arc::new(culprit_portable_roster::builtin_roster())
 }
 
@@ -79,7 +80,7 @@ impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
     ) -> std::sync::Arc<
-        dyn culprit_workspace::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
     > {
         capture_admission()
     }

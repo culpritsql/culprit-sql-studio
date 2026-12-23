@@ -19,8 +19,8 @@ use super::*;
 use clap::Parser;
 use culprit_core::telemetry::*;
 use culprit_model::{AuthKind, coverage::SourceState};
-use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
-use culprit_workspace::collector::outbox::CompletedCaptureBudget;
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_workspace::fixture_admission::recorded::page_server_read_evidence_cases;
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -163,7 +163,7 @@ fn restore_fixture_generation(workspace: &Workspace) {
     // while keeping the real declaration fingerprint and counter high-water mark.
     let path = workspace.paths().connections_file().with_extension("generations.json");
     let mut authority: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let generation = culprit_workspace::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
+    let generation = culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION;
     let (nonce, counter) = generation.split_once('-').unwrap();
     authority["rows"]["local-evidence"]["nonce"] = json!(nonce);
     authority["rows"]["local-evidence"]["generation"] = json!(u64::from_str_radix(counter, 16).unwrap());

@@ -20,15 +20,15 @@ use culprit_postgres_knowledge::transaction_metadata::{
 };
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
-};
 use crate::provider::ProviderReads;
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_model::{coverage::StateSourceCoverage, derived_diagnosis::DerivedAttributionStatus, error::Result, t};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    capture::SourceFactory,
+};
 use culprit_postgres_portable::capture::PostgresQuestion;
 use culprit_postgres_provider::native_test_support::{
     self as owned, MULTIXACT_ROWS, TXMETA_OVERFLOW_APP, TXMETA_RETAINER_APP, TransactionMetadataInterventionFixture,
@@ -45,8 +45,9 @@ struct Factory(PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

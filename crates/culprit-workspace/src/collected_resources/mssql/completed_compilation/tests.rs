@@ -4,9 +4,6 @@ use super::*;
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_evidence;
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use crate::capture_fixtures::query_compilation_evidence;
-use crate::collector::capture;
-use crate::collector::capture::SourceFactory;
-use crate::collector::outbox::Outbox;
 use culprit_admission::SourceGate;
 use culprit_core::read_adapter::FrozenObservation;
 use culprit_core::telemetry::NativeDataset;
@@ -15,6 +12,9 @@ use culprit_model::{coverage::StateSourceCoverage, error::Result, error_detail::
 use culprit_mssql::operations::compiler_receipts::CompilationAdmissionReport;
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_native_collector::collector::capture;
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, CollectionTarget, NativeReadContext, NativeSourceReadScope,
     OutboxLimits, SourcePartition, SourceShutdown, collector_fleet::DiagnosticAttemptReceipt,
@@ -36,8 +36,9 @@ struct Frame {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Frame {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

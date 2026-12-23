@@ -1,13 +1,15 @@
 //! Background execution is an adapter over the existing workspace lifecycle, never a second provider stack.
 
 use crate::Workspace;
-use crate::collector::fleet::{
-    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
-};
-use crate::collector::{capture::CaptureAdmission, native_capture::DeclaredCaptures, outbox::Outbox};
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::error::{Error, Result};
+use culprit_native_collector::collector::fleet::{
+    FleetBackend, FleetCaptureOutcome, FleetMetadataFailure, FleetMetadataResult, FleetSourceAdmission,
+};
+use culprit_native_collector::collector::{
+    capture::CaptureAdmission, native_capture::DeclaredCaptures, outbox::Outbox,
+};
 use culprit_protocol::{
     SourceWorkState,
     collector_fleet::{IntervalDiscoveryPage, IntervalDiscoveryRequest},

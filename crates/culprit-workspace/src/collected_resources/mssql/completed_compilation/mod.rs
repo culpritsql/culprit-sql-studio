@@ -1,12 +1,12 @@
 //! Local original compilation history uses the same pure view, without fabricating an archive capture.
 
 use super::*;
-use crate::collector::outbox::CompletedSnapshot;
 use crate::reports::mssql::CompilationReport;
 use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::telemetry::NativeDataset;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_native_collector::collector::outbox::CompletedSnapshot;
 
 /// The canonical local read remains available once, independently of its derived explanation. This value is
 /// deliberately not serializable: it cannot masquerade as an archive EvidenceCapture or a freshly acquired read.

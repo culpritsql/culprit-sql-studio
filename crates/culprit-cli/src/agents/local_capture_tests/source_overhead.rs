@@ -1,6 +1,6 @@
 use super::*;
+use culprit_native_collector::collector::analytical::test_support::SourceAcquisitionCase;
 use culprit_protocol::CollectionSubject;
-use culprit_workspace::collector::analytical::test_support::SourceAcquisitionCase;
 #[tokio::test]
 async fn real_local_metadata_tool_inspects_success_failed_no_source_and_pending_allocation_without_native_authentication()
  {
@@ -39,7 +39,8 @@ async fn real_local_metadata_tool_inspects_success_failed_no_source_and_pending_
                 selection: CollectionSelection::plain_activity(),
                 budget: Default::default(),
             };
-            let route = culprit_workspace::collector::analytical::test_support::fixture_capture_route("local-evidence");
+            let route =
+                culprit_native_collector::collector::analytical::test_support::fixture_capture_route("local-evidence");
             let lease =
                 fixture.outbox.as_mut().unwrap().reserve_saved("local-evidence", &request, route).await.unwrap();
             let (error, pending) =

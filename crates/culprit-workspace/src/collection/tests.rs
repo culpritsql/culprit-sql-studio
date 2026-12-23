@@ -43,8 +43,9 @@ struct Reader {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Baseline {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 
@@ -85,7 +86,7 @@ async fn retained_parent(path: &Path) -> (Outbox, ActivityWaitFocus, Arc<AtomicU
 async fn retained_parent_for_route(
     path: &Path,
     member: Option<SharedResourceIdentity>,
-    binding: Option<crate::collector::outbox::CaptureRoute<'_>>,
+    binding: Option<culprit_native_collector::collector::outbox::CaptureRoute<'_>>,
 ) -> (Outbox, ActivityWaitFocus, Arc<AtomicU32>) {
     let mut outbox = Outbox::create(crate::capture_fixture_roster(), path, OutboxLimits::default()).unwrap();
     outbox.recover().await.unwrap();
@@ -202,7 +203,10 @@ async fn forged_original_clock_or_receipt_fails_after_owner_admission_and_before
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
-    let binding = crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+    let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+        id: &route.stored.id,
+        generation: &route.stored.generation,
+    };
     let (mut outbox, focus, native_calls) =
         retained_parent_for_route(&root.path().join("outbox"), None, Some(binding)).await;
     for changed in ["original", "native-clock", "receipt"] {

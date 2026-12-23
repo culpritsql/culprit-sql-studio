@@ -2,16 +2,16 @@
 
 use super::*;
 use crate::collected_resources::page_server_reads::original_rows;
-use crate::collector::outbox::{
-    CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
-    CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
-};
 use culprit_core::analysis::page_server_reads::PageServerReadEvidence;
 use culprit_core::telemetry::*;
 use culprit_model::{
     error::Result,
     error_detail::{CollectionStop, DeliveryProblem},
     limits::OperationHandle,
+};
+use culprit_native_collector::collector::outbox::{
+    CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
+    CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
 };
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::captured_snapshot::history::definitions::{QueryDefinitionEvidence, ReferencedQueryDefinition};
@@ -70,7 +70,7 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
     fn analyze<'a>(&'a self, request: LocalCaptureByIdRequest<'a>) -> LocalCaptureIdTask<'a> {
         Box::pin(async move {
             // The journal and manifest verifier authorizes the same binding retained on the result.
-            let binding = crate::collector::outbox::CaptureBinding {
+            let binding = culprit_native_collector::collector::outbox::CaptureBinding {
                 id: request.connection_id.into(),
                 generation: request.generation.map(str::to_owned),
             };
@@ -227,7 +227,9 @@ impl LocalCaptureReader for OutboxCaptureReader {
                 }
             };
             result.map_err(|error| {
-                if capture_scope_denied(&error) || crate::collector::outbox::is_capture_binding_mismatch(&error) {
+                if capture_scope_denied(&error)
+                    || culprit_native_collector::collector::outbox::is_capture_binding_mismatch(&error)
+                {
                     denied_capture_scope(&scope.authority.alias)
                 } else {
                     error
@@ -272,7 +274,9 @@ impl OutboxCaptureReader {
         }
         .await;
         result.map_err(|error| {
-            if capture_scope_denied(&error) || crate::collector::outbox::is_capture_binding_mismatch(&error) {
+            if capture_scope_denied(&error)
+                || culprit_native_collector::collector::outbox::is_capture_binding_mismatch(&error)
+            {
                 denied_capture_scope(request.connection)
             } else {
                 error

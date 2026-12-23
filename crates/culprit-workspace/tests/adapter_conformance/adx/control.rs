@@ -3,11 +3,11 @@ use crate::capture_fixtures::Recovery;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::plan::digest;
+use culprit_native_collector::collector::delivery::sink::TelemetrySink;
+use culprit_native_collector::collector::delivery::sink::VerificationBudget;
+use culprit_native_collector::collector::delivery::sink::verify;
+use culprit_native_collector::collector::delivery::sink::{DeliveryAttempt, Publication};
 use culprit_store_adx::catalog::SchemaCatalog;
-use culprit_workspace::collector::delivery::sink::TelemetrySink;
-use culprit_workspace::collector::delivery::sink::VerificationBudget;
-use culprit_workspace::collector::delivery::sink::verify;
-use culprit_workspace::collector::delivery::sink::{DeliveryAttempt, Publication};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::{collections::VecDeque, sync::Mutex};
@@ -29,7 +29,7 @@ async fn data_readback_precedes_completion_and_publication_waits_for_exact_contr
     )
     .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();
-    culprit_workspace::collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
+    culprit_native_collector::collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
     let values = {
         let objects = blobs.objects.lock().unwrap();
         assert!(!objects.keys().any(|key| key.starts_with("ready/CulpritPublishedRangesV1/")));
@@ -97,7 +97,7 @@ async fn an_empty_successful_capture_has_explicit_coverage_and_no_empty_data_blo
     )
     .unwrap();
     let attempt = DeliveryAttempt::new(1).unwrap();
-    culprit_workspace::collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
+    culprit_native_collector::collector::delivery::sink::dispatch_range(&sink, &range, &attempt).await.unwrap();
     assert!(blobs.objects.lock().unwrap().is_empty());
     let verified = verify(&sink, &range, VerificationBudget::default()).await.unwrap();
     let publication = sink.publish(&verified, &attempt).await.unwrap();

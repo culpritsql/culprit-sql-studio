@@ -219,12 +219,12 @@ async fn legacy_and_distributed_originals_preserve_native_scope_without_a_databa
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn automatic_completed_counter_capture_seals_its_assessment_through_the_existing_queue_with_zero_native_work() {
-    use crate::collector::{
+    use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_model::limits::OperationGuard;
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "automatic-counter-assessment-1",
@@ -708,12 +708,12 @@ async fn restricted_entry_retains_its_measured_denominator_and_paired_counter_de
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn automatic_synthesis_selects_retained_same_owner_definitions_and_publishes_pg_performance_findings() {
-    use crate::collector::{
+    use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
         analytical::test_support::LocalCaptureFixture,
         outbox::CompletedCaptureBudget,
         synthesis::{AutomaticSynthesis, SynthesisTurn},
     };
-    use culprit_model::limits::OperationGuard;
 
     let policy = ChecksSynthesizer::new_in(
         Arc::new(culprit_core::analysis::Pipeline::builtin()),

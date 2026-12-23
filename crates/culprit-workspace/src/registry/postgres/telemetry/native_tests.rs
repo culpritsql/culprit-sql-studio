@@ -5,8 +5,6 @@ use culprit_postgres_knowledge::retention::{
 };
 
 use super::*;
-use crate::collector::capture::SourceFactory;
-use crate::collector::capture::collect_once;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_admission::SourceGate;
 use culprit_model::{
@@ -16,6 +14,8 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable},
     runtime_measurement::RuntimeMetricKey,
 };
+use culprit_native_collector::collector::capture::SourceFactory;
+use culprit_native_collector::collector::capture::collect_once;
 use culprit_pgwire_host::BorrowedQuery;
 use culprit_protocol::connection::ConnectionSpec;
 use culprit_protocol::{
@@ -47,9 +47,10 @@ struct Factory(crate::registry::postgres::PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {

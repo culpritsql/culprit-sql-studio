@@ -1,8 +1,4 @@
 use super::*;
-use crate::collector::analytical::test_support::QualificationFixture;
-use crate::collector::analytical::test_support::QualificationFixtureCase;
-use crate::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
-use crate::collector::outbox::{NativeQualificationSource, Outbox};
 use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, SourceProfileAdmission,
     TelemetryProvider, TelemetryRequest,
@@ -23,6 +19,10 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_native_collector::collector::analytical::test_support::QualificationFixture;
+use culprit_native_collector::collector::analytical::test_support::QualificationFixtureCase;
+use culprit_native_collector::collector::fleet::{FleetBackend, FleetJournal, FleetRunner};
+use culprit_native_collector::collector::outbox::{NativeQualificationSource, Outbox};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::RecipePurpose;

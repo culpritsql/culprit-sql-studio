@@ -2,7 +2,6 @@
 
 use super::archive::{ArchivedCapture, NativeArchive};
 use super::*;
-use crate::collector::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
 use culprit_model::{
     CaptureIdentity, NativeActivityIdentity,
     derived_diagnosis::{DerivedAttributionStatus, DerivedCausalRoleKind},
@@ -11,6 +10,7 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_model::{ComponentVersion, serialization::json_size};
+use culprit_native_collector::collector::synthesis::{AutomaticSynthesis, SynthesisInput, SynthesisTurn, Synthesizer};
 use culprit_protocol::{
     ActivityWaitOwner, CollectionStatus, DiagnosticCaptureRef, DiagnosticEvidenceRef, MAX_DERIVED_OUTPUT_BYTES,
     derived_diagnosis::DerivedDiagnosisDescription,
@@ -110,8 +110,8 @@ impl NativeSynthesis {
         let expected = Arc::new(Mutex::new(vec![]));
         let runtime =
             runtime.with_synthesizer(Arc::new(ObservingSynthesizer { real, expected: expected.clone() })).unwrap();
-        let automatic = crate::collector_service::test_support::configured(&runtime, workspace)?;
-        crate::collector_service::test_support::install(outbox, &automatic, cancellation).await?;
+        let automatic = culprit_native_collector::collector_service::test_support::configured(&runtime, workspace)?;
+        culprit_native_collector::collector_service::test_support::install(outbox, &automatic, cancellation).await?;
         Ok(Self { automatic, expected })
     }
     pub async fn drain(

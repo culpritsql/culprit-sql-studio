@@ -12,9 +12,9 @@ use culprit_core::{LiveState, SnapshotDraft as Snapshot};
 use culprit_model::{
     AuthKind, ServerInfo, error_detail::CollectionStop, interactive::ExplainMode, snapshot_options::SnapshotOptions,
 };
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::SourceShutdown;
-use culprit_workspace::collector::analytical::test_support::LocalCaptureFixture;
 use culprit_workspace::fixture_admission::cases::MemoryClerkCase;
 use culprit_workspace::fixture_admission::recorded::memory_clerk_evidence;
 use culprit_workspace::{
@@ -132,7 +132,8 @@ async fn snapshot_on(
     rows: Vec<culprit_core::telemetry::TelemetryRecord>,
 ) -> LocalCaptureFixture {
     let saved = culprit_workspace::store::Store::new(workspace.paths()).get("local-evidence").unwrap();
-    let route = culprit_workspace::collector::outbox::CaptureRoute { id: &saved.id, generation: &saved.generation };
+    let route =
+        culprit_native_collector::collector::outbox::CaptureRoute { id: &saved.id, generation: &saved.generation };
     LocalCaptureFixture::with_shutdown_on(source, rows, SourceShutdown::Quiescent, route).await
 }
 

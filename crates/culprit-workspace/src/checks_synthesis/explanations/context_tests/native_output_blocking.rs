@@ -2,12 +2,6 @@
 //! This does not qualify cost, establish a network cause or identify the lock-acquiring SQL.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    capture::SourceFactory,
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisInput, SynthesisRequest},
-};
 use crate::registry::postgres::PostgresBinding;
 use crate::{TelemetryProvider, TelemetryRequest};
 use culprit_core::blocking::{OutputBlockingDependency, OutputBlockingEvidence};
@@ -16,6 +10,12 @@ use culprit_model::{
     error::Result,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
     t,
+};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    capture::SourceFactory,
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisInput, SynthesisRequest},
 };
 use culprit_postgres_provider::native_test_support::{self as owned, OutputConsumerFixture};
 use culprit_protocol::{
@@ -31,8 +31,9 @@ struct Factory(PostgresBinding);
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

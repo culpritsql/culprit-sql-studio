@@ -657,8 +657,10 @@ async fn identical_native_ticks_with_different_precision_join_but_one_changed_ti
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn real_local_originals_pass_writer_provenance_checks_and_seal_settings_changes_with_zero_native_work() {
-    use crate::collector::{analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest};
     use culprit_model::limits::OperationGuard;
+    use culprit_native_collector::collector::{
+        analytical::test_support::LocalCaptureFixture, synthesis::SynthesisRequest,
+    };
     let query = query().await;
     let primary = query.verified_original().unwrap();
     let (source, records) = settings_rows(&primary, "2020-01-01T10:00:00Z", Some("0"), false);

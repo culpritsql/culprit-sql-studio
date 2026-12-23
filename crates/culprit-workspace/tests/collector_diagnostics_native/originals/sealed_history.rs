@@ -3,7 +3,7 @@
 use super::*;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, plan::digest};
-use culprit_workspace::collector::delivery::{
+use culprit_native_collector::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
     object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,

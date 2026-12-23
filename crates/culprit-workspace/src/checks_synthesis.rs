@@ -1,6 +1,4 @@
 //! Bind the portable retained-analysis entry to the workspace’s concrete evidence and report adapter.
-#[cfg(feature = "collector")]
-use crate::collector::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_core::DerivedDiagnosis;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -11,6 +9,8 @@ use culprit_model::{
     derived_diagnosis::{DerivedContextIssue, DerivedDisplayContext},
     error::Result,
 };
+#[cfg(feature = "collector")]
+use culprit_native_collector::collector::synthesis::{SynthesisCapture, SynthesisInput, Synthesizer};
 use culprit_synthesis::checks_synthesis as synthesis;
 use std::sync::Arc;
 

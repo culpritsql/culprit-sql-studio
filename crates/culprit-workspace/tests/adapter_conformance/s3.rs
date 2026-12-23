@@ -39,15 +39,15 @@ async fn s3_conditional_checkpoint_and_streamed_payload_roundtrip() {
 async fn s3_recovery_clickhouse_delivery_and_restart() {
     use culprit_evidence::delivery::recovery::PayloadObject;
     use culprit_evidence::delivery::recovery::reopen;
+    use culprit_native_collector::collector::delivery::{
+        object_store::ObjectRecoveryStore,
+        sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
+    };
     use culprit_store_clickhouse::{
         catalog::SchemaCatalog,
         client::{ClickHouseConfig, Credentials},
         deployment::DeploymentAssets,
         ingestion::{ClickHouseIngestor, WritePolicy},
-    };
-    use culprit_workspace::collector::delivery::{
-        object_store::ObjectRecoveryStore,
-        sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
     };
     let s3_port = std::env::var("CULPRIT_TEST_S3_PORT").unwrap().parse::<u16>().unwrap();
     let ch_port = std::env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse::<u16>().unwrap();
@@ -101,7 +101,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let staged = store.stage(&payload, &path).await.unwrap();
     store.commit(&owner, None, &manifest, &[staged]).await.unwrap();
     let range = reopen(store.as_ref(), &manifest.range_id).await.unwrap();
-    let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         manifest.contract.clone(),
         store.clone(),
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects.clone())),
@@ -123,7 +123,7 @@ async fn s3_recovery_clickhouse_delivery_and_restart() {
     let restored = Arc::new(ObjectRecoveryStore::open(objects.clone(), manifest.contract.clone()).await.unwrap());
     assert_eq!(restored.load(&manifest.range_id).await.unwrap(), manifest);
     let range = reopen(restored.as_ref(), &manifest.range_id).await.unwrap();
-    let resumed = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let resumed = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         manifest.contract.clone(),
         restored,
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(objects)),

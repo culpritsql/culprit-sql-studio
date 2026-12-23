@@ -1,5 +1,11 @@
 use super::*;
-use crate::collector::{
+use culprit_core::evidence::{NativeRange, RecoveryRecords};
+use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
+use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_evidence::delivery::recovery::reopen;
+use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop, plan::digest};
+use culprit_native_collector::collector::{
     delivery::{
         driver::DeliveryPolicy,
         file_sink::FileTelemetrySink,
@@ -10,12 +16,6 @@ use crate::collector::{
     },
     outbox::Outbox,
 };
-use culprit_core::evidence::{NativeRange, RecoveryRecords};
-use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::mutations::Fence;
-use culprit_evidence::delivery::recovery::RecoveryRead;
-use culprit_evidence::delivery::recovery::reopen;
-use culprit_model::{CaptureIdentity, error::Result, error_detail::CollectionStop, plan::digest};
 use culprit_protocol::connection_control::{CollectorCaptureOutcome, CollectorConnectionOriginalEvidence};
 use culprit_protocol::{
     CollectorConnectionOutcome, DeliveryEntry, OutboxCaptureState, OutboxLimits, SourceWorkState,
@@ -58,7 +58,7 @@ impl Archive {
         let owner = store.acquire().await?;
         let fence = owner.clone();
         let mut outbox = Outbox::create_remote(
-            crate::collector::capture::test_capture_admission(),
+            culprit_native_collector::collector::capture::test_capture_admission(),
             &root.join("outbox"),
             OutboxLimits { max_captures: OUTBOX_CAPTURE_LIMIT, ..Default::default() },
             store.id(),

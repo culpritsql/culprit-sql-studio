@@ -1,8 +1,3 @@
-use crate::collector::{
-    fleet::{FleetJournal, FleetRunner},
-    health::CollectorHealth,
-    outbox::Outbox,
-};
 use crate::{
     NewConnection, Provider, ProviderConstructionPolicy, ProviderReads, ProviderRegistration, TelemetryProvider,
     TelemetryRequest, Workspace,
@@ -15,6 +10,11 @@ use culprit_model::{
     error::Result,
     interactive::{ExplainMode, ResultSet},
     snapshot_options::SnapshotOptions,
+};
+use culprit_native_collector::collector::{
+    fleet::{FleetJournal, FleetRunner},
+    health::CollectorHealth,
+    outbox::Outbox,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::engine_ids;

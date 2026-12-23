@@ -21,7 +21,7 @@ async fn collected_original<H: StoreEvidenceHarness>(
     records: Vec<TelemetryRecord>,
 ) -> Fixture {
     let catalog = CatalogView::new_for::<H>();
-    let recovery = culprit_workspace::collector::analytical::test_support::collected_resource_recovery(
+    let recovery = culprit_native_collector::collector::analytical::test_support::collected_resource_recovery(
         H::DESTINATION,
         catalog.digest(),
         source,
@@ -155,7 +155,7 @@ pub async fn selected_database_counters_restore_only_original_native_database_pr
     for case in Case::ALL {
         let (source, records) = database_performance_counter_evidence(case);
         let catalog = CatalogView::new_for::<H>();
-        let recovery = culprit_workspace::collector::analytical::test_support::collected_resource_recovery(
+        let recovery = culprit_native_collector::collector::analytical::test_support::collected_resource_recovery(
             H::DESTINATION,
             catalog.digest(),
             source.clone(),

@@ -7,16 +7,16 @@ use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::plan::digest;
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
+use culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_input;
+use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::RecipePurpose;
 use culprit_protocol::recipes::RecipeSubject;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEvidenceRef, DiagnosticLifecycle,
     collector_fleet::{ActivityPolicy, DiagnosticAnalysisIssue},
 };
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
-use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 use tokio_util::sync::CancellationToken;
 
 struct Scenario {
@@ -319,6 +319,6 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
     assert_eq!(restored.parent, parent);
     assert_eq!(
         cold.outbox.diagnostic_input_state(&parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap(),
-        culprit_workspace::collector::outbox::DiagnosticInputState::EvidenceOnly
+        culprit_native_collector::collector::outbox::DiagnosticInputState::EvidenceOnly
     );
 }

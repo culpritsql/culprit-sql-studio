@@ -437,7 +437,7 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
     allowed_consumers[DRIVER_STREAM] = STREAM_CONSUMERS
     allowed_consumers["culprit-workspace"] = NATIVE_APPLICATIONS
     # Workspace can name neither the journals nor the capture loop, so collector code cannot come back to it.
-    allowed_consumers |= {NATIVE_COLLECTOR: {"culprit-workspace"}, "culprit-collector-host": {NATIVE_COLLECTOR},
+    allowed_consumers |= {NATIVE_COLLECTOR: {"culprit-workspace", "culprit-cli"}, "culprit-collector-host": {NATIVE_COLLECTOR},
                           "culprit-collector": {"culprit-collector-host", NATIVE_COLLECTOR}}
     for application in NATIVE_APPLICATIONS:
         allowed_consumers[application] = {"culprit-cli"} if application == "culprit-mcp" else set()

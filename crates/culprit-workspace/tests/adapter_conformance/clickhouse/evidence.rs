@@ -33,13 +33,13 @@ use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
     client::{QueryRequest, QueryTransport},
     response::QueryTable,
     schema::Schema,
 };
-use culprit_workspace::collector::analytical::encoding::BatchEncoder;
 
 use std::{collections::VecDeque, sync::Mutex};
 

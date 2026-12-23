@@ -13,11 +13,11 @@ use culprit_model::{
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
-use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
-use culprit_workspace::collector::delivery::{
+use culprit_native_collector::collector::delivery::{
     object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,
 };
+use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -207,7 +207,7 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
             .find(|entry| matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent,..} if parent.capture == *capture)).unwrap().capture;
         super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
-        let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
+        let restored = culprit_native_collector::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
             &store,
             &heads.heads[0],
         )

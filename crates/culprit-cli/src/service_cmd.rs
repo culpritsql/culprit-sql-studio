@@ -2,13 +2,14 @@ use crate::outbox_cmd::{capture_quarantine_line, omitted_quarantine_line, quaran
 use crate::output::{Format, Out, error_fields};
 use clap::Subcommand;
 use culprit_model::error::{Error, Result};
+use culprit_native_collector::collector::service::{DeliveryJournalRole, ServiceReporter};
+use culprit_native_collector::collector_service::SourceMode;
+use culprit_native_collector::collector_service::config::CollectorConfig;
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DeliveryPhase, FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary,
     MonitoringGap, MonitoringGapReason, QuarantineCounts, RecoveredQuarantine,
 };
-use culprit_workspace::collector::service::{DeliveryJournalRole, ServiceReporter};
-use culprit_workspace::collector_service::config::CollectorConfig;
-use culprit_workspace::{CollectorRuntime, collector_service::SourceMode};
+use culprit_workspace::CollectorRuntime;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -226,8 +227,8 @@ impl ServiceReporter for Reporter<'_> {
             Ok(())
         }
     }
-    fn synthesis(&self, turn: &culprit_workspace::collector::synthesis::SynthesisTurn) -> Result<()> {
-        use culprit_workspace::collector::synthesis::SynthesisTurn;
+    fn synthesis(&self, turn: &culprit_native_collector::collector::synthesis::SynthesisTurn) -> Result<()> {
+        use culprit_native_collector::collector::synthesis::SynthesisTurn;
         match turn {
             SynthesisTurn::Committed { primary, output, queue_retired } if self.out.format() == Format::Json => {
                 self.out.event(serde_json::json!({
@@ -400,7 +401,7 @@ mod tests {
         let path = executable.join(MARKER);
         let native = std::fs::symlink_metadata(path.join("owner.lock")).unwrap_err();
         if env::var_os(CHILD).is_some() {
-            let error = culprit_workspace::collector::outbox::Outbox::open(
+            let error = culprit_native_collector::collector::outbox::Outbox::open(
                 std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
                 &path,
             )
@@ -516,7 +517,7 @@ mod tests {
     #[tokio::test]
     async fn production_reporter_forwards_the_collectors_rejected_capture() {
         use super::*;
-        let (_, event) = culprit_workspace::collector::fleet::test_support::rejected_pool_capture().await;
+        let (_, event) = culprit_native_collector::collector::fleet::test_support::rejected_pool_capture().await;
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
         let reporter = Reporter::new(&out);
@@ -574,7 +575,7 @@ mod tests {
         let output = tempfile::tempfile().unwrap();
         let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
         let reporter = Reporter::new(&out);
-        let events = culprit_workspace::collector::fleet::test_support::incomplete_capture_events().await;
+        let events = culprit_native_collector::collector::fleet::test_support::incomplete_capture_events().await;
         for (event, _) in &events {
             reporter.collection(event).unwrap();
         }

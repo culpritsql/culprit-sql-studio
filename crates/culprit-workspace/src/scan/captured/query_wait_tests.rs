@@ -1,15 +1,18 @@
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
-    crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    crate::LocalCaptureRoute {
+        id,
+        generation: culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+    }
 }
 use super::*;
 use crate::capture_fixtures::queries::{query_runtime_fragments_for, query_wait_fragments_for};
-use crate::collector::analytical::test_support::LocalCaptureFixture;
-use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
 use culprit_core::{ResolvedSnapshot, telemetry::*};
 use culprit_model::{Roster, coverage::SourceState, limits::OperationGuard};
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 use culprit_portable_roster::engine_ids;
 // These independently scoped replay fixtures have no public scan selection. Keep the synthetic
 // history registrations here so production cannot use them to bypass journal authentication.

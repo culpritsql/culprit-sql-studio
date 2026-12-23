@@ -298,7 +298,7 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
     let mut outbox = args
         .outbox
         .as_deref()
-        .map(|path| culprit_workspace::collector::outbox::Outbox::open(ws.shared_roster(), path))
+        .map(|path| culprit_native_collector::collector::outbox::Outbox::open(ws.shared_roster(), path))
         .transpose()?;
     let collecting = async {
         match &mut outbox {
@@ -332,8 +332,8 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_model::R
 #[derive(Args)]
 pub(crate) struct SchemaArgs {
     #[arg(long,
-        value_parser = clap::builder::PossibleValuesParser::new(culprit_workspace::collector_service::installed_store_kinds()),
-        default_value = culprit_workspace::collector_service::installed_store_kinds().next(),
+        value_parser = clap::builder::PossibleValuesParser::new(culprit_native_collector::collector_service::installed_store_kinds()),
+        default_value = culprit_native_collector::collector_service::installed_store_kinds().next(),
         help = culprit_model::t!("delivery.cli.store"))]
     store: String,
     #[arg(long, requires="store", help=culprit_model::t!("delivery.cli.replicated"))]
@@ -341,7 +341,7 @@ pub(crate) struct SchemaArgs {
 }
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
     let kind = culprit_model::StoreKind::parse(&args.store)?;
-    let (value, script) = culprit_workspace::collector_service::deployment_assets(&kind, args.replicated)?;
+    let (value, script) = culprit_native_collector::collector_service::deployment_assets(&kind, args.replicated)?;
     if out.format() == Format::Json {
         out.value(&value);
     } else {

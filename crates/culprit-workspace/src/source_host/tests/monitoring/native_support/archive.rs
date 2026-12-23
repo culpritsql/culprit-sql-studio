@@ -1,16 +1,16 @@
 //! The native acceptance uses the ordinary local raw archive and its EOF verifier, never a test decoder.
 
 use super::*;
-use crate::collector::delivery::{
-    object_store::{ObjectRecoveryStore, files::FileObjects},
-    recovery::stage_and_commit,
-};
 use culprit_core::evidence::RecoveryRecords;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
+use culprit_native_collector::collector::delivery::{
+    object_store::{ObjectRecoveryStore, files::FileObjects},
+    recovery::stage_and_commit,
+};
 use culprit_protocol::settings::SettingObservation;
 use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, OutboxCaptureState, SourceWorkState};
 
@@ -210,7 +210,7 @@ mod tests {
     use culprit_protocol::DiagnosticLifecycle;
 
     use super::*;
-    use crate::collector::analytical::test_support::LocalCaptureFixture;
+    use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
 
     #[tokio::test]
     async fn local_archive_uses_canonical_eof_and_keeps_the_resolved_revision_outside_active_state() {

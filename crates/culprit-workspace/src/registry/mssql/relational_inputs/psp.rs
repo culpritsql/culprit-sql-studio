@@ -8,16 +8,16 @@ use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::DiagnosticEvidenceRef;
 
 use super::*;
-use crate::collector::analytical::test_support::{
-    fixture_capture_route,
-    native_capture::{Captured, OwnedCaptures},
-};
 use culprit_core::{SnapshotDraft as Snapshot, coverage::CoverageExt as _};
 use culprit_model::error_detail::OutboxProblem;
 use culprit_model::{Environment, ServerInfo};
 use culprit_mssql_provider::{
     MssqlProvider,
     native_test_support::{PspAcceptanceHost, PspPopulations, PspVariant, run_psp_acceptance},
+};
+use culprit_native_collector::collector::analytical::test_support::{
+    fixture_capture_route,
+    native_capture::{Captured, OwnedCaptures},
 };
 use tokio_util::sync::CancellationToken;
 

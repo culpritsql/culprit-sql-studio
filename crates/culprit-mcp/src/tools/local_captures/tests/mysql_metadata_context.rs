@@ -1,6 +1,8 @@
 use super::*;
+use culprit_native_collector::collector::{
+    analytical::test_support::LocalCaptureFixture, outbox::CompletedCaptureBudget,
+};
 use culprit_workspace::OutboxCaptureReader;
-use culprit_workspace::collector::{analytical::test_support::LocalCaptureFixture, outbox::CompletedCaptureBudget};
 use culprit_workspace::fixture_admission::cases::MetadataLockContextCase;
 use culprit_workspace::fixture_admission::recorded::metadata_lock_context_evidence;
 #[tokio::test]
@@ -11,7 +13,8 @@ async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves
             Host::with_saved_connection(culprit_portable_roster::engine_ids::MYSQL, "mysql://reader@localhost/fixture");
         let admitted = host.server.ws.agent_read("local-evidence").unwrap();
         let saved = admitted.local_capture_route();
-        let route = culprit_workspace::collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
+        let route =
+            culprit_native_collector::collector::outbox::CaptureRoute { id: saved.id, generation: saved.generation };
         let fixture =
             LocalCaptureFixture::with_shutdown_on(source, rows, culprit_protocol::SourceShutdown::Quiescent, route)
                 .await;

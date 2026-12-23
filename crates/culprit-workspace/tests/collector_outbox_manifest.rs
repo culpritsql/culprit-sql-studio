@@ -2,12 +2,12 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{ErrorDetail, limits::OperationGuard};
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
-use culprit_protocol::ArchiveOutbox;
-use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxCaptureState};
-use culprit_workspace::collector::{
+use culprit_native_collector::collector::{
     analytical::test_support::{LocalCaptureFixture, SourceAcquisitionCase, fixture_capture_route},
     outbox::{CompletedCaptureBudget, CompletedCaptureLookup, InspectedCaptureManifest, Outbox},
 };
+use culprit_protocol::ArchiveOutbox;
+use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxCaptureState};
 use std::{path::Path, sync::Arc};
 
 fn request() -> CollectionRequest {

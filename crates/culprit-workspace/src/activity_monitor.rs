@@ -1,12 +1,12 @@
 //! A conservative single-target loop. No overlapping reads, catch-up bursts or incident resolution on failed polls.
 
 use crate::Workspace;
-use crate::collector::diagnostics::DiagnosticPolicies;
-use crate::collector::diagnostics::drain_pending;
-use crate::collector::outbox::Outbox;
 use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::error_detail::CollectionStop;
+use culprit_native_collector::collector::diagnostics::DiagnosticPolicies;
+use culprit_native_collector::collector::diagnostics::drain_pending;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{
     CollectionStatus, CollectionSubject, DiagnosticLifecycle,
     collector_fleet::MAX_FLEET_TARGETS,

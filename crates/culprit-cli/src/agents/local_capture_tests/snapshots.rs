@@ -5,9 +5,9 @@ use culprit_model::{
     plan::{DefinitionPayload, PayloadUnavailable, digest},
     workload::StatementOrigin,
 };
+use culprit_native_collector::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_protocol::{CollectionStatus, CollectionTarget, SourcePartition, SourceShutdown, TelemetryStream};
 use culprit_workspace::LocalCaptureAnalysisKind;
-use culprit_workspace::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_workspace::fixture_admission::cases::DatabasePropertiesCase;
 use culprit_workspace::fixture_admission::cases::PerformanceCounterCase;
 use culprit_workspace::fixture_admission::recorded::compilation_definition_evidence_cases;

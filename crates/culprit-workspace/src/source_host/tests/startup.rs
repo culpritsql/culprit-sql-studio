@@ -1,7 +1,7 @@
 use super::*;
-use crate::collector::delivery::object_store::memory_fixture::MemoryBlobs;
-use crate::collector::{delivery::journal::DeliveryJournal, synthesis::SynthesisTurn};
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+use culprit_native_collector::collector::delivery::object_store::memory_fixture::MemoryBlobs;
+use culprit_native_collector::collector::{delivery::journal::DeliveryJournal, synthesis::SynthesisTurn};
 use culprit_protocol::CollectionSubject;
 use std::time::Duration;
 

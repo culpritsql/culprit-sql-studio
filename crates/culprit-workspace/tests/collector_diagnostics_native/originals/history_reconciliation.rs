@@ -6,15 +6,15 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
+use culprit_native_collector::collector::delivery::diagnostic_recovery::authenticate_original_history;
+use culprit_native_collector::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
+use culprit_native_collector::collector::delivery::recovery::RecoveryStore;
 use culprit_protocol::ArchiveOutbox;
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
 use culprit_protocol::{
     CollectionBudget, CollectionSubject, DiagnosticEvidenceRef, DiagnosticLifecycle, MAX_DIAGNOSTIC_EPISODES,
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
-use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
-use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
-use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 use std::{collections::BTreeSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 

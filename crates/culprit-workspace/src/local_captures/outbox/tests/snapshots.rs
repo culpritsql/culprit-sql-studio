@@ -16,8 +16,8 @@ use crate::capture_fixtures::{
     },
     storage::{StorageCase, file_summary::assert_storage_file_summary, storage_evidence},
 };
-use crate::collector::analytical::test_support::local_snapshot_evidence_cases;
 use culprit_model::coverage::SourceState;
+use culprit_native_collector::collector::analytical::test_support::local_snapshot_evidence_cases;
 
 pub(super) fn originals(kind: LocalCaptureAnalysisKind) -> (CollectionDescription, Vec<TelemetryRecord>) {
     // Recorded through the selected SQLite provider by the file-catalog integration test.

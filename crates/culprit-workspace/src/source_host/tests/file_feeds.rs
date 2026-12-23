@@ -1,15 +1,15 @@
 //! File feeds published through a saved route.
 use super::*;
-use crate::collector_service::test_support::file_feed::{Fixture, line};
 use culprit_model::error_detail::CollectionStop;
+use culprit_native_collector::collector_service::test_support::file_feed::{Fixture, line};
 use culprit_protocol::OutboxCaptureState;
 use std::fs;
 
 #[tokio::test]
 async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_original_after_disconnect() {
-    use crate::collector::fleet::{FleetJournal, FleetRunner};
     use crate::{NewConnection, Workspace};
     use culprit_model::{AuthKind, Environment};
+    use culprit_native_collector::collector::fleet::{FleetJournal, FleetRunner};
     let fixture = Fixture::new();
     let mut config = config(fixture.dir.path());
     let workspace =
@@ -64,12 +64,12 @@ async fn explicit_fleet_capture_needs_only_a_saved_route_and_reopens_the_origina
     assert_eq!(checkpoints.checkpoints[0].input.capture, capture);
     let status = outbox.status(16, None).await.unwrap();
     let diagnosis = status.entries.iter().find(|e| e.request.collection() == TelemetryCollection::Diagnostics).unwrap();
-    let budget = crate::collector::outbox::CompletedCaptureBudget::default();
+    let budget = culprit_native_collector::collector::outbox::CompletedCaptureBudget::default();
     let operation = culprit_model::limits::OperationGuard::new(budget.timeout).unwrap();
     let reference = outbox
         .delivery()
         .with_completed_diagnostics(
-            crate::collector::outbox::CompletedCaptureLookup {
+            culprit_native_collector::collector::outbox::CompletedCaptureLookup {
                 connection_id: &connection_id,
                 observation_id: &diagnosis.capture.observation_id,
             },
@@ -134,7 +134,10 @@ async fn a_revoked_route_cannot_publish_the_completed_file_page_or_move_its_posi
         .reserve_saved(
             name,
             &fixture.request,
-            crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation },
+            culprit_native_collector::collector::outbox::CaptureRoute {
+                id: &route.stored.id,
+                generation: &route.stored.generation,
+            },
         )
         .await
         .unwrap();

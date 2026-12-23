@@ -1,13 +1,13 @@
 //! The metadata route neither requires complete native rows nor opens result streams.
 
 use super::*;
-use crate::collector::outbox::InspectedCaptureManifest;
 use culprit_core::{
     CapturedSourceAcquisition, HistoricalSourceOverhead, RecordedSourceAcquisition, SourceAcquisitionSeal,
     SourceOverheadEvidence,
 };
 use culprit_model::error::Result;
 use culprit_model::message;
+use culprit_native_collector::collector::outbox::InspectedCaptureManifest;
 
 pub(super) fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<LocalSourceOverhead> {
     let Some(capture) = capture else {

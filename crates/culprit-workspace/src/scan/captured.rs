@@ -6,9 +6,10 @@ pub(crate) mod mssql;
 pub(super) mod mysql;
 mod source_acquisition;
 
-use crate::{LocalCapturedAnalysis, collector::outbox::CompletedSnapshot};
+use crate::LocalCapturedAnalysis;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::CapturedOperationalRead};
 use culprit_model::{Engine, EngineId, engine_access::EngineAccess, error::Result, error_detail::DeliveryProblem};
+use culprit_native_collector::collector::outbox::CompletedSnapshot;
 
 /// The original capture a scan may attach. A report-only analysis cannot enter this route.
 #[derive(Clone, Copy, Debug)]

@@ -13,7 +13,7 @@ fn credentials() -> Credentials {
 #[tokio::test]
 async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_completion() {
     use culprit_evidence::delivery::recovery::reopen;
-    use culprit_workspace::collector::analytical::encoding::BatchEncoder;
+    use culprit_native_collector::collector::analytical::encoding::BatchEncoder;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let (observed, received) = tokio::sync::oneshot::channel();
@@ -68,5 +68,6 @@ async fn cancelling_an_insert_keeps_its_batch_and_spool_owner_until_http_complet
     .await
     .unwrap();
     assert!(!path.exists());
-    culprit_workspace::collector::analytical::test_support::released_spool(catalog, recovery, scratch.path()).await;
+    culprit_native_collector::collector::analytical::test_support::released_spool(catalog, recovery, scratch.path())
+        .await;
 }

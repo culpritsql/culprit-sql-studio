@@ -1,8 +1,8 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::{OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
-use culprit_workspace::collector::outbox::Outbox;
 use std::path::PathBuf;
 #[cfg(test)]
 mod tests;

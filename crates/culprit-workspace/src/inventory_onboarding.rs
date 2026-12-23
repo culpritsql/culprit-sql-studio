@@ -1,10 +1,6 @@
 //! Pluggable inventory onboarding: converts cloud discovery results into validated static collector shards
 //! and renders GitOps-ready Helm values or collector service configurations with zero inline secrets.
 
-use crate::collector::fleet::onboarding::{
-    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
-    validate_onboarding_options,
-};
 use crate::{
     discover::{DiscoveredDatabase, DiscoveryResult},
     private_fs,
@@ -15,6 +11,10 @@ use culprit_model::{
     AuthKind, Engine, Roster,
     error::{Error, Result},
     t,
+};
+use culprit_native_collector::collector::fleet::onboarding::{
+    OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory_in,
+    validate_onboarding_options,
 };
 use culprit_protocol::OutboxLimits;
 use serde::{Deserialize, Serialize};
@@ -955,7 +955,7 @@ mod tests {
         let artifacts = renderer.render(&plan, &spec).unwrap();
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
-        let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
+        let cfg = culprit_native_collector::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
         crate::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&cfg)
             .unwrap();
@@ -1022,7 +1022,7 @@ mod tests {
         let artifacts = renderer.render(&plan, &spec).unwrap();
         let paths = write_rendered_artifacts(&dir, &artifacts).unwrap();
         let cfg_path = paths.iter().find(|p| p.ends_with("collector.json")).unwrap();
-        let cfg = crate::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
+        let cfg = culprit_native_collector::collector_service::config::CollectorConfig::from_file(cfg_path).unwrap();
         crate::CollectorRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .validate(&cfg)
             .unwrap();

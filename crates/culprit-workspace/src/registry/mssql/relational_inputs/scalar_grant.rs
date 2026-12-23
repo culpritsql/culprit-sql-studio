@@ -10,13 +10,6 @@ use culprit_mssql::{
 use culprit_mssql_portable::reports::admission::GrantStatementRelationship;
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::{
-        fixture_capture_route,
-        native_capture::{Captured, OwnedCaptures},
-    },
-    outbox::CompletedSnapshot,
-};
 use culprit_model::coverage::SourceOutcome;
 use culprit_model::reports::memory_participants::{MemoryParticipantMechanism, MemoryParticipantsReport};
 use culprit_model::{
@@ -33,6 +26,13 @@ use culprit_mssql_provider::{
         ScalarGrantArchive, ScalarGrantComparison, ScalarGrantPoint, ScalarGrantWait, run_scalar_grant_archive,
         save_cost_receipt, scalar_grant_future_sizes,
     },
+};
+use culprit_native_collector::collector::{
+    analytical::test_support::{
+        fixture_capture_route,
+        native_capture::{Captured, OwnedCaptures},
+    },
+    outbox::CompletedSnapshot,
 };
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_portable_roster::BuiltinPlanExt;

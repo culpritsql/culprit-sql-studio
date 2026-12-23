@@ -1,10 +1,10 @@
 use super::*;
 use crate::capture_fixtures::investigations::shared::shared_investigation_fixture;
-use crate::collector::capture::CollectionAdmissionWindow;
 use culprit_model::{
     error::ErrorDetail,
     error_detail::{CollectionStop, OutboxProblem},
 };
+use culprit_native_collector::collector::capture::CollectionAdmissionWindow;
 use culprit_protocol::{CollectionBudget, CollectionTarget, SourceWorkState, collector_fleet::ActivityPolicy};
 
 #[tokio::test]
@@ -13,7 +13,10 @@ async fn an_admitted_shared_question_requires_its_sealed_owner_before_route_cred
     let workspace_path = root.path().join("workspace");
     let workspace = Workspace::open_in(&workspace_path, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let route = fixture_collection_route(&workspace);
-    let binding = crate::collector::outbox::CaptureRoute { id: &route.stored.id, generation: &route.stored.generation };
+    let binding = culprit_native_collector::collector::outbox::CaptureRoute {
+        id: &route.stored.id,
+        generation: &route.stored.generation,
+    };
     let fixture = shared_investigation_fixture();
     let CollectionTarget::Shared(member) = &fixture.owner_source.target else { panic!() };
     let (mut outbox, focus, native_calls) =

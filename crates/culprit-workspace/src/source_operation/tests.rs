@@ -928,9 +928,12 @@ fn request() -> CollectionRequest {
     }
 }
 
-fn discovery_admission(workspace: &Workspace, name: &str) -> crate::collector::fleet::FleetSourceAdmission {
-    crate::collector::fleet::FleetSourceAdmission {
-        window: crate::collector::capture::CollectionAdmissionWindow::new(
+fn discovery_admission(
+    workspace: &Workspace,
+    name: &str,
+) -> culprit_native_collector::collector::fleet::FleetSourceAdmission {
+    culprit_native_collector::collector::fleet::FleetSourceAdmission {
+        window: culprit_native_collector::collector::capture::CollectionAdmissionWindow::new(
             tokio::time::Instant::now(),
             &Default::default(),
         )

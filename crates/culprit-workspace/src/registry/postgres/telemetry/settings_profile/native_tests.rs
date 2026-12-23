@@ -2,12 +2,12 @@
 
 use super::super::profile_native_tests::{Factory, admission, specification};
 use super::*;
-use crate::collector::{
+use culprit_admission::SourceGate;
+use culprit_model::{error_detail::CollectionStop, plan::digest};
+use culprit_native_collector::collector::{
     capture::{self},
     outbox::Outbox,
 };
-use culprit_admission::SourceGate;
-use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, OutboxLimits, SourcePartition, SourceShutdown,
 };
@@ -43,7 +43,7 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
     };
     let root = tempfile::tempdir().unwrap();
     let mut outbox = Outbox::create(
-        crate::collector::capture::test_capture_admission(),
+        culprit_native_collector::collector::capture::test_capture_admission(),
         &root.path().join("outbox"),
         OutboxLimits::default(),
     )

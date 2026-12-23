@@ -441,12 +441,15 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
 struct Factory(std::sync::Mutex<Option<NativeReader>>);
 #[cfg(feature = "collector")]
 #[async_trait::async_trait]
-impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
+impl culprit_native_collector::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles>
+    for Factory
+{
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
-        crate::collector::capture::test_capture_admission()
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
+        culprit_native_collector::collector::capture::test_capture_admission()
     }
 
     async fn open(&self, request: &CollectionRequest) -> Result<Box<TelemetrySource>> {
@@ -457,8 +460,8 @@ impl crate::collector::capture::SourceFactory<culprit_core::telemetry::BuiltinCa
 #[cfg(feature = "collector")]
 #[tokio::test]
 async fn the_generic_capture_owner_requires_confirmed_close_and_never_publishes_a_failed_provisional_closure() {
-    use crate::collector::capture::collect_once;
     use culprit_admission::SourceGate;
+    use culprit_native_collector::collector::capture::collect_once;
     use tokio_util::sync::CancellationToken;
     let requested = request(qualified_focus().await);
     let directory = tempfile::tempdir().unwrap();

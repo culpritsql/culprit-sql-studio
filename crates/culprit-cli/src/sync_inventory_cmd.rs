@@ -6,7 +6,7 @@ use culprit_model::{
     error::{Error, Result},
     format, t,
 };
-use culprit_workspace::collector::fleet::onboarding::OnboardingOptions;
+use culprit_native_collector::collector::fleet::onboarding::OnboardingOptions;
 use culprit_workspace::{
     Cloud, DiscoveryResult, Workspace,
     inventory_onboarding::{

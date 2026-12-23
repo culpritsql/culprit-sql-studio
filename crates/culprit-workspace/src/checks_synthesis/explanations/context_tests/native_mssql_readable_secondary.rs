@@ -12,11 +12,6 @@
 //!    `Activity` -> canonical reopen -> `DiagnosticLifecycle::Resolved` Gold retaining the native culprit and action.
 
 use super::*;
-use crate::collector::{
-    analytical::test_support::native_capture::{Captured, OwnedCaptures},
-    outbox::CompletedCaptureBudget,
-    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
-};
 use crate::registry::mssql::fixture_source::{FixtureSource, capture_request};
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
@@ -29,6 +24,11 @@ use culprit_model::{
     t,
 };
 use culprit_mssql_provider::native_test_support::{self, AG_REDO_STREAM_ROWS, AgRedoBlockingFixture, SourceEndpoint};
+use culprit_native_collector::collector::{
+    analytical::test_support::native_capture::{Captured, OwnedCaptures},
+    outbox::CompletedCaptureBudget,
+    synthesis::{SynthesisCapture, SynthesisInput, SynthesisRequest},
+};
 use culprit_protocol::secondary_recovery::RecoveryReaderRole;
 use culprit_protocol::{
     ActivityCondition, ActivityWaitOwner, CollectionStatus, CollectionSubject, DiagnosticLifecycle,

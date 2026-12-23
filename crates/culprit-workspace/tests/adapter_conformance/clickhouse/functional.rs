@@ -9,6 +9,12 @@ use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::Blobs;
 use culprit_evidence::analytical::test_support::retained::Fault;
 use culprit_evidence::delivery::recovery::reopen;
+use culprit_native_collector::collector::analytical::sink::AnalyticalSink;
+use culprit_native_collector::collector::delivery::sink::DeliveryAttempt;
+use culprit_native_collector::collector::delivery::sink::TelemetrySink;
+use culprit_native_collector::collector::delivery::sink::VerificationBudget;
+use culprit_native_collector::collector::delivery::sink::dispatch_range;
+use culprit_native_collector::collector::delivery::sink::verify;
 use culprit_store_clickhouse::{
     catalog::SchemaCatalog,
     client::{ClickHouseConfig, Credentials, QueryRequest, QueryTransport},
@@ -16,12 +22,6 @@ use culprit_store_clickhouse::{
     ingestion::{ClickHouseIngestor, IngestionTransport, WritePolicy},
     response::Column,
 };
-use culprit_workspace::collector::analytical::sink::AnalyticalSink;
-use culprit_workspace::collector::delivery::sink::DeliveryAttempt;
-use culprit_workspace::collector::delivery::sink::TelemetrySink;
-use culprit_workspace::collector::delivery::sink::VerificationBudget;
-use culprit_workspace::collector::delivery::sink::dispatch_range;
-use culprit_workspace::collector::delivery::sink::verify;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 const USER: &str = "culprit_fixture";
@@ -142,7 +142,7 @@ impl Scenario {
         let range = reopen(recovery.as_ref(), &recovery.manifest.range_id).await.unwrap();
         let indexes = Arc::new(Blobs::default());
         let scratch = tempfile::tempdir().unwrap();
-        let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+        let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
             range.manifest().contract.clone(),
             recovery.clone(),
             std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes.clone())),
@@ -160,7 +160,7 @@ impl Scenario {
     async fn dispatch(&self) {
         dispatch_range(&self.sink, &self.range, &DeliveryAttempt::new(1).unwrap()).await.unwrap();
     }
-    async fn publish(&self) -> culprit_workspace::collector::delivery::sink::Publication {
+    async fn publish(&self) -> culprit_native_collector::collector::delivery::sink::Publication {
         let verified = verify(&self.sink, &self.range, VerificationBudget::default()).await.unwrap();
         let publication = self.sink.publish(&verified, &DeliveryAttempt::new(2).unwrap()).await.unwrap();
         assert!(self.sink.publication_visible(&publication, &self.range).await.unwrap());
@@ -399,7 +399,7 @@ async fn exact_delivery_and_recovery(server: &Server, catalog: &SchemaCatalog) {
     let Scenario { sink, recovery, range, indexes, scratch } = first;
     drop(sink);
     *recovery.fault.lock().unwrap() = Fault::Stall;
-    let resumed = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let resumed = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         range.manifest().contract.clone(),
         recovery.clone(),
         std::sync::Arc::new(culprit_evidence::analytical::indexes::ProjectionIndexWriter::new(indexes)),

@@ -1,8 +1,6 @@
 //! Eventual production admission and existing collector/manifest owner; no fake verifier or native workload.
 
 use super::operational::OwnedServer;
-use crate::collector::analytical::test_support::native_capture::OwnedCaptures;
-use crate::collector::capture::{self, SourceFactory};
 use crate::registry::mysql::{recipe_catalog, verify_builtin_safety};
 use crate::{Provider, SourceProfileAdmission, TelemetryRequest};
 use culprit_admission::SourceGate;
@@ -10,6 +8,8 @@ use culprit_core::telemetry::*;
 use culprit_model::error::Result;
 use culprit_model::{error_detail::CollectionStop, plan::digest};
 use culprit_mysql_provider::{declared_reads, native_test_support::require_owned_settings};
+use culprit_native_collector::collector::analytical::test_support::native_capture::OwnedCaptures;
+use culprit_native_collector::collector::capture::{self, SourceFactory};
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{
     CollectionBudget, CollectionStatus, CollectionSubject, SourcePartition, SourceShutdown, TelemetryStream,
@@ -26,8 +26,9 @@ struct Factory {
 impl SourceFactory<culprit_core::telemetry::BuiltinCaptureFiles> for Factory {
     fn capture_admission(
         &self,
-    ) -> std::sync::Arc<dyn crate::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>>
-    {
+    ) -> std::sync::Arc<
+        dyn culprit_native_collector::collector::capture::CaptureAdmission<culprit_core::telemetry::BuiltinCaptureFiles>,
+    > {
         crate::capture_fixture_roster()
     }
 

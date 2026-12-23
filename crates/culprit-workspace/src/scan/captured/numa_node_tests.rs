@@ -1,16 +1,19 @@
 fn fixture_route(id: &str) -> crate::LocalCaptureRoute<'_> {
-    crate::LocalCaptureRoute { id, generation: crate::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION }
+    crate::LocalCaptureRoute {
+        id,
+        generation: culprit_native_collector::collector::analytical::test_support::FIXTURE_ROUTE_GENERATION,
+    }
 }
 use super::*;
 use crate::capture_fixtures::numa_nodes::NumaNodeCase;
 use crate::capture_fixtures::numa_nodes::numa_node_evidence;
-use crate::collector::analytical::test_support::LocalCaptureFixture;
-use crate::collector::outbox::CompletedCaptureBudget;
 use crate::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
 use culprit_core::telemetry::*;
 use culprit_model::limits::OperationGuard;
+use culprit_native_collector::collector::analytical::test_support::LocalCaptureFixture;
+use culprit_native_collector::collector::outbox::CompletedCaptureBudget;
 #[tokio::test]
 async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_withdraws_every_measured_survivor() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
