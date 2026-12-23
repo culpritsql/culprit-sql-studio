@@ -38,3 +38,33 @@ fn a_table_that_was_locked_whole_reports() {
     assert_eq!(severity(escalations(100.0, Some(0.0))), Some(Severity::Low), "none are new");
     assert_eq!(severity(escalations(100.0, Some(1.0))), Some(Severity::High));
 }
+
+#[test]
+fn a_read_is_suspected_only_while_the_table_is_still_locked_whole() {
+    let suspects = |new| {
+        let fixture = crate::tests::healthy().query("42", "SELECT total FROM app.orders", |_| {}).admit();
+        let read = EscalationRead {
+            earlier: Some("2026-10-10T12:00:00Z".into()),
+            saved_baseline: false,
+            minutes: None,
+            tables: vec![TableReading {
+                schema: "app".into(),
+                table: "orders".into(),
+                counts: TableEscalations {
+                    escalations: 100.0,
+                    reset: Some(ResetMarker::At(ScanFixture::WINDOW_START.into())),
+                    ..Default::default()
+                },
+                delta: Some(new),
+                writes: Vec::new(),
+                reads: vec![(0, None)],
+                foreign_keys: Vec::new(),
+            }],
+        };
+        let found = findings(&fixture, &LockEscalationsDiagnosis::bind(fixture.contributed(read)));
+        assert_eq!(found.len(), 1);
+        found[0].queries.iter().map(|query| query.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(suspects(10.0), ["42"]);
+    assert_eq!(suspects(0.0), [""; 0]);
+}

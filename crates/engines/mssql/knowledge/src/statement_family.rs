@@ -92,3 +92,18 @@ fn has_literals(body: &str) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sample_split;
+    use culprit_check_kit::workload_family::SampleSplit;
+
+    #[test]
+    fn only_a_statement_without_values_shows_the_types_its_application_declared() {
+        let declared = |body: &str| matches!(sample_split(&format!("(@p0 int){body}")), SampleSplit::Declarations(_));
+        assert!(declared("SELECT total FROM orders2 WHERE id = @p0"), "a digit in a name");
+        assert!(declared("SELECT TOP (10) total FROM orders WHERE id = @p0"));
+        assert!(!declared("SELECT total FROM orders WHERE id = @p0 AND kind = 5"));
+        assert!(!declared("SELECT total FROM orders WHERE id = @p0 AND kind = 'open'"));
+    }
+}

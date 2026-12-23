@@ -121,3 +121,32 @@ fn payload_text(payload: DefinitionPayload) -> Option<String> {
         DefinitionPayload::Unavailable { .. } => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workload_advice::{QueryStoreScope, capture::TuningSource};
+    use culprit_model::{Error, ErrorCode, Result, SourceState};
+
+    fn read(hints: Result<Option<TuningRows>>) -> (Option<SourceState>, bool) {
+        let nothing = || Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] }));
+        let read = TuningRead {
+            plan_scope: QueryStoreScope::Local,
+            parts: vec![(TuningSource::Options, nothing()), (TuningSource::Hints, hints)],
+        };
+        let mut coverage = Coverage::default();
+        let advice = read.finish(&mut coverage, "grant", SourceShutdown::Quiescent, true);
+        let whole = coverage.outcomes().into_iter().find(|outcome| outcome.source == TUNING.name);
+        (whole.map(|outcome| outcome.state), advice.is_some())
+    }
+
+    /// Hints that couldn't be read may exist. The rest is still worth showing.
+    #[test]
+    fn advice_is_partial_when_one_of_its_reads_failed() {
+        let complete = read(Ok(Some(TuningRows { rows: vec![], unread_counts: vec![] })));
+        assert_eq!(complete, (Some(SourceState::Collected), true));
+        assert_eq!(read(Ok(None)), (Some(SourceState::Collected), true), "a server without hints");
+        let refused = Error::new(ErrorCode::PermissionDenied, "refused");
+        assert_eq!(read(Err(refused)), (Some(SourceState::Partial), true));
+    }
+}
