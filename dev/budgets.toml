@@ -5,7 +5,7 @@
 #
 #   [loosened]
 #   guard-lines = { to = 9600, reason = "Why the count has to grow" }
-#   timestamp-files = { reason = "Why it is no longer counted" }
+#   clock-files = { reason = "Why it is no longer counted" }
 
 [limits]
 # Production Rust files that read a clock or a date themselves: with a format string, from its numbers, or with a
@@ -13,7 +13,7 @@
 # a time, an HTTP date, MySQL's YYMMDD, a report ID, and SQL Server Agent's date and time numbers.
 clock-files = 6
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
-guard-lines = 8262
+guard-lines = 8055
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 37
@@ -24,7 +24,6 @@ one-engine-code = 369
 # Fields of the engine profile, its grammar and its check policies where one engine's value differs and all others
 # agree. Such a field asks every engine a question that only one of them has an answer to.
 one-engine-settings = 158
-# Production Rust files that parse RFC 3339 themselves. The goal is 1.
-timestamp-files = 1
 
 [loosened]
+timestamp-files = { reason = "It reached its goal, one file. check-boundaries.py now names that file and refuses any other." }

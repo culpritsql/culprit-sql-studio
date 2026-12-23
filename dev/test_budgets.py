@@ -33,11 +33,11 @@ class BudgetHistory(unittest.TestCase):
         for old in (self.root / "crates/clock/src").glob("*.rs"):
             old.unlink()
         for index in range(files):
-            (self.root / f"crates/clock/src/clock{index}.rs").write_text("DateTime::parse_from_rfc3339(text)\n")
+            (self.root / f"crates/clock/src/clock{index}.rs").write_text("Time::parse_from_str(text)\n")
 
     def budget(self, guard, clocks, loosened=""):
-        values = {"clock-files": 0, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
-                  "one-engine-settings": 0, "timestamp-files": clocks}
+        values = {"clock-files": clocks, "guard-lines": guard, "name-lookups": 0, "one-engine-code": 0,
+                  "one-engine-settings": 0}
         limits = "".join(f"{name} = {value}\n" for name, value in values.items() if value is not None)
         (self.root / budgets.BUDGET).write_text(f"[limits]\n{limits}[loosened]\n{loosened}")
 
@@ -59,17 +59,17 @@ class BudgetHistory(unittest.TestCase):
             self.assertIn(word, output)
 
     def test_exact_counts_pass(self):
-        self.assertEqual(self.check(), (False, "clock-files 0, guard-lines 10, name-lookups 0, "
-                                               "one-engine-code 0, one-engine-settings 0, timestamp-files 2\n"))
+        self.assertEqual(self.check(), (False, "clock-files 2, guard-lines 10, name-lookups 0, "
+                                               "one-engine-code 0, one-engine-settings 0\n"))
 
     def test_growth_and_unclaimed_improvement_both_fail(self):
         self.guard(11)
         self.clocks(1)
-        self.assertRefused("guard-lines: 11 now, and the limit is 10.", "timestamp-files: down to 1.")
+        self.assertRefused("guard-lines: 11 now, and the limit is 10.", "clock-files: down to 1.")
 
     def test_a_new_file_counts_before_it_is_committed(self):
-        (self.root / "crates/clock/src/another.rs").write_text("Rfc3339\n")
-        self.assertRefused("timestamp-files: 3 now")
+        (self.root / "crates/clock/src/another.rs").write_text("Time::parse_from_str(text)\n")
+        self.assertRefused("clock-files: 3 now")
 
     def test_each_lookup_by_name_counts(self):
         source = self.root / "crates/culprit-workspace/src"
@@ -85,14 +85,14 @@ class BudgetHistory(unittest.TestCase):
                        "let era = days.div_euclid(146_097);", "let days = days + 719468;"):
             with self.subTest(reader):
                 (source / "reader.rs").write_text(reader)
-                self.assertRefused("clock-files: 1 now, and the limit is 0.")
+                self.assertRefused("clock-files: 3 now, and the limit is 2.")
         (source / "reader.rs").write_text("NaiveDate::from_ymd_opt(1900, 1, 1); serde_json::from_str(text);")
         self.assertFalse(self.check()[0])
 
     def test_tests_do_not_count(self):
-        (self.root / "crates/clock/src/clock_tests.rs").write_text("Rfc3339\n")
+        (self.root / "crates/clock/src/clock_tests.rs").write_text("Time::parse_from_str(text)\n")
         (self.root / "crates/clock/tests").mkdir()
-        (self.root / "crates/clock/tests/reads.rs").write_text("Rfc3339\n")
+        (self.root / "crates/clock/tests/reads.rs").write_text("Time::parse_from_str(text)\n")
         self.assertFalse(self.check()[0])
 
     def test_a_raise_still_fails_after_it_is_committed(self):

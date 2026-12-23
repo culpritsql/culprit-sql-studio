@@ -271,7 +271,7 @@ impl Connector {
         Ok(AdmittedSession { wire, deadline, policy: self.policy })
     }
 
-    /// Raw test-fixture client handle; forbidden in production code by `dev/check-boundaries.py`.
+    /// A raw client for test fixtures. Only the test feature builds it, so shipped code that calls it doesn't compile.
     #[cfg(any(test, feature = "native-test-support"))]
     pub async fn connect_unsettled_for_test(&self, limits: SessionLimits) -> Result<Client> {
         Ok(self.connect_observed(limits).await?.into_fixture_client())

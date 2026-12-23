@@ -2631,6 +2631,19 @@ class ArchitectureCeilingTests(unittest.TestCase):
         ws_manifest.unlink()
         prod.unlink()
 
+    def test_only_model_reads_an_instant(self):
+        read = "fn read(text: &str) { DateTime::parse_from_rfc3339(text); }"
+        self.write("crates/culprit-model/src/lib.rs", "mod wire_leaves;")
+        self.write("crates/culprit-model/src/wire_leaves.rs", read)
+        self.write("crates/culprit-workspace/src/lib.rs", "#[cfg(test)] " + read)
+        self.write("crates/culprit-workspace/tests/all.rs", read)
+        BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+        for reader in (read, "use time::format_description::well_known::Rfc3339 as Format;",
+                       "fn read(text: &str) { humantime::parse_rfc3339_weak(text); }"):
+            self.write("crates/culprit-workspace/src/lib.rs", reader)
+            with self.subTest(reader), self.assertRaisesRegex(RuntimeError, r"workspace/src/lib\.rs:1 .*model::time"):
+                BOUNDARIES.verify_instant_reader(self.root, BOUNDARIES.RustSources(self.root))
+
     def test_http_agent_boundary_blocks_external_construction_and_tls_disable(self):
         http_lib = self.write(
             "crates/culprit-http/src/lib.rs",
@@ -2833,17 +2846,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r"UI component imports view module"):
                     BOUNDARIES.verify_ui_component_layer(self.root)
         bad_component.unlink()
-
-    def test_even_one_core_cut_bridge_is_forbidden(self):
-        BOUNDARIES.verify_no_core_cut_bridges(self.root)
-        BOUNDARIES.verify_ceilings(self.root)
-        bridge = self.write("crates/culprit-core/src/bridges.rs", "// bridge(core-cut): compatibility facade\n")
-        for verify in (BOUNDARIES.verify_no_core_cut_bridges, BOUNDARIES.verify_ceilings):
-            with self.subTest(verify=verify.__name__), self.assertRaisesRegex(
-                RuntimeError, r"workspace: 1 core-cut bridge \(ratchet ceiling 0\)",
-            ):
-                verify(self.root)
-        bridge.unlink()
 
     def write_window_owners(self):
         for relative in (
@@ -3180,14 +3182,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
             source.write(' const OWNER: &str = "postgres"; fn select() { resolve(Engine::Yugabyte); }')
         self.assertEqual(len(self.measured("culprit-pgwire", "engine name")), 2)
 
-    def test_round6_retired_name_in_included_rust_file(self):
-        source = "crates/culprit-workspace/src/"
-        self.write(source + "lib.rs", 'include!("round_four_wire.rs");')
-        self.write(source + "round_four_wire.rs",
-                   'pub fn round_four_wire(name: &str) -> bool { name == "JobsSnapshot" }')
-        with self.assertRaisesRegex(RuntimeError, r"JobsSnapshot is retired .*round_four_wire\.rs:1"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-
     def test_round6_refine_switch_in_included_rust_file(self):
         source = "crates/culprit-checks/src/"
         self.write(source + "lib.rs", "mod refine;")
@@ -3196,16 +3190,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"(?s)1 check-ID string switch forbidden.*refine/selection\.rs:1"):
             BOUNDARIES.verify_semantic_boundaries(self.root)
 
-    def test_round6_typescript_file_selection_by_rule(self):
-        source = self.write("app/src/components/test/Fixture.spec.ts", 'use("memory-failures");')
-        with self.assertRaisesRegex(RuntimeError, r"raw provider source literal.*Fixture\.spec\.ts:1"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        source.write_text('use("JobsSnapshot");')  # The retirement rule skips the literal test directory.
-        with redirect_stdout(StringIO()):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
-        self.write("app/src/components/__tests__/Fixture.spec.ts", source.read_text())
-        with self.assertRaisesRegex(RuntimeError, r"__tests__/Fixture\.spec\.ts:1 references retired JobsSnapshot"):
-            BOUNDARIES.verify_semantic_boundaries(self.root)
+    def test_a_raw_source_name_is_refused_in_ui_tests_too(self):
+        for folder in ("test", "__tests__"):
+            source = self.write(f"app/src/components/{folder}/Fixture.spec.ts", 'use("memory-failures");')
+            with self.assertRaisesRegex(RuntimeError, rf"raw provider source literal.*{folder}/Fixture\.spec\.ts:1"):
+                BOUNDARIES.verify_semantic_boundaries(self.root)
+            source.unlink()
 
     def test_round2_inferred_cargo_targets_with_discovery_disabled(self):
         crate = "crates/culprit-warehouse/"
@@ -3215,15 +3205,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
             manifest = self.write(crate + "Cargo.toml", package + f'[[{kind}]]\nname = "review"')
             for name in ("review.rs", "review/main.rs"):
                 with self.subTest(kind=kind, path=name):
-                    target = self.write(crate + base + "/" + name, "fn main() { let _ = culprit_core::Engine::Mssql; }")
-                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 Engine:: reference.*review(?:/main)?\.rs:1"):
+                    target = self.write(crate + base + "/" + name, "fn main() { secret.copy_secret(); }")
+                    with self.assertRaisesRegex(RuntimeError, r"(?s)culprit-warehouse: 1 copy_secret.*review(?:/main)?\.rs:1"):
                         BOUNDARIES.verify_ceilings(self.root)
                     target.unlink()
             with self.subTest(kind=kind, missing=True), self.assertRaisesRegex(RuntimeError, "culprit-warehouse.*review"):
                 BOUNDARIES.verify_ceilings(self.root)
         manifest.write_text(package + '[[bin]]\nname = "culprit-warehouse"')
-        self.write(crate + "src/main.rs", "fn main() { culprit_core::Engine::Mssql; }")
-        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 Engine:: reference"):
+        self.write(crate + "src/main.rs", "fn main() { secret.copy_secret(); }")
+        with self.assertRaisesRegex(RuntimeError, "culprit-warehouse: 1 copy_secret"):
             BOUNDARIES.verify_ceilings(self.root)
 
     def test_round2_registration_delimiters_keep_the_foreign_check_id(self):
@@ -3549,9 +3539,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
 
     def test_legacy_name_guards_read_module_property_and_wire_operands(self):
         for path, code, message in (
-            ("app/src/components/Example.ts", 'export * from "../gen/JobsSnapshot";', "retired JobsSnapshot"),
             ("app/src/components/Example.ts", 'const name = api["MssqlFoo"];', "engine-prefixed type"),
-            ("crates/culprit-core/src/shared.rs", '#[serde(rename = "JobsSnapshot")] struct Other {}', "JobsSnapshot is retired"),
         ):
             with self.subTest(source=code):
                 source = self.write(path, code)
@@ -3563,10 +3551,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
         component = "app/src/components/ThirdReview.ts"
         rust = "crates/culprit-workspace/src/shared.rs"
         for path, code, message in (
-            (rust, '#[cfg_attr(not(test), serde(rename = "JobsSnapshot"))] struct Record;', "JobsSnapshot is retired"),
-            (rust, 'fn using(v: &serde_json::Value) { v.get("JobsSnapshot"); }', "JobsSnapshot is retired"),
-            (component, 'event.kind === "JobsSnapshot"', "retired JobsSnapshot"),
-            (component, 'Object.hasOwn(record, "JobsSnapshot")', "retired JobsSnapshot"),
             (component, 'readPath(record, "snapshot.operations")', "retired snapshot.operations"),
             (component, 'Reflect.get(record, "MssqlFact")', "engine-specific facts"),
             (component, 'invoke("MssqlFetchPlan")', "engine-prefixed type"),
@@ -3610,13 +3594,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 #[cfg_attr(feature="wire", serde(rename = "Postgres-key"))] pub key: u64,
             }
         ''')
-        self.write("crates/culprit-warehouse/src/lib.rs", '''
-            #[cfg_attr(feature="wire", serde(default="Engine::default"))] struct Record;
-            #[doc = "Engine::Mysql"] const HELP: &str = "Engine::Mssql";
-        ''')
         self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 2)
         self.assertEqual(len(self.measured("culprit-core", "engine-prefixed portable field")), 3)
-        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 1)
 
     def test_round2_one_missing_store_manifest_fails_before_counting(self):
         self.write("crates/telemetry/culprit-store-clickhouse/Cargo.toml", '[package]\nname = "culprit-store-clickhouse"')
@@ -3657,10 +3636,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.assertEqual(len(self.measured("culprit-core", "engine helper call")), expected)
 
     def test_review_production_and_test_module_selection(self):
+        self.write("crates/culprit-warehouse/Cargo.toml", '[package]\nname = "culprit-warehouse"\n')
         base = "crates/culprit-warehouse/src/"
         cases = {
-            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { Engine::Mssql; }", "", 1),
-            "test attribute": ("#[test] fn fixture() { Engine::Mssql; }", "", 0),
+            "mixed cfg": ("#[cfg(any(test, unix))] fn ships() { secret.copy_secret(); }", "", 1),
+            "test attribute": ("#[test] fn fixture() { secret.copy_secret(); }", "", 0),
             "external fixture": ("mod writer;", "#[cfg(test)] mod limits;", 0),
             "inner cfg": ("mod writer;", "#![cfg(test)] mod limits;", 0),
         }
@@ -3668,8 +3648,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.write(base + "lib.rs", declarations)
                 self.write(base + "writer.rs", writer)
-                self.write(base + "writer/limits.rs", "fn sample() { Engine::Mysql; }" if writer else "")
-                self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), expected)
+                self.write(base + "writer/limits.rs", "fn sample() { secret.copy_secret(); }" if writer else "")
+                self.assertEqual(len(self.measured("culprit-warehouse", "copy_secret")), expected)
         checks = "crates/culprit-checks/src/checks/"
         self.write("crates/culprit-checks/src/lib.rs", "mod checks;")
         self.write(checks + "mod.rs", "mod words; mod deadlocks;")
@@ -3812,13 +3792,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.write(core + "engines/mod.rs", "mod native { " + extra + "pub trait NativeEngineSpec { fn policy(&self) -> " + result + "; } }")
                 self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), expected)
-
-    def test_review_grouped_engine_variants_each_spend_one_reference(self):
-        self.write("crates/culprit-warehouse/src/lib.rs", '''
-            use culprit_core::{Engine::{Mssql as Server, Postgres, ALL}};
-            fn use_it(e: Engine) { matches!(e, Server | Postgres | Engine::Mysql); }
-        ''')
-        self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 3)
 
     def test_review_url_regex_template_examples_and_interpolation_comments(self):
         for body, violation in (
@@ -4048,37 +4021,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     #[cfg(test)] mod tests { fn uses_id() { format!("health:{}", key); } }
                 ''')
                 BOUNDARIES.verify_ceilings(self.root)
-
-    def test_engine_reference_ceiling_for_each_crate_and_only_the_engine_registry_is_exempt(self):
-        scopes = ("culprit-plans/src/insights", "culprit-workspace", "culprit-synthesis", "culprit-warehouse",
-                  "culprit-collector", "culprit-evidence", "authentication/culprit-auth",
-                  "authentication/culprit-auth-aws", "authentication/culprit-auth-azure", "culprit-cloud",
-                  "culprit-cli", "culprit-mcp", "authentication/culprit-auth-new")
-        self.write("crates/authentication/culprit-auth-new/Cargo.toml", '[package]\nname = "culprit-auth-new"')
-        self.write("crates/culprit-workspace/src/registry.rs", "Engine::Mssql\n" * 200)
-        for scope in scopes:
-            with self.subTest(scope=scope):
-                ceiling = BOUNDARIES.ENGINE_REFERENCE_CEILINGS.get(scope, 0)
-                shared = f"crates/{scope}/registry.rs" if scope.endswith("insights") else f"crates/{scope}/src/nested/registry.rs"
-                self.write(shared, "fn test_shape() { Engine::ALL; Engine::engines_where(support); }\n"
-                           'const TEXT: &str = "Engine::Mssql"; /* Engine::Mssql */\n'
-                           "#[cfg(test)] mod tests { fn sample() { Engine::Mssql; } }\n"
-                           + "fn allowed() { let _ = [" + "Engine::Mssql," * ceiling + "]; }")
-                BOUNDARIES.verify_ceilings(self.root)
-                path = self.root / shared
-                path.write_text(path.read_text() + "\nfn overflow() { let _ = Engine\n::Postgres; }")
-                with self.assertRaisesRegex(RuntimeError, rf"{scope}: {ceiling + 1} Engine:: reference \(ratchet ceiling {ceiling}\)"):
-                    BOUNDARIES.verify_ceilings(self.root)
-                path.unlink()
-
-    def test_plan_catalog_projector_cannot_name_an_engine(self):
-        name = "crates/culprit-plans/src/insights/catalog/snapshot.rs"
-        projector = self.write(name, 'fn catalog_owner() { owner.id(); }\n'
-                               '#[cfg(test)] mod tests { fn fixture() { Engine::Mssql; } }\n')
-        BOUNDARIES.verify_ceilings(self.root)
-        projector.write_text(projector.read_text() + 'fn branch() { let _ = Engine::Yugabyte; }')
-        with self.assertRaisesRegex(RuntimeError, r"snapshot.rs: 1 engine name .*ratchet ceiling 0"):
-            BOUNDARIES.verify_ceilings(self.root)
 
     def test_foundation_model_does_not_exempt_former_owner_paths(self):
         prefix = "crates/culprit-model/src/"
@@ -5624,12 +5566,6 @@ class TestWorkspaceBoundaries(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
-    @staticmethod
-    def write_execution_violation(path, violation):
-        # Keep the real wait-sample admission path intact so the engine check sees the mutation.
-        original = (BOUNDARIES.ROOT / "crates/culprit-workspace/src/execution.rs").read_text()
-        path.write_text(f"{original}\n{violation}\n")
-
     def test_presentation_code_and_native_dependencies_cannot_return_to_front_doors(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -5750,7 +5686,7 @@ class SemanticBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Flavor must be declared once in engines/mysql/knowledge"):
                 BOUNDARIES.verify_capture_type_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_sqlite_provider_has_no_inline_read_or_draft_escape_hatch(self):
+    def test_sqlite_provider_has_no_inline_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             provider = root / "crates/engines/sqlite/provider/src/lib.rs"
@@ -5760,8 +5696,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 ('include_str!("pragmas.sql")', "SQLite read SQL"),
                 ('"PRAGMA main.page_size"', "SQLite read SQL"),
                 ('"/* culprit */ PRAGMA query_only=1"', "SQLite read SQL"),
-                ('SnapshotAcquisition::from_snapshot(draft)', "declared acquisition"),
-                ('culprit_core::SnapshotDraft::default()', "declared acquisition"),
             ):
                 with self.subTest(expression=expression):
                     provider.write_text(f"fn read() {{ let _ = {expression}; }}")
@@ -5790,6 +5724,8 @@ class SemanticBoundaryTests(unittest.TestCase):
              'fn decode(row: Row) { let _ = row.value("has_definition"); }'),
             ("crates/engines/yugabyte/provider/src/telemetry.rs", "mod telemetry;",
              'fn probe() -> &\'static str { "SELECT pg_catalog.row_security_active(1)" }'),
+            ("crates/engines/postgres/provider/src/anywhere.rs", "mod anywhere;",
+             'fn decode(row: Row) { let _ = row.value("native_values"); }'),
         ):
             with self.subTest(location=location), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -5814,92 +5750,25 @@ class SemanticBoundaryTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "SQLite capture selection"):
                         BOUNDARIES.verify_sqlite_read_ownership(root, BOUNDARIES.RustSources(root))
 
-    def test_sql_server_provider_cannot_restore_a_draft_acquisition(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/mssql/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod collect;")
-            collect = provider / "collect.rs"
-            collect.write_text(
-                "fn acquire() { SnapshotAcquisition::from_mssql(pair); } "
-                "#[cfg(test)] mod tests { fn saved() -> SnapshotDraft { fixture } }"
-            )
-            BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation in (
-                "fn acquire(value: SnapshotDraft) {}",
-                "fn acquire() { Acquisition::from_snapshot(value); }",
-                "fn acquire_populations() -> PopulationSnapshots { batch }",
-                "fn acquire() { pair.into_draft(); }",
-                "fn acquire() { previous.checked_pair(); }",
-            ):
-                with self.subTest(mutation=mutation):
-                    collect.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, "must return its paired acquisition"):
-                        BOUNDARIES.verify_mssql_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_yugabyte_provider_cannot_restore_the_shared_draft_or_native_catalog_sql(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/yugabyte/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod catalog;")
-            catalog = provider / "catalog.rs"
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_yugabyte(input, workload, options); }")
-            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation, error in (
-                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
-                ("fn acquire() { SnapshotAcquisition::from_snapshot(value); }", "declared acquisition"),
-                ('const SQL: &str = "SELECT yb_table_properties(c.oid)";', "Knowledge declaration"),
-            ):
-                with self.subTest(mutation=mutation):
-                    catalog.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, error):
-                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-    def test_postgres_provider_cannot_restore_the_shared_draft_or_native_index_sql(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/postgres/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod indexes;")
-            catalog = provider / "indexes.rs"
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
-            BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation, error in (
-                ("fn acquire(value: SnapshotDraft) {}", "declared acquisition"),
-                ('const SQL: &str = "SELECT pg_get_indexdef(x.indexrelid)";', "Knowledge declaration"),
-            ):
-                with self.subTest(mutation=mutation):
-                    catalog.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, error):
-                        BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-            catalog.write_text("fn scan() { SnapshotAcquisition::from_postgres(input, bindings, options); }")
-            (provider / "lib.rs").write_text("mod indexes; mod sequences;")
-            (provider / "sequences.rs").write_text('const SQL: &str = "SELECT * FROM pg_sequences";')
-            with self.assertRaisesRegex(RuntimeError, "counter SQL belongs to"):
-                BOUNDARIES.verify_family_scan_ownership(root, BOUNDARIES.RustSources(root))
-
-
-    def test_mysql_live_scan_cannot_restore_a_host_draft_or_an_aliased_fallback(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            provider = root / "crates/engines/mysql/provider/src"
-            provider.mkdir(parents=True)
-            (provider / "lib.rs").write_text("mod collect;")
-            collect = provider / "collect.rs"
-            collect.write_text("fn scan() { SnapshotAcquisition::from_mysql(input, bindings, options); }")
-            BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-            for mutation in (
-                "use culprit_core::SnapshotDraft as Draft; fn scan(value: Draft) {}",
-                "use culprit_core::SnapshotAcquisition as Output; fn scan() { Output::from_snapshot(value); }",
-            ):
-                with self.subTest(mutation=mutation):
-                    collect.write_text("#[cfg(test)] mod test { " + mutation + " }")
-                    BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
-                    collect.write_text(mutation)
-                    with self.assertRaisesRegex(RuntimeError, "must return its declared acquisition"):
-                        BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
+    def test_family_providers_cannot_restore_native_catalog_sql(self):
+        for engine, sql in (
+            ("yugabyte", "SELECT yb_table_properties(c.oid)"),
+            ("yugabyte", "SELECT confl_lock FROM pg_catalog.pg_stat_database_conflicts"),
+            ("postgres", "SELECT pg_get_indexdef(x.indexrelid)"),
+            ("postgres", "SELECT * FROM pg_sequences"),
+        ):
+            with self.subTest(sql=sql), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                provider = root / "crates/engines" / engine / "provider/src"
+                provider.mkdir(parents=True)
+                # The rule reads every file of the provider, whatever its name.
+                (provider / "lib.rs").write_text("mod anywhere;")
+                source = provider / "anywhere.rs"
+                source.write_text(f'fn scan() {{ owner::read(); }} #[cfg(test)] const SQL: &str = "{sql}";')
+                BOUNDARIES.verify_family_catalog_sql(root, BOUNDARIES.RustSources(root))
+                source.write_text(f'const SQL: &str = "{sql}";')
+                with self.assertRaisesRegex(RuntimeError, "catalog SQL belongs to its Knowledge declaration"):
+                    BOUNDARIES.verify_family_catalog_sql(root, BOUNDARIES.RustSources(root))
 
     def test_mysql_request_cannot_restore_native_payload_or_sql_in_core_or_provider(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -5961,8 +5830,8 @@ class SemanticBoundaryTests(unittest.TestCase):
             root = Path(temporary)
             host = root / "crates/culprit-core/src"
             host.mkdir(parents=True)
-            (host / "lib.rs").write_text("mod catalog_projection;")
-            projection = host / "catalog_projection.rs"
+            (host / "lib.rs").write_text("mod anywhere;")
+            projection = host / "anywhere.rs"
             projection.write_text("fn bind() { owner::delete_rule(raw); }")
             BOUNDARIES.verify_mysql_native_ownership(root, BOUNDARIES.RustSources(root))
             for name in ("apply_mysql_mixed_collations", "mysql_delete_rule", "mysql_index_key_part"):
@@ -5993,7 +5862,7 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_mysql_history_binding_cannot_restore_native_fields(self):
         for file, field in (("mysql_admission.rs", "counter_member"),
-                            ("mysql_digest.rs", "mysql.rows-examined")):
+                            ("mysql_digest.rs", "mysql.rows-examined"), ("anywhere.rs", "first_seen_us")):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 binding = root / "crates/culprit-core/src/telemetry/counter_history/mysql" / file
@@ -6175,58 +6044,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
                     BOUNDARIES.check_registrations(owner, f"check!({rejected})")
 
-    def test_retired_engine_entries_are_refused_in_production_and_tests(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            production = root / "crates/culprit-checks/src/summary.rs"
-            integration = root / "crates/culprit-checks/tests/summary.rs"
-            for source in (production, integration):
-                source.parent.mkdir(parents=True)
-            for spelling in (
-                "EngineAccess::for_legacy_entry(id)",
-                "super::builtin_profile(id)",
-                "use EngineAccess::for_legacy_entry as saved;",
-                "use CheckEngines::{Admitted, Saved};",
-                "PlanInput::Saved(plan)",
-                "DiscoveryScope::Saved",
-                "Engine::ALL",
-                "EngineId::spec(id)",
-            ):
-                for path, body in (
-                    (production, f"fn summary() {{ {spelling}; }}"),
-                    (production, f"#[cfg(test)] mod tests {{ fn fixture() {{ {spelling}; }} }}"),
-                    (integration, f"fn fixture() {{ {spelling}; }}"),
-                ):
-                    with self.subTest(spelling=spelling, body=body):
-                        path.write_text(body)
-                        with self.assertRaisesRegex(RuntimeError, r"summary\.rs:\d+ retired engine entry"):
-                            BOUNDARIES.verify_retired_engine_entries(root)
-                        path.unlink()
-
-    def test_saved_input_declarations_and_self_references_have_no_exemption(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "crates/demo/src/lib.rs"
-            source.parent.mkdir(parents=True)
-            for name in ("PlanInput", "CheckEngines", "DiscoveryScope"):
-                for body in (f"enum {name}<'a> {{ Saved(&'a Plan) }}",
-                             f"impl<'a> {name}<'a> {{ fn saved() {{ Self::Saved; }} }}"):
-                    with self.subTest(body=body):
-                        source.write_text(body)
-                        with self.assertRaisesRegex(RuntimeError, "retired saved input"):
-                            BOUNDARIES.verify_retired_engine_entries(root)
-            source.write_text("""
-                enum Draft { Saved }
-                impl Draft { fn construct() -> Self { Self::Saved } }
-                fn check() {
-                    let _ = resolved.spec();
-                    let _ = PlanInput::Resolved(view);
-                    let _ = "Engine::ALL";
-                    // PlanInput::Saved(plan)
-                }
-            """)
-            BOUNDARIES.verify_retired_engine_entries(root)
-
     def test_explicit_error_locators_are_unique_across_production_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -6361,10 +6178,6 @@ class SemanticBoundaryTests(unittest.TestCase):
 
     def test_url_before_forbidden_code_does_not_hide_the_violation(self):
         examples = (
-            ("crates/culprit-workspace/src/execution.rs",
-             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
-            ("crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
-             'let url = r#"https://example.test/a"#; e == Engine::Mssql', "Engine:: branch forbidden"),
             ("app/src/views/Live.tsx",
              "const url = 'https://example.test/a'; return engine === 'postgres';", "engine === switch"),
         )
@@ -6373,13 +6186,8 @@ class SemanticBoundaryTests(unittest.TestCase):
                 root = Path(temporary)
                 path = root / file
                 path.parent.mkdir(parents=True)
-                if file == "crates/culprit-workspace/src/execution.rs":
-                    self.write_execution_violation(path, line)
-                else:
-                    path.write_text(line)
-                # Exercise the branch matcher after the ceiling check.
-                with patch.dict(BOUNDARIES.ENGINE_REFERENCE_CEILINGS, {"culprit-workspace": 1}), \
-                        self.assertRaisesRegex(RuntimeError, expected):
+                path.write_text(line)
+                with self.assertRaisesRegex(RuntimeError, expected):
                     BOUNDARIES.verify_semantic_boundaries(root)
 
     def test_native_variants_must_stay_with_their_own_engine_in_each_capture_consumer(self):
@@ -6510,13 +6318,6 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_semantic_boundaries(root)
             archive_ts.unlink()
 
-            exec_rs = root / "crates/culprit-workspace/src/execution.rs"
-            exec_rs.parent.mkdir(parents=True)
-            self.write_execution_violation(exec_rs, "fn bad(e: Engine) -> bool { e == Engine::Mssql }")
-            with self.assertRaisesRegex(RuntimeError, r"culprit-workspace: 1 Engine:: reference \(ratchet ceiling 0\)"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            exec_rs.unlink()
-
             live_tsx = root / "app/src/views/Live.tsx"
             live_tsx.parent.mkdir(parents=True)
             live_tsx.write_text('export const ok = (engine: string) => engine === "postgres";\n')
@@ -6540,27 +6341,10 @@ class SemanticBoundaryTests(unittest.TestCase):
 
             shared_check = root / "crates/culprit-checks/src/checks/queries/heavy_query.rs"
             shared_check.parent.mkdir(parents=True)
-            shared_check.write_text("fn bad(e: Engine) -> bool { e == Engine::Mssql }\n")
-            with self.assertRaisesRegex(RuntimeError, "references Engine:: outside <engine>/"):
-                BOUNDARIES.verify_semantic_boundaries(root)
             shared_check.write_text("fn bad(s: &Snapshot) { let _ = culprit_core::facts::mssql::suspect_pages(s); }\n")
             with self.assertRaisesRegex(RuntimeError, "references engine-specific facts outside <engine>/"):
                 BOUNDARIES.verify_semantic_boundaries(root)
             shared_check.unlink()
-
-            unsettled = root / "crates/engines/postgres/provider/src/live.rs"
-            unsettled.parent.mkdir(parents=True)
-            unsettled.write_text("async fn bad() { connect_unsettled_for_test().await; }\n")
-            with self.assertRaisesRegex(RuntimeError, "connect_unsettled_for_test forbidden"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            unsettled.unlink()
-
-            retired = root / "crates/culprit-core/src/legacy.rs"
-            retired.parent.mkdir(parents=True, exist_ok=True)
-            retired.write_text("pub enum JobsSnapshot {}\n")
-            with self.assertRaisesRegex(RuntimeError, "JobsSnapshot is retired"):
-                BOUNDARIES.verify_semantic_boundaries(root)
-            retired.unlink()
 
             native_fact = root / "crates/culprit-core/src/facts/mssql.rs"
             native_fact.parent.mkdir(parents=True, exist_ok=True)

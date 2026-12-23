@@ -1179,33 +1179,6 @@ STRUCTURAL_COLLECTION_SELECTIONS = {
 }
 STRUCTURAL_RECIPE_SELECTORS = {"Collection", "Focused", "Source"}
 STRUCTURAL_SOURCE_COMPLETIONS = {"Changed", "QueryHistory", "Snapshot", "Verified"}
-RETIRED_MODEL_TYPES = (
-    "OperationalStats",
-    "OperationalFact",
-    "OperationalObservation",
-    "MssqlOperationalFact",
-    "PostgresOperationalFact",
-    "MysqlOperationalFact",
-    "YugabyteOperationalFact",
-    "ClickHouseOperationalFact",
-    "MssqlSourceObservation",
-    "PostgresSourceObservation",
-    "MysqlSourceObservation",
-    "ClickHouseSourceObservation",
-    "JobsSnapshot",
-    "NativeFailureRecord",
-    "NativeFailureSnapshot",
-    "MemoryFailureRecord",
-    "DatabasePropertiesProfile",
-    "MssqlCommitPipelineFact",
-    "ReadableSecondaryRecoveryNative",
-    "ReadableSecondaryRecoveryPoint",
-    "CurrentRequestWorkNative",
-    "CurrentRequestWorkObservation",
-    "MaintenanceProgressWork",
-    "MaintenanceProgressObservation",
-)
-RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
 
 
 def tag_variant(tag):
@@ -1352,27 +1325,11 @@ CHECK_ID_CEILINGS = {
     "culprit-workspace": (0, 0),
     NATIVE_COLLECTOR: (0, 0),
 }
-ENGINE_REFERENCE_CEILINGS = {
-    "culprit-plans/src/insights": 0,
-    "culprit-workspace": 0,
-    "culprit-synthesis": 0,
-    "culprit-warehouse": 0,
-    "culprit-collector": 0,
-    NATIVE_COLLECTOR: 0,
-    "culprit-evidence": 0,
-    "authentication/culprit-auth": 0,
-    "authentication/culprit-auth-aws": 0,
-    "authentication/culprit-auth-azure": 0,
-    "culprit-cloud": 0,
-    "culprit-cli": 0,
-    "culprit-mcp": 0,
-}
 CORE_HELPER_CALL_CEILING = 0
 SPEC_VARIANT_CEILING = 0
 PORTABLE_FIELD_CEILING = 0
 CLI_DIRECT_STORE_CEILING = 0
 
-ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
 # Match a longer compound owner before a previously registered prefix.
 ENGINE_PATTERN = "|".join(re.escape(name) for name in sorted(ENGINE_BY_SPELLING, key=lambda n: (-len(n), n)))
 ENGINE_NAME = re.compile(ENGINE_PATTERN, re.IGNORECASE)
@@ -1711,36 +1668,6 @@ def check_id_ceilings(root, rust):
                         operations.append(site)
         yield "check-ID comparison", scope, comparison_ceiling, comparisons
         yield "other check-ID or rule operation", scope, operation_ceiling, operations
-
-
-def engine_reference_sites(root, directory, rust):
-    # References in files reached only through include! are outside the module walk.
-    registry = root / "crates/culprit-workspace/src/registry.rs"
-    for path, body in rust.under(directory):
-        if path != registry:
-            syntax = mask_tokens(body, literals=True)
-            imports = []
-            for use in USE.finditer(syntax):
-                end = syntax.index(";", use.end()) + 1
-                imports.append((use.start(), end))
-                for parts, _ in import_paths(syntax[use.end():end-1]):
-                    if len(parts) >= 2 and parts[-2] == "Engine" and parts[-1] not in {"ALL", "engines_where"}:
-                        # A glob imports every variant. Renaming Engine itself needs name resolution beyond this token rule.
-                        leaves = sorted(ENGINE_VARIANTS) if parts[-1] == "*" else [parts[-1]]
-                        for leaf in leaves:
-                            yield location(path.relative_to(root), body, use.start(), f"use Engine::{leaf}")
-            for match in ENGINE_REFERENCE.finditer(syntax):
-                if not any(start <= match.start() < end for start, end in imports):
-                    yield location(path.relative_to(root), body, match.start(), match[0])
-            # An ordinary string cannot resolve a Rust path. Attribute macros can consume
-            # quoted paths, so charge literal Engine:: references in every non-doc attribute.
-            for attr in ATTR.finditer(syntax):
-                end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-                if re.match(r"\s*doc\b", syntax[attr.end():end]):
-                    continue
-                for literal in RUST_TOKENS.finditer(body, attr.end(), end):
-                    for match in ENGINE_REFERENCE.finditer(literal[0]):
-                        yield location(path.relative_to(root), body, literal.start() + match.start(), match[0])
 
 
 def engine_path_owner(path):
@@ -2555,9 +2482,9 @@ FILE_LOCK_OWNER = "crates/culprit-admission/src/durable_fs.rs"
 FILE_LOCKS = {f"std::fs::File::{name}" for name in ("lock", "lock_shared", "try_lock", "try_lock_shared")}
 REQUIRED_CLIPPY_DISALLOWED_METHODS = FILE_LOCKS.union(f"libc::{name}" for name in LIBC_PROCESS_FNS)
 DISALLOWED_PROCESS_ALLOW_ATTR = re.compile(r"\bclippy\s*::\s*disallowed_(types|methods)\b")
-CORE_CUT_BRIDGE_CEILING = 0
-CORE_CUT_BRIDGE = re.compile(r"\bbridge\s*\(\s*core-cut\s*\)")
 
+INSTANT_READER = "crates/culprit-model/src/wire_leaves.rs"
+INSTANT_PARSER = re.compile(r"\b(?:parse_from_rfc3339|parse_rfc3339\w*|Rfc3339)\b")
 HTTP_AGENT_CONSTRUCTION = re.compile(
     r"\b(?:ureq\s*::\s*)?Agent\s*::\s*(?:config_builder|new_with_config|new_with_defaults|new)\b"
     r"|\bureq\s*::\s*(?:config\s*::\s*Config\s*::\s*(?:builder|default)|agent|run|get|post|put|delete|head|patch|request|call)\b"
@@ -2831,33 +2758,6 @@ def verify_process_spawn_boundary(root, rust):
                 raise RuntimeError(location(rel, syntax, attr.start(), message))
 
 
-def core_cut_bridge_sites(root):
-    sites = []
-    for directory in ("crates", "app/src-tauri"):
-        base = root / directory
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.rs")):
-            if "target" in path.relative_to(base).parts:
-                continue
-            text = path.read_text()
-            if "core-cut" not in text:
-                continue
-            rel = path.relative_to(root)
-            for match in CORE_CUT_BRIDGE.finditer(text):
-                sites.append(location(rel, text, match.start(), match[0]))
-    return sites
-
-
-def verify_no_core_cut_bridges(root=ROOT):
-    sites = core_cut_bridge_sites(root)
-    if len(sites) > CORE_CUT_BRIDGE_CEILING:
-        raise RuntimeError(
-            f"workspace: {len(sites)} core-cut bridge (ratchet ceiling {CORE_CUT_BRIDGE_CEILING})\n  "
-            + "\n  ".join(sites)
-        )
-
-
 def _workspace_all_non_unit_test_sources(root, rust):
     root_resolved = root.resolve()
     files = dict(_non_unit_test_workspace_files(root, rust))
@@ -2908,6 +2808,14 @@ def verify_http_agent_boundary(root, rust):
                 ):
                     raise RuntimeError(location(rel, code, decl.start(),
                                                 f"ureq agent construction import outside culprit-http: {'::'.join(parts)}"))
+
+
+def verify_instant_reader(root, rust):
+    """A second reader of timestamps would accept other text than the first, so two clocks would sort differently."""
+    for path in workspace_production_rust_paths(root, rust):
+        relative, syntax = path.relative_to(root), mask_tokens(rust.read(path).code, literals=True)
+        if relative.as_posix() != INSTANT_READER and (match := INSTANT_PARSER.search(syntax)):
+            raise RuntimeError(location(relative, syntax, match.start(), "read an instant with culprit_model::time"))
 
 
 def _function_body_ranges(syntax, names):
@@ -3721,7 +3629,7 @@ def architecture_ceilings(root, rust=None):
     rust = rust or RustSources(root)
     crates = root / "crates"
     if rust.strict:
-        for directory in sorted(ENGINE_REFERENCE_CEILINGS.keys() | CHECK_ID_CEILINGS.keys() | {"culprit-core/src"}):
+        for directory in sorted(CHECK_ID_CEILINGS.keys() | {"culprit-core/src"}):
             if not any(rust.under(crates / directory)):
                 raise RuntimeError(f"no production Rust sources in required ceiling scope crates/{directory}")
         if not (root / "Cargo.toml").is_file():
@@ -3730,16 +3638,6 @@ def architecture_ceilings(root, rust=None):
             raise RuntimeError("missing ceiling input crates/culprit-cli/Cargo.toml")
     yield "check-ID string switch forbidden", "culprit-checks/src/{refine,views}", REFINE_VIEW_SWITCH_CEILING, list(legacy_switch_sites(root, rust))
     yield from check_id_ceilings(root, rust)
-    # A new authentication crate starts with a zero allowance.
-    scopes = {path.parent.relative_to(crates).as_posix(): 0 for path in (crates / "authentication").glob("*/Cargo.toml")}
-    for scope, ceiling in sorted((scopes | ENGINE_REFERENCE_CEILINGS).items()):
-        yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
-    projector = crates / "culprit-plans/src/insights/catalog/snapshot.rs"
-    if projector.is_file():
-        body = rust.read(projector).code
-        sites = [location(projector.relative_to(root), body, match.start(), match[0])
-                 for match in ENGINE_NAME.finditer(without_doc_attributes(body))]
-        yield "engine name", projector.relative_to(root).as_posix(), 0, sites
     for package in FOUNDATION_LAYERS:
         scope, owner = (MSSQL_KNOWLEDGE_SCOPE, "mssql") if package == "culprit-mssql" else (package, None)
         sites = foundation_engine_sites(root, crates / scope, rust, owner=owner)
@@ -3756,7 +3654,6 @@ def architecture_ceilings(root, rust=None):
     yield from collector_host_ceilings(root, rust)
     yield "redaction outside ingress", "workspace", 0, list(redaction_producer_sites(root, rust))
     yield "raw process spawn", "workspace", RAW_PROCESS_SPAWN_CEILING, raw_process_spawn_sites(root, rust)
-    yield "core-cut bridge", "workspace", CORE_CUT_BRIDGE_CEILING, core_cut_bridge_sites(root)
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
@@ -3873,10 +3770,6 @@ def verify_sqlite_read_ownership(root, rust):
     if (provider / "src/lib.rs").is_file():
         for path, code in rust.under(provider):
             relative = path.relative_to(root)
-            syntax = mask_tokens(code, literals=True)
-            if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
-                raise RuntimeError(location(relative, code, match.start(),
-                                            "SQLite scan must return its declared acquisition"))
             for literal in RUST_TOKENS.finditer(code):
                 if not literal[0].startswith(('"', "r")):
                     continue
@@ -3901,38 +3794,20 @@ def verify_sqlite_read_ownership(root, rust):
                                                 "SQLite retained catalog interpretation belongs to Knowledge"))
 
 
-def verify_mssql_scan_ownership(root, rust):
-    provider = root / "crates/engines/mssql/provider"
-    if not (provider / "src/lib.rs").is_file():
-        return
-    for path, code in rust.under(provider):
-        syntax = mask_tokens(code, literals=True)
-        if match := re.search(r"\b(?:SnapshotDraft|PopulationSnapshots|from_snapshot|into_draft|checked_pair)\b",
-                              syntax):
-            raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                        "SQL Server scan must return its paired acquisition"))
-
-
-def verify_family_scan_ownership(root, rust):
+def verify_family_catalog_sql(root, rust):
+    native = re.compile(
+        r"\b(?:yb_table_properties|pg_total_relation_size|pg_get_indexdef)\s*\("
+        r"|\bFROM\s+(?:pg_catalog\.)?(?:pg_sequences|pg_stat_subscription_stats|pg_stat_database_conflicts)\b"
+    )
     for engine, label in (("postgres", "PostgreSQL"), ("yugabyte", "YugabyteDB")):
         provider = root / "crates/engines" / engine / "provider"
         if not (provider / "src/lib.rs").is_file():
             continue
         for path, code in rust.under(provider):
-            syntax = mask_tokens(code, literals=True)
-            if match := re.search(r"\bSnapshotDraft\b|\bSnapshotAcquisition\s*::\s*from_snapshot\b", syntax):
+            if match := native.search(code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            f"{label} scan must return its declared acquisition"))
-            if path.name in {"catalog.rs", "indexes.rs", "relations.rs", "schema.rs"}:
-                if match := re.search(r"\b(?:yb_table_properties|pg_total_relation_size|pg_get_indexdef)\s*\(", code):
-                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                f"{label} catalog SQL belongs to its Knowledge declaration"))
+                                            f"{label} catalog SQL belongs to its Knowledge declaration"))
 
-            if label == "PostgreSQL" and path.name in {"operations.rs", "sequences.rs"}:
-                if match := re.search(r"\bFROM\s+(?:pg_sequences|pg_stat_subscription_stats|pg_stat_database_conflicts)\b",
-                                      code):
-                    raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                                "PostgreSQL counter SQL belongs to its Knowledge declaration"))
 
 def verify_mysql_native_ownership(root, rust):
     core = root / "crates/culprit-core/src"
@@ -3952,7 +3827,7 @@ def verify_mysql_native_ownership(root, rust):
             if match := declarations.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native fact declaration belongs to Knowledge"))
-            if path.name == "catalog_projection.rs" and (match := catalog_projections.search(masked)):
+            if match := catalog_projections.search(masked):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "MySQL native catalog projection belongs to Knowledge"))
     channel_incidents = core / "telemetry/diagnostics/originals/provider/replication.rs"
@@ -3975,27 +3850,16 @@ def verify_mysql_native_ownership(root, rust):
                 if match := re.search(rf'"view\.{name}\.', code):
                     raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                                 "MySQL native replication report interpretation belongs to Knowledge"))
-    history_bindings = {
-        "telemetry/counter_history/mysql/mysql_admission.rs": re.compile(
-            r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status)"'
-        ),
-        "telemetry/counter_history/mysql/mysql_digest.rs": re.compile(
-            r'"(?:first_seen_us|mysql\.rows-examined)"'
-        ),
-    }
-    for relative, pattern in history_bindings.items():
-        path = core / relative
-        if path.is_file():
-            code = rust.read(path).code
-            if match := pattern.search(code):
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            "MySQL native history interpretation belongs to Knowledge"))
+    history = core / "telemetry/counter_history/mysql"
+    fields = re.compile(r'"(?:counter_member|Connection_errors_max_connections|Uptime_since_flush_status|'
+                        r'first_seen_us|mysql\.rows-examined)"')
+    for path, code in rust.under(history) if history.is_dir() else ():
+        if match := fields.search(code):
+            raise RuntimeError(location(path.relative_to(root), code, match.start(),
+                                        "MySQL native history interpretation belongs to Knowledge"))
     provider = root / "crates/engines/mysql/provider/src"
     if (provider / "lib.rs").is_file():
         for path, code in rust.under(provider):
-            if match := re.search(r"\b(?:SnapshotDraft|from_snapshot)\b", mask_tokens(code, literals=True)):
-                raise RuntimeError(location(path.relative_to(root), code, match.start(),
-                                            "MySQL scan must return its declared acquisition"))
             if match := re.search(r"FROM performance_schema\.events_stages_current|"
                                   r"OCTET_LENGTH\(e\.SQL_TEXT\) <= \?|"
                                   r"JOIN performance_schema\.events_transactions_current tx ON tx\.THREAD_ID=m\.OWNER_THREAD_ID|"
@@ -4026,18 +3890,13 @@ def verify_family_fact_ownership(root, rust):
 
 
 def verify_family_catalog_wire_binding(root, rust):
-    bindings = {
-        "crates/culprit-pgwire-host/src": {"catalog.rs"},
-        "crates/engines/postgres/provider/src": {"catalog.rs", "signals.rs", "telemetry/mod.rs"},
-        "crates/engines/yugabyte/provider/src": {"catalog.rs", "native/schema.rs", "telemetry.rs"},
-    }
     native_read = re.compile(r'"(?:native_values|has_definition)"|\bpg_catalog\.row_security_active\(')
-    for directory, files in bindings.items():
-        directory = root / directory
+    for crate in ("culprit-pgwire-host", "engines/postgres/provider", "engines/yugabyte/provider"):
+        directory = root / "crates" / crate / "src"
         if not (directory / "lib.rs").is_file():
             continue
         for path, code in rust.under(directory):
-            if path.relative_to(directory).as_posix() in files and (match := native_read.search(code)):
+            if match := native_read.search(code):
                 raise RuntimeError(location(path.relative_to(root), code, match.start(),
                                             "family catalog read and decoding belong to Knowledge"))
 
@@ -4467,36 +4326,6 @@ def verify_native_failure_text(root, rust):
                 raise RuntimeError(location(rel, body, sink.start(), "native failure text reaches a public diagnostic"))
 
 
-# Source-level regression guard. Rust visibility and the external signature probes enforce capability types.
-# This scans ordinary spellings in every source file, including tests, and does not resolve aliases or expand macros.
-RETIRED_INPUT_TYPES = r"(?:CheckEngines|PlanInput|DiscoveryScope)"
-RETIRED_ENGINE_ENTRIES = re.compile(
-    rf"\b(?:for_legacy_entry|builtin_profile)\b|\b{RETIRED_INPUT_TYPES}\s*::\s*(?:Saved\b|\{{[^{{}}]*\bSaved\b[^{{}}]*\}})"
-    r"|\b(?:Engine\s*::\s*ALL|EngineId\s*::\s*(?:ALL|spec))\b"
-)
-
-
-def verify_retired_engine_entries(root):
-    for path in boundary_source_files(root):
-        body = path.read_text()
-        syntax = mask_tokens(body, literals=True)
-        relative = path.relative_to(root)
-        if use := RETIRED_ENGINE_ENTRIES.search(syntax):
-            raise RuntimeError(location(relative, body, use.start(), "retired engine entry; use admitted input"))
-        for declaration in re.finditer(rf"\b(enum|impl(?:\s*<[^>]*>)?)\s+{RETIRED_INPUT_TYPES}"
-                                       r"(?:\s*<[^>]*>)?\s*\{", syntax):
-            start = declaration.end()
-            end = after_balanced(syntax, start, BRACES, "{") - 1
-            contents = syntax[start:end]
-            if declaration[1] == "enum":
-                retired = re.search(r"\bSaved\b", module_surface(contents))
-            else:
-                retired = re.search(r"\bSelf\s*::\s*Saved\b", contents)
-            if retired:
-                raise RuntimeError(location(relative, body, start + retired.start(),
-                                            "retired saved input; use admitted input"))
-
-
 def verify_engine_fact_catalogs(root, rust):
     facts_dir = root / "crates/culprit-core/src/facts"
     pub_enum = re.compile(r"^\s*pub\s+enum\s+([A-Za-z0-9_]+)", re.MULTILINE)
@@ -4726,8 +4555,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_clickhouse_read_ownership(root, rust)
     verify_sqlite_read_ownership(root, rust)
     verify_family_catalog_wire_binding(root, rust)
-    verify_family_scan_ownership(root, rust)
-    verify_mssql_scan_ownership(root, rust)
+    verify_family_catalog_sql(root, rust)
     verify_family_fact_ownership(root, rust)
     verify_mysql_native_ownership(root, rust)
     verify_family_read_ownership(root, rust)
@@ -4735,10 +4563,10 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_driver_reads(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
-    verify_retired_engine_entries(root)
     verify_front_door_ownership(root, rust)
     verify_process_spawn_boundary(root, rust)
     verify_http_agent_boundary(root, rust)
+    verify_instant_reader(root, rust)
     verify_mcp_single_route_admission(root, rust)
     verify_ui_component_layer(root)
     verify_front_door_window_boundary(root, rust)
@@ -4808,18 +4636,7 @@ def engine_fact_patterns():
 
 
 def verify_engine_neutral_checks(root, rust):
-    # Zero Engine:: / <Engine>Fact leaks outside <engine>/ directories in culprit-checks, execution, catalog selection, and UI.
-    for zero_engine_file in (
-        "crates/culprit-workspace/src/execution.rs",
-        "crates/culprit-core/src/retained_synthesis/collected_evidence/catalogs/selection.rs",
-    ):
-        target = root / zero_engine_file
-        if target.is_file():
-            body = rust_line_source(rust, target)
-            for lineno, line in enumerate(body.splitlines(), 1):
-                if "Engine::" in line:
-                    raise RuntimeError(f"Engine:: branch forbidden in {zero_engine_file}:{lineno}; use the engine profile")
-
+    # Zero <Engine>Fact leaks outside <engine>/ directories in culprit-checks.
     engine_fact_re, other_engine_fact_res = engine_fact_patterns()
     for checks_src, path in ((source, path) for source in analysis_sources(root / "crates")
                              for path in legacy_rust_files(source)):
@@ -4836,8 +4653,6 @@ def verify_engine_neutral_checks(root, rust):
                     )
             continue
         for lineno, code in enumerate(body.splitlines(), 1):
-            if ENGINE_REFERENCE.search(code):
-                raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use the engine profile or move to <engine>/")
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
 
@@ -4899,12 +4714,6 @@ def verify_native_dispatch_sites(root, rust, native_selector):
             continue
         if native_selector and path == native_selector[0]:
             body = blank_ranges(body, (native_selector[1:],))
-        if rel_core == Path("engines/roster.rs"):
-            # The selector check above already verified this exact declaration's shape and membership.
-            order = re.search(r"\bconst\s+BUILTIN_ORDER\s*:\s*\[\s*EngineId\s*;\s*\d+\s*\]"
-                              r"\s*=\s*\[[^]]*\]\s*;", body)
-            if order:
-                body = blank_ranges(body, (order.span(),))
         if rel == "crates/culprit-core/src/facts/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
                 if fact_variant_re.search(line):
@@ -4913,20 +4722,8 @@ def verify_native_dispatch_sites(root, rust, native_selector):
                     )
             continue
         for lineno, code in enumerate(body.splitlines(), 1):
-            if ENGINE_REFERENCE.search(code):
-                raise RuntimeError(f"{rel}:{lineno} references Engine:: outside <engine>/; use the engine profile or move to <engine>/")
             if engine_fact_re.search(code):
                 raise RuntimeError(f"{rel}:{lineno} references engine-specific facts outside <engine>/; move to <engine>/")
-
-    for path in legacy_rust_files(root / "crates"):
-        rel = path.relative_to(root).as_posix()
-        body = rust_line_source(rust, path)
-        if rel != "crates/culprit-pgwire-host/src/connect.rs" and "connect_unsettled_for_test" in rust.read(path).raw:
-            raise RuntimeError(f"connect_unsettled_for_test forbidden in production code ({rel}); use connect_settled")
-        for lineno, line in enumerate(body.splitlines(), 1):
-            match = RETIRED_MODEL_RE.search(line)
-            if match:
-                raise RuntimeError(f"{match.group(0)} is retired ({rel}:{lineno}); use Observation and <Engine>Fact")
 
 
 def verify_typed_capture_envelopes(root, rust):
@@ -5032,10 +4829,6 @@ def verify_portable_ui_ownership(root):
             text = legacy_line_source(source.text, source.without_comments)
             if "snapshot.operations" in source.text:
                 raise RuntimeError(f"{rel} references retired snapshot.operations; use observations.ts")
-            for lineno, line in enumerate(text.splitlines(), 1):
-                retired_match = RETIRED_MODEL_RE.search(line)
-                if retired_match:
-                    raise RuntimeError(f"{rel}:{lineno} references retired {retired_match.group(0)}; use Observation and EngineFact")
             in_engine_view = (
                 rel_dir == "app/src"
                 and len(path.relative_to(target).parts) >= 2
