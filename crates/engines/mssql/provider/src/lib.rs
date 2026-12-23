@@ -67,15 +67,11 @@ mod live;
 mod local_source;
 #[cfg(test)]
 mod memory_clerks;
-#[cfg(test)]
-mod memory_failures;
 mod native_failures;
 mod table_memory;
 pub use culprit_mssql_knowledge::source_read::logical::{LogicalFocus, LogicalRead};
 pub use native_failures::ExtendedEventsCapture;
 pub use telemetry::{ChangeCapture, LogicalCapture, ReplicationCapture};
-#[cfg(test)]
-mod oom_events;
 #[cfg(test)]
 mod open_transactions;
 #[cfg(any(test, feature = "native-test-support"))]

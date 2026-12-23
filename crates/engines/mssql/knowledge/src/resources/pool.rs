@@ -236,3 +236,6 @@ impl MssqlPoolCurrentAuthority {
             && canonical_time(&self.after.observed_at).ok() == canonical_time(&context.observed_until).ok()
     }
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;

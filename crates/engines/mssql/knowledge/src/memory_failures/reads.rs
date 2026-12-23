@@ -44,3 +44,8 @@ pub async fn read<R: SqlServerSession>(
         .collect::<Result<Vec<_>>>()
         .map(Some)
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

@@ -1,19 +1,5 @@
 use crate::value::{Rec, Val};
-
-pub(crate) fn identity_row() -> Rec {
-    Rec::of(&[
-        ("server_name", Val::Text("fixture-server".into())),
-        ("database_name", Val::Text("fixture-db".into())),
-        ("elastic_pool_visibility", Val::Int(0)),
-        ("pool_name", Val::Text("fixture-pool".into())),
-        ("incarnation", Val::Text("logical-member".into())),
-        ("physical_incarnation", Val::Text("physical-member".into())),
-        ("updateability", Val::Text("READ_WRITE".into())),
-        ("cpu_limit", Val::Float(4.0)),
-        ("dtu_limit", Val::Null),
-        ("observed_at", Val::Text("2020-01-01T06:02:00Z".into())),
-    ])
-}
+pub(crate) use culprit_mssql_knowledge::resources::pool::fixture::identity_row;
 
 pub(crate) fn row(at: &str) -> Rec {
     Rec::of(&[

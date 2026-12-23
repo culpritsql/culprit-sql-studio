@@ -1,10 +1,13 @@
 use super::*;
 use crate::{
-    oom_events::tests::{platform, replace, row},
-    resources::{pool::test_support::identity_row, test_support::FakeRead},
-    value::{Rec, Val},
+    instance::fixture::{epoch, metadata},
+    memory_failures::reads::fixture::{platform, row},
+    resources::pool::fixture::identity_row,
+    row::{NativeRow, Val, replace},
+    session::scripted::FakeRead,
 };
 use culprit_model::{Error, SourceState};
+use culprit_protocol::SourceShutdown;
 
 fn state(coverage: &Coverage) -> SourceState {
     coverage.outcomes().into_iter().find(|outcome| outcome.source == sources::MEMORY_FAILURES.name).unwrap().state
@@ -45,11 +48,11 @@ fn the_native_profile_preserves_the_scan_ceiling_and_stricter_caller_limits() {
     assert_eq!(bounded_budget(&strict, 0), strict);
     assert_eq!(bounded_budget(&strict, 2), strict);
 }
-fn pool_reader(after: Rec) -> FakeRead {
+fn pool_reader(after: NativeRow) -> FakeRead {
     FakeRead::new(vec![Ok(vec![identity_row()]), Ok(vec![platform(5)]), Ok(vec![row(), row()]), Ok(vec![after])])
 }
-fn mi_metadata() -> Rec {
-    replace(crate::instance::test_support::metadata(), "edition", Val::Int(8))
+fn mi_metadata() -> NativeRow {
+    replace(&metadata(), &[("edition", Val::Int(8))])
 }
 
 #[tokio::test]
@@ -90,7 +93,7 @@ async fn opt_in_spec_a_verified_pool_snapshot_retains_duplicates_scope_and_no_in
 
 #[tokio::test]
 async fn unpooled_context_remains_unowned_but_its_physical_route_is_still_verified() {
-    let before = replace(identity_row(), "pool_name", Val::Null);
+    let before = replace(&identity_row(), &[("pool_name", Val::Null)]);
     let mut reader = FakeRead::new(vec![Ok(vec![before.clone()]), Ok(vec![platform(5)]), Ok(vec![]), Ok(vec![before])]);
     let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;
     let snapshot = snapshot.unwrap();
@@ -98,8 +101,8 @@ async fn unpooled_context_remains_unowned_but_its_physical_route_is_still_verifi
     assert_eq!(snapshot.resource, None);
     assert!(snapshot.observations.is_empty());
     assert_eq!(state(&coverage), SourceState::Empty);
-    let before = replace(identity_row(), "pool_name", Val::Null);
-    let after = replace(before.clone(), "physical_incarnation", Val::Text("new-physical-member".into()));
+    let before = replace(&identity_row(), &[("pool_name", Val::Null)]);
+    let after = replace(&before, &[("physical_incarnation", Val::Text("new-physical-member".into()))]);
     let mut reader = FakeRead::new(vec![Ok(vec![before]), Ok(vec![platform(5)]), Ok(vec![row()]), Ok(vec![after])]);
     let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;
     assert!(snapshot.is_none());
@@ -110,11 +113,11 @@ async fn unpooled_context_remains_unowned_but_its_physical_route_is_still_verifi
 async fn managed_instance_uses_its_instance_identity_and_epoch_with_the_same_native_reader() {
     let mut reader = FakeRead::new(vec![
         Ok(vec![mi_metadata()]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
+        Ok(vec![epoch(100)]),
         Ok(vec![platform(8)]),
         Ok(vec![row()]),
         Ok(vec![mi_metadata()]),
-        Ok(vec![crate::instance::test_support::epoch(100)]),
+        Ok(vec![epoch(100)]),
     ]);
     let (snapshot, coverage) = collect_from(&mut reader, true, 8).await;
     let snapshot = snapshot.unwrap();
@@ -128,9 +131,9 @@ async fn managed_instance_uses_its_instance_identity_and_epoch_with_the_same_nat
 #[tokio::test]
 async fn a_changed_pool_role_or_uncertain_close_discards_staged_observations() {
     for after in [
-        replace(identity_row(), "pool_name", Val::Text("other-pool".into())),
-        replace(identity_row(), "physical_incarnation", Val::Text("other-process".into())),
-        replace(identity_row(), "updateability", Val::Text("READ_ONLY".into())),
+        replace(&identity_row(), &[("pool_name", Val::Text("other-pool".into()))]),
+        replace(&identity_row(), &[("physical_incarnation", Val::Text("other-process".into()))]),
+        replace(&identity_row(), &[("updateability", Val::Text("READ_ONLY".into()))]),
     ] {
         let mut reader = pool_reader(after);
         let (snapshot, coverage) = collect_from(&mut reader, true, 5).await;

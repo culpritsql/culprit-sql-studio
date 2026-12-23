@@ -1,53 +1,19 @@
-use super::*;
-use crate::{
-    resources::test_support::FakeRead,
-    value::{Rec, Val},
+use super::{
+    fixture::{platform, row},
+    *,
 };
-use culprit_mssql_knowledge::memory_failures::{
-    MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonQualification, NATIVE_OBJECT,
+use crate::{
+    memory_failures::{
+        MAX_MEMORY_FAILURE_JSON_UTF16, MAX_MEMORY_FAILURE_OBSERVATIONS, MemoryFailureJsonQualification, NATIVE_OBJECT,
+    },
+    row::{NativeRow, Val, replace},
+    session::scripted::FakeRead,
 };
 
 const EVENT_TIME: &str = "event_time";
 const CAUSE: &str = "oom_cause";
 const CAUSE_DESCRIPTION: &str = "oom_cause_desc";
 const FACTOR: &str = "oom_factor";
-const FACTOR_DESCRIPTION: &str = "oom_factor_desc";
-
-pub(crate) fn platform(edition: i64) -> Rec {
-    Rec::of(&[("edition", Val::Int(edition))])
-}
-pub(crate) fn row() -> Rec {
-    Rec::of(&[
-        (EVENT_TIME, Val::Text("2026-11-13T05:13:01.003".into())),
-        (CAUSE, Val::Int(11)),
-        (CAUSE_DESCRIPTION, Val::Text("QUERY_MEMORY_GRANTS".into())),
-        (FACTOR, Val::Int(10)),
-        (FACTOR_DESCRIPTION, Val::Text("QUERY_MEM_QUEUE".into())),
-        ("available_physical_memory_mb", Val::Int(0)),
-        ("process_memory_usage_mb", Val::Int(1024)),
-        ("non_sos_memory_usage_mb", Val::Int(12)),
-        ("committed_memory_target_mb", Val::Int(900)),
-        ("committed_memory_mb", Val::Int(950)),
-        ("allocation_potential_memory_mb", Val::Int(-50)),
-        ("initial_job_object_memory_limit_mb", Val::Null),
-        ("current_job_object_memory_limit_mb", Val::Int(1200)),
-        ("possible_non_sos_leaked_memory_mb", Val::Null),
-        ("oom_resource_pools", Val::Null),
-        (
-            "top_memory_clerks",
-            Val::Text("[{\"clerk_type_name\":\"CACHESTORE_SQLCP\",\"future\":9007199254740993}]".into()),
-        ),
-        ("top_resource_pools", Val::Text("null".into())),
-        ("possible_leaked_memory_clerks", Val::Text("{broken".into())),
-    ])
-}
-pub(crate) fn replace(row: Rec, column: &str, value: Val) -> Rec {
-    Rec::of(
-        &row.columns()
-            .map(|(key, old)| (key, if key == column { value.clone() } else { old.clone() }))
-            .collect::<Vec<_>>(),
-    )
-}
 
 #[tokio::test]
 async fn supported_read_preserves_native_duplicates_signed_values_nulls_and_raw_json() {
@@ -71,7 +37,7 @@ async fn supported_read_preserves_native_duplicates_signed_values_nulls_and_raw_
         assert_eq!(fact.event_time_without_offset, "2026-11-13T05:13:01.003");
         assert_eq!(reader.calls.len(), 2);
         assert_eq!(reader.calls[1].limit, 11);
-        assert!(matches!(reader.calls[1].parameters.as_slice(), [Parameter::Integer(11)]));
+        assert!(matches!(reader.calls[1].parameters.as_slice(), [SqlParameter::Integer(11)]));
         for forbidden in ["ORDER BY", "GROUP BY", "OPENJSON", "JOIN", "dm_os_ring_buffers", "dm_xe_"] {
             assert!(!reader.calls[1].sql.contains(forbidden));
         }
@@ -115,11 +81,11 @@ fn native_field_failures_cannot_become_zero_or_clipped_json() {
         (EVENT_TIME, Val::Text("2026-11-13T05:13:01Z".into())),
         ("top_memory_clerks", Val::Text("x".repeat(MAX_MEMORY_FAILURE_JSON_UTF16 + 1))),
     ] {
-        assert!(MssqlOutOfMemoryObservation::decode(&replace(row(), column, value), 0).is_err(), "{column}");
+        assert!(MssqlOutOfMemoryObservation::decode(&replace(&row(), &[(column, value)]), 0).is_err(), "{column}");
     }
-    assert!(MssqlOutOfMemoryObservation::decode(&Rec::default(), 0).is_err());
+    assert!(MssqlOutOfMemoryObservation::decode(&NativeRow::default(), 0).is_err());
     let future =
-        replace(replace(row(), CAUSE, Val::Int(255)), CAUSE_DESCRIPTION, Val::Text("FUTURE_NATIVE_CAUSE".into()));
+        replace(&row(), &[(CAUSE, Val::Int(255)), (CAUSE_DESCRIPTION, Val::Text("FUTURE_NATIVE_CAUSE".into()))]);
     assert_eq!(MssqlOutOfMemoryObservation::decode(&future, 0).unwrap().oom_cause, 255);
 }
 
@@ -132,7 +98,7 @@ async fn permission_cancellation_and_timeout_remain_original_failures_without_fa
         CollectionStop::QueryLimit,
         CollectionStop::ByteLimit,
     ] {
-        let mut reader = FakeRead::new(vec![Ok(vec![platform(5)]), Err(crate::read::ReadError::Stopped(stop))]);
+        let mut reader = FakeRead::new(vec![Ok(vec![platform(5)]), Err(ReadError::Stopped(stop))]);
         assert_eq!(CollectionStop::from_error(&read(&mut reader, 10).await.unwrap_err()), stop);
         assert_eq!(reader.calls.len(), 2);
     }

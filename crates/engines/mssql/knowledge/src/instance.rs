@@ -127,3 +127,6 @@ pub fn observation(row: &crate::row::NativeRow) -> Result<Observation> {
     }
     Ok(Observation { edition, major, observed_at, native: Some((identity, process_id)) })
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;

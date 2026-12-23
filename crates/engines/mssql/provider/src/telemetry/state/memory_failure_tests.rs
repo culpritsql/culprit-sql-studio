@@ -4,11 +4,16 @@ use crate::telemetry::counter_capture::{
     fixtures::{NativeCounter, capture},
 };
 use crate::{
-    oom_events::tests::{platform, replace, row},
-    resources::{pool::test_support::identity_row, test_support::FakeRead},
+    resources::{
+        pool::test_support::identity_row,
+        test_support::{FakeRead, replace},
+    },
     value::{Rec, Val},
 };
-use culprit_mssql_knowledge::resources::counter_capture::{CounterRead::MemoryFailures, CounterRows};
+use culprit_mssql_knowledge::{
+    memory_failures::reads::fixture::{platform, row},
+    resources::counter_capture::{CounterRead::MemoryFailures, CounterRows},
+};
 
 fn subject() -> CollectionSubject {
     CollectionSubject::Shared {
@@ -131,8 +136,8 @@ async fn explicit_pool_capture_pages_a_frozen_native_multiset_and_rechecks_the_e
 #[tokio::test]
 async fn a_changed_member_role_or_pool_cannot_publish_the_buffer_as_verified() {
     for after in [
-        replace(identity_row(), "pool_name", Val::Text("changed-pool".into())),
-        replace(identity_row(), "physical_incarnation", Val::Text("changed-process".into())),
+        replace(&identity_row(), &[("pool_name", Val::Text("changed-pool".into()))]),
+        replace(&identity_row(), &[("physical_incarnation", Val::Text("changed-process".into()))]),
     ] {
         let mut source = source(after, None);
         source.observe().await.unwrap();
