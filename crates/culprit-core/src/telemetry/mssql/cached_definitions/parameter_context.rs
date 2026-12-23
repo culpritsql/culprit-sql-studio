@@ -66,7 +66,7 @@ fn context() -> PlanParameterContext {
 fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_before_redaction() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let source = source();
-    let mut definition = super::retained_tests::retained();
+    let mut definition = culprit_mssql::test_support::type_schema::retained();
     definition.redact();
     let proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
     assert!(parameter_context_matches_source(&proof, &source, &definition));
@@ -115,7 +115,7 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
 #[test]
 fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subset() {
     let source = source();
-    let definition = super::retained_tests::retained();
+    let definition = culprit_mssql::test_support::type_schema::retained();
     let mut context = context();
     context.parameters = (0..culprit_model::plan::facts::MAX_PLAN_PARAMETERS).map(|index| PlanParameter { integer_values_equal: None,
         name: Some(format!("@parameter_{index}")), data_type: Some("[dbo].[AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]".into()),
@@ -131,7 +131,7 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
 #[test]
 fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later() {
     let source = source();
-    let mut definition = super::retained_tests::retained();
+    let mut definition = culprit_mssql::test_support::type_schema::retained();
     definition.redact();
     let mut proof = bind_retained_parameter_context(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());

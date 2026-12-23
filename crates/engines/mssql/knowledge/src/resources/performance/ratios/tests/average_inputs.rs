@@ -1,11 +1,12 @@
-use super::{
-    CounterRatioIssue, CounterRatioKind, MeasurementScope, NativeCounterSet, SourceOutcome, SourceState, explain,
-    sample, t,
-};
+//! The two inputs of an average wait, which one read can't turn into an average.
+use crate::{resources::performance::ratios::explain, test_support::counter_ratios::sample};
 use culprit_model::{
-    native_counters::{CounterNature, CounterUnit},
+    MeasurementScope, SourceOutcome, SourceState,
+    native_counters::{CounterNature, CounterRatioIssue, CounterRatioKind, CounterUnit, NativeCounterSet},
     runtime_measurement::MeasurementValue,
+    t,
 };
+
 fn point() -> NativeCounterSet {
     let mut point = sample();
     point.ratios[0].kind = CounterRatioKind::LockWaitAverageInputs;
@@ -48,7 +49,7 @@ fn absent_average_base_is_unknown_in_a_partial_original_and_zero_is_not_absence(
     point.counters.pop();
     point.ratios[0].base = None;
     let source = SourceOutcome {
-        source: culprit_model::SourceId::parse(crate::source_id::PERFORMANCE_COUNTERS)
+        source: culprit_model::SourceId::parse(crate::read_sources::resources::PERFORMANCE_COUNTERS.id)
             .expect("a valid source identifier"),
         state: SourceState::Partial,
         reason: None,

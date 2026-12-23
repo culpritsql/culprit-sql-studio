@@ -24,3 +24,6 @@ impl MssqlCurrentTypeSchemaExt for MssqlCurrentTypeSchema {
         self.matches_module(original.database_id, original.object_id as u32, &original.table_parameters)
     }
 }
+
+#[cfg(test)]
+mod tests;

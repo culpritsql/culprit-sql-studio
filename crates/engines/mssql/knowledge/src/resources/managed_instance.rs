@@ -325,3 +325,6 @@ pub fn decode_frame_sample(row: &NativeRow) -> Result<Option<MssqlManagedInstanc
         Some(_) => Err(invalid_data()),
     }
 }
+
+#[cfg(test)]
+mod tests;

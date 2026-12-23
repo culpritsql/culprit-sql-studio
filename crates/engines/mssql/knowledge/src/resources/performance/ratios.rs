@@ -184,3 +184,6 @@ fn issue_words(issue: CounterRatioIssue) -> String {
         IntervalRequired => t!("view.counter_ratios.issue.interval_required"),
     }
 }
+
+#[cfg(test)]
+mod tests;

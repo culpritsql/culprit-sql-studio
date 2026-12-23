@@ -266,3 +266,6 @@ impl MemoryFailureSnapshot {
             && self.observations.iter().all(|row| positions.insert(row.position))
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,14 @@
 //! Small SQL Server captures for the tests of this package and of those that publish its evidence.
+pub mod counter_ratios;
+pub mod cpu_pools;
+pub mod indexed_views;
+pub mod log_rates;
+pub mod managed_instance;
+pub mod memory_failures;
 pub mod page_waits;
+pub mod process_cpu;
 pub mod request_memory;
+pub mod type_schema;
 
 use culprit_model::{Digest, plan::DefinitionPayload};
 

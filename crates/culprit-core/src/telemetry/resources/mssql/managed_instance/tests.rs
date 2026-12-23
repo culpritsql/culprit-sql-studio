@@ -3,60 +3,21 @@ use super::{
     SourceObservation, managed_instance_observation,
 };
 use crate::telemetry::{ExportedRecord, ResourceSampleRecord, TelemetryRecord};
+use culprit_model::coverage::SourceState;
+use culprit_model::plan::digest;
+use culprit_model::resources::{ResourceLimitBasis, ResourceStatistic};
 use culprit_model::{
-    CaptureIdentity, CaptureRevision, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity,
-    StateSourceCoverage,
-};
-use culprit_model::{MeasurementScope, coverage::SourceState};
-use culprit_model::{
-    plan::digest,
-    resources::{ResourceLimitBasis, ResourceStatistic},
+    CaptureIdentity, CaptureRevision, MeasurementScope, NativeIdentity, SharedResourceIdentity, SharedResourceKind,
+    SourceContinuity, StateSourceCoverage,
 };
 use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceHistory;
-use culprit_mssql::resources::managed_instance::MssqlManagedInstanceResourceSample;
-use culprit_mssql_portable::reports::catalog::MssqlCatalogAvailability;
-use culprit_mssql_portable::reports::managed_instance::MssqlManagedInstanceResourceLayout;
+use culprit_mssql::test_support::managed_instance::{layout, measurement};
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{
     CollectionStop, CollectionTarget, DiagnosticCaptureRef, DiagnosticEvidenceRef, NativeReadContext,
-    SampleHistoryDescription,
+    SampleHistoryDescription, SampleHistoryHeader, SourcePartition,
 };
-use culprit_protocol::{SampleHistoryHeader, SourcePartition};
 
-fn layout() -> MssqlManagedInstanceResourceLayout {
-    let value = MssqlCatalogAvailability::Available;
-    MssqlManagedInstanceResourceLayout {
-        interval: value,
-        cpu: value,
-        virtual_core_count: value,
-        reserved_storage_mb: value,
-        storage_space_used_mb: value,
-        io_request: value,
-        io_bytes_read: value,
-        io_bytes_written: value,
-        resource_type: value,
-        resource_name: value,
-        sku: value,
-        hardware_generation: value,
-    }
-}
-fn measurement() -> MssqlManagedInstanceResourceSample {
-    MssqlManagedInstanceResourceSample {
-        started_at: "2020-01-01T06:00:00.000000000Z".into(),
-        ended_at: "2020-01-01T06:00:15.000000000Z".into(),
-        avg_cpu_percent: Some("12.34".into()),
-        virtual_core_count: Some("8".into()),
-        reserved_storage_mb: Some("9223372036854775807".into()),
-        storage_space_used_mb: Some("9007199254740992.25".into()),
-        io_request: Some("9007199254740993".into()),
-        io_bytes_read: Some("9223372036854775807".into()),
-        io_bytes_written: Some("0".into()),
-        resource_type: Some("managed_instance".into()),
-        resource_name: Some("private-mi".into()),
-        sku: Some("General Purpose".into()),
-        hardware_generation: None,
-    }
-}
 fn source() -> CollectionDescription {
     let owner = SharedResourceIdentity {
         engine: culprit_portable_roster::engine_ids::MSSQL,
@@ -91,6 +52,7 @@ fn source() -> CollectionDescription {
         }),
     }
 }
+
 fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResourceHistory {
     let SourceObservation::SampleHistory {
         scope:
@@ -102,6 +64,7 @@ fn header(source: &mut CollectionDescription) -> &mut MssqlManagedInstanceResour
     };
     history
 }
+
 #[test]
 fn native_interval_totals_and_wide_storage_decimals_are_distinct_from_the_cpu_mean() {
     let row = measurement();
@@ -143,24 +106,7 @@ fn native_interval_claims_its_owner_after_structural_validation() {
         assert_eq!(roster.admit_value(&row), Err(ValueAdmissionError::InvalidValue));
     }
 }
-#[test]
-fn optional_layout_and_native_null_do_not_supply_an_observed_zero_or_a_denominator() {
-    let mut row = measurement();
-    let mut native_layout = layout();
-    row.avg_cpu_percent = None;
-    row.virtual_core_count = None;
-    row.io_bytes_written = None;
-    native_layout.io_bytes_written = MssqlCatalogAvailability::Unsupported;
-    assert!(row.is_valid());
-    assert!(row.fits_layout(&native_layout));
-    assert_eq!(row.cpu_metric().value, None);
-    row.io_bytes_written = Some("0".into());
-    assert!(!row.fits_layout(&native_layout));
-    native_layout.io_bytes_written = MssqlCatalogAvailability::Available;
-    assert!(row.fits_layout(&native_layout));
-    row.avg_cpu_percent = Some("0.00".into());
-    assert_eq!(row.cpu_metric().value, Some(0.0));
-}
+
 #[test]
 fn historical_intervals_never_inherit_current_observer_member_role_or_process() {
     let source = source();
@@ -197,6 +143,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
     invalid_interval.started_at = invalid_interval.ended_at.clone();
     assert!(!history.accepts(&invalid_interval));
 }
+
 #[test]
 fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -249,6 +196,7 @@ fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
         );
     }
 }
+
 #[test]
 fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
     let mut source = source();
@@ -268,6 +216,7 @@ fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
     history.coverage = StateSourceCoverage::collected(MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE.into(), 0);
     assert!(!history.is_valid(), "no delayed source row proves quiet health");
 }
+
 #[test]
 fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_facts() {
     let roster = culprit_portable_roster::builtin_roster();
@@ -348,6 +297,7 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
     .unwrap()
     .into_read()
 }
+
 #[test]
 fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and_positions() {
     let original = captured_read();
@@ -395,6 +345,7 @@ fn saved_history_uses_exact_original_receipts_for_native_values_scope_counts_and
         assert!(!changed.is_valid(), "{label}");
     }
 }
+
 #[test]
 fn partial_body_keeps_original_metadata_and_no_unauthenticated_native_values() {
     let mut read = captured_read();

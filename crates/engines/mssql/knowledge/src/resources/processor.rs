@@ -488,3 +488,6 @@ impl<'a> MssqlCpuHistoryPoint<'a> {
 fn percent(value: &str) -> Option<&str> {
     value.parse::<u32>().ok().filter(|value| *value <= FULL_CPU_PERCENT).map(|_| value)
 }
+
+#[cfg(test)]
+mod tests;

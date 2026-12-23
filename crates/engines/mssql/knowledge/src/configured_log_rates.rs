@@ -117,3 +117,6 @@ fn entry(scope: Message, meaning: Message, limit: Option<Counter>) -> SectionEnt
 fn invalid() -> Error {
     Error::invalid(t!("view.configured_log_rates.invalid"))
 }
+
+#[cfg(test)]
+mod tests;

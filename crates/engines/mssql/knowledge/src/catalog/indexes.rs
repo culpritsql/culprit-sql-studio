@@ -107,3 +107,6 @@ impl MssqlIndexSnapshot {
             }
     }
 }
+
+#[cfg(test)]
+mod tests;

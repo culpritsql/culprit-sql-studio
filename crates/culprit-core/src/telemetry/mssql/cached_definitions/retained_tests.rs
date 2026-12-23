@@ -1,63 +1,7 @@
 use crate::telemetry::{ObjectDefinitionFact, ObjectDefinitionRecord, TelemetryRecord};
-use culprit_model::Counter;
-use culprit_model::{
-    plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION, digest},
-    workload::StatementOrigin,
-};
-use culprit_mssql::plan_cache::definitions::{MssqlCachedPayload, MssqlModuleParameters, MssqlRetainedPlanDefinition};
-use culprit_mssql::plan_cache::runtime::CachedStatementContext;
-use culprit_mssql_portable::reports::statements::CachedStatementIdentity;
-
-fn payload(text: &str) -> MssqlCachedPayload {
-    MssqlCachedPayload {
-        source_utf16_bytes: Some(Counter::new(text.encode_utf16().count() as u64 * 2)),
-        native_sha256: Some(digest(text.as_bytes())),
-        payload: DefinitionPayload::Available {
-            text: text.into(),
-            sha256: culprit_model::Digest::sha256(text.as_bytes()),
-            redaction_version: REDACTION_VERSION,
-            recompile_on_execution: None,
-        },
-    }
-}
-
-pub(super) fn retained() -> MssqlRetainedPlanDefinition {
-    MssqlRetainedPlanDefinition {
-        current_type_schema: None,
-        relational_input_proof: None,
-        parameter_context_proof: None,
-        context: CachedStatementContext {
-            identity: CachedStatementIdentity {
-                plan_handle: "0x0200".into(),
-                sql_handle: "0x0300".into(),
-                statement_start_bytes: 0,
-                statement_end_bytes: -1,
-                created_without_offset: "2026-11-14T12:00:00".into(),
-                plan_generation: "1".into(),
-            },
-            database_id: 7,
-            query_hash: None,
-            origin: StatementOrigin::Application,
-            monitoring_template_id: None,
-            source_text_bytes: None,
-            source_text_complete: false,
-        },
-        statement: payload("SELECT value FROM @Rows WHERE value = 9264"),
-        module_parameters: Some(MssqlModuleParameters {
-            database_id: 7,
-            object_id: 1001,
-            module_number: 1,
-            sql_handle: "0x0300".into(),
-            table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
-        }),
-        statement_executions: Some(Counter::new(9_007_199_254_740_993)),
-        last_start_without_offset: None,
-        database_last_query_plan_stats: Some(true),
-        batch_plan: payload(
-            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value = 9264" /></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-        ),
-    }
-}
+use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, REDACTION_VERSION};
+use culprit_mssql::plan_cache::definitions::MssqlRetainedPlanDefinition;
+use culprit_mssql::test_support::type_schema::retained;
 
 #[test]
 fn retained_module_metadata_must_match_its_own_original_database_and_sql_handle() {
