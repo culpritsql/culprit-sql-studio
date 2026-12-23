@@ -9,7 +9,7 @@ use ts_rs::TS;
 use crate::plan_compare::{PlanName, Scenario, scenarios};
 use crate::{PlanScope, insights::PlanInput};
 use culprit_model::format::{self, digits};
-use culprit_model::plan::{NativePlanFacts, NoNativePlanFacts, PlanWire};
+use culprit_model::plan::{NativePlanFacts, PlanWire};
 use culprit_model::plan::{NodeKind, PlanNode, PlanWarning, PortablePlan as Plan};
 use culprit_model::{EngineId, EngineOwners, PlanPolicy, t};
 
@@ -146,105 +146,6 @@ impl PlanDiffVerdict {
             _ => PlanDiffOutcome::Better,
         };
         Some(Self { outcome, by_time: measured.is_some(), factor })
-    }
-}
-
-/// Result of comparing a statement's current estimated plan against a hypothetical plan with one or more virtual
-/// indexes (`CREATE INDEX ...`) in planner memory (`hypopg`).
-#[derive(Serialize, TS, Clone, Debug, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model)]
-#[ts(concrete(F = NoNativePlanFacts))]
-#[serde(bound(serialize = "F: NativePlanFacts"))]
-pub struct HypotheticalIndexVerification<F: NativePlanFacts> {
-    #[ts(as = "PlanWire<NoNativePlanFacts>")]
-    baseline: PlanWire<F>,
-    #[ts(as = "PlanWire<NoNativePlanFacts>")]
-    hypothetical: PlanWire<F>,
-    #[engine_owners(ignore = "comparison projects the two plans already visited above")]
-    diff: PlanDiff,
-    /// Virtual index names created for the hypothetical plan.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub virtual_indexes: Vec<String>,
-    /// Virtual index names actually chosen by at least one operator in the hypothetical plan.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<String>>", optional)]
-    pub used_virtual_indexes: Vec<String>,
-    /// True when the planner chose at least one of the virtual indexes in the hypothetical plan.
-    pub uses_virtual_index: bool,
-}
-
-impl<F: NativePlanFacts> HypotheticalIndexVerification<F> {
-    pub fn baseline(&self) -> &PlanWire<F> {
-        &self.baseline
-    }
-
-    pub fn hypothetical(&self) -> &PlanWire<F> {
-        &self.hypothetical
-    }
-
-    pub fn diff(&self) -> &PlanDiff {
-        &self.diff
-    }
-}
-
-/// Compare a baseline estimated plan against a hypothetical estimated plan with virtual indexes, identifying which
-/// virtual indexes were chosen and computing the structural [`PlanDiff`].
-/// Compare both plans under the roster used to obtain them.
-pub fn verify_hypothetical_index_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
-    baseline: PlanWire<F>,
-    hypothetical: PlanWire<F>,
-    scope: PlanScope<'_, F, E>,
-) -> culprit_model::Result<HypotheticalIndexVerification<F>> {
-    let [a, b] = scope.open_pair(&baseline, &hypothetical)?;
-    let diff = diff_for_admitted_pair(
-        a,
-        &t!("core.plan_diff.name.current"),
-        b,
-        &t!("core.plan_diff.name.virtual_index"),
-        Default::default(),
-    );
-    Ok(hypothetical_index_verification(baseline, hypothetical, diff))
-}
-
-fn hypothetical_index_verification<F: NativePlanFacts>(
-    baseline: PlanWire<F>,
-    hypothetical: PlanWire<F>,
-    diff: PlanDiff,
-) -> HypotheticalIndexVerification<F> {
-    let virtual_indexes = hypothetical.facts().virtual_indexes.clone();
-    fn chosen_indexes(plan: &Plan) -> Vec<&str> {
-        plan.nodes().into_iter().filter_map(|n| n.names.index.as_ref().map(culprit_model::SqlIdent::as_str)).collect()
-    }
-    let hyp_indexes = chosen_indexes(&hypothetical);
-    let base_indexes = chosen_indexes(&baseline);
-    let same_index_name = |a: &str, b: &str| !a.is_empty() && a.eq_ignore_ascii_case(b);
-    let mut used_virtual_indexes = Vec::new();
-    if !virtual_indexes.is_empty() {
-        for vi in &virtual_indexes {
-            let qualified = culprit_model::sql::identifier_parts(vi);
-            let name = qualified.as_ref().and_then(|parts| parts.last()).map_or(vi.as_str(), String::as_str);
-            let chosen = hyp_indexes.iter().any(|idx| same_index_name(idx, name));
-            if chosen && !used_virtual_indexes.iter().any(|u: &String| same_index_name(u, vi)) {
-                used_virtual_indexes.push(vi.clone());
-            }
-        }
-    } else {
-        for idx in hyp_indexes {
-            let in_base = base_indexes.iter().any(|b| same_index_name(b, idx));
-            if !in_base && !used_virtual_indexes.iter().any(|u: &String| same_index_name(u, idx)) {
-                used_virtual_indexes.push(idx.to_string());
-            }
-        }
-    }
-    let uses_virtual_index = !used_virtual_indexes.is_empty();
-    HypotheticalIndexVerification {
-        baseline,
-        hypothetical,
-        diff,
-        virtual_indexes,
-        used_virtual_indexes,
-        uses_virtual_index,
     }
 }
 
@@ -1161,7 +1062,6 @@ fn export_types() {
     <PlanDiff as ts_rs::TS>::export(&config).unwrap();
     <PlanDiffOutcome as ts_rs::TS>::export(&config).unwrap();
     <PlanDiffVerdict as ts_rs::TS>::export(&config).unwrap();
-    <HypotheticalIndexVerification<NoNativePlanFacts> as ts_rs::TS>::export(&config).unwrap();
 }
 
 #[cfg(test)]

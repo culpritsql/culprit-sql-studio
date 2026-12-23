@@ -1,6 +1,5 @@
 use culprit_model::t;
-use culprit_plans::verify_hypothetical_index_in;
-use culprit_plans::{ChangeKind, HypotheticalIndexVerification, PlanDiff, plan_diff::plan_cost_basis};
+use culprit_plans::{ChangeKind, PlanDiff, plan_diff::plan_cost_basis};
 use culprit_portable_roster::BuiltinPlan as Plan;
 
 fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
@@ -254,13 +253,6 @@ mod tests {
         }
         let named = crate::fixture_admission::fixture_plan_diff(&seek_plan(), "staging", &scan(), "query 7");
         out.push(format!("## named\n{}", said(&named)));
-        let verified = verify_hypothetical_index_in(
-            scan(),
-            seek_plan(),
-            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
-        )
-        .unwrap();
-        out.push(format!("## hypothetical\n{}", said(verified.diff())));
         // A removed operator is a structural change even when its recorded cost is zero.
         let b = seek_plan();
         let mut a = b.clone();
@@ -400,11 +392,6 @@ query 7 is estimated 6.7× more expensive because it scans orders (100% of its c
   Access: orders: Key Lookup (pk_orders) → Clustered Index Scan (pk_orders) | 50% of the plan's cost in A, 100% in B
   Removed: Only in A: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: staging uses ix_orders_customer and pk_orders, query 7 uses pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
-## hypothetical
-With virtual index is estimated 6.7× cheaper because it seeks ix_orders_customer and looks up the rows in orders where Current plan scans orders (100% of Current plan's cost).
-  Access: orders: Clustered Index Scan (pk_orders) → Key Lookup (pk_orders) | 100% of the plan's cost in A, 50% in B
-  Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
-  ? Index: Different indexes on orders. | orders: Current plan uses pk_orders, With virtual index uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## removed, zero cost
 plan B has no Compute Scalar (plan A has)."#
         );
@@ -517,108 +504,11 @@ plan B has no Compute Scalar (plan A has)."#
         limited.compute_self_costs();
         assert_eq!(plan_cost_basis(&limited), 1000.0);
     }
-
-    #[test]
-    fn verify_hypothetical_index_detects_virtual_index_adoption_and_cost_reduction() {
-        let baseline =
-            plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 500.0, vec![]));
-        let mut hypothetical = plan(
-            ids::POSTGRES,
-            node(
-                "Index Scan",
-                NodeKind::Seek,
-                Some("public.orders"),
-                Some("<13542>btree_orders_customer_id"),
-                8.5,
-                vec![],
-            ),
-        );
-        hypothetical.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let verified = verify_hypothetical_index_in(
-            baseline,
-            hypothetical,
-            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
-        )
-        .unwrap();
-        assert!(verified.uses_virtual_index);
-        assert_eq!(verified.virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
-        assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
-        assert!(!verified.diff().same_shape);
-        assert!(verified.diff().cost_ratio.is_some_and(|r| r < 0.05));
-
-        // If the planner keeps scanning an existing index whose name is a substring of the virtual index name,
-        // `uses_virtual_index` must remain false.
-        let base_idx = plan(
-            ids::POSTGRES,
-            node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("orders"), 120.0, vec![]),
-        );
-        let mut hyp_unchanged = base_idx.clone();
-        hyp_unchanged.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let ignored = verify_hypothetical_index_in(
-            base_idx.clone(),
-            hyp_unchanged,
-            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
-        )
-        .unwrap();
-        assert!(!ignored.uses_virtual_index);
-        assert!(ignored.used_virtual_indexes.is_empty());
-
-        // Schema-qualified or quoted virtual index names match unqualified plan node index names.
-        let mut hyp_qualified = plan(
-            ids::POSTGRES,
-            node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("ix_orders_status"), 9.0, vec![]),
-        );
-        hyp_qualified.facts_mut().virtual_indexes = vec!["public.\"ix_orders_status\"".into()];
-        let matched = verify_hypothetical_index_in(
-            base_idx,
-            hyp_qualified,
-            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
-        )
-        .unwrap();
-        assert!(matched.uses_virtual_index);
-        assert_eq!(matched.used_virtual_indexes, vec!["public.\"ix_orders_status\""]);
-    }
 }
 
 #[cfg(test)]
 mod reply_admission_tests {
-    use culprit_model::t;
-    use culprit_portable_roster::{AnyNativePlan, BuiltinPlan as Plan, engine_ids as ids};
-
-    use super::*;
-    use culprit_portable_roster::builtin_roster;
-
-    #[test]
-    fn hypothetical_verification_is_an_output_projection_bound_to_its_originals() {
-        // A forged wire reply must never become an engine-admissible Rust value.
-        trait AmbiguousIfDeserializable<Choice> {
-            fn check() {}
-        }
-        impl<T: ?Sized> AmbiguousIfDeserializable<()> for T {}
-        impl<T: serde::de::DeserializeOwned> AmbiguousIfDeserializable<u8> for T {}
-        let _ = <HypotheticalIndexVerification<AnyNativePlan> as AmbiguousIfDeserializable<_>>::check;
-
-        let plan = crate::fixture_admission::parse_plan_fixture("QUERY PLAN\n`--SCAN orders").unwrap();
-        let reply = verify_hypothetical_index_in(
-            plan.clone(),
-            plan,
-            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
-        )
-        .unwrap();
-        let wire = serde_json::to_value(&reply).unwrap();
-        assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());
-        assert_eq!(wire["hypothetical"], serde_json::to_value(reply.hypothetical()).unwrap());
-        let actual = crate::fixture_admission::fixture_plan_diff(
-            reply.baseline(),
-            &t!("core.plan_diff.name.current"),
-            reply.hypothetical(),
-            &t!("core.plan_diff.name.virtual_index"),
-        );
-        assert_eq!(wire["diff"], serde_json::to_value(actual).unwrap());
-        assert_eq!(wire["diff"], serde_json::to_value(reply.diff()).unwrap());
-        let roster = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
-        assert_eq!(roster.admit_value(&reply), Ok(()));
-    }
+    use culprit_portable_roster::{BuiltinPlan as Plan, builtin_roster, engine_ids as ids};
 
     #[test]
     fn comparison_needs_both_owners_before_projecting_the_diff() {
