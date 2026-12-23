@@ -2,7 +2,7 @@
 use crate::{
     conn::{MsClient, Pool},
     failure::{Answer, Failure},
-    read::{CANCELLATION_DRAIN_GRACE, STREAMING_DRAIN_GRACE, stop_confirmed},
+    stop::{self, Ended},
 };
 use culprit_model::{Result, i18n::LanguageContext, limits::STOP_CONFIRMATION_TIMEOUT};
 use culprit_protocol::{CollectionStop, SourceShutdown, confirm_shutdown};
@@ -20,7 +20,6 @@ use tokio::sync::oneshot;
 /// How far a statement has come, and whether to go on with it.
 #[derive(Default)]
 pub(crate) struct Progress {
-    sent: AtomicBool,
     rows: AtomicBool,
     stopping: AtomicBool,
 }
@@ -84,42 +83,21 @@ async fn settle<T: Send>(
     };
     let progress = Progress::default();
     let limit = limit.saturating_sub(started.elapsed());
-    let result = {
-        let reply = async {
-            progress.sent.store(true, Ordering::Relaxed);
-            work(&mut client, &progress).await
-        };
-        tokio::pin!(reply);
-        let reason = tokio::select! {
-            biased;
-            _ = &mut cancelled => Err(CollectionStop::Cancelled),
-            _ = tokio::time::sleep(limit) => Err(CollectionStop::TimedOut),
-            answer = &mut reply => Ok(answer),
-        };
-        match reason {
-            Ok(answer) => answer,
-            Err(reason) if !progress.sent.load(Ordering::Relaxed) => {
-                return (Err(reason.error()), SourceShutdown::Quiescent);
-            }
-            Err(reason) => {
-                progress.stopping.store(true, Ordering::Relaxed);
-                let grace = if progress.rows.load(Ordering::Relaxed) {
-                    STREAMING_DRAIN_GRACE
-                } else {
-                    CANCELLATION_DRAIN_GRACE
-                };
-                // A statement that finishes now keeps its result: it may have committed a change.
-                match tokio::time::timeout(grace, &mut reply).await {
-                    Ok(Ok(result)) => Ok(result),
-                    _ => Err(Failure::Unsettled(reason.error())),
-                }
-            }
-        }
+    let stopping = || {
+        progress.stopping.store(true, Ordering::Relaxed);
+        progress.rows.load(Ordering::Relaxed)
+    };
+    let request = async { work(&mut client, &progress).await };
+    let result = match stop::until_ended(request, limit, &mut cancelled, stopping).await {
+        // A statement that finishes while it is stopped keeps its result: it may have committed a change.
+        Ended::Itself(answer) | Ended::Stopped(_, Some(answer @ Ok(_))) => answer,
+        Ended::Unsent(reason) => return (Err(reason.error()), SourceShutdown::Quiescent),
+        Ended::Stopped(reason, _) => Err(Failure::Unsettled(reason.error())),
     };
     // Without a complete answer, only the acknowledgement proves that nothing runs. It comes after every row
     // SQL Server had already sent, which can be several megabytes.
     let shutdown = match &result {
-        Err(Failure::Unsettled(_)) if !stop_confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await => {
+        Err(Failure::Unsettled(_)) if !stop::confirmed(&mut client, STOP_CONFIRMATION_TIMEOUT).await => {
             SourceShutdown::Unconfirmed
         }
         _ => SourceShutdown::Quiescent,
