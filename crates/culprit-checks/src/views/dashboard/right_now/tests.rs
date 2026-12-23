@@ -1,5 +1,6 @@
 //! What the tile about the current sessions counts, and what it leads with.
 use super::*;
+use crate::blocking::analyze_graph_in;
 use culprit_check_kit::test_support::profile::PROFILE;
 use culprit_model::Environment;
 
@@ -49,8 +50,16 @@ fn idle(id: &str, transaction_ms: f64) -> Session {
 }
 
 fn tile_of(sessions: &[Session], blocking_incomplete: bool) -> Tile {
-    let taken_at = "2026-10-11T12:00:00Z";
-    now::<()>(&PROFILE, LiveStateInput { taken_at, notes: &[], sessions, chains: &[], blocking_incomplete })
+    let blocking = analyze_graph_in::<(), _>(&PROFILE, sessions, &[], &[]);
+    let input = LiveStateInput {
+        taken_at: "2026-10-11T12:00:00Z",
+        notes: &[],
+        sessions,
+        chains: blocking.as_ref().map_or(&[], |blocking| &blocking.chains),
+        waiting: blocking.as_ref().map_or(0, |blocking| blocking.waiting),
+        blocking_incomplete,
+    };
+    now(&PROFILE, input)
 }
 
 fn metric(tile: &Tile, key: &str) -> Option<f64> {
@@ -61,15 +70,22 @@ fn metric(tile: &Tile, key: &str) -> Option<f64> {
 fn a_blocked_session_leads_the_tile() {
     let tile = tile_of(&[blocked("a", 30_000.0), blocked("b", 5.0), running("c", 900.0)], false);
     assert_eq!(tile.status, TileStatus::Bad, "the longest wait grades it");
-    assert!(tile.takeaway.starts_with("2 sessions are waiting"), "{}", tile.takeaway);
+    assert_eq!(tile.takeaway, "Session head is reported as a blocker; 2 sessions wait behind it.");
     assert_eq!([metric(&tile, "active"), metric(&tile, "blocked")], [Some(3.0), Some(2.0)]);
     let status = |id: &str| tile.items.iter().find(|item| item.id == id).unwrap().status.unwrap();
     assert_eq!([status("a"), status("b"), status("c")], [TileStatus::Bad, TileStatus::Info, TileStatus::Good]);
 
     let one = tile_of(&[blocked("a", 29_999.0)], false);
     assert_eq!(one.status, TileStatus::Watch);
-    assert!(one.takeaway.starts_with("1 session is waiting"), "{}", one.takeaway);
     assert_eq!(metric(&tile_of(&[blocked("a", 5.0)], true), "blocked"), None, "not all locks were visible");
+}
+
+/// SQL Server has one row for each request, and the requests of one session can wait at the same time.
+#[test]
+fn a_session_that_waits_twice_is_counted_once() {
+    let tile = tile_of(&[blocked("a", 5.0), blocked("a", 7.0)], false);
+    assert_eq!(metric(&tile, "blocked"), Some(1.0));
+    assert_eq!(tile.takeaway, "Session head is reported as a blocker; 1 session waits behind it.");
 }
 
 /// Ten minutes with an open transaction and nothing running needs a look.

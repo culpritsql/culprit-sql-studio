@@ -189,9 +189,10 @@ fn project_session<Lock>(facts: &LiveSessionInput<'_, Lock>, context: Option<&Na
     let client = facts.client;
     let wait = facts.wait;
     let wait_type = wait.and_then(|wait| wait.native_type.clone());
+    // The workers of a parallel request wait for each other, and SQL Server then names the session itself.
     let blocked_by = wait.and_then(|wait| {
         wait.owners.iter().find_map(|owner| match owner {
-            ActivityWaitOwner::Session { id, .. } => Some(id.clone()),
+            ActivityWaitOwner::Session { id, .. } => (*id != facts.key.session.id).then(|| id.clone()),
             ActivityWaitOwner::Transaction { native_id, .. } => Some(native_id.clone()),
             ActivityWaitOwner::Unknown { .. } => None,
         })
@@ -298,6 +299,24 @@ mod tests {
             observed_from: "2026-01-01T00:00:00Z".into(),
             observed_until: "2026-01-01T00:00:02Z".into(),
         }
+    }
+
+    #[test]
+    fn a_session_whose_workers_wait_for_each_other_is_not_blocked() {
+        let blocked_by = |blocker: &str| {
+            let mut row: MssqlActivityPoint = point("51", "shop", "worker", Some("0"), Some(500));
+            row.wait = Some(ActivityWait {
+                class: None,
+                identified_resources: Vec::new(),
+                native_type: Some("CXPACKET".into()),
+                elapsed_ms: None,
+                owners: vec![ActivityWaitOwner::Session { id: blocker.into(), generation: None }],
+                resources: None,
+            });
+            project_session(&LiveSessionInput::from_activity_point(&row, None, true), None).blocked_by
+        };
+        assert_eq!(blocked_by("51"), None);
+        assert_eq!(blocked_by("52").as_deref(), Some("52"));
     }
 
     #[test]

@@ -371,6 +371,11 @@ mod telemetry_model {
                 .collect();
         }
 
+        /// How many sessions wait for another one. Every answer about live sessions gives this number.
+        pub fn waiting(&self) -> u32 {
+            self.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
+        }
+
         pub fn blocking_incomplete(&self) -> bool {
             !self.notes.is_empty()
                 || self.sessions.iter().any(|s| s.blocked_by.is_none() && s.waiting_on_lock == Some(true))

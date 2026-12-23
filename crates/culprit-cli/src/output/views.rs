@@ -440,19 +440,18 @@ impl Out {
         if self.format == Format::Json {
             return self.json(&json!(live));
         }
-        let blocked: Vec<_> = live.sessions.iter().filter(|s| s.blocked_by.is_some()).collect();
-        if blocked.is_empty() {
+        let waiting = live.waiting();
+        if waiting == 0 {
             if live.blocking_incomplete() {
                 self.line(t!("cli.live.no_blocker"));
             } else {
                 self.line(t!("cli.live.no_blocking"));
             }
         } else {
-            let n = blocked.len();
             self.line(format_args!(
                 "{} {}",
                 self.paint(RED, "!"),
-                t!("cli.live.blocked", n = n, count = n.to_string())
+                t!("cli.live.blocked", n = waiting, count = waiting.to_string())
             ));
         }
         for note in &live.notes {

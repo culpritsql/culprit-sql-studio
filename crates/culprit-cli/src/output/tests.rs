@@ -114,16 +114,36 @@ fn saved_workspace(home: &Path) -> culprit_workspace::Workspace {
 }
 
 fn progress_lines(progress: &culprit_core::QueryProgress) -> Vec<String> {
+    let roster = culprit_portable_roster::builtin_roster();
+    lines(|out| out.query_progress(progress, false, &roster, || Ok(IdentityMasker::unstamped())).unwrap())
+}
+
+fn lines(print: impl FnOnce(&Out)) -> Vec<String> {
     use std::io::{Read, Seek};
     let mut file = tempfile::tempfile().unwrap();
     let out = Out::plain(Format::Text, Some(file.try_clone().unwrap()));
-    let roster = culprit_portable_roster::builtin_roster();
-    out.query_progress(progress, false, &roster, || Ok(IdentityMasker::unstamped())).unwrap();
+    print(&out);
     out.flush().unwrap();
     file.rewind().unwrap();
     let mut text = String::new();
     file.read_to_string(&mut text).unwrap();
     text.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn live_counts_a_session_with_two_waiting_requests_once() {
+    let session = |id: &str, blocked_by: Option<&str>| serde_json::json!({ "id": id, "state": "running", "blocked_by": blocked_by, "wait_ms": 2_000.0 });
+    let mut live: culprit_core::LiveState = serde_json::from_value(serde_json::json!({
+        "taken_at": "2026-01-01T12:00:00Z", "session_actions": [], "waits": [], "notes": [],
+        "sessions": [session("51", None), session("52", Some("51")), session("52", Some("51"))],
+    }))
+    .unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let engine = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+    live.blocking = culprit_core::blocking::analyze_in(engine, &live.sessions, &[], &[]);
+    let said = lines(|out| out.live(&live));
+    assert_eq!(said.len(), 4, "{said:?}");
+    assert_eq!(said[0], format!("! {}", t!("cli.live.blocked", n = 1, count = "1")));
 }
 
 #[test]

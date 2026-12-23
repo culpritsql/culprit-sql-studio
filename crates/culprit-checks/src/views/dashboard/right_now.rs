@@ -20,6 +20,8 @@ pub struct LiveStateInput<'a, Native> {
     pub notes: &'a [String],
     pub sessions: &'a [Session],
     pub chains: &'a [BlockingChain<Native>],
+    /// How many sessions wait for another one, across all chains.
+    pub waiting: u32,
     pub blocking_incomplete: bool,
 }
 
@@ -27,8 +29,6 @@ pub struct LiveStateInput<'a, Native> {
 struct Activity<'a> {
     running: usize,
     longest_running_ms: Option<f64>,
-    blocked: usize,
-    longest_wait_ms: Option<f64>,
     idle: usize,
     long_idle: usize,
     oldest_idle: Option<(&'a str, f64)>,
@@ -40,10 +40,6 @@ impl<'a> Activity<'a> {
         let heads: HashSet<_> = live.chains.iter().map(|chain| chain.head.as_str()).collect();
         let mut activity = Self::default();
         for session in live.sessions {
-            if session.blocked_by.is_some() {
-                activity.blocked += 1;
-                record_longest(&mut activity.longest_wait_ms, session.wait_ms);
-            }
             match session.activity_in(profile) {
                 SessionActivity::Running => {
                     activity.running += 1;
@@ -117,16 +113,11 @@ fn without_now_tile(reason: &str) -> Tile {
 /// Sessions right now: blocking first, then an idle open transaction, then what runs.
 pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile {
     let activity = Activity::from_read(profile, &live);
-    let blocked = activity.blocked;
+    let blocked = live.waiting;
     let chains = live.chains;
 
     let (status, takeaway) = if let Some(chain) = chains.first() {
         (chain.status, chain.headline.clone())
-    } else if blocked > 0 {
-        (
-            blocking_status(blocked as u32, activity.longest_wait_ms),
-            t!("view.dashboard.now.blocked", n = blocked, count = format::digits(blocked.to_string())),
-        )
     } else if let Some((id, ms)) = activity.oldest_idle.filter(|(_, ms)| *ms >= LONG_IDLE_MS) {
         (TileStatus::Watch, t!("view.dashboard.now.idle_transaction", session = id, duration = format::duration(ms)))
     } else if live.blocking_incomplete {
@@ -154,8 +145,8 @@ pub fn now<Native>(profile: &Profile, live: LiveStateInput<'_, Native>) -> Tile 
         TileMetric::measured(
             "blocked",
             catalog_key!("view.dashboard.now.metric.blocked"),
-            (!live.blocking_incomplete).then_some(blocked as f64),
-            if live.blocking_incomplete { MetricFormat::AtLeast(blocked) } else { MetricFormat::Integer },
+            (!live.blocking_incomplete).then_some(f64::from(blocked)),
+            if live.blocking_incomplete { MetricFormat::AtLeast(blocked as usize) } else { MetricFormat::Integer },
         ),
         TileMetric::measured(
             "idle-in-transaction",

@@ -965,15 +965,11 @@ fn session(id: &str, state: &str) -> Session {
     })
 }
 
-fn live(sessions: Vec<Session>, chains: bool) -> LiveState {
-    let blocking = chains
-        .then(|| {
-            let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[])
-        })
-        .flatten();
+fn live(sessions: Vec<Session>) -> LiveState {
+    let engine_id = culprit_portable_roster::engine_ids::POSTGRES;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    let blocking = culprit_core::blocking::analyze_in(owner.spec(), &sessions, &[], &[]);
     LiveState {
         idle_in_transaction: Vec::new(),
         activity_census: None,
@@ -1010,15 +1006,14 @@ fn sessions_and_the_headline_say_what_they_said() {
     (waiting.blocked_by, waiting.wait_ms, waiting.elapsed_ms) = (Some("52".into()), Some(2_000.0), Some(2_000.0));
     let mut other = waiting.clone();
     other.id = "54".into();
-    for (sessions, chains) in [
-        (vec![quick.clone()], false),
-        (vec![quick.clone(), slow.clone()], false),
-        (vec![], false),
-        (vec![slow.clone(), waiting.clone()], true),
-        (vec![slow.clone(), waiting.clone()], false),
-        (vec![slow.clone(), waiting.clone(), other.clone()], false),
+    for sessions in [
+        vec![quick.clone()],
+        vec![quick.clone(), slow.clone()],
+        vec![],
+        vec![slow.clone(), waiting.clone()],
+        vec![slow.clone(), waiting.clone(), other.clone()],
     ] {
-        let now = refresh(profile, board.clone(), Ok(live(sessions, chains)));
+        let now = refresh(profile, board.clone(), Ok(live(sessions)));
         out.push(tile(&now.dashboard, TileKey::Now));
     }
     let failed = refresh(
@@ -1037,7 +1032,7 @@ fn sessions_and_the_headline_say_what_they_said() {
         for (k, t) in d.tiles.iter_mut().enumerate() {
             t.status = if k > 0 && k <= missing { TileStatus::Unavailable } else { TileStatus::Good };
         }
-        with_now(profile, &mut d, &live(vec![], true));
+        with_now(profile, &mut d, &live(vec![]));
         out.push(format!("headline: {}", d.headline));
     }
     same(&out.join("\n"), SESSIONS);
@@ -1076,23 +1071,14 @@ Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s wh
   metric Sessions: 2
   item Session 52 has been running a SELECT statement for 4.0 s while holding locks; 1 session waits behind it.: 1 waiting
   item Session 53 · active: 2.0 s
-Now Watch Right now: 1 session is waiting on another session's lock.
-  detail: Read Sun 12:00 UTC. 
-  metric Running: 2
-  metric Identified blocked sessions: 1
-  metric Idle in transaction: 0
-  metric Long open idle transactions: 0
-  metric Sessions: 2
-  item Session 52 · a read from orders: 4.0 s
-  item Session 53 · active: 2.0 s
-Now Watch Right now: 2 sessions are waiting on another session's lock.
+Now Watch Right now: Session 52 has been running a SELECT statement for 4.0 s while holding locks; 2 sessions wait behind it.
   detail: Read Sun 12:00 UTC. 
   metric Running: 3
   metric Identified blocked sessions: 2
   metric Idle in transaction: 0
   metric Long open idle transactions: 0
   metric Sessions: 3
-  item Session 52 · a read from orders: 4.0 s
+  item Session 52 has been running a SELECT statement for 4.0 s while holding locks; 2 sessions wait behind it.: 2 waiting
   item Session 53 · active: 2.0 s
   item Session 54 · active: 2.0 s
 Now Unavailable Right now: Couldn't read sessions: Permission denied for pg_stat_activity

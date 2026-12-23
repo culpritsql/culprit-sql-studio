@@ -125,6 +125,7 @@ fn live_input(live: &LiveState) -> portable_now::LiveStateInput<'_, crate::block
         notes: &live.notes,
         sessions: &live.sessions,
         chains: live.blocking.as_ref().map_or(&[], |blocking| blocking.chains.as_slice()),
+        waiting: live.waiting(),
         blocking_incomplete: live.blocking_incomplete(),
     }
 }

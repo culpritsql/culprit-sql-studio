@@ -2413,7 +2413,6 @@ keys = [
   "view.dashboard.health.ungraded",
   "view.dashboard.health.worst",
   "view.dashboard.health.worst_healthy",
-  "view.dashboard.now.blocked",
   "view.dashboard.now.idle_transaction",
   "view.dashboard.now.incomplete",
   "view.dashboard.now.not_read",

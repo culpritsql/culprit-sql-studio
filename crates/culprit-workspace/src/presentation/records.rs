@@ -70,7 +70,7 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
     };
     let mut record = json!({
         "taken_at": live.taken_at,
-        "waiting": waiting(live),
+        "waiting": live.waiting(),
         "incomplete": live.blocking_incomplete(),
         "notes": live.notes,
         "sessions_total": live.sessions.len(),
@@ -85,7 +85,7 @@ pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
 pub fn blocking(live: &LiveState) -> Value {
     json!({
         "taken_at": live.taken_at,
-        "waiting": waiting(live),
+        "waiting": live.waiting(),
         "chains": live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default(),
         "incomplete": live.blocking_incomplete(),
         "notes": live.notes,
@@ -103,10 +103,6 @@ pub fn blocking_listed(live: &LiveState) -> Result<Value> {
     });
     answer["chains"] = Value::Array(chains.collect::<Result<_>>()?);
     Ok(answer)
-}
-
-fn waiting(live: &LiveState) -> u32 {
-    live.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
 }
 
 fn node(node: &BlockNode) -> Result<Value> {

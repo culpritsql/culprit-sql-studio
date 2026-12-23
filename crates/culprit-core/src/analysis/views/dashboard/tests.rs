@@ -8,7 +8,7 @@ fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
     let profile = roster.require(&owner).unwrap().spec();
-    let live: crate::LiveState = serde_json::from_value(serde_json::json!({
+    let mut live: crate::LiveState = serde_json::from_value(serde_json::json!({
         "taken_at": "2026-10-11T12:00:00Z", "notes": [], "waits": [], "session_actions": [],
         "session_actions_note": null, "blocking": null,
         "sessions": [
@@ -22,9 +22,10 @@ fn live_tile_orders_equal_timers_stably_and_keeps_counts_for_hidden_sessions() {
         ]
     }))
     .unwrap();
+    live.blocking = crate::blocking::analyze_in(profile, &live.sessions, &[], &[]);
     let tile = super::now(profile, &live);
     assert_eq!(tile.status, TileStatus::Bad);
-    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["4", "1", "2"]);
+    assert_eq!(tile.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["1", "4", "2", "3"]);
     assert_eq!(tile.metric("active").unwrap().value, Some(6.0));
     assert_eq!(tile.metric("long-idle-in-transaction").unwrap().value, Some(1.0));
     assert_eq!(tile.metric("blocked").unwrap().value, None, "the native wait has no named blocker");
@@ -46,6 +47,7 @@ fn a_blocked_chain_has_the_same_status_on_the_tile_as_in_live() {
         assert_eq!(live.blocking.as_ref().unwrap().chains[0].status, status);
         let tile = super::now(profile, &live);
         assert_eq!((tile.status, tile.items[0].status), (status, Some(status)), "{wait_ms} ms");
+        assert_eq!(tile.metric("blocked").unwrap().value, Some(1.0), "{wait_ms} ms");
     }
 }
 

@@ -82,13 +82,7 @@ impl<'a, Native: Clone> Graph<'a, Native> {
             .filter(|c| c.waiters > 0)
             .collect();
         chains.sort_by(|a, b| b.waiters.cmp(&a.waiters).then_with(|| a.tree.key.cmp(&b.tree.key)));
-        let waiting = chains
-            .iter()
-            .flat_map(|chain| descendants(&chain.tree))
-            .map(|node| node.key.as_str())
-            .collect::<BTreeSet<_>>()
-            .len() as u32;
-        Some(Blocking { chains, waiting })
+        Some(Blocking { chains, waiting: has_parent.len() as u32 })
     }
 
     fn node<C: BlockingClassifier + ?Sized>(
@@ -503,6 +497,7 @@ mod tests {
         let b = analyze(&[waiter("61", "62"), waiter("62", "61")], &[], &[]).unwrap();
         assert_eq!(b.chains.len(), 1);
         assert_eq!(b.chains[0].waiters, 1);
+        assert_eq!(b.waiting, 2, "its head waits as well");
     }
 
     /// SQL Server reports these owners as sessions -2 and -3, PostgreSQL a prepared transaction as session 0. None of

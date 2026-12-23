@@ -11381,7 +11381,6 @@
   "view.dashboard.no_workload.plans": "No query history, so there are no plans to read.",
   "view.dashboard.no_workload.top_queries": "No query history, so there is no query list.",
   "view.dashboard.now.at_least": "at least {count}",
-  "view.dashboard.now.blocked": "{n, plural, one {{count} session is waiting on another session's lock.} other {{count} sessions are waiting on another session's lock.}}",
   "view.dashboard.now.idle_transaction": "Session {session} is idle with a transaction opened {duration} ago.",
   "view.dashboard.now.incomplete": "No blocking chain was established; lock visibility is incomplete.",
   "view.dashboard.now.metric.blocked": "Identified blocked sessions",
