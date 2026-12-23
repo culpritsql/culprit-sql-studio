@@ -1,12 +1,14 @@
 //! Settled interactive reads from native YSQL sessions.
 use crate::{maintenance_progress::decode_index_work, plan_capture::YugabytePlan, probe::timestamp};
 use culprit_model::{Engine, format, t};
-use culprit_protocol::{NativeRow, Session, activity::LockWait};
+use culprit_protocol::{ActivityWaitOwner, NativeRow, Session, activity::LockWait};
 use std::convert::Infallible;
 pub struct YsqlSessions {
     pub taken_at: String,
     pub sessions: Vec<Session>,
     pub locks: Vec<LockWait<Infallible>>,
+    /// Transactions that block somebody and that no session here says it runs.
+    pub unresolved_owners: Vec<ActivityWaitOwner>,
     pub notes: Vec<String>,
     pub session_actions: Vec<culprit_model::SessionAction>,
     pub session_actions_note: Option<String>,

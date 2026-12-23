@@ -158,7 +158,7 @@ pub fn bind_sessions(
     read: culprit_yugabyte_knowledge::interactive::YsqlSessions,
 ) -> crate::LiveState {
     let waits = read.locks.into_iter().map(|lock| lock.map_native(|never| match never {})).collect::<Vec<_>>();
-    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &[]);
+    let blocking = crate::blocking::analyze_in(owner.spec(), &read.sessions, &waits, &read.unresolved_owners);
     crate::LiveState {
         idle_in_transaction: Vec::new(),
         taken_at: read.taken_at,

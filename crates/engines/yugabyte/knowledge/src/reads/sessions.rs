@@ -6,12 +6,17 @@ use super::{
 use crate::{activity::LiveRow, interactive::YsqlSessions};
 use culprit_model::{Engine, Environment, Result, t};
 use culprit_protocol::{
-    NativeReadContext, Session,
+    ActivityWaitOwner, NativeReadContext, Session, TransactionWaitOwner,
     activity::LockWait,
     text_query::{ArrayParameter, NoticeRead, Row, query},
 };
-use std::{collections::HashMap, convert::Infallible};
+use std::{
+    collections::{BTreeSet, HashMap},
+    convert::Infallible,
+};
 pub mod actions;
+#[cfg(test)]
+mod tests;
 
 const MAX_LOCK_ROWS: usize = 2000;
 const LOCK_READ_LIMIT: usize = MAX_LOCK_ROWS + 1;
@@ -59,6 +64,7 @@ pub async fn read_live(
         taken_at: activity.at,
         sessions,
         locks: waits,
+        unresolved_owners: live.unresolved_owners.into_iter().collect(),
         notes,
         session_actions,
         session_actions_note: if environment.is_production() {
@@ -97,6 +103,7 @@ struct SessionIndex {
     sessions: Vec<Session>,
     transactions: HashMap<String, String>,
     backends: HashMap<(String, String), String>,
+    unresolved_owners: BTreeSet<ActivityWaitOwner>,
 }
 
 impl SessionIndex {
@@ -236,10 +243,20 @@ impl SessionIndex {
             .or_else(|| row.text("transaction").and_then(|id| self.transactions.get(&id.replace('-', "")).cloned()));
         let waiter = waiter?;
         let blockers = row.string("blocked_by");
-        let blocker = blockers.trim_matches(['{', '}']).split(',').find_map(|tx| {
-            let tx = tx.trim().trim_matches('"').replace('-', "");
-            (!tx.is_empty()).then(|| self.transactions.get(&tx).cloned().unwrap_or_else(|| format!("transaction/{tx}")))
-        });
+        let blocker = blockers
+            .trim_matches(['{', '}'])
+            .split(',')
+            .map(|tx| tx.trim().trim_matches('"').replace('-', ""))
+            .find(|tx| !tx.is_empty())
+            .map(|tx| match self.transactions.get(&tx) {
+                Some(session) => session.clone(),
+                // Its session is on a node this read didn't reach, or its row went before the locks were read.
+                None => {
+                    let owner = TransactionWaitOwner::Active;
+                    self.unresolved_owners.insert(ActivityWaitOwner::Transaction { native_id: tx.clone(), owner });
+                    tx
+                }
+            });
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == waiter) {
             s.blocked_by = s.blocked_by.take().or(blocker);
         }

@@ -363,3 +363,24 @@ fn the_counter_scope_belongs_to_the_original_even_when_the_key_is_unchanged() {
     assert!(sample.is_valid_sample());
     assert!(!sample.with_scope(MeasurementScope::Database).is_valid_sample());
 }
+
+#[test]
+fn a_yugabyte_transaction_that_blocks_without_a_session_is_called_a_transaction() {
+    use culprit_protocol::{ActivityWaitOwner, TransactionWaitOwner};
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = crate::test_support::engine(&roster, &culprit_portable_roster::engine_ids::YUGABYTE);
+    let blocker = ActivityWaitOwner::Transaction { native_id: "a1b2".into(), owner: TransactionWaitOwner::Active };
+    let waiter = serde_json::json!({ "id": "waiter", "state": "active", "blocked_by": "a1b2" });
+    let read = culprit_yugabyte_knowledge::interactive::YsqlSessions {
+        taken_at: "2026-01-01T00:00:00Z".into(),
+        sessions: vec![serde_json::from_value(waiter).unwrap()],
+        locks: vec![],
+        unresolved_owners: vec![blocker.clone()],
+        notes: vec![],
+        session_actions: vec![],
+        session_actions_note: None,
+    };
+    let chain = super::yugabyte::bind_sessions(owner, read).blocking.unwrap().chains.remove(0);
+    assert_eq!(chain.tree.owner, Some(blocker));
+    assert_eq!(chain.headline, "A transaction is reported as blocking 1 session.");
+}
