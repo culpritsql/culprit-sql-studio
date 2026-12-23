@@ -12,17 +12,31 @@ use ts_rs::TS;
 // One declaration binds the dataset, native population, typed report and interpreter.
 // Only interpreters that need a resolved engine receive the admitted owner.
 macro_rules! native_analyses {
-    ($kind:ident, $report:ident $(with $owner:ident)?, specialized { $($other:ident => $plan:expr),* $(,)? },
+    ($kind:ident, $report:ident $(with $owner:ident)?,
+     $(sections $section:ident($of:ty) => $section_datasets:path, $explain:path;)?
+     specialized { $($other:ident => $plan:expr),* $(,)? },
      snapshots { $($name:ident($body:ty) => $datasets:expr
         $(; $reader:ident($selection:ident, $interpret:expr $(, local = $local:path)? $(, owner = $access:ident)? $(, admitted = $reader_in:ident)?))?),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
         #[serde(rename_all = "snake_case")]
         #[ts(export)]
-        pub enum $kind { $($other,)* $($name,)* }
+        pub enum $kind {
+            $($other,)*
+            $($name,)*
+            // Whoever names an analysis doesn't see which of them are sections.
+            $(#[serde(untagged)] $section($of),)?
+        }
         impl $kind {
-            pub(super) const ALL: &'static [Self] = &[$(Self::$other,)* $(Self::$name,)*];
+            pub(super) fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$other,)* $(Self::$name,)*].into_iter()
+                    $(.chain(<$of>::ALL.iter().copied().map(Self::$section)))?
+            }
             pub(super) fn read_plan(self) -> crate::LocalCaptureReadPlan {
-                match self { $(Self::$other => $plan,)* $(Self::$name => crate::LocalCaptureReadPlan::Snapshot($datasets),)* }
+                match self {
+                    $(Self::$other => $plan,)*
+                    $(Self::$name => crate::LocalCaptureReadPlan::Snapshot($datasets),)*
+                    $(Self::$section(section) => crate::LocalCaptureReadPlan::Snapshot($section_datasets(section)),)?
+                }
             }
 
             pub(crate) fn report_from_snapshot(
@@ -33,14 +47,22 @@ macro_rules! native_analyses {
                 match self {
                     $(Self::$other => Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error()),)*
                     $(Self::$name => native_analyses!(@local read, $report, $name $(, $selection, $interpret $(, local = $local)? $(, owner = $access)?)?),)*
+                    $(Self::$section(section) =>
+                        $explain(section, read).map(|report| $report::$section { section, report: Box::new(report) }),)?
                 }
             }
         }
         #[derive(Debug)]
-        pub enum $report { $( $name(Box<$body>), )* }
+        pub enum $report {
+            $( $name(Box<$body>), )*
+            $( $section { section: $of, report: Box<culprit_model::GenericSection> }, )?
+        }
         impl $report {
             pub(super) fn kind(&self) -> $kind {
-                match self { $( Self::$name(_) => $kind::$name, )* }
+                match self {
+                    $( Self::$name(_) => $kind::$name, )*
+                    $( Self::$section { section, .. } => $kind::$section(*section), )?
+                }
             }
         }
 
@@ -150,8 +172,8 @@ impl LocalCaptureAnalysisKind {
             Self::SessionCensus,
         ]
         .into_iter()
-        .chain(MssqlCaptureAnalysis::ALL.iter().copied().map(Self::Mssql))
-        .chain(MysqlCaptureAnalysis::ALL.iter().copied().map(Self::Mysql))
+        .chain(MssqlCaptureAnalysis::all().map(Self::Mssql))
+        .chain(MysqlCaptureAnalysis::all().map(Self::Mysql))
     }
     pub fn read_plan(self) -> LocalCaptureReadPlan {
         use crate::telemetry::SnapshotDataset as Dataset;

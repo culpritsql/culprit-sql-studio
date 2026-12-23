@@ -25,7 +25,9 @@ fn input<'a>(
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+            ),
         )),
         ..captured.input(delivery, cancellation)
     }

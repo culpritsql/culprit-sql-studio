@@ -58,7 +58,6 @@ pub use full_text_populations::{
     full_text_population_context, full_text_populations_from_capture, full_text_populations_from_original,
 };
 pub use hyperscale_log_components::HyperscaleLogComponentRead;
-pub(crate) use hyperscale_log_components::component_read;
 pub(crate) use instance_resources::instance_operations;
 pub use instance_resources::instance_resource_read;
 pub use page_waits::{

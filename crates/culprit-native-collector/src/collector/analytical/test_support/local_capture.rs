@@ -84,6 +84,8 @@ pub fn local_snapshot_evidence_cases() -> Vec<LocalSnapshotCase> {
         case("completed_spills", recorded_spills()),
         case("storage", storage_evidence(StorageCase::Exact)),
         case("pool_settings", pool_settings_evidence(PoolSettingsCase::Exact)),
+        case("memory_clerks", memory_clerk_evidence(MemoryClerkCase::SharedInstance)),
+        case("hyperscale_log_components", hyperscale_log_component_evidence_cases().remove(0)),
         case("wait_counters", pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose)),
         case("replication", replication_evidence(ReplicationCase::MssqlHyperscale)),
         case("group_replication", group_replication_evidence(GroupReplicationCase::Queued)),

@@ -3,7 +3,7 @@ use super::{
     StateSnapshotDescription, StateSourceCoverage, TelemetryRecord, context, explain_snapshot, observation, sample,
     snapshot,
 };
-use crate::analysis::views::mssql::memory_clerks::explain_captured;
+use crate::analysis::labelled::explain_captured;
 use culprit_model::{
     CaptureIdentity, CaptureRevision, SectionStatus,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -11,6 +11,7 @@ use culprit_model::{
     runtime_measurement::MeasurementValue,
     time::SourceContinuity,
 };
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::captured_snapshot::CapturedSnapshotPosition;
 use culprit_protocol::{CollectionTarget, DiagnosticCaptureRef, SourcePartition};
 
@@ -109,7 +110,7 @@ fn missing_original_clerk_bodies_retain_native_counts_and_other_source_positions
     raw.origin.positions.drain(..2);
     raw.read_complete = false;
     assert!(raw.is_valid());
-    let report = explain_captured(&raw).unwrap();
+    let report = explain_captured(LabelledSection::MemoryClerks, &raw).unwrap();
     assert_eq!(report.header.status, SectionStatus::Partial);
     assert_eq!(report.value("source_rows").unwrap().shown(), "2");
     assert_eq!(report.header.observed_rows, Some(0));
@@ -147,7 +148,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
     let crate::ObservationBody::CounterSet(group) = &mut raw.observations[0].body else { panic!() };
     group.counters[1].value = MeasurementValue::count(9_007_199_254_740_994);
     assert!(raw.observations[0].is_valid());
-    assert!(explain_captured(&raw).is_err());
+    assert!(explain_captured(LabelledSection::MemoryClerks, &raw).is_err());
     let original = captured();
     let mut description = original.description;
     description.target = context().target;
@@ -187,7 +188,7 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
     .unwrap()
     .into_read();
     assert!(database_read.is_valid());
-    assert!(explain_captured(&database_read).is_err());
+    assert!(explain_captured(LabelledSection::MemoryClerks, &database_read).is_err());
 }
 
 #[test]

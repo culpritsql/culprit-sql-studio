@@ -62,24 +62,37 @@ impl ArchiveRead {
     }
 }
 
+/// A section that one of the host's engines describes. The Warehouse can't see an engine, so it gets plain data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchivedSection {
+    pub name: &'static str,
+    pub family: EvidenceFamily,
+}
+
 macro_rules! catalog {
     ($($analysis:ident => $name:literal, $read:expr;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Analysis { $($analysis),+ }
+        pub enum Analysis {
+            $($analysis,)+
+            Section(ArchivedSection),
+        }
 
         impl Analysis {
-            pub const ALL: &[Self] = &[$(Self::$analysis),+];
+            /// All but the sections, which only the host knows.
+            pub const OWN: &[Self] = &[$(Self::$analysis),+];
 
             pub const fn name(self) -> &'static str {
-                match self { $(Self::$analysis => $name),+ }
+                match self {
+                    $(Self::$analysis => $name,)+
+                    Self::Section(section) => section.name,
+                }
             }
 
-            pub(super) const fn read(self) -> &'static ArchiveRead {
-                match self { $(Self::$analysis => &$read),+ }
-            }
-
-            pub const fn required_families(self) -> &'static [EvidenceFamily] {
-                self.read().families()
+            pub(super) const fn read(self) -> ArchiveRead {
+                match self {
+                    $(Self::$analysis => $read,)+
+                    Self::Section(section) => Originals(section.family),
+                }
             }
 
             pub const fn admission(self) -> Admission {
@@ -87,11 +100,7 @@ macro_rules! catalog {
             }
 
             pub fn families(self) -> Vec<EvidenceFamily> {
-                self.required_families().to_vec()
-            }
-
-            pub fn named(name: &str) -> Option<Self> {
-                Self::ALL.iter().copied().find(|analysis| analysis.name() == name)
+                self.read().families().to_vec()
             }
         }
     };
@@ -131,12 +140,8 @@ catalog! {
     CurrentRequestWork => "current-request-work", Originals(EvidenceFamily::OperationalSamples);
     Replication => "replication", Scoped(EvidenceFamily::ReplicationSamples);
     ConnectionOutcomes => "connection-outcomes", Originals(EvidenceFamily::OperationalSamples);
-    ConfiguredLogRates => "configured-log-rates", Originals(EvidenceFamily::OperationalSamples);
-    HyperscaleLogComponents => "hyperscale-log-components", Originals(EvidenceFamily::OperationalSamples);
     CounterRatios => "counter-ratios", Originals(EvidenceFamily::OperationalSamples);
     PerformanceCounters => "performance-counters", Scoped(EvidenceFamily::OperationalSamples);
-    MemoryClerks => "memory-clerks", Originals(EvidenceFamily::OperationalSamples);
-    TempdbMetadataMemory => "tempdb-metadata-memory", Originals(EvidenceFamily::OperationalSamples);
     DatabaseProperties => "database-properties", Scoped(EvidenceFamily::OperationalSamples);
     TableFullText => "table-full-text", Originals(EvidenceFamily::OperationalSamples);
     TableTemporal => "table-temporal", Originals(EvidenceFamily::OperationalSamples);
@@ -154,7 +159,6 @@ catalog! {
     TableMemory => "table-memory", Originals(EvidenceFamily::OperationalSamples);
     GroupReplication => "group-replication", Originals(EvidenceFamily::OperationalSamples);
     Galera => "galera", Originals(EvidenceFamily::OperationalSamples);
-    PoolSettings => "pool-settings", Originals(EvidenceFamily::SettingObservations);
     BackupHistory => "backup-history", Originals(EvidenceFamily::OperationalSamples);
     Tuning => "tuning", Originals(EvidenceFamily::TuningObservations);
 }
@@ -163,13 +167,14 @@ catalog! {
 #[test]
 fn analysis_names_are_unique_and_point_to_their_declared_families() {
     use std::collections::BTreeSet;
-    let names = Analysis::ALL.iter().map(|analysis| analysis.name()).collect::<BTreeSet<_>>();
-    assert_eq!(names.len(), Analysis::ALL.len());
-    for name in names {
-        let entry = Analysis::named(name).unwrap();
-        assert_eq!(entry.name(), name);
-        assert_eq!(entry.families().is_empty(), entry == Analysis::SourceOverhead);
+    let names = Analysis::OWN.iter().map(|analysis| analysis.name()).collect::<BTreeSet<_>>();
+    assert_eq!(names.len(), Analysis::OWN.len());
+    for entry in Analysis::OWN {
+        assert_eq!(entry.families().is_empty(), *entry == Analysis::SourceOverhead);
     }
-    assert_eq!(Analysis::named("backup-history"), Some(Analysis::BackupHistory));
+    let section = ArchivedSection { name: "settings", family: EvidenceFamily::SettingObservations };
+    assert_eq!(Analysis::Section(section).name(), "settings");
+    assert_eq!(Analysis::Section(section).families(), &[EvidenceFamily::SettingObservations]);
+    assert_eq!(Analysis::Section(section).admission(), Admission::Originals);
     assert_eq!(Analysis::RuntimeFragments.families(), &[EvidenceFamily::QueryRuntime]);
 }

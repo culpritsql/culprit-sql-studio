@@ -1,5 +1,4 @@
 use super::{CaptureView, EvidencePresenter, Result, native, resources, wire};
-use crate::presentation::sections::{brief_json, brief_text, projected};
 
 impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn indexed_views(&mut self) -> Result<()> {
@@ -52,14 +51,5 @@ impl<P: EvidencePresenter> CaptureView<'_, P> {
     pub(super) fn full_text_populations(&mut self) -> Result<()> {
         let analysis = resources::full_text_populations_in(self.capture, self.roster)?;
         self.output.emit(&analysis, || native::full_text_populations(&analysis.report))
-    }
-
-    pub(super) fn pool_settings(&mut self) -> Result<()> {
-        let analysis = resources::pool_settings_in(self.capture, self.roster)?;
-        self.redacted_section(
-            &analysis.context,
-            |policy| brief_json(&projected(&analysis.report, Some(policy))),
-            || brief_text(&analysis.report),
-        )
     }
 }

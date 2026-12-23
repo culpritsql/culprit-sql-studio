@@ -1,12 +1,12 @@
-use super::{
-    CollectionDescription, HyperscaleLogComponentRead, SnapshotDataset, SourceObservation, StateSnapshotDescription,
-    explain,
+use crate::telemetry::{
+    CollectionDescription, HyperscaleLogComponentRead, NativeDataset, SnapshotDataset, SourceObservation,
+    StateSnapshotDescription,
 };
-use crate::telemetry::NativeDataset;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{Counter, GenericSection, SectionCell, SectionStatus, t};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql::resources::hyperscale_log_components::{HYPERSCALE_LOG_COMPONENTS_SOURCE, HyperscaleLogComponent};
-use culprit_mssql_portable::capture::MssqlDataset;
+use culprit_mssql_portable::capture::{LabelledSection, MssqlDataset};
 use culprit_protocol::SourcePartition;
 mod captured;
 fn read() -> HyperscaleLogComponentRead {
@@ -44,6 +44,16 @@ fn read() -> HyperscaleLogComponentRead {
         }),
     };
     HyperscaleLogComponentRead::from_source(&source, vec![row], true).unwrap()
+}
+fn explain(read: &HyperscaleLogComponentRead) -> culprit_model::Result<GenericSection> {
+    crate::analysis::labelled::explain_recorded(
+        LabelledSection::HyperscaleLogComponents,
+        SnapshotEvidence {
+            source: &read.description,
+            observations: &read.observations.iter().collect::<Vec<_>>(),
+            read_complete: read.read_complete,
+        },
+    )
 }
 fn shown(report: &GenericSection, key: &str) -> String {
     report.body.entries[0].value(key).unwrap().shown()

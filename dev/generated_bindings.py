@@ -64,7 +64,7 @@ NATIVE_PLAN = {
         ColumnstoreRowgroupEntry ColumnstoreRowgroupReport MssqlColumnstoreTarget
         ManagedInstanceResourceField ManagedInstanceResourceInterval ManagedInstanceResourceReport
         MssqlManagedInstanceResourceLayout
-        MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
+        LabelledSection MssqlDataset MssqlFocusedRecipeKind MssqlQuestion
         StorageEntry StorageReport
         CounterRatioEntry CounterRatioReport MssqlResourceGovernorCounterKind PerformanceCounterPopulation
         PerformanceCounterFamily MssqlResourceGovernorCounterContext

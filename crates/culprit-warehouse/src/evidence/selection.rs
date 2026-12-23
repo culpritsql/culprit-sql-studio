@@ -259,7 +259,7 @@ impl ReadPlan {
             }
             return Ok(Admission::Originals);
         };
-        self.companions.validate(*analysis.read(), primary, families, self.population.as_ref())?;
+        self.companions.validate(analysis.read(), primary, families, self.population.as_ref())?;
         Ok(analysis.admission())
     }
 }
@@ -277,13 +277,13 @@ mod tests {
     fn catalog_entries_resolve_to_one_read_and_one_owner_admission() {
         let primary = digest(b"selected-primary");
         let later = digest(b"selected-blocking");
-        for analysis in Analysis::ALL {
+        for analysis in Analysis::OWN {
             let inputs = CompanionReadPlan {
                 blocking: (*analysis == Analysis::MaintenanceBlocking).then(|| later.clone()),
                 ..Default::default()
             };
             let plan = analysis.plan(&primary, None, inputs).unwrap();
-            let order = plan.check_selection(&primary, analysis.required_families()).unwrap();
+            let order = plan.check_selection(&primary, &analysis.families()).unwrap();
             assert_eq!(order, analysis.admission());
             assert_eq!(order == Admission::Metadata, *analysis == Analysis::SourceOverhead);
             let request = CompanionReadPlan { blocking: plan.companions.blocking.clone(), ..Default::default() };
@@ -326,7 +326,7 @@ mod tests {
             let mut plan = analysis.plan(&primary, None, requested).unwrap();
             assert_eq!(plan.families, [EvidenceFamily::OperationalSamples]);
             plan.companions.check_read(&primary, &plan.families).unwrap();
-            for candidate in Analysis::ALL {
+            for candidate in Analysis::OWN {
                 plan.analysis = Some(*candidate);
                 assert_eq!(
                     plan.check_selection(&primary, &plan.families).is_ok(),
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn only_query_runtime_can_select_definitions_from_the_same_range() {
         let primary = digest(b"primary");
-        for analysis in Analysis::ALL {
+        for analysis in Analysis::OWN {
             let requested = CompanionReadPlan { definitions: Some(primary.clone()), ..Default::default() };
             let result = analysis.plan(&primary, None, requested);
             if *analysis == Analysis::PageServerReads {

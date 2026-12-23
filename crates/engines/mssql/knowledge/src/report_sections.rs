@@ -1,16 +1,7 @@
-//! SQL Server reports declare the source and population behind each saved section.
-use culprit_check_kit::sections::{DetailSection, GenericDecl};
+//! SQL Server reports declare the source and population behind each saved section that has a screen of its own. The
+//! others are only labels and values, and `labelled` describes those.
+use culprit_check_kit::sections::DetailSection;
 use culprit_model::{Result, SectionHeader};
-
-/// The sections that are only labels and values. Every other one has a function below, and a screen of its own.
-pub const GENERIC: &[&GenericDecl] = &[
-    &crate::suspect_pages::SECTION,
-    &crate::resources::hyperscale_log_components::SECTION,
-    &crate::resources::memory_clerks::report::SECTION,
-    &crate::resources::tempdb_metadata_memory::report::SECTION,
-    &crate::resources::pool::settings::report::SECTION,
-    &crate::configured_log_rates::SECTION,
-];
 
 pub fn counter_ratios(
     item: &culprit_mssql_portable::reports::performance::CounterRatioReport,

@@ -1,4 +1,5 @@
 //! Native SQL Server Hyperscale log-rate acquisition, validation and interpretation.
+use crate::labelled::{LabelledRead, LabelledRow};
 use crate::row::{
     NativeRow, count, fits_bigint, integer, invalid_data, optional_counter, optional_text, require_primary, text,
 };
@@ -254,7 +255,22 @@ impl<'a> ComponentRead<'a> {
     }
 }
 
-pub fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
+pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
+    let points = read
+        .rows_of(|row| if let LabelledRow::LogComponent(component) = row { Some(component) } else { None })?
+        .into_iter()
+        .map(|(key, component)| ComponentPoint { key, component })
+        .collect();
+    explain(&ComponentRead::from_original(
+        read.context.clone(),
+        read.execution,
+        read.coverage,
+        points,
+        read.read_complete,
+    )?)
+}
+
+fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
     let context = &read.context;
     let source = read.coverage;
     let missing = read.points.len() < source.records as usize || !read.read_complete;

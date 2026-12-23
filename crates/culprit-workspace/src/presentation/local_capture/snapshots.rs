@@ -1,41 +1,68 @@
 //! Bounded historical report values and proven redacted statement previews, without private receipt internals.
 use crate::presentation::statement::statement_json;
-use crate::{LocalSnapshotAnalysis, LocalSnapshotReport};
+use crate::{LocalCaptureAnalysisKind, LocalOperationalCapture, LocalSnapshotAnalysis, LocalSnapshotReport};
+use culprit_core::{Observation, telemetry::CollectionDescription};
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
-use culprit_protocol::CollectionTarget;
+use culprit_protocol::{CollectionTarget, captured_snapshot::CapturedSnapshotRead};
 use serde_json::{Value, json};
 
 use crate::presentation::local_capture::{
     ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot_with, single_source_fact, summary,
 };
 
+/// One saved read as its reader is told about it, whichever analysis explains it.
+pub(super) struct SavedRead<'a, Row> {
+    pub read: &'a CapturedSnapshotRead<CollectionDescription, Row>,
+    pub collected_from: &'a str,
+    pub collected_until: &'a str,
+    pub bytes_read: u64,
+}
+
+impl<'a> From<&'a LocalOperationalCapture> for SavedRead<'a, Observation> {
+    fn from(original: &'a LocalOperationalCapture) -> Self {
+        Self {
+            read: original.read(),
+            collected_from: original.collected_from(),
+            collected_until: original.collected_until(),
+            bytes_read: original.bytes_read(),
+        }
+    }
+}
+
+impl<Row> SavedRead<'_, Row> {
+    /// The report under its analysis' name, beside what the read itself covered.
+    pub fn with_report(&self, analysis: LocalCaptureAnalysisKind, report: Value) -> Result<Value> {
+        let native = self.read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        let context = self.read.description.snapshot_read_context()?;
+        let mut value = json!({
+            "analysis": analysis,
+            "historical_context": true,
+            "independent_shared_scope": matches!(context.target, CollectionTarget::Shared(_)),
+            "native_scope_qualified":context.has_qualified_local_owner(),
+            "original_read_bounds": {"from":context.observed_from,"until":context.observed_until},
+            "native_rows":native.records,"observed_rows":self.read.observations.len(),
+            "read_complete":self.read.read_complete,
+            "native_sources":native.sources.iter().map(|source|json!({
+                "state":source.state,"rows":source.records,"complete_scope":source.complete_scope,
+                "stopped":source.stopped,"error_code":source.error_code,
+            })).collect::<Vec<_>>(),
+            "collected_from":self.collected_from,"collected_until":self.collected_until,
+            "local_verification_bytes":self.bytes_read,
+        });
+        let name = serde_json::to_value(analysis).map_err(|_| {
+            crate::RequestOperation::presentation_failed();
+            DeliveryProblem::Integrity.error()
+        })?;
+        let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
+        value[name] = report;
+        Ok(value)
+    }
+}
+
 pub(super) fn captured_with(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {
-    let original = analysis.original();
-    let read = original.read();
-    let native = read.description.observation.snapshot().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    let context = read.context()?;
-    let mut value = json!({
-        "analysis": analysis.report().kind(),
-        "historical_context": true,
-        "independent_shared_scope": matches!(context.target, CollectionTarget::Shared(_)),
-        "native_scope_qualified":context.has_qualified_local_owner(),
-        "original_read_bounds": {"from":context.observed_from,"until":context.observed_until},
-        "native_rows":native.records,"observed_rows":read.observations.len(),"read_complete":read.read_complete,
-        "native_sources":native.sources.iter().map(|source|json!({
-            "state":source.state,"rows":source.records,"complete_scope":source.complete_scope,
-            "stopped":source.stopped,"error_code":source.error_code,
-        })).collect::<Vec<_>>(),
-        "collected_from":original.collected_from(),"collected_until":original.collected_until(),
-        "local_verification_bytes":original.bytes_read(),
-    });
-    let name = serde_json::to_value(analysis.report().kind()).map_err(|_| {
-        crate::RequestOperation::presentation_failed();
-        DeliveryProblem::Integrity.error()
-    })?;
-    let name = name.as_str().ok_or_else(|| DeliveryProblem::Integrity.error())?;
-    value[name] = report_value(analysis, policy)?;
-    Ok(value)
+    let report = report_value(analysis, policy)?;
+    SavedRead::from(analysis.original()).with_report(analysis.report().kind(), report)
 }
 
 fn report_value(analysis: &LocalSnapshotAnalysis, policy: Option<SqlDisclosure>) -> Result<Value> {

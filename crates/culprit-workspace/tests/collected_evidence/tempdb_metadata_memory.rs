@@ -1,12 +1,13 @@
-use super::fixture::Fixture;
+use super::fixture::{Fixture, section};
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::tempdb_metadata_memory::TempdbMetadataMemoryCase;
 use crate::capture_fixtures::tempdb_metadata_memory::tempdb_metadata_memory_evidence;
-use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
+use culprit_core::analysis::labelled::explain_recorded;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{SectionCell, SectionStatus, message};
-use culprit_workspace::collected_resources;
+use culprit_mssql_portable::capture::LabelledSection;
 
 #[tokio::test]
 async fn authenticated_tempdb_metadata_points_preserve_native_scope_nullable_feature_and_exact_bytes_without_recovery()
@@ -17,24 +18,14 @@ async fn authenticated_tempdb_metadata_points_preserve_native_scope_nullable_fea
         let reads = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_operational_capture(&capture, &source, &records);
-        let analysis = collected_resources::tempdb_metadata_memory(&capture).unwrap();
+        let analysis = section(&capture, LabelledSection::TempdbMetadataMemory).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len(), "independent originals remain retained once");
-        let rows = records
-            .iter()
-            .filter_map(|row| match row {
-                TelemetryRecord::Operational(row) if row.source == culprit_core::source_id::TEMPDB_METADATA_MEMORY => {
-                    Some(row)
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let expected = explain(TempdbMetadataMemoryEvidence {
-            context: &source.snapshot_read_context().unwrap(),
-            coverage: &source.observation.snapshot().unwrap().sources[0],
-            observations: &rows,
-            read_complete: true,
-        })
+        let recorded = records.iter().map(|record| record.operational().unwrap()).collect::<Vec<_>>();
+        let expected = explain_recorded(
+            LabelledSection::TempdbMetadataMemory,
+            SnapshotEvidence { source: &source, observations: &recorded, read_complete: true },
+        )
         .unwrap();
         assert_eq!(analysis.report.as_ref(), &expected);
         if matches!(case, TempdbMetadataMemoryCase::Reserved | TempdbMetadataMemoryCase::NativePartial) {

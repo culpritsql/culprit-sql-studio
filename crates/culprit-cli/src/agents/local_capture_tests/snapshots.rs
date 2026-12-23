@@ -85,6 +85,8 @@ async fn original_governor_context_reaches_bounded_mcp_without_native_labels_new
 
 #[tokio::test]
 async fn every_shared_operational_report_reaches_the_existing_english_mcp_operation_without_native_work() {
+    let keys = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    let mut section_forms = Vec::new();
     for case in local_snapshot_evidence_cases() {
         let kind: LocalCaptureAnalysisKind = serde_json::from_value(json!(case.analysis)).unwrap();
         let mut fixture = LocalCaptureFixture::snapshot(case.source, case.records).await;
@@ -149,18 +151,18 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties,
             ) => "view.database_properties.title",
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
-            ) => "view.suspect_pages.title",
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+            )) => "view.suspect_pages.title",
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation,
             ) => "view.compilation.title",
             LocalCaptureAnalysisKind::Mssql(
                 culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
             ) => "view.performance_counters.title",
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-            ) => "view.tempdb_metadata_memory.title",
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+            )) => "view.tempdb_metadata_memory.title",
             _ => "",
         };
         if !title_key.is_empty() {
@@ -175,6 +177,10 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
                 assert_eq!(report["entries_presented"], entries.len(), "{}", case.analysis);
                 assert_eq!(report["entries_omitted"], available - entries.len() as u64, "{}", case.analysis);
             }
+        }
+        if report["body"].is_object() {
+            let around = keys(&value).into_iter().filter(|key| key != case.analysis).collect::<Vec<_>>();
+            section_forms.push((around, keys(report), keys(&value["native_sources"][0])));
         }
         if matches!(kind, LocalCaptureAnalysisKind::StatementWork) {
             assert_eq!(report["read_bounds"]["observed_from"], native.observed_from);
@@ -202,6 +208,12 @@ async fn every_shared_operational_report_reaches_the_existing_english_mcp_operat
         assert!(!error);
         assert_eq!(again, value, "stable exact original capture references");
     }
+    assert_eq!(
+        section_forms.len(),
+        6,
+        "suspect pages, log rates, log components, clerks, tempdb metadata, pool settings"
+    );
+    assert!(section_forms.iter().all(|form| form == &section_forms[0]), "{section_forms:?}");
 }
 
 #[tokio::test]

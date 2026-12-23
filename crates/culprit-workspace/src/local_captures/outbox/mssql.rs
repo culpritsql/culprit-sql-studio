@@ -6,6 +6,7 @@ use culprit_protocol::captured_snapshot::{CapturedReadRef, CapturedRecordReferen
 
 use culprit_core::collected_analysis::CollectedAnalysisRecord;
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
+use culprit_mssql_portable::capture::LabelledSection;
 pub(super) fn snapshot(
     capture: CompletedSnapshot,
     kind: Analysis,
@@ -13,26 +14,10 @@ pub(super) fn snapshot(
     roster: &culprit_model::Roster,
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
-        Analysis::PoolSettings => explain_pool_settings(capture)
+        Analysis::Section(LabelledSection::PoolSettings) => explain_pool_settings(capture)
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PoolSettings(Box::new(read)))),
         Analysis::WaitCounters => explain_wait_counters(capture)
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::WaitCounters(Box::new(read)))),
-        Analysis::MemoryClerks => {
-            let original = operational_original(capture)?;
-            let report = Box::new(culprit_core::analysis::memory_clerks::explain_captured(original.read())?);
-            Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::MemoryClerks(LocalMemoryClerks {
-                original,
-                report,
-            })))
-        }
-        Analysis::HyperscaleLogComponents => {
-            let original = operational_original(capture)?;
-            let report =
-                Box::new(culprit_core::analysis::hyperscale_log_components::explain_captured(original.read())?);
-            Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::HyperscaleLogComponents(
-                LocalHyperscaleLogComponents { original, report },
-            )))
-        }
         _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner, roster),
     }
 }
@@ -44,7 +29,7 @@ pub(super) fn history(
 ) -> Result<LocalCapturedAnalysis> {
     match kind {
         Analysis::PageServerReads => explain_page_server_reads(capture, roster)
-            .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PageServerReads(read))),
+            .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PageServerReads(Box::new(read)))),
         _ => Err(DeliveryProblem::UnsupportedSchema.error()),
     }
 }
@@ -142,7 +127,7 @@ fn explain_pool_settings(capture: CompletedSnapshot) -> Result<LocalPoolSettings
     let collected_until = capture.collected_until().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(capture.into_pool_settings_read()?);
-    let report = Box::new(culprit_core::analysis::pool_settings::explain_captured(&read)?);
+    let report = Box::new(culprit_core::analysis::labelled::explain_captured(LabelledSection::PoolSettings, &read)?);
     Ok(LocalPoolSettings { connection, read, report, collected_from, collected_until, bytes_read })
 }
 

@@ -1,14 +1,17 @@
-use super::{NativeReadContext, Snapshot, StateSourceCoverage, explain_observations, explain_snapshot};
+use super::{Snapshot, StateSourceCoverage, explain_snapshot};
+use crate::analysis::labelled::explain_rows;
 use crate::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::{DatabaseIdentity, MeasurementScope, SectionStatus};
 use culprit_model::{
-    identity::NativeIdentity,
+    identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterUnit, NativeCounterSample, NativeCounterSet},
     plan::digest,
 };
+use culprit_mssql::labelled::LabelledRead;
 use culprit_mssql::resources::MSSQL_MEMORY_CLERK_OBJECT as MEMORY_CLERK_NATIVE_OBJECT;
-use culprit_protocol::SourcePartition;
+use culprit_mssql_portable::capture::LabelledSection;
+use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
 
 fn sample(node: i16) -> NativeCounterSet {
@@ -115,18 +118,34 @@ fn observation(sample: NativeCounterSet) -> crate::Observation {
 
 #[test]
 fn body_and_native_source_bindings_cannot_be_replaced() {
-    let context = context();
+    let instance = SharedResourceIdentity {
+        engine: culprit_portable_roster::engine_ids::MSSQL,
+        kind: SharedResourceKind::Instance,
+        namespace: NativeIdentity::new("fixture-namespace"),
+        native: NativeIdentity::new("fixture-instance"),
+    };
+    let explain = |coverage: &StateSourceCoverage, row: &crate::Observation| {
+        let read = LabelledRead {
+            context: NativeReadContext { target: CollectionTarget::Shared(instance.clone()), ..context() },
+            execution: None,
+            coverage,
+            authority: None,
+            rows: vec![],
+            read_complete: true,
+        };
+        explain_rows(LabelledSection::MemoryClerks, read, &[row])
+    };
     let coverage = StateSourceCoverage::collected(crate::source_id::MEMORY_CLERKS.into(), 1);
     let mut row = observation(sample(0));
+    assert_eq!(explain(&coverage, &row).unwrap().body.entries.len(), 1);
     row.source = "another native source".into();
-    assert!(explain_observations(&context, &coverage, &[&row], true).is_err());
+    assert!(explain(&coverage, &row).is_err());
     row.source = coverage.source.clone().into();
     row.key = digest(b"a substituted row key");
-    assert!(explain_observations(&context, &coverage, &[&row], true).is_err());
-    let row = observation(sample(0));
+    assert!(explain(&coverage, &row).is_err());
     let mut wrong = coverage.clone();
     wrong.source = "another declared source".into();
-    assert!(explain_observations(&context, &wrong, &[&row], true).is_err());
+    assert!(explain(&wrong, &observation(sample(0))).is_err());
 }
 
 fn snapshot() -> Snapshot {

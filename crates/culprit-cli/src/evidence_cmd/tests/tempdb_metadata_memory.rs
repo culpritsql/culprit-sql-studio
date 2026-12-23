@@ -4,7 +4,7 @@ use super::*;
 fn tempdb_metadata_analysis_uses_only_original_operational_rows_without_implicit_payload_or_companion_reads() {
     for (options, format) in [(&["--json"][..], Format::Json), (&[][..], Format::Text)] {
         let args = analyze_args("tempdb-metadata-memory", options);
-        assert!(args.analysis == Analysis::TempdbMetadataMemory);
+        assert!(matches!(args.analysis, Analysis::Section(section) if section.name == "tempdb-metadata-memory"));
         args.validate_selection().unwrap();
         let request = args.common.request(args.analysis.families(), format).unwrap();
         assert_eq!(request.families, [EvidenceFamily::OperationalSamples]);

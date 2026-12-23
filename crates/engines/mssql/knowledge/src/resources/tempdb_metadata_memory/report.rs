@@ -9,6 +9,8 @@ use culprit_model::{
 };
 use culprit_protocol::NativeReadContext;
 
+use crate::labelled::LabelledRead;
+
 use super::{
     MSSQL_TEMPDB_METADATA_FEATURE_KIND, TempdbMetadataConsumer, TempdbMetadataFeature, invalid,
     tempdb_metadata_memory_owner_is_qualified, tempdb_metadata_memory_source_is_valid,
@@ -32,7 +34,7 @@ pub const SECTION: GenericDecl = GenericDecl {
     ],
 };
 
-pub fn validate_header(
+fn validate_header(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     row_count: usize,
@@ -49,7 +51,11 @@ pub fn validate_header(
     Ok(())
 }
 
-pub fn explain_samples(
+pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
+    explain_samples(&read.context, read.coverage, &read.counters()?, read.read_complete)
+}
+
+fn explain_samples(
     context: &NativeReadContext,
     coverage: &StateSourceCoverage,
     samples: &[(&str, &NativeCounterSet)],

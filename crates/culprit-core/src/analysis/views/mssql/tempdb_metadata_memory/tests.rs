@@ -1,4 +1,4 @@
-use super::{TempdbMetadataMemoryEvidence, explain};
+use crate::analysis::labelled::explain_rows;
 use culprit_model::{Counter, ErrorCode, GenericSection, MeasurementScope, SectionCell, SectionStatus, message};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -6,11 +6,32 @@ use culprit_model::{
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
     native_counters::{CounterNature, CounterUnit, NativeCounterSample, NativeCounterSet},
 };
+use culprit_mssql::labelled::LabelledRead;
 use culprit_mssql::resources::tempdb_metadata_memory::{
     MSSQL_TEMPDB_METADATA_CONSUMER_KIND, MSSQL_TEMPDB_METADATA_CONSUMERS, MSSQL_TEMPDB_METADATA_FEATURE_KIND,
 };
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CollectionTarget, NativeReadContext, SourcePartition};
 use std::collections::BTreeMap;
+
+struct Saved<'a> {
+    context: &'a NativeReadContext,
+    coverage: &'a StateSourceCoverage,
+    observations: &'a [&'a crate::Observation],
+    read_complete: bool,
+}
+
+fn explain(saved: Saved<'_>) -> culprit_model::Result<GenericSection> {
+    let read = LabelledRead {
+        context: saved.context.clone(),
+        execution: None,
+        coverage: saved.coverage,
+        authority: None,
+        rows: vec![],
+        read_complete: saved.read_complete,
+    };
+    explain_rows(LabelledSection::TempdbMetadataMemory, read, saved.observations)
+}
 
 fn context() -> NativeReadContext {
     let owner = SharedResourceIdentity {
@@ -106,7 +127,7 @@ fn coverage(records: u32, complete: bool) -> StateSourceCoverage {
 }
 
 fn report(rows: &[crate::Observation], complete: bool) -> GenericSection {
-    explain(TempdbMetadataMemoryEvidence {
+    explain(Saved {
         context: &context(),
         coverage: &coverage(rows.len() as u32, complete),
         observations: &rows.iter().collect::<Vec<_>>(),
@@ -196,13 +217,9 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
     assert_eq!(partial.body.entries.len(), 1);
     assert!(partial.header.limitations.contains(&message!("view.tempdb_metadata_memory.limit.partial").into()));
     let source = coverage(2, true);
-    let captured = explain(TempdbMetadataMemoryEvidence {
-        context: &context(),
-        coverage: &source,
-        observations: &[&rows[1]],
-        read_complete: false,
-    })
-    .unwrap();
+    let captured =
+        explain(Saved { context: &context(), coverage: &source, observations: &[&rows[1]], read_complete: false })
+            .unwrap();
     assert_eq!(
         captured.value("metadata_enabled").unwrap().shown(),
         "1",
@@ -213,7 +230,7 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
     assert_eq!((captured.header.observed_rows, captured.body.entries.len()), (Some(1), 1));
     assert_eq!(captured.header.status, SectionStatus::Partial);
     assert!(
-        explain(TempdbMetadataMemoryEvidence {
+        explain(Saved {
             context: &context(),
             coverage: &coverage(1, true),
             observations: &[&rows[1]],
@@ -228,7 +245,7 @@ fn partial_source_or_archive_visibility_retains_positive_consumers_and_independe
 fn mismatched_coverage_and_missing_profile_retained_the_same_stop_with_distinct_locators() {
     let rows = rows(vec![consumer(Some(8192), Some(4096))]);
     let [coverage_mismatch, missing_profile] = [2, 1].map(|count| {
-        explain(TempdbMetadataMemoryEvidence {
+        explain(Saved {
             context: &context(),
             coverage: &coverage(count, true),
             observations: &[&rows[0]],
@@ -262,13 +279,9 @@ fn source_failures_explain_missing_consumers_without_erasing_an_independent_nati
             };
             source.error_code = Some(error);
             let rows = if retained_feature { native.iter().collect::<Vec<_>>() } else { vec![] };
-            let report = explain(TempdbMetadataMemoryEvidence {
-                context: &context(),
-                coverage: &source,
-                observations: &rows,
-                read_complete: true,
-            })
-            .unwrap();
+            let report =
+                explain(Saved { context: &context(), coverage: &source, observations: &rows, read_complete: true })
+                    .unwrap();
             let reasons = report.header.unavailable_reasons.iter().map(|reason| &reason.message);
             assert!(reasons.chain(&report.header.limitations).any(|text| *text == expected.clone().into()));
             assert_eq!(report.header.sources[0].state, Some(source.state));
@@ -284,13 +297,8 @@ fn a_recorded_stop_keeps_its_specific_lifecycle_reason_instead_of_a_generic_read
         let error = stop.error();
         let source =
             StateSourceCoverage::unavailable(crate::source_id::TEMPDB_METADATA_MEMORY.into(), error.code, Some(stop));
-        let report = explain(TempdbMetadataMemoryEvidence {
-            context: &context(),
-            coverage: &source,
-            observations: &[],
-            read_complete: true,
-        })
-        .unwrap();
+        let report =
+            explain(Saved { context: &context(), coverage: &source, observations: &[], read_complete: true }).unwrap();
         assert_eq!(report.header.unavailable_reasons[0].message, stop.message().into());
         assert_eq!(report.value("metadata_enabled"), None);
         assert!(report.body.entries.is_empty());
@@ -331,7 +339,7 @@ fn database_routes_foreign_members_and_unknown_epochs_cannot_acquire_shared_temp
             _ => unreachable!(),
         }
         assert!(
-            explain(TempdbMetadataMemoryEvidence {
+            explain(Saved {
                 context: &context,
                 coverage: &coverage(2, true),
                 observations: &rows.iter().collect::<Vec<_>>(),
@@ -393,7 +401,7 @@ fn native_source_clock_feature_and_tempdb_generation_contradictions_are_not_repa
         }
         let rows = rows(vec![feature(Some(true)), sample]);
         assert!(
-            explain(TempdbMetadataMemoryEvidence {
+            explain(Saved {
                 context: &context(),
                 coverage: &coverage(2, true),
                 observations: &rows.iter().collect::<Vec<_>>(),
@@ -406,7 +414,7 @@ fn native_source_clock_feature_and_tempdb_generation_contradictions_are_not_repa
     for state in [Some(false), None] {
         let rows = rows(vec![feature(state), consumer(Some(8192), Some(4096))]);
         assert!(
-            explain(TempdbMetadataMemoryEvidence {
+            explain(Saved {
                 context: &context(),
                 coverage: &coverage(2, true),
                 observations: &rows.iter().collect::<Vec<_>>(),
@@ -438,7 +446,7 @@ fn duplicate_ids_mixed_native_points_and_wrong_source_families_withdraw_the_inte
         }
         let original = serde_json::to_value(&rows).unwrap();
         assert!(
-            explain(TempdbMetadataMemoryEvidence {
+            explain(Saved {
                 context: &context(),
                 coverage: &source,
                 observations: &rows.iter().collect::<Vec<_>>(),

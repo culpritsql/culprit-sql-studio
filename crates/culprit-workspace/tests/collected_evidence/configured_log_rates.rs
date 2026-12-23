@@ -1,4 +1,4 @@
-use super::fixture::Fixture;
+use super::fixture::{Fixture, section};
 use crate::capture_fixtures::assert_operational_capture;
 use crate::capture_fixtures::configured_log_rates::configured_log_rate_evidence_cases;
 use culprit_core::{SnapshotDraft as Snapshot, telemetry::*};
@@ -6,6 +6,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_model::{SectionCell, SectionStatus};
 use culprit_mssql::resources::log_rates::ConfiguredLogRateRead;
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::TelemetryStream;
 
 const FAMILIES: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
@@ -23,7 +24,7 @@ async fn original_configuration_points_use_the_pure_view_without_extra_recovery_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILIES).await;
         assert_operational_capture(&capture, &source, &rows);
-        let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture).unwrap();
+        let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
         let point = rows.iter().find_map(|row| match row {
             TelemetryRecord::Operational(culprit_core::Observation {
                 body:
@@ -75,18 +76,22 @@ async fn registered_configuration_reports_keep_unrelated_rows_but_cannot_select_
         let read = |kind| {
             collected_resources::explain_operational_in(&capture, LocalCaptureAnalysisKind::Mssql(kind), &roster)
         };
-        let (context, report) = read(MssqlCaptureAnalysis::ConfiguredLogRates).unwrap();
-        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::ConfiguredLogRates(registered)) = report else {
+        let (context, report) = read(MssqlCaptureAnalysis::Section(LabelledSection::ConfiguredLogRates)).unwrap();
+        let LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
+            section: LabelledSection::ConfiguredLogRates,
+            report: registered,
+        }) = report
+        else {
             panic!("expected configured log rates");
         };
-        let direct = collected_resources::configured_log_rates(&capture).unwrap();
+        let direct = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
         assert_eq!(context.records.len(), rows.len());
         assert_eq!(serde_json::to_value(registered).unwrap(), serde_json::to_value(direct.report).unwrap());
         assert_eq!(serde_json::to_value(context).unwrap(), serde_json::to_value(direct.context).unwrap());
         assert!(read(MssqlCaptureAnalysis::DatabaseProperties).is_err());
         assert!(collected_resources::database_properties_in(&capture, &roster).is_err());
-        assert!(read(MssqlCaptureAnalysis::TempdbMetadataMemory).is_err());
-        assert!(collected_resources::tempdb_metadata_memory(&capture).is_err());
+        assert!(read(MssqlCaptureAnalysis::Section(LabelledSection::TempdbMetadataMemory)).is_err());
+        assert!(section(&capture, LabelledSection::TempdbMetadataMemory).is_err());
     }
 }
 
@@ -98,7 +103,7 @@ async fn missing_configuration_body_retains_original_source_counts_and_never_bec
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILIES).await;
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = culprit_workspace::collected_resources::configured_log_rates(&capture).unwrap();
+    let analysis = section(&capture, LabelledSection::ConfiguredLogRates).unwrap();
     assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "1");
     assert_eq!(analysis.report.header.observed_rows, Some(0));
     assert!(analysis.report.body.entries.is_empty());

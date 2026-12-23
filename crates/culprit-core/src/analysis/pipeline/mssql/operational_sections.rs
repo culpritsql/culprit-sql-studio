@@ -5,6 +5,7 @@ use crate::analysis::pipeline::operational_reports::Step;
 use culprit_model::reports::memory_participants::MemoryParticipantsReport;
 
 use culprit_mssql::operational_sections as slot;
+use culprit_mssql_portable::capture::LabelledSection;
 
 pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::SUSPECT_PAGES.bind(|report| {
@@ -45,7 +46,7 @@ pub(in crate::analysis::pipeline) const STEPS: &[Step] = &[
     slot::TEMPDB_METADATA_MEMORY.bind(|report| {
         report.labelled(&culprit_mssql::resources::tempdb_metadata_memory::report::SECTION, |snapshot| {
             crate::facts::mssql::tempdb_metadata_memory(snapshot)
-                .map(crate::analysis::tempdb_metadata_memory::explain_captured)
+                .map(|read| crate::analysis::labelled::explain_captured(LabelledSection::TempdbMetadataMemory, read))
                 .transpose()
         })
     }),

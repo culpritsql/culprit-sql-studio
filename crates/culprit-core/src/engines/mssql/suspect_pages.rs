@@ -10,6 +10,7 @@ use crate::{
 };
 use culprit_model::error_detail::CollectionStop;
 use culprit_mssql::suspect_pages::READ;
+use culprit_mssql_portable::capture::LabelledSection;
 
 fn check_sample(source: &CollectionDescription, row: &crate::Observation) -> culprit_model::Result<()> {
     retained_suspect_pages(source, &[row], true).map(drop)
@@ -26,7 +27,7 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
     meaning: ReadProjection::Selected {
         source: READ.selected.source,
         check_sample,
-        kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::SuspectPages),
+        kind: LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(LabelledSection::SuspectPages)),
         publish: |source| {
             let description = crate::telemetry::selected_suspect_pages_description(source)?;
             let snapshot = source.observation.snapshot().ok_or_else(|| CollectionStop::InvalidPage.error())?;
@@ -34,9 +35,10 @@ pub(crate) const REGISTRATION: CaptureRegistration = CaptureRegistration {
         },
         project: |read| {
             let retained = retained_suspect_pages_from_captured(read)?;
-            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::SuspectPages(Box::new((READ.selected.section)(
-                &retained,
-            )?))))
+            Ok(LocalSnapshotReport::Mssql(MssqlSnapshotReport::Section {
+                section: LabelledSection::SuspectPages,
+                report: Box::new((READ.selected.section)(&retained)?),
+            }))
         },
     },
 };

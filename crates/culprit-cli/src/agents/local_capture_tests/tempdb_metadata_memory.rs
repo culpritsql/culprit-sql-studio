@@ -25,9 +25,9 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
         let (error, value) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-            ),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+            )),
         )
         .await;
         assert!(!error, "{case:?}: {value}");
@@ -83,9 +83,9 @@ async fn metadata_local_action_preserves_disabled_unknown_and_partial_native_evi
             analyze(
                 &server,
                 &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory
-                )
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                    culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory
+                ))
             )
             .await
             .1,
@@ -119,9 +119,9 @@ async fn metadata_local_action_caps_five_consumers_without_changing_native_count
     let (error, value) = analyze(
         &server,
         &fixture.manifest.capture.observation_id,
-        LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::TempdbMetadataMemory,
-        ),
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+        )),
     )
     .await;
     assert!(!error, "{value}");

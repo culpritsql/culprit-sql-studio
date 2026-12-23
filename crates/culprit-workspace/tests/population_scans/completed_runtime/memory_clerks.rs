@@ -16,7 +16,7 @@ use culprit_model::{
 };
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionTarget, SourcePartition, SourceShutdown};
-use culprit_workspace::LocalMemoryClerks;
+use culprit_workspace::LocalSnapshotAnalysis;
 
 async fn capture(partial: bool) -> Captured {
     let (mut source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
@@ -36,20 +36,20 @@ fn input<'a>(
 ) -> CompletedCaptureScanInput<'a> {
     CompletedCaptureScanInput {
         analysis: CompletedCaptureAnalysis::new(culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+            ),
         )),
         ..captured.input(delivery, cancellation)
     }
 }
-async fn analyze(captured: &Captured) -> LocalMemoryClerks {
+async fn analyze(captured: &Captured) -> LocalSnapshotAnalysis {
     let result = captured
-        .analyze(LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
-        ))
+        .analyze(LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        )))
         .await;
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(result)) = result else {
-        panic!("clerk result")
-    };
+    let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("clerk result") };
     result
 }
 fn assert_original(report: &Report, source: &CollectionDescription) {
@@ -353,9 +353,7 @@ async fn the_workspace_facade_rejects_a_different_family_returned_by_an_injected
     let captured = capture(false).await;
     let (_home, workspace, state) = captured.workspace(snapshots(), SourceShutdown::Quiescent);
     let original = analyze(&captured).await;
-    let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Mssql(
-        culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(original),
-    ))));
+    let reader = WrongAnalysis(Mutex::new(Some(LocalCapturedAnalysis::Snapshot(original))));
     let guard = culprit_model::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let route = culprit_workspace::store::Store::new(workspace.paths()).get("shop").unwrap();
     let error = workspace

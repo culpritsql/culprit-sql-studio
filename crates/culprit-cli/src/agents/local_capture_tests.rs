@@ -366,9 +366,9 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
             analyze(
                 &server,
                 &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks,
-                ),
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                    culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+                )),
             ),
         )
         .await;
@@ -415,7 +415,9 @@ async fn one_local_tool_explains_real_shared_clerk_captures_with_exact_values_co
         let (error, repeated) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+            )),
         )
         .await;
         assert!(!error);
@@ -432,7 +434,9 @@ async fn selecting_the_wrong_local_family_never_returns_an_empty_success_or_cons
     let server = server(&fixture, calls.clone());
     let id = &fixture.manifest.capture.observation_id;
     let expected =
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::MemoryClerks);
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        ));
     let (error, control) = analyze(&server, id, expected).await;
     assert!(!error && control["memory_clerks"].is_object(), "{control}");
     let (error, value) = call(&server, id).await;

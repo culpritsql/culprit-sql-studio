@@ -37,6 +37,7 @@ pub mod included_columns;
 pub mod index_filter;
 pub mod index_widening;
 pub mod instance;
+pub mod labelled;
 pub mod last_actual_plans;
 pub mod local_point;
 pub mod local_source;

@@ -104,10 +104,6 @@ async fn every_new_snapshot_report_retains_one_exact_original_without_source_wor
                 continue;
             }
             LocalCapturedAnalysis::Snapshot(value) => value.original(),
-            LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::MemoryClerks(value)) => value.original(),
-            LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::HyperscaleLogComponents(value)) => {
-                value.original()
-            }
             LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PoolSettings(value)) => {
                 let read = value.read();
                 assert_eq!(&read.description, source);
@@ -250,7 +246,9 @@ async fn same_stream_does_not_authorize_a_different_family_or_omit_its_declared_
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::PerformanceCounters,
         ),
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::DatabaseProperties),
-        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ConfiguredLogRates),
+        LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::ConfiguredLogRates,
+        )),
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Compilation),
     ] {
         assert_eq!(

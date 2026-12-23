@@ -5,6 +5,7 @@ use crate::{
     telemetry::{CollectionDescription, ObjectDefinitionFact, SnapshotDataset, SourceObservation, TelemetryRecord},
 };
 use culprit_mssql::warehouse_replay::PrimaryObservation;
+use culprit_mssql_portable::capture::LabelledSection;
 
 pub(super) const MEMORY: super::operational::MemoryProjection = super::operational::MemoryProjection {
     kind: culprit_protocol::WindowMemoryGrantKind::RequestGrants,
@@ -71,6 +72,22 @@ fn project_schema(catalog: &mut WindowSchemaCatalog, dataset: SnapshotDataset, f
 }
 
 impl super::operational::WindowCapture<'_> {
+    pub(in crate::warehouse_projection) fn append_memory_clerks(
+        &self,
+        telemetry: &mut crate::WindowTelemetry,
+    ) -> culprit_model::Result<()> {
+        use crate::retained_synthesis::collected_resources::labelled_section_in;
+        if let Ok(analysis) = labelled_section_in(self.capture, self.roster, LabelledSection::MemoryClerks) {
+            telemetry.memory_clerks.push(crate::WindowMemoryClerkPoint {
+                original: self.reference()?,
+                native_clock: self.native_clock.clone(),
+                read_complete: self.capture.is_read_complete(),
+                report: *analysis.report,
+            });
+        }
+        Ok(())
+    }
+
     pub(in crate::warehouse_projection) fn append_completed_spills(
         &self,
         captures: &[&crate::evidence::EvidenceCapture],

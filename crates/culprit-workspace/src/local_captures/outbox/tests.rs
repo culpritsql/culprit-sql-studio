@@ -27,6 +27,17 @@ fn fixture_route(id: &str) -> LocalCaptureRoute<'_> {
     }
 }
 
+/// The labels and values that one saved read was explained with.
+fn section(analysis: &LocalSnapshotAnalysis) -> &culprit_model::GenericSection {
+    let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
+        report, ..
+    }) = analysis.report()
+    else {
+        panic!("a section of labels and values")
+    };
+    report
+}
+
 async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerReads> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
@@ -43,7 +54,7 @@ async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerR
     let LocalCapturedAnalysis::Mssql(crate::MssqlCapturedAnalysis::PageServerReads(result)) = result else {
         panic!("requested page-server analysis")
     };
-    Ok(result)
+    Ok(*result)
 }
 
 #[tokio::test]
@@ -558,7 +569,9 @@ async fn outbox_capture_reader_enforces_roster_and_route_engine_equality_across_
         LocalCaptureAnalysisKind::QueryWaitFragments,
         LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::WaitCounters),
         LocalCaptureAnalysisKind::CatalogObjects,
-        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::MemoryClerks),
+        LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::Section(
+            culprit_mssql_portable::capture::LabelledSection::MemoryClerks,
+        )),
         LocalCaptureAnalysisKind::SessionCensus,
         LocalCaptureAnalysisKind::Blocking,
     ];

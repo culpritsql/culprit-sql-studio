@@ -20,15 +20,19 @@ async fn original_suspect_history_analysis_preserves_nullable_and_unavailable_st
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
+                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                        culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+                    ),
                 ),
                 operation: guard.handle(),
             })
             .await
             .unwrap();
         let LocalCapturedAnalysis::Snapshot(result) = result else { panic!() };
-        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::SuspectPages(report)) =
-            result.report()
+        let LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
+            section: culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+            report,
+        }) = result.report()
         else {
             panic!()
         };

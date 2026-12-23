@@ -12,7 +12,7 @@ use culprit_core::{
     },
 };
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
-use culprit_mssql_portable::capture::MssqlChangeCaptureFamily;
+use culprit_mssql_portable::capture::{LabelledSection, MssqlChangeCaptureFamily};
 use culprit_portable_roster::engine_ids;
 
 fn require_valid(valid: bool) -> Result<()> {
@@ -81,7 +81,7 @@ pub(super) const CHANGE_FEED: Operational = Operational {
 
 pub(in crate::scan) const MEMORY_CLERKS: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::memory_clerks::explain_captured(read).map(drop),
+    validate: |read, _| analysis::labelled::explain_captured(LabelledSection::MemoryClerks, read).map(drop),
     append: facts::append_memory_clerks,
 };
 
@@ -99,7 +99,7 @@ pub(in crate::scan) const FULL_TEXT_POPULATIONS: Operational = Operational {
 
 pub(in crate::scan) const TEMPDB_METADATA_MEMORY: Operational = Operational {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::tempdb_metadata_memory::explain_captured(read).map(drop),
+    validate: |read, _| analysis::labelled::explain_captured(LabelledSection::TempdbMetadataMemory, read).map(drop),
     append: |snapshot, read| {
         require_empty(facts::tempdb_metadata_memory(snapshot))?;
         facts::set_tempdb_metadata_memory(snapshot, Some(read))
@@ -120,7 +120,7 @@ pub(in crate::scan) const HYPERSCALE_LOG_COMPONENTS: Operational = Operational {
     engine: engine_ids::MSSQL,
     validate: |read, _| {
         require_valid(read.is_valid())?;
-        analysis::hyperscale_log_components::explain_captured(read).map(drop)
+        analysis::labelled::explain_captured(LabelledSection::HyperscaleLogComponents, read).map(drop)
     },
     append: |snapshot, read| {
         require_empty(facts::hyperscale_log_components(snapshot))?;
@@ -154,7 +154,7 @@ pub(crate) const MANAGED_INSTANCE_RESOURCES: RegisteredRead<CapturedManagedInsta
 
 pub(crate) const POOL_SETTINGS: RegisteredRead<CapturedPoolSettingsRead> = RegisteredRead {
     engine: engine_ids::MSSQL,
-    validate: |read, _| analysis::pool_settings::explain_captured(read).map(drop),
+    validate: |read, _| analysis::labelled::explain_captured(LabelledSection::PoolSettings, read).map(drop),
     append: |snapshot, read| {
         retain_unchanged(
             snapshot,
@@ -182,28 +182,24 @@ impl ScanAttachment {
     pub const CHANGE_FEED: Self =
         Self::new(Kind::Mssql(Analysis::ChangeFeed), |capture, owner| CHANGE_FEED.local(capture, owner));
     pub const TEMPDB_METADATA_MEMORY: Self =
-        Self::new(Kind::Mssql(Analysis::TempdbMetadataMemory), |capture, owner| {
+        Self::new(Kind::Mssql(Analysis::Section(LabelledSection::TempdbMetadataMemory)), |capture, owner| {
             TEMPDB_METADATA_MEMORY.local(capture, owner)
         });
-    pub const MEMORY_CLERKS: Self = Self::new(Kind::Mssql(Analysis::MemoryClerks), |capture, owner| {
-        let LocalCapturedAnalysis::Mssql(Mssql::MemoryClerks(clerks)) = capture else {
-            return Err(DeliveryProblem::InvalidContract.error());
-        };
-        MEMORY_CLERKS.admit(owner, clerks.into_read())
-    });
+    pub const MEMORY_CLERKS: Self =
+        Self::new(Kind::Mssql(Analysis::Section(LabelledSection::MemoryClerks)), |capture, owner| {
+            MEMORY_CLERKS.local(capture, owner)
+        });
     pub const HYPERSCALE_LOG_COMPONENTS: Self =
-        Self::new(Kind::Mssql(Analysis::HyperscaleLogComponents), |capture, owner| {
-            let LocalCapturedAnalysis::Mssql(Mssql::HyperscaleLogComponents(components)) = capture else {
+        Self::new(Kind::Mssql(Analysis::Section(LabelledSection::HyperscaleLogComponents)), |capture, owner| {
+            HYPERSCALE_LOG_COMPONENTS.local(capture, owner)
+        });
+    pub const POOL_SETTINGS: Self =
+        Self::new(Kind::Mssql(Analysis::Section(LabelledSection::PoolSettings)), |capture, owner| {
+            let LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) = capture else {
                 return Err(DeliveryProblem::InvalidContract.error());
             };
-            HYPERSCALE_LOG_COMPONENTS.admit(owner, components.into_read())
+            POOL_SETTINGS.admit(owner, pool.into_read())
         });
-    pub const POOL_SETTINGS: Self = Self::new(Kind::Mssql(Analysis::PoolSettings), |capture, owner| {
-        let LocalCapturedAnalysis::Mssql(Mssql::PoolSettings(pool)) = capture else {
-            return Err(DeliveryProblem::InvalidContract.error());
-        };
-        POOL_SETTINGS.admit(owner, pool.into_read())
-    });
     pub const MANAGED_INSTANCE_RESOURCES: Self =
         Self::new(Kind::Mssql(Analysis::ManagedInstanceResources), |capture, owner| {
             let LocalCapturedAnalysis::Mssql(Mssql::ManagedInstanceResources(resources)) = capture else {

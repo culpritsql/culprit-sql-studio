@@ -1,11 +1,12 @@
-use super::fixture::Fixture;
+use super::fixture::{Fixture, section};
 use super::*;
 use crate::capture_fixtures::pool_settings::PoolSettingsCase;
 use crate::capture_fixtures::pool_settings::pool_settings_evidence;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{SectionCell, SectionStatus};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_protocol::{CollectionTarget, TelemetryStream};
-use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::SettingObservations];
 #[tokio::test]
 async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and_pure_meaning() {
@@ -14,7 +15,7 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
-        let analysis = collected_resources::pool_settings(&capture).unwrap();
+        let analysis = section(&capture, LabelledSection::PoolSettings).unwrap();
         assert_eq!(analysis.context.source, source);
         let observations = rows
             .iter()
@@ -23,12 +24,9 @@ async fn recorded_pool_settings_reuse_original_projection_scope_clocks_nulls_and
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_core::analysis::pool_settings::explain(
-            culprit_core::analysis::pool_settings::PoolSettingsEvidence {
-                source: &source,
-                observations: &observations,
-                read_complete: true,
-            },
+        let expected = culprit_core::analysis::labelled::explain_recorded(
+            LabelledSection::PoolSettings,
+            SnapshotEvidence { source: &source, observations: &observations, read_complete: true },
         )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
@@ -70,7 +68,7 @@ async fn absent_archive_row_keeps_original_pool_population_and_current_point_wit
     let fixture = Fixture::new(source.clone(), rows).await;
     fixture.remove_first_row(TelemetryStream::SettingObservations);
     let capture = fixture.read_families(FAMILY).await;
-    let report = collected_resources::pool_settings(&capture).unwrap().report;
+    let report = section(&capture, LabelledSection::PoolSettings).unwrap().report;
     assert_eq!(report.value("source_rows").unwrap().shown(), "6");
     assert_eq!(report.header.observed_rows, Some(5));
     assert_eq!(report.header.status, SectionStatus::Partial);
@@ -85,5 +83,5 @@ async fn unrelated_operational_capture_cannot_supply_a_pool_settings_header_or_b
     );
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    assert!(collected_resources::pool_settings(&capture).is_err());
+    assert!(section(&capture, LabelledSection::PoolSettings).is_err());
 }

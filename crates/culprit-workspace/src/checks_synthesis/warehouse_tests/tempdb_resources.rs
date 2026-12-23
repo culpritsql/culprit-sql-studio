@@ -520,7 +520,12 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
             "2020-01-01T12:00:01Z",
         )
         .await;
-        let xtp = crate::collected_resources::tempdb_metadata_memory(&xtp_cap).unwrap();
+        let xtp = crate::collected_resources::labelled_section_in(
+            &xtp_cap,
+            &culprit_portable_roster::builtin_roster(),
+            culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+        )
+        .unwrap();
         if case == TempdbMetadataMemoryCase::Reserved {
             assert_eq!(xtp.report.value("metadata_enabled").unwrap().shown(), "1");
             assert_eq!(xtp.report.body.entries.len(), 1);

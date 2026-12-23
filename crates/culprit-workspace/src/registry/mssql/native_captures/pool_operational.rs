@@ -2,10 +2,11 @@
 
 use super::scripted;
 use crate::{TelemetryProvider, TelemetryRequest};
-use culprit_core::analysis::memory_clerks::captured_coverage;
+use culprit_core::analysis::labelled::explain_captured;
 use culprit_core::telemetry::*;
 use culprit_model::coverage::SourceState;
 use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+use culprit_mssql_portable::capture::LabelledSection;
 use culprit_mssql_provider::native_test_support::pool_operational_fixture;
 use culprit_native_collector::collector::outbox::{CompletedCaptureBudget, Outbox};
 use culprit_protocol::{CollectionStatus, SourceShutdown};
@@ -46,21 +47,8 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     let original = captured.into_operational_read().unwrap().into_read();
     assert!(original.is_valid() && original.read_complete);
     assert!(original.captured_references().unwrap().len() == original.observations.len());
-    let clerks = culprit_core::analysis::memory_clerks::explain_captured(&original).unwrap();
+    let clerks = explain_captured(LabelledSection::MemoryClerks, &original).unwrap();
     assert_eq!(clerks.body.entries.len(), 1);
-    let mut foreign_coverage = captured_coverage(&original).unwrap().clone();
-    foreign_coverage.complete_scope = !foreign_coverage.complete_scope;
-    let clerk_rows =
-        original.observations.iter().filter(|row| row.source == foreign_coverage.source).collect::<Vec<_>>();
-    assert!(
-        culprit_core::analysis::memory_clerks::explain_source(
-            &original.description,
-            &foreign_coverage,
-            &clerk_rows,
-            true
-        )
-        .is_err()
-    );
     let mut scan = empty_scan();
     culprit_core::facts::mssql::set_memory_clerks(&mut scan, Some(Box::new(original.clone()))).unwrap();
     let scan_report = culprit_core::analysis::memory_clerks::explain_snapshot(&scan).unwrap().unwrap();
@@ -111,7 +99,7 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     };
     authority.native.as_mut().unwrap().after = "f".repeat(64);
     assert!(!tampered.is_valid());
-    assert!(culprit_core::analysis::memory_clerks::explain_captured(&tampered).is_err());
+    assert!(explain_captured(LabelledSection::MemoryClerks, &tampered).is_err());
     assert!(culprit_core::analysis::storage::explain_captured(&tampered).is_err());
 }
 

@@ -19,6 +19,7 @@ pub mod hyperscale_log_components;
 pub mod index_configuration;
 pub mod indexed_views;
 pub mod instance_resources;
+pub mod labelled;
 pub mod memory_clerks;
 #[cfg(test)]
 mod memory_failures {
@@ -28,7 +29,6 @@ pub mod output_grant_retention;
 pub mod page_server_reads;
 pub mod page_waits;
 pub mod performance_counters;
-pub(crate) mod pool_operational_context;
 pub mod pool_settings;
 mod query_history;
 pub mod query_runtime_fragments;
@@ -44,5 +44,8 @@ pub mod statement_grants;
 pub mod storage;
 pub mod suspect_pages;
 pub mod table_catalog;
-pub mod tempdb_metadata_memory;
+#[cfg(test)]
+mod tempdb_metadata_memory {
+    mod tests;
+}
 pub mod tuning;

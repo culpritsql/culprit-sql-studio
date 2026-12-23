@@ -1,6 +1,6 @@
-use super::{SectionStatus, read, source_rows};
+use super::{LabelledSection, SectionStatus, explain, read, source_rows};
 use crate::SnapshotDraft as Snapshot;
-use crate::analysis::views::mssql::hyperscale_log_components::{explain, explain_captured, explain_snapshot};
+use crate::analysis::{hyperscale_log_components::explain_snapshot, labelled::explain_captured};
 use crate::telemetry::{CapturedOperationalRead, TelemetryRecord};
 use culprit_model::identity::{CaptureIdentity, CaptureRevision};
 use culprit_model::plan::digest;
@@ -60,7 +60,7 @@ fn captured_original_reuses_one_interpreter_with_exact_receipts_and_independent_
     let expected = explain(&read()).unwrap();
     let read = captured();
     assert_eq!(
-        serde_json::to_value(explain_captured(&read).unwrap()).unwrap(),
+        serde_json::to_value(explain_captured(LabelledSection::HyperscaleLogComponents, &read).unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
     let original = read.clone();

@@ -47,7 +47,7 @@ impl HyperscaleLogComponentRead {
     }
 }
 
-pub(crate) fn component_read<'a>(
+fn component_read<'a>(
     description: &'a CollectionDescription,
     observations: impl IntoIterator<Item = &'a crate::Observation>,
     read_complete: bool,

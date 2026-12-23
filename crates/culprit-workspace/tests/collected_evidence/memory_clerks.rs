@@ -1,5 +1,6 @@
 use super::fixture::Fixture;
-use culprit_core::analysis::memory_clerks::explain_observations;
+use super::fixture::section;
+use culprit_core::analysis::labelled::explain_recorded;
 use culprit_evidence::analytical::test_support::retained::OriginalRefusal;
 use culprit_model::{
     error_detail::DeliveryProblem, identity::SharedResourceKind, runtime_measurement::MeasurementValue,
@@ -10,8 +11,9 @@ use crate::capture_fixtures::memory_clerks::MemoryClerkCase;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
+use culprit_evidence::original_projection::state::reports::SnapshotEvidence;
 use culprit_model::{MeasurementScope, SectionCell, SectionStatus, coverage::SourceState};
-use culprit_workspace::collected_resources;
+use culprit_mssql_portable::capture::LabelledSection;
 
 #[tokio::test]
 async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts_nodes_and_allocation_unknowns() {
@@ -21,7 +23,7 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         crate::capture_fixtures::assert_operational_capture(&capture, &source, &records);
-        let analysis = collected_resources::memory_clerks(&capture).unwrap();
+        let analysis = section(&capture, LabelledSection::MemoryClerks).unwrap();
         assert_eq!(analysis.context.source, source);
         let CollectionTarget::Shared(instance) = &source.target else { panic!("native shared clerk source") };
         assert_eq!(instance.kind, SharedResourceKind::Instance);
@@ -31,15 +33,12 @@ async fn authentic_clerk_captures_use_one_pure_report_and_preserve_source_counts
         assert_eq!(shown("observed_until").as_deref(), Some("2020-01-01T12:00:00.000000009Z"));
         assert_eq!(analysis.context.records.len(), records.len());
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let context = source.snapshot_read_context().unwrap();
-        let rows = records
-            .iter()
-            .filter_map(|record| {
-                let TelemetryRecord::Operational(row) = record else { panic!() };
-                (row.source == culprit_core::source_id::MEMORY_CLERKS).then_some(row)
-            })
-            .collect::<Vec<_>>();
-        let expected = explain_observations(&context, coverage, &rows, true).unwrap();
+        let recorded = records.iter().map(|record| record.operational().unwrap()).collect::<Vec<_>>();
+        let expected = explain_recorded(
+            LabelledSection::MemoryClerks,
+            SnapshotEvidence { source: &source, observations: &recorded, read_complete: true },
+        )
+        .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(analysis.report.header.sources[0].state, Some(coverage.state));
         let read = coverage.state != SourceState::Unavailable;
@@ -83,7 +82,7 @@ async fn missing_all_clerk_bodies_remains_a_gap_with_original_native_count_and_u
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = collected_resources::memory_clerks(&capture).unwrap();
+    let analysis = section(&capture, LabelledSection::MemoryClerks).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.context.records.len(), 1);
     assert_eq!(analysis.report.value("source_rows").unwrap().shown(), "2");
@@ -143,7 +142,7 @@ async fn authenticated_but_malformed_native_clerk_semantics_fail_before_a_report
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert_eq!(
-            collected_resources::memory_clerks(&capture).unwrap_err().detail,
+            section(&capture, LabelledSection::MemoryClerks).unwrap_err().detail,
             Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)),
             "{invalid_field}",
         );
@@ -162,7 +161,7 @@ async fn an_operational_capture_without_clerk_coverage_is_not_a_successful_empty
     let fixture = Fixture::new(source, records).await;
     let opened = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let error = collected_resources::memory_clerks(&capture).unwrap_err();
+    let error = section(&capture, LabelledSection::MemoryClerks).unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert_eq!(fixture.recovery_object_reads(), opened);
 }
@@ -176,7 +175,7 @@ async fn controlled_database_clerk_captures_cannot_be_promoted_to_shared_instanc
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete());
-        let error = collected_resources::memory_clerks(&capture).unwrap_err();
+        let error = section(&capture, LabelledSection::MemoryClerks).unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::error::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         assert_eq!(fixture.recovery_object_reads(), opened);
     }

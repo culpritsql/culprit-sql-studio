@@ -607,16 +607,26 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
         .await;
         crate::capture_fixtures::suspect_pages::assert_suspect_page_history_capture(&archive, &source, &rows);
         assert!(matches!(&source.partition, SourcePartition::InstanceLocal { member: Some(_), epoch: Some(_) }));
-        let selected = culprit_core::retained_synthesis::collected_resources::suspect_pages(&archive).unwrap();
-        let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(
-            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::SuspectPages,
-        );
         let roster = culprit_portable_roster::builtin_roster();
+        let selected = culprit_core::retained_synthesis::collected_resources::labelled_section_in(
+            &archive,
+            &roster,
+            culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+        )
+        .unwrap();
+        let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(
+            culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+            ),
+        );
         let (context, report) =
             culprit_core::retained_synthesis::collected_resources::explain_operational_in(&archive, kind, &roster)
                 .unwrap();
         let culprit_core::LocalSnapshotReport::Mssql(
-            culprit_core::local_capture_analysis::MssqlSnapshotReport::SuspectPages(section),
+            culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
+                section: culprit_mssql_portable::capture::LabelledSection::SuspectPages,
+                report: section,
+            },
         ) = report
         else {
             panic!("unexpected selected report");
@@ -640,7 +650,7 @@ async fn selected_suspect_pages_keep_their_original_context_and_read_coverage() 
 #[tokio::test]
 async fn roster_admitted_resource_readers_refuse_excluded_engines() {
     use culprit_core::retained_synthesis::collected_resources::{
-        cleanup_in, completed_spills_in, memory_clerks_in, storage_in,
+        cleanup_in, completed_spills_in, labelled_section_in, storage_in,
     };
     let full = culprit_portable_roster::builtin_roster();
     let sqlite_only = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::SQLITE]).unwrap();
@@ -684,8 +694,11 @@ async fn roster_admitted_resource_readers_refuse_excluded_engines() {
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    assert!(memory_clerks_in(&clerk_cap, &full).is_ok());
-    assert_owner_refusal(memory_clerks_in(&clerk_cap, &sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
+    let clerks = |roster| {
+        labelled_section_in(&clerk_cap, roster, culprit_mssql_portable::capture::LabelledSection::MemoryClerks)
+    };
+    assert!(clerks(&full).is_ok());
+    assert_owner_refusal(clerks(&sqlite_only).unwrap_err(), &sqlite_only, mssql_id.clone());
 
     let (spill_src, spill_rows) = crate::capture_fixtures::completed_spills::completed_spill_evidence_cases()
         .into_iter()

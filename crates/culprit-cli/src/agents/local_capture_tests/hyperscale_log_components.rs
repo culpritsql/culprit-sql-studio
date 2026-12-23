@@ -43,9 +43,9 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
             analyze(
                 &server,
                 &fixture.manifest.capture.observation_id,
-                LocalCaptureAnalysisKind::Mssql(
-                    culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-                ),
+                LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                    culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+                )),
             ),
         )
         .await;
@@ -101,9 +101,9 @@ async fn original_component_capture_reaches_real_mcp_action_in_english_with_boun
         let (error, again) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-            ),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+            )),
         )
         .await;
         assert!(!error);
@@ -130,9 +130,9 @@ async fn corrupt_original_component_values_and_unconfirmed_sources_never_return_
         let (error, result) = analyze(
             &server,
             &fixture.manifest.capture.observation_id,
-            LocalCaptureAnalysisKind::Mssql(
-                culprit_core::local_capture_analysis::MssqlCaptureAnalysis::HyperscaleLogComponents,
-            ),
+            LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::Section(
+                culprit_mssql_portable::capture::LabelledSection::HyperscaleLogComponents,
+            )),
         )
         .await;
         assert!(error, "{failure}");

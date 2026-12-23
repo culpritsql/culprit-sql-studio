@@ -1,5 +1,6 @@
 //! Configured limits keep the scope each one is measured in and the integer the engine reported.
 
+use crate::labelled::{LabelledRead, LabelledRow};
 use crate::resources::log_rates::{CONFIGURED_LOG_RATES_SOURCE, ConfiguredLogRateRead};
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
@@ -31,6 +32,18 @@ pub fn explain_for_namespace(
         }),
         _ => Err(locate_error!(invalid())),
     }
+}
+
+pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
+    let points = read.rows_of(|row| if let LabelledRow::LogRate(point) = row { Some(point) } else { None })?;
+    let point = match points.as_slice() {
+        [] => None,
+        [(_, point)] => Some((*point).clone()),
+        _ => return Err(locate_error!(invalid())),
+    };
+    let native =
+        ConfiguredLogRateRead::from_original(read.context.clone(), read.coverage.clone(), point, read.read_complete)?;
+    explain(&native, read.read_complete)
 }
 
 pub fn explain(read: &ConfiguredLogRateRead, read_complete: bool) -> Result<GenericSection> {

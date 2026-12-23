@@ -356,10 +356,7 @@ async fn cancellation_between_the_local_read_and_dispatch_does_not_construct_the
     let (_home, workspace) = workspace(Arc::new(AtomicUsize::new(0)), Some(pending.clone()));
     let fixture = snapshot_on(&workspace, source, rows).await;
     let captured = original(&workspace, &fixture).await;
-    assert!(matches!(
-        captured.analysis(),
-        LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(_))
-    ));
+    assert!(matches!(captured.analysis(), LocalCapturedAnalysis::Snapshot(_)));
     let route = workspace.capture_local_scan("local-evidence", ScanAttachment::MEMORY_CLERKS).unwrap();
     let cancellation = CancellationToken::new();
     cancellation.cancel();
@@ -576,11 +573,7 @@ async fn a_renamed_saved_id_keeps_historical_access_but_requires_a_new_capture_f
     let mut request = route.request(&fixture.manifest.capture.observation_id, guard.handle());
     request.generation = None;
     let historical = reader.analyze(request).await.unwrap();
-    let LocalCapturedAnalysis::Mssql(culprit_workspace::MssqlCapturedAnalysis::MemoryClerks(clerks)) =
-        historical.analysis()
-    else {
-        panic!("requested clerk original")
-    };
+    let LocalCapturedAnalysis::Snapshot(clerks) = historical.analysis() else { panic!("requested clerk original") };
     assert_eq!(clerks.original().read().origin.capture.capture, fixture.manifest.capture);
     let options = SnapshotOptions::default();
     let error = observe(&workspace, async |operation| route.attach(&options, None, historical, operation).await)

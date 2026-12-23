@@ -9,6 +9,7 @@ use culprit_model::{
 use culprit_protocol::{CollectionStop, NativeReadContext};
 
 use super::PoolSettingsRows;
+use crate::labelled::{Authority, LabelledRead, LabelledRow};
 use culprit_protocol::settings::SettingObservation;
 
 pub const SECTION: GenericDecl = GenericDecl {
@@ -31,7 +32,16 @@ pub const SECTION: GenericDecl = GenericDecl {
     ],
 };
 
-pub fn explain_read(
+pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
+    let Some(Authority::Settings(membership)) = read.authority else { return Err(locate_error!(invalid())) };
+    let settings = read.rows_of(|row| if let LabelledRow::Setting(setting) = row { Some(setting) } else { None })?;
+    let rows = membership
+        .checked_rows(settings.into_iter().map(|(_, setting)| setting), read.read_complete)
+        .ok_or_else(|| locate_error!(invalid()))?;
+    explain_read(&read.context, read.coverage, rows)
+}
+
+fn explain_read(
     context: &NativeReadContext,
     source: &StateSourceCoverage,
     observations: PoolSettingsRows<'_>,

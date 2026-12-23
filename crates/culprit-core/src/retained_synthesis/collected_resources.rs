@@ -19,10 +19,9 @@ use state::CapturedState;
 mod blocking;
 pub use crate::local_capture_analysis::mssql::{
     backup_history, backup_history_in, cdc, cdc_in, change_feed, change_feed_in, columnstore_rowgroups,
-    columnstore_rowgroups_in, configured_log_rates, configured_log_rates_in, database_properties_in,
-    full_text_populations, full_text_populations_in, index_configuration, index_configuration_in, indexed_views,
-    indexed_views_in, performance_counters_in, table_full_text, table_full_text_in, table_memory, table_memory_in,
-    table_temporal, table_temporal_in, tempdb_metadata_memory, tempdb_metadata_memory_in,
+    columnstore_rowgroups_in, database_properties_in, full_text_populations, full_text_populations_in,
+    index_configuration, index_configuration_in, indexed_views, indexed_views_in, performance_counters_in,
+    table_full_text, table_full_text_in, table_memory, table_memory_in, table_temporal, table_temporal_in,
 };
 pub use crate::local_capture_analysis::mysql::{galera, galera_in, group_replication, group_replication_in};
 pub use blocking::blocking_in;
@@ -36,10 +35,8 @@ pub use cleanup::{cleanup, cleanup_in};
 pub use mssql::compilation::compilation_in;
 pub use mssql::completed_spills::{completed_spills, completed_spills_in};
 pub use mssql::instance_resources::{instance_resources, instance_resources_in, process_cpu_interval};
-pub use mssql::suspect_pages::suspect_pages;
+pub use mssql::labelled_sections::labelled_section_in;
 pub use mssql::tuning::{tuning, tuning_in};
-mod memory_clerks;
-pub use memory_clerks::{memory_clerks, memory_clerks_in};
 mod counter_ratios;
 pub use counter_ratios::{counter_ratios, counter_ratios_in};
 pub use mssql::compiler_admission::{compiler_admission, compiler_admission_in};
@@ -57,7 +54,6 @@ pub use replication::explain_read as explain_replication_read;
 pub use replication::{replication, replication_in};
 mod counters;
 pub use counters::{connection_outcomes, connection_outcomes_in, statement_work_in};
-pub use mssql::hyperscale_log_components::{hyperscale_log_components, hyperscale_log_components_in};
 mod maintenance;
 pub use maintenance::maintenance;
 pub use mssql::page_waits::page_waits_in;
@@ -137,7 +133,5 @@ mod session_census;
 mod storage;
 pub use session_census::{session_census, session_census_in};
 pub use storage::{storage, storage_in};
-
-pub use mssql::pool_settings::{pool_settings, pool_settings_in};
 
 pub use mssql::managed_instance_resources::{managed_instance_resources, managed_instance_resources_in};

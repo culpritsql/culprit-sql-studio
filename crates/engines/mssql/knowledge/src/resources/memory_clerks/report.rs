@@ -17,7 +17,8 @@ use culprit_model::{
 };
 use culprit_protocol::{CollectionBudget, NativeReadContext};
 
-use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_source_is_valid};
+use super::{MSSQL_MEMORY_CLERK_OBJECT, memory_clerk_source_is_valid, owns_population};
+use crate::labelled::{Authority, LabelledRead};
 
 pub const SECTION: GenericDecl = GenericDecl {
     id: "memory_clerks",
@@ -42,17 +43,20 @@ pub const SECTION: GenericDecl = GenericDecl {
 
 pub const MAX_MEMORY_CLERK_ENTRIES: usize = 256;
 
-pub fn explain_captured_observations<'a>(
-    context: &NativeReadContext,
-    coverage: &StateSourceCoverage,
-    observations: impl IntoIterator<Item = Option<&'a NativeCounterSet>>,
-    read_complete: bool,
-) -> Result<GenericSection> {
-    let samples = observations
-        .into_iter()
-        .map(|sample| sample.ok_or_else(|| locate_error!(invalid())))
-        .collect::<Result<Vec<_>>>()?;
-    explain_captured_samples(context, coverage, &samples, read_complete)
+pub(crate) fn explain_saved(read: &LabelledRead<'_>) -> Result<GenericSection> {
+    let pool = match read.authority {
+        Some(Authority::Pool(pool)) => pool.native.as_deref().map(|native| (pool, native)),
+        _ => None,
+    };
+    if !owns_population(&read.context.target, pool.map(|(pool, _)| pool)) {
+        return Err(locate_error!(invalid()));
+    }
+    let samples = read.counters()?.into_iter().map(|(_, sample)| sample).collect::<Vec<_>>();
+    let mut section = explain_captured_samples(&read.context, read.coverage, &samples, read.read_complete)?;
+    if let Some((_, native)) = pool {
+        section.header.limitations.extend(native.before.limitations().into_iter().map(Into::into));
+    }
+    Ok(section)
 }
 
 pub fn explain_captured_samples(

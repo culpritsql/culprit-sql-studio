@@ -1,8 +1,8 @@
 //! An optional local-original reader is independent of native providers and warehouse adapters.
 #[cfg(feature = "collector")]
 use culprit_core::LocalCaptureReadPlan;
+use culprit_core::page_server_read_report::PageServerReadReport;
 pub use culprit_core::{LocalCaptureAnalysisKind, LocalSnapshotReport};
-use culprit_core::{page_server_read_report::PageServerReadReport, telemetry::CapturedOperationalRead};
 use culprit_model::{error::Result, limits::OperationHandle, workload::RuntimePopulationMembership};
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -334,43 +334,6 @@ impl LocalPageServerReads {
     /// Local manifest/artifact bytes actually verified. This is neither native I/O nor source CPU work.
     pub fn bytes_read(&self) -> u64 {
         self.bytes_read
-    }
-}
-
-/// Original Operational rows and their fresh interpretation share one authenticated local read.
-/// Shared-instance data stays independent of a selected database or its current native member.
-#[derive(Debug)]
-pub struct LocalMemoryClerks {
-    original: LocalOperationalCapture,
-    report: Box<culprit_model::GenericSection>,
-}
-impl LocalMemoryClerks {
-    pub fn original(&self) -> &LocalOperationalCapture {
-        &self.original
-    }
-    pub fn into_read(self) -> Box<CapturedOperationalRead> {
-        self.original.into_read()
-    }
-    pub fn report(&self) -> &culprit_model::GenericSection {
-        &self.report
-    }
-}
-
-/// One original bounded component capture; no current route or native source is acquired by this value.
-#[derive(Debug)]
-pub struct LocalHyperscaleLogComponents {
-    original: LocalOperationalCapture,
-    report: Box<culprit_model::GenericSection>,
-}
-impl LocalHyperscaleLogComponents {
-    pub fn original(&self) -> &LocalOperationalCapture {
-        &self.original
-    }
-    pub fn into_read(self) -> Box<CapturedOperationalRead> {
-        self.original.into_read()
-    }
-    pub fn report(&self) -> &culprit_model::GenericSection {
-        &self.report
     }
 }
 

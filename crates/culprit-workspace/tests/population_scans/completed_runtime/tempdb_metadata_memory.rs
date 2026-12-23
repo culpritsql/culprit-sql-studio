@@ -44,7 +44,10 @@ async fn original_metadata_scope_survives_unknown_current_identity_save_and_offl
         let LocalCapturedAnalysis::Snapshot(view) = original.analysis() else { panic!("expected metadata report") };
         let expected = match view.report() {
             culprit_workspace::LocalSnapshotReport::Mssql(
-                culprit_core::local_capture_analysis::MssqlSnapshotReport::TempdbMetadataMemory(view),
+                culprit_core::local_capture_analysis::MssqlSnapshotReport::Section {
+                    section: culprit_mssql_portable::capture::LabelledSection::TempdbMetadataMemory,
+                    report: view,
+                },
             ) => view.clone(),
             _ => panic!(),
         };
