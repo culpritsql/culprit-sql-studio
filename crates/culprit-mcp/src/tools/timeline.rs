@@ -33,11 +33,11 @@ impl ToolRead<'_> {
     pub(super) fn timeline<T>(
         &self,
         result: Result<T>,
-        publish: impl FnOnce(&T, SqlDisclosure, &IdentityMasker<'_>) -> Value,
+        publish: impl FnOnce(&T, SqlDisclosure, &IdentityMasker<'_>) -> Result<Value>,
     ) -> ToolResult<Value> {
         let result = self.authorized(result)?;
         let policy = self.policy()?;
         let masker = self.read.identity_masker()?;
-        Ok(publish(&result, policy, &masker))
+        Ok(publish(&result, policy, &masker)?)
     }
 }

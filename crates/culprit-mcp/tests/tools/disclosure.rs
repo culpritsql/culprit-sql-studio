@@ -538,15 +538,14 @@ async fn the_plans_for_a_saved_query_keep_the_original_insights_nodes_and_recomm
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION,"query_id":QUERY_ID});
     for (tool, digest) in [
-        ("query_plan", "8f0d8268147746d99d029d38527cc3569046b78deec503e24cfdd591ac9d2b1d"),
-        ("plan_insights", "4c1d36d4451b9ec69a6f0e6e68310877dbaa9870eb22ad89c72e08b2b49d3a2e"),
+        ("query_plan", "3fdf3a5ccd24df48dff9eb31a34a34aed160cadb27cc20614fe69855f631b5a7"),
+        ("plan_insights", "aa367ed72a15c5008d0fdf6306ce3c17f5e8fed2774e90bffc3d72eb8dd2d328"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let mut original = success(&s, tool, args.clone()).await;
         assert_base_response(&original, digest);
         let insights = original["insights"].as_array().unwrap();
-        let rules_and_nodes: Vec<_> =
-            insights.iter().map(|insight| (&insight["rule"], &insight["operators"])).collect();
+        let rules_and_nodes: Vec<_> = insights.iter().map(|insight| (&insight["rule"], &insight["nodes"])).collect();
         assert_eq!(json!(rules_and_nodes), json!([["nested-loops", [1, 4]], ["parallelism-blocked", [0]]]));
         assert!(original["tree"].as_str().is_some_and(|tree| !tree.is_empty()));
         if tool == "plan_insights" {
@@ -2928,16 +2927,16 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                 );
                 assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!("shop.orders")));
                 assert_eq!(body["deadlocks"][0]["processes"][0]["session"], expected_session_token);
-                let lock = &body["deadlocks"][0]["locks"][0];
+                let lock = &body["deadlocks"][0]["resources"][0];
                 assert_eq!(lock["object"], "shop.orders", "deadlocks lock object must strip DB qualifier: {lock}");
                 assert_eq!(lock["index"], "ix_orders_cust", "deadlocks lock index must keep leaf index name: {lock}");
                 assert_eq!(
-                    lock["held_by"][0]["process"], expected_blocker_token,
-                    "deadlocks held_by must link to blocker session token: {lock}"
+                    lock["holders"][0]["process"], expected_blocker_token,
+                    "deadlocks holders must link to blocker session token: {lock}"
                 );
                 assert_eq!(
-                    lock["wanted_by"][0]["process"], expected_session_token,
-                    "deadlocks wanted_by must link to waiter session token: {lock}"
+                    lock["waiters"][0]["process"], expected_session_token,
+                    "deadlocks waiters must link to waiter session token: {lock}"
                 );
             }
             "index_advice" => {

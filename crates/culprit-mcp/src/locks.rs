@@ -70,21 +70,21 @@ pub fn deadlocks(
                 "explanation": policy.opaque(&d.explanation),
                 "processes": d.processes.iter().map(|p| json!({
                     "session": masker.mask_opt(policy, SensitiveKind::SessionId, p.session.as_deref()),
-                    "rolled_back": p.victim,
+                    "victim": p.victim,
                     "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, p.application.as_deref()),
                     "login": masker.mask_opt(policy, SensitiveKind::LoginName, p.login.as_deref()),
                     "isolation": p.isolation.as_deref().map(|iso| graph_field(iso, policy, graph::isolation)),
                     "statement": p.statement.as_deref().map(|sql| clip(sql, policy)),
                 })).collect::<Vec<_>>(),
-                "locks": d.resources.iter().map(|r| json!({
+                "resources": d.resources.iter().map(|r| json!({
                     "kind": graph_field(&r.kind, policy, graph::resource_kind),
                     "object": r.object.as_deref().map(sanitize_object),
                     "index": r.index.as_deref().map(sanitize_index),
-                    "held_by": r.holders.iter().map(|h| json!({
+                    "holders": r.holders.iter().map(|h| json!({
                         "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
                         "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
-                    "wanted_by": r.waiters.iter().map(|h| json!({
+                    "waiters": r.waiters.iter().map(|h| json!({
                         "process": masker.mask_if(policy, SensitiveKind::SessionId, &h.process),
                         "mode": h.mode.as_deref().map(|mode| graph_field(mode, policy, graph::lock_mode)),
                     })).collect::<Vec<_>>(),
@@ -476,7 +476,7 @@ mod tests {
                 !redacted.to_string().contains("secret_prod_db"),
                 "{engine_id} leaked database qualifier from index `{raw_index}`: {redacted}"
             );
-            assert_eq!(redacted["deadlocks"][0]["locks"][0]["index"], "ix_orders", "{engine_id}");
+            assert_eq!(redacted["deadlocks"][0]["resources"][0]["index"], "ix_orders", "{engine_id}");
         }
 
         // 2. R44b-M2: unknown source/isolation/kind/mode are withheld on Stats while closed known engine tokens survive.
@@ -510,8 +510,8 @@ mod tests {
         let on_granted = deadlocks(&hostile, engine, granted, &masker, None).unwrap();
         assert_eq!(on_granted["source"], "CANARY_SOURCE");
         assert_eq!(on_granted["deadlocks"][0]["processes"][0]["isolation"], "CANARY_ISO");
-        assert_eq!(on_granted["deadlocks"][0]["locks"][0]["kind"], "CANARY_KIND");
-        assert_eq!(on_granted["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "CANARY_MODE");
+        assert_eq!(on_granted["deadlocks"][0]["resources"][0]["kind"], "CANARY_KIND");
+        assert_eq!(on_granted["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "CANARY_MODE");
 
         let on_stats = deadlocks(&hostile, engine, redacted_policy, &masker, None).unwrap();
         let serialized = on_stats.to_string();
@@ -521,9 +521,9 @@ mod tests {
         let withheld = culprit_model::REDACTED_PLACEHOLDER;
         assert_eq!(on_stats["source"], withheld);
         assert_eq!(on_stats["deadlocks"][0]["processes"][0]["isolation"], withheld);
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["kind"], withheld);
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], withheld);
-        assert_eq!(on_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["resources"][0]["kind"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["resources"][0]["holders"][0]["mode"], withheld);
+        assert_eq!(on_stats["deadlocks"][0]["resources"][0]["waiters"][0]["mode"], withheld);
 
         // Positive control: known engine tokens survive on Stats.
         let known = DeadlockReport {
@@ -563,11 +563,11 @@ mod tests {
         let known_stats = deadlocks(&known, engine, redacted_policy, &masker, None).unwrap();
         assert_eq!(known_stats["source"], "system_health");
         assert_eq!(known_stats["deadlocks"][0]["processes"][0]["isolation"], "read committed");
-        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["kind"], "keylock");
-        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "X");
-        assert_eq!(known_stats["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "AccessExclusiveLock");
-        assert_eq!(known_stats["deadlocks"][0]["locks"][1]["kind"], "RECORD");
-        assert_eq!(known_stats["deadlocks"][0]["locks"][1]["held_by"][0]["mode"], "X (row)");
+        assert_eq!(known_stats["deadlocks"][0]["resources"][0]["kind"], "keylock");
+        assert_eq!(known_stats["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "X");
+        assert_eq!(known_stats["deadlocks"][0]["resources"][0]["waiters"][0]["mode"], "AccessExclusiveLock");
+        assert_eq!(known_stats["deadlocks"][0]["resources"][1]["kind"], "RECORD");
+        assert_eq!(known_stats["deadlocks"][0]["resources"][1]["holders"][0]["mode"], "X (row)");
     }
 
     #[test]
@@ -622,11 +622,11 @@ mod tests {
 
         let out = deadlocks(&padded, engine, redacted, &masker, None).unwrap();
         assert_eq!(out["deadlocks"][0]["processes"][0]["isolation"], "read committed");
-        assert_eq!(out["deadlocks"][0]["locks"][0]["kind"], "keylock");
-        assert_eq!(out["deadlocks"][0]["locks"][0]["held_by"][0]["mode"], "X (row)");
-        assert_eq!(out["deadlocks"][0]["locks"][0]["wanted_by"][0]["mode"], "AccessExclusiveLock");
-        assert_eq!(out["deadlocks"][0]["locks"][1]["kind"], "RECORD");
-        assert_eq!(out["deadlocks"][0]["locks"][1]["held_by"][0]["mode"], "S");
+        assert_eq!(out["deadlocks"][0]["resources"][0]["kind"], "keylock");
+        assert_eq!(out["deadlocks"][0]["resources"][0]["holders"][0]["mode"], "X (row)");
+        assert_eq!(out["deadlocks"][0]["resources"][0]["waiters"][0]["mode"], "AccessExclusiveLock");
+        assert_eq!(out["deadlocks"][0]["resources"][1]["kind"], "RECORD");
+        assert_eq!(out["deadlocks"][0]["resources"][1]["holders"][0]["mode"], "S");
         let serialized = out.to_string();
         for forbidden in ["\\r", "\\n", "\\t", "\u{2028}", "\u{2029}"] {
             assert!(!serialized.contains(forbidden), "sanitized deadlock retained `{forbidden}`: {serialized}");

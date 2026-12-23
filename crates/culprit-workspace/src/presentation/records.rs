@@ -126,6 +126,85 @@ pub fn wait_sample(sample: &super::waits::wire::PublishedSample) -> Result<Value
     Ok(record)
 }
 
+/// What changed between two periods, without each side's totals. The caller adds the events.
+pub fn changes(changes: &culprit_core::Changes) -> Result<Value> {
+    const CHANGES: &[&str] = &[
+        "connection",
+        "source",
+        "population",
+        "recent",
+        "baseline",
+        "baseline_coverage",
+        "summary",
+        "min_executions",
+        "threshold",
+        "periods_from_scans",
+        "notes",
+        "unchanged",
+        "queries",
+    ];
+    const QUERY: &[&str] = &[
+        "query_id",
+        "status",
+        "headline",
+        "ratio",
+        "impact_ms",
+        "recent_share",
+        "baseline.executions",
+        "baseline.mean_ms",
+        "baseline.total_ms",
+        "recent.executions",
+        "recent.mean_ms",
+        "recent.total_ms",
+        "plan_switch",
+        "reason",
+        "context",
+        "text",
+    ];
+    let mut record = keep(value(changes)?, CHANGES);
+    for query in record["queries"].as_array_mut().into_iter().flatten() {
+        *query = Value::Object(keep(query.take(), QUERY));
+    }
+    Ok(Value::Object(record))
+}
+
+/// What the cloud measured of the server, with each series as its mean, its worst and its latest value.
+pub fn cloud(signals: &culprit_model::cloud::CloudSignals) -> Result<Value> {
+    const SERIES: &[&str] = &["metric", "label", "unit", "floor", "limit", "limit_label"];
+    let mut record = value(signals)?;
+    let series = signals.series.iter().filter_map(|series| Some((series, series.summary_stats()?)));
+    record["series"] = series
+        .map(|(series, stats)| {
+            let mut kept = keep(value(series)?, SERIES);
+            for (name, number) in [("mean", stats.mean), ("worst", stats.worst), ("latest", stats.latest)] {
+                kept.insert(name.into(), json!(number));
+            }
+            Ok(Value::Object(kept))
+        })
+        .collect::<Result<_>>()?;
+    Ok(record)
+}
+
+/// The headline numbers of a plan that ran.
+pub fn actual(summary: &culprit_model::plan::actual::ActualSummary) -> Result<Value> {
+    const ACTUAL: &[&str] = &[
+        "elapsed_ms",
+        "cpu_ms",
+        "logical_reads",
+        "physical_reads",
+        "rows",
+        "memory_granted_kb",
+        "memory_used_kb",
+        "spilled",
+        "slowest_node",
+        "slowest_ms",
+        "worst_estimate_node",
+        "worst_estimate",
+        "last_run_at",
+    ];
+    Ok(Value::Object(keep(value(summary)?, ACTUAL)))
+}
+
 /// How much of a statement a row holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueryDetail {
@@ -393,7 +472,7 @@ fn fewer_digits(exact: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{fewer_digits, hottest_operator};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn query_access_to_one_engine_never_publishes_the_saved_report_of_another() {
@@ -510,6 +589,74 @@ mod tests {
         for (name, value) in waiter.as_object().unwrap() {
             assert_eq!(*value, whole["tree"]["children"][0]["context"][name], "{name}");
         }
+    }
+
+    /// Whatever an answer leaves out, what it holds is in the record under the same name.
+    fn only_leaves_out(answer: &Value, record: &Value, path: &str) {
+        match (answer, record) {
+            (Value::Object(fields), Value::Object(known)) => {
+                for (name, value) in fields {
+                    let known = known.get(name).unwrap_or_else(|| panic!("{path}.{name} is no field of the record"));
+                    only_leaves_out(value, known, &format!("{path}.{name}"));
+                }
+            }
+            (Value::Array(items), Value::Array(known)) => {
+                assert_eq!(items.len(), known.len(), "{path}");
+                items.iter().zip(known).for_each(|(item, known)| only_leaves_out(item, known, path));
+            }
+            _ => assert_eq!(answer, record, "{path}"),
+        }
+    }
+
+    #[test]
+    fn the_changes_between_two_periods_keep_the_names_and_values_of_their_record() {
+        let samples = include_str!("../../../../fixtures/changes.sample.json");
+        let samples: std::collections::BTreeMap<String, culprit_core::Changes> = serde_json::from_str(samples).unwrap();
+        for (demo, changes) in &samples {
+            let answer = super::changes(changes).unwrap();
+            only_leaves_out(&answer, &json!(changes), demo);
+            assert_eq!(
+                answer["queries"][0]["recent"]["mean_ms"],
+                json!(changes.queries[0].recent.as_ref().unwrap().mean_ms)
+            );
+        }
+    }
+
+    #[test]
+    fn a_cloud_series_says_its_mean_its_worst_and_its_latest_value() {
+        use culprit_model::cloud::{CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit};
+        let point = |value| CloudPoint { at: "2026-10-11T10:00:00Z".into(), value };
+        let points = vec![point(4.0), point(2.0), point(3.0)];
+        let signals = CloudSignals {
+            provider: CloudProvider::Aws,
+            service: "Amazon RDS for PostgreSQL".into(),
+            resource: "shop".into(),
+            tier: None,
+            start: "2026-10-11T10:00:00Z".into(),
+            end: "2026-10-11T12:00:00Z".into(),
+            period_seconds: 300,
+            series: vec![
+                CloudSeries::new("CPUCreditBalance", "Credits", CloudUnit::Credits, points.clone()).floor(),
+                CloudSeries::new("CPUUtilization", "CPU", CloudUnit::Percent, points),
+                CloudSeries::new("ReadIOPS", "Reads", CloudUnit::Iops, vec![]),
+            ],
+            episodes: vec![],
+            summary: String::new(),
+            notes: vec![],
+            fetched_at: "2026-10-11T12:00:00Z".into(),
+        };
+        let answer = super::cloud(&signals).unwrap();
+        let said: Vec<_> = answer["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|series| [&series["metric"], &series["floor"], &series["mean"], &series["worst"], &series["latest"]])
+            .collect();
+        assert_eq!(
+            json!(said),
+            json!([["CPUCreditBalance", true, 3.0, 2.0, 3.0], ["CPUUtilization", false, 3.0, 4.0, 3.0]]),
+            "a series without a point has nothing to say"
+        );
     }
 
     #[test]

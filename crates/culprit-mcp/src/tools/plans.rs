@@ -13,7 +13,7 @@ use serde_json::Value;
 impl ToolRead<'_> {
     pub(super) fn prepared_plan(&self, result: Result<PreparedPlan>) -> ToolResult<Value> {
         let plan = self.authorized(result)?;
-        Ok(view::prepared_plan(&plan, self.policy()?))
+        Ok(view::prepared_plan(&plan, self.policy()?)?)
     }
 
     pub(super) async fn plan_insights(&self, selector: PlanSelector, admitted: EngineAdmission) -> ToolResult<Value> {

@@ -22,7 +22,6 @@ use culprit_workspace::presentation::{
     catalog::NativeCatalog,
     mask::IdentityMasker,
     records::{self, FindingDetail, QueryDetail},
-    statement::bounded_template,
     text::compact_label as clip,
 };
 use serde_json::{Value, json};
@@ -44,10 +43,6 @@ const CELL: usize = 1_000;
 fn round(value: f64, places: i32) -> f64 {
     let factor = 10f64.powi(places);
     (value * factor).round() / factor
-}
-
-fn pct(ratio: f64) -> f64 {
-    round(ratio * 100.0, 1)
 }
 
 pub fn findings(
@@ -252,9 +247,9 @@ fn plan_insights_with(
             Ok(json!({
                 "rule": item.rule,
                 "severity": item.severity,
-                // Only a measured share belongs here. A ranking weight is not a measurement.
-                "impact": stated_share(item).map(|s| round(s, 3)),
-                "operators": item.nodes,
+                // The record's `impact` can be a ranking weight. An agent gets only a measured share, under its own name.
+                "stated_share": stated_share(item).map(|s| round(s, 3)),
+                "nodes": item.nodes,
                 "title": policy.opaque(&item.title),
                 "detail": policy.opaque(&item.detail),
                 "fix": policy.opaque(&item.fix),
@@ -274,44 +269,35 @@ fn plan_insights_with(
 
 pub fn plan_in(view: PlanView<'_>, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
     let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
-    Ok(plan_with_insights(view, admitted.insights(), policy))
+    plan_with_insights(view, admitted.insights(), policy)
 }
 
-pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Value {
+pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosure) -> Result<Value> {
     let view = plan.view();
-    let mut value = plan_with_insights(view, plan.insights(), policy);
+    let mut value = plan_with_insights(view, plan.insights(), policy)?;
     if let Some(note) = plan.acquisition_note() {
         value["note"] = json!(plan_disclosure(view, policy).opaque(note));
     }
-    value
+    Ok(value)
 }
 
-fn plan_with_insights(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, policy: SqlDisclosure) -> Value {
-    let plan = view.wire();
+fn plan_with_insights(
+    view: PlanView<'_>,
+    found: &culprit_model::plan::PlanInsights,
+    policy: SqlDisclosure,
+) -> Result<Value> {
     let mut value = plan_value(view, found, policy);
     if let Some(summary) = culprit_model::actual::actual_summary_in(view) {
-        value["actual"] = json!({
-            "elapsed_ms": summary.elapsed_ms.map(|v| round(v, 1)),
-            "cpu_ms": summary.cpu_ms.map(|v| round(v, 1)),
-            "logical_reads": summary.logical_reads,
-            "physical_reads": summary.physical_reads,
-            "rows": summary.rows,
-            "memory_granted_kb": summary.memory_granted_kb,
-            "memory_used_kb": summary.memory_used_kb,
-            "spilled": summary.spilled,
-            "slowest_operator": summary.slowest_node,
-            "slowest_operator_ms": summary.slowest_ms.map(|v| round(v, 1)),
-            "worst_estimate_operator": summary.worst_estimate_node,
-            "worst_estimate_factor": summary.worst_estimate.map(|v| round(v, 1)),
-            "shares": if culprit_model::plan::actual::self_times(plan).is_some() {
-                culprit_model::t!("mcp.plan.shares_time")
-            } else {
-                culprit_model::t!("mcp.plan.shares_estimated_cost")
-            },
-            "last_ran": plan.facts().last_run_at,
+        value["actual"] = records::actual(&summary)?;
+        records::shorten(&mut value["actual"], policy, STATEMENT);
+        // The tree gives each operator a share: of the measured time when there is one, else of the estimated cost.
+        value["actual"]["shares"] = json!(if summary.timed {
+            culprit_model::t!("mcp.plan.shares_time")
+        } else {
+            culprit_model::t!("mcp.plan.shares_estimated_cost")
         });
     }
-    value
+    Ok(value)
 }
 
 pub fn progress_at_publication(
@@ -344,7 +330,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,
             "severity": i.severity,
-            "operators": i.nodes,
+            "nodes": i.nodes,
             "title": policy.opaque(&i.title),
         })).collect::<Vec<_>>(),
         "engine": plan.engine,
@@ -361,7 +347,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
             "equality": h.equality,
             "inequality": h.inequality,
             "include": h.include,
-            "estimated_improvement_pct": round(h.impact_pct, 1),
+            "impact_pct": round(h.impact_pct, 1),
         })).collect::<Vec<_>>(),
         "tree": plan_tree_in(view, policy),
     })
@@ -575,8 +561,8 @@ fn index_usage<'a>(
         let Some(query) = lookup(&item.query_id) else { continue };
         out.entry(&item.index).or_default().push(json!({
             "query_id": item.query_id,
-            "db_time_pct": pct(workload.statement_share(query)),
-            "operators": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
+            "db_time_share": round(workload.statement_share(query), 3),
+            "ops": item.ops.iter().map(|text| policy.opaque(text)).collect::<Vec<_>>(),
         }));
     }
     out
@@ -615,58 +601,10 @@ pub fn changes(
 ) -> Result<Value> {
     let mut disclosed = c.clone();
     culprit_workspace::presentation::disclosure::changes(&mut disclosed, policy, masker, roster)?;
-    let side = |s: &Option<culprit_model::changes::PeriodStats>| {
-        s.as_ref().map(|s| {
-            json!({
-                "runs": s.executions,
-                "avg_ms": s.mean_ms.map(|mean| round(mean, 3)),
-                "total_ms": s.total_ms.map(|total| round(total, 1)),
-            })
-        })
-    };
-    Ok(json!({
-        "connection": disclosed.connection,
-        "source": disclosed.source,
-        "population": disclosed.population,
-        "recent": disclosed.recent,
-        "baseline": disclosed.baseline,
-        "baseline_coverage": round(disclosed.baseline_coverage, 2),
-        "summary": disclosed.summary,
-        "min_runs": disclosed.min_executions,
-        "threshold": disclosed.threshold,
-        "notes": disclosed.periods_from_scans.iter().chain(&disclosed.notes).collect::<Vec<_>>(),
-        "unchanged": disclosed.unchanged,
-        "queries": disclosed
-            .queries
-            .iter()
-            .map(|q| json!({
-                "query_id": q.query_id,
-                "status": q.status,
-                "headline": q.headline,
-                "ratio": q.ratio.map(|r| round(r, 2)),
-                "impact_ms": round(q.impact_ms, 1),
-                "recent_db_time_pct": pct(q.recent_share),
-                "baseline": side(&q.baseline),
-                "recent": side(&q.recent),
-                "plan_switch": q.plan_switch.as_ref().map(|plan| json!({
-                    "from": plan.from,
-                    "to": plan.to,
-                    "from_label": plan.from_label,
-                    "to_label": plan.to_label,
-                    "at": plan.at,
-                    "what": plan.what,
-                })),
-                "reason": q.reason,
-                "may_be_explained_by": q.context.iter().map(|link| json!({
-                    "event": link.event,
-                    "why": link.why,
-                    "strong": link.strong,
-                })).collect::<Vec<_>>(),
-                "text": bounded_template(&q.text, policy, 400),
-            }))
-            .collect::<Vec<_>>(),
-        "events": disclosed.events.iter().map(event_value).collect::<Vec<_>>(),
-    }))
+    let mut answer = records::changes(&disclosed)?;
+    records::shorten(&mut answer, policy, 400);
+    answer["events"] = disclosed.events.iter().map(event_value).collect();
+    Ok(answer)
 }
 
 /// One timeline event, compact: exact `at`, or `after`..`at` when Culprit noticed it between two scans.
@@ -710,50 +648,27 @@ fn event(e: &culprit_core::ChangeEvent, policy: SqlDisclosure, masker: &Identity
     event_value(&disclosed)
 }
 
-pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    json!({
+pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Result<Value> {
+    Ok(json!({
         "connection": log.connection,
         "start": log.start,
         "end": log.end,
         "events": log.events.iter().map(|e| event(e, policy, masker)).collect::<Vec<_>>(),
         "notes": log.notes.iter().map(|note| policy.opaque(note)).collect::<Vec<_>>(),
-    })
+    }))
 }
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
-pub fn cloud(s: &culprit_model::cloud::CloudSignals, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
+pub fn cloud(
+    s: &culprit_model::cloud::CloudSignals,
+    policy: SqlDisclosure,
+    masker: &IdentityMasker<'_>,
+) -> Result<Value> {
     let mut projected = s.clone();
     culprit_workspace::presentation::disclosure::cloud_signals(&mut projected, policy, masker);
-    let metrics: Vec<Value> = projected
-        .series
-        .iter()
-        .filter_map(|m| {
-            let stats = m.summary_stats()?;
-            Some(json!({
-                "metric": m.metric,
-                "label": m.label,
-                "unit": m.unit,
-                "avg": round(stats.mean, 2),
-                if m.floor { "min" } else { "max" }: round(stats.worst, 2),
-                "latest": round(stats.latest, 2),
-                "limit": m.limit.map(|l| round(l, 2)),
-                "limit_label": m.limit_label,
-            }))
-        })
-        .collect();
-    json!({
-        "provider": projected.provider,
-        "service": projected.service,
-        "resource": projected.resource,
-        "tier": projected.tier,
-        "start": projected.start,
-        "end": projected.end,
-        "period_seconds": projected.period_seconds,
-        "summary": projected.summary,
-        "episodes": projected.episodes,
-        "metrics": metrics,
-        "notes": projected.notes,
-    })
+    let mut answer = records::cloud(&projected)?;
+    records::shorten(&mut answer, policy, TEXT_FULL);
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -1178,10 +1093,10 @@ mod tests {
             fetched_at: "2026-10-11T12:00:00Z".into(),
         };
         let masker = IdentityMasker::unstamped();
-        let granted = cloud(&signals, test_policy(engine, AgentAccess::Query), &masker);
+        let granted = cloud(&signals, test_policy(engine, AgentAccess::Query), &masker).unwrap();
         assert_eq!(granted["resource"], signals.resource);
         assert_eq!(granted["summary"], signals.summary);
-        let stats = cloud(&signals, test_policy(engine, AgentAccess::Stats), &masker);
+        let stats = cloud(&signals, test_policy(engine, AgentAccess::Stats), &masker).unwrap();
         assert!(!stats.to_string().contains("prod-billing-canary"), "cloud leaked resource on Stats: {stats}");
         assert!(!stats.to_string().contains("secret-tier"), "cloud leaked tier on Stats: {stats}");
         assert_eq!(stats["resource"], culprit_model::REDACTED_PLACEHOLDER);

@@ -91,11 +91,11 @@ fn only_the_exact_schema_table_and_index_keep_their_own_captured_operators() {
     assert_eq!(uses.len(), 4);
     for (index, op) in [("d", "expected"), ("D", "uppercase"), ("[d]", "brackets"), ("\"d\"", "quotes")] {
         assert_eq!(uses[index].len(), 1);
-        assert_eq!(uses[index][0]["operators"], json!([op]));
+        assert_eq!(uses[index][0]["ops"], json!([op]));
         assert_eq!(uses[index][0]["query_id"], query_id);
     }
     let hidden = index_usage(&report, &selected, test_policy(owner(), AgentAccess::Stats));
-    assert_eq!(hidden["d"][0]["operators"], json!(["…"]));
+    assert_eq!(hidden["d"][0]["ops"], json!(["…"]));
 }
 
 #[test]
