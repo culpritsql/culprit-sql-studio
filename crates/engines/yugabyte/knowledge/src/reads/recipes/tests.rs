@@ -129,7 +129,7 @@ async fn run(route: Route, session: &mut Session, budget: CollectionBudget) -> R
 }
 
 /// A smaller budget and another object change only the numbers in a statement.
-fn shape(sql: &String) -> String {
+fn shape(sql: &str) -> String {
     let mut shape = String::with_capacity(sql.len());
     for letter in sql.chars() {
         if !letter.is_ascii_digit() {
@@ -150,7 +150,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
             let mut session = Session { probe: server, sent: vec![] };
             let outcome = run(read.route, &mut session, CollectionBudget::default().intersection(&read.limit)).await;
             let declared: BTreeSet<_> = match read.statements(&known) {
-                Ok(row) => row.iter().map(shape).collect(),
+                Ok(row) => row.iter().map(|sql| shape(sql)).collect(),
                 Err(refused) => {
                     let error = outcome.expect_err(read.id);
                     assert_eq!(error.code, refused.code, "{}", read.id);
@@ -158,7 +158,7 @@ async fn every_read_sends_exactly_the_statements_of_its_row() {
                     continue;
                 }
             };
-            let sent: BTreeSet<_> = session.sent.iter().map(shape).collect();
+            let sent: BTreeSet<_> = session.sent.iter().map(|sql| shape(sql)).collect();
             let undeclared: Vec<_> = sent.difference(&declared).collect();
             assert!(undeclared.is_empty(), "{} sends what its row leaves out: {undeclared:#?}", read.id);
             match outcome {

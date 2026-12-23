@@ -603,10 +603,7 @@ fn assert_stats_blocking_prose(blocking: &Value) {
     );
     assert_eq!(explanation["investigation"], t!("view.metadata_queue.investigation"));
     assert_eq!(explanation["verify"], t!("view.metadata_queue.verify"));
-    let published = queue.to_string();
-    for private in ["pending-lock-request"] {
-        assert!(!published.contains(private), "metadata_queue disclosed {private}");
-    }
+    assert!(!queue.to_string().contains("pending-lock-request"), "{queue}");
 }
 
 #[tokio::test]
