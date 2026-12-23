@@ -19,8 +19,7 @@ use culprit_model::{
 
 use super::{
     EvidenceContribution, EvidencePolicy, NoEvidenceContribution, Observation, QueryMeasure, Requirement,
-    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_in,
-    index_catalog_with,
+    ScanEvidenceSource, TableMeasure, assess_in, assess_with, index_catalog_for_table_with, index_catalog_with,
 };
 use crate::test_support::profile;
 
@@ -821,7 +820,10 @@ fn engine_contributions_drive_sharding_settings_applicability_and_per_node_reset
     let base = assemble(fields());
 
     // Sharded engines fail closed when no sharding-verifying contribution is installed.
-    assert_eq!(index_catalog_in(&base, sharded_access), Some(message!("evidence.incomplete_coverage").into()));
+    assert_eq!(
+        index_catalog_with(&base, sharded_access, &NoEvidenceContribution),
+        Some(message!("evidence.incomplete_coverage").into())
+    );
 
     struct ShardedContribution {
         missing_sharding: bool,

@@ -368,25 +368,12 @@ fn storage_evidence<S: ScanEvidenceSource + ?Sized>(s: &S, files: &[FileIo]) -> 
     }
 }
 
-pub fn index_catalog_in<S: ScanEvidenceSource + ?Sized>(s: &S, engine: EngineAccess) -> Option<LocalizedText> {
-    index_catalog_with(s, engine, &NoEvidenceContribution)
-}
-
 pub fn index_catalog_with<S: ScanEvidenceSource + ?Sized>(
     s: &S,
     engine: EngineAccess,
     contribution: &dyn EvidenceContribution<S>,
 ) -> Option<LocalizedText> {
     catalog_of(s, engine, contribution, &|_, _| true)
-}
-
-pub fn index_catalog_for_table_in<S: ScanEvidenceSource + ?Sized>(
-    s: &S,
-    schema: &str,
-    table: &str,
-    engine: EngineAccess,
-) -> Option<LocalizedText> {
-    index_catalog_for_table_with(s, schema, table, engine, &NoEvidenceContribution)
 }
 
 pub fn index_catalog_for_table_with<S: ScanEvidenceSource + ?Sized>(
