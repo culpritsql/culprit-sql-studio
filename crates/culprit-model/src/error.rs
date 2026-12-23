@@ -212,7 +212,13 @@ impl Error {
     /// Record the reason for an auxiliary read failure without copying diagnostic output.
     /// Only a complete, argument-free catalog sentence can stand in for its failure class.
     pub fn summary_message(&self) -> Message {
-        if let Some(ErrorDetail::CollectionStopped(stop)) = self.detail {
+        // A database that is at its limit says more than that the read stopped.
+        let pressure = ErrorDetail::CollectionStopped(crate::error_detail::CollectionStop::Pressure);
+        let at_capacity =
+            self.detail == Some(pressure) && self.diagnostic().is_some_and(|diagnostic| diagnostic.class.is_some());
+        if let Some(ErrorDetail::CollectionStopped(stop)) = self.detail
+            && !at_capacity
+        {
             return stop.message();
         }
         if let Some(message) =

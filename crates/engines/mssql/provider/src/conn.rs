@@ -725,6 +725,12 @@ fn is_authentication_denial(code: u32) -> bool {
     matches!(code, 18456 | 18452 | 18470 | 18486 | 18487 | 18488)
 }
 
+/// The database or its elastic pool has no room for more work, and says so. 40613 isn't one of them: it is about
+/// one database, for example during a failover, and says nothing about the others in the pool.
+fn is_at_capacity(code: u32) -> bool {
+    matches!(code, 10928 | 10929 | 40501 | 49918 | 49919 | 49920)
+}
+
 const DATABASE_LOGIN_DENIED: u32 = 4060;
 
 /// Classify a server rejection while keeping its text local to the operation.
@@ -754,7 +760,7 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
             (ErrorCode::ConnectionFailed, Class::Permission, Some(t!("provider.mssql.error.firewall.hint")))
         }
         40197 => (ErrorCode::ConnectionFailed, Class::Other, Some(t!("provider.mssql.error.unavailable.hint"))),
-        40613 | 40501 | 49918 | 49919 | 49920 => {
+        code if code == 40613 || is_at_capacity(code) => {
             (ErrorCode::ConnectionFailed, Class::Unavailable, Some(t!("provider.mssql.error.unavailable.hint")))
         }
         1222 => (ErrorCode::Timeout, Class::Timeout, Some(t!("provider.mssql.error.lock_timeout.hint"))),
@@ -767,7 +773,11 @@ pub(crate) fn server_error(code: u32, text: String) -> Error {
         _ => (ErrorCode::QueryFailed, Class::Other, None),
     };
     let native_code = Some(culprit_model::error::DatabaseCode::Number(code));
-    let error = Error::database(business_code, class, native_code).attach_native_detail(text);
+    let mut error = Error::database(business_code, class, native_code).attach_native_detail(text);
+    if is_at_capacity(code) {
+        error = error
+            .with_detail(culprit_model::ErrorDetail::CollectionStopped(culprit_protocol::CollectionStop::Pressure));
+    }
     match hint {
         Some(hint) => error.with_hint(hint),
         None => error,

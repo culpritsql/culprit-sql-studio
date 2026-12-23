@@ -1367,6 +1367,11 @@ after a day asks once more, so a right that you grant later is noticed.
 A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
 doesn't start it.
 
+SQL Server can refuse a login or a statement because the database, or its elastic pool, is at its limit: errors 10928,
+10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each
+further refusal, up to 15 minutes. A successful read ends the longer waits; a restart doesn't. Error 40613 is about one
+database that isn't available, so it counts as an ordinary failure.
+
 Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends
 periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds

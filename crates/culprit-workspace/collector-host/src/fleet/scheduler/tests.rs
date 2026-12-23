@@ -203,6 +203,40 @@ fn resource_pressure_holds_the_entire_group_with_bounded_backoff() {
     assert!(scheduler.take(seconds(900)).unwrap().is_some());
 }
 
+/// A pool with two databases next to one database outside any pool, each of them full in turn.
+#[test]
+fn whatever_is_full_waits_alone_and_longer_each_time_until_a_read_succeeds() {
+    for (full, databases) in [("shared", 2), ("separate", 1)] {
+        let mut fleet = inventory();
+        for target in &mut fleet.targets {
+            let budget = &mut target.schedules[0].budget;
+            (budget.statement_timeout_ms, budget.total_timeout_ms, budget.max_queries) = (1_000, 15_000, 12);
+        }
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        let mut attempts = Vec::new();
+        let mut polls = BTreeMap::<_, Vec<_>>::new();
+        for second in 0..2_900 {
+            let Some(work) = scheduler.take(seconds(second)).unwrap() else { continue };
+            let job = scheduled(work);
+            let outcome = if job.resource != full {
+                polls.entry(job.target).or_default().push(second);
+                Outcome::Complete
+            } else {
+                attempts.push(second);
+                if attempts.len() == 7 { Outcome::Complete } else { Outcome::Pressure }
+            };
+            scheduler.finish(seconds(second), outcome).unwrap();
+        }
+        let waits: Vec<_> = attempts.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert_eq!(waits[..6], [60, 120, 240, 480, 900, 900]);
+        assert_eq!(waits[7], 60, "a success ends the longer waits: {waits:?}");
+        assert_eq!(polls.len(), 3 - databases);
+        for times in polls.values() {
+            assert!(times.windows(2).all(|pair| pair[1] - pair[0] <= 75), "{full}: {times:?}");
+        }
+    }
+}
+
 #[test]
 fn database_and_pool_jobs_share_route_admission_but_have_independent_turns_and_checkpoints() {
     let mut inventory = inventory();

@@ -121,6 +121,31 @@ async fn restarting_preserves_pressure_backoff_and_serves_an_independent_resourc
     assert_eq!(periodic_job(again.take(Duration::from_secs(110)).unwrap().unwrap()).target, "fixture");
 }
 
+/// The wait belongs to the assignment it was saved with. Another set of groups never takes it over.
+#[tokio::test]
+async fn a_removed_group_takes_its_wait_with_it() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("fleet");
+    let mut inventory = snapshot_inventory();
+    let mut other = inventory.targets[0].clone();
+    (other.id, other.connection, other.admission_group) = ("other".into(), "other".into(), "other".into());
+    inventory.targets.push(other);
+    let journal = FleetJournal::open(&directory, &inventory, "one").await.unwrap();
+    let mut scheduler = Scheduler::new(&inventory, "one").unwrap();
+    initialize(&journal, &mut scheduler).await;
+    assert_eq!(reserve(&journal, &mut scheduler, 0, 0).await.target, "fixture");
+    complete(&journal, &mut scheduler, 0, 0, Outcome::Pressure).await;
+    let saved = journal.scheduler().await.unwrap().unwrap();
+    drop(journal);
+
+    inventory.targets.remove(0);
+    let error = FleetJournal::open(&directory, &inventory, "one").await.err().unwrap();
+    assert_eq!(error.message, culprit_model::t!("fleet.assignment_changed"));
+    let mut remaining = Scheduler::new(&inventory, "one").unwrap();
+    assert!(remaining.restore(saved, Duration::ZERO, clock(1)).is_err());
+    assert_eq!(periodic_job(remaining.take(Duration::ZERO).unwrap().unwrap()).target, "other");
+}
+
 #[tokio::test]
 async fn failed_job_backoff_and_history_family_cadence_survive_restart() {
     let root = tempfile::tempdir().unwrap();

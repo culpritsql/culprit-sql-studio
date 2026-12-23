@@ -76,18 +76,28 @@ async fn rejected_logins_keep_their_cause_without_fencing_an_unopened_session() 
 /// During a failover or at a limit, SQL Server refuses the login. No statement of ours has been sent by then.
 #[tokio::test]
 async fn a_login_the_server_refuses_for_any_reason_admits_the_next_read() {
-    let codes = [40613, 40501, 40197, 10928, 10929, 17892, 50000];
+    let full = [40501, 10928, 10929, 49918, 49919, 49920];
+    let codes = [&full[..], &[40613, 40197, 17892, 50000]].concat();
+    let answers = codes.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pool = pool(&listener);
     let server = tokio::spawn(async move {
-        for code in codes {
+        for code in answers {
             reply(&mut login(&listener).await, &rejection(code, REJECTION)).await;
         }
     });
+    let unavailable = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, None);
     for code in codes {
         let error = read_error(&pool).await;
         assert_eq!(error.diagnostic().unwrap().native_code(), Some(DatabaseCode::Number(code)));
         assert_eq!(pool.source_shutdown(), SourceShutdown::Quiescent, "{code}");
+        // Only a limit makes the whole pool wait, and then no other statement of the same read may follow.
+        let stop = CollectionStop::from_error(&error);
+        assert_eq!(stop == CollectionStop::Pressure, full.contains(&code), "{code}");
+        if full.contains(&code) {
+            assert!(culprit_mssql_knowledge::session::stops_remaining_reads(&error), "{code}");
+            assert_eq!(error.summary_message(), unavailable.summary_message());
+        }
     }
     server.await.unwrap();
 }

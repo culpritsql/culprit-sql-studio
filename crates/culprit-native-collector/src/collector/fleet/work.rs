@@ -245,6 +245,7 @@ mod tests {
     mod checkpoints;
 
     use culprit_model::{
+        error::DatabaseFailure,
         error_detail::CollectionStop,
         identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
         locate_error,
@@ -281,6 +282,14 @@ mod tests {
                 assert!(matches!(outcome, Outcome::Pressure));
             }
         }
+        let code = Some(culprit_model::error::DatabaseCode::Number(10928));
+        let full = Error::database(ErrorCode::ConnectionFailed, DatabaseFailure::Unavailable, code)
+            .with_detail(ErrorDetail::CollectionStopped(CollectionStop::Pressure));
+        let identity = WorkIdentity { target: "target", connection: "source", schedule: "recipe" };
+        let full = failure_for(identity, FleetWork::Capture, full, None, Some(SourceWorkState::Quiescent)).unwrap();
+        assert!(matches!(full.outcome, Outcome::Pressure));
+        assert_eq!(full.event.status, CollectionStatus::Incomplete(CollectionStop::Pressure));
+        assert_eq!(full.event.diagnostic.unwrap().native_code(), code);
         let unknown = fail(ErrorCode::QueryFailed, Some(SourceWorkState::Quiescent)).unwrap();
         assert!(matches!(unknown.outcome, Outcome::Failed));
     }
