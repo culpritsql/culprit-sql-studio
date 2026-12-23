@@ -269,6 +269,7 @@ fn restore_resources<N>(
                     attempts: saved.attempts,
                     max_reservation,
                     last_reads: LastReads::none_since(now),
+                    polled_last: false,
                 },
             ))
         })

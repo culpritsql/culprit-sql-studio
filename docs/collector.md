@@ -1379,6 +1379,9 @@ SQL Server can refuse a login or a statement because the database, or its elasti
 10929, 40501 and 49918 to 49920. Only that admission group then waits: 60 seconds, and twice as long after each
 further refusal, up to 15 minutes. A successful read ends the longer waits; a restart doesn't. Error 40613 is about one
 database that isn't available, so it counts as an ordinary failure.
+While a group waits like that, polls and all other reads take turns, and a restart begins with a poll. So after a pool
+was full for a long time, its first poll can take two waits, about 30 minutes: one until the next read, and one more if
+that read was refused because the login lacks a right. Such a refusal doesn't show that the pool has room again.
 
 Inspect missed-work metrics and qualify the combined workload before adding targets or shortening periods. For a single
 Azure SQL database the example targets 60 seconds between activity and deadlock polls. The planner extends

@@ -191,6 +191,15 @@ struct ResourceAdmission {
     attempts: u64,
     max_reservation: Duration,
     last_reads: LastReads,
+    /// Whether the last turn went to a poll. A restart begins with one.
+    polled_last: bool,
+}
+impl ResourceAdmission {
+    /// None while the pool owes nobody a turn. After it was full it rests longer than a read may wait, so every read but
+    /// a poll would be owed one. Those that are refused would then take each turn, and no poll could end the rest.
+    fn owed(&self) -> Option<&LastReads> {
+        (self.pressure_failures == 0 || self.polled_last).then_some(&self.last_reads)
+    }
 }
 /// A read that could start now, if there is room for it.
 pub enum Due<'a, N> {
@@ -448,14 +457,13 @@ impl<N: Clone + Eq> Scheduler<N> {
         }
         pending.protected_deadline = catalog::deadline(&pending.job.schedule, pending.due)?;
         let schedule = &pending.job.schedule;
+        let is_poll = ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident;
         let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
-        if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident
-            && self.is_taking_turn(&pending.job.resource, now)
-        {
+        if is_poll && self.is_taking_turn(&pending.job.resource, now) {
             spacing.batch = ScheduleClass::poll_gap();
         }
         let reservation = native_reservation(&schedule.budget);
-        let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation)?;
+        let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation, is_poll)?;
         if !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
             resource.last_reads.record(schedule, now.saturating_sub(elapsed));
         }
@@ -541,6 +549,7 @@ impl<N: Clone + Eq> Scheduler<N> {
         outcome: OutcomeKind,
         spacing: cadence::Spacing,
         reservation: Duration,
+        is_poll: bool,
     ) -> Result<ResourceAdmission> {
         let mut resource = self.resources.get(key).cloned().ok_or_else(|| locate_error!(state_failed()))?;
         resource.attempts = resource.attempts.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
@@ -549,6 +558,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             outcome,
             OutcomeKind::Skipped { .. } | OutcomeKind::NotStarted | OutcomeKind::NoRoom | OutcomeKind::Withheld
         ) {
+            resource.polled_last = is_poll;
             let poll_delay = match outcome {
                 OutcomeKind::Pressure => {
                     resource.pressure_failures = resource.pressure_failures.saturating_add(1);

@@ -1,8 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ScheduleClass,
-    ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
+    BTreeMap, CollectionBudget, Duration, FleetSchedule, FocusedJob, NextBatch, RESOURCE_GAP, ResourceAdmission,
+    ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler, native_reservation,
 };
 use std::cmp::Ordering;
 
@@ -246,17 +246,17 @@ impl<N: Clone + Eq> Scheduler<N> {
     /// While a read is about to go before the polls, they don't extend the rest before it. Otherwise costly polls could
     /// put it off for ever.
     pub(super) fn is_taking_turn(&self, resource: &str, now: Duration) -> bool {
-        let Some(pool) = self.resources.get(resource) else { return false };
+        let Some(last) = self.resources.get(resource).and_then(ResourceAdmission::owed) else { return false };
         self.jobs
             .iter()
             .filter(|job| job.job.resource == resource && job.due <= now)
-            .any(|job| pool.last_reads.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
+            .any(|job| last.goes_before_polls_at(&job.job.schedule).is_some_and(|at| at <= now))
     }
 
     pub(super) fn periodic_deadlines(&self) -> PeriodicDeadlines<'_> {
         let mut deadlines = PeriodicDeadlines::default();
         for (resource, pool) in &self.resources {
-            deadlines.last_reads.insert(resource, pool.last_reads);
+            deadlines.last_reads.extend(pool.owed().map(|last| (resource.as_str(), *last)));
         }
         for pending in self.jobs.iter().filter(|pending| !self.held.contains(&pending.job.resource)) {
             let due = self.periodic_ready_at(pending).max(pending.protected_deadline);

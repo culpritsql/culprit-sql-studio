@@ -926,6 +926,7 @@ fn restore_rejects_unknown_route_duplicate_episode_and_unmatched_admitted_marker
 
 mod catalogs;
 mod first_followups;
+mod full_pool;
 
 #[test]
 fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_history() {

@@ -387,6 +387,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             kind,
             cadence::Spacing::focused(&pending.job.budget, self.elapsed(now)?, cost),
             native_reservation(&pending.job.budget),
+            false,
         )?;
         Ok(FocusCompletion { pending, resource, family })
     }
