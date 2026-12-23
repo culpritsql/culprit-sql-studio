@@ -1565,7 +1565,6 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "crates/culprit-collector/src/journal_open.rs").write_text(
                 'pub(crate) const CAPTURE_JOURNAL_FILENAME: &str = "journal.sqlite3";\n'
                 'pub(crate) const DELIVERY_JOURNAL_FILENAME: &str = "delivery.sqlite3";\n'
-                'pub(crate) const RECOVERY_JOURNAL_FILENAME: &str = "recovery.sqlite3";\n'
                 'pub(crate) const SCHEDULE_JOURNAL_FILENAME: &str = "schedule.sqlite3";\n'
                 'const TARGET: &str = "sqlite";\n'
             )
@@ -1575,7 +1574,7 @@ class FinalArchitectureTests(unittest.TestCase):
             collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
             evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
             self.assertEqual(sorted(site.rsplit("/", 1)[1] for site in collector),
-                             ["journal_open.rs:5 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
+                             ["journal_open.rs:4 sqlite", "lib.rs:2 sqlite", "lib.rs:3 Sqlite",
                               "lib.rs:4 sqlite", "lib.rs:5 sqlite", "lib.rs:8 SQLITE", "lib.rs:9 sqlite"])
             self.assertEqual(len(evidence), len(collector) + 4)
 
@@ -2294,7 +2293,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 integration.unlink()
 
     def test_collector_host_module_cycles_fail_closed(self):
-        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "file_store", "object_store")
+        modules = (*BOUNDARIES.COLLECTOR_BINDING_CYCLE_MODULES, "object_store")
         base = "crates/culprit-workspace/collector-host"
         self.write(f"{base}/Cargo.toml", '[package]\nname = "culprit-collector-host"\n')
         lib = self.write(
@@ -2400,10 +2399,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "".join(
                 f"pub mod {name};\n"
                 for name in modules
-                if name != "file_store"
+                if name != "object_store"
             )
         )
-        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: file_store"):
+        with self.assertRaisesRegex(RuntimeError, r"missing tracked production module\(s\) for cycle check: object_store"):
             BOUNDARIES.collector_host_module_edges(self.root, BOUNDARIES.RustSources(self.root, strict=True))
 
     def test_collector_bindings_do_not_recreate_cycles_or_the_host_repository(self):

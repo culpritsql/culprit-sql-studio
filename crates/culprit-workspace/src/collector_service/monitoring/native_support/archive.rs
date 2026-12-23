@@ -2,12 +2,13 @@
 
 use super::*;
 use crate::collector::delivery::{
-    file_store::{FileOwnership, FileRecoveryStore},
+    object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::stage_and_commit,
 };
 use culprit_core::evidence::RecoveryRecords;
 use culprit_evidence::analytical::catalog::LogicalCatalog;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::limits::{OperationGuard, OperationHandle};
 use culprit_model::{error::Result, error_detail::DeliveryProblem};
 use culprit_protocol::settings::SettingObservation;
@@ -19,8 +20,8 @@ const MAX_ARCHIVE_ROWS: usize = 10_000;
 const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(in crate::collector_service::monitoring) struct NativeArchive {
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     head: Option<String>,
     _guard: OperationGuard,
@@ -55,7 +56,8 @@ impl NativeArchive {
             "file:owned-native-proof".into(),
             schema.digest().into(),
         )?;
-        let store = FileRecoveryStore::create(&directory.join("raw-evidence"), contract.clone())?;
+        let store =
+            ObjectRecoveryStore::create(FileObjects::at(&directory.join("raw-evidence")), contract.clone()).await?;
         operation.check()?;
         case::require_active(cancellation)?;
         let owner = case::admitted(cancellation, store.acquire()).await?;
@@ -114,11 +116,9 @@ impl NativeArchive {
             .checked_add(selected_rows)
             .filter(|rows| *rows <= MAX_ARCHIVE_ROWS)
             .ok_or_else(|| DeliveryProblem::Capacity.error())?;
-        let committed = case::admitted(
-            cancellation,
-            stage_and_commit(&self.store, self.owner.fence(), self.head.as_deref(), &prepared),
-        )
-        .await?;
+        let committed =
+            case::admitted(cancellation, stage_and_commit(&self.store, &self.owner, self.head.as_deref(), &prepared))
+                .await?;
         self.head = Some(committed.manifest().range_id.clone());
         let manifest = committed.manifest();
         let original = DiagnosticCaptureRef {

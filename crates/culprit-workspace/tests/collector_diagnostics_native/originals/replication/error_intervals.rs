@@ -14,7 +14,10 @@ use culprit_model::{
     plan::digest,
 };
 use culprit_protocol::{DiagnosticEvidenceRef, DiagnosticLifecycle, SourcePartition, collector_fleet::ActivityPolicy};
-use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+use culprit_workspace::collector::delivery::{
+    object_store::{ObjectRecoveryStore, files::FileObjects},
+    recovery::RecoveryStore,
+};
 
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
@@ -173,15 +176,15 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
     let dir = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:subscription-errors".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&dir.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&dir.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let mut captures = vec![];
     for (second, count, member) in [(0, 15, "a"), (2, 16, "a"), (4, 16, "a"), (6, 95, "b")] {
         let capture = harness.capture(errors(PostgresReplicationError::Apply, second, count, member)).await;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &capture)
-            .await;
+        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
         captures.push(capture);
     }
     for (index, capture) in captures.iter().enumerate() {
@@ -202,8 +205,7 @@ async fn scheduled_subscription_errors_are_pinned_reported_once_and_read_back_fr
         assert_eq!(harness.work(1).await, 1);
         let derived=harness.outbox.status(40,None).await.unwrap().entries.into_iter()
             .find(|entry| matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent,..} if parent.capture == *capture)).unwrap().capture;
-        super::super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived)
-            .await;
+        super::super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
         let heads = store.diagnostic_heads(None, 10).await.unwrap();
         let restored = culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(
             &store,

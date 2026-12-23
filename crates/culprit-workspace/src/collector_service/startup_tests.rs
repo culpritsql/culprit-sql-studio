@@ -3,7 +3,7 @@ use super::*;
 use crate::collector::capture;
 use crate::collector::capture::SourceFactory;
 use crate::collector::delivery::evidence::PreparedRange;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::diagnostics::{DiagnosticPolicies, drain_pending as drain_diagnostics};
 use crate::collector::outbox::DiagnosticUpdate;
@@ -90,7 +90,7 @@ async fn capture_frame(outbox: &mut Outbox, frame: NativeFrame) -> CollectionMan
     result
 }
 async fn archive(
-    store: &FileRecoveryStore,
+    store: &ObjectRecoveryStore,
     fence: &Fence,
     outbox: &Outbox,
     capture: &CaptureIdentity,
@@ -124,17 +124,18 @@ fn inventory() -> FleetInventory {
 async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_without_saved_route_or_credentials() {
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "alpha".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let original_path = root.path().join("lost-outbox");
     let mut original =
         Outbox::create_remote(crate::capture_fixture_roster(), &original_path, OutboxLimits::default(), store.id())
             .unwrap();
     original.recover().await.unwrap();
-    original.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    original.begin_remote_epoch(&owner, 0).await.unwrap();
     let (source, rows) = crate::capture_fixtures::activity::activity_evidence_cases().remove(0);
     let first = capture_frame(&mut original, NativeFrame { source: source.clone(), rows }).await;
-    archive(&store, owner.fence(), &original, &first.capture, &contract).await;
+    archive(&store, &owner, &original, &first.capture, &contract).await;
     let input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let facts = input
         .rows
@@ -168,7 +169,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
         )
         .await
         .unwrap();
-    archive(&store, owner.fence(), &original, &derived, &contract).await;
+    archive(&store, &owner, &original, &derived, &contract).await;
     let mut empty = source.clone();
     let SourceObservation::Activity { snapshot: frame, header: None, scope: None } = &mut empty.observation else {
         panic!()
@@ -180,7 +181,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     frame.observations = 0;
     frame.coverage = StateSourceCoverage::collected(empty.source.clone(), 0);
     let second = capture_frame(&mut original, NativeFrame { source: empty.clone(), rows: vec![] }).await;
-    archive(&store, owner.fence(), &original, &second.capture, &contract).await;
+    archive(&store, &owner, &original, &second.capture, &contract).await;
     drop(original);
     drop(owner);
     std::fs::remove_dir_all(original_path).unwrap();
@@ -209,7 +210,7 @@ async fn cold_start_restores_full_checkpoint_then_only_owed_native_inputs_withou
     assert_eq!(pending.checkpoint, Some(checkpoint));
     assert!(pending.rows.is_empty(), "a genuine captured empty batch retains its original receipt");
     assert!(!root.path().join("workspace").exists());
-    restored.begin_diagnostic_epoch(owner.fence(), high).await.unwrap();
+    restored.begin_diagnostic_epoch(&owner, high).await.unwrap();
     let policies = DiagnosticPolicies::from_inventory(&inventory(), "alpha").unwrap();
     drain_diagnostics(&mut restored, &policies, &CancellationToken::new(), Some(&store)).await.unwrap();
     assert!(restored.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().is_none());

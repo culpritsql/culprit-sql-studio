@@ -2,7 +2,7 @@ use super::*;
 use crate::collector::analytical::sink::AnalyticalSink;
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::delivery::sink::DeliveryAttempt;
 use crate::collector::delivery::sink::VerificationBudget;
@@ -125,7 +125,9 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "fixture:informational".into(), catalog.digest().into())
             .unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let path = root.path().join("outbox");
     let mut outbox = Outbox::create_remote(
@@ -136,7 +138,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let (source, records) = crate::capture_fixtures::informational::informational_query_evidence();
     let manifest = capture(&mut outbox, records.clone()).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
@@ -159,7 +161,7 @@ async fn unresolved_rows_survive_real_capture_restart_commit_readback_and_commit
     let prepared = delivery.prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
     assert_eq!(prepared.manifest().capture_manifest_sha256, digest(&sealed));
     assert_eq!(prepared.manifest().reference_coverage, manifest.references);
-    let committed = stage_and_commit(store.as_ref(), owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(store.as_ref(), &owner, None, &prepared).await.unwrap();
     let original = store.load(&committed.manifest().range_id).await.unwrap();
     assert_eq!(original, *prepared.manifest());
     assert_eq!(store.captured_range(&native_range).await.unwrap(), Some(manifest.capture.clone()));

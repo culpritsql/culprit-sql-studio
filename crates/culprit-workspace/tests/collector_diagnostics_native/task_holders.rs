@@ -15,7 +15,7 @@ use culprit_protocol::{
 };
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use culprit_workspace::collector::delivery::recovery::RecoveryStore;
 use tokio_util::sync::CancellationToken;
 
@@ -259,20 +259,20 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
         digest(b"paired-task-recovery-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut hot = Harness::with_recovery_store(Some(store.id())).await;
-    hot.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    hot.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let scenario = Scenario::with_harness(hot, PageTaskHolderCase::QualifiedBoth).await;
     let parent = scenario.original.parent.clone();
     let page = scenario.page.parent.clone();
-    super::recovery::archive_capture(&scenario.harness.outbox, &store, owner.fence(), &contract, &parent.capture).await;
+    super::recovery::archive_capture(&scenario.harness.outbox, &store, &owner, &contract, &parent.capture).await;
     let derived = scenario.harness.outbox.status(50,None).await.unwrap().entries.into_iter()
         .find(|entry|matches!(&entry.request.selection,CollectionSelection::Diagnostics{parent:input,..} if input==&parent)).unwrap().capture;
-    super::recovery::archive_capture(&scenario.harness.outbox, &store, owner.fence(), &contract, &derived).await;
+    super::recovery::archive_capture(&scenario.harness.outbox, &store, &owner, &contract, &derived).await;
     let native =
-        super::recovery::archive_capture(&scenario.harness.outbox, &store, owner.fence(), &contract, &page.capture)
-            .await;
+        super::recovery::archive_capture(&scenario.harness.outbox, &store, &owner, &contract, &page.capture).await;
     let pending = store.pending_diagnostic_inputs(None, 10).await.unwrap();
     assert!(pending.ranges.iter().any(|range| range.capture == page.capture));
     let heads = store.diagnostic_heads(None, 10).await.unwrap();
@@ -291,7 +291,7 @@ async fn cold_pending_population_recovers_its_manifest_named_original_without_a_
         )
         .await
         .unwrap();
-    cold.outbox.begin_diagnostic_epoch(owner.fence(), pending.high_sequence).await.unwrap();
+    cold.outbox.begin_diagnostic_epoch(&owner, pending.high_sequence).await.unwrap();
     assert_eq!(
         analyze_pending(&mut cold.outbox, &cold.policies, &CancellationToken::new(), 1, Some(&store)).await.unwrap(),
         1

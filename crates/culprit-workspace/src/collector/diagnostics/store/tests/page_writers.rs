@@ -533,7 +533,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     use crate::collector::{
         delivery::{
             diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
-            file_store::FileRecoveryStore,
+            object_store::{ObjectRecoveryStore, files::FileObjects},
         },
         outbox::Outbox,
     };
@@ -541,7 +541,8 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:writer-archive".into(), digest(b"writer-native-schema"))
             .unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut files = Files::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -551,7 +552,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     )
     .unwrap();
     files.recover().unwrap();
-    files.begin_remote_epoch(owner.fence(), 0).unwrap();
+    files.begin_remote_epoch(&owner, 0).unwrap();
     let mut fixture = WriterInvestigation::from_files(root, files);
     let writer = fixture.native();
     let mut entries = fixture.files.status(20, None).unwrap().entries;
@@ -559,7 +560,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     for entry in entries {
         let prepared = fixture.files.prepare_delivery(&entry.capture.observation_id, contract.clone(), vec![]).unwrap();
         let head = store.checkpoint_head().await.unwrap();
-        stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, head.as_deref(), &prepared).await.unwrap();
     }
     let mut cold = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -575,9 +576,7 @@ async fn cold_recovery_caches_the_focused_page_and_original_roster_without_resur
     cold.restore_diagnostic_input("fixture", load_diagnostic_input(&store, &manifest.range_id).await.unwrap(), &store)
         .await
         .unwrap();
-    cold.begin_diagnostic_epoch(owner.fence(), writer.revision.as_ref().unwrap().sequence.parse().unwrap())
-        .await
-        .unwrap();
+    cold.begin_diagnostic_epoch(&owner, writer.revision.as_ref().unwrap().sequence.parse().unwrap()).await.unwrap();
     for reference in fixture.intent.focus.references() {
         assert!(
             cold.diagnostic_evidence(reference).await.is_err(),

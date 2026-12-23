@@ -1,7 +1,7 @@
 //! The retained middle basis must survive old archive pins and later native Activity revisions.
 
 use super::*;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::fleet::investigations::tests::source_reads::recovery::archive_ready;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_model::{error_detail::OutboxProblem, plan::digest};
@@ -29,9 +29,10 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
         digest(b"retained-middle-basis-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut runtime = prepared_with_fence(true, Some(owner.fence())).await;
+    let mut runtime = prepared_with_fence(true, Some(&owner)).await;
     let before = episode(&runtime).await;
     let basis = before
         .source_reads
@@ -82,7 +83,7 @@ async fn middle_basis_prerequisite_and_answer_refs_remain_known_after_archive_ev
         assert!(pinned, "current head must retain exact stage reference {reference:?}");
     }
     drop(pins);
-    let archived = archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
     let mut evicted = std::collections::BTreeSet::new();
     for reference in &all {
         if evicted.insert(reference.capture.observation_id.clone()) {

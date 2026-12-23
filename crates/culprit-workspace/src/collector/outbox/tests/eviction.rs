@@ -1,8 +1,8 @@
 use super::*;
-use crate::collector::delivery::file_store::FileOwnership;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::*;
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -14,11 +14,9 @@ use culprit_protocol::{
     SourcePartition, SourceShutdown, SourceWorkState, TelemetryStream,
 };
 
-pub(in crate::collector::outbox) async fn remote_box(
-    root: &Path,
-) -> (FileRecoveryStore, FileOwnership, Contract, Outbox) {
+pub(in crate::collector::outbox) async fn remote_box(root: &Path) -> (ObjectRecoveryStore, Fence, Contract, Outbox) {
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.join("recovery"), contract.clone()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root.join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -28,7 +26,7 @@ pub(in crate::collector::outbox) async fn remote_box(
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     (store, owner, contract, outbox)
 }
 
@@ -39,7 +37,7 @@ async fn failure_after_unlink_resumes_from_durable_intent_without_clearing_sourc
     let manifest = complete(&mut outbox).await;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&manifest.capture.observation_id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     journal_fault(
         &outbox,
         "CREATE TRIGGER fail_evict BEFORE DELETE ON captures BEGIN SELECT RAISE(FAIL,'test-stop'); END",
@@ -67,14 +65,14 @@ async fn wrong_recovery_store_and_unconfirmed_work_never_authorize_deletion() {
     let manifest = complete(&mut outbox).await;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    let other = FileRecoveryStore::create(&root.path().join("other"), contract).unwrap();
+    let other = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("other")), contract).await.unwrap();
     let other_owner = other.acquire().await.unwrap();
-    let foreign = stage_and_commit(&other, other_owner.fence(), None, &prepared).await.unwrap();
+    let foreign = stage_and_commit(&other, &other_owner, None, &prepared).await.unwrap();
     assert_eq!(
         delivery.evict(&foreign).await.err().unwrap().detail,
         Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::DestinationChanged))
     );
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     journal_fault(&outbox, r#"UPDATE captures SET source_work='"unconfirmed"'"#).await;
     assert_eq!(kind(&delivery.evict(&committed).await.err().unwrap()), OutboxProblem::SourceUnconfirmed);
     assert!(root.path().join("outbox/captures").join(&manifest.capture.observation_id).exists());
@@ -172,7 +170,7 @@ async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_ar
     let first = empty_activity(&mut outbox, "2020-01-01T06:00:00Z").await;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&first.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    let native = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let native = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert!(!delivery.evict(&native).await.unwrap());
     delivery.mark_archived(&native).await.unwrap();
     assert!(delivery.next_eviction().await.unwrap().is_none());
@@ -182,8 +180,7 @@ async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_ar
         .await
         .unwrap();
     let prepared = delivery.prepare(&derived.observation_id, contract.clone(), vec![]).await.unwrap();
-    let checkpoint =
-        stage_and_commit(&store, owner.fence(), Some(&native.manifest().range_id), &prepared).await.unwrap();
+    let checkpoint = stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     assert!(!delivery.evict(&checkpoint).await.unwrap());
     delivery.mark_archived(&checkpoint).await.unwrap();
     let candidate = delivery.next_eviction().await.unwrap().unwrap();
@@ -202,7 +199,7 @@ async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_ar
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
         &*store,
         &sink,
-        owner.fence().clone(),
+        owner.clone(),
         contract,
         Default::default(),
     )
@@ -221,7 +218,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
     let id = &first.capture.observation_id;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert_eq!(delivery.next_archive().await.unwrap().as_ref(), Some(id));
     delivery.mark_archived(&committed).await.unwrap();
     assert!(delivery.next_archive().await.unwrap().is_none());
@@ -237,7 +234,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
     delivery.mark_archived(&committed).await.unwrap();
     drop(owner);
     let owner = store.acquire().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 1).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 1).await.unwrap();
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let derived = outbox
         .commit_diagnostics(input.clone(), super::restored_diagnostics::pending_update(&input, "initial"))
@@ -245,8 +242,7 @@ async fn archived_baseline_markers_survive_restart_and_do_not_rearchive_the_prot
         .unwrap();
     let prepared =
         delivery.prepare(&derived.observation_id, committed.manifest().contract.clone(), vec![]).await.unwrap();
-    let checkpoint =
-        stage_and_commit(&store, owner.fence(), Some(&committed.manifest().range_id), &prepared).await.unwrap();
+    let checkpoint = stage_and_commit(&store, &owner, Some(&committed.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&checkpoint).await.unwrap();
     assert!(delivery.evict(&committed).await.unwrap());
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
@@ -259,7 +255,7 @@ async fn an_archive_handoff_interrupted_after_the_marker_keeps_its_commit_and_fi
     let first = complete(&mut outbox).await;
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&first.capture.observation_id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     journal_fault(
         &outbox,
         "CREATE TRIGGER fail_archive_evict BEFORE DELETE ON captures BEGIN SELECT RAISE(FAIL,'test-stop'); END",
@@ -289,7 +285,7 @@ async fn one_archive_acknowledgement_reuses_its_canonical_audit_before_durable_e
     let (store, owner, contract, mut outbox) = remote_box(root.path()).await;
     let manifest = complete(&mut outbox).await;
     let prepared = outbox.delivery().prepare(&manifest.capture.observation_id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let count = outbox
         .files
         .run(|| {
@@ -317,7 +313,7 @@ async fn archive_acknowledgement_and_independent_eviction_both_refuse_changed_ca
         let manifest = complete(&mut outbox).await;
         let delivery = outbox.delivery();
         let prepared = delivery.prepare(&manifest.capture.observation_id, contract, vec![]).await.unwrap();
-        let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         let directory = root.path().join("outbox/captures").join(&manifest.capture.observation_id);
         let path = directory.join(TelemetryStream::QueryRuntime.file_name());
         let original = std::fs::read_to_string(&path).unwrap();

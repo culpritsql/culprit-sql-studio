@@ -3,7 +3,7 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::fleet::FleetJournal;
@@ -168,11 +168,12 @@ async fn sealed_result_can_use_the_authenticated_restored_basis_without_local_fi
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
             .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(owner.fence())).await).await;
+    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     let (result, basis, _) = sealed_source_read(&mut runtime).await;
-    let archived = archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
     let restored = load_diagnostic_input(&store, &archived[&basis].manifest().range_id).await.unwrap();
     let root = runtime.fixture._directory.path().join("outbox");
     drop(runtime.fixture.outbox);
@@ -287,16 +288,17 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let contract =
         Contract::new("pipeline".into(), "one".into(), "file:source-read".into(), digest(b"source-read-schema"))
             .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(owner.fence())).await).await;
+    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     let original = gateway_answer(&mut runtime).await;
     assert!(runtime.enroll().await);
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
     let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!() };
     let before = runtime.native_calls();
-    let archived = archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
     let result_range = &archived[&capture.capture.observation_id].manifest().range_id;
     let heads = store.diagnostic_heads(None, 10).await.unwrap();
     assert_eq!(heads.heads.len(), 1);
@@ -313,7 +315,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
     let recovered = load_diagnostic_input(&store, result_range).await.unwrap();
     cold.restore_diagnostic_input("saved-source", recovered, &store).await.unwrap();
     let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
-    cold.begin_diagnostic_epoch(owner.fence(), high_sequence).await.unwrap();
+    cold.begin_diagnostic_epoch(&owner, high_sequence).await.unwrap();
     let policies = runtime.policies();
     assert_eq!(analyze_pending(&mut cold, &policies, &CancellationToken::new(), 10, Some(&store)).await.unwrap(), 1);
     let input = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
@@ -331,7 +333,7 @@ async fn cold_pending_control_replays_exact_original_and_gateway_proofs_with_no_
 
 pub(in crate::collector::fleet::investigations::tests) async fn archive_ready(
     runtime: &mut Runtime,
-    store: &FileRecoveryStore,
+    store: &ObjectRecoveryStore,
     fence: &Fence,
     contract: &Contract,
 ) -> std::collections::BTreeMap<String, CommittedRange> {
@@ -364,9 +366,10 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
         digest(b"source-read-retirement-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(owner.fence())).await).await;
+    let mut runtime = Runtime::from_fixture(fixture_with_fence(Some(&owner)).await).await;
     gateway_answer(&mut runtime).await;
     runtime.complete_empty_baseline().await;
     assert!(runtime.enroll().await);
@@ -383,7 +386,7 @@ async fn archived_quiet_result_releases_its_one_capture_pin_and_charge_after_his
     assert!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap().is_empty());
     // A later genuine quiet baseline advances the working-set head; immutable history retains the answer.
     runtime.complete_empty_baseline().await;
-    let archived = archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let archived = archive_ready(&mut runtime, &store, &owner, &contract).await;
     let result = &archived[&capture.capture.observation_id];
     assert!(runtime.fixture.outbox.delivery().evict(result).await.unwrap());
     assert_eq!(

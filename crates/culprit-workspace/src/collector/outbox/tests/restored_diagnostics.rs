@@ -87,7 +87,7 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
         partition.clone(),
     )
     .await;
-    archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let first = checkpoint(&store).await;
     assert_eq!(first.checkpoint().episodes.len(), 1);
     let prior = first.checkpoint().episodes[0].clone();
@@ -117,7 +117,7 @@ async fn volume_loss_restores_native_episode_history_and_a_complete_empty_succes
     let restored = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap();
     assert_eq!(restored.checkpoints[0].episodes[0], prior);
     super::eviction::activity_in_partition(&mut original, "2020-01-01T06:01:00Z", None, partition).await;
-    archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut original, &store, &owner, &contract).await;
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
     let episode = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints[0]
         .episodes[0]
@@ -135,7 +135,7 @@ async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
-    archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &root.path().join("replacement"),
@@ -147,7 +147,7 @@ async fn interrupted_checkpoint_installation_keeps_the_previous_working_set_and_
     outbox.restore_diagnostics(checkpoint(&store).await).await.unwrap();
     let before = outbox.diagnostic_checkpoints(DIAGNOSTIC_CONTROLLER_VERSION, None, 10).await.unwrap().checkpoints;
     super::eviction::activity(&mut original, "2020-01-01T06:01:00Z", None).await;
-    archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut original, &store, &owner, &contract).await;
     journal_fault(
         &outbox,
         "CREATE TRIGGER fail_head BEFORE UPDATE ON diagnostic_heads BEGIN SELECT RAISE(ABORT,'test-stop'); END",
@@ -170,7 +170,7 @@ async fn exact_checkpoint_identity_complete_object_eof_and_restored_input_checks
     let root = tempfile::tempdir().unwrap();
     let (store, owner, contract, mut original) = super::eviction::remote_box(root.path()).await;
     let native = super::eviction::activity(&mut original, "2020-01-01T06:00:00Z", Some(observation())).await;
-    let committed = archive_input_and_update(&mut original, &store, owner.fence(), &contract).await;
+    let committed = archive_input_and_update(&mut original, &store, &owner, &contract).await;
     let head = store.diagnostic_heads(None, 1).await.unwrap().heads.remove(0);
     let mut wrong = head.clone();
     wrong.manifest_digest = digest(b"wrong");
@@ -225,12 +225,12 @@ async fn volume_loss_preserves_uncertain_signal_without_freshening_last_positive
         }],
     });
     super::eviction::activity(&mut outbox, "2020-01-01T06:00:00Z", Some(row.clone())).await;
-    archive_input_and_update(&mut outbox, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut outbox, &store, &owner, &contract).await;
     let previous = checkpoint(&store).await.checkpoint().episodes.clone();
     assert_eq!(previous.len(), 1);
     row.blocking_status = ActivityBlockingStatus::Unknown;
     super::eviction::activity(&mut outbox, "2020-01-01T06:00:01Z", Some(row)).await;
-    archive_input_and_update(&mut outbox, &store, owner.fence(), &contract).await;
+    archive_input_and_update(&mut outbox, &store, &owner, &contract).await;
     let recovered = checkpoint(&store).await;
     let next = &recovered.checkpoint().episodes[0];
     assert_eq!(next.lifecycle, DiagnosticLifecycle::Uncertain);
@@ -271,7 +271,7 @@ async fn evicted_activity_keeps_local_route_authority_until_its_diagnostic_input
     .await;
     let input = outbox.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
     let reference = input.rows[0].reference.clone();
-    let checkpoint = archive_input_and_update(&mut outbox, &store, owner.fence(), &contract).await;
+    let checkpoint = archive_input_and_update(&mut outbox, &store, &owner, &contract).await;
     let range = store.capture_manifest(&native.capture).await.unwrap();
     let original = reopen(&store, &range.range_id).await.unwrap();
     let delivery = outbox.delivery();

@@ -2,8 +2,8 @@ use super::restore::*;
 use crate::collector::delivery::{
     driver::{DeliveryDriver, DeliveryPolicy},
     file_sink::FileTelemetrySink,
-    file_store::FileRecoveryStore,
     journal::DeliveryJournal,
+    object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::{RecoveryStore, stage_and_commit},
     tests::{contract, prepared, problem},
 };
@@ -16,13 +16,15 @@ use std::sync::Arc;
 async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_local_state_is_lost() {
     let remote = tempfile::TempDir::new().unwrap();
     let original = tempfile::TempDir::new().unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&remote.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&remote.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let first = prepared(original.path(), 1);
     let id = first.manifest().range_id.clone();
-    stage_and_commit(&*store, owner.fence(), None, &first).await.unwrap();
+    stage_and_commit(&*store, &owner, None, &first).await.unwrap();
     let second = prepared(original.path(), 2);
-    stage_and_commit(&*store, owner.fence(), Some(&id), &second).await.unwrap();
+    stage_and_commit(&*store, &owner, Some(&id), &second).await.unwrap();
     drop(first);
     drop(second);
     drop(original);
@@ -43,7 +45,7 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     let mut driver = DeliveryDriver::new(&mut journal, &*store, &sink, &mut capabilities, policy).unwrap();
     let mut now = 0;
     for _ in 0..10 {
-        let status = driver.step(&id, owner.fence(), now).await.unwrap();
+        let status = driver.step(&id, &owner, now).await.unwrap();
         if status.phase == DeliveryPhase::Retired {
             break;
         }
@@ -62,8 +64,8 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
 #[tokio::test]
 async fn a_different_recovery_namespace_cannot_adopt_existing_delivery_backlog() {
     let root = tempfile::TempDir::new().unwrap();
-    let first = FileRecoveryStore::create(&root.path().join("first"), contract()).unwrap();
-    let second = FileRecoveryStore::create(&root.path().join("second"), contract()).unwrap();
+    let first = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("first")), contract()).await.unwrap();
+    let second = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("second")), contract()).await.unwrap();
     let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
     restore_page(&journal, &first, None, 1).await.unwrap();
     drop(journal);
@@ -77,12 +79,14 @@ async fn a_different_recovery_namespace_cannot_adopt_existing_delivery_backlog()
 #[tokio::test]
 async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_source_receipts() {
     let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let first = prepared(root.path(), 1);
-    let range = stage_and_commit(&*store, owner.fence(), None, &first).await.unwrap();
+    let range = stage_and_commit(&*store, &owner, None, &first).await.unwrap();
     let second = prepared(root.path(), 2);
-    stage_and_commit(&*store, owner.fence(), Some(&range.manifest().range_id), &second).await.unwrap();
+    stage_and_commit(&*store, &owner, Some(&range.manifest().range_id), &second).await.unwrap();
     let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
     use crate::collector::delivery::sink::*;
     assert!(read_publication(&sink, &range).await.is_err());
@@ -91,9 +95,9 @@ async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_sourc
     let verified = verify(&sink, &range, VerificationBudget::default()).await.unwrap();
     sink.publish(&verified, &attempt).await.unwrap();
     let publication = read_publication(&sink, &range).await.unwrap();
-    store.retire(owner.fence(), &publication).await.unwrap();
+    store.retire(&owner, &publication).await.unwrap();
     drop(owner);
-    let store = FileRecoveryStore::open(&root.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     let page = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(page.ranges.len(), 1);
     assert_eq!(page.ranges[0], *second.manifest());

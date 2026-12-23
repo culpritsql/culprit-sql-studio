@@ -34,7 +34,7 @@ async fn enrolled_question(fence: &Fence, history: bool) -> (Runtime, Diagnostic
 async fn archived_cost(
     runtime: &mut Runtime,
     intent: &DiagnosticInvestigationIntent,
-    store: &FileRecoveryStore,
+    store: &ObjectRecoveryStore,
     fence: &Fence,
     contract: &Contract,
 ) -> CommittedRange {
@@ -56,12 +56,14 @@ async fn focused_and_history_cost_evidence_survives_restart_until_the_exact_queu
             digest(b"qualification-retention-schema"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
-        let (mut runtime, intent) = enrolled_question(owner.fence(), history).await;
+        let (mut runtime, intent) = enrolled_question(&owner, history).await;
         let before = runtime.native_calls();
         runtime.fixture.outbox.pin_investigation_parent(&intent).await.unwrap();
-        let cost = archived_cost(&mut runtime, &intent, &store, owner.fence(), &contract).await;
+        let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;
         let key = intent.key().unwrap();
         let mut runtime = restart(runtime, 0).await;
         assert_eq!(runtime.fixture.outbox.investigation_parent_keys().await.unwrap(), vec![key.clone()]);
@@ -94,10 +96,12 @@ async fn consumed_focused_and_history_results_release_cost_evidence_through_norm
             digest(b"qualification-retirement-schema"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
-        let (mut runtime, intent) = enrolled_question(owner.fence(), history).await;
-        let cost = archived_cost(&mut runtime, &intent, &store, owner.fence(), &contract).await;
+        let (mut runtime, intent) = enrolled_question(&owner, history).await;
+        let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;
         let job = runtime.take_focus().await;
         let result = runtime.execute(&job).await;
         let Outcome::FocusedComplete { result: capture } = result.outcome else { panic!() };
@@ -129,10 +133,11 @@ async fn unconfirmed_history_keeps_its_cost_evidence_across_restart_without_retr
         digest(b"qualification-unconfirmed-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let (mut runtime, intent) = enrolled_question(owner.fence(), true).await;
-    let cost = archived_cost(&mut runtime, &intent, &store, owner.fence(), &contract).await;
+    let (mut runtime, intent) = enrolled_question(&owner, true).await;
+    let cost = archived_cost(&mut runtime, &intent, &store, &owner, &contract).await;
     let job = runtime.take_focus().await;
     runtime.fixture.backend.focus_failure = Some(CollectionStop::CancellationUnconfirmed);
     {

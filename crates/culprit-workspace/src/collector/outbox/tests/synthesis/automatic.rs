@@ -555,10 +555,10 @@ async fn archival_releases_derived_pins_and_retires_completed_queue_and_output_m
     let SynthesisTurn::Committed { output, .. } = turn(&outbox, &observer).await else { panic!() };
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&primary.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    let native = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let native = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert!(!delivery.evict(&native).await.unwrap());
     let prepared = delivery.prepare(&output.capture.observation_id, contract, vec![]).await.unwrap();
-    let derived = stage_and_commit(&store, owner.fence(), Some(&native.manifest().range_id), &prepared).await.unwrap();
+    let derived = stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&derived).await.unwrap();
     assert!(delivery.evict(&native).await.unwrap());
     assert_eq!(counts(&outbox).await, (0, 0, 0, 0));
@@ -810,14 +810,14 @@ async fn a_real_pending_diagnostic_follows_exact_native_ancestry_and_missing_arc
     let SynthesisTurn::Committed { output, .. } = turn(&outbox, &observer).await else { panic!() };
     let delivery = outbox.delivery();
     let prepared = delivery.prepare(&primary.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    let native = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let native = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let prepared = delivery.prepare(&diagnostic.observation_id, contract.clone(), vec![]).await.unwrap();
     let diagnostic_commit =
-        stage_and_commit(&store, owner.fence(), Some(&native.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&native.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&diagnostic_commit).await.unwrap();
     let prepared = delivery.prepare(&output.capture.observation_id, contract, vec![]).await.unwrap();
     let output_commit =
-        stage_and_commit(&store, owner.fence(), Some(&diagnostic_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&diagnostic_commit.manifest().range_id), &prepared).await.unwrap();
     delivery.mark_archived(&output_commit).await.unwrap();
     assert!(delivery.evict(&native).await.unwrap());
     let SynthesisTurn::Committed { primary, .. } = turn(&outbox, &observer).await else { panic!() };

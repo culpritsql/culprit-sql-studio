@@ -261,7 +261,7 @@ fn shared_recovery_requires_its_episode_and_cross_target_references_require_ever
 #[tokio::test]
 async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_proof() {
     use super::super::tests::CapturedInvestigation;
-    use crate::collector::delivery::file_store::FileRecoveryStore;
+    use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 
     let fixture = CapturedInvestigation::new(false).await;
     let mut episode = fixture.episode.clone();
@@ -280,7 +280,10 @@ async fn recovery_proof_validation_returns_the_store_error_before_refusing_the_p
         "delivery.staged_diagnostics.recovery_proof_matches_source",
     );
 
-    let missing = FileRecoveryStore::create(&fixture.root.path().join("missing"), fixture.contract.clone()).unwrap();
+    let missing =
+        ObjectRecoveryStore::create(FileObjects::at(&fixture.root.path().join("missing")), fixture.contract.clone())
+            .await
+            .unwrap();
     let expected = missing.load(&fixture.native.range_id).await.err().unwrap();
     assert_eq!(expected.detail, DeliveryProblem::NotReady.error().detail);
     let mut unavailable = StagedDiagnostics::new(&missing, &fixture.native);

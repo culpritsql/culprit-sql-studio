@@ -1,13 +1,13 @@
 use super::*;
 use crate::capture_fixtures::investigations::investigation_fixture;
 use crate::collector::delivery::evidence::PreparedRange;
-use crate::collector::delivery::file_store::FileOwnership;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::{CommittedRange, RangeManifest};
 use culprit_core::telemetry::NativeDataset;
 use culprit_core::telemetry::NativeDiagnosticReport;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{
     CaptureIdentity, coverage::StateSourceCoverage, error_detail::DeliveryProblem, plan::digest, time::SourceContinuity,
 };
@@ -25,8 +25,8 @@ mod task_holders;
 
 pub(super) struct CapturedInvestigation {
     pub(super) root: tempfile::TempDir,
-    pub(super) store: FileRecoveryStore,
-    owner: FileOwnership,
+    pub(super) store: ObjectRecoveryStore,
+    owner: Fence,
     pub(super) contract: Contract,
     pub(super) episode: DiagnosticEpisode,
     intent: DiagnosticInvestigationIntent,
@@ -39,7 +39,9 @@ impl CapturedInvestigation {
         let root = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"schema")).unwrap();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let fixture = investigation_fixture();
         let baseline = prepared(
@@ -55,7 +57,7 @@ impl CapturedInvestigation {
             fixture.baseline_source.clone(),
             vec![fixture.baseline_record.record.clone()],
         );
-        let committed = stage_and_commit(&store, owner.fence(), None, &baseline).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, None, &baseline).await.unwrap();
         let original = DiagnosticEvidenceRef::from_export(
             &fixture.baseline_source,
             &committed.manifest().capture_manifest_sha256,
@@ -142,7 +144,7 @@ impl CapturedInvestigation {
                 )),
             ))],
         );
-        let native = stage_and_commit(&store, owner.fence(), Some(&committed.manifest().range_id), &native)
+        let native = stage_and_commit(&store, &owner, Some(&committed.manifest().range_id), &native)
             .await
             .unwrap()
             .manifest()
@@ -224,7 +226,7 @@ impl CapturedInvestigation {
     }
 
     async fn commit(&self, derived: &PreparedRange<NativeRange>) -> Result<CommittedRange> {
-        stage_and_commit(&self.store, self.owner.fence(), Some(&self.native.range_id), derived).await
+        stage_and_commit(&self.store, &self.owner, Some(&self.native.range_id), derived).await
     }
 }
 

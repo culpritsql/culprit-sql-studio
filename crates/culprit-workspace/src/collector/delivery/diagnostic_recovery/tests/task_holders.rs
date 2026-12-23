@@ -17,8 +17,8 @@ use culprit_protocol::{
 
 struct ManualArchive {
     root: tempfile::TempDir,
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     original: RangeManifest,
     page: RangeManifest,
@@ -41,7 +41,9 @@ impl ManualArchive {
             digest(b"manual-task-schema"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_task_holder_fixture(PageTaskHolderCase::QualifiedBoth);
         if long_running {
@@ -93,7 +95,7 @@ impl ManualArchive {
             fixture.activity_source.clone(),
             fixture.activity_rows.clone(),
         );
-        let original = stage_and_commit(&store, owner.fence(), None, &original).await.unwrap();
+        let original = stage_and_commit(&store, &owner, None, &original).await.unwrap();
         let original_rows = fixture
             .activity_rows
             .iter()
@@ -123,7 +125,7 @@ impl ManualArchive {
             fixture.page_source.clone(),
             fixture.page_rows.clone(),
         );
-        let page = stage_and_commit(&store, owner.fence(), Some(&original.manifest().range_id), &page).await.unwrap();
+        let page = stage_and_commit(&store, &owner, Some(&original.manifest().range_id), &page).await.unwrap();
         let exported =
             ExportedRecord::new(&fixture.page_source, &page.manifest().capture, fixture.page_rows[0].clone()).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(
@@ -169,7 +171,10 @@ fn request(selection: CollectionSelection) -> CollectionRequest {
 async fn explicit_manual_unpaired_focus_authenticates_after_cold_reopen_but_cannot_be_an_automatic_task_episode() {
     let fixture = ManualArchive::new().await;
     // All reads below go through the recovery store; no local original outbox or native database is available.
-    let cold = FileRecoveryStore::open(&fixture.root.path().join("recovery"), fixture.contract.clone()).unwrap();
+    let cold =
+        ObjectRecoveryStore::open(FileObjects::at(&fixture.root.path().join("recovery")), fixture.contract.clone())
+            .await
+            .unwrap();
     super::super::task_holders::authenticate_focus(&cold, &fixture.contract, &fixture.focus).await.unwrap();
     let episode = DiagnosticEpisode::start(
         fixture.original.source.diagnostic_scope().unwrap(),
@@ -233,8 +238,7 @@ async fn a_paired_header_with_another_original_manifest_cannot_authenticate_the_
         source.clone(),
         vec![fixture.record.clone()],
     );
-    let native =
-        stage_and_commit(&fixture.store, fixture.owner.fence(), Some(&fixture.page.range_id), &native).await.unwrap();
+    let native = stage_and_commit(&fixture.store, &fixture.owner, Some(&fixture.page.range_id), &native).await.unwrap();
     let row = ExportedRecord::new(&source, &native.manifest().capture, fixture.record.clone()).unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &native.manifest().capture_manifest_sha256, &row, 0).unwrap();

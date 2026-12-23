@@ -4,6 +4,7 @@ use culprit_core::evidence::RangeManifest;
 use culprit_core::evidence::{CommittedRange, RecoveryPage};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::DiagnosticHeadPage;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::{
     CaptureIdentity,
@@ -19,8 +20,7 @@ use culprit_protocol::{
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use culprit_workspace::collector::delivery::diagnostic_recovery::load_diagnostic_input;
 use culprit_workspace::collector::delivery::evidence::PreparedRange;
-use culprit_workspace::collector::delivery::file_store::FileOwnership;
-use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use culprit_workspace::collector::delivery::recovery::*;
 use culprit_workspace::collector::delivery::sink::PublishedRange;
 use culprit_workspace::collector::outbox::DiagnosticInputState;
@@ -34,13 +34,13 @@ use tokio_util::sync::CancellationToken;
 
 struct ColdCapture {
     harness: Harness,
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     focus: ActivityWaitFocus,
     input: CaptureIdentity,
     original: (CollectionDescription, ExportedRecord),
     checkpoint: DiagnosticCheckpoint,
     payload_object: String,
-    _owner: FileOwnership,
+    _owner: Fence,
     _archive: tempfile::TempDir,
 }
 impl ColdCapture {
@@ -53,15 +53,19 @@ impl ColdCapture {
             digest(b"diagnostic-recovery-schema"),
         )
         .unwrap();
-        let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+                .await
+                .unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let mut hot = Harness::with_recovery_store(Some(store.id())).await;
-        hot.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        hot.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         let parent = hot.capture(baseline(0, vec![participant()])).await;
         assert_eq!(hot.work(1).await, 1);
         let focus = hot.focus(&parent).await;
         let original = hot.outbox.diagnostic_evidence(&focus.participant().parent).await.unwrap();
-        let native = archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &parent).await;
+        let native = archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &parent).await;
         let payload_object = native.manifest().batches[0].object.clone();
         let derived = hot
             .outbox
@@ -73,9 +77,9 @@ impl ColdCapture {
             .find(|entry| matches!(entry.request.selection, CollectionSelection::Diagnostics { .. }))
             .unwrap()
             .capture;
-        archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &derived).await;
+        archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &derived).await;
         let input = hot.capture(missing(focus.clone(), 10)).await;
-        let focused = archive_capture(&hot.outbox, store.as_ref(), owner.fence(), &contract, &input).await;
+        let focused = archive_capture(&hot.outbox, store.as_ref(), &owner, &contract, &input).await;
         let pending = store.pending_diagnostic_inputs(None, 10).await.unwrap();
         assert_eq!(pending.ranges.len(), 1, "the original parent has already been analyzed");
         assert_eq!(pending.ranges[0].capture, input);
@@ -100,7 +104,7 @@ impl ColdCapture {
             )
             .await
             .unwrap();
-        harness.outbox.begin_diagnostic_epoch(owner.fence(), pending.high_sequence).await.unwrap();
+        harness.outbox.begin_diagnostic_epoch(&owner, pending.high_sequence).await.unwrap();
         assert_eq!(harness.checkpoint().await, checkpoint);
         assert_missing_parent(&harness.outbox, &focus.participant().parent).await;
         Self { harness, store, focus, input, original, checkpoint, payload_object, _owner: owner, _archive: archive }
@@ -142,13 +146,13 @@ pub(super) struct Reads {
     active: AtomicU32,
 }
 pub(super) struct RecoveryProbe {
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     object: String,
     reads: Arc<Reads>,
     advertised: Option<RangeManifest>,
     stall_at_eof: bool,
 }
-pub(super) fn stalling_recovery_probe(store: Arc<FileRecoveryStore>, object: String) -> (RecoveryProbe, Arc<Reads>) {
+pub(super) fn stalling_recovery_probe(store: Arc<ObjectRecoveryStore>, object: String) -> (RecoveryProbe, Arc<Reads>) {
     let reads = Arc::new(Reads::default());
     (RecoveryProbe { store, object, reads: reads.clone(), advertised: None, stall_at_eof: true }, reads)
 }
@@ -366,12 +370,12 @@ async fn the_cold_parent_read_deadline_preserves_pending_input_and_drops_its_own
 
 struct ArchivedCost {
     harness: Harness,
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     committed: CommittedRange,
     reference: DiagnosticEvidenceRef,
     original: (CollectionDescription, ExportedRecord),
     archive: tempfile::TempDir,
-    _owner: FileOwnership,
+    _owner: Fence,
 }
 impl ArchivedCost {
     async fn new() -> Self {
@@ -383,7 +387,11 @@ impl ArchivedCost {
             digest(b"qualification-artifact-schema"),
         )
         .unwrap();
-        let store = Arc::new(FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+                .await
+                .unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let proof = crate::capture_fixtures::investigations::investigation_fixture();
         let first = proof.record.record;
@@ -398,9 +406,9 @@ impl ArchivedCost {
         snapshot.sources = vec![StateSourceCoverage::collected(source.source.clone(), 2)];
         let frame = Frame { source, records: vec![first, second] };
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-        harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         let capture = harness.capture(frame.clone()).await;
-        let committed = archive_capture(&harness.outbox, store.as_ref(), owner.fence(), &contract, &capture).await;
+        let committed = archive_capture(&harness.outbox, store.as_ref(), &owner, &contract, &capture).await;
         let row = ExportedRecord::new(&frame.source, &capture, frame.records[0].clone()).unwrap();
         let reference =
             DiagnosticEvidenceRef::from_export(&frame.source, &committed.manifest().capture_manifest_sha256, &row, 0)
@@ -655,10 +663,11 @@ async fn a_corrupt_local_evidence_cache_is_never_hidden_by_an_archive_read() {
 async fn archive_identity_and_advertised_manifest_changes_cannot_replace_the_exact_parent() {
     let mut cold = ColdCapture::new().await;
     let other_directory = tempfile::tempdir().unwrap();
-    let other = FileRecoveryStore::create(
-        &other_directory.path().join("different-store"),
+    let other = ObjectRecoveryStore::create(
+        FileObjects::at(&other_directory.path().join("different-store")),
         cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap().contract,
     )
+    .await
     .unwrap();
     let error = resolve_evidence(
         &mut cold.harness.outbox,

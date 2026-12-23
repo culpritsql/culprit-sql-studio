@@ -12,7 +12,7 @@ use culprit_protocol::{CollectionSubject, DiagnosticAnalysisStatus, DiagnosticEv
 
 struct WriterArchive {
     root: tempfile::TempDir,
-    store: FileRecoveryStore,
+    store: ObjectRecoveryStore,
     native: RangeManifest,
     original: RangeManifest,
     page: RangeManifest,
@@ -29,7 +29,9 @@ impl WriterArchive {
             digest(b"writer-proof-schema"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut fixture = page_writer_fixture(PageWriterCase::ReportedBlockingSession);
         let mut focus = match &fixture.source.observation {
@@ -54,7 +56,7 @@ impl WriterArchive {
             fixture.activity_source.clone(),
             fixture.activity_rows.clone(),
         );
-        let original = stage_and_commit(&store, owner.fence(), None, &original).await.unwrap();
+        let original = stage_and_commit(&store, &owner, None, &original).await.unwrap();
         let original_manifest = original.manifest();
         let original_refs = fixture
             .activity_rows
@@ -88,7 +90,7 @@ impl WriterArchive {
             fixture.page_source.clone(),
             fixture.page_rows.clone(),
         );
-        let page = stage_and_commit(&store, owner.fence(), Some(&original_manifest.range_id), &page).await.unwrap();
+        let page = stage_and_commit(&store, &owner, Some(&original_manifest.range_id), &page).await.unwrap();
         let page_row =
             ExportedRecord::new(&fixture.page_source, &page.manifest().capture, fixture.page_rows[0].clone()).unwrap();
         focus.page = DiagnosticEvidenceRef::from_export(
@@ -147,7 +149,7 @@ impl WriterArchive {
             fixture.source.clone(),
             fixture.records.clone(),
         );
-        let native = stage_and_commit(&store, owner.fence(), Some(&page.manifest().range_id), &native).await.unwrap();
+        let native = stage_and_commit(&store, &owner, Some(&page.manifest().range_id), &native).await.unwrap();
         let native_row =
             ExportedRecord::new(&fixture.source, &native.manifest().capture, fixture.records[0].clone()).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(

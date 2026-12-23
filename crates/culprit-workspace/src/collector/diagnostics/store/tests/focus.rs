@@ -213,12 +213,15 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     files.finish(reservation).unwrap();
     let prepared = files.prepare_delivery(&identity.observation_id, contract.clone(), vec![]).unwrap();
     assert_eq!(prepared.manifest().investigation, Some(owner.clone()));
-    let store =
-        crate::collector::delivery::file_store::FileRecoveryStore::create(&root.path().join("archive"), contract)
-            .unwrap();
+    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("archive")),
+        contract,
+    )
+    .await
+    .unwrap();
     let lease = store.acquire().await.unwrap();
     let archived =
-        crate::collector::delivery::recovery::stage_and_commit(&store, lease.fence(), None, &prepared).await.unwrap();
+        crate::collector::delivery::recovery::stage_and_commit(&store, &lease, None, &prepared).await.unwrap();
     let reopened = culprit_evidence::delivery::recovery::reopen(&store, &archived.manifest().range_id).await.unwrap();
     let retained = reopened.manifest().investigation.as_ref().unwrap();
     let SourceObservation::Snapshot {
@@ -597,10 +600,11 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         digest(b"schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::file_store::FileRecoveryStore::create(
-        &root.path().join("recovery"),
+    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )
+    .await
     .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut files = Files::create_remote(
@@ -611,7 +615,7 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     )
     .unwrap();
     files.recover().unwrap();
-    files.begin_remote_epoch(owner.fence(), 0).unwrap();
+    files.begin_remote_epoch(&owner, 0).unwrap();
     let native = baseline(&mut files, vec![page_activity()], true, 0);
     let input = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let question = focus(&input);
@@ -619,11 +623,11 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
         .commit_diagnostics(input.clone(), update(&input, vec![page_episode(&input, &question)], "initial-page-wait"))
         .unwrap();
     let prepared = files.prepare_delivery(&native.observation_id, contract.clone(), vec![]).unwrap();
-    let native_commit = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let native_commit = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     files.mark_archived(&native_commit).unwrap();
     let prepared = files.prepare_delivery(&initial.observation_id, contract.clone(), vec![]).unwrap();
     let initial_commit =
-        stage_and_commit(&store, owner.fence(), Some(&native_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&native_commit.manifest().range_id), &prepared).await.unwrap();
     let requested = request(question.clone());
     let intent = admitted_intent(&input);
     let queued_key = intent.key().unwrap();
@@ -689,10 +693,10 @@ async fn parent_pin_survives_checkpoint_eviction_race_and_transfers_until_result
     assert!(!files.evict(&native_commit).unwrap());
     let prepared = files.prepare_delivery(&capture.observation_id, contract.clone(), vec![]).unwrap();
     let focus_commit =
-        stage_and_commit(&store, owner.fence(), Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
     let prepared = files.prepare_delivery(&final_capture.observation_id, contract, vec![]).unwrap();
     let final_commit =
-        stage_and_commit(&store, owner.fence(), Some(&focus_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&focus_commit.manifest().range_id), &prepared).await.unwrap();
     files.mark_archived(&final_commit).unwrap();
     assert!(files.evict(&native_commit).unwrap());
     assert_eq!(files.journal.debts().unwrap(), 0);

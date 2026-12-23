@@ -303,7 +303,7 @@ async fn large_unrelated_roster_keeps_one_original_position_through_local_restar
 async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelled_analysis_cannot_open_a_source() {
     use crate::collector::delivery::{
         diagnostic_recovery::{load_diagnostic_checkpoint, load_diagnostic_input},
-        file_store::FileRecoveryStore,
+        object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::RecoveryStore,
     };
     let archive = tempfile::tempdir().unwrap();
@@ -314,9 +314,10 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         digest(b"query-compilation-contract"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut runtime = large_runtime(Some(owner.fence())).await;
+    let mut runtime = large_runtime(Some(&owner)).await;
     let original = working_episode(&runtime).await;
     let job = runtime.take_focus().await;
     let result = runtime.execute(&job).await;
@@ -329,7 +330,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         .unwrap();
     let expected = input.rows[0].reference.clone();
     assert_eq!(expected.row_ordinal, 20);
-    let archived = super::recovery::archive_ready(&mut runtime, &store, owner.fence(), &contract).await;
+    let archived = super::recovery::archive_ready(&mut runtime, &store, &owner, &contract).await;
     let result_range = &archived[&capture.capture.observation_id].manifest().range_id;
     let head = store.diagnostic_heads(None, 10).await.unwrap().heads.remove(0);
     let cold_directory = tempfile::tempdir().unwrap();
@@ -346,7 +347,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
         .await
         .unwrap();
     let sequence = store.recover(None, 1).await.unwrap().high_sequence;
-    cold.begin_diagnostic_epoch(owner.fence(), sequence).await.unwrap();
+    cold.begin_diagnostic_epoch(&owner, sequence).await.unwrap();
     let restored = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert_eq!(restored.rows.len(), 1);
     assert_eq!(restored.rows[0].reference, expected);

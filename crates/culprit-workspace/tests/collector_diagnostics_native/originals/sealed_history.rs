@@ -1,17 +1,18 @@
-//! Exercise receipt-based diagnostics against the actual file recovery store.
+//! Exercise receipt-based diagnostics against the recovery store.
 
 use super::*;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, plan::digest};
 use culprit_workspace::collector::delivery::{
     diagnostic_recovery::load_diagnostic_checkpoint,
-    file_store::{FileOwnership, FileRecoveryStore},
+    object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::RecoveryStore,
 };
 
 pub(super) struct SealedHistory {
     harness: Harness,
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     _directory: tempfile::TempDir,
 }
@@ -21,10 +22,12 @@ impl SealedHistory {
         let directory = tempfile::tempdir().unwrap();
         let contract =
             Contract::new("pipeline".into(), "shard".into(), "file:counter-history".into(), digest(b"schema")).unwrap();
-        let store = FileRecoveryStore::create(&directory.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-        harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         Self { harness, store, owner, contract, _directory: directory }
     }
 
@@ -32,7 +35,7 @@ impl SealedHistory {
         super::super::recovery::archive_capture(
             &self.harness.outbox,
             &self.store,
-            self.owner.fence(),
+            &self.owner,
             &self.contract,
             capture,
         )

@@ -3091,7 +3091,6 @@ def collector_journal_spans(relative, code):
         for constant, filename in (
             ("CAPTURE_JOURNAL_FILENAME", "journal.sqlite3"),
             ("DELIVERY_JOURNAL_FILENAME", "delivery.sqlite3"),
-            ("RECOVERY_JOURNAL_FILENAME", "recovery.sqlite3"),
             ("FILE_SINK_JOURNAL_FILENAME", "warehouse.sqlite3"),
             ("SCHEDULE_JOURNAL_FILENAME", "schedule.sqlite3"),
         ):
@@ -3756,7 +3755,7 @@ CORE_PUBLIC_GLOB_CEILING = 0
 CORE_PARENT_GLOB_CEILING = 0
 ADAPTER_GLOB_AREAS = ("authentication", "telemetry", "recovery", "notify")
 ADAPTER_GLOB_CEILING = 0
-COLLECTOR_HOST_CYCLE_MODULES = ("file_store", "fleet", "object_store", "outbox")
+COLLECTOR_HOST_CYCLE_MODULES = ("fleet", "object_store", "outbox")
 COLLECTOR_BINDING_CYCLE_MODULES = (
     "analytical",
     "capture",

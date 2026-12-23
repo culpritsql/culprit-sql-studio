@@ -538,12 +538,13 @@ async fn delivery_prepares_sealed_data_during_capture_and_retains_the_single_fil
 #[tokio::test]
 async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_sequence_before_new_capture() {
     use crate::collector::delivery::{
-        file_store::FileRecoveryStore,
+        object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::{RecoveryStore, stage_and_commit},
     };
     let remote = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&remote.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&remote.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let original = tempfile::TempDir::new().unwrap();
     let mut outbox = Outbox::create_remote(
@@ -555,10 +556,10 @@ async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_seque
     .unwrap();
     assert_eq!(kind(&outbox.reserve("fixture", &request()).await.err().unwrap()), OutboxProblem::RecoveryRequired);
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let first = complete(&mut outbox).await;
     let prepared = outbox.delivery().prepare(&first.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-    stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     drop(prepared);
     drop(outbox);
     drop(original);
@@ -574,7 +575,7 @@ async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_seque
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), recovered.high_sequence).await.unwrap();
+    outbox.begin_remote_epoch(&owner, recovered.high_sequence).await.unwrap();
     let second = complete(&mut outbox).await;
     let a = first.capture.revision.unwrap();
     let b = second.capture.revision.unwrap();
@@ -625,12 +626,13 @@ async fn remote_epoch_activation_refuses_wrong_store_reused_owners_and_unconfirm
 #[tokio::test]
 async fn verified_remote_eviction_reclaims_payload_and_metadata_quota_without_reusing_revisions() {
     use crate::collector::delivery::{
-        file_store::FileRecoveryStore,
+        object_store::{ObjectRecoveryStore, files::FileObjects},
         recovery::{RecoveryStore, stage_and_commit},
     };
     let root = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -640,14 +642,14 @@ async fn verified_remote_eviction_reclaims_payload_and_metadata_quota_without_re
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let mut head = None;
     for sequence in 1..=6 {
         let manifest = complete(&mut outbox).await;
         assert_eq!(manifest.capture.revision.as_ref().unwrap().sequence, sequence.to_string());
         let delivery = outbox.delivery();
         let prepared = delivery.prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();
-        let committed = stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, head.as_deref(), &prepared).await.unwrap();
         assert!(delivery.evict(&committed).await.unwrap());
         assert!(delivery.evict(&committed).await.unwrap(), "repeating an acknowledged eviction is harmless");
         head = Some(committed.manifest().range_id.clone());

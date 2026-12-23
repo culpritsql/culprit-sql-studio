@@ -1,8 +1,8 @@
 use super::*;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::file_sink::FileTelemetrySink;
-use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::journal::DeliveryJournal;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::*;
 use crate::collector::delivery::worker::DeliveryJournals;
@@ -84,7 +84,9 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
 
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let outbox_path = root.path().join("private-worker-artifact-canary");
     let mut outbox = Outbox::create_remote(
@@ -95,7 +97,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let manifest = complete(&mut outbox).await;
     let observation = &manifest.capture.observation_id;
     let analytical_path = root.path().join("analytical");
@@ -130,7 +132,7 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_model::Error, Vec
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
         store.as_ref(),
         &sink,
-        owner.fence().clone(),
+        owner.clone(),
         contract,
         DeliveryPolicy::default(),
     )
@@ -188,7 +190,9 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
     const PROGRESS_WATCHDOG: Duration = Duration::from_secs(60);
     let root = tempfile::tempdir().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -198,7 +202,7 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     complete(&mut outbox).await;
     let sink = SlowReadback {
         inner: FileTelemetrySink::create(&root.path().join("warehouse"), contract.clone(), store.clone()).unwrap(),
@@ -213,7 +217,7 @@ async fn a_stalled_analytical_readback_does_not_block_new_native_archive_commits
         DeliveryJournals { archive: &mut archive, analytical: &mut journal },
         &*store,
         &sink,
-        owner.fence().clone(),
+        owner.clone(),
         contract.clone(),
         DeliveryPolicy { visibility_delay_ms: 1, request_timeout_ms: 300_000, ..Default::default() },
     )
@@ -276,7 +280,9 @@ impl TelemetrySink<NativeRange> for OfflineSink {
 async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_source_capture() {
     let root = tempfile::TempDir::new().unwrap();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
@@ -286,7 +292,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     )
     .unwrap();
     outbox.recover().await.unwrap();
-    outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    outbox.begin_remote_epoch(&owner, 0).await.unwrap();
     let first = complete(&mut outbox).await;
     let first_id = digest(&serde_json::to_vec(&(&contract, &first.capture)).unwrap());
     let sink = OfflineSink {
@@ -302,7 +308,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         DeliveryJournals { archive: &mut archive, analytical: &mut journal },
         &*store,
         &sink,
-        owner.fence().clone(),
+        owner.clone(),
         contract,
         policy,
     )

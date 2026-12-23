@@ -400,7 +400,7 @@ async fn control_archive_expires_only_positively_empty_preidentity_and_keeps_par
         let output = materialized(&outbox).await;
         let row = record(&mut outbox, &root.path().join("outbox"), &output).await;
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
-        let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         outbox.delivery().mark_archived(&committed).await.unwrap();
         let status = outbox.status(10, None).await.unwrap();
         if case == Case::FactoryFailure {
@@ -507,7 +507,7 @@ async fn positive_empty_proof_cannot_expire_an_original_that_gained_unverified_n
             serde_json::from_slice(&fs::read(original_path.join("manifest.json")).unwrap()).unwrap();
         fs::write(original_path.join(&manifest.files[0].file), b"unverified-native-bytes").unwrap();
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
-        let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         assert!(outbox.delivery().mark_archived(&committed).await.is_err());
         assert_eq!(fs::read(original_path.join(&manifest.files[0].file)).unwrap(), b"unverified-native-bytes");
         assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);
@@ -521,7 +521,7 @@ async fn acknowledged_zero_evidence_expiry_resumes_after_unlink_without_replayin
     let (original, calls) = attempt(&mut outbox, Case::FactoryFailure).await;
     let output = materialized(&outbox).await;
     let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let id = original.observation_id.clone();
     outbox.files.run(||move|files| {
         files.journal.test_conn().execute_batch(&format!("CREATE TRIGGER fail_empty_expiry BEFORE DELETE ON captures WHEN OLD.observation_id='{id}' BEGIN SELECT RAISE(FAIL,'expiry-stop'); END")).map_err(|_| storage())?;Ok(())
@@ -586,14 +586,14 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     // Recovery authenticates settled originals; allocation still needs a fresh remote ownership claim.
     let error = outbox.files.run(|| |files| files.materialize_connection_control()).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
-    let stale = outbox.begin_diagnostic_epoch(owner.fence(), 0).await.unwrap_err();
+    let stale = outbox.begin_diagnostic_epoch(&owner, 0).await.unwrap_err();
     assert_eq!(stale.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Fenced)));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 1);
     assert_eq!(outbox.status(10, None).await.unwrap().connection_controls_pending, 1);
     drop(owner);
     let owner = store.acquire().await.unwrap();
     let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
-    outbox.begin_diagnostic_epoch(owner.fence(), high_sequence).await.unwrap();
+    outbox.begin_diagnostic_epoch(&owner, high_sequence).await.unwrap();
     let error = outbox.reserve("native-stays-fenced", &original_request()).await.err().unwrap();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));
     let output = materialized(&outbox).await;
@@ -610,7 +610,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     assert!(!serde_json::to_string(&row).unwrap().contains("private-endpoint-canary"));
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 2);
     let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     outbox.delivery().mark_archived(&committed).await.unwrap();
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
     assert!(!directory.exists());
@@ -692,7 +692,7 @@ async fn only_the_owners_settled_profile_checks_retire_after_archive() {
         );
         assert!(directory.exists());
         let prepared = outbox.delivery().prepare(&output.observation_id, contract, vec![]).await.unwrap();
-        let remote = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+        let remote = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
         assert!(directory.exists());
         outbox.delivery().mark_archived(&remote).await.unwrap();
         assert_eq!(directory.exists(), !eligible);

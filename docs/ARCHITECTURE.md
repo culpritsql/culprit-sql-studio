@@ -199,7 +199,7 @@ shows every required and optional workspace dependency. Refresh it with
 | [Database providers](../crates/engines), [`culprit-querylog`](../crates/culprit-querylog) | Source sessions and read-only acquisition. Query Log reads existing application logs and groups statements over the logs' own period. |
 | [`culprit-check-kit`](../crates/culprit-check-kit), [`culprit-checks`](../crates/culprit-checks), [`culprit-synthesis`](../crates/culprit-synthesis) | Check and section contracts, portable scan analysis, and reconstruction of checked report parts from retained evidence. |
 | [`culprit-evidence`](../crates/culprit-evidence), [`culprit-warehouse`](../crates/culprit-warehouse) | Durable schemas, verification and read-side replay. |
-| [`culprit-collector`](../crates/culprit-collector), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Source-independent capture and publication, plus engine-independent journals and file recovery. See [Collector](collector.md). |
+| [`culprit-collector`](../crates/culprit-collector), [`culprit-collector-host`](../crates/culprit-workspace/collector-host) | Source-independent capture and publication, plus the engine-independent journals and recovery store. See [Collector](collector.md). |
 | [Telemetry stores](../crates/telemetry), [recovery backends](../crates/recovery), [notification adapters](../crates/notify) | Analytical delivery and access, original-evidence storage, and notification delivery. |
 | [`culprit-store-registry`](../crates/culprit-workspace/store-registry), [Workspace collector bindings](../crates/culprit-workspace/src/collector) | Feature-gated read and write store registration, native collection, recovery and analysis. |
 | [`culprit-workspace`](../crates/culprit-workspace), [`culprit-cloud`](../crates/culprit-cloud), [authentication](../crates/authentication) | Native composition, workspace state and secret references, cloud discovery and metrics, and injected credential providers. |
@@ -867,8 +867,8 @@ CommittedRange issued after a fenced recovery-store commit. Exact distinct row k
 validity establish a VerifiedRange before publication; publication visibility is checked separately. A persistent
 delivery journal records physical attempt identities before effects, atomically applies delivery hints with poll
 cursors and bounds reconciliation after status expiry. Retrying preserves source observation, batch and record IDs.
-Local file recovery and analytical destinations exercise this protocol, including process exits around commit,
-dispatch and publication. They do not establish Blob durability, cloud authorization or managed ADX ingestion.
+The tests run it over local files, including process exits around commit, dispatch and publication. They do not
+establish Blob durability, cloud authorization or managed ADX ingestion.
 
 `ObjectRecoveryStore` implements recovery over an injected object transport. Native recovery adapters receive explicit credential interfaces and own bounded HTTP workers. An ETag-conditional root update commits the immutable
 manifest and stream checkpoints together. Range and sequence indexes follow that commit; a later commit repairs

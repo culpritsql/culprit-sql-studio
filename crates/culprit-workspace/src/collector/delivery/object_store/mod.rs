@@ -7,6 +7,9 @@ pub(crate) mod tests;
 use super::diagnostic_recovery;
 use async_trait::async_trait;
 use culprit_collector::delivery::recovery::RecoveryStore;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use culprit_collector_host::object_store::files;
 use culprit_collector_host::object_store::{self, RecoveryPolicy};
 use culprit_core::evidence::{NativeRange, RangeManifest, diagnostic_completion, settled_diagnostic_parent};
 use culprit_core::telemetry::diagnostic_custody::eligible_manifest;

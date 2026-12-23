@@ -2,7 +2,7 @@
 
 use crate::collector::capture::SourceFactory;
 use crate::collector::capture::collect;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::outbox::Outbox;
 use crate::fixture_admission::Recovery;
@@ -121,9 +121,9 @@ pub async fn collected_resource_recovery(
     assert_eq!(sealed.description.as_ref(), Some(&source));
     let contract = Contract::new("resource-fixture".into(), "shard".into(), destination.into(), schema.into()).unwrap();
     let prepared = restored.delivery().prepare(&identity.observation_id, contract.clone(), vec![]).await.unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("archive"), contract).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("archive")), contract).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let mut objects = BTreeMap::new();
     for batch in &committed.manifest().batches {
         objects.insert(batch.object.clone(), std::fs::read(prepared.batch_path(batch)).unwrap());

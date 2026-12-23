@@ -1,7 +1,7 @@
 //! Completed population receipts precede any recovery work, including after actual local eviction.
 
 use super::*;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::PublishedRange;
 use culprit_core::evidence::NativeRange;
@@ -17,7 +17,7 @@ use std::{path::Path, sync::atomic::AtomicUsize};
 use tokio_util::sync::CancellationToken;
 
 struct ReadProbe<'a> {
-    store: &'a FileRecoveryStore,
+    store: &'a ObjectRecoveryStore,
     manifests: AtomicUsize,
     objects: AtomicUsize,
 }
@@ -102,9 +102,10 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
         digest(b"population-stage-schema"),
     )
     .unwrap();
-    let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut fixture = Harness::with_archived_activity(activity(true, false), owner.fence()).await;
+    let mut fixture = Harness::with_archived_activity(activity(true, false), &owner).await;
     configure_recipe(&mut fixture);
     let mut runtime = Runtime::from_fixture(fixture).await;
     assert!(runtime.enroll().await);
@@ -132,7 +133,7 @@ async fn completed_population_skips_evicted_original_before_any_archive_cost_or_
             .await
             .unwrap();
         let head = store.checkpoint_head().await.unwrap();
-        let committed = stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, head.as_deref(), &prepared).await.unwrap();
         runtime.fixture.outbox.delivery().mark_archived(&committed).await.unwrap();
         if entry.capture == admitted.focus.activity_participant().unwrap().parent.capture {
             original = Some(committed);

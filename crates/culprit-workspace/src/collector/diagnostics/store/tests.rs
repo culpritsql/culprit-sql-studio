@@ -445,10 +445,11 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     )
     .unwrap();
     let store = Arc::new(
-        crate::collector::delivery::file_store::FileRecoveryStore::create(
-            &root.path().join("recovery"),
+        crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+            crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
             contract.clone(),
         )
+        .await
         .unwrap(),
     );
     let owner = store.acquire().await.unwrap();
@@ -466,10 +467,10 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     )
     .unwrap();
     files.recover().unwrap();
-    files.begin_remote_epoch(owner.fence(), 0).unwrap();
+    files.begin_remote_epoch(&owner, 0).unwrap();
     let native = baseline(&mut files, vec![activity("42"), activity("43")], true, 0);
     let prepared = files.prepare_delivery(&native.observation_id, contract.clone(), vec![]).unwrap();
-    let committed = stage_and_commit(store.as_ref(), owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(store.as_ref(), &owner, None, &prepared).await.unwrap();
     let original = files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let reference = original.rows[0].reference.clone();
     crate::collector::delivery::diagnostic_recovery::verify_reference(committed.manifest(), &reference).unwrap();
@@ -488,7 +489,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     let verified = verify(&sink, &committed, VerificationBudget::default()).await.unwrap();
     sink.publish(&verified, &attempt).await.unwrap();
     let published = read_publication(&sink, &committed).await.unwrap();
-    store.retire(owner.fence(), &published).await.unwrap();
+    store.retire(&owner, &published).await.unwrap();
     assert_eq!(
         store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.len(),
         1,
@@ -519,7 +520,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
         rows,
     })
     .unwrap();
-    cold.begin_remote_epoch(owner.fence(), 1).unwrap();
+    cold.begin_remote_epoch(&owner, 1).unwrap();
     let input = cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let mut initial = start(&input);
     let second = DiagnosticEpisode::start(
@@ -534,7 +535,7 @@ async fn publication_before_analysis_survives_volume_loss_and_preserves_the_full
     let expected = initial.checkpoint.clone();
     let derived = cold.commit_diagnostics(input, initial).unwrap();
     let prepared = cold.prepare_delivery(&derived.observation_id, contract, vec![]).unwrap();
-    stage_and_commit(store.as_ref(), owner.fence(), Some(&committed.manifest().range_id), &prepared).await.unwrap();
+    stage_and_commit(store.as_ref(), &owner, Some(&committed.manifest().range_id), &prepared).await.unwrap();
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     let pending = store.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(pending.ranges.len(), 1);
@@ -742,10 +743,11 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
         digest(b"schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::file_store::FileRecoveryStore::create(
-        &root.path().join("recovery"),
+    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )
+    .await
     .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut original = Files::create_remote(
@@ -756,19 +758,19 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
     )
     .unwrap();
     original.recover().unwrap();
-    original.begin_remote_epoch(owner.fence(), 0).unwrap();
+    original.begin_remote_epoch(&owner, 0).unwrap();
     let first = baseline(&mut original, vec![activity("42")], true, 0);
     let prepared = original.prepare_delivery(&first.observation_id, contract.clone(), vec![]).unwrap();
-    let first_commit = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let first_commit = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let initial_input = original.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().unwrap();
     let initial = original.commit_diagnostics(initial_input.clone(), start(&initial_input)).unwrap();
     let prepared = original.prepare_delivery(&initial.observation_id, contract.clone(), vec![]).unwrap();
     let initial_commit =
-        stage_and_commit(&store, owner.fence(), Some(&first_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&first_commit.manifest().range_id), &prepared).await.unwrap();
     let second = baseline(&mut original, vec![activity("43")], true, 10);
     let prepared = original.prepare_delivery(&second.observation_id, contract, vec![]).unwrap();
     let second_commit =
-        stage_and_commit(&store, owner.fence(), Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
+        stage_and_commit(&store, &owner, Some(&initial_commit.manifest().range_id), &prepared).await.unwrap();
     let mut cold = Files::create_remote(
         crate::collector::capture::test_capture_admission(),
         &root.path().join("cold"),
@@ -793,7 +795,7 @@ async fn caching_unknown_authenticated_history_after_epoch_binding_does_not_enqu
         rows,
     })
     .unwrap();
-    cold.begin_diagnostic_epoch(owner.fence(), second.revision.as_ref().unwrap().sequence.parse().unwrap()).unwrap();
+    cold.begin_diagnostic_epoch(&owner, second.revision.as_ref().unwrap().sequence.parse().unwrap()).unwrap();
     let recovered = crate::collector::delivery::diagnostic_recovery::load_diagnostic_input(
         &store,
         &first_commit.manifest().range_id,

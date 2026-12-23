@@ -13,7 +13,7 @@
 # a time, an HTTP date, MySQL's YYMMDD, a report ID, and SQL Server Agent's date and time numbers.
 clock-files = 6
 # Lines in dev/check-boundaries.py and dev/boundary_*.py. A guard that a better proof replaced is deleted.
-guard-lines = 9515
+guard-lines = 9514
 # Places in Workspace that find a connection by its name. A name can move to another server at any time, so take the
 # connection that was already chosen (`SelectedConnection`, `SavedRoute`) instead.
 name-lookups = 38

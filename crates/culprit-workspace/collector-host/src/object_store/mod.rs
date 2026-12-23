@@ -1,4 +1,7 @@
 //! Fenced recovery writer, composed over the sole immutable recovery reader.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod files;
 mod recovery;
 use async_trait::async_trait;
 use culprit_collector::delivery::recovery::{RangeManifest, RecoveryStore};

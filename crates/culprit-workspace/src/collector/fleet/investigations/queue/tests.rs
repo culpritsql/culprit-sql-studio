@@ -1,7 +1,7 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::diagnostics::DiagnosticPolicies;
@@ -420,9 +420,10 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:warehouse".into(), digest(b"queue-recovery-schema"))
             .unwrap();
-    let recovery = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+    let recovery =
+        ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = recovery.acquire().await.unwrap();
-    let mut harness = Harness::with_recovery_store(1, Some(owner.fence())).await;
+    let mut harness = Harness::with_recovery_store(1, Some(&owner)).await;
     let mut scheduler = scheduler(&harness).await;
     let intent = enqueue(&mut harness, &mut scheduler).await;
     let mut manager = investigations(&mut harness);
@@ -482,7 +483,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
         let prepared =
             harness.outbox.delivery().prepare(&entry.capture.observation_id, contract.clone(), vec![]).await.unwrap();
         let head = recovery.checkpoint_head().await.unwrap();
-        let committed = stage_and_commit(&recovery, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&recovery, &owner, head.as_deref(), &prepared).await.unwrap();
         harness.outbox.delivery().mark_archived(&committed).await.unwrap();
         if entry.capture == capture.capture {
             assert!(archived_result.replace(committed).is_none());
@@ -523,7 +524,7 @@ async fn remote_retirement_waits_for_exact_result_and_analysis_archive_then_acce
     let prepared =
         harness.outbox.delivery().prepare(&analysis.capture.observation_id, contract.clone(), vec![]).await.unwrap();
     let head = recovery.checkpoint_head().await.unwrap();
-    let committed = stage_and_commit(&recovery, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+    let committed = stage_and_commit(&recovery, &owner, head.as_deref(), &prepared).await.unwrap();
     harness.outbox.delivery().mark_archived(&committed).await.unwrap();
     assert!(!recovery.diagnostic_input_pending(&capture, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     manager

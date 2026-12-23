@@ -2,6 +2,7 @@ use super::*;
 use culprit_core::evidence::CommittedRange;
 use culprit_core::telemetry::original_revision;
 use culprit_evidence::delivery::contract::Contract;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::{CaptureIdentity, error_detail::DeliveryProblem, plan::digest};
 use culprit_mssql_portable::capture::MssqlQuestion;
@@ -12,10 +13,9 @@ use culprit_protocol::{
     TelemetryStream, collector_fleet::ActivityPolicy,
 };
 use culprit_workspace::collector::delivery::diagnostic_recovery::authenticate_original_history;
-use culprit_workspace::collector::delivery::file_store::FileOwnership;
-use culprit_workspace::collector::delivery::file_store::FileRecoveryStore;
+use culprit_workspace::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use culprit_workspace::collector::delivery::recovery::RecoveryStore;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const GROUPS: u32 = 64;
@@ -88,8 +88,9 @@ fn budget() -> CollectionBudget {
 }
 struct History {
     archive: tempfile::TempDir,
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    objects: Arc<FileObjects>,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     harness: Harness,
 }
@@ -103,10 +104,11 @@ impl History {
             digest(b"original-history"),
         )
         .unwrap();
-        let store = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+        let objects = FileObjects::at(&archive.path().join("recovery"));
+        let store = ObjectRecoveryStore::create(objects.clone(), contract.clone()).await.unwrap();
         let owner = store.acquire().await.unwrap();
         let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-        harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+        harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
         // Recovered/observed history without a current saved route gets no new native question. This control
         // retires terminal informational groups; genuinely owed/admitted questions remain bounded working data.
         harness.policies = DiagnosticPolicies::for_activity(
@@ -115,13 +117,13 @@ impl History {
             ActivityPolicy::default(),
         )
         .unwrap();
-        Self { archive, store, owner, contract, harness }
+        Self { archive, objects, store, owner, contract, harness }
     }
     async fn archive(&self, capture: &CaptureIdentity) -> CommittedRange {
         let range = super::super::recovery::archive_capture(
             &self.harness.outbox,
             &self.store,
-            self.owner.fence(),
+            &self.owner,
             &self.contract,
             capture,
         )
@@ -185,15 +187,15 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let pointer = fixture.store.diagnostic_original_group(&key).await.unwrap().unwrap();
     let verified = authenticate_original_history(&fixture.store, &key, &pointer).await.unwrap();
     assert_eq!(original_revision(&verified.record().record).unwrap().episode.first, original.first);
-    let History { archive, store, owner, contract, mut harness } = fixture;
+    let History { archive, objects, store, owner, contract, mut harness } = fixture;
     drop(harness.outbox);
     drop(owner);
     let owner = store.acquire().await.unwrap();
     harness.outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     assert_eq!(harness.outbox.recover().await.unwrap().source_debts, 0);
     let high = store.recover(None, 1).await.unwrap().high_sequence;
-    harness.outbox.begin_remote_epoch(owner.fence(), high).await.unwrap();
-    let mut fixture = History { archive, store, owner, contract, harness };
+    harness.outbox.begin_remote_epoch(&owner, high).await.unwrap();
+    let mut fixture = History { archive, objects, store, owner, contract, harness };
     let mut repeated = frame(0, GROUPS);
     let SourceObservation::QueryHistory(history) = &mut repeated.source.observation else { panic!() };
     let owner = history.acquisition_owner.as_mut().unwrap();

@@ -1,12 +1,12 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::file_store::FileOwnership;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::outbox::Outbox;
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_protocol::{
     DiagnosticAnalysisStatus, DiagnosticLifecycle, OutboxLimits, collector_fleet::DiagnosticAnalysisIssue,
@@ -15,8 +15,8 @@ use culprit_protocol::{
 struct Fixture {
     root: tempfile::TempDir,
     files: Files,
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     head: Option<String>,
 }
@@ -24,7 +24,9 @@ impl Fixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let contract = Contract::new("pipeline".into(), "shard".into(), "file:test".into(), digest(b"schema")).unwrap();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut files = Files::create_remote(
             crate::collector::capture::test_capture_admission(),
@@ -34,13 +36,12 @@ impl Fixture {
         )
         .unwrap();
         files.recover().unwrap();
-        files.begin_remote_epoch(owner.fence(), 0).unwrap();
+        files.begin_remote_epoch(&owner, 0).unwrap();
         Self { root, files, store, owner, contract, head: None }
     }
     async fn archive(&mut self, capture: &CaptureIdentity, acknowledge: bool) -> CommittedRange {
         let prepared = self.files.prepare_delivery(&capture.observation_id, self.contract.clone(), vec![]).unwrap();
-        let committed =
-            stage_and_commit(&self.store, self.owner.fence(), self.head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&self.store, &self.owner, self.head.as_deref(), &prepared).await.unwrap();
         self.head = Some(committed.manifest().range_id.clone());
         if acknowledge {
             self.files.mark_archived(&committed).unwrap();
@@ -66,7 +67,7 @@ impl Fixture {
         let mut files =
             Files::open(crate::collector::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
         files.recover().unwrap();
-        files.begin_remote_epoch(owner.fence(), high).unwrap();
+        files.begin_remote_epoch(&owner, high).unwrap();
         Self { root, files, store, owner, contract, head }
     }
     fn count(&self, table: &str) -> u32 {
@@ -196,8 +197,7 @@ async fn archived_metadata_stays_bounded_across_restarts_without_closing_an_unkn
     .unwrap();
     assert_eq!(cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap().parent, older.parent);
     assert!(
-        older.parent.capture.revision.as_ref().unwrap().owner_epoch.parse::<u64>().unwrap()
-            < fixture.owner.fence().epoch()
+        older.parent.capture.revision.as_ref().unwrap().owner_epoch.parse::<u64>().unwrap() < fixture.owner.epoch()
     );
     let pages: u32 =
         fixture.files.journal.test_conn().pragma_query_value(None, "page_count", |row| row.get(0)).unwrap();

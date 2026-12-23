@@ -1,7 +1,7 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_evidence;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::RecoveryStore;
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_evidence::delivery::contract::Contract;
@@ -49,9 +49,11 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
             digest(b"failed-attempt-history"),
         )
         .unwrap();
-        let recovery = FileRecoveryStore::create(&archive.path().join("recovery"), contract.clone()).unwrap();
+        let recovery = ObjectRecoveryStore::create(FileObjects::at(&archive.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = recovery.acquire().await.unwrap();
-        let fixture = Harness::with_recovery_store(1, Some(owner.fence())).await;
+        let fixture = Harness::with_recovery_store(1, Some(&owner)).await;
         let mut runtime = Runtime::from_fixture(fixture).await;
         assert!(runtime.enroll().await);
         let job = runtime.take_focus().await;
@@ -113,7 +115,7 @@ async fn authentication_and_description_failures_recover_full_owner_history_with
                 .await
                 .unwrap();
             let head = recovery.checkpoint_head().await.unwrap();
-            let committed = stage_and_commit(&recovery, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+            let committed = stage_and_commit(&recovery, &owner, head.as_deref(), &prepared).await.unwrap();
             runtime.fixture.outbox.delivery().mark_archived(&committed).await.unwrap();
         }
         let heads = recovery.diagnostic_heads(None, 10).await.unwrap();

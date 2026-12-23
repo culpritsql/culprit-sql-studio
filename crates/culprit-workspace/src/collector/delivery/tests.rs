@@ -1,4 +1,4 @@
-use super::file_store::*;
+use super::object_store::{ObjectRecoveryStore, files::FileObjects};
 use super::recovery::*;
 use super::sink::*;
 use crate::collector::delivery::evidence::PreparedRange;
@@ -103,13 +103,13 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
 #[tokio::test]
 async fn pending_commit_order_is_independent_of_how_many_distinct_native_ranges_have_been_indexed() {
     let root = tempfile::tempdir().unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut head = None;
     let mut expected = vec![];
     for (sequence, database) in [(1, "db"), (2, "db"), (3, "other-database")] {
         let prepared = prepared_database(root.path(), sequence, database);
-        let committed = stage_and_commit(&store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&store, &owner, head.as_deref(), &prepared).await.unwrap();
         head = Some(committed.manifest().range_id.clone());
         expected.push(committed.manifest().range_id.clone());
     }
@@ -135,10 +135,10 @@ pub(super) fn problem(error: culprit_model::Error) -> DeliveryProblem {
 async fn payload_commit_checkpoint_reopen_and_replay_keep_original_membership() {
     let temp = tempfile::TempDir::new().unwrap();
     let prepared = prepared(temp.path(), 1);
-    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
-    let again = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
+    let again = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert_eq!(committed.manifest_digest(), again.manifest_digest());
     assert_eq!(store.checkpoint("db/resource-history").await.unwrap(), Some("1".into()));
     let batch = &committed.manifest().batches[0];
@@ -155,7 +155,7 @@ async fn payload_commit_checkpoint_reopen_and_replay_keep_original_membership() 
     assert_eq!(restored, original);
     drop(owner);
     drop(store);
-    let store = FileRecoveryStore::open(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::open(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let recovered = reopen(&store, &committed.manifest().range_id).await.unwrap();
     assert_eq!(recovered.manifest(), committed.manifest());
     let page = store.recover(None, 1).await.unwrap();
@@ -168,23 +168,23 @@ async fn stale_owners_and_wrong_checkpoints_cannot_advance_recovery() {
     let temp = tempfile::TempDir::new().unwrap();
     let first = prepared(temp.path(), 1);
     let second = prepared(temp.path(), 2);
-    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let stale = owner.fence().clone();
+    let stale = owner.clone();
     drop(owner);
     let owner = store.acquire().await.unwrap();
     assert_eq!(problem(stage_and_commit(&store, &stale, None, &first).await.err().unwrap()), DeliveryProblem::Fenced);
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert_eq!(
-        problem(stage_and_commit(&store, owner.fence(), None, &second).await.err().unwrap()),
+        problem(stage_and_commit(&store, &owner, None, &second).await.err().unwrap()),
         DeliveryProblem::Conflict
     );
-    let first = stage_and_commit(&store, owner.fence(), None, &first).await.unwrap();
+    let first = stage_and_commit(&store, &owner, None, &first).await.unwrap();
     assert_eq!(
-        problem(stage_and_commit(&store, owner.fence(), None, &second).await.err().unwrap()),
+        problem(stage_and_commit(&store, &owner, None, &second).await.err().unwrap()),
         DeliveryProblem::Conflict
     );
-    stage_and_commit(&store, owner.fence(), Some(&first.manifest().range_id), &second).await.unwrap();
+    stage_and_commit(&store, &owner, Some(&first.manifest().range_id), &second).await.unwrap();
     let first_page = store.recover(None, 1).await.unwrap();
     let second_page = store.recover(first_page.next_cursor.as_deref(), 1).await.unwrap();
     assert_eq!(second_page.ranges[0].capture.revision.as_ref().unwrap().sequence, "2");
@@ -195,16 +195,19 @@ async fn corrupt_payloads_and_changed_destinations_never_become_dispatchable() {
     let temp = tempfile::TempDir::new().unwrap();
     let prepared = prepared(temp.path(), 1);
     let root = temp.path().join("recovery");
-    let store = FileRecoveryStore::create(&root, contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     std::fs::write(prepared.batch_path(&prepared.manifest().batches[0]), b"corrupt\n").unwrap();
     assert_eq!(
-        problem(stage_and_commit(&store, owner.fence(), None, &prepared).await.err().unwrap()),
+        problem(stage_and_commit(&store, &owner, None, &prepared).await.err().unwrap()),
         DeliveryProblem::Integrity
     );
     assert!(store.recover(None, 10).await.unwrap().ranges.is_empty());
     let other = Contract::new("pipeline".into(), "shard-0".into(), "file:other".into(), digest(b"schema")).unwrap();
-    assert_eq!(problem(FileRecoveryStore::open(&root, other).err().unwrap()), DeliveryProblem::DestinationChanged);
+    assert_eq!(
+        problem(ObjectRecoveryStore::open(FileObjects::at(&root), other).await.err().unwrap()),
+        DeliveryProblem::DestinationChanged
+    );
 }
 
 struct ScriptedSink {
@@ -238,9 +241,9 @@ fn sink(rows: Vec<RowReceipt>) -> ScriptedSink {
 async fn equal_counts_with_substituted_or_conflicting_rows_cannot_authorize_publication() {
     let temp = tempfile::TempDir::new().unwrap();
     let prepared = prepared(temp.path(), 1);
-    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
     let mut substituted = receipts.clone();
     substituted[0].record_id = Some(digest(b"unexpected"));
@@ -271,9 +274,9 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     let temp = tempfile::tempdir().unwrap();
     let prepared = prepared(temp.path(), 1);
     let id = &prepared.manifest().range_id;
-    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let mut receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
     receipts[0].record_id = Some(digest(b"private row canary"));
     let sink = sink(receipts);
@@ -281,11 +284,11 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
     journal.restore(&committed, super::journal::HydrationPriority::Historical).await.unwrap();
     let mut cache = CommittedRangeCache::default();
     let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut cache, Default::default()).unwrap();
-    assert_eq!(driver.step(id, owner.fence(), 0).await.unwrap().phase, DeliveryPhase::DispatchPending);
-    let waiting = driver.step(id, owner.fence(), 1).await.unwrap();
+    assert_eq!(driver.step(id, &owner, 0).await.unwrap().phase, DeliveryPhase::DispatchPending);
+    let waiting = driver.step(id, &owner, 1).await.unwrap();
     assert_eq!(waiting.phase, DeliveryPhase::AwaitingData);
 
-    let result = driver.step(id, owner.fence(), waiting.retry_at_ms.parse().unwrap()).await;
+    let result = driver.step(id, &owner, waiting.retry_at_ms.parse().unwrap()).await;
     let error = result.as_ref().unwrap_err();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.receipt.matches_manifest"));
@@ -307,9 +310,9 @@ async fn a_mismatched_receipt_quarantines_the_range_and_reports_the_rule() {
 async fn incomplete_queries_mapping_nulls_and_repeated_cursors_withhold_publication() {
     let temp = tempfile::TempDir::new().unwrap();
     let prepared = prepared(temp.path(), 1);
-    let store = FileRecoveryStore::create(&temp.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let mut receipts = committed.manifest().expected_receipts().cloned().collect::<Vec<_>>();
     receipts[0].critical_fields_valid = false;
     assert_eq!(
@@ -335,12 +338,12 @@ async fn a_staged_payload_lost_before_commit_cannot_advance_the_recovery_checkpo
     let home = tempfile::tempdir().unwrap();
     let prepared = prepared(home.path(), 1);
     let directory = home.path().join("recovery");
-    let store = FileRecoveryStore::create(&directory, contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&directory), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let batch = &prepared.manifest().batches[0];
     let staged = store.stage(&PayloadObject::from(batch), &prepared.batch_path(batch)).await.unwrap();
     std::fs::remove_file(directory.join(&batch.object)).unwrap();
-    assert!(store.commit(owner.fence(), None, prepared.manifest(), &[staged]).await.is_err());
+    assert!(store.commit(&owner, None, prepared.manifest(), &[staged]).await.is_err());
     assert!(store.checkpoint_head().await.unwrap().is_none());
     assert!(store.checkpoint("db/resource-history").await.unwrap().is_none());
 }

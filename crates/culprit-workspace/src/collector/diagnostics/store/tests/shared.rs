@@ -347,13 +347,14 @@ async fn manual_shared_focus_never_enters_the_database_controller_and_its_parent
         digest(b"shared-durable-schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::file_store::FileRecoveryStore::create(
-        &root.path().join("recovery"),
+    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )
+    .await
     .unwrap();
     let owner = store.acquire().await.unwrap();
-    let mut fixture = SharedInvestigation::with_recovery(root, &store, owner.fence());
+    let mut fixture = SharedInvestigation::with_recovery(root, &store, &owner);
     let focused = fixture.focused(false, true);
     assert!(fixture.files.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).unwrap().is_none());
     assert!(fixture.files.diagnostic_input(&focused.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).is_err());
@@ -362,7 +363,7 @@ async fn manual_shared_focus_never_enters_the_database_controller_and_its_parent
     assert!(!super::focus::pin(&fixture.files, &focus_owner));
     assert!(super::focus::pin(&fixture.files, &archive_owner));
     let prepared = fixture.files.prepare_delivery(&focused.observation_id, contract, vec![]).unwrap();
-    let committed = stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     assert!(store.pending_diagnostic_inputs(None, 10).await.unwrap().ranges.is_empty());
     fixture.files.mark_archived(&committed).unwrap();
     assert!(!super::focus::pin(&fixture.files, &archive_owner));
@@ -531,20 +532,21 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
         digest(b"cold-shared-schema"),
     )
     .unwrap();
-    let store = crate::collector::delivery::file_store::FileRecoveryStore::create(
-        &root.path().join("recovery"),
+    let store = crate::collector::delivery::object_store::ObjectRecoveryStore::create(
+        crate::collector::delivery::object_store::files::FileObjects::at(&root.path().join("recovery")),
         contract.clone(),
     )
+    .await
     .unwrap();
     let ownership = store.acquire().await.unwrap();
-    let mut fixture = SharedInvestigation::with_recovery(root, &store, ownership.fence());
+    let mut fixture = SharedInvestigation::with_recovery(root, &store, &ownership);
     let focused = fixture.focused(true, false);
     let mut entries = fixture.files.status(10, None).unwrap().entries;
     entries.sort_by_key(|entry| entry.capture.revision.as_ref().unwrap().sequence.parse::<u64>().unwrap());
     for entry in entries {
         let prepared = fixture.files.prepare_delivery(&entry.capture.observation_id, contract.clone(), vec![]).unwrap();
         let head = store.checkpoint_head().await.unwrap();
-        stage_and_commit(&store, ownership.fence(), head.as_deref(), &prepared).await.unwrap();
+        stage_and_commit(&store, &ownership, head.as_deref(), &prepared).await.unwrap();
     }
     let cold_path = fixture.root.path().join("cold");
     let mut cold = crate::collector::outbox::Outbox::create_remote(
@@ -569,7 +571,7 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
     )
     .await
     .unwrap();
-    cold.begin_diagnostic_epoch(ownership.fence(), focused.revision.as_ref().unwrap().sequence.parse().unwrap())
+    cold.begin_diagnostic_epoch(&ownership, focused.revision.as_ref().unwrap().sequence.parse().unwrap())
         .await
         .unwrap();
     let pending = cold.next_diagnostic_input(DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap().unwrap();
@@ -617,13 +619,13 @@ async fn cold_shared_inputs_authenticate_and_cache_both_originals_without_revivi
     let owner_bytes = std::fs::read(&owner_object).unwrap();
     std::fs::write(&owner_object, &owner_bytes[..owner_bytes.len() - 1]).unwrap();
     assert!(
-        stage_and_commit(&store, ownership.fence(), previous.as_deref(), &prepared).await.is_err(),
+        stage_and_commit(&store, &ownership, previous.as_deref(), &prepared).await.is_err(),
         "archive ownership independently authenticates the positive shared owner through EOF"
     );
     assert_eq!(store.checkpoint_head().await.unwrap(), previous);
     assert!(store.diagnostic_input_pending(&pending.parent, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap());
     std::fs::write(&owner_object, owner_bytes).unwrap();
-    let committed = stage_and_commit(&store, ownership.fence(), previous.as_deref(), &prepared).await.unwrap();
+    let committed = stage_and_commit(&store, &ownership, previous.as_deref(), &prepared).await.unwrap();
     let head = original_database_head(store.diagnostic_heads(None, 10).await.unwrap(), fixture.intent.focus.target());
     let restored =
         crate::collector::delivery::diagnostic_recovery::load_diagnostic_checkpoint(&store, &head).await.unwrap();

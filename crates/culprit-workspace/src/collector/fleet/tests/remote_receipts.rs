@@ -1,10 +1,11 @@
 use super::*;
 use crate::collector::delivery::evidence::PreparedRange;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use culprit_core::evidence::RangeManifest;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::BatchManifest;
+use culprit_evidence::delivery::object_store::state::ROOT_KEY;
 use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest, time::SourceContinuity};
 use culprit_protocol::{CollectionStatus, FleetWork, QueryHistoryDescription, batch_id};
 use tokio_util::sync::CancellationToken;
@@ -93,10 +94,11 @@ async fn remote_receipt_skips_an_old_native_interval_after_local_payload_and_rec
     assert!(job.lane == scheduler::HistoryLane::Backfill);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let prepared = prepared_interval(root.path(), &backend, contract);
-    stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     std::fs::remove_dir_all(prepared.directory()).unwrap();
     let mut outbox = outbox(&root.path().join("new-outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
@@ -122,11 +124,8 @@ async fn receipt_storage_failure_retains_the_pending_interval_without_falling_ba
     let job = backfill_job(&inventory);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract).unwrap();
-    rusqlite::Connection::open(root.path().join("recovery/recovery.sqlite3"))
-        .unwrap()
-        .execute("DROP TABLE coverage", [])
-        .unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract).await.unwrap();
+    std::fs::remove_file(root.path().join("recovery").join(ROOT_KEY)).unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
     let journal = FleetJournal::open(&root.path().join("state"), &inventory, "one").await.unwrap();
@@ -150,7 +149,8 @@ async fn a_counter_receipt_arriving_after_dispatch_cannot_skip_uncommitted_defin
     let job = backfill_job(&inventory);
     let backend = Backend::new();
     let contract = Contract::new("pipeline".into(), "shard-0".into(), "file:test".into(), digest(b"schema")).unwrap();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+    let store =
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let mut outbox = outbox(&root.path().join("outbox")).await;
     let mut storage = CaptureStorage { outbox: &mut outbox, recovery: Some(&store) };
@@ -165,7 +165,7 @@ async fn a_counter_receipt_arriving_after_dispatch_cannot_skip_uncommitted_defin
     drop(journal);
 
     let prepared = prepared_interval(root.path(), &backend, contract);
-    stage_and_commit(&store, owner.fence(), None, &prepared).await.unwrap();
+    stage_and_commit(&store, &owner, None, &prepared).await.unwrap();
     let journal = FleetJournal::open(&state, &inventory, "one").await.unwrap();
     let retried = work::execute(&admitted(&backend), &journal, &mut storage, &job, &token, now).await.unwrap();
     assert_eq!(retried.event.work, FleetWork::Capture);

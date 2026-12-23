@@ -8,7 +8,6 @@ mod batch_tests;
 pub mod diagnostic_recovery;
 #[cfg(test)]
 mod fault_tests;
-pub mod file_store;
 pub mod object_store;
 #[cfg(test)]
 mod pending_phase_tests;

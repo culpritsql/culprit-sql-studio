@@ -286,15 +286,20 @@ fn a_channel_measurement_requires_both_its_engine_and_its_declared_acquisition()
 
 #[tokio::test]
 async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_recovery() {
-    use culprit_workspace::collector::delivery::{file_store::FileRecoveryStore, recovery::RecoveryStore};
+    use culprit_workspace::collector::delivery::{
+        object_store::{ObjectRecoveryStore, files::FileObjects},
+        recovery::RecoveryStore,
+    };
     let directory = tempfile::tempdir().unwrap();
     let contract =
         Contract::new("pipeline".into(), "shard".into(), "file:replication-pressure".into(), digest(b"schema"))
             .unwrap();
-    let store = FileRecoveryStore::create(&directory.path().join("recovery"), contract.clone()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&directory.path().join("recovery")), contract.clone())
+        .await
+        .unwrap();
     let owner = store.acquire().await.unwrap();
     let mut harness = Harness::with_recovery_store(Some(store.id())).await;
-    harness.outbox.begin_remote_epoch(owner.fence(), 0).await.unwrap();
+    harness.outbox.begin_remote_epoch(&owner, 0).await.unwrap();
 
     // Seal the whole backlog before diagnostics starts. Later captures must not evict a queued input's prerequisites.
     let mut captures = Vec::new();
@@ -308,7 +313,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
         (12, 4, "primary"),
     ] {
         let capture = harness.capture(delayed_channel(second, lag, upstream)).await;
-        super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &capture).await;
+        super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &capture).await;
         captures.push(capture);
     }
     let mut incident = None;
@@ -358,7 +363,7 @@ async fn sustained_channel_lag_survives_delayed_analysis_and_replays_positive_re
         assert_eq!(harness.work(1).await, 1);
         let derived = harness.outbox.status(64,None).await.unwrap().entries.into_iter()
             .find(|entry| matches!(&entry.request.selection, CollectionSelection::Diagnostics {parent,..} if parent.capture == *capture)).unwrap().capture;
-        super::super::recovery::archive_capture(&harness.outbox, &store, owner.fence(), &contract, &derived).await;
+        super::super::recovery::archive_capture(&harness.outbox, &store, &owner, &contract, &derived).await;
         let checkpoint = harness.checkpoint().await;
         match index {
             0 | 1 | 6 => assert!(checkpoint.episodes.is_empty(), "premature or lingering incident at {index}"),

@@ -1,20 +1,20 @@
 use super::*;
 use crate::collector::delivery::diagnostic_recovery::load_diagnostic_input;
-use crate::collector::delivery::file_store::FileOwnership;
-use crate::collector::delivery::file_store::FileRecoveryStore;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::stage_and_commit;
 use crate::collector::diagnostics::store::{RestoredInput, retirement};
 use culprit_core::evidence::CommittedRange;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::heads::capture_reference;
+use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem, plan::digest};
 use culprit_protocol::{CollectionBudget, CollectionSubject, OutboxLimits, SourceWorkState};
 
 struct ArchivedFocus {
     root: tempfile::TempDir,
     files: Files,
-    store: FileRecoveryStore,
-    owner: FileOwnership,
+    store: ObjectRecoveryStore,
+    owner: Fence,
     contract: Contract,
     head: Option<String>,
     capture: CaptureIdentity,
@@ -24,7 +24,9 @@ impl ArchivedFocus {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let contract = Contract::new("pipeline".into(), "shard".into(), "file:test".into(), digest(b"schema")).unwrap();
-        let store = FileRecoveryStore::create(&root.path().join("recovery"), contract.clone()).unwrap();
+        let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract.clone())
+            .await
+            .unwrap();
         let owner = store.acquire().await.unwrap();
         let mut files = Files::create_remote(
             crate::collector::capture::test_capture_admission(),
@@ -34,7 +36,7 @@ impl ArchivedFocus {
         )
         .unwrap();
         files.recover().unwrap();
-        files.begin_remote_epoch(owner.fence(), 0).unwrap();
+        files.begin_remote_epoch(&owner, 0).unwrap();
         let request = qualified_request(&mut files, compiler_admission_investigation_fixture());
         let evidence = compiler_admission_evidence();
         let (source, records) = focused_source(&request, evidence.0, evidence.1);
@@ -44,8 +46,7 @@ impl ArchivedFocus {
 
     async fn archive(&mut self, capture: &CaptureIdentity) -> CommittedRange {
         let prepared = self.files.prepare_delivery(&capture.observation_id, self.contract.clone(), vec![]).unwrap();
-        let committed =
-            stage_and_commit(&self.store, self.owner.fence(), self.head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&self.store, &self.owner, self.head.as_deref(), &prepared).await.unwrap();
         self.head = Some(committed.manifest().range_id.clone());
         committed
     }
@@ -180,7 +181,7 @@ async fn cold_restoration_charges_all_retained_copies_before_insertion_at_the_ex
         let name = if admitted { "exact-quota" } else { "short-quota" };
         let max_bytes = reservation_charge + input_charge - u64::from(!admitted);
         let mut cold = fixture.cold(name, max_bytes);
-        cold.begin_remote_epoch(fixture.owner.fence(), 2).unwrap();
+        cold.begin_remote_epoch(&fixture.owner, 2).unwrap();
         let reservation = cold.reserve("bounded reserved metadata", &filler).unwrap();
         let before = cold.status(10, None).unwrap().charged_bytes;
         assert_eq!(before, reservation_charge);

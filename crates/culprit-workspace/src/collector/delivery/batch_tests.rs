@@ -3,9 +3,9 @@
 use super::driver::DeliveryDriver;
 use super::driver::DeliveryPolicy;
 use super::file_sink::FileTelemetrySink;
-use super::file_store::FileRecoveryStore;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
+use super::object_store::{ObjectRecoveryStore, files::FileObjects};
 use super::recovery::*;
 use super::sink::*;
 use super::tests::contract;
@@ -40,7 +40,7 @@ use std::{
 };
 
 struct Transfers {
-    store: Arc<FileRecoveryStore>,
+    store: Arc<ObjectRecoveryStore>,
     sink: FileTelemetrySink<NativeRange>,
     staged: Mutex<Vec<String>>,
     submitted: Mutex<Vec<String>>,
@@ -297,7 +297,9 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
     let root = tempfile::tempdir().unwrap();
     let range = empty_query_history(root.path());
     let id = range.manifest().range_id.clone();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let transfers = Transfers {
         sink: FileTelemetrySink::create(&root.path().join("sink"), contract(), store.clone()).unwrap(),
@@ -319,7 +321,7 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
             let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
             let mut driver =
                 DeliveryDriver::new(&mut journal, &transfers, &transfers, &mut capabilities, policy).unwrap();
-            driver.step(&id, owner.fence(), now).await.unwrap()
+            driver.step(&id, &owner, now).await.unwrap()
         };
         now += 1000;
         if state.phase == DeliveryPhase::Retired {
@@ -339,7 +341,7 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
         assert_eq!(submitted.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
     }
     assert!(transfers.diagnostic_heads(None, 10).await.unwrap().heads.is_empty());
-    let reopened = FileRecoveryStore::open(&root.path().join("recovery"), contract()).unwrap();
+    let reopened = ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     assert_eq!(reopened.load(&id).await.unwrap(), *range.manifest());
     assert!(reopened.pending_ranges(None, 10, RecoveryOrder::OldestFirst).await.unwrap().ranges.is_empty());
 }
@@ -351,9 +353,11 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
     use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
     let prepared = super::tests::prepared(root.path(), 1);
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
-    let committed = stage_and_commit(&*store, owner.fence(), None, &prepared).await.unwrap();
+    let committed = stage_and_commit(&*store, &owner, None, &prepared).await.unwrap();
     let transfers = Transfers {
         sink: FileTelemetrySink::create(&root.path().join("sink"), contract(), store.clone()).unwrap(),
         store: store.clone(),
@@ -378,7 +382,7 @@ async fn an_unavailable_pending_index_does_not_block_already_committed_analytica
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
         &transfers,
         &transfers,
-        owner.fence().clone(),
+        owner.clone(),
         contract(),
         DeliveryPolicy { visibility_delay_ms: 1, retry_delay_ms: 1, ..Default::default() },
     )
@@ -435,10 +439,12 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
     let root = tempfile::tempdir().unwrap();
     let first = super::tests::prepared(root.path(), 1);
     let second = super::tests::prepared(root.path(), 2);
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
-    let first = stage_and_commit(&*store, owner.fence(), None, &first).await.unwrap();
-    let second = stage_and_commit(&*store, owner.fence(), Some(&first.manifest().range_id), &second).await.unwrap();
+    let first = stage_and_commit(&*store, &owner, None, &first).await.unwrap();
+    let second = stage_and_commit(&*store, &owner, Some(&first.manifest().range_id), &second).await.unwrap();
     let transfers = Transfers {
         sink: FileTelemetrySink::create(&root.path().join("sink"), contract(), store.clone()).unwrap(),
         store: store.clone(),
@@ -474,7 +480,7 @@ async fn metadata_backpressure_keeps_bounded_verified_candidates_without_repeate
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
         &transfers,
         &transfers,
-        owner.fence().clone(),
+        owner.clone(),
         contract(),
         DeliveryPolicy::default(),
     )
@@ -513,12 +519,14 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
     use crate::collector::outbox::Outbox;
     use tokio_util::sync::CancellationToken;
     let root = tempfile::tempdir().unwrap();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let mut head = None;
     for sequence in 1..=40 {
         let prepared = super::tests::prepared(root.path(), sequence);
-        let committed = stage_and_commit(&*store, owner.fence(), head.as_deref(), &prepared).await.unwrap();
+        let committed = stage_and_commit(&*store, &owner, head.as_deref(), &prepared).await.unwrap();
         head = Some(committed.manifest().range_id.clone());
     }
     let newest = head.unwrap();
@@ -538,7 +546,7 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
         DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
         &*store,
         &sink,
-        owner.fence().clone(),
+        owner.clone(),
         contract(),
         DeliveryPolicy::default(),
     )
@@ -547,7 +555,7 @@ async fn cold_recovery_admits_fresh_commits_without_traversing_the_historical_ba
         worker.work_once(now, &CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
     }
     let fresh = super::tests::prepared(root.path(), 41);
-    let fresh = stage_and_commit(&*store, owner.fence(), Some(&newest), &fresh).await.unwrap();
+    let fresh = stage_and_commit(&*store, &owner, Some(&newest), &fresh).await.unwrap();
     // The remote commit is not a local notification. Periodic discovery must also interrupt an old traversal.
     worker.work_once(60_001, &CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
     drop(worker);

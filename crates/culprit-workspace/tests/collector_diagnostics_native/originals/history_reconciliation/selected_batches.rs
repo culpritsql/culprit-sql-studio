@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::evidence::CommittedRange;
+use culprit_evidence::delivery::object_store::state::ROOT_KEY;
 use culprit_evidence::delivery::originals::OriginalHistoryLookup;
 use culprit_evidence::delivery::recovery::PayloadObject;
 use culprit_evidence::delivery::recovery::RecoveryRead;
@@ -22,21 +23,27 @@ async fn selected_file_lookup_reads_one_index_and_authenticates_one_body_for_all
     let mut keys = group_keys(&revisions);
     let absent = digest(b"no prior group in this exact complete index");
     keys.push(absent.clone());
-    let before = fixture.store.original_history_read_counts().await.unwrap();
+    let before = fixture.objects.reads(ROOT_KEY);
     let lookup = fixture.store.diagnostic_original_groups(&keys).await.unwrap();
-    let selected = fixture.store.original_history_read_counts().await.unwrap();
-    assert_eq!(selected.0, before.0 + 1, "one actual serialized index read for the entire selected roster");
+    assert_eq!(
+        fixture.objects.reads(ROOT_KEY),
+        before + 1,
+        "one actual serialized index read for the entire selected roster"
+    );
+    let body_reads = || {
+        let batches = &original.manifest().batches;
+        batches.iter().map(|batch| fixture.objects.reads(&batch.object)).collect::<Vec<_>>()
+    };
+    let selected = body_reads();
     assert_eq!(lookup.entries().len(), keys.len());
     assert!(lookup.entries()[&absent].is_none());
     let groups = lookup.captures().unwrap();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].len(), revisions.len());
     let input = authenticate_original_capture(&fixture.store, &groups[0]).await.unwrap();
-    let after = fixture.store.original_history_read_counts().await.unwrap();
-    for batch in &original.manifest().batches {
-        let initial = selected.1.get(&batch.object).copied().unwrap_or(0);
+    for (initial, after) in selected.into_iter().zip(body_reads()) {
         assert_eq!(
-            after.1.get(&batch.object).copied().unwrap_or(0),
+            after,
             initial + 1,
             "each actual immutable stream reaches EOF once, regardless of selected sibling count"
         );
@@ -87,13 +94,13 @@ async fn selected_lookup_rejects_omitted_duplicate_foreign_and_cross_group_membe
     let mut fixture = History::new().await;
     let (_, _, revisions) = fixture.process(frame(0, 2)).await;
     let keys = group_keys(&revisions);
-    let before = fixture.store.original_history_read_counts().await.unwrap().0;
+    let before = fixture.objects.reads(ROOT_KEY);
     assert!(fixture.store.diagnostic_original_groups(&[keys[0].clone(), keys[0].clone()]).await.is_err());
     assert!(
         fixture.store.diagnostic_original_groups(&vec![keys[0].clone(); MAX_DIAGNOSTIC_EPISODES + 1]).await.is_err()
     );
     assert!(fixture.store.diagnostic_original_groups(&["not-a-native-group-key".into()]).await.is_err());
-    assert_eq!(fixture.store.original_history_read_counts().await.unwrap().0, before);
+    assert_eq!(fixture.objects.reads(ROOT_KEY), before);
     let lookup = fixture.store.diagnostic_original_groups(&keys).await.unwrap();
     let first = lookup.entries()[&keys[0]].clone().unwrap();
     let other = lookup.entries()[&keys[1]].clone().unwrap();
@@ -231,7 +238,7 @@ async fn cancellation_at_real_sibling_body_eof_keeps_the_input_pending_without_c
         .unwrap()
         .object
         .clone();
-    let History { archive: _archive, store, owner: _owner, contract: _, mut harness } = fixture;
+    let History { archive: _archive, store, mut harness, .. } = fixture;
     let (probe, reads) = stalling_recovery_probe(Arc::new(store), object);
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();

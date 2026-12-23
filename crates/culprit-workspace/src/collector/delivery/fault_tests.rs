@@ -1,8 +1,8 @@
 //! Hard process exits exercise durable intents before and after the external effects.
 use super::driver::*;
 use super::file_sink::FileTelemetrySink;
-use super::file_store::*;
 use super::journal::DeliveryJournal;
+use super::object_store::{ObjectRecoveryStore, files::FileObjects};
 use super::recovery::*;
 use super::sink::*;
 use super::tests::contract;
@@ -29,7 +29,7 @@ fn crash(root: &Path, point: &str) {
     }
 }
 struct CrashStore {
-    inner: Arc<FileRecoveryStore>,
+    inner: Arc<ObjectRecoveryStore>,
     root: PathBuf,
 }
 #[async_trait]
@@ -158,7 +158,8 @@ fn crash_child() {
     let id = std::env::var("CULPRIT_DELIVERY_RANGE").unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let store = Arc::new(FileRecoveryStore::open(&root.join("recovery"), contract()).unwrap());
+        let store =
+            Arc::new(ObjectRecoveryStore::open(FileObjects::at(&root.join("recovery")), contract()).await.unwrap());
         let owner = store.acquire().await.unwrap();
         let recovery = CrashStore { inner: store.clone(), root: root.clone() };
         let sink = CrashSink {
@@ -176,7 +177,7 @@ fn crash_child() {
         )
         .unwrap();
         let now = std::env::var("CULPRIT_DELIVERY_NOW_MS").unwrap().parse::<i64>().unwrap();
-        driver.step(&id, owner.fence(), now).await.unwrap();
+        driver.step(&id, &owner, now).await.unwrap();
     });
     std::process::exit(73);
 }
@@ -188,7 +189,9 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         let root = tempfile::TempDir::new().unwrap();
         let prepared = prepared(root.path(), 1);
         let id = prepared.manifest().range_id.clone();
-        let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        );
         let sink = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store).unwrap();
         drop(sink);
         let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
@@ -221,7 +224,9 @@ async fn process_death_across_delivery_boundaries_preserves_ids_and_cold_recover
         }
         assert!(reached && retired, "{point} did not recover to retirement");
         {
-            let store = Arc::new(FileRecoveryStore::open(&root.path().join("recovery"), contract()).unwrap());
+            let store = Arc::new(
+                ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+            );
             let range = reopen(store.as_ref(), &id).await.unwrap();
             assert_eq!(range.manifest(), prepared.manifest());
             let sink = FileTelemetrySink::open(&root.path().join("warehouse"), contract(), store).unwrap();
@@ -279,7 +284,9 @@ async fn expired_notification_redrives_a_new_physical_attempt_with_identical_log
     let root = tempfile::TempDir::new().unwrap();
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
     let sink = DelayedSink {
@@ -303,7 +310,7 @@ async fn expired_notification_redrives_a_new_physical_attempt_with_identical_log
     .unwrap();
     let mut retired = false;
     for tick in 0..20 {
-        let status = driver.step(&id, owner.fence(), tick * 1000).await.unwrap();
+        let status = driver.step(&id, &owner, tick * 1000).await.unwrap();
         if status.phase == DeliveryPhase::Retired {
             retired = true;
             break;
@@ -322,7 +329,9 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
     let root = tempfile::TempDir::new().unwrap();
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
-    let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
     let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
     let sink = DelayedSink {
@@ -342,7 +351,7 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
         let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut capabilities, policy).unwrap();
         let mut awaiting = false;
         for _ in 0..16 {
-            let state = driver.step(&id, owner.fence(), now).await.unwrap();
+            let state = driver.step(&id, &owner, now).await.unwrap();
             now += 1000;
             if state.phase == DeliveryPhase::AwaitingData {
                 awaiting = true;
@@ -350,7 +359,7 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
             }
         }
         assert!(awaiting);
-        let result = driver.step(&id, owner.fence(), now).await;
+        let result = driver.step(&id, &owner, now).await;
         let error = result.as_ref().unwrap_err();
         assert_eq!(problem(error.clone()), DeliveryProblem::Transport);
         assert_eq!(error.diagnostic().unwrap().locator(), Some("delivery.operation.deadline"));
@@ -367,7 +376,7 @@ async fn receipt_timeout_preserves_the_submitted_attempt_and_recovers_without_re
     assert_eq!(status.attempt, 1);
     let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
     let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut capabilities, policy).unwrap();
-    let status = driver.step(&id, owner.fence(), now + 10_000).await.unwrap();
+    let status = driver.step(&id, &owner, now + 10_000).await.unwrap();
     assert_eq!(status.phase, DeliveryPhase::PublicationPending);
     assert_eq!(sink.attempts.lock().unwrap().len(), 1);
 }
@@ -378,7 +387,9 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         let root = tempfile::tempdir().unwrap();
         let prepared = prepared(root.path(), 1);
         let id = prepared.manifest().range_id.clone();
-        let store = Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+        let store = Arc::new(
+            ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        );
         let owner = store.acquire().await.unwrap();
         let file = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store.clone()).unwrap();
         let sink = DelayedSink {
@@ -399,7 +410,7 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         {
             let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
             for _ in 0..20 {
-                let status = driver.step(&id, owner.fence(), now).await.unwrap();
+                let status = driver.step(&id, &owner, now).await.unwrap();
                 now += 1000;
                 if status.phase == DeliveryPhase::AwaitingData {
                     break;
@@ -416,15 +427,12 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         {
             let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
             for tick in [deadline - 4000, deadline - 2000] {
-                assert_eq!(driver.step(&id, owner.fence(), tick).await.unwrap().phase, DeliveryPhase::AwaitingData);
+                assert_eq!(driver.step(&id, &owner, tick).await.unwrap().phase, DeliveryPhase::AwaitingData);
                 assert_eq!(sink.attempts.lock().unwrap().len(), 1);
             }
             if !arrives_before_deadline {
-                assert_eq!(
-                    driver.step(&id, owner.fence(), deadline).await.unwrap().phase,
-                    DeliveryPhase::DispatchPending
-                );
-                driver.step(&id, owner.fence(), deadline + 1).await.unwrap();
+                assert_eq!(driver.step(&id, &owner, deadline).await.unwrap().phase, DeliveryPhase::DispatchPending);
+                driver.step(&id, &owner, deadline + 1).await.unwrap();
                 assert_eq!(sink.attempts.lock().unwrap().len(), 2);
                 assert_ne!(sink.attempts.lock().unwrap()[1], attempt.id);
             }
@@ -437,7 +445,7 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         {
             let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
             for _ in 0..20 {
-                let status = driver.step(&id, owner.fence(), now).await.unwrap();
+                let status = driver.step(&id, &owner, now).await.unwrap();
                 now += 1000;
                 if status.phase == DeliveryPhase::AwaitingPublication {
                     break;
@@ -451,20 +459,17 @@ async fn visibility_polling_survives_restart_without_resubmitting_data_or_public
         let mut journal = DeliveryJournal::open(&path, contract()).unwrap();
         let mut driver = DeliveryDriver::new(&mut journal, store.as_ref(), &sink, &mut cache, policy).unwrap();
         for tick in [deadline - 4000, deadline - 2000] {
-            assert_eq!(driver.step(&id, owner.fence(), tick).await.unwrap().phase, DeliveryPhase::AwaitingPublication);
+            assert_eq!(driver.step(&id, &owner, tick).await.unwrap().phase, DeliveryPhase::AwaitingPublication);
             assert_eq!(sink.publications.lock().unwrap().len(), 1);
         }
         if !arrives_before_deadline {
-            assert_eq!(
-                driver.step(&id, owner.fence(), deadline).await.unwrap().phase,
-                DeliveryPhase::PublicationPending
-            );
-            driver.step(&id, owner.fence(), deadline + 1).await.unwrap();
+            assert_eq!(driver.step(&id, &owner, deadline).await.unwrap().phase, DeliveryPhase::PublicationPending);
+            driver.step(&id, &owner, deadline + 1).await.unwrap();
             assert_eq!(sink.publications.lock().unwrap().len(), 2);
         }
         sink.hide_publication.store(false, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(driver.step(&id, owner.fence(), deadline + 3000).await.unwrap().phase, DeliveryPhase::Published);
-        assert_eq!(driver.step(&id, owner.fence(), deadline + 4000).await.unwrap().phase, DeliveryPhase::Retired);
+        assert_eq!(driver.step(&id, &owner, deadline + 3000).await.unwrap().phase, DeliveryPhase::Published);
+        assert_eq!(driver.step(&id, &owner, deadline + 4000).await.unwrap().phase, DeliveryPhase::Retired);
         assert_eq!(file.physical_rows(&id).await.unwrap(), 1);
     }
 }

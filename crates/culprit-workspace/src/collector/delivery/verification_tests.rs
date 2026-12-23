@@ -2,8 +2,8 @@ use super::verification::*;
 use crate::collector::delivery::driver::DeliveryDriver;
 use crate::collector::delivery::driver::DeliveryPolicy;
 use crate::collector::delivery::file_sink::FileTelemetrySink;
-use crate::collector::delivery::file_store::FileRecoveryStore;
 use crate::collector::delivery::journal::DeliveryJournal;
+use crate::collector::delivery::object_store::{ObjectRecoveryStore, files::FileObjects};
 use crate::collector::delivery::recovery::*;
 use crate::collector::delivery::sink::*;
 use crate::collector::delivery::tests::contract;
@@ -74,12 +74,14 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     let root = tempfile::tempdir().unwrap();
     let prepared = prepared(root.path(), 1);
     let id = prepared.manifest().range_id.clone();
-    let store = FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap();
+    let store = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap();
     let owner = store.acquire().await.unwrap();
     let warehouse = FileTelemetrySink::create(
         &root.path().join("warehouse"),
         contract(),
-        std::sync::Arc::new(FileRecoveryStore::open(&root.path().join("recovery"), contract()).unwrap()),
+        std::sync::Arc::new(
+            ObjectRecoveryStore::open(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+        ),
     )
     .unwrap();
     let sink = PagedSink {
@@ -104,7 +106,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
         let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         for _ in 0..32 {
             let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
-            driver.step(&id, owner.fence(), now).await.unwrap();
+            driver.step(&id, &owner, now).await.unwrap();
             now += 1000;
             let pending = journal.load::<NativeRange>(&id).await.unwrap();
             if pending.state.phase == DeliveryPhase::AwaitingData
@@ -132,7 +134,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
             now += 1000;
             let result = {
                 let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
-                driver.step(&id, owner.fence(), now).await
+                driver.step(&id, &owner, now).await
             };
             let phase = match result {
                 Err(error) => {
@@ -168,9 +170,11 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
 async fn a_late_invalid_page_cannot_finish_a_proof_or_persist_partial_page_progress() {
     let root = tempfile::tempdir().unwrap();
     let prepared = prepared(root.path(), 1);
-    let store = std::sync::Arc::new(FileRecoveryStore::create(&root.path().join("recovery"), contract()).unwrap());
+    let store = std::sync::Arc::new(
+        ObjectRecoveryStore::create(FileObjects::at(&root.path().join("recovery")), contract()).await.unwrap(),
+    );
     let owner = store.acquire().await.unwrap();
-    let range = stage_and_commit(store.as_ref(), owner.fence(), None, &prepared).await.unwrap();
+    let range = stage_and_commit(store.as_ref(), &owner, None, &prepared).await.unwrap();
     let warehouse = FileTelemetrySink::create(&root.path().join("warehouse"), contract(), store).unwrap();
     let sink = PagedSink {
         inner: &warehouse,
