@@ -3,6 +3,7 @@ use super::{
     SharedResourceIdentity, SharedResourceKind, SourceObservation, SourcePartition, SpaceAllocation,
     StateSourceCoverage, StoragePopulation, StorageRead, TelemetryRecord, rows, snapshot_source,
 };
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::resources::FileScope;
 use culprit_mssql::operations::storage::OperationalSample;
@@ -61,8 +62,8 @@ fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage
         let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
         assert_eq!(restored, read);
         let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { unreachable!() };
-        assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
-        assert_eq!(space.used_bytes.as_deref(), Some("0"));
+        assert_eq!(space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(space.used_bytes, Some(Counter::new(0)));
         assert_eq!(space.database, None);
         assert_eq!(space.native_name, name);
         assert!(space.parts.is_empty());
@@ -157,9 +158,9 @@ fn shared_log_cannot_borrow_a_data_population_application_database_or_collector_
             "kind" => space.kind = FileKind::Temp,
             "scope" => space.scope = FileScope::Database,
             "database" => space.database = Some("sample".into()),
-            "parts" => {
-                space.parts.push(SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("1".into()) })
-            }
+            "parts" => space
+                .parts
+                .push(SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(1)) }),
             _ => {}
         }
         if invalid == "source" {
@@ -188,7 +189,7 @@ fn log_point_must_fit_the_original_native_read_and_unknown_is_not_a_measured_zer
         row_space_mut(&mut row).observed_at = at.into();
         assert!(StorageRead::from_source(&source, vec![row], true).is_err());
     }
-    for used in [None, Some("0".into())] {
+    for used in [None, Some(Counter::new(0))] {
         let mut row = row();
         row_space_mut(&mut row).used_bytes = used.clone();
         let read = StorageRead::from_source(&source, vec![row], true).unwrap();

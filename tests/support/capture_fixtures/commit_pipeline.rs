@@ -260,7 +260,7 @@ fn files_point(primary: &CollectionDescription, case: StorageCase, after: bool) 
             )) => {
                 file.observed_at = if after { "2020-01-01T12:00:02.5Z" } else { "2020-01-01T12:00:00.5Z" }.into();
                 if after && file.kind == FileKind::Log {
-                    file.size_pages = "48".into();
+                    file.size_pages = Counter::new(48);
                 }
             }
             culprit_core::ObservationBody::OperationalSpace(space) => {

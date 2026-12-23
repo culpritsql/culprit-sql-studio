@@ -2,6 +2,7 @@
 use super::*;
 use crate::operations::native::{self, Kind};
 use crate::resources::test_support::refusal;
+use culprit_model::Counter;
 use culprit_mssql_knowledge::{
     operations::storage::OperationalRows,
     resources::space::{OperationalSpace, StoragePopulation},
@@ -24,8 +25,8 @@ async fn pool_allocation_reuses_the_exact_native_sql_and_decoder_without_selecte
     assert_eq!(space.scope, FileScope::Server);
     assert_eq!(space.kind, FileKind::Temp);
     assert!(space.database.is_none() && space.native_name.is_none());
-    assert_eq!(space.total_bytes.as_deref(), Some("1048576"));
-    assert_eq!(space.used_bytes.as_deref(), Some("327680"));
+    assert_eq!(space.total_bytes, Some(Counter::new(1_048_576)));
+    assert_eq!(space.used_bytes, Some(Counter::new(327_680)));
     assert_eq!(space.parts.len(), 3);
     let mut native = FakeRead::new(vec![Ok(vec![tempdb_row()])]);
     let OperationalRows::Spaces(expected) = native::read(&mut native, Kind::Temp, 10).await.unwrap() else { panic!() };
@@ -60,10 +61,10 @@ async fn native_null_allocations_remain_unknown_and_known_zero_remains_a_distinc
         let frame = source.observe().await.unwrap();
         assert!(source.verify().await.unwrap());
         let space = allocation(&frame);
-        let expected = if matches!(value, Val::Null) { None } else { Some("0") };
-        assert_eq!(space.total_bytes.as_deref(), expected);
-        assert_eq!(space.used_bytes.as_deref(), expected);
-        assert!(space.parts.iter().all(|part| part.bytes.as_deref() == expected));
+        let expected = if matches!(value, Val::Null) { None } else { Some(Counter::new(0)) };
+        assert_eq!(space.total_bytes, expected);
+        assert_eq!(space.used_bytes, expected);
+        assert!(space.parts.iter().all(|part| part.bytes == expected));
         let coverage = frame.sources.iter().find(|source| source.source == crate::sources::TEMP_CAPACITY.name).unwrap();
         assert_eq!(coverage.state, SourceState::Collected);
         assert_eq!(coverage.records, 1);

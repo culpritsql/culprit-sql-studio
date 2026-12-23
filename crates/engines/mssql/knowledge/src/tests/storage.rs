@@ -1,3 +1,4 @@
+use culprit_model::Counter;
 use std::collections::BTreeMap;
 
 use culprit_check_kit::test_support::{assert_reports, findings, severity};
@@ -24,8 +25,8 @@ fn file(kind: FileKind, used: u64, grows: bool, reuse_wait: Option<&str>) -> Vec
         scope: FileScope::Database,
         parts: Vec::new(),
         reading: AllocationMeasurement::Exact(AllocationBytes {
-            total_bytes: "100".into(),
-            used_bytes: used.to_string(),
+            total_bytes: Counter::new(100),
+            used_bytes: Counter::new(used),
             limit_bytes: None,
             growth_enabled: Some(grows),
         }),

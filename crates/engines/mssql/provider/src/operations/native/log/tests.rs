@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{FileKind, resources::FileScope};
 use culprit_mssql_knowledge::resources::space::StoragePopulation;
 
@@ -16,8 +17,8 @@ async fn shared_log_uses_the_original_bounded_projection_with_native_database_tw
     assert_eq!(space.population, StoragePopulation::SharedTempdbTransactionLog);
     assert_eq!((space.kind, space.scope), (FileKind::Log, FileScope::Server));
     assert_eq!(space.database, None);
-    assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(space.used_bytes.as_deref(), Some("0"));
+    assert_eq!(space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(space.used_bytes, Some(Counter::new(0)));
     assert_eq!(space.limit_bytes, None);
     assert_eq!(space.growth_enabled, Some(true));
     assert_eq!(space.reuse_wait.as_deref(), Some("ACTIVE_TRANSACTION"));

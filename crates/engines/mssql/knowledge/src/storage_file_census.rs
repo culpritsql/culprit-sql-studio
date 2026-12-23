@@ -2,7 +2,7 @@
 use culprit_model::file_kind::FileKind;
 use culprit_model::storage_summary::{StorageField, StorageFileSummary};
 use culprit_model::time::canonical_time;
-use culprit_model::{SourceState, StateSourceCoverage, format, t};
+use culprit_model::{Counter, SourceState, StateSourceCoverage, format, t};
 use culprit_protocol::{CollectionTarget, ObservationReadContext, SourcePartition};
 
 use crate::resources::{
@@ -29,8 +29,8 @@ impl<Sample: StorageEvidence> StorageRead<Sample> {
                     observed_at: &file.observed_at,
                     database_id: &file.native_database_id,
                     allocated_size: file.size_basis == StorageFileSizeBasis::Allocated,
-                    size_pages: &file.size_pages,
-                    used_pages: file.used_pages.as_deref(),
+                    size_pages: file.size_pages,
+                    used_pages: file.used_pages,
                 }),
                 Some(StorageRow::OperationalSpace(space))
                     if space.population == StoragePopulation::WritableOnlineDataFilegroups =>
@@ -50,8 +50,8 @@ pub struct File<'a> {
     pub observed_at: &'a str,
     pub database_id: &'a str,
     pub allocated_size: bool,
-    pub size_pages: &'a str,
-    pub used_pages: Option<&'a str>,
+    pub size_pages: Counter,
+    pub used_pages: Option<Counter>,
 }
 
 pub enum Row<'a> {
@@ -193,24 +193,18 @@ fn allocated_bytes(files: &[File<'_>]) -> Option<String> {
         if !file.allocated_size {
             return None;
         }
-        file.size_pages.parse::<u128>().ok().filter(|pages| *pages > 0)
+        Some(file.size_pages.get()).filter(|pages| *pages > 0)
     }))
 }
 fn used_bytes(files: &[File<'_>]) -> Option<String> {
     page_bytes(files.iter().map(|file| {
-        let used = file.used_pages?.parse::<u128>().ok()?;
-        if file.allocated_size {
-            let allocated = file.size_pages.parse::<u128>().ok()?;
-            if allocated > 0 && used > allocated {
-                return None;
-            }
-        }
-        Some(used)
+        let (used, allocated) = (file.used_pages?.get(), file.size_pages.get());
+        (!file.allocated_size || allocated == 0 || used <= allocated).then_some(used)
     }))
 }
-fn page_bytes(mut pages: impl Iterator<Item = Option<u128>>) -> Option<String> {
+fn page_bytes(mut pages: impl Iterator<Item = Option<u64>>) -> Option<String> {
     pages
-        .try_fold(0u128, |total, pages| total.checked_add(pages?))?
+        .try_fold(0u128, |total, pages| total.checked_add(u128::from(pages?)))?
         .checked_mul(u128::from(MssqlDatabaseFile::PAGE_SIZE_BYTES))
         .map(|bytes| bytes.to_string())
 }

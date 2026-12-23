@@ -243,9 +243,9 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         match space.population {
                             StoragePopulation::SharedTempdbTransactionLog => {
                                 assert_eq!(source, source_id::LOG_CAPACITY);
-                                let total = space.total_bytes.as_ref().unwrap().parse::<u64>().unwrap();
-                                let used = space.used_bytes.as_ref().unwrap().parse::<u64>().unwrap();
-                                assert!(total > 0 && used <= total);
+                                let total = space.total_bytes.unwrap();
+                                let used = space.used_bytes.unwrap();
+                                assert!(total.get() > 0 && used <= total);
                                 assert!(space.parts.is_empty());
                                 tempdb_log_points += 1;
                             }

@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::FileKind;
 use test_support::*;
 #[tokio::test]
@@ -22,8 +23,8 @@ async fn exact_native_integer_quantities_never_pass_through_a_float_and_all_file
     let Facts::Files { spaces, files } = read(&mut io, Kind::Filegroups, 10).await.unwrap() else { panic!() };
     assert_eq!(spaces.len(), 1);
     assert_eq!(files.len(), 1);
-    assert_eq!(spaces[0].space.total_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(spaces[0].space.used_bytes.as_deref(), Some("0"));
+    assert_eq!(spaces[0].space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(spaces[0].space.used_bytes, Some(Counter::new(0)));
     assert_eq!(files[0].native_state, "6");
     assert_eq!(files[0].is_read_only, Some(true));
     assert!(files[0].used_pages.is_none());

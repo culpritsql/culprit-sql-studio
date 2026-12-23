@@ -1,5 +1,6 @@
 use super::super::*;
 use super::fixtures::*;
+use culprit_model::Counter;
 use culprit_model::native_counters::CounterUnit;
 use culprit_model::{
     MeasurementScope,
@@ -410,8 +411,8 @@ async fn pool_operational_composes_pool_read_performance_and_resource_views() {
     let ObservationBody::OperationalSpace(space) = &tempdb.body else { panic!() };
     assert_eq!(space.population, StoragePopulation::SharedTempdbDataFiles);
     assert_eq!(space.scope, FileScope::Server);
-    assert_eq!(space.total_bytes.as_deref(), Some("1048576"));
-    assert_eq!(space.used_bytes.as_deref(), Some("327680"));
+    assert_eq!(space.total_bytes, Some(Counter::new(1_048_576)));
+    assert_eq!(space.used_bytes, Some(Counter::new(327_680)));
     let read = StorageRead::from_source(&original, vec![tempdb.clone()], true).unwrap();
     assert!(read.is_valid());
     assert_eq!(read.target, original.target);

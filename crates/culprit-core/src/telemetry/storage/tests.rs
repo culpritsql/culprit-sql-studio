@@ -5,6 +5,7 @@ use super::{
 use crate::telemetry::{
     ExportedRecord, PagedSnapshotDescription, SourceCompletion, StateSnapshotDescription, TelemetryRecord,
 };
+use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, NativeIdentity, SharedResourceIdentity, SharedResourceKind, SourceContinuity};
 use culprit_mssql::resources::space::SpaceAllocationKind;
 use culprit_mssql::resources::space::StoragePopulation;
@@ -154,7 +155,7 @@ fn tempdb_allocations() -> StorageRead {
     space.native_name = None;
     space.growth_enabled = None;
     space.parts = vec![
-        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
+        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(0)) },
         SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
     ];
     let row = crate::Observation::sample(
@@ -303,8 +304,8 @@ fn exact_storage_serialization_preserves_native_values_and_each_declared_populat
     let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(restored, read);
     let crate::ObservationBody::OperationalSpace(space) = &restored.observations[0].body else { panic!() };
-    assert_eq!(space.total_bytes.as_deref(), Some("9007199254740993"));
-    assert_eq!(space.used_bytes.as_deref(), Some("0"));
+    assert_eq!(space.total_bytes, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(space.used_bytes, Some(Counter::new(0)));
     assert!(restored.context.native().is_none());
 }
 #[test]
@@ -325,8 +326,8 @@ fn unknown_values_incomplete_bodies_and_unavailable_sources_are_distinct_from_me
     assert!(read.is_valid());
 }
 #[test]
-fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_quantities_are_refused() {
-    for invalid in ["duplicate", "foreign", "population", "negative", "float"] {
+fn duplicate_keys_foreign_namespaces_and_wrong_populations_are_refused() {
+    for invalid in ["duplicate", "foreign", "population"] {
         let mut read = read();
         match invalid {
             "duplicate" => {
@@ -341,13 +342,9 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
                 };
                 file.database = "foreign".into();
             }
-            change => {
+            _ => {
                 let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
-                match change {
-                    "population" => space.population = StoragePopulation::SharedTempdbDataFiles,
-                    "negative" => space.total_bytes = Some("-1".into()),
-                    _ => space.total_bytes = Some("1.5".into()),
-                }
+                space.population = StoragePopulation::SharedTempdbDataFiles;
             }
         };
         assert!(!read.is_valid(), "{invalid}");
@@ -359,8 +356,8 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
     let mut read = read();
     let crate::ObservationBody::OperationalSpace(space) = &mut read.observations[0].body else { panic!() };
     space.parts = vec![
-        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("0".into()) },
-        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("1".into()) },
+        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(0)) },
+        SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(1)) },
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
     read.observations = rows();

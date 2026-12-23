@@ -1,6 +1,7 @@
 use super::{CollectionDescription, SnapshotDataset, source};
 use crate::telemetry::mssql_pool_current_authority;
 use crate::telemetry::{ExportedRecord, SourceObservation, StorageRead, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::time::ResetMarker;
 use culprit_model::{CaptureIdentity, StateSourceCoverage};
 use culprit_mssql::resources::pool::MSSQL_POOL_OPERATIONAL_SOURCES;
@@ -158,8 +159,8 @@ fn tempdb_row() -> crate::Observation {
             observed_at: "2026-11-21T00:00:01Z".into(),
             database: None,
             native_name: None,
-            total_bytes: Some("1048576".into()),
-            used_bytes: Some("65536".into()),
+            total_bytes: Some(Counter::new(1_048_576)),
+            used_bytes: Some(Counter::new(65_536)),
             limit_bytes: None,
             growth_enabled: None,
             reuse_wait: None,

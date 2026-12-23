@@ -1,7 +1,8 @@
 //! Controlled originals used only by the Workspace integration binary.
 
-#[cfg(feature = "evidence")]
 use culprit_core::telemetry::NativeDataset;
+#[cfg(feature = "evidence")]
+use culprit_model::Counter;
 use culprit_mssql::resources::space::{OperationalSpace, SpaceAllocation, SpaceAllocationKind, StoragePopulation};
 #[cfg(feature = "evidence")]
 use culprit_mssql_portable::capture::MssqlDataset;
@@ -140,13 +141,13 @@ pub(crate) fn shared_operational() -> (CollectionDescription, Vec<TelemetryRecor
             database: None,
             scope: culprit_model::resources::FileScope::Server,
             native_name: Some("tempdb".into()),
-            total_bytes: Some("1024".into()),
+            total_bytes: Some(Counter::new(1024)),
             used_bytes: None,
             limit_bytes: None,
             growth_enabled: Some(true),
             reuse_wait: None,
             parts: vec![
-                SpaceAllocation { kind: SpaceAllocationKind::InternalObjects, bytes: Some("0".into()) },
+                SpaceAllocation { kind: SpaceAllocationKind::InternalObjects, bytes: Some(Counter::new(0)) },
                 SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
             ],
         }),

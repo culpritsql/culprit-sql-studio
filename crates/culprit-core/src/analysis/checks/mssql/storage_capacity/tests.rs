@@ -1,5 +1,6 @@
 use super::{Finding, StorageCapacityCheck, t};
 use crate::SnapshotDraft as Snapshot;
+use culprit_model::Counter;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::resources::SpaceUsage;
 use culprit_model::{
@@ -20,8 +21,8 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/storage.native.json")))
             .unwrap();
     let mut native: OperationalSpace = serde_json::from_value(fixture["space"].clone()).unwrap();
-    native.total_bytes = Some(total.to_string());
-    native.used_bytes = Some(used.to_string());
+    native.total_bytes = Some(Counter::new(total));
+    native.used_bytes = Some(Counter::new(used));
     native.growth_enabled = Some(false);
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))

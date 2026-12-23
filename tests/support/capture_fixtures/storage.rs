@@ -1,4 +1,5 @@
 use super::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, TelemetryRecord};
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
@@ -127,8 +128,8 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     data.scope = culprit_model::resources::FileScope::Server;
     data.database = None;
     data.native_name = None;
-    data.total_bytes = Some("1048576".into());
-    data.used_bytes = Some("4096".into());
+    data.total_bytes = Some(Counter::new(1_048_576));
+    data.used_bytes = Some(Counter::new(4096));
     data.limit_bytes = None;
     data.growth_enabled = None;
     data.reuse_wait = None;
@@ -137,9 +138,9 @@ fn shared_tempdb_log(case: StorageCase) -> (CollectionDescription, Vec<Telemetry
     log.population = StoragePopulation::SharedTempdbTransactionLog;
     log.kind = culprit_model::FileKind::Log;
     log.native_name = Some("tempdb".into());
-    log.total_bytes = Some("9007199254740993".into());
-    log.used_bytes = Some("1".into());
-    log.limit_bytes = Some("9007199254740993".into());
+    log.total_bytes = Some(Counter::new(9_007_199_254_740_993));
+    log.used_bytes = Some(Counter::new(1));
+    log.limit_bytes = Some(Counter::new(9_007_199_254_740_993));
     log.growth_enabled = Some(false);
     log.reuse_wait = Some("ACTIVE_TRANSACTION".into());
     if case == StorageCase::SharedTempdbLogUnknown {

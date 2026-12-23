@@ -1,8 +1,8 @@
 //! One exact occupancy policy for all checks consuming qualified file and log allocations.
 
-use culprit_model::EngineOwners;
 use culprit_model::file_kind::FileKind;
 use culprit_model::resources::FileScope;
+use culprit_model::{Counter, EngineOwners};
 
 pub const LOG_CAPACITY_SOURCE: &str = "log_capacity";
 pub const FILE_CAPACITY_SOURCE: &str = "file_capacity";
@@ -31,7 +31,7 @@ impl AllocationReading {
 #[derive(Clone, EngineOwners)]
 #[engine_owners(api = culprit_model)]
 pub enum AllocationMeasurement {
-    Exact(AllocationBytes<String>),
+    Exact(AllocationBytes<Counter>),
     Chart(AllocationBytes<f64>),
 }
 
@@ -84,13 +84,12 @@ fn allocation(constrained: bool, can_allocate_more: bool) -> Allocation {
     }
 }
 
-fn exact_occupancy(space: &AllocationBytes<String>, warning: u32, attention: u32) -> Option<Occupancy> {
-    let total = space.total_bytes.parse::<u64>().ok()?;
-    let used = space.used_bytes.parse::<u64>().ok()?;
+fn exact_occupancy(space: &AllocationBytes<Counter>, warning: u32, attention: u32) -> Option<Occupancy> {
+    let (total, used) = (space.total_bytes.get(), space.used_bytes.get());
     if total == 0 || used > total {
         return None;
     }
-    let limit = space.limit_bytes.as_deref().map(str::parse::<u64>).transpose().ok()?;
+    let limit = space.limit_bytes.map(Counter::get);
     let hard = space.growth_enabled == Some(false);
     let capacity = if hard { total } else { limit.filter(|limit| *limit >= total).unwrap_or(total) };
     let at_least = |percent: u32| u128::from(used) * 100 >= u128::from(capacity) * u128::from(percent);

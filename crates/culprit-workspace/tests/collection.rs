@@ -7,6 +7,7 @@ use culprit_core::{
         RuntimeMeasurement, TelemetryRecord, TelemetrySource,
     },
 };
+use culprit_model::Counter;
 use culprit_model::{
     AuthKind, ServerInfo,
     error::{Error, ErrorCode, Result},
@@ -2015,7 +2016,7 @@ fn operational_rows(scenario: Scenario) -> Vec<TelemetryRecord> {
                 database: None,
                 scope: culprit_model::resources::FileScope::Database,
                 native_name: None,
-                total_bytes: Some("1024".into()),
+                total_bytes: Some(Counter::new(1024)),
                 used_bytes: None,
                 limit_bytes: None,
                 growth_enabled: Some(true),

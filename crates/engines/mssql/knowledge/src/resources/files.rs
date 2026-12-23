@@ -1,6 +1,6 @@
 //! Native file catalog values and the exact population behind their sizes.
 use crate::row::valid_counter;
-use culprit_model::{Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
+use culprit_model::{Counter, Error, FileKind, Result, SharedResourceKind, time::ObservationBounds};
 use culprit_protocol::{CollectionStop, CollectionTarget, NativeReadContext, SourcePartition};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -38,17 +38,17 @@ pub struct MssqlDatabaseFile {
     pub data_space_id: String,
     pub logical_name: String,
     /// Native size in 8-KiB pages; FILESTREAM reports used container size, and snapshots report maximum size.
-    pub size_pages: String,
+    pub size_pages: Counter,
     /// Native -1 is unbounded-by-this-setting, not measured filesystem space. Zero disables growth.
     pub maximum_size_pages: String,
-    pub growth: String,
+    pub growth: Counter,
     pub growth_is_percent: Option<bool>,
     pub is_read_only: Option<bool>,
     pub filegroup_read_only: Option<bool>,
     pub is_sparse: Option<bool>,
     pub database_is_snapshot: Option<bool>,
     /// FILEPROPERTY SpaceUsed only for a readable online ROWS file; other file types stay unknown.
-    pub used_pages: Option<String>,
+    pub used_pages: Option<Counter>,
 }
 
 /// One native catalog policy shared by acquisition and admission of saved evidence. Sparse-file flags stay
@@ -101,9 +101,8 @@ impl MssqlDatabaseFile {
             && [&self.type_description, &self.state_description]
                 .into_iter()
                 .all(|v| v.as_deref().is_none_or(storage_name))
-            && [&self.data_space_id, &self.size_pages, &self.growth].into_iter().all(|v| valid_counter(v))
+            && valid_counter(&self.data_space_id)
             && (self.maximum_size_pages == "-1" || valid_counter(&self.maximum_size_pages))
-            && self.used_pages.as_deref().is_none_or(valid_counter)
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -153,14 +152,15 @@ fn storage_invalid() -> Error {
 impl MssqlDatabaseFile {
     pub fn decode(row: &crate::row::NativeRow) -> Result<Self> {
         use crate::row::{
-            integer, invalid_data, optional_boolean, optional_counter, optional_text, signed_integer, text,
+            count, integer, invalid_data, optional_boolean, optional_count, optional_counter, optional_text,
+            signed_integer, text,
         };
         let required = |key| optional_counter(row, key)?.ok_or_else(invalid_data);
         let native_type = crate::row::narrow::<u8>(integer(row, "file_type")?)?;
         let native_state = crate::row::narrow::<u8>(integer(row, "file_state")?)?;
         let snapshot = optional_boolean(row, "database_is_snapshot")?;
         let profile = MssqlDatabaseFileProfile::from_native(native_type, native_state, snapshot);
-        let used_pages = optional_counter(row, "used_pages")?;
+        let used_pages = optional_count(row, "used_pages")?;
         if used_pages.is_some() && !profile.used_pages_supported {
             return Err(invalid_data());
         }
@@ -180,9 +180,9 @@ impl MssqlDatabaseFile {
             state_description: optional_text(row, "file_state_desc")?,
             data_space_id: required("data_space_id")?,
             logical_name: text(row, "name")?,
-            size_pages: required("size_pages")?,
+            size_pages: count(row, "size_pages")?,
             maximum_size_pages: signed_integer(row, "max_size_pages")?.to_string(),
-            growth: required("growth")?,
+            growth: count(row, "growth")?,
             growth_is_percent: optional_boolean(row, "is_percent_growth")?,
             is_read_only: optional_boolean(row, "is_read_only")?,
             filegroup_read_only: optional_boolean(row, "filegroup_read_only")?,
@@ -198,7 +198,7 @@ impl MssqlDatabaseFile {
 mod tests {
     use super::*;
     use culprit_model::{
-        Counter, FileKind, ResetMarker,
+        FileKind, ResetMarker,
         resources::{FileIoContext, FileIoCounters, FileScope},
     };
 

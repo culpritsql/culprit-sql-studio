@@ -4,6 +4,7 @@ use super::{
 use crate::Finding;
 use crate::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SnapshotDataset};
 use crate::{DerivedChange, DerivedFinding};
+use culprit_model::Counter;
 use culprit_model::SourceContinuity;
 use culprit_model::events::{EventKind, EventSource};
 use culprit_model::{
@@ -299,9 +300,9 @@ fn non_mssql_targets_reject_mssql_counter_sets_operational_space_page_server_rea
             database: Some("shop".into()),
             scope: FileScope::Database,
             native_name: None,
-            total_bytes: Some("2048".into()),
-            used_bytes: Some("1024".into()),
-            limit_bytes: Some("4096".into()),
+            total_bytes: Some(Counter::new(2048)),
+            used_bytes: Some(Counter::new(1024)),
+            limit_bytes: Some(Counter::new(4096)),
             growth_enabled: Some(true),
             reuse_wait: Some("NOTHING".into()),
             parts: vec![],

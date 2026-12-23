@@ -1,4 +1,5 @@
 use super::{StorageRead, explain};
+use culprit_model::Counter;
 use culprit_model::coverage::SourceState;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::error_detail::CollectionStop;
@@ -19,13 +20,13 @@ fn file(read: &mut StorageRead) -> &mut MssqlDatabaseFile {
     };
     file
 }
-fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: &str, used: Option<&str>) {
+fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: u64, used: Option<u64>) {
     let mut file = file(read).clone();
     file.file_id = id.into();
     file.logical_name = format!("file-{id}");
     file.native_type = native_type.to_string();
-    file.used_pages = used.map(str::to_owned);
-    file.size_pages = pages.into();
+    file.used_pages = used.map(Counter::new);
+    file.size_pages = Counter::new(pages);
     let profile = MssqlDatabaseFileProfile::from_native(native_type, 0, Some(false));
     file.kind = profile.kind;
     file.size_basis = profile.size_basis;
@@ -41,9 +42,9 @@ fn add_file(read: &mut StorageRead, id: &str, native_type: u8, pages: &str, used
 #[test]
 fn disjoint_file_rows_supply_exact_type_counts_and_independent_quantities_without_adding_the_group() {
     let mut read = read();
-    add_file(&mut read, "2", 0, "64", Some("1"));
-    add_file(&mut read, "3", 1, "32", None);
-    add_file(&mut read, "4", 2, "256", None);
+    add_file(&mut read, "2", 0, 64, Some(1));
+    add_file(&mut read, "3", 1, 32, None);
+    add_file(&mut read, "4", 2, 256, None);
     let original = read.clone();
     let summary = explain(&read).unwrap();
     assert_eq!(
@@ -61,7 +62,7 @@ fn disjoint_file_rows_supply_exact_type_counts_and_independent_quantities_withou
 #[test]
 fn original_file_totals_and_display_use_the_same_census_after_readback() {
     let mut live = read();
-    add_file(&mut live, "2", 1, "32", None);
+    add_file(&mut live, "2", 1, 32, None);
     let restored: StorageRead = serde_json::from_slice(&serde_json::to_vec(&live).unwrap()).unwrap();
     for read in [&live, &restored] {
         assert!(read.is_valid());
@@ -93,8 +94,8 @@ fn unknown_null_snapshot_and_not_applicable_bytes_do_not_erase_known_file_counts
                 file.database_is_snapshot = Some(true);
                 file.size_basis = StorageFileSizeBasis::SnapshotMaximum;
             }
-            "size-not-applicable" => file.size_pages = "0".into(),
-            _ => file.used_pages = Some("129".into()),
+            "size-not-applicable" => file.size_pages = Counter::new(0),
+            _ => file.used_pages = Some(Counter::new(129)),
         }
         assert!(read.is_valid(), "{case}: raw native values stay visible");
         let summary = explain(&read).unwrap();
@@ -157,7 +158,7 @@ fn partial_missing_denied_or_stopped_file_sources_do_not_promote_a_retained_pref
 fn mixed_native_database_ids_or_census_clocks_withdraw_all_counts_while_preserving_original_rows() {
     for case in ["database-id", "file-clock", "group-clock"] {
         let mut read = read();
-        add_file(&mut read, "2", 0, "64", Some("0"));
+        add_file(&mut read, "2", 0, 64, Some(0));
         match case {
             "database-id" => {
                 let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
@@ -211,7 +212,7 @@ fn missing_local_authority_is_not_repaired_by_equal_names_or_native_file_ids() {
 #[test]
 fn a_different_utc_representation_at_the_same_exact_instant_is_not_a_second_census() {
     let mut read = read();
-    add_file(&mut read, "2", 0, "64", Some("0"));
+    add_file(&mut read, "2", 0, 64, Some(0));
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
         file,
     ))) = &mut read.observations[2].body
@@ -225,9 +226,9 @@ fn a_different_utc_representation_at_the_same_exact_instant_is_not_a_second_cens
 #[test]
 fn valid_large_original_census_uses_checked_wide_page_sums_before_any_presentation_cap() {
     let mut read = read();
-    file(&mut read).size_pages = "2147483647".into();
+    file(&mut read).size_pages = Counter::new(2_147_483_647);
     for id in 2..=513 {
-        add_file(&mut read, &id.to_string(), 0, "2147483647", Some("0"));
+        add_file(&mut read, &id.to_string(), 0, 2_147_483_647, Some(0));
     }
     assert!(read.is_valid());
     let report = crate::analysis::views::storage::explain(&read).unwrap();
@@ -242,7 +243,7 @@ fn valid_large_original_census_uses_checked_wide_page_sums_before_any_presentati
 #[test]
 fn missing_log_body_does_not_withdraw_a_separately_complete_original_file_census() {
     let mut read = read();
-    add_file(&mut read, "2", 1, "32", None);
+    add_file(&mut read, "2", 1, 32, None);
     read.sources.push(StateSourceCoverage::collected(crate::source_id::LOG_CAPACITY.into(), 1));
     read.read_complete = false;
     assert!(read.is_valid());

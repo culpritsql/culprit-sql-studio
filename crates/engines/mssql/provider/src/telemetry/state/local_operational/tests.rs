@@ -8,6 +8,7 @@ use crate::{
     resources::test_support::{FakeRead, instance_pressure_row, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::{operations::storage::OperationalRows, resources::files::StorageFileSizeBasis};
 use std::future::Future;
 
@@ -267,7 +268,7 @@ async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_c
     assert_eq!(files[0].size_basis, StorageFileSizeBasis::Unknown, "unknown snapshot basis stays unknown");
     assert_eq!(files[0].used_pages, None, "native FILEPROPERTY NULL stays unknown");
     assert_eq!(files[1].kind, FileKind::Log);
-    assert_eq!(files[1].size_pages, "32");
+    assert_eq!(files[1].size_pages, Counter::new(32));
     assert!(source.verify().await.unwrap());
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
 }

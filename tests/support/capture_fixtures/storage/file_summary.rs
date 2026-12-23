@@ -1,5 +1,6 @@
 //! A single original file roster and an independently timed log point; controlled facts are not native cost proof.
 use super::{CollectionDescription, SourceObservation, StorageCase, TelemetryRecord, storage_evidence};
+use culprit_model::Counter;
 use culprit_model::FileKind;
 use culprit_model::coverage::StateSourceCoverage;
 use culprit_model::resources::FileScope;
@@ -33,18 +34,18 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
         file.file_id = id.to_string();
         file.logical_name = format!("original-data-{id}");
         file.size_pages = if case == StorageCase::FileCensusLarge {
-            "2147483647".into()
+            Counter::new(2_147_483_647)
         } else if id == 1 {
-            "128".into()
+            Counter::new(128)
         } else {
-            "64".into()
+            Counter::new(64)
         };
         file.used_pages = Some(if case == StorageCase::FileCensusLarge {
-            "0".into()
+            Counter::new(0)
         } else if id == 1 {
-            "32".into()
+            Counter::new(32)
         } else {
-            "16".into()
+            Counter::new(16)
         });
         if case == StorageCase::FileCensusUnknownUsage && id == 2 {
             file.native_state = "6".into();
@@ -61,7 +62,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     log.type_description = Some("LOG".into());
     log.data_space_id = "0".into();
     log.filegroup_read_only = None;
-    log.size_pages = "32".into();
+    log.size_pages = Counter::new(32);
     log.used_pages = None;
     files.push(log);
     let mut other = template.as_ref().clone();
@@ -72,7 +73,7 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
     other.type_description = Some("FILESTREAM".into());
     other.data_space_id = "2".into();
     other.size_basis = StorageFileSizeBasis::ContainerUsed;
-    other.size_pages = "256".into();
+    other.size_pages = Counter::new(256);
     other.used_pages = None;
     files.push(other);
     if case == StorageCase::FileCensusUnknownBasis {
@@ -82,31 +83,28 @@ pub(super) fn evidence(case: StorageCase) -> (CollectionDescription, Vec<Telemet
         }
     }
     let allocated = if case == StorageCase::FileCensusLarge {
-        "5277655810867200"
+        5_277_655_810_867_200
     } else if case == StorageCase::FileCensusUnknownUsage {
-        "1048576"
+        1_048_576
     } else {
-        "1572864"
+        1_572_864
     };
-    group.total_bytes = Some(allocated.into());
-    group.used_bytes = Some(
-        if case == StorageCase::FileCensusLarge {
-            "0"
-        } else if case == StorageCase::FileCensusUnknownUsage {
-            "262144"
-        } else {
-            "393216"
-        }
-        .into(),
-    );
+    group.total_bytes = Some(Counter::new(allocated));
+    group.used_bytes = Some(Counter::new(if case == StorageCase::FileCensusLarge {
+        0
+    } else if case == StorageCase::FileCensusUnknownUsage {
+        262_144
+    } else {
+        393_216
+    }));
     let mut log_point = group.clone();
     log_point.population = StoragePopulation::DatabaseTransactionLog;
     log_point.kind = FileKind::Log;
     log_point.scope = FileScope::Database;
     log_point.native_name = None;
     log_point.observed_at = "2020-01-01T12:00:00.75Z".into();
-    log_point.total_bytes = Some("196608".into());
-    log_point.used_bytes = Some("8192".into());
+    log_point.total_bytes = Some(Counter::new(196_608));
+    log_point.used_bytes = Some(Counter::new(8192));
     let mut rows = if case == StorageCase::FileCensusLogDenied {
         vec![]
     } else {

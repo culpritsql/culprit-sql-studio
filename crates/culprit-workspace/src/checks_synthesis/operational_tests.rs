@@ -1,6 +1,7 @@
 //! Warehouse synthesis for database-scoped Operational, PlanCacheSummary, Cleanup, and enriched FocusedBlocking causes.
 
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_mssql::{
     activity::locks::{MssqlObjectLockAvailability, MssqlObjectLockMode},
     backup_history::{MssqlBackupHistoryObservation, SOURCE as MSSQL_BACKUP_HISTORY_SOURCE},
@@ -121,9 +122,9 @@ fn database_log(source: &CollectionDescription) -> OperationalSpace {
         database: Some(db_name),
         scope: FileScope::Database,
         native_name: None,
-        total_bytes: Some("1000000000".into()),
-        used_bytes: Some("920000000".into()),
-        limit_bytes: Some("1000000000".into()),
+        total_bytes: Some(Counter::new(1_000_000_000)),
+        used_bytes: Some(Counter::new(920_000_000)),
+        limit_bytes: Some(Counter::new(1_000_000_000)),
         growth_enabled: Some(false),
         reuse_wait: Some("ACTIVE_TRANSACTION".into()),
         parts: vec![],
@@ -141,11 +142,11 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         3,
     );
     let log = database_log(&source);
-    let data = |name: &str, used: &str| OperationalSpace {
+    let data = |name: &str, used: u64| OperationalSpace {
         kind: FileKind::Data,
         population: StoragePopulation::WritableOnlineDataFilegroups,
         native_name: Some(name.into()),
-        used_bytes: Some(used.into()),
+        used_bytes: Some(Counter::new(used)),
         reuse_wait: None,
         ..log.clone()
     };
@@ -157,8 +158,8 @@ async fn retained_capacity_and_reuse_link_only_the_establishing_allocation_in_ei
         ))
     };
     let mut records = vec![
-        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", "5000000")),
-        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", "950000000")),
+        record(source_id::FILE_CAPACITY, "private-point-1", data("spare", 5_000_000)),
+        record(source_id::FILE_CAPACITY, "private-point-2", data("busy", 950_000_000)),
         record(source_id::LOG_CAPACITY, "private-point-1", log),
     ];
     for log_position in [2, 0] {

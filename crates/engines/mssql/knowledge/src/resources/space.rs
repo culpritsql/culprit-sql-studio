@@ -1,8 +1,7 @@
 //! SQL Server allocation measurements from database logs, writable filegroups and shared tempdb.
 use super::files::{owns_shared_tempdb_log, storage_name, storage_time};
-use crate::row::valid_counter;
 use culprit_model::{
-    FileKind,
+    Counter, FileKind,
     resources::{FileScope, SpacePart, SpaceUsage, StoragePointRef},
 };
 use culprit_protocol::NativeReadContext;
@@ -51,7 +50,7 @@ pub enum SpaceAllocationKind {
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct SpaceAllocation {
     pub kind: SpaceAllocationKind,
-    pub bytes: Option<String>,
+    pub bytes: Option<Counter>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
@@ -62,9 +61,9 @@ pub struct OperationalSpace {
     pub database: Option<String>,
     pub scope: FileScope,
     pub native_name: Option<String>,
-    pub total_bytes: Option<String>,
-    pub used_bytes: Option<String>,
-    pub limit_bytes: Option<String>,
+    pub total_bytes: Option<Counter>,
+    pub used_bytes: Option<Counter>,
+    pub limit_bytes: Option<Counter>,
     pub growth_enabled: Option<bool>,
     pub reuse_wait: Option<String>,
     pub parts: Vec<SpaceAllocation>,
@@ -77,11 +76,7 @@ impl OperationalSpace {
             && self.database.as_deref().is_none_or(storage_name)
             && self.native_name.as_deref().is_none_or(name)
             && self.reuse_wait.as_deref().is_none_or(name)
-            && [&self.total_bytes, &self.used_bytes, &self.limit_bytes]
-                .into_iter()
-                .all(|value| value.as_deref().is_none_or(valid_counter))
             && self.parts.len() <= 16
-            && self.parts.iter().all(|part| part.bytes.as_deref().is_none_or(valid_counter))
             && self
                 .parts
                 .iter()
@@ -118,7 +113,7 @@ pub struct SpaceReading {
 
 impl SpaceReading {
     pub fn decode(row: &crate::row::NativeRow, population: StoragePopulation) -> culprit_model::Result<Self> {
-        use crate::row::{integer, optional_boolean, optional_counter, optional_text, text};
+        use crate::row::{integer, optional_boolean, optional_count, optional_text, text};
         if population == StoragePopulation::SharedTempdbTransactionLog
             && (integer(row, "database_id")? != 2 || optional_text(row, "database_name")?.is_some())
         {
@@ -132,7 +127,7 @@ impl SpaceReading {
                 (SpaceAllocationKind::InternalObjects, "internals"),
                 (SpaceAllocationKind::VersionStore, "versions"),
             ] {
-                parts.push(SpaceAllocation { kind, bytes: optional_counter(row, column)? });
+                parts.push(SpaceAllocation { kind, bytes: optional_count(row, column)? });
             }
         }
         let observed_at = text(row, "observed_at")?;
@@ -152,9 +147,9 @@ impl SpaceReading {
             observed_at,
             database,
             native_name: row.str("name"),
-            total_bytes: optional_counter(row, "total")?,
-            used_bytes: optional_counter(row, "used")?,
-            limit_bytes: if temp_data { None } else { optional_counter(row, "max_bytes")? },
+            total_bytes: optional_count(row, "total")?,
+            used_bytes: optional_count(row, "used")?,
+            limit_bytes: if temp_data { None } else { optional_count(row, "max_bytes")? },
             growth_enabled: if temp_data { None } else { optional_boolean(row, "can_grow")? },
             reuse_wait: row.str("reuse_wait"),
             parts,
@@ -189,13 +184,13 @@ impl SpaceAllocationKind {
     }
 }
 
-fn chart_bytes(bytes: Option<&str>) -> Option<f64> {
-    bytes?.parse::<u64>().ok().map(|value| value as f64)
+fn chart_bytes(bytes: Option<Counter>) -> Option<f64> {
+    bytes.map(|bytes| bytes.get() as f64)
 }
 
 impl OperationalSpace {
     fn measured_parts(&self) -> impl Iterator<Item = (SpaceAllocationKind, f64)> {
-        self.parts.iter().filter_map(|part| Some((part.kind, chart_bytes(part.bytes.as_deref())?)))
+        self.parts.iter().filter_map(|part| Some((part.kind, chart_bytes(part.bytes)?)))
     }
 
     /// Retained and live rows share the native naming, display units, missing values and allocation parts.
@@ -205,9 +200,9 @@ impl OperationalSpace {
             FileKind::Temp => tempdb_name(),
             _ => filegroup_name(database, self.native_name.as_deref()?),
         };
-        let total_bytes = chart_bytes(self.total_bytes.as_deref())?;
-        let used_bytes = chart_bytes(self.used_bytes.as_deref())?;
-        let limit_bytes = chart_bytes(self.limit_bytes.as_deref());
+        let total_bytes = chart_bytes(self.total_bytes)?;
+        let used_bytes = chart_bytes(self.used_bytes)?;
+        let limit_bytes = chart_bytes(self.limit_bytes);
         let parts = self
             .measured_parts()
             .map(|(kind, bytes)| SpacePart { name: kind.label(), name_token: None, bytes })
@@ -235,8 +230,8 @@ mod tests {
     fn reading(
         population: StoragePopulation,
         native_name: Option<&str>,
-        total: Option<&str>,
-        used: Option<&str>,
+        total: Option<u64>,
+        used: Option<u64>,
     ) -> OperationalSpace {
         let (kind, scope) = population.kind_and_scope();
         OperationalSpace {
@@ -246,13 +241,13 @@ mod tests {
             database: Some("shop".into()),
             scope,
             native_name: native_name.map(str::to_owned),
-            total_bytes: total.map(str::to_owned),
-            used_bytes: used.map(str::to_owned),
-            limit_bytes: Some("4096".into()),
+            total_bytes: total.map(Counter::new),
+            used_bytes: used.map(Counter::new),
+            limit_bytes: Some(Counter::new(4096)),
             growth_enabled: Some(true),
             reuse_wait: Some("NOTHING".into()),
             parts: vec![
-                SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some("512".into()) },
+                SpaceAllocation { kind: SpaceAllocationKind::UserObjects, bytes: Some(Counter::new(512)) },
                 SpaceAllocation { kind: SpaceAllocationKind::VersionStore, bytes: None },
             ],
         }
@@ -260,7 +255,7 @@ mod tests {
 
     #[test]
     fn space_projection_names_log_tempdb_and_filegroups_and_drops_incomplete_rows() {
-        let log = reading(StoragePopulation::DatabaseTransactionLog, None, Some("2048"), Some("1024"))
+        let log = reading(StoragePopulation::DatabaseTransactionLog, None, Some(2048), Some(1024))
             .project("fixture", "k", "shop")
             .unwrap();
         assert_eq!(log.name, log_name("shop"));
@@ -268,26 +263,26 @@ mod tests {
         assert_eq!(log.used_bytes, 1024.0);
         assert_eq!(log.limit_bytes, Some(4096.0));
 
-        let temp = reading(StoragePopulation::SharedTempdbDataFiles, None, Some("2048"), Some("1024"))
+        let temp = reading(StoragePopulation::SharedTempdbDataFiles, None, Some(2048), Some(1024))
             .project("fixture", "k", "shop")
             .unwrap();
         assert_eq!(temp.name, tempdb_name());
         assert_eq!(temp.parts.len(), 1);
         assert_eq!(temp.parts[0].bytes, 512.0);
 
-        let fg = reading(StoragePopulation::WritableOnlineDataFilegroups, Some("PRIMARY"), Some("2048"), Some("1024"))
+        let fg = reading(StoragePopulation::WritableOnlineDataFilegroups, Some("PRIMARY"), Some(2048), Some(1024))
             .project("fixture", "k", "shop")
             .unwrap();
         assert_eq!(fg.name, filegroup_name("shop", "PRIMARY"));
 
         assert!(
-            reading(StoragePopulation::WritableOnlineDataFilegroups, None, Some("2048"), Some("1024"))
+            reading(StoragePopulation::WritableOnlineDataFilegroups, None, Some(2048), Some(1024))
                 .project("fixture", "k", "shop")
                 .is_none(),
             "filegroup without native name is omitted"
         );
         assert!(
-            reading(StoragePopulation::DatabaseTransactionLog, None, None, Some("1024"))
+            reading(StoragePopulation::DatabaseTransactionLog, None, None, Some(1024))
                 .project("fixture", "k", "shop")
                 .is_none()
         );

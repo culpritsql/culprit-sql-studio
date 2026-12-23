@@ -1,4 +1,5 @@
 //! Exact allocation and catalog-file evidence is informational; unlike populations are never added together.
+use culprit_model::Counter;
 use culprit_model::{
     Result, SourceOutcome, SourceState, StateSourceCoverage, format,
     i18n::LocalizedText,
@@ -133,15 +134,15 @@ fn database_file_entry(source: &str, key: &str, file: &MssqlDatabaseFile) -> Sto
         field("native_state", t!("view.storage.field.native_state"), Some(file.native_state.clone())),
         field("type_description", t!("view.storage.field.type_description"), file.type_description.clone()),
         field("state_description", t!("view.storage.field.state_description"), file.state_description.clone()),
-        number("size_pages", t!("view.storage.field.size_pages"), &Some(file.size_pages.clone())),
+        number("size_pages", t!("view.storage.field.size_pages"), Some(file.size_pages)),
         field(
             "page_size_bytes",
             t!("view.storage.field.page_size_bytes"),
             Some(format::digits(file.page_size_bytes.to_string())),
         ),
-        number("used_pages", t!("view.storage.field.used_pages"), &file.used_pages),
+        number("used_pages", t!("view.storage.field.used_pages"), file.used_pages),
         field("maximum_size_pages", t!("view.storage.field.maximum_size_pages"), Some(file.maximum_size_pages.clone())),
-        field("growth", t!("view.storage.field.growth"), Some(file.growth.clone())),
+        field("growth", t!("view.storage.field.growth"), Some(file.growth.into())),
         boolean("growth_is_percent", t!("view.storage.field.growth_is_percent"), file.growth_is_percent),
         boolean("is_read_only", t!("view.storage.field.is_read_only"), file.is_read_only),
         boolean("filegroup_read_only", t!("view.storage.field.filegroup_read_only"), file.filegroup_read_only),
@@ -183,8 +184,8 @@ fn field(key: &str, label: String, value: Option<String>) -> StorageField {
     StorageField { key: key.into(), label, value }
 }
 
-fn number(key: &str, label: String, value: &Option<String>) -> StorageField {
-    field(key, label, value.clone().map(format::digits))
+fn number(key: &str, label: String, value: Option<Counter>) -> StorageField {
+    field(key, label, value.map(|value| format::digits(value.into())))
 }
 
 fn boolean(key: &str, label: String, value: Option<bool>) -> StorageField {
@@ -194,9 +195,9 @@ fn boolean(key: &str, label: String, value: Option<bool>) -> StorageField {
 fn allocation_fields(space: &OperationalSpace) -> Vec<StorageField> {
     let mut fields = vec![
         field("observed_at", t!("view.storage.field.observed_at"), Some(space.observed_at.clone())),
-        number("total_bytes", t!("view.storage.field.total_bytes"), &space.total_bytes),
-        number("used_bytes", t!("view.storage.field.used_bytes"), &space.used_bytes),
-        number("limit_bytes", t!("view.storage.field.limit_bytes"), &space.limit_bytes),
+        number("total_bytes", t!("view.storage.field.total_bytes"), space.total_bytes),
+        number("used_bytes", t!("view.storage.field.used_bytes"), space.used_bytes),
+        number("limit_bytes", t!("view.storage.field.limit_bytes"), space.limit_bytes),
         boolean("growth_enabled", t!("view.storage.field.growth_enabled"), space.growth_enabled),
         field("reuse_wait", t!("view.storage.field.reuse_wait"), space.reuse_wait.clone()),
     ];
@@ -209,14 +210,14 @@ fn allocation_fields(space: &OperationalSpace) -> Vec<StorageField> {
             fields.push(number(
                 key,
                 label,
-                &space.parts.iter().find(|part| part.kind == kind).and_then(|part| part.bytes.clone()),
+                space.parts.iter().find(|part| part.kind == kind).and_then(|part| part.bytes),
             ));
         }
     } else if space.population == StoragePopulation::SharedTempdbTransactionLog {
         fields.push(number(
             "allocated_free_bytes",
             t!("view.storage.temp_log.field.free_bytes"),
-            &tempdb_log_free_bytes(space),
+            tempdb_log_free_bytes(space),
         ));
     }
     fields
@@ -265,8 +266,8 @@ mod tests {
             database: Some("shop".into()),
             scope: FileScope::Database,
             native_name: None,
-            total_bytes: Some("1048576".into()),
-            used_bytes: Some("524288".into()),
+            total_bytes: Some(Counter::new(1_048_576)),
+            used_bytes: Some(Counter::new(524_288)),
             limit_bytes: None,
             growth_enabled: Some(true),
             reuse_wait: Some("NOTHING".into()),
