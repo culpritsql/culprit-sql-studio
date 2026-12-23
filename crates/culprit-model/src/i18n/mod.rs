@@ -233,10 +233,6 @@ impl LanguageContext {
         &self.language
     }
 
-    pub fn format_number(&self, number: f64) -> String {
-        format_number(number, &self.language)
-    }
-
     /// Run synchronous work in this language, restoring the thread's previous language on exit.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
         self.with_formatters(f)

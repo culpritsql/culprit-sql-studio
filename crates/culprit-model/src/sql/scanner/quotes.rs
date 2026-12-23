@@ -92,9 +92,7 @@ impl<'a> Scanner<'a, '_> {
             b'`' if self.options.strict_redaction && !grammar.accept_backtick_identifiers => {
                 return Some(RawSpan::OpaqueText(tail));
             }
-            b'`' if self.options.stop_at_backtick_run != 1 && grammar.accept_backtick_identifiers => {
-                (b'`', grammar.backtick_identifier_backslash_escapes)
-            }
+            b'`' if grammar.accept_backtick_identifiers => (b'`', grammar.backtick_identifier_backslash_escapes),
             b'[' if grammar.accept_bracket_identifiers => (b']', false),
             b'"' if self.options.double_quote == DoubleQuote::Identifier => {
                 (b'"', grammar.double_quoted_identifier_backslash_escapes)
