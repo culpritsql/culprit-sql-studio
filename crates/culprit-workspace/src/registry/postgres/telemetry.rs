@@ -48,13 +48,16 @@ pub(super) fn bound_source<R: SnapshotIo>(
 ) -> Result<PostgresPageSource<R>> {
     SnapshotSource::new(reader, PostgresPageBinding, request)
 }
+/// A scheduled read opens through its row in the table. The arms here are the questions that only an investigation asks.
 pub(crate) fn safety_source(
     driver: &PostgresProvider,
     request: &CollectionRequest,
     profile: &SourceProfileAdmission,
 ) -> Result<Box<TelemetrySource>> {
+    if recipes::is_guarded_baseline(request) {
+        return recipes::profile_source(driver, request, profile);
+    }
     match &request.selection {
-        CollectionSelection::Activity { focus: None } => activity::profile_source(driver, request, profile),
         CollectionSelection::Activity { focus: Some(_) } => blocking::profile_source(driver, request, profile),
         CollectionSelection::SourceRead { focus, .. }
             if focus.question == SourceReadQuestion::ReadableSecondaryRecovery =>

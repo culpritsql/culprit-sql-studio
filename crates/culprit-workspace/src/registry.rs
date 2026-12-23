@@ -422,6 +422,98 @@ mod tests {
     }
 
     #[cfg(feature = "collector")]
+    fn profile_selectors(engine: &EngineId) -> Vec<culprit_core::telemetry::RecipeSelector> {
+        match engine.as_str() {
+            #[cfg(feature = "clickhouse")]
+            "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
+            #[cfg(feature = "postgres")]
+            "postgres" => postgres::recipes::profile_selectors(),
+            #[cfg(feature = "mssql")]
+            "mssql" => mssql::recipes::profile_selectors(),
+            #[cfg(feature = "mysql")]
+            "mysql" => mysql::profile_selectors(),
+            _ => vec![],
+        }
+    }
+
+    #[cfg(feature = "collector")]
+    fn scheduled(selector: &culprit_core::telemetry::RecipeSelector) -> culprit_core::telemetry::CollectionSelection {
+        use culprit_core::telemetry::{CollectionSelection, RecipeSelector, TelemetryCollection};
+        let (from, until) = ("2026-01-01T00:00:00Z".to_owned(), "2026-01-01T00:10:00Z".to_owned());
+        let RecipeSelector::Collection(collection) = selector else { panic!("no schedule asks a focused question") };
+        match collection {
+            TelemetryCollection::Activity => CollectionSelection::plain_activity(),
+            TelemetryCollection::Snapshot(dataset) => CollectionSelection::plain_snapshot(*dataset),
+            TelemetryCollection::QueryHistory => CollectionSelection::QueryHistory { from, until },
+            TelemetryCollection::ResourceHistory => CollectionSelection::ResourceHistory { from, until },
+            TelemetryCollection::DeadlockHistory => CollectionSelection::DeadlockHistory { from, until },
+            other => panic!("the default schedule doesn't collect {other:?}"),
+        }
+    }
+
+    /// The default schedule enrolls each baseline read that has a profile route and a built-in policy.
+    #[cfg(feature = "collector")]
+    #[test]
+    fn every_read_that_the_default_schedule_enrolls_opens_with_its_builtin_policy() {
+        use culprit_core::telemetry::{CollectionRequest, RecipeAdmission};
+        use culprit_model::identity::{NativeIdentity, SharedResourceIdentity};
+        use culprit_protocol::{CollectionBudget, CollectionSubject, RecipePurpose, recipes::RecipeSubject};
+        for owner in culprit_portable_roster::builtin_roster().engines() {
+            let engine = owner.id();
+            let registration = registration(engine.clone()).unwrap();
+            let mut opened = Vec::new();
+            for recipe in registration.telemetry_recipes() {
+                if recipe.purpose != RecipePurpose::Baseline || !registration.supports_profile_source(&recipe.selector)
+                {
+                    continue;
+                }
+                let RecipeAdmission::BuiltinSafety(policy) = &recipe.admission else { continue };
+                let provider = registration
+                    .open(&ConnectionSpec {
+                        engine: Some(engine.clone()),
+                        host: "fixture.invalid".into(),
+                        database: Some("shop".into()),
+                        user: Some("reader".into()),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                for subject in &recipe.subjects {
+                    let request = CollectionRequest {
+                        subject: match subject {
+                            RecipeSubject::Database => CollectionSubject::Database,
+                            RecipeSubject::Shared(kind) => CollectionSubject::Shared {
+                                resource: SharedResourceIdentity {
+                                    engine: engine.clone(),
+                                    kind: *kind,
+                                    namespace: NativeIdentity::new("fixture-network"),
+                                    native: NativeIdentity::new("fixture-instance"),
+                                },
+                            },
+                        },
+                        selection: scheduled(&recipe.selector),
+                        budget: CollectionBudget::default().intersection(&recipe.budget),
+                    };
+                    let route = culprit_model::plan::digest(b"saved route");
+                    let budget = request.budget.clone();
+                    let profile =
+                        crate::SourceProfileAdmission::for_builtin(route, *policy.clone(), None, budget, || true)
+                            .unwrap();
+                    let source = registration
+                        .profile_source(provider.as_ref(), &request, &profile)
+                        .unwrap_or_else(|error| panic!("{} is scheduled but never collected: {error}", recipe.id));
+                    assert_eq!(source.query_count(), 0, "{}", recipe.id);
+                }
+                if !opened.contains(&recipe.selector) {
+                    opened.push(recipe.selector.clone());
+                }
+            }
+            let missing: Vec<_> =
+                profile_selectors(&engine).into_iter().filter(|selector| !opened.contains(selector)).collect();
+            assert!(missing.is_empty(), "{engine} promises a profile route without a built-in policy: {missing:?}");
+        }
+    }
+
+    #[cfg(feature = "collector")]
     #[test]
     fn baseline_profile_intake_names_only_provider_owned_guarded_routes_without_approving_costs() {
         use culprit_core::telemetry::*;
@@ -431,17 +523,7 @@ mod tests {
             let Ok(registration) = registration(engine.clone()) else {
                 continue;
             };
-            let profiles = match engine.as_str() {
-                #[cfg(feature = "clickhouse")]
-                "clickhouse" => clickhouse::recipes::telemetry_profile_selectors(),
-                #[cfg(feature = "postgres")]
-                "postgres" => postgres::recipes::profile_selectors(),
-                #[cfg(feature = "mssql")]
-                "mssql" => mssql::recipes::profile_selectors(),
-                #[cfg(feature = "mysql")]
-                "mysql" => mysql::profile_selectors(),
-                _ => vec![],
-            };
+            let profiles = profile_selectors(&engine);
             for recipe in registration.telemetry_recipes() {
                 assert!(!matches!(recipe.admission, RecipeAdmission::Measured(_)));
                 assert_eq!(registration.supports_profile_source(&recipe.selector), profiles.contains(&recipe.selector));

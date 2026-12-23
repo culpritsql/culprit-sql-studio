@@ -117,9 +117,15 @@ fn bounded_request(registration: &Registration, request: &CollectionRequest) -> 
 pub(crate) fn profile_selectors() -> Vec<RecipeSelector> {
     REGISTRATIONS
         .iter()
-        .filter(|registration| registration.purpose == RecipePurpose::Baseline && registration.guarded)
+        .filter(|registration| guarded_baseline(registration))
         .map(|registration| selector(registration.route))
         .collect()
+}
+fn guarded_baseline(registration: &Registration) -> bool {
+    registration.purpose == RecipePurpose::Baseline && registration.guarded
+}
+pub(crate) fn is_guarded_baseline(request: &CollectionRequest) -> bool {
+    REGISTRATIONS.iter().any(|registration| guarded_baseline(registration) && accepts(registration, request))
 }
 pub(crate) fn profile_source(
     driver: &PostgresProvider,
