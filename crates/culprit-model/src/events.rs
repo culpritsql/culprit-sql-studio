@@ -46,6 +46,8 @@ pub enum EventKind {
     Replication,
     /// A timestamp reported by an explicitly selected event XML artifact, without native feed/owner authentication.
     NativeEvent,
+    /// A list that a scan didn't see in full, so changes to it can be missing here.
+    NotCompared,
 }
 
 impl EventKind {
@@ -64,6 +66,7 @@ impl EventKind {
             EventKind::JobExecution => "job-execution",
             EventKind::Replication => "replication",
             EventKind::NativeEvent => "native-event",
+            EventKind::NotCompared => "not-compared",
         }
     }
 }

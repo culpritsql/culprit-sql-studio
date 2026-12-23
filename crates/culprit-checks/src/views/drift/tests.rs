@@ -1,12 +1,13 @@
 use super::{Drift, DriftInput, DriftKind, DriftPresence, DriftSideId, DriftSnapshot, drift, same_type, server_label};
 use crate::{
     indexes::catalog::{KeyLayout, SearchIndex},
-    views::comparison::Catalog,
+    views::comparison::{Catalog, CatalogRows},
 };
 use culprit_check_kit::test_support::{FixtureScan, ScanFixture, profile::QUALIFIED_PROFILE};
 use culprit_model::{
     AdviceDisclosure, SuggestedSql,
     catalog::{ConstraintIssue, ConstraintKind, TableStorage},
+    coverage::{SourceState, sources},
 };
 
 /// Two tables that reference each other's rows, four indexes and one setting.
@@ -38,11 +39,14 @@ fn side<'a>(scan: &'a FixtureScan, layout: KeyLayout<'a>) -> DriftSnapshot<'a> {
         catalog: Catalog::new(
             fields.tables.iter(),
             fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, layout)),
+            CatalogRows {
+                columns: &fields.columns,
+                foreign_keys: &fields.foreign_keys,
+                constraints: &fields.constraints,
+                settings: &fields.settings,
+                sources: &fields.sources,
+            },
         ),
-        columns: &fields.columns,
-        foreign_keys: &fields.foreign_keys,
-        constraints: &fields.constraints,
-        settings: &fields.settings,
     }
 }
 
@@ -242,4 +246,52 @@ fn a_delete_rule_differs_from_the_default() {
     let differs = |a, b| compare(with("staging", a), with("prod", b)).items.len();
     assert_eq!((differs(Some("CASCADE"), None), differs(None, Some("CASCADE"))), (1, 1));
     assert_eq!((differs(Some("no action"), None), differs(None, None)), (0, 0));
+}
+
+/// What one side couldn't read isn't missing there.
+#[test]
+fn a_list_that_one_side_did_not_read_is_named_instead_of_compared() {
+    let whole = |connection| {
+        shop(connection).with(|fields| {
+            let storage = TableStorage { options: vec!["trigger=trg_sync:IU".into()], ..Default::default() };
+            fields.tables[0].storage = Some(storage);
+            fields.constraints.push(ConstraintIssue {
+                schema: fields.tables[0].schema.clone(),
+                table: fields.tables[0].name.clone(),
+                name: "ck_valid_amount".into(),
+                kind: ConstraintKind::Check,
+                disabled: false,
+                inheritance_child: false,
+            });
+        })
+    };
+    type Clear = fn(&mut culprit_model::SnapshotBaseFields);
+    let lists: [(&'static str, &str, Clear); 7] = [
+        (sources::TABLES, "tables and triggers", |fields| fields.tables.clear()),
+        (sources::COLUMNS, "columns", |fields| fields.columns.clear()),
+        (sources::INDEXES, "indexes", |fields| fields.indexes.clear()),
+        (sources::FOREIGN_KEYS, "foreign keys", |fields| fields.foreign_keys.clear()),
+        (sources::CONSTRAINTS, "constraints", |fields| fields.constraints.clear()),
+        (sources::TRIGGERS, "triggers", |fields| fields.tables[0].storage = None),
+        (sources::SETTINGS, "settings", |fields| fields.settings.clear()),
+    ];
+    for (name, words, clear) in lists {
+        let unread = |connection| whole(connection).with(clear).source(name, SourceState::Unavailable);
+        for (d, connection) in [
+            (compare(whole("staging"), unread("prod")), "prod"),
+            (compare(unread("staging"), whole("prod")), "staging"),
+        ] {
+            assert_eq!(told(&d), [], "{name}");
+            let named = format!("Not fully compared: {words}. The scan of {connection} didn't see all of them");
+            assert!(d.summary.contains(&named), "{}", d.summary);
+        }
+    }
+    let without_indexes = |connection| {
+        whole(connection).with(|fields| fields.indexes.clear()).source(sources::INDEXES, SourceState::Unavailable)
+    };
+    let neither = compare(without_indexes("staging"), without_indexes("prod")).summary;
+    assert_eq!(neither.matches("Not fully compared: indexes.").count(), 2, "{neither}");
+    let more = compare(shop("staging"), without_indexes("prod").table("visits", |table| table.rows = Some(7.0)));
+    let visits = more.items.iter().find(|item| item.subject.ends_with("visits")).unwrap();
+    assert_eq!(visits.b.as_deref(), Some("7 rows"), "how many indexes it has isn't known");
 }

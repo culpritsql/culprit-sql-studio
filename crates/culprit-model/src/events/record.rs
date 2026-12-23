@@ -180,6 +180,13 @@ impl<Identity> ChangeEvent<Identity> {
         self
     }
 
+    /// Move an event to the moment, or the window between two scans, that something else gives it.
+    pub fn redate(&mut self, after: Option<&str>, at: &str) {
+        self.id = format!("{}{at}", self.id.strip_suffix(self.at.as_str()).unwrap_or(&self.id));
+        self.at = at.to_owned();
+        self.after = after.map(str::to_owned);
+    }
+
     /// The original clock for ordering events. An inferred change starts at the earlier scan.
     pub fn start_instant(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         crate::parse_utc_instant(self.after.as_deref().unwrap_or(&self.at)).ok()

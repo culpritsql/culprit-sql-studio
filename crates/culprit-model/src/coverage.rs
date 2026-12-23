@@ -19,6 +19,7 @@ pub mod sources {
     pub const COLUMNS: &str = "columns";
     pub const FOREIGN_KEYS: &str = "foreign_keys";
     pub const CHECK_CONSTRAINTS: &str = "check_constraints";
+    pub const TRIGGERS: &str = "triggers";
     pub const STATISTICS: &str = "statistics";
     pub const TABLE_STORAGE: &str = "table storage";
     pub const WORKLOAD: &str = "workload";

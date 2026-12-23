@@ -155,6 +155,7 @@ fn label(kind: EventKind) -> String {
         EventKind::JobExecution => t!("cli.events.kind.job_execution"),
         EventKind::Replication => t!("ui.events.kind.replication"),
         EventKind::NativeEvent => t!("cli.events.kind.native_event"),
+        EventKind::NotCompared => t!("ui.events.kind.not_compared"),
     }
 }
 

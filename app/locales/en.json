@@ -1130,6 +1130,7 @@
   "ui.events.kind.job_execution": "Job record",
   "ui.events.kind.mark": "Mark",
   "ui.events.kind.native_event": "Native event",
+  "ui.events.kind.not_compared": "Not compared",
   "ui.events.kind.replication": "Replication",
   "ui.events.kind.restart": "Restart",
   "ui.events.kind.setting": "Setting",

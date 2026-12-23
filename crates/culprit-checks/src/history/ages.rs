@@ -37,6 +37,11 @@ impl Evidence<'_> {
         }
     }
 
+    /// A comparison that can't tell a new index from one that a scan didn't see.
+    pub fn is_index_gap(&self) -> bool {
+        self.kind == EventKind::NotCompared && self.object == Some(culprit_model::coverage::sources::INDEXES)
+    }
+
     pub fn is_usage_reset(&self) -> bool {
         self.kind == EventKind::StatsReset && self.object == Some(USAGE)
     }

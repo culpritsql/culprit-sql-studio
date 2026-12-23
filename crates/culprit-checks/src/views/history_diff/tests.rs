@@ -1,9 +1,10 @@
 use super::*;
 use crate::indexes::catalog::KeyLayout;
+use crate::views::comparison::CatalogRows;
 use culprit_check_kit::test_support::{ScanFixture, profile::PROFILE};
 use culprit_model::{
     catalog::{ConstraintKind, TableStorage},
-    coverage::sources,
+    coverage::{SourceState, sources},
     profile::ReportingProfile,
     t,
 };
@@ -164,8 +165,6 @@ impl Compared {
                 profile: self.profile,
                 grammar: PROFILE.grammar,
                 non_config_settings: &["track_costs"],
-                foreign_key_sources: &[sources::FOREIGN_KEYS],
-                constraint_sources: &["constraints"],
             },
             recorded,
             after.base().fields().workload.as_ref(),
@@ -187,15 +186,17 @@ fn snapshot(base: &culprit_model::SnapshotBase) -> HistorySnapshot<'_> {
         started_at: fields.server.started_at.as_deref(),
         has_index_usage: fields.server.capabilities.contains(&culprit_model::Capability::IndexUsage),
         uptime_hours: fields.pressure.as_ref().and_then(|pressure| pressure.uptime_hours),
-        sources: &fields.sources,
         catalog: Catalog::new(
             fields.tables.iter(),
             fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)),
+            CatalogRows {
+                columns: &fields.columns,
+                foreign_keys: &fields.foreign_keys,
+                constraints: &fields.constraints,
+                settings: &fields.settings,
+                sources: &fields.sources,
+            },
         ),
-        columns: &fields.columns,
-        foreign_keys: &fields.foreign_keys,
-        constraints: &fields.constraints,
-        settings: &fields.settings,
         statistics: &fields.statistics,
         workload_start: fields.workload.as_ref().and_then(|workload| workload.window_start.as_deref()),
     }
@@ -247,13 +248,74 @@ fn a_scan_that_lost_most_tables_says_nothing_about_them() {
     let dropped = |tables: usize, gone: usize| {
         let scan =
             |from: usize| (from..tables).fold(ScanFixture::healthy(), |scan, at| scan.table(&format!("t{at}"), |_| {}));
-        NEXT_DAY.told(scan(0), scan(gone)).len()
+        let told = NEXT_DAY.told(scan(0), scan(gone));
+        let named = told.iter().any(|event| event == "NotCompared tables");
+        assert!(named || told.iter().all(|event| event.starts_with("Table Dropped")));
+        if named { 0 } else { told.len() }
     };
     assert_eq!(dropped(21, 10), 10);
     assert_eq!(dropped(21, 11), 0);
     assert_eq!(dropped(22, 11), 11);
     assert_eq!(dropped(20, 19), 19, "few tables can go in one release");
     assert_eq!(dropped(3, 3), 0, "no table was read");
+}
+
+/// A list that one scan didn't read says nothing about what came or went. The timeline names it once, where it was lost
+/// and where it came back.
+#[test]
+fn a_list_that_one_scan_did_not_read_is_named_instead_of_compared() {
+    let whole = || {
+        shop().foreign_key("lines", "id", "orders", |_| {}).setting("jobs", "1").with(|fields| {
+            fields.constraints.push(ConstraintIssue {
+                schema: "app".into(),
+                table: "orders".into(),
+                name: "paid_later".into(),
+                kind: ConstraintKind::Check,
+                disabled: true,
+                inheritance_child: false,
+            });
+        })
+    };
+    type Clear = fn(&mut culprit_model::SnapshotBaseFields);
+    let lists: [(&'static str, Clear); 7] = [
+        (sources::TABLES, |fields| fields.tables.clear()),
+        (sources::COLUMNS, |fields| fields.columns.clear()),
+        (sources::INDEXES, |fields| fields.indexes.clear()),
+        (sources::FOREIGN_KEYS, |fields| fields.foreign_keys.clear()),
+        (sources::CONSTRAINTS, |fields| fields.constraints.clear()),
+        (sources::TRIGGERS, |fields| fields.tables.iter_mut().for_each(|table| table.storage = None)),
+        (sources::SETTINGS, |fields| fields.settings.clear()),
+    ];
+    for (name, clear) in lists {
+        let unread = || whole().with(clear).source(name, SourceState::Unavailable);
+        let named = [format!("NotCompared {name}")];
+        assert_eq!(NEXT_DAY.told(whole(), unread()), named);
+        assert_eq!(NEXT_DAY.told(unread(), whole()), named);
+        assert_eq!(NEXT_DAY.told(unread(), unread()), [""; 0], "the first scan without it already said so");
+    }
+}
+
+/// A list read in part proves what it has, not what it lacks. Two such lists show the same part.
+#[test]
+fn a_list_read_in_part_does_not_show_what_came_or_went() {
+    let more = || shop().index("orders", "by_day", &["day"], |_| {});
+    let part = |scan: ScanFixture| scan.source(sources::INDEXES, SourceState::Partial);
+    assert_eq!(NEXT_DAY.told(more(), part(shop())), ["NotCompared indexes"]);
+    assert_eq!(NEXT_DAY.told(part(shop()), more()), ["NotCompared indexes"]);
+    assert_eq!(NEXT_DAY.told(shop(), part(more())), ["Index Created app.orders by_day", "NotCompared indexes"]);
+    assert_eq!(NEXT_DAY.told(part(more()), part(shop())), ["Index Dropped app.orders by_day"]);
+    let uncounted = shop().with(|fields| fields.indexes[0].reads = None);
+    assert_eq!(NEXT_DAY.told(shop(), part(uncounted)), ["NotCompared indexes"], "one counter couldn't be read");
+}
+
+/// A read of recorded changes that failed is told for the time between the two scans, whenever it happened.
+#[test]
+fn a_failed_read_of_recorded_changes_is_dated_between_the_scans() {
+    let failed = ChangeEvent::new(EventKind::NotCompared, EventSource::Database, "routines", CHANGED, "unread");
+    let events = NEXT_DAY.events(Some(shop()), shop(), vec![failed]);
+    let [event] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!((event.after.as_deref(), event.at.as_str()), (Some(DAY_BEFORE), ScanFixture::TAKEN_AT));
+    assert_eq!(event.id, format!("not-compared:routines:{}", ScanFixture::TAKEN_AT));
 }
 
 #[test]
@@ -325,9 +387,9 @@ fn a_foreign_key_that_came_went_or_changed_its_rule_is_told() {
     assert!(told(Some(Some("cascade")), Some(Some("CASCADE"))).is_empty());
     assert!(told(Some(None), Some(Some("CASCADE"))).is_empty(), "an earlier scan didn't read the rule");
     let unread = NEXT_DAY.told(shop().unread(sources::FOREIGN_KEYS), key(None)(shop()));
-    assert!(unread.is_empty(), "the earlier scan didn't read the keys");
+    assert_eq!(unread, ["NotCompared foreign_keys"], "the earlier scan didn't read the keys");
     let unread = NEXT_DAY.told(key(None)(shop()), shop().unread(sources::FOREIGN_KEYS));
-    assert!(unread.is_empty(), "this scan didn't read the keys");
+    assert_eq!(unread, ["NotCompared foreign_keys"], "this scan didn't read the keys");
     let described = |rule| details(key(rule));
     assert_eq!(described(Some("cascade")), "(id) REFERENCES app.orders(id) ON DELETE CASCADE");
     assert_eq!(described(Some("")), "(id) REFERENCES app.orders(id)");
@@ -358,9 +420,9 @@ fn a_constraint_that_stopped_or_started_checking_is_told() {
     assert_ne!(detail(Some(true), None), detail(Some(false), None));
     assert_ne!(detail(Some(true), Some(false)), detail(Some(false), Some(true)));
     let unread = NEXT_DAY.told(shop().unread("constraints"), scan(Some(true)));
-    assert!(unread.is_empty(), "the earlier scan didn't read the constraints");
+    assert_eq!(unread, ["NotCompared constraints"], "the earlier scan didn't read the constraints");
     let unread = NEXT_DAY.told(scan(Some(true)), shop().unread("constraints"));
-    assert!(unread.is_empty(), "this scan didn't read the constraints");
+    assert_eq!(unread, ["NotCompared constraints"], "this scan didn't read the constraints");
 }
 
 #[test]

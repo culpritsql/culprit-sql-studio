@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use super::comparison::{Catalog, ForeignKeyDefinition, changed_settings, trigger_event_label, trigger_events_changed};
+use super::comparison::{
+    Catalog, Compared, ForeignKeyDefinition, Gaps, Side, Table, Trigger, changed_settings, keyed, trigger_event_label,
+    trigger_events_changed,
+};
 use crate::indexes::catalog::{KeyLayout, SearchIndex};
 use crate::table_catalog::{TableKey, folded_key as key};
 use culprit_check_kit::index_definition::{IndexDefinitionMatch, RedactedFilterComparison};
@@ -33,10 +36,6 @@ pub struct DriftSnapshot<'a> {
     pub database: &'a str,
     pub taken_at: &'a str,
     pub catalog: Catalog<'a>,
-    pub columns: &'a [ColumnInfo],
-    pub foreign_keys: &'a [ForeignKey],
-    pub constraints: &'a [ConstraintIssue],
-    pub settings: &'a [Setting],
 }
 
 impl DriftSnapshot<'_> {
@@ -92,24 +91,39 @@ pub fn drift(input: DriftInput<'_>) -> Drift {
     }
 
     let mut items = Vec::new();
-    let tables_a = sa.catalog.table_names();
-    let tables_b = sb.catalog.table_names();
-    tables(&names, sa, sb, &tables_a, &tables_b, &mut items);
-    // The side that read no columns, or no indexes, where the other did: not compared.
-    let without =
-        |a_empty: bool, b_empty: bool| (a_empty != b_empty).then_some(if a_empty { names.a } else { names.b });
-    let no_columns = without(sa.columns.is_empty(), sb.columns.is_empty());
-    let no_indexes = without(sa.catalog.indexes.is_empty(), sb.catalog.indexes.is_empty());
-    if no_columns.is_none() {
-        columns(&names, sa, sb, &tables_a, &tables_b, &mut items);
+    let mut gaps = Gaps::default();
+    let (a, b) = (&sa.catalog, &sb.catalog);
+    let names_of = |tables: &[_]| keyed(tables).into_iter().map(|(key, row)| (key, row.qualified())).collect();
+    let (tables_a, tables_b): (BTreeMap<_, _>, BTreeMap<_, _>) = match gaps.compare(&a.tables, &b.tables) {
+        Some(lists) => {
+            let (ta, tb) = (names_of(lists.before), names_of(lists.after));
+            tables(&names, (a, b), (&ta, &tb), &lists, &mut items);
+            (ta, tb)
+        }
+        None => Default::default(),
+    };
+    let shared = |schema: &str, table: &str| {
+        let key = key(schema, table);
+        tables_a.contains_key(&key) && tables_b.contains_key(&key)
+    };
+    if let Some(lists) = gaps.compare(&a.columns, &b.columns) {
+        columns(&names, &lists, &tables_a, &tables_b, &mut items);
     }
-    if no_indexes.is_none() {
-        indexes(&names, &input, &tables_a, &tables_b, &mut items);
+    if let Some(lists) = gaps.compare(&a.indexes, &b.indexes) {
+        indexes(&names, &input, &lists, &tables_a, &tables_b, &mut items);
     }
-    foreign_keys(&names, sa, sb, &tables_a, &tables_b, &mut items);
-    constraints(&names, sa, sb, &tables_a, &tables_b, &mut items);
-    triggers(&names, sa, sb, &tables_a, &tables_b, &mut items);
-    settings(&names, sa, sb, input.non_config_settings, &mut items);
+    if let Some(lists) = gaps.compare(&a.foreign_keys, &b.foreign_keys) {
+        foreign_keys(&names, &lists, shared, &mut items);
+    }
+    if let Some(lists) = gaps.compare(&a.constraints, &b.constraints) {
+        constraints(&names, &lists, shared, &mut items);
+    }
+    if let Some(lists) = gaps.compare(&a.triggers, &b.triggers) {
+        triggers(&names, &lists, shared, &mut items);
+    }
+    if let Some(lists) = gaps.compare(&a.settings, &b.settings) {
+        settings(&names, &lists, input.non_config_settings, &mut items);
+    }
     if sa.version != sb.version {
         let (va, vb) = (server_label(sa.product, sa.version), server_label(sb.product, sb.version));
         items.push(DriftItem {
@@ -130,14 +144,12 @@ pub fn drift(input: DriftInput<'_>) -> Drift {
             .then(x.subject.to_ascii_lowercase().cmp(&y.subject.to_ascii_lowercase()))
     });
     let mut summary = vec![summarize(&items)];
-    summary.extend(match (no_columns, no_indexes) {
-        (Some(columns), Some(indexes)) => {
-            Some(t!("view.drift.not_compared_both", columns = columns, indexes = indexes))
+    for (side, connection) in [(Side::Before, names.a), (Side::After, names.b)] {
+        let lists: Vec<String> = gaps.on(side).map(|list| list.name().render()).collect();
+        if !lists.is_empty() {
+            summary.push(t!("view.drift.not_compared", connection = connection, lists = format::list(&lists)));
         }
-        (Some(connection), None) => Some(t!("view.drift.not_compared_columns", connection = connection)),
-        (None, Some(connection)) => Some(t!("view.drift.not_compared_indexes", connection = connection)),
-        (None, None) => None,
-    });
+    }
     Drift { a: sa.side(), b: sb.side(), summary: summary.join(" "), items }
 }
 
@@ -148,15 +160,18 @@ struct Names<'a> {
 
 fn tables(
     n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
-    ta: &BTreeMap<TableKey, String>,
-    tb: &BTreeMap<TableKey, String>,
+    (a, b): (&Catalog<'_>, &Catalog<'_>),
+    (ta, tb): (&BTreeMap<TableKey, String>, &BTreeMap<TableKey, String>),
+    lists: &Compared<'_, Table<'_>>,
     items: &mut Vec<DriftItem>,
 ) {
-    let describe = |s: &DriftSnapshot<'_>, k: &TableKey| {
-        let t = s.catalog.tables.iter().find(|t| &key(t.schema, t.name) == k)?;
-        let indexes = s.catalog.indexes.iter().filter(|row| &key(&row.index.schema, &row.index.table) == k).count();
+    let describe = |catalog: &Catalog<'_>, k: &TableKey| {
+        let t = catalog.tables.read().iter().find(|t| &key(t.schema, t.name) == k)?;
+        if catalog.indexes.is_unread() {
+            return t.rows.map(|rows| t!("view.drift.table_rows", rows = format::count(rows)));
+        }
+        let indexes =
+            catalog.indexes.read().iter().filter(|row| &key(&row.index.schema, &row.index.table) == k).count();
         Some(match t.rows {
             Some(rows) => {
                 t!(
@@ -169,26 +184,26 @@ fn tables(
             None => t!("view.drift.table_shape_unknown_rows", n = indexes, count = format::digits(indexes.to_string())),
         })
     };
-    for (k, name) in ta.iter().filter(|(k, _)| !tb.contains_key(*k)) {
+    for (k, name) in ta.iter().filter(|(k, _)| lists.went && !tb.contains_key(*k)) {
         items.push(DriftItem {
             kind: DriftKind::Table,
             presence: DriftPresence::OnlyA,
             subject: name.clone(),
             title: t!("view.drift.only_in", subject = name, has = n.a, lacks = n.b),
-            a: describe(sa, k),
+            a: describe(a, k),
             b: None,
             sql: None,
             sql_for: None,
         });
     }
-    for (k, name) in tb.iter().filter(|(k, _)| !ta.contains_key(*k)) {
+    for (k, name) in tb.iter().filter(|(k, _)| lists.came && !ta.contains_key(*k)) {
         items.push(DriftItem {
             kind: DriftKind::Table,
             presence: DriftPresence::OnlyB,
             subject: name.clone(),
             title: t!("view.drift.only_in", subject = name, has = n.b, lacks = n.a),
             a: None,
-            b: describe(sb, k),
+            b: describe(b, k),
             sql: None,
             sql_for: None,
         });
@@ -197,19 +212,19 @@ fn tables(
 
 fn columns(
     n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
+    lists: &Compared<'_, ColumnInfo>,
     ta: &BTreeMap<TableKey, String>,
     tb: &BTreeMap<TableKey, String>,
     items: &mut Vec<DriftItem>,
 ) {
-    let (ca, cb) = (columns_by_table(sa), columns_by_table(sb));
+    let (ca, cb) = (columns_by_table(lists.before), columns_by_table(lists.after));
     let shape = |c: &ColumnInfo| format!("{}{}", c.data_type, if c.nullable { " NULL" } else { " NOT NULL" });
     for (table, display) in ta.iter().filter(|(k, _)| tb.contains_key(*k)) {
         let (Some(cols_a), Some(cols_b)) = (ca.get(table), cb.get(table)) else { continue };
         for (name, col) in cols_a {
             let subject = format!("{display}.{}", col.name);
             match cols_b.get(name) {
+                None if !lists.went => {}
                 None => items.push(DriftItem {
                     kind: DriftKind::Column,
                     presence: DriftPresence::OnlyA,
@@ -255,7 +270,7 @@ fn columns(
                 Some(_) => {}
             }
         }
-        for col in cols_b.iter().filter(|(name, _)| !cols_a.contains_key(*name)).map(|(_, c)| c) {
+        for col in cols_b.iter().filter(|(name, _)| lists.came && !cols_a.contains_key(*name)).map(|(_, c)| c) {
             let subject = format!("{display}.{}", col.name);
             items.push(DriftItem {
                 kind: DriftKind::Column,
@@ -271,9 +286,9 @@ fn columns(
     }
 }
 
-fn columns_by_table<'a>(s: &'a DriftSnapshot<'a>) -> BTreeMap<TableKey, BTreeMap<String, &'a ColumnInfo>> {
+fn columns_by_table(rows: &[ColumnInfo]) -> BTreeMap<TableKey, BTreeMap<String, &ColumnInfo>> {
     let mut m: BTreeMap<TableKey, BTreeMap<String, &ColumnInfo>> = BTreeMap::new();
-    for c in s.columns {
+    for c in rows {
         m.entry(key(&c.schema, &c.table)).or_default().insert(c.name.to_ascii_lowercase(), c);
     }
     m
@@ -318,9 +333,9 @@ fn definition(row: &SearchIndex<'_>) -> String {
 
 type PositionedIndex<'a> = (usize, &'a SearchIndex<'a>);
 
-fn indexes_by_table<'a>(s: &'a DriftSnapshot<'_>) -> BTreeMap<TableKey, Vec<PositionedIndex<'a>>> {
+fn indexes_by_table<'a>(rows: &'a [SearchIndex<'a>]) -> BTreeMap<TableKey, Vec<PositionedIndex<'a>>> {
     let mut by_table = BTreeMap::<_, Vec<_>>::new();
-    for (position, row) in s.catalog.indexes.iter().enumerate() {
+    for (position, row) in rows.iter().enumerate() {
         by_table.entry(key(&row.index.schema, &row.index.table)).or_default().push((position, row));
     }
     by_table
@@ -329,26 +344,27 @@ fn indexes_by_table<'a>(s: &'a DriftSnapshot<'_>) -> BTreeMap<TableKey, Vec<Posi
 fn indexes(
     n: &Names<'_>,
     input: &DriftInput<'_>,
+    lists: &Compared<'_, SearchIndex<'_>>,
     ta: &BTreeMap<TableKey, String>,
     tb: &BTreeMap<TableKey, String>,
     items: &mut Vec<DriftItem>,
 ) {
     // Index changes only compare definitions on the same table. Keep the
     // original ordinal for the engine binding that grants creation advice.
-    let a = indexes_by_table(input.a);
-    let b = indexes_by_table(input.b);
+    let a = indexes_by_table(lists.before);
+    let b = indexes_by_table(lists.after);
     for table in ta.keys().filter(|table| tb.contains_key(*table)) {
         let left = a.get(table).map_or(&[][..], Vec::as_slice);
         let right = b.get(table).map_or(&[][..], Vec::as_slice);
-        compare_table_indexes(n, input, left, right, items);
+        compare_table_indexes(n, input, (left, right), (lists.came, lists.went), items);
     }
 }
 
 fn compare_table_indexes(
     n: &Names<'_>,
     input: &DriftInput<'_>,
-    ia: &[PositionedIndex<'_>],
-    ib: &[PositionedIndex<'_>],
+    (ia, ib): (&[PositionedIndex<'_>], &[PositionedIndex<'_>]),
+    (came, went): (bool, bool),
     items: &mut Vec<DriftItem>,
 ) {
     let mut matched_a: BTreeSet<usize> = BTreeSet::new();
@@ -422,10 +438,10 @@ fn compare_table_indexes(
             });
         }
     }
-    for (_, &(ai, i)) in ia.iter().enumerate().filter(|(x, _)| !matched_a.contains(x)) {
+    for (_, &(ai, i)) in ia.iter().enumerate().filter(|(x, _)| went && !matched_a.contains(x)) {
         items.push(missing_index(i, n.a, n.b, (input.create_index_sql)(DriftSideId::A, ai), DriftPresence::OnlyA));
     }
-    for (_, &(bi, j)) in ib.iter().enumerate().filter(|(y, _)| !matched_b.contains(y)) {
+    for (_, &(bi, j)) in ib.iter().enumerate().filter(|(y, _)| came && !matched_b.contains(y)) {
         items.push(missing_index(j, n.b, n.a, (input.create_index_sql)(DriftSideId::B, bi), DriftPresence::OnlyB));
     }
 }
@@ -480,14 +496,8 @@ pub fn same_type(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
 }
 
-fn settings(
-    n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
-    non_config_settings: &[&str],
-    items: &mut Vec<DriftItem>,
-) {
-    for (s, other) in changed_settings(sa.settings, sb.settings, non_config_settings) {
+fn settings(n: &Names<'_>, lists: &Compared<'_, Setting>, non_config_settings: &[&str], items: &mut Vec<DriftItem>) {
+    for (s, other) in changed_settings(lists.before, lists.after, non_config_settings) {
         items.push(DriftItem {
             kind: DriftKind::Setting,
             presence: DriftPresence::Different,
@@ -510,16 +520,11 @@ fn settings(
 
 fn foreign_keys(
     n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
-    ta: &BTreeMap<TableKey, String>,
-    tb: &BTreeMap<TableKey, String>,
+    lists: &Compared<'_, ForeignKey>,
+    shared: impl Fn(&str, &str) -> bool,
     items: &mut Vec<DriftItem>,
 ) {
-    let shared = |fk: &&ForeignKey| {
-        let k = key(&fk.schema, &fk.table);
-        ta.contains_key(&k) && tb.contains_key(&k)
-    };
+    let shared = |fk: &&ForeignKey| shared(&fk.schema, &fk.table);
     let fk_desc = |fk: &ForeignKey| {
         let base =
             format!("({}) -> {}.{}({})", fk.columns.join(", "), fk.ref_schema, fk.ref_table, fk.ref_columns.join(", "));
@@ -528,13 +533,13 @@ fn foreign_keys(
             None => base,
         }
     };
-    let fks_b: Vec<_> = sb.foreign_keys.iter().filter(shared).collect();
+    let fks_b: Vec<_> = lists.after.iter().filter(shared).collect();
     let mut candidates: HashMap<_, VecDeque<usize>> = HashMap::new();
     for (pos, &fk) in fks_b.iter().enumerate() {
         candidates.entry(ForeignKeyDefinition::from(fk)).or_default().push_back(pos);
     }
     let mut matched_b = BTreeSet::new();
-    for fk_a in sa.foreign_keys.iter().filter(shared) {
+    for fk_a in lists.before.iter().filter(shared) {
         let table_display = format!("{}.{}", fk_a.schema, fk_a.table);
         if let Some(pos) = candidates.get_mut(&ForeignKeyDefinition::from(fk_a)).and_then(VecDeque::pop_front) {
             matched_b.insert(pos);
@@ -563,7 +568,7 @@ fn foreign_keys(
                     });
                 }
             }
-        } else {
+        } else if lists.went {
             items.push(DriftItem {
                 kind: DriftKind::Table,
                 presence: DriftPresence::OnlyA,
@@ -584,7 +589,7 @@ fn foreign_keys(
         }
     }
     for (idx, fk_b) in fks_b.iter().enumerate() {
-        if matched_b.contains(&idx) {
+        if !lists.came || matched_b.contains(&idx) {
             continue;
         }
         let table_display = format!("{}.{}", fk_b.schema, fk_b.table);
@@ -610,16 +615,10 @@ fn foreign_keys(
 
 fn constraints(
     n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
-    ta: &BTreeMap<TableKey, String>,
-    tb: &BTreeMap<TableKey, String>,
+    lists: &Compared<'_, ConstraintIssue>,
+    shared: impl Fn(&str, &str) -> bool,
     items: &mut Vec<DriftItem>,
 ) {
-    let shared = |c: &&ConstraintIssue| {
-        let k = key(&c.schema, &c.table);
-        ta.contains_key(&k) && tb.contains_key(&k)
-    };
     let state_label = |c: &ConstraintIssue| {
         if c.disabled {
             t!("view.drift.constraint_state.disabled")
@@ -627,20 +626,15 @@ fn constraints(
             t!("view.drift.constraint_state.untrusted")
         }
     };
-    let ca: BTreeMap<(TableKey, String), &ConstraintIssue> = sa
-        .constraints
-        .iter()
-        .filter(shared)
-        .map(|c| ((key(&c.schema, &c.table), c.name.to_ascii_lowercase()), c))
-        .collect();
-    let cb: BTreeMap<(TableKey, String), &ConstraintIssue> = sb
-        .constraints
-        .iter()
-        .filter(shared)
-        .map(|c| ((key(&c.schema, &c.table), c.name.to_ascii_lowercase()), c))
-        .collect();
+    let named = |rows: &'_ [ConstraintIssue]| -> BTreeMap<(TableKey, String), ConstraintIssue> {
+        rows.iter()
+            .filter(|c| shared(&c.schema, &c.table))
+            .map(|c| ((key(&c.schema, &c.table), c.name.to_ascii_lowercase()), c.clone()))
+            .collect()
+    };
+    let (ca, cb) = (named(lists.before), named(lists.after));
     for (k, c) in &ca {
-        if !cb.contains_key(k) {
+        if lists.went && !cb.contains_key(k) {
             let subject = format!("{}.{}.{}", c.schema, c.table, c.name);
             let table = format!("{}.{}", c.schema, c.table);
             items.push(DriftItem {
@@ -660,7 +654,7 @@ fn constraints(
         }
     }
     for (k, c) in &cb {
-        if !ca.contains_key(k) {
+        if lists.came && !ca.contains_key(k) {
             let subject = format!("{}.{}.{}", c.schema, c.table, c.name);
             let table = format!("{}.{}", c.schema, c.table);
             items.push(DriftItem {
@@ -683,32 +677,23 @@ fn constraints(
 
 fn triggers(
     n: &Names<'_>,
-    sa: &DriftSnapshot<'_>,
-    sb: &DriftSnapshot<'_>,
-    ta: &BTreeMap<TableKey, String>,
-    tb: &BTreeMap<TableKey, String>,
+    lists: &Compared<'_, Trigger<'_>>,
+    shared: impl Fn(&str, &str) -> bool,
     items: &mut Vec<DriftItem>,
 ) {
-    let map_triggers = |s: &DriftSnapshot<'_>| -> BTreeMap<(TableKey, String), (String, String)> {
-        let mut m = BTreeMap::new();
-        for t in &s.catalog.tables {
-            let tk = key(t.schema, t.name);
-            if !ta.contains_key(&tk) || !tb.contains_key(&tk) {
-                continue;
-            }
-            for (name, events) in t.options.triggers() {
-                m.insert(
-                    (tk.clone(), name.to_ascii_lowercase()),
-                    (format!("{}.{}.{name}", t.schema, t.name), events.to_string()),
-                );
-            }
-        }
-        m
+    let named = |rows: &[Trigger<'_>]| -> BTreeMap<(TableKey, String), (String, String)> {
+        rows.iter()
+            .filter(|t| shared(t.schema, t.table))
+            .map(|t| {
+                let subject = format!("{}.{}.{}", t.schema, t.table, t.name);
+                ((key(t.schema, t.table), t.name.to_ascii_lowercase()), (subject, t.events.to_owned()))
+            })
+            .collect()
     };
-    let tr_a = map_triggers(sa);
-    let tr_b = map_triggers(sb);
+    let (tr_a, tr_b) = (named(lists.before), named(lists.after));
     for (k, (subject, ev_a)) in &tr_a {
         match tr_b.get(k) {
+            None if !lists.went => {}
             None => {
                 let ev_a = trigger_event_label(ev_a);
                 items.push(DriftItem {
@@ -743,7 +728,7 @@ fn triggers(
         }
     }
     for (k, (subject, ev_b)) in &tr_b {
-        if !tr_a.contains_key(k) {
+        if lists.came && !tr_a.contains_key(k) {
             let ev_b = trigger_event_label(ev_b);
             items.push(DriftItem {
                 kind: DriftKind::Table,

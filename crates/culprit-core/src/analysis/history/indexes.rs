@@ -1,12 +1,17 @@
 //! Supply portable index-age and replica rules with admitted observations.
 use super::{Engine, EventHistory, ScanHistory, Snapshot, index_event};
-use crate::ChangeEvent;
-use culprit_checks::history::{HISTORY_SECONDS, ages, replica};
-use culprit_model::period::epoch;
+use crate::{ChangeEvent, analysis::history_diff::diff_in};
+use culprit_checks::{
+    history::{HISTORY_SECONDS, ages, replica},
+    views::comparison::read_every_index,
+};
 use culprit_model::{
     ResolvedServer,
+    engine_access::EngineAccess,
     error::Result,
+    events::{EventAction, EventKind},
     identity::{BaselineReference, ScanReference},
+    period::epoch,
 };
 
 /// Bound cold reads while looking for an earlier observation of this database.
@@ -23,7 +28,8 @@ pub fn date_new_indexes(
     let Some(EventHistory { events, mut inputs }) = history.index_events(snapshot, now - HISTORY_SECONDS, now)? else {
         return Ok(Vec::new());
     };
-    let known: Vec<_> = events.iter().chain(current).map(index_event).collect();
+    let unseen = created_in_gaps(history, snapshot, events.iter().chain(current), engine, &mut inputs);
+    let known: Vec<_> = events.iter().chain(current).chain(&unseen).map(index_event).collect();
     let first = history
         .scans()
         .iter()
@@ -58,6 +64,46 @@ pub fn date_new_indexes(
         table.counters_since = ages::latest_usage_reset((&table.schema, &table.name), &known);
     }
     Ok(ages::unique_index_age_references(inputs))
+}
+
+/// A comparison that lacked an index list tells no creations. An index that the last full list before it doesn't have
+/// may be as new as the scan after it.
+fn created_in_gaps<'a>(
+    history: &impl ScanHistory,
+    snapshot: &Snapshot,
+    events: impl Iterator<Item = &'a ChangeEvent>,
+    engine: Engine,
+    inputs: &mut Vec<ScanReference>,
+) -> Vec<ChangeEvent> {
+    let mut reads = MAX_BACKFILL;
+    let mut created = Vec::new();
+    for gap in events.filter(|event| index_event(event).is_index_gap()) {
+        let Some(end) = epoch(&gap.at) else { continue };
+        let earlier = history
+            .scans()
+            .iter()
+            .rev()
+            .filter(|scan| scan.at < end)
+            .map_while(|scan| {
+                reads = reads.checked_sub(1)?;
+                Some(history.snapshot(&scan.id))
+            })
+            .flatten()
+            .find(|scan| scan.same_database(snapshot) && read_every_index(&scan.sources));
+        let Some(earlier) = earlier else { continue };
+        inputs.push(ScanReference::from(&earlier));
+        let changes = diff_in(Some(&earlier), snapshot, Vec::new(), EngineAccess::admitted(engine));
+        created.extend(
+            changes
+                .into_iter()
+                .filter(|event| event.kind == EventKind::Index && event.action == Some(EventAction::Created))
+                .map(|mut event| {
+                    event.redate(Some(&earlier.taken_at), &gap.at);
+                    event
+                }),
+        );
+    }
+    created
 }
 
 /// Replica reads cannot establish index usage across the database. Some replica owners also

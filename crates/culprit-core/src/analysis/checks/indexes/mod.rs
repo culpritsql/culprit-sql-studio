@@ -106,11 +106,19 @@ impl<'a> IndexCatalogRows<'a> {
         }
     }
 
-    pub fn comparison(self) -> culprit_checks::views::comparison::Catalog<'a> {
-        let engine = self.engine;
-        culprit_checks::views::comparison::Catalog::new(
-            self.tables.iter().map(|table| &table.base),
-            self.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
+    pub fn compared(snapshot: &'a Snapshot) -> culprit_checks::views::comparison::Catalog<'a> {
+        use culprit_checks::views::comparison::{Catalog, CatalogRows};
+        let engine = &snapshot.server.engine;
+        Catalog::new(
+            snapshot.tables.iter().map(|table| &table.base),
+            snapshot.indexes.iter().map(move |index| diagnosis::search_index(index, engine)),
+            CatalogRows {
+                columns: &snapshot.columns,
+                foreign_keys: &snapshot.foreign_keys,
+                constraints: &snapshot.constraints,
+                settings: &snapshot.settings,
+                sources: &snapshot.sources,
+            },
         )
     }
 

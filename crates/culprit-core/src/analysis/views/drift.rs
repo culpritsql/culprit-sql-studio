@@ -51,11 +51,7 @@ fn build_snapshot(s: &Snapshot) -> DriftSnapshot<'_> {
         version: &s.server.version,
         database: &s.server.database,
         taken_at: &s.taken_at,
-        catalog: IndexCatalogRows::from_snapshot(s).comparison(),
-        columns: &s.columns,
-        foreign_keys: &s.foreign_keys,
-        constraints: &s.constraints,
-        settings: &s.settings,
+        catalog: IndexCatalogRows::compared(s),
     }
 }
 
