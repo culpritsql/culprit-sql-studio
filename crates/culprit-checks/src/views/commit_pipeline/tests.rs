@@ -255,7 +255,7 @@ fn a_report_says_when_a_fact_is_only_a_part() {
         change(&mut fact);
         report.facts.push(fact);
         render(&mut report, |fact| (fact, FactSummary::FileIo));
-        report.limitations.iter().any(|said| said.to_string() == t!("view.commit_pipeline.limit.partial"))
+        report.limitations.iter().any(|said| *said == t!("view.commit_pipeline.limit.partial"))
     };
     assert!(!told(|_| {}));
     assert!(told(|fact| fact.read_complete = false));
@@ -286,7 +286,7 @@ fn a_report_says_when_an_input_was_read_in_part() {
         };
         capture.record_coverage(&mut report);
         render(&mut report, |_| unreachable!());
-        report.limitations.iter().any(|said| said.to_string() == t!("view.commit_pipeline.limit.partial"))
+        report.limitations.iter().any(|said| *said == t!("view.commit_pipeline.limit.partial"))
     };
     assert!(!told(true, None) && !told(true, Some(SourceState::Collected)));
     assert!(told(false, None) && told(true, Some(SourceState::Partial)) && told(true, Some(SourceState::Unavailable)));

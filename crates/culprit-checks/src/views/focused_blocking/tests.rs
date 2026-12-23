@@ -4,6 +4,7 @@ use crate::views::activity_fixture::{Point, frame, owner, quiet, receipts, runni
 use culprit_model::{coverage::StateSourceCoverage, error::ErrorCode};
 use culprit_protocol::activity::{ActivityRequestFocus, BlockingClosureDescription};
 
+type Change = fn(&mut Look);
 type Report<Progress = ()> = BlockingReport<(), Progress, (), ()>;
 
 struct Look {
@@ -108,7 +109,7 @@ fn each_gap_is_admitted_only_where_it_is() {
         depth = MessageValue::Digits("3".into()),
         participants = MessageValue::Digits("2".into())
     );
-    let limits: [(culprit_model::i18n::Message, fn(&mut Look)); 9] = [
+    let limits: [(culprit_model::i18n::Message, Change); 9] = [
         (message!("view.blocking.limit.original_scope"), |look| {
             look.binding = FocusedRequestBinding::UnverifiedOriginalScope;
         }),

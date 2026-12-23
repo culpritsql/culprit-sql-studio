@@ -9,6 +9,9 @@ use culprit_check_kit::{
 };
 use culprit_model::{format::iso_from_epoch, profile::CapabilityProfile};
 
+type Change = fn(&mut IndexStat);
+type ChangeWith<'a> = &'a dyn Fn(&mut IndexStat);
+
 const TAKEN_AT: &str = ScanFixture::TAKEN_AT;
 const MONTH: Usage = Usage { all_read_members: true, watched_days: Some(30.0) };
 
@@ -69,7 +72,7 @@ fn of_two_equal_indexes_the_less_useful_one_goes() {
 /// An index that does more than find rows is never the one to drop.
 #[test]
 fn an_index_with_a_job_of_its_own_is_never_one_too_many() {
-    let jobs: [(&str, fn(&mut IndexStat)); 6] = [
+    let jobs: [(&str, Change); 6] = [
         ("primary key", |index| index.is_primary_key = true),
         ("unique", |index| index.is_unique = true),
         ("clustered", |index| index.is_clustered = true),
@@ -107,7 +110,7 @@ fn a_hash_index_covers_only_its_exact_key() {
 
 #[test]
 fn only_an_index_that_does_the_same_work_can_replace_another() {
-    let differences: [(&str, fn(&mut IndexStat)); 6] = [
+    let differences: [(&str, Change); 6] = [
         ("schema", |keeper| keeper.schema = "archive".into()),
         ("table", |keeper| keeper.table = "invoices".into()),
         ("disabled", |keeper| keeper.is_disabled = true),
@@ -204,7 +207,7 @@ fn an_index_is_unused_when_nobody_read_it_and_nothing_else_needs_it() {
     };
     assert!(MONTH.proves_unused(&unread(&|_| {}), TAKEN_AT));
     assert!(MONTH.proves_unused(&unread(&|index| index.created_at_latest = created(7.0)), TAKEN_AT));
-    let needed: [(&str, &dyn Fn(&mut IndexStat)); 9] = [
+    let needed: [(&str, ChangeWith); 9] = [
         ("primary key", &|index| index.is_primary_key = true),
         ("unique", &|index| index.is_unique = true),
         ("clustered", &|index| index.is_clustered = true),
@@ -265,7 +268,7 @@ fn an_index_read_a_hundredth_as_often_as_one_that_holds_its_keys_overlaps_it() {
 #[test]
 fn an_index_with_a_job_of_its_own_overlaps_nothing() {
     let new = iso_from_epoch(parse_epoch_seconds(TAKEN_AT).unwrap() - 86_400.0);
-    let jobs: [(&str, &dyn Fn(&mut IndexStat)); 8] = [
+    let jobs: [(&str, ChangeWith); 8] = [
         ("primary key", &|index| index.is_primary_key = true),
         ("unique", &|index| index.is_unique = true),
         ("clustered", &|index| index.is_clustered = true),

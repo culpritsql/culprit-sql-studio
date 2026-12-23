@@ -91,7 +91,7 @@ fn a_request_gets_the_words_about_itself() {
 fn a_report_on_unread_output_says_what_wasnt_seen() {
     let limits = |waiters: &[&str], status, waited| {
         let said = unread(waiters, status, waited).limitations;
-        let has = |text: String| said.iter().any(|limit| limit.to_string() == text);
+        let has = |text: String| said.iter().any(|limit| *limit == text);
         (has(t!("view.output_blocking.limit.absence")), has(t!("view.output_blocking.limit.duration")))
     };
     assert_eq!(limits(&["1"], OutputBlockingStatus::Observed, Some(5)), (false, false));

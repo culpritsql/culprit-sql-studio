@@ -20,6 +20,8 @@ use super::{
 
 mod frames;
 
+type Change = fn(&mut NativeCounterSample);
+
 const AT: &str = "2026-10-11T12:00:00Z";
 
 fn capture(id: &str) -> DiagnosticCaptureRef {
@@ -233,7 +235,7 @@ fn two_reads_of_one_counter_give_what_was_added_between_them() {
 /// A counter that means something else in the second read has no difference.
 #[test]
 fn a_counter_is_compared_only_with_itself() {
-    let changes: [(&str, fn(&mut NativeCounterSample)); 8] = [
+    let changes: [(&str, Change); 8] = [
         ("key", |sample| sample.key = "other".into()),
         ("object", |sample| sample.native_object = "other".into()),
         ("name", |sample| sample.native_name = "other".into()),

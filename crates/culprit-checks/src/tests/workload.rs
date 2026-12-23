@@ -182,7 +182,7 @@ fn stale_statistics(changed: f64, allowed: &str, read_ms: f64) -> Vec<Finding> {
                     each: Vec::new(),
                 })
             };
-            let stale = catalog.tables.iter().filter_map(|table| stale(table)).collect();
+            let stale = catalog.tables.iter().filter_map(stale).collect();
             StatisticsAssessment { automatic_updates: false, stale }
         },
         ..owner

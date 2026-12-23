@@ -3,6 +3,8 @@ use super::*;
 use crate::tests::{COUNTS_ROWS_EXAMINED, prepared_scans};
 use culprit_check_kit::test_support::{self, ScanFixture};
 
+type Change = fn(&mut PlanNode);
+
 const FILTER: &str = "status = 'open'";
 const TABLE_ROWS: f64 = 100_000.0;
 
@@ -92,7 +94,7 @@ fn a_table_is_large_enough_from_ten_thousand_rows() {
 
 #[test]
 fn a_step_that_an_index_would_not_replace_is_left_alone() {
-    let steps: [(&str, fn(&mut PlanNode)); 9] = [
+    let steps: [(&str, Change); 9] = [
         ("another kind of step", |step| step.kind = NodeKind::Lookup),
         ("a search without its condition", |step| step.kind = NodeKind::Seek),
         ("no filter", |step| step.predicate = None),

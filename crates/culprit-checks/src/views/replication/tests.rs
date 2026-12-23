@@ -39,7 +39,7 @@ fn read(
     let sources = [source];
     let rows: Vec<_> = rows.iter().copied().enumerate().collect();
     let key = |row: &(usize, bool)| Some(("replicas", format!("{:04}", row.0)));
-    let membership = admit(&sources, &rows, complete, |_| true, |row| key(row)).unwrap();
+    let membership = admit(&sources, &rows, complete, |_| true, key).unwrap();
     let conditions = |row: &(usize, bool)| row.1.then_some(ReplicationCondition::Disconnected).into_iter().collect();
     explain(membership, context, 2, Vec::new(), conditions, |row| {
         let mut details = unknown(MeasurementScope::Server);

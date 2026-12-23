@@ -36,7 +36,7 @@ fn presentation<R>(read: impl FnOnce(Presentation<'_, NoNativePlanFacts, EngineI
 fn read(statement: &DefinitionPayload, payload: &DefinitionPayload, plan: Option<PortablePlan>) -> Entry {
     presentation(|view| {
         view.statement(&definition("cache", "a"), (), statement, (CachedPlanPayload::EstimatedPlan, payload), || {
-            plan.map(PlanWire::new).transpose().map_err(Into::into)
+            plan.map(PlanWire::new).transpose()
         })
     })
 }

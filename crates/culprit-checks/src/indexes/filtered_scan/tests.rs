@@ -146,7 +146,7 @@ fn a_table_that_is_gone_needs_no_index() {
     };
     assert_eq!(gone("customers", 1.0), (true, true));
     assert_eq!(gone("customers", 1_000.0), (false, false), "it still runs, so the table may only be hidden");
-    assert_eq!(gone("ORDERS", 1.0).1, false);
+    assert!(!gone("ORDERS", 1.0).1);
 }
 
 /// The columns a plan asks to carry along join the index only when the request is about these very keys.

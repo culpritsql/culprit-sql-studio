@@ -55,8 +55,8 @@ fn a_lookups_columns_are_the_catalogs_own() {
     assert_eq!(columns(&["total"], &["total", "missing"]), (owned(&["total", "missing"]), true));
     assert_eq!(columns(&["total", "total"], &["total"]), (owned(&["total"]), true));
     assert_eq!(columns(&["order total"], &["\"order total\""]), (owned(&["order total"]), false));
-    assert_eq!(columns(&["order total", "order total"], &["\"order total\""]).1, true);
-    assert_eq!(columns(&["order total"], &["\"another\""]).1, true);
+    assert!(columns(&["order total", "order total"], &["\"order total\""]).1);
+    assert!(columns(&["order total"], &["\"another\""]).1);
 }
 
 /// A statement that is over or that costs little keeps its diagnosis, not its change.

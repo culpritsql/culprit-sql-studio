@@ -260,7 +260,7 @@ fn what_was_measured_decides_how_new_runs_are_compared() {
     expect(None, "Capture slow runs in the ");
     let history = IntervalHistoryPolicy {
         interval_source: |kind| {
-            (kind == Some(WorkloadKind::IntervalHistory)).then(|| key!("check.unstable_query.fix.watch"))
+            (kind == Some(WorkloadKind::IntervalHistory)).then_some(key!("check.unstable_query.fix.watch"))
         },
         unstable_verify_key: Some(key!("check.unstable_query.verify.query_store")),
         ..IntervalHistoryPolicy::NONE

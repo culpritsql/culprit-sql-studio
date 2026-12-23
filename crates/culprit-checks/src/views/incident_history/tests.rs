@@ -15,6 +15,8 @@ use episode::{Question, Report, after, at, opened, reference, waiting_in};
 
 mod episode;
 
+type Change<'a> = &'a dyn Fn(&mut IncidentHistoryEntry);
+
 /// The receipt of the row that holds this revision.
 fn receipt(key: &str) -> DiagnosticEvidenceRef {
     let key = NativeRecordIdentity::Operational { source: DIAGNOSTICS_SOURCE.into(), key: key.into() };
@@ -84,7 +86,7 @@ fn a_saved_entry_belongs_to_one_revision() {
     let matches = |entry: &IncidentHistoryEntry| item.matches_recorded_entry(entry, &description()).unwrap();
     assert!(matches(&entry()));
     let other = digest(b"other");
-    let changes: [(&str, &dyn Fn(&mut IncidentHistoryEntry)); 22] = [
+    let changes: [(&str, Change); 22] = [
         ("original", &|entry| entry.original = None),
         ("controller", &|entry| entry.controller_version += 1),
         ("revision ID", &|entry| entry.revision_id.clone_from(&other)),

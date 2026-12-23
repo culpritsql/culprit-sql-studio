@@ -82,7 +82,8 @@ fn a_conflict_is_skipped_updated_or_read_back() {
 #[test]
 fn an_insert_can_repeat_a_key_only_when_it_fills_it() {
     use culprit_check_kit::test_support::ScanFixture;
-    let key = |text: &str, indexes: &[(&str, &[&str], fn(&mut IndexStat))]| {
+    type Index<'a> = (&'a str, &'a [&'a str], fn(&mut IndexStat));
+    let key = |text: &str, indexes: &[Index<'_>]| {
         let scan = indexes
             .iter()
             .fold(ScanFixture::healthy(), |scan, (name, columns, change)| scan.index("t", name, columns, change));
