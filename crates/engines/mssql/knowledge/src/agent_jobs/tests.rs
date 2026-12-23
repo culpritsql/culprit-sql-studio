@@ -284,3 +284,33 @@ fn same_member_with_another_epoch_or_azure_incarnation_is_refused() {
         AgentAuthority::AzureDatabase { database: AzureDatabaseAuthority { physical_guid: GUID.into(), ..azure } };
     assert!(witness.recheck(&after, &moved, scope.metadata.version().unwrap(), &point(8)).is_err());
 }
+
+#[test]
+fn a_read_of_another_source_target_or_time_supplies_no_rows() {
+    let (context, scope) = instance();
+    let witness = AgentWitness::bind(context.clone(), scope.clone(), ReadRoute::OptInScan, None).unwrap();
+    let read = capture(&context, scope);
+    assert!(witness.rows(&read).is_ok());
+
+    let mut other_source = read.clone();
+    other_source.description.source = culprit_model::SourceId::parse(STEPS).unwrap();
+    let mut other_target = read.clone();
+    let CollectionTarget::Shared(member) = &mut other_target.description.target else { unreachable!() };
+    member.native = culprit_model::NativeIdentity::new("another-instance");
+    let mut other_epoch = read.clone();
+    let SourcePartition::InstanceLocal { epoch, .. } = &mut other_epoch.description.partition else { unreachable!() };
+    *epoch = Some("b".repeat(64));
+    let mut later_start = read.clone();
+    let ObservationFrame::Snapshot { observed_from, .. } = &mut later_start.description.observation else {
+        unreachable!()
+    };
+    *observed_from = point(1);
+    let mut earlier_end = read;
+    let ObservationFrame::Snapshot { observed_until, .. } = &mut earlier_end.description.observation else {
+        unreachable!()
+    };
+    *observed_until = point(4);
+    for other in [other_source, other_target, other_epoch, later_start, earlier_end] {
+        assert!(witness.rows(&other).is_err(), "{:?}", other.description);
+    }
+}

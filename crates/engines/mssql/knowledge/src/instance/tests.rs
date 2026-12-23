@@ -59,3 +59,13 @@ async fn managed_instance_virtual_major_versions_do_not_fall_into_the_azure_data
     assert_eq!(reader.calls.len(), 2);
     assert!(!reader.calls.iter().any(|call| call.sql.contains("sys.dm_user_db_resource_governance")));
 }
+
+#[test]
+fn another_process_edition_or_version_is_not_the_same_server() {
+    let first = observation(&metadata()).unwrap();
+    assert!(first.same_process(&observation(&metadata()).unwrap()));
+    for change in [("process_id", Val::Int(43)), ("edition", Val::Int(2)), ("major", Val::Text("17".into()))] {
+        let other = observation(&replace(&metadata(), &[change.clone()])).unwrap();
+        assert!(!first.same_process(&other), "{change:?}");
+    }
+}

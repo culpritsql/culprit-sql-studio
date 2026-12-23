@@ -1,6 +1,7 @@
 use super::*;
 use crate::authority::fixture::{BOXED_2022, FORK, GUID, local, point};
-use culprit_model::DatabaseIdentity;
+use culprit_model::{DatabaseIdentity, NativeIdentity};
+use culprit_mssql_portable::reports::backup::BackupHistoryEntry;
 use culprit_protocol::{CollectionTarget, SourcePartition};
 
 fn local_layout() -> (NativeReadContext, BackupLayout) {
@@ -153,4 +154,94 @@ fn azure_requires_primary_logical_and_physical_authority_with_conventional_layou
         ErrorCode::Unsupported
     );
     assert!(BackupWitness::bind(NativeReadContext { database_writable: Some(false), ..context }, layout).is_err());
+}
+
+/// The writable primary of an Azure SQL database, read for five seconds.
+fn azure_primary() -> NativeReadContext {
+    let mut database = DatabaseIdentity::server(ID, "shop", "example.invalid", 1433, None);
+    database.incarnation = Some(GUID.into());
+    NativeReadContext {
+        target: CollectionTarget::Database(database),
+        partition: SourcePartition::Target,
+        observed_from: point(0).to_string(),
+        observed_until: point(5).to_string(),
+        database_writable: Some(true),
+    }
+}
+
+fn azure_scope() -> MssqlBackupHistoryScope {
+    MssqlBackupHistoryScope {
+        profile: MssqlBackupHistoryProfile::AzureSqlDatabase,
+        database_id: 7,
+        native_database: NativeIdentity::new(GUID)
+            .qualified("kind", "azure-sql-logical-database")
+            .qualified("physical_database_guid", FORK),
+        hyperscale: Some(false),
+    }
+}
+
+#[test]
+fn an_azure_history_belongs_to_the_writable_primary_of_its_own_database() {
+    let (primary, scope) = (azure_primary(), azure_scope());
+    assert!(scope.matches_context(&primary));
+    let replica = NativeReadContext { database_writable: Some(false), ..primary.clone() };
+    assert!(!scope.matches_context(&replica));
+    let instance = NativeReadContext { partition: local().0.partition, ..primary.clone() };
+    assert!(!scope.matches_context(&instance));
+    let mut recreated = primary;
+    let CollectionTarget::Database(database) = &mut recreated.target else { unreachable!() };
+    database.incarnation = Some(FORK.into());
+    assert!(!scope.matches_context(&recreated));
+}
+
+#[test]
+fn a_backup_age_needs_a_read_that_shows_every_backup() {
+    let finished = "2026-09-25T22:00:05.0000000";
+    let entry = BackupHistoryEntry {
+        observation_key: "backup".into(),
+        observed_at: point(2).to_string(),
+        native: MssqlBackupRecord::AzureSqlDatabase(Box::new(MssqlAzureSqlBackup {
+            backup_file_id: FORK.into(),
+            logical_database_id: GUID.into(),
+            physical_database_name: "store".into(),
+            logical_server_name: "server".into(),
+            logical_database_name: "shop".into(),
+            started_without_offset: "2026-09-25T21:00:00.0000000".into(),
+            finished_without_offset: finished.into(),
+            backup_type: MssqlBackupType::Database,
+            in_retention: true,
+        })),
+        title: String::new(),
+        explanation: String::new(),
+        investigation: String::new(),
+        verify: String::new(),
+    };
+    let report = BackupHistoryReport {
+        context: azure_primary(),
+        scope: azure_scope(),
+        source: StateSourceCoverage::observed(SOURCE.into(), 1, false),
+        source_state: SourceState::Partial,
+        read_complete: true,
+        title: String::new(),
+        summary: String::new(),
+        limitations: Vec::new(),
+        entries: vec![entry],
+    };
+    // The server's clock may run 14 hours ahead of UTC, so the backup is at least five days old.
+    let age = FullBackupAge { days: 5.0, observation_key: Some("backup") };
+    assert_eq!(last_full_backup(&report), Some(age));
+
+    let without = |change: fn(&mut BackupHistoryReport)| {
+        let mut report = report.clone();
+        change(&mut report);
+        last_full_backup(&report).is_none()
+    };
+    assert!(without(|report| report.read_complete = false));
+    assert!(without(|report| report.source_state = SourceState::Unavailable));
+    assert!(without(|report| report.source.error_code = Some(ErrorCode::PermissionDenied)));
+    assert!(without(|report| report.source.stopped = Some(CollectionStop::TimedOut)));
+    assert!(without(|report| report.source.stopped = Some(CollectionStop::Cancelled)));
+    assert!(without(|report| report.scope.hyperscale = Some(true)));
+    assert!(without(|report| report.scope.hyperscale = None));
+    assert!(!without(|report| report.source.stopped = Some(CollectionStop::RowLimit)), "the newest rows are here");
 }

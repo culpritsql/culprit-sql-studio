@@ -317,6 +317,18 @@ impl RequestSession for MssqlSessionContext {
     }
 }
 
+/// Session 42, with the times and the statement that a reader needs to look it up again.
+pub fn identified_request() -> ActivityRequestFocus<MssqlActivityPoint> {
+    let mut focus = writer().0.waiter.participant;
+    let statement = crate::request_work::mssql_request_statement_identity("AB12", 0, -1, 5);
+    assert!(statement.is_some());
+    focus.original.key.request.as_mut().unwrap().generation = "2026-11-13T09:59:00.0000000".into();
+    focus.original.statement_identity = statement.clone();
+    focus.statement_identity = statement;
+    focus.parent = reference(NativeRecordIdentity::Activity(focus.original.key.clone()), 0);
+    focus
+}
+
 /// Session 43 inserts into the index whose page session 42 waits for.
 pub fn writer() -> (PageWaitWriterFocus<MssqlActivityPoint>, NativeReadContext, NativeWriterObservation) {
     let mut page = observation();

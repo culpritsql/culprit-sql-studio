@@ -435,4 +435,23 @@ mod tests {
         assert_eq!(native_class("bpsort"), Some(WaitClass::Parallelism));
         assert_eq!(wait_type_category("BPSORT"), "Parallelism");
     }
+
+    #[test]
+    fn only_time_spent_waiting_in_the_database_proves_a_synchronous_refresh() {
+        let refresh = |scope, wait_ms: u64| WaitCounterObservation {
+            mechanism: None,
+            source: crate::read_sources::activity::WAITS.id.into(),
+            wait_type: SYNC_STATS_WAIT.into(),
+            scope,
+            reset: culprit_model::ResetMarker::Unknown,
+            waiting_tasks_count: culprit_model::Counter::new(1),
+            wait_time_ms: culprit_model::Counter::new(wait_ms),
+            signal_wait_time_ms: culprit_model::Counter::new(0),
+            max_wait_time_ms: culprit_model::Counter::new(wait_ms),
+        };
+        let database = culprit_model::MeasurementScope::Database;
+        assert!(supports_synchronous_refresh(&refresh(database, 1)));
+        assert!(!supports_synchronous_refresh(&refresh(database, 0)));
+        assert!(!supports_synchronous_refresh(&refresh(culprit_model::MeasurementScope::Server, 1)));
+    }
 }

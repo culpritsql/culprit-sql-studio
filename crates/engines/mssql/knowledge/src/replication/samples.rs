@@ -547,3 +547,20 @@ pub fn topology_coverage_valid(source: &culprit_model::StateSourceCoverage, has_
 pub fn is_topology_source(source: &str) -> bool {
     matches!(source, MSSQL_HYPERSCALE_REPLICAS_SOURCE | MSSQL_AZURE_REPLICA_STATE_SOURCE)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::StateSourceCoverage;
+
+    #[test]
+    fn replicas_found_without_their_native_scope_are_never_a_complete_topology() {
+        let read = |source: &str, records, complete| StateSourceCoverage::observed(source.into(), records, complete);
+        let topology = MSSQL_HYPERSCALE_REPLICAS_SOURCE;
+        assert!(topology_coverage_valid(&read(topology, 0, false), false));
+        assert!(topology_coverage_valid(&read(topology, 2, false), true));
+        assert!(!topology_coverage_valid(&read(topology, 2, false), false));
+        assert!(!topology_coverage_valid(&read(topology, 0, true), true), "a topology is never complete");
+        assert!(topology_coverage_valid(&read(AVAILABILITY_STATE_SOURCE, 2, true), false));
+    }
+}

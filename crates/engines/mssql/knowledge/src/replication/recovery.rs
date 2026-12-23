@@ -178,3 +178,25 @@ pub fn recovery_origin<N: RequestSession, L: ActivityLock>(
     }
     Ok(origin.into_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::page_waits;
+
+    #[test]
+    fn redo_is_looked_up_only_for_a_request_that_was_seen_among_the_sessions_of_a_replica() {
+        let mut focus = page_waits::identified_request();
+        focus.database_writable = Some(false);
+        let scope = LocalResourceReadScope {
+            target: focus.target.database().unwrap().clone(),
+            partition: focus.partition.clone(),
+            database_writable: false,
+        };
+        assert!(recovery_origin(&focus, &scope).is_ok());
+        let elsewhere = ActivityRequestFocus { source: "another read".into(), ..focus.clone() };
+        assert!(recovery_origin(&elsewhere, &scope).is_err());
+        let primary = LocalResourceReadScope { database_writable: true, ..scope };
+        assert!(recovery_origin(&ActivityRequestFocus { database_writable: Some(true), ..focus }, &primary).is_err());
+    }
+}

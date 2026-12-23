@@ -118,3 +118,34 @@ impl ResourceUsage {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This many samples of a busy processor, one every `apart` seconds.
+    fn busy(samples: i64, apart: i64) -> ResourceUsage {
+        let samples: Vec<_> = (0..samples)
+            .map(|position| ResourceSample {
+                measurement: (),
+                data_io_accounting: DataIoAccounting::Unknown,
+                at: culprit_model::format::iso_from_epoch((1_791_720_000 + position * apart) as f64),
+                cpu_pct: Some(99.0),
+                data_io_pct: None,
+                log_write_pct: None,
+                memory_pct: None,
+                workers_pct: None,
+            })
+            .collect();
+        Dimension::Cpu.measure(&samples).unwrap()
+    }
+
+    #[test]
+    fn half_an_hour_of_dense_samples_measures_a_resource() {
+        assert!(busy(120, 15).measured);
+        assert!(!busy(119, 15).measured, "less than half an hour");
+        assert!(!busy(101, 18).measured, "half an hour with samples missing");
+        assert!(!busy(120, 1).measured, "two minutes sampled every second");
+        assert!(!busy(120, 30).measured, "every second sample is missing");
+    }
+}
