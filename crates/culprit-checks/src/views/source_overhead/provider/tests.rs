@@ -186,3 +186,37 @@ fn saved_current_acquisition_rejects_a_foreign_logical_route_kind_or_provider_wi
         assert!(matches!(report, ProviderAcquisitionReport::Unavailable { .. }));
     }
 }
+
+/// A total is the sum of what each reader asked. One unknown count makes it unknown.
+#[test]
+fn a_total_needs_every_readers_count() {
+    let total = |edit: fn(&mut ProviderReaderSummary<RejectedInterval>)| {
+        let mut second = reader(2, ProviderSetupAccounting::Separate);
+        edit(&mut second);
+        explain_readers(&ProviderReadCoverage::Complete, &[reader(1, ProviderSetupAccounting::NotApplicable), second])
+            .unwrap()
+            .0
+    };
+    assert_eq!(total(|_| ()), Some((2 * u64::from(u32::MAX) + 1).to_string()));
+    assert_eq!(total(|reader| reader.queries = None), None);
+    assert_eq!(total(|reader| reader.setup_queries = None), None);
+}
+
+/// The scan's own read is told. A reason saved in its place is told instead.
+#[test]
+fn a_scan_tells_its_own_read_or_why_there_is_none() {
+    let raw = summary(false, true);
+    let recorded = RecordedProviderAcquisition::Available { summary: Box::new(raw) };
+    let told = |engine, connection| {
+        matches!(explain_scan(&recorded, &engine, connection), ProviderAcquisitionReport::Available { .. })
+    };
+    assert!(told(ID, "orders-demo"));
+    assert!(!told(ID, "orders"));
+    assert!(!told(EngineId::from_static("fixture-second"), "orders-demo"));
+    let missing = message!("view.source_overhead.initial_missing");
+    let recorded = RecordedProviderAcquisition::<NoSession>::Unavailable { reason: missing.clone() };
+    let ProviderAcquisitionReport::Unavailable { reason } = explain_scan(&recorded, &ID, "orders-demo") else {
+        panic!("nothing was saved")
+    };
+    assert_eq!(reason, missing.render());
+}

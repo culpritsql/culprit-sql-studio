@@ -148,7 +148,7 @@ pub fn indexes(advice: &IndexAdvice, has_workload: bool) -> Tile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::reports::advice::{AdviceQuery, IndexCandidate};
+    use culprit_model::reports::advice::{AdviceQuery, CleanupKind, IndexCandidate, IndexCleanup};
 
     fn candidate(source: CandidateSource, id: &str, share: f64) -> IndexCandidate {
         IndexCandidate {
@@ -193,5 +193,74 @@ mod tests {
         assert_eq!(tile.status, TileStatus::Watch);
         assert_eq!(tile.items.len(), 3);
         assert_eq!(tile.metrics[0].value, Some(4.0));
+    }
+
+    fn cleanup(size_bytes: Option<f64>) -> IndexCleanup {
+        IndexCleanup {
+            kind: CleanupKind::Unused,
+            schema: "shop".into(),
+            table: "orders".into(),
+            index: "orders_note".into(),
+            keys: vec!["note".into()],
+            other: None,
+            other_keys: Vec::new(),
+            size_bytes,
+            reads: Some(0.0),
+            writes: None,
+            reason: String::new(),
+            sql: None,
+            caveats: Vec::new(),
+            finding_id: None,
+        }
+    }
+
+    /// The headline counts what to add and what to drop, and measures either only where it was measured.
+    #[test]
+    fn a_headline_says_what_is_known_about_the_gain() {
+        let said = |share: Option<f64>, size: Option<f64>| {
+            let candidates = share.map(|share| candidate(CandidateSource::PlanScan, "q1", share)).into_iter().collect();
+            let cleanups = size.map(|size| cleanup((size > 0.0).then_some(size))).into_iter().collect();
+            indexes(&IndexAdvice { candidates, cleanups, ..Default::default() }, true).takeaway
+        };
+        let add = |share| t!("view.dashboard.indexes.add_share", n = 1, count = "1", share = format::percent(share));
+        let queries = t!("view.dashboard.indexes.queries", n = 1, count = "1");
+        assert_eq!(said(Some(0.01), None), add(0.01));
+        let counted = t!("view.dashboard.indexes.add_queries", n = 1, count = "1", queries = &queries);
+        assert_eq!(said(Some(0.009), None), counted);
+
+        let megabyte = 1024.0 * 1024.0;
+        let sized = t!("view.dashboard.indexes.can_go_sized", n = 1, count = "1", size = format::bytes(megabyte));
+        let unsized_ = t!("view.dashboard.indexes.can_go", n = 1, count = "1");
+        let both = |share, cleanup: &str| {
+            let share = format::percent(share);
+            t!("view.dashboard.indexes.add_share_cleanup", n = 1, count = "1", share = share, cleanup = cleanup)
+        };
+        assert_eq!(said(Some(0.01), Some(megabyte)), both(0.01, &sized));
+        assert_eq!(said(Some(0.01), Some(0.0)), both(0.01, &unsized_));
+        let few =
+            t!("view.dashboard.indexes.add_queries_cleanup", n = 1, count = "1", queries = queries, cleanup = unsized_);
+        assert_eq!(said(Some(0.009), Some(0.0)), few);
+        let mut unasked = candidate(CandidateSource::ForeignKey, "q1", 0.5);
+        unasked.queries.clear();
+        let alone = |cleanups| {
+            indexes(&IndexAdvice { candidates: vec![unasked.clone()], cleanups, ..Default::default() }, true).takeaway
+        };
+        assert_eq!(alone(vec![]), t!("view.dashboard.indexes.add_worth", n = 1, count = "1"));
+        assert_ne!(alone(vec![cleanup(None)]), few);
+    }
+
+    #[test]
+    fn an_index_that_only_helps_deletes_needs_no_look() {
+        let status = |share, cleanups: Vec<IndexCleanup>, has_workload| {
+            let candidates = Option::<f64>::map(share, |share| candidate(CandidateSource::PlanScan, "q1", share));
+            let advice = IndexAdvice { candidates: candidates.into_iter().collect(), cleanups, ..Default::default() };
+            indexes(&advice, has_workload).status
+        };
+        assert_eq!(
+            [status(Some(0.1), vec![], true), status(Some(0.099), vec![], true)],
+            [TileStatus::Watch, TileStatus::Info]
+        );
+        assert_eq!([status(None, vec![], true), status(None, vec![], false)], [TileStatus::Good, TileStatus::Info]);
+        assert_eq!(status(None, vec![cleanup(None)], true), TileStatus::Info);
     }
 }

@@ -103,3 +103,6 @@ pub fn top_queries<P, C, V, W>(queries: &DashboardQueries<'_, P, C, V, W>) -> Ti
         .collect();
     tile
 }
+
+#[cfg(test)]
+mod tests;

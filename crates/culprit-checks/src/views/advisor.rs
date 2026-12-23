@@ -273,3 +273,6 @@ impl<'a, F: RefinableFinding, P, C, V, W, T: RefineTable> Advisor<'a, F, P, C, V
         notes
     }
 }
+
+#[cfg(test)]
+mod tests;

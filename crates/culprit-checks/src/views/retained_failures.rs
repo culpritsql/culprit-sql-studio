@@ -94,3 +94,6 @@ impl FailureAction<'_> {
         (has_sql || self.client.is_some()).then_some(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

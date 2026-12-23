@@ -501,21 +501,4 @@ pub fn activity<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mean_recorded_ms_rejects_zero_negative_and_non_finite_values() {
-        assert_eq!(mean_recorded_ms(100.0, 0.0), None);
-        assert_eq!(mean_recorded_ms(100.0, -5.0), None);
-        assert_eq!(mean_recorded_ms(f64::NAN, 10.0), None);
-        assert_eq!(mean_recorded_ms(f64::INFINITY, 10.0), None);
-        assert_eq!(mean_recorded_ms(250.0, 10.0), Some(25.0));
-    }
-
-    #[test]
-    fn one_line_collapses_whitespace_and_truncates_with_ellipsis() {
-        assert_eq!(one_line("SELECT\n  a,\n  b\nFROM t", 40), "SELECT a, b FROM t");
-        assert_eq!(one_line("SELECT long_column_name FROM orders", 12), "SELECT long…");
-    }
-}
+mod tests;

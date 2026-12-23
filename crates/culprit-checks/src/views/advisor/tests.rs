@@ -1,0 +1,488 @@
+//! Which indexes the advisor proposes for a small catalog, which it leaves out, and what it says about the rest.
+use super::*;
+use crate::{
+    indexes::{
+        catalog::{SearchIndex, Usage},
+        filter_groups::MatchedScan,
+        filtered_scan::filtered_scan_finding_id,
+        foreign_keys::unindexed_fk_finding_id,
+    },
+    refine::test_support::{finding, subject},
+};
+use culprit_check_kit::index_definition::KeyLayout;
+use culprit_check_kit::test_support::{
+    FixtureScan, ScanFixture, plan_of,
+    profile::{ID, PROFILE},
+    step,
+};
+use culprit_model::{
+    IndexState, Profile, ResolvedServer,
+    catalog::TableStat,
+    finding::{Actionability, CatalogObjectRef, Category, Finding, FindingCause, QueryRef},
+    plan::{NodeKind, PlanAutomaticIndex, PlanNode},
+    profile::CatalogProfile,
+    reports::advice::{AdviceQuery, CandidateSource, CleanupKind, TableAdvice, TableAdviceKind},
+};
+
+const BY_DAY: &str = "SELECT id FROM app.orders WHERE day = 1";
+
+/// A step that builds its own index on these columns of `orders`.
+fn builds(columns: &[&str]) -> PlanNode {
+    let mut node = step(NodeKind::Seek, 1.0);
+    let columns = columns.iter().map(|&column| column.into()).collect();
+    node.facts_mut().automatic_index = Some(PlanAutomaticIndex { on_catalog_table: Some(true), columns });
+    node
+}
+
+/// A statement that takes a second per run, with this plan step on `orders`.
+fn busy(scan: ScanFixture, id: &str, node: Option<PlanNode>) -> ScanFixture {
+    scan.query(id, BY_DAY, |query| {
+        (query.total_time_ms, query.mean_time_ms) = (1_000_000.0, 1_000.0);
+        query.plan = node.map(|node| plan_of(ID, node, "app", "orders"));
+    })
+}
+
+fn orders() -> ScanFixture {
+    ScanFixture::healthy().table("orders", |table| table.rows = Some(50_000.0))
+}
+
+fn asked(id: &str) -> AdviceQuery {
+    AdviceQuery { id: id.into(), text: BY_DAY.into(), share: None, runs_per_day: None }
+}
+
+/// An index on `orders` that the optimizer asked for, with the statements behind it.
+fn optimizer(keys: &[&str], queries: &[&str]) -> IndexCandidate {
+    IndexCandidate {
+        schema: "app".into(),
+        table: "orders".into(),
+        keys: keys.iter().map(|&key| key.into()).collect(),
+        include: Vec::new(),
+        source: CandidateSource::Optimizer,
+        reason: "asked".into(),
+        sql: None,
+        filter: None,
+        widens: None,
+        queries: queries.iter().map(|id| asked(id)).collect(),
+        requests: Vec::new(),
+        db_time_share: None,
+        lookups: None,
+        estimated_improvement: None,
+        table_rows: None,
+        writes_per_day: None,
+        write_cost: None,
+        verify: Vec::new(),
+        finding_id: None,
+    }
+}
+
+/// The advice for a scan whose index reads were counted for these days.
+struct Case<'a> {
+    fixture: &'a FixtureScan,
+    findings: Vec<Finding>,
+    optimizer: Vec<IndexCandidate>,
+    scans: Vec<ScanGroup<'a>>,
+    days: f64,
+}
+
+impl<'a> Case<'a> {
+    fn of(fixture: &'a FixtureScan) -> Self {
+        Self { fixture, findings: Vec::new(), optimizer: Vec::new(), scans: Vec::new(), days: 10.0 }
+    }
+
+    fn advice(self) -> IndexAdvice {
+        let fields = self.fixture.base().fields();
+        let engine = self.fixture.engine();
+        let rows = fields.indexes.iter().map(|index| SearchIndex::from_catalog(index, KeyLayout::Ordered)).collect();
+        let usage = Usage { all_read_members: true, watched_days: Some(self.days) };
+        let taken_at = fields.taken_at.as_str();
+        let catalog = CatalogReview::new(rows, &fields.foreign_keys, usage, taken_at, engine.spec());
+        let sources = CandidateSources {
+            scans: self.scans,
+            constraints: &fields.constraints,
+            catalog_for_key: |_: &ForeignKey| true,
+            plans: self.fixture.plans(),
+        };
+        Advisor {
+            catalog: &catalog,
+            connection: &fields.connection,
+            server: ResolvedServer::open(&fields.server, engine).unwrap(),
+            policies: self.fixture.policies(),
+            tables: tables::ObservedTables::new(&fields.tables),
+            findings: &self.findings,
+            workload: fields.workload.as_ref(),
+            sources: &fields.sources,
+            reading: CounterWindow::on_scan(&self.fixture.scan()),
+        }
+        .compose(sources, |_| self.optimizer)
+    }
+
+    /// Each proposed index: where it comes from, its keys and the statements it is for.
+    fn proposed(self) -> Vec<(CandidateSource, String, Vec<String>)> {
+        let told = |candidate: IndexCandidate| {
+            let queries = candidate.queries.into_iter().map(|query| query.id).collect();
+            (candidate.source, candidate.keys.join(","), queries)
+        };
+        self.advice().candidates.into_iter().map(told).collect()
+    }
+}
+
+fn proposed(source: CandidateSource, keys: &str, queries: &[&str]) -> (CandidateSource, String, Vec<String>) {
+    (source, keys.into(), queries.iter().map(|&id| id.into()).collect())
+}
+
+/// A finding with this role about `orders`.
+fn about(check: &str, key: &str, role: FindingRole) -> Finding {
+    let mut finding = finding(check, key, Category::Indexes, subject(SubjectKind::Table, "app.orders"));
+    finding.facts.refine_role = Some(role);
+    finding.facts.catalog_refs = vec![CatalogObjectRef::Table { schema: "app".into(), table: "orders".into() }];
+    finding
+}
+
+#[test]
+fn an_index_the_engine_keeps_building_is_proposed_once() {
+    use CandidateSource::EngineBuilt;
+    let two = busy(busy(orders(), "one", Some(builds(&["day"]))), "two", Some(builds(&["Day"]))).admit();
+    assert_eq!(Case::of(&two).proposed(), [proposed(EngineBuilt, "day", &["one", "two"])]);
+
+    let mut again = builds(&["day"]);
+    let mut inner = builds(&["day"]);
+    inner.id = 2;
+    inner.names.relation = plan_of(ID, builds(&["day"]), "app", "orders").root.names.relation;
+    again.children.push(inner);
+    let twice = busy(orders(), "one", Some(again)).admit();
+    assert_eq!(Case::of(&twice).proposed(), [proposed(EngineBuilt, "day", &["one"])]);
+
+    let unnamed = busy(orders(), "one", Some(builds(&[]))).admit();
+    assert_eq!(Case::of(&unnamed).proposed(), []);
+    let indexed = |disabled| {
+        let scan = busy(orders(), "one", Some(builds(&["day"])));
+        let scan = scan.index("orders", "ix_day", &["day"], |index| index.is_disabled = disabled).admit();
+        Case::of(&scan).proposed().len()
+    };
+    assert_eq!((indexed(false), indexed(true)), (0, 1), "an enabled index already leads with the key");
+}
+
+/// Only the finding about an index the engine builds is linked to that proposal.
+#[test]
+fn a_built_index_links_the_finding_about_it() {
+    let scan = busy(orders(), "one", Some(builds(&["day"]))).admit();
+    let linked = |role: FindingRole, cause: FindingCause| {
+        let mut insight = about("plan-insights", "automatic", role);
+        insight.facts.cause = Some(cause);
+        let advice = Case { findings: vec![insight], ..Case::of(&scan) }.advice();
+        advice.candidates[0].finding_id.is_some()
+    };
+    assert!(linked(FindingRole::PlanInsights, FindingCause::AutomaticIndex));
+    assert!(!linked(FindingRole::PlanInsights, FindingCause::Sort));
+    assert!(!linked(FindingRole::MissingIndex, FindingCause::AutomaticIndex));
+}
+
+/// A proposal that already starts with the built index's columns takes over its statements.
+#[test]
+fn a_wider_proposal_covers_the_built_index() {
+    use CandidateSource::{EngineBuilt, Optimizer};
+    let scan = busy(busy(orders(), "one", Some(builds(&["day"]))), "two", None)
+        .table("visits", |table| table.rows = Some(50_000.0))
+        .admit();
+    let with = |candidate: IndexCandidate| Case { optimizer: vec![candidate], ..Case::of(&scan) }.proposed();
+    assert_eq!(with(optimizer(&["Day", "state"], &["two"])), [proposed(Optimizer, "Day,state", &["two", "one"])]);
+    assert_eq!(with(optimizer(&["day"], &["one"])), [proposed(Optimizer, "day", &["one"])], "it was there already");
+    let beside = |candidate: IndexCandidate| {
+        let sources: Vec<_> = with(candidate).into_iter().map(|(source, ..)| source).collect();
+        assert!(sources.contains(&EngineBuilt) && sources.contains(&Optimizer), "{sources:?}");
+    };
+    beside(optimizer(&["state", "day"], &["two"]));
+    beside(IndexCandidate { table: "visits".into(), ..optimizer(&["day"], &["two"]) });
+}
+
+/// A full scan of `orders` by the statement at this position, looking for one day.
+fn scan_group(scan: &FixtureScan, position: usize) -> ScanGroup<'_> {
+    let query = &scan.base().queries()[position];
+    let plan = query.plan.as_ref().unwrap();
+    ScanGroup {
+        schema: "app".into(),
+        table: "orders".into(),
+        keys: vec!["day".into()],
+        predicate: "day = 1".into(),
+        rows: 50_000.0,
+        queries: vec![MatchedScan { position, query_id: &query.id, plan, node: &plan.root }],
+    }
+}
+
+/// A scan that its own finding describes is a proposal. One that an optimizer's finding describes joins that proposal.
+#[test]
+fn a_full_scan_is_proposed_with_the_finding_about_it() {
+    use CandidateSource::{Optimizer, PlanScan};
+    let reads = || Some(step(NodeKind::Scan, 10.0));
+    let scan = busy(busy(orders(), "one", reads()), "two", None).admit();
+    let mut own = about("filtered-scan", "orders", FindingRole::FilteredScan);
+    own.id = filtered_scan_finding_id(&scan_group(&scan, 0)).unwrap();
+    own.facts.index_keys = vec!["day".into()];
+    let alone = Case { findings: vec![own.clone()], scans: vec![scan_group(&scan, 0)], ..Case::of(&scan) };
+    assert_eq!(alone.proposed(), [proposed(PlanScan, "day", &["one"])]);
+    let mut mistaken = scan_group(&scan, 0);
+    mistaken.queries[0].query_id = "two";
+    let mistaken = Case { findings: vec![own], scans: vec![mistaken], ..Case::of(&scan) };
+    assert_eq!(mistaken.proposed(), [], "the statement at that place is another one");
+
+    let joins = |change: &dyn Fn(&mut Finding)| {
+        let mut request = about("missing-index", "orders", FindingRole::MissingIndex);
+        request.queries = vec![QueryRef { id: "one".into(), plan_node: Some(1), note: None }];
+        let candidate =
+            IndexCandidate { finding_id: Some(request.id.as_str().to_owned()), ..optimizer(&["state"], &["two"]) };
+        change(&mut request);
+        let case = Case {
+            findings: vec![request],
+            scans: vec![scan_group(&scan, 0)],
+            optimizer: vec![candidate],
+            ..Case::of(&scan)
+        };
+        let [found] = <[_; 1]>::try_from(case.proposed()).unwrap();
+        assert_eq!((found.0, found.1.as_str()), (Optimizer, "state"));
+        found.2.len() == 2
+    };
+    assert!(joins(&|_| {}));
+    assert!(!joins(&|request| request.facts.refine_role = Some(FindingRole::HeavyQuery)));
+    assert!(!joins(&|request| request.queries[0].plan_node = Some(2)));
+    assert!(!joins(&|request| request.queries[0].id = "two".into()));
+    assert!(!joins(&|request| request.id = about("missing-index", "other", FindingRole::MissingIndex).id));
+}
+
+/// `orders.customer_id` without an index, beside what a test adds.
+fn keyed(scan: ScanFixture) -> ScanFixture {
+    scan.table("customers", |table| table.rows = Some(1_000_000.0)).foreign_key(
+        "orders",
+        "customer_id",
+        "customers",
+        |_| {},
+    )
+}
+
+const BY_CUSTOMER: &str = "SELECT id FROM app.orders WHERE customer_id = 7";
+
+#[test]
+fn a_foreign_key_joins_the_proposal_that_covers_it() {
+    use CandidateSource::{ForeignKey, Optimizer};
+    let scan = keyed(busy(orders(), "one", None))
+        .query("reads", BY_CUSTOMER, |query| {
+            query.total_time_ms = 1_000_000.0;
+            query.plan = Some(plan_of(ID, step(NodeKind::Scan, 10.0), "app", "orders"));
+        })
+        .query("once", BY_DAY, |query| query.executions = 1.0)
+        .admit();
+    let key = &scan.base().fields().foreign_keys[0];
+    let mut unindexed = about("unindexed-fk", "orders", FindingRole::UnindexedForeignKey);
+    unindexed.id = unindexed_fk_finding_id(key).unwrap();
+    unindexed.facts.index_keys = key.columns.clone();
+    unindexed.facts.catalog_refs = vec![CatalogObjectRef::ForeignKey {
+        schema: key.schema.clone(),
+        table: key.table.clone(),
+        name: key.name.clone(),
+    }];
+    let with = |candidate: IndexCandidate| {
+        let findings = vec![unindexed.clone()];
+        Case { findings, optimizer: vec![candidate], ..Case::of(&scan) }.advice().candidates
+    };
+    let by_key = || optimizer(&["customer_id"], &["one"]);
+    let covered = with(by_key());
+    assert_eq!((covered.len(), covered[0].source, covered[0].queries.len()), (1, Optimizer, 2));
+    assert!(covered[0].reason.contains("also the foreign key to customers"), "{}", covered[0].reason);
+    assert_eq!(covered[0].finding_id.as_deref(), Some(unindexed.id.as_str()));
+    let known = with(IndexCandidate { finding_id: Some("another".into()), ..by_key() });
+    assert_eq!(known[0].finding_id.as_deref(), Some("another"));
+    let nothing_new = with(optimizer(&["customer_id"], &["one", "reads"]));
+    assert_eq!(nothing_new[0].reason, "asked", "no other statement goes through the key");
+
+    let sources = |candidate| with(candidate).iter().map(|found| found.source).collect::<Vec<_>>();
+    let filtered = IndexCandidate { filter: Some("customer_id > 7".into()), ..by_key() };
+    let beside = sources(filtered);
+    assert!(beside.contains(&ForeignKey) && beside.contains(&Optimizer), "a filtered index leaves rows out");
+    assert_eq!(sources(optimizer(&["customer_id"], &["once"])), [ForeignKey], "nothing runs that needed it");
+}
+
+#[test]
+fn a_foreign_key_of_a_partition_is_left_to_its_table() {
+    let of = |partition: bool| {
+        let scan = keyed(orders()).with(|fields| {
+            fields.tables[0].partition_of = partition.then(|| "app.all_orders".into());
+        });
+        Case::of(&scan.admit()).proposed().len()
+    };
+    assert_eq!((of(false), of(true)), (1, 0));
+}
+
+/// An index is proposed for work that still happens, on a table that is still there, while its finding still holds.
+#[test]
+fn a_proposal_without_current_work_is_left_out() {
+    let scan = busy(busy(orders(), "one", None), "once", None)
+        .with(|fields| fields.workload.as_mut().unwrap().queries[1].executions = 1.0)
+        .query("light", BY_DAY, |query| (query.total_time_ms, query.mean_time_ms) = (0.001, 0.000_001))
+        .admit();
+    let kept = |candidate: IndexCandidate, findings: Vec<Finding>| {
+        let advice = Case { optimizer: vec![candidate], findings, ..Case::of(&scan) }.advice();
+        let said = advice.notes.iter().any(|note| note.starts_with("Left out 1 candidate"));
+        assert_eq!(advice.candidates.is_empty(), said);
+        advice.candidates.into_iter().next()
+    };
+    assert!(kept(optimizer(&["day"], &["one"]), Vec::new()).is_some());
+    assert!(kept(optimizer(&["day"], &["light"]), Vec::new()).is_none());
+    assert!(kept(optimizer(&["day"], &["gone"]), Vec::new()).is_none());
+    let elsewhere = IndexCandidate { table: "gone".into(), ..optimizer(&["day"], &["one"]) };
+    assert!(kept(elsewhere, Vec::new()).is_none());
+
+    let share = |share: f64| {
+        let candidate = optimizer(&["day"], &["one", "once"]);
+        kept(IndexCandidate { db_time_share: Some(share), ..candidate }, Vec::new()).unwrap()
+    };
+    let left = share(1.0);
+    assert_eq!(left.queries.len(), 1, "the statement that ran once is history");
+    assert!((0.4..0.6).contains(&left.db_time_share.unwrap()), "{:?}", left.db_time_share);
+    assert_eq!(share(0.1).db_time_share, None);
+
+    let judged = |source: CandidateSource, change: &dyn Fn(&mut Finding)| {
+        let mut finding = about("missing-index", "orders", FindingRole::MissingIndex);
+        change(&mut finding);
+        let finding_id = Some(finding.id.as_str().to_owned());
+        kept(IndexCandidate { source, finding_id, ..optimizer(&["day"], &["one"]) }, vec![finding]).is_some()
+    };
+    use CandidateSource::{ForeignKey, Optimizer};
+    let informs = |finding: &mut Finding| finding.actionability = Actionability::Information;
+    let stopped = |finding: &mut Finding| finding.inactive = true;
+    assert!(judged(Optimizer, &|_| {}));
+    assert_eq!((judged(Optimizer, &informs), judged(ForeignKey, &informs)), (false, true));
+    assert_eq!((judged(Optimizer, &stopped), judged(ForeignKey, &stopped)), (false, false));
+}
+
+#[test]
+fn notes_say_what_the_advice_left_out() {
+    fn sources(_: culprit_model::profile::ServerPolicyInput<'_>, workload: bool) -> Option<String> {
+        Some(format!("workload: {workload}"))
+    }
+    static SAYS_SOURCES: Profile =
+        Profile { catalog: &CatalogProfile { index_advice_sources: sources, ..*PROFILE.catalog }, ..PROFILE };
+    let says = |scan: ScanFixture, findings: Vec<Finding>, words: &str| {
+        let scan = scan.admit();
+        let notes = Case { findings, ..Case::of(&scan) }.advice().notes;
+        notes.iter().any(|note| note.contains(words))
+    };
+    assert!(says(busy(ScanFixture::of(&SAYS_SOURCES), "one", None), Vec::new(), "workload: true"));
+    let unread = ScanFixture::of(&SAYS_SOURCES).with(|fields| fields.workload = None);
+    assert!(says(unread, Vec::new(), "workload: false"));
+
+    let copy = |partition: Option<&str>| {
+        orders().index("orders", "ix_day", &["day"], |index| index.partition_of = partition.map(Into::into))
+    };
+    assert!(says(copy(Some("app.ix_day")), Vec::new(), "1 index on partitions"));
+    assert!(!says(copy(None), Vec::new(), "on partitions"));
+    assert!(!says(orders(), Vec::new(), "Left out"));
+
+    let small = |role: FindingRole, kind: SubjectKind| {
+        let finding = finding("unindexed-fk", "small", Category::Indexes, subject(kind, "orders"));
+        let facts = culprit_model::FindingFacts { refine_role: Some(role), ..finding.facts.clone() };
+        says(orders(), vec![Finding { facts, ..finding }], "more foreign keys on tables under")
+    };
+    assert!(small(FindingRole::UnindexedForeignKey, SubjectKind::Database));
+    assert!(!small(FindingRole::UnindexedForeignKey, SubjectKind::Table));
+    assert!(!small(FindingRole::MissingIndex, SubjectKind::Database));
+}
+
+/// The clean-ups of the indexes on `orders`, each with how it is called and what it says.
+fn cleanups(scan: ScanFixture, days: f64, optimizer: Vec<IndexCandidate>) -> Vec<(CleanupKind, String, usize)> {
+    let scan = scan.admit();
+    let advice = Case { optimizer, days, ..Case::of(&scan) }.advice();
+    advice.cleanups.into_iter().map(|row| (row.kind, row.reason, row.caveats.len())).collect()
+}
+
+fn read(scan: ScanFixture, name: &str, keys: &[&str], reads: f64) -> ScanFixture {
+    scan.index("orders", name, keys, |index| (index.reads, index.size_bytes) = (Some(reads), Some(1_048_576.0)))
+}
+
+#[test]
+fn an_index_that_another_covers_says_whether_anybody_reads_them() {
+    let pair = |keys: &[&str], reads: [f64; 2]| {
+        let scan = read(read(orders(), "ix_a", keys, reads[0]), "ix_b", &["day", "state"], reads[1]);
+        let found = cleanups(scan, 10.0, Vec::new());
+        (found[0].0, found[0].2)
+    };
+    assert_eq!(pair(&["day"], [5.0, 5.0]), (CleanupKind::Prefix, 1));
+    assert_eq!(pair(&["day"], [0.0, 5.0]), (CleanupKind::Prefix, 1), "the wider one is read");
+    assert_eq!(pair(&["day"], [0.0, 0.0]), (CleanupKind::Unused, 0));
+    assert_eq!(pair(&["day", "state"], [5.0, 5.0]), (CleanupKind::Duplicate, 0));
+}
+
+#[test]
+fn an_unread_index_says_how_often_it_was_maintained() {
+    let maintained = |writes: Option<f64>| {
+        let scan = read(orders(), "ix_a", &["day"], 0.0).with(|fields| fields.indexes[0].writes = writes);
+        let found = cleanups(scan, 10.0, Vec::new());
+        assert_eq!((found.len(), found[0].0), (1, CleanupKind::Unused));
+        found[0].1.contains("while maintained")
+    };
+    assert_eq!([Some(1.0), Some(0.0), None].map(maintained), [true, false, false]);
+}
+
+/// A build that never finished leaves an index that nothing reads. Culprit removes it unless it is being rebuilt.
+#[test]
+fn an_unfinished_index_is_removed_unless_a_proposal_rebuilds_it() {
+    static KEEPS_INVALID: Profile = Profile {
+        catalog: &CatalogProfile { inactive_index_state: |_| IndexState::Invalid, ..*PROFILE.catalog },
+        ..PROFILE
+    };
+    type Change<'a> = &'a dyn Fn(&mut culprit_model::catalog::IndexStat);
+    let with = |profile: &'static Profile, days: f64, change: Change<'_>, optimizer: Vec<IndexCandidate>| {
+        let scan = busy(ScanFixture::of(profile).table("orders", |_| {}), "one", None);
+        let scan = scan.index("orders", "ix_day", &["day"], |index| {
+            index.is_disabled = true;
+            change(index);
+        });
+        cleanups(scan, days, optimizer)
+    };
+    let found = |change: Change<'_>| with(&KEEPS_INVALID, 10.0, change, Vec::new());
+    assert_eq!(found(&|_| {}).len(), 1);
+    assert_eq!(found(&|index| index.is_disabled = false).len(), 0);
+    assert_eq!(found(&|index| index.is_primary_key = true).len(), 0);
+    assert_eq!(found(&|index| index.partition_of = Some("app.ix".into())).len(), 0);
+    assert_eq!(with(&KEEPS_INVALID, 6.9, &|_| {}, Vec::new()).len(), 0, "a week hasn't passed");
+    assert_eq!(with(&PROFILE, 10.0, &|_| {}, Vec::new()).len(), 0, "this engine calls it disabled");
+
+    let maintained = |kept: Option<bool>| found(&|index| index.maintained = kept)[0].1.contains("still updates it");
+    assert_eq!([None, Some(true), Some(false)].map(maintained), [true, true, false]);
+
+    let widened = |table: &str, name: &str| {
+        let widens = Some(name.to_owned());
+        let candidate = IndexCandidate { widens, table: table.into(), ..optimizer(&["day"], &["one"]) };
+        with(&KEEPS_INVALID, 10.0, &|_| {}, vec![candidate]).len()
+    };
+    assert_eq!((widened("orders", "IX_day"), widened("orders", "ix_other")), (0, 1));
+}
+
+#[test]
+fn the_same_name_in_another_schema_is_another_table() {
+    assert!(same_table("app", "orders", "APP", "Orders"));
+    assert!(!same_table("app", "orders", "archive", "orders"));
+    assert!(!same_table("app", "orders", "app", "customers"));
+}
+
+/// Advice about a table follows the finding that its check made, and repeats what was counted.
+#[test]
+fn a_table_is_advised_on_only_with_its_finding() {
+    let advised = |change: fn(&mut TableStat), finding: (&str, FindingRole)| {
+        let scan = orders().with(|fields| change(&mut fields.tables[0])).admit();
+        let findings = vec![about(finding.0, "orders", finding.1)];
+        let advice = Case { findings, ..Case::of(&scan) }.advice();
+        let told =
+            |row: TableAdvice| (row.kind, row.full_scans_per_day, row.rows_scanned_per_day, row.forwarded_per_day);
+        advice.tables.into_iter().map(told).collect::<Vec<_>>()
+    };
+    let scanned = |table: &mut TableStat| {
+        (table.seq_scans, table.seq_rows_read) = (Some(1_000.0), Some(50_000_000.0));
+        (table.is_heap, table.forwarded_fetches) = (Some(true), Some(500.0));
+    };
+    let (scans, heap) = (("scan-heavy", FindingRole::ScanHeavy), ("heap-table", FindingRole::HeapTable));
+    assert_eq!(advised(scanned, scans), [(TableAdviceKind::ScanHeavy, Some(100.0), Some(5_000_000.0), None)]);
+    assert_eq!(advised(scanned, heap), [(TableAdviceKind::ForwardedFetches, None, None, Some(50.0))]);
+    let unmoved = |table: &mut TableStat| (table.is_heap, table.forwarded_fetches) = (Some(true), Some(0.0));
+    assert_eq!(advised(unmoved, heap), []);
+    let clustered = |table: &mut TableStat| (table.is_heap, table.forwarded_fetches) = (Some(false), Some(500.0));
+    assert_eq!(advised(clustered, heap), []);
+}

@@ -278,16 +278,4 @@ pub fn in_sentence(class: WaitClass) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn waiting_is_a_real_amount_from_a_minute_a_day_or_a_second_right_now() {
-        let of_window = |hours, ms| material(hours, Some(240.0), WaitScope::Window, ms);
-        assert!(of_window(Some(48.0), 120_000.0) && !of_window(Some(48.0), 119_999.0));
-        assert!(of_window(Some(1.0), 2_500.0) && !of_window(Some(0.9), 1_000_000.0) && !of_window(None, 1_000_000.0));
-        assert!(material(None, Some(48.0), WaitScope::SinceStartup, 120_000.0));
-        assert!(material(None, None, WaitScope::Sampled, 1_000.0));
-        assert!(!material(None, None, WaitScope::Sampled, 999.0));
-    }
-}
+mod tests;

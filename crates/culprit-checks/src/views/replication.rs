@@ -175,30 +175,4 @@ fn outcome(source: &StateSourceCoverage, rows: usize, read_complete: bool) -> Re
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MeasurementScope, ReplicationCondition, select, unknown};
-    use std::cell::Cell;
-
-    #[test]
-    fn only_selected_details_are_rendered_and_must_match_their_classified_state() {
-        let classified = Cell::new(0);
-        let rendered = Cell::new(0);
-        let rows = [false, true, true];
-        let ordered = || rows.iter().enumerate().map(|(i, row)| (("source", i.to_string()), row));
-        let conditions = |alert: &bool| {
-            classified.set(classified.get() + 1);
-            alert.then_some(ReplicationCondition::Disconnected).into_iter().collect()
-        };
-        let (state_rows, entries) = select(ordered(), 1, conditions, |alert| {
-            assert!(*alert);
-            rendered.set(rendered.get() + 1);
-            let mut details = unknown(MeasurementScope::Server);
-            details.conditions.push(ReplicationCondition::Disconnected);
-            (details, None)
-        })
-        .unwrap();
-        assert_eq!((classified.get(), rendered.get(), state_rows), (3, 1, 2));
-        assert_eq!(entries[0].reference.observation_key, "1");
-        assert!(select(ordered(), 1, conditions, |_| (unknown(MeasurementScope::Server), None)).is_err());
-    }
-}
+mod tests;

@@ -84,3 +84,18 @@ fn conflicts_after_a_presentation_prefix_withdraw_all_matching_copies_and_overfl
 fn empty_history_is_empty_rather_than_a_claim_of_zero_current_scan_work() {
     assert!(history::<NoSession>(&[]).is_empty());
 }
+
+/// As many as are kept are told without a note about more.
+#[test]
+fn a_full_history_isnt_an_overflow() {
+    let told = |count| {
+        let missing = Recorded::Unavailable { reason: message!("view.source_overhead.initial_missing") };
+        let saved = vec![missing; count];
+        history(&saved).len()
+    };
+    assert_eq!(told(MAX_RECORDED_SOURCE_ACQUISITIONS), MAX_RECORDED_SOURCE_ACQUISITIONS);
+    assert_eq!(told(MAX_RECORDED_SOURCE_ACQUISITIONS + 1), MAX_RECORDED_SOURCE_ACQUISITIONS + 1, "and the note");
+    assert_eq!(told(MAX_RECORDED_SOURCE_ACQUISITIONS + 2), MAX_RECORDED_SOURCE_ACQUISITIONS + 1);
+    let kept = history(&[Recorded::Captured { read: original() }]);
+    assert!(matches!(kept.as_slice(), [HistoricalSourceOverhead::Available { .. }]));
+}

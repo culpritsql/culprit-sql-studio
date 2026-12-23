@@ -177,3 +177,6 @@ pub fn attach_operational(findings: &DashboardFindings<'_>, mut tile: Tile) -> T
     }
     tile
 }
+
+#[cfg(test)]
+mod tests;

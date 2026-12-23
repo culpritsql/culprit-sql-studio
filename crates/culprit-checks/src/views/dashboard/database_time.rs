@@ -343,4 +343,107 @@ mod tests {
         assert_eq!(named(0.02).as_deref(), Some("new"));
         assert_eq!(named(0.0199), None);
     }
+
+    /// Six hours at a steady rate, then two hours at `recent` milliseconds each.
+    fn after(steady: f64, recent: f64) -> Workload {
+        let mut times = [Some(steady); 8];
+        (times[6], times[7]) = (Some(recent), Some(recent));
+        workload(60, &times)
+    }
+
+    fn tile(w: &Workload) -> Tile {
+        db_time(&DashboardQueries { workload: Some(w), rows: Vec::new() })
+    }
+
+    /// Half as much again is a rise, three times as much a steep one, and a third less a fall.
+    #[test]
+    fn a_change_of_half_is_said_and_a_threefold_one_is_bad() {
+        let status = |recent| tile(&after(60_000.0, recent)).status;
+        use TileStatus::{Bad, Good, Watch};
+        assert_eq!([status(89_999.0), status(90_000.0)], [Good, Watch]);
+        assert_eq!([status(179_999.0), status(180_000.0)], [Watch, Bad]);
+        let falls =
+            |recent: f64| tile(&after(60_000.0, recent)).takeaway.contains(&format::percent(1.0 - recent / 60_000.0));
+        assert_eq!([falls(40_000.0), falls(41_000.0)], [true, false]);
+    }
+
+    /// A minute of work a day is a real amount. Less of it can grow without needing a look.
+    #[test]
+    fn a_rise_from_almost_nothing_is_no_warning() {
+        let shown = |recent: f64| {
+            let tile = tile(&after(500.0, recent));
+            (tile.status, tile.takeaway.contains(&format::duration(3_000.0 + 2.0 * recent)))
+        };
+        assert_eq!(shown(2_499.0), (TileStatus::Info, true));
+        assert_eq!(shown(2_500.0).0, TileStatus::Bad);
+    }
+
+    /// Under a second in all, or nothing before, there is nothing to compare.
+    #[test]
+    fn a_trend_needs_a_second_of_work_and_something_before() {
+        assert!(trend(&after(125.0, 125.0)).is_some());
+        assert!(trend(&after(124.0, 125.0)).is_none());
+        assert!(trend(&after(0.0, 60_000.0)).is_none());
+        assert!(trend(&workload(120, &[Some(60_000.0); 3])).is_some());
+        assert!(trend(&workload(120, &[Some(60_000.0); 2])).is_none());
+    }
+
+    #[test]
+    fn spans_are_rounded_together_under_two_days() {
+        let spans = |recent_hours, baseline_hours| {
+            trend_spans(&Trend { recent_hours, baseline_hours, ratio: 2.0, recent_ms: 0.0, partial_window: None })
+        };
+        // Alone, the first would say 2 days and the second 1 hour.
+        assert_eq!(spans(1.6, 4.9), (last(2.0), span(5.0)));
+        assert_eq!(spans(1.4, 4.6), (last(1.4), span(4.6)));
+        assert_eq!(spans(4.6, 1.4), (last(4.6), span(1.4)));
+        assert_eq!(spans(23.5, 23.5), (last(23.5), span(23.5)));
+        assert_eq!(spans(23.5, 23.4), (last(24.0), span(23.0)));
+    }
+
+    /// The latest plan has to be new in this window and have one before it.
+    #[test]
+    fn a_plan_is_new_when_it_came_after_another_inside_the_window() {
+        let flagged = |first: &str, second: &str| {
+            let fixture = ScanFixture::healthy()
+                .query("orders", "SELECT total FROM app.orders WHERE id = 7", |query| {
+                    query.plans = [("one", first), ("two", second)]
+                        .map(|(id, seen)| PlanVariant { first_seen: Some(seen.into()), ..plan(id, 10.0, 1.0) })
+                        .to_vec();
+                })
+                .admit();
+            let workload = fixture.base().fields().workload.as_ref().unwrap();
+            let row = |is_history| vec![Statement { query: &workload.queries[0], is_history, share: 0.5 }];
+            [false, true]
+                .map(|history| db_time(&DashboardQueries { workload: Some(workload), rows: row(history) }).items.len())
+        };
+        const BEFORE: &str = "2026-09-20T00:00:00Z";
+        assert_eq!(flagged(BEFORE, ScanFixture::WINDOW_START), [1, 0]);
+        assert_eq!(flagged(BEFORE, "2026-09-30T00:00:00Z"), [0, 0], "older than the window");
+        assert_eq!(flagged("2026-10-05T00:00:00Z", "2026-10-05T00:00:00Z"), [0, 0], "both came at once");
+    }
+
+    /// One changed statement is named by its first words, two are counted.
+    #[test]
+    fn running_totals_and_plan_changes_are_explained() {
+        let mut w = after(60_000.0, 60_000.0);
+        assert_eq!(tile(&w).detail, None);
+        w.windowed = false;
+        assert_eq!(tile(&w).detail, None, "two scans were compared");
+        w.timeline = None;
+        let totals = t!("view.dashboard.db_time.running_totals", source = w.source_name());
+        assert_eq!(tile(&w).detail, Some(totals));
+        w.windowed = true;
+        assert_eq!(tile(&w).detail, None);
+    }
+
+    #[test]
+    fn processor_time_is_a_share_of_measured_time() {
+        let shares = |total: f64| {
+            let mut w = after(60_000.0, 60_000.0);
+            (w.total_time_ms, w.total_cpu_ms) = (total, Some(300.0));
+            tile(&w).metrics.iter().find(|metric| metric.key == "cpu-share").and_then(|metric| metric.value)
+        };
+        assert_eq!([shares(1_000.0), shares(200.0), shares(0.0)], [Some(0.3), Some(1.0), None]);
+    }
 }

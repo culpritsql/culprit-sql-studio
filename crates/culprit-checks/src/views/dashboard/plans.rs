@@ -274,3 +274,6 @@ fn empty_tile(server: &ServerInfo, total: usize) -> Tile {
     tile.detail = Some(t!("view.dashboard.plans.none_detail"));
     tile
 }
+
+#[cfg(test)]
+mod tests;

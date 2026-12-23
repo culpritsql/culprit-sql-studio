@@ -218,3 +218,6 @@ fn replace_now(dashboard: &mut Dashboard, tile: Tile) {
     }
     super::summarize(dashboard);
 }
+
+#[cfg(test)]
+mod tests;

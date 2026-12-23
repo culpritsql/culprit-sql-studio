@@ -203,3 +203,6 @@ pub(super) fn deadlocks(input: DeadlocksTileInput<'_>) -> Tile {
     )];
     tile
 }
+
+#[cfg(test)]
+mod tests;

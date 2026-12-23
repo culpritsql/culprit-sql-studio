@@ -266,3 +266,6 @@ pub fn metric_text(m: &Metric, rules: &[&BriefRules]) -> String {
         Unit::Count | Unit::Rows | Unit::Pages => format::count(m.value),
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -150,3 +150,6 @@ fn outcome(source: &StateSourceCoverage, read_complete: bool) -> Result<SourceOu
         reason: reason.map(culprit_model::LocalizedText::new),
     })
 }
+
+#[cfg(test)]
+mod tests;

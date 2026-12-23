@@ -902,3 +902,6 @@ fn slow_run_tables<'a, P, C, V, W>(input: &BriefInput<'a, P, C, V, W>, app: &[&'
 fn named_tables(tables: &[String]) -> String {
     format::list(&tables.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>())
 }
+
+#[cfg(test)]
+mod tests;

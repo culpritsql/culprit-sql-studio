@@ -330,3 +330,273 @@ fn masked_deadlock_tables_do_not_merge_independent_patterns() {
     assert_eq!(result.patterns.iter().map(|p| p.count).collect::<Vec<_>>(), [2, 1]);
     assert!(result.patterns.iter().all(|pattern| pattern.tables == ["….orders"]));
 }
+
+#[test]
+fn a_day_moves_from_a_tenth_and_from_twice_as_a_factor() {
+    let say = |last_ms: f64, before_ms: f64| day_sentence(&DigestDay { last_ms, before_ms: Some(before_ms) });
+    let expect = |last: f64, words: &str| assert!(say(last, 10_000.0).contains(words), "{}", say(last, 10_000.0));
+    expect(20_000.0, "up 2.0×");
+    expect(19_900.0, "up 99%");
+    expect(11_001.0, "up 10%");
+    expect(10_990.0, "about the same");
+    expect(9_010.0, "about the same");
+    expect(8_999.0, "down 10%");
+    // Under a second in both days a ratio is noise.
+    assert!(say(800.0, 200.0).contains("up 4.0×"), "{}", say(800.0, 200.0));
+    for small in [say(799.0, 200.0), say(5_000.0, 0.0)] {
+        assert!(!small.contains('×') && !small.contains('%') && !small.contains("same"), "{small}");
+    }
+}
+
+fn changes(
+    before: &[Finding<()>],
+    now: &[DigestFindingInput<'_, ()>],
+    top: usize,
+) -> [Vec<(String, Option<Severity>)>; 3] {
+    let prior = DigestBaseline::from_scan(ScanReference::dated("2026-01-01T00:05:00Z"), before.iter().map(projected));
+    let active: Vec<_> = now.iter().filter(|input| input.evidence.is_actionable()).collect();
+    let changes = prior.changes(now, &active, top, |_| true, |_, _, _| None);
+    assert!(changes.again.is_empty());
+    [changes.new, changes.fixed, changes.worse]
+        .map(|findings| findings.into_iter().map(|finding| (finding.id, finding.was)).collect())
+}
+
+#[test]
+fn a_finding_is_worse_only_when_its_grade_rose_from_one_that_needed_attention() {
+    let graded = |severity| Finding { severity, ..evidence("known") };
+    let worse = |before: Finding<()>, now: Severity, events: Option<f64>| {
+        let now = graded(now);
+        changes(&[before], &[DigestFindingInput { event_count: events, ..projected(&now) }], 5)
+    };
+    use Severity::{High, Low, Medium};
+    let known = |was| vec![("test:known".to_owned(), was)];
+    assert_eq!(worse(graded(Medium), High, None), [vec![], vec![], known(Some(Medium))]);
+    assert_eq!(worse(graded(Medium), Medium, None), [vec![], vec![], vec![]]);
+    assert_eq!(worse(graded(Medium), Low, None), [vec![], vec![], vec![]]);
+    // How often a counted event came tells its own story.
+    assert_eq!(worse(graded(Medium), High, Some(3.0)), [vec![], vec![], vec![]]);
+    // What was only information before is new now, and not worse.
+    let context = || Finding { actionability: Actionability::Information, ..graded(Medium) };
+    assert_eq!(worse(context(), High, None), [known(None), vec![], vec![]]);
+    assert_eq!(worse(context(), High, Some(3.0)), [vec![], vec![], vec![]]);
+}
+
+#[test]
+fn new_and_fixed_findings_are_the_ones_only_one_scan_has() {
+    let (before, now) = (["a", "b", "c", "d"].map(evidence), ["c", "d", "e", "f"].map(evidence));
+    let now = now.each_ref().map(projected);
+    let ids = |names: &[&str]| names.iter().map(|name| (format!("test:{name}"), None)).collect::<Vec<_>>();
+    assert_eq!(changes(&before, &now, 5), [ids(&["e", "f"]), ids(&["a", "b"]), vec![]]);
+    assert_eq!(changes(&before, &now, 1), [ids(&["e"]), ids(&["a"]), vec![]]);
+}
+
+#[test]
+fn findings_about_one_subject_share_an_item_and_unnamed_subjects_do_not() {
+    let about = |subject: &str, kind: SubjectKind, name: &str| {
+        let mut finding = evidence(subject);
+        finding.subject = culprit_model::finding::Subject { kind, name: name.into() };
+        finding
+    };
+    let findings = [
+        about("a", SubjectKind::Query, "7"),
+        about("b", SubjectKind::Table, "7"),
+        about("c", SubjectKind::Query, "7"),
+        about("d", SubjectKind::Setting, "7"),
+        about("e", SubjectKind::Setting, "7"),
+        about("f", SubjectKind::Table, "7"),
+    ];
+    let inputs = findings.each_ref().map(projected);
+    let listed = |top: usize| {
+        let items = grouped(&inputs.iter().collect::<Vec<_>>(), top);
+        items.into_iter().map(|item| (item.id, item.also.len())).collect::<Vec<_>>()
+    };
+    let item = |name: &str, also: usize| (format!("test:{name}"), also);
+    assert_eq!(listed(5), [item("a", 1), item("b", 1), item("d", 0), item("e", 0)]);
+    assert_eq!(listed(2), [item("a", 1), item("b", 1)]);
+}
+
+/// Three statements of the application, the last one seen `last_seen`.
+fn statements(last_seen: &str) -> FixtureScan {
+    [("light", 100.0), ("heavy", 300.0), ("unused", 0.0), ("gone", 600.0)]
+        .into_iter()
+        .fold(ScanFixture::healthy(), |scan, (id, total)| {
+            scan.query(id, "SELECT total\nFROM app.orders WHERE id = 7", |query| {
+                query.total_time_ms = total;
+                query.mean_time_ms = total / query.executions;
+                query.last_seen = Some(if id == "gone" { last_seen } else { ScanFixture::TAKEN_AT }.into());
+            })
+        })
+        .admit()
+}
+
+fn heaviest(
+    scan: &FixtureScan,
+    display: Option<&Workload>,
+    findings: &[DigestFindingInput<'_, ()>],
+) -> culprit_model::Result<Vec<DigestTopQuery>> {
+    let fields = scan.base().fields();
+    DigestWorkload {
+        observed: fields.workload.as_ref(),
+        sources: &fields.sources,
+        display,
+        engine: scan.engine(),
+        policies: scan.policies(),
+    }
+    .heaviest(findings, 5)
+}
+
+#[test]
+fn the_heaviest_statements_come_first_and_stopped_ones_last() {
+    let listed = |last_seen: &str| {
+        let scan = statements(last_seen);
+        let top = heaviest(&scan, scan.base().fields().workload.as_ref(), &[]).unwrap();
+        top.into_iter().map(|query| (query.id, query.db_time_share, query.stopped)).collect::<Vec<_>>()
+    };
+    let row = |id: &str, share: f64, stopped| (id.to_owned(), Some(share), stopped);
+    let running = [row("gone", 0.6, false), row("heavy", 0.3, false), row("light", 0.1, false)];
+    assert_eq!(listed(ScanFixture::TAKEN_AT), running);
+    let stopped = [row("heavy", 0.3, false), row("light", 0.1, false), row("gone", 0.6, true)];
+    assert_eq!(listed("2026-10-08T12:00:00Z"), stopped);
+}
+
+#[test]
+fn a_statement_lists_the_findings_about_it() {
+    let scan = statements(ScanFixture::TAKEN_AT);
+    let mut names = evidence("other");
+    names.subject.kind = SubjectKind::Table;
+    names.queries = vec![QueryRef { id: "heavy".into(), plan_node: None, note: None }];
+    let mut table = evidence("heavy");
+    table.id = culprit_model::FindingId::parse("test:a-table").unwrap();
+    table.subject.kind = SubjectKind::Table;
+    let quiet = Finding { inactive: true, ..evidence("light") };
+    let findings = [evidence("heavy"), names, table, quiet];
+    let inputs = findings.each_ref().map(projected);
+    let top = heaviest(&scan, scan.base().fields().workload.as_ref(), &inputs).unwrap();
+    let about = |id: &str| top.iter().find(|query| query.id == id).unwrap().findings.clone();
+    assert_eq!(about("heavy"), ["test:heavy", "test:other"]);
+    assert_eq!(about("light"), [""; 0]);
+}
+
+#[test]
+fn a_display_of_other_statements_is_refused() {
+    let scan = statements(ScanFixture::TAKEN_AT);
+    let workload = scan.base().fields().workload.as_ref().unwrap();
+    assert!(heaviest(&scan, None, &[]).is_err());
+    let mut shorter = workload.clone();
+    shorter.queries.pop();
+    assert!(heaviest(&scan, Some(&shorter), &[]).is_err());
+    let mut renamed = workload.clone();
+    renamed.queries[0].id = "another".into();
+    assert!(heaviest(&scan, Some(&renamed), &[]).is_err());
+    let mut reworded = workload.clone();
+    reworded.queries[1].text = "SELECT 1".into();
+    assert_eq!(heaviest(&scan, Some(&reworded), &[]).unwrap()[1].statement, "SELECT 1");
+}
+
+fn grouped_deadlocks(report: &DeadlockReport, previous: Option<&str>, top: usize) -> DigestDeadlocks {
+    deadlocks(Some(report), None, previous, top, str::to_owned)
+}
+
+#[test]
+fn deadlocks_of_one_pattern_on_the_same_tables_are_one_entry() {
+    let report = with_deadlocks(vec![
+        deadlock("2026-10-10T20:00:00Z", "key-lookup", &["b"]),
+        deadlock("2026-10-11T09:00:00Z", "opposite-order", &["b", "a"]),
+        deadlock("2026-10-11T11:00:00Z", "opposite-order", &["a", "b"]),
+        deadlock("2026-10-11T10:00:00Z", "opposite-order", &["a", "b"]),
+        deadlock("2026-10-11T08:00:00Z", "key-lookup", &["c"]),
+    ]);
+    let digest = grouped_deadlocks(&report, Some("2026-10-11T09:00:00Z"), 5);
+    assert_eq!((digest.count, digest.new_since), (Some(5), Some(2)));
+    assert_eq!(digest.latest_at.as_deref(), Some("2026-10-11T11:00:00Z"));
+    let groups: Vec<_> = digest
+        .patterns
+        .iter()
+        .map(|group| (group.tables.join(","), group.count, group.latest_at.as_deref().unwrap()))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("a,b".to_owned(), 3, "2026-10-11T11:00:00Z"),
+            ("c".to_owned(), 1, "2026-10-11T08:00:00Z"),
+            ("b".to_owned(), 1, "2026-10-10T20:00:00Z"),
+        ]
+    );
+    assert_eq!(digest.patterns[0].lock_modes, ["U", "S"]);
+    assert_eq!(grouped_deadlocks(&report, None, 1).patterns.len(), 1);
+    assert_eq!(grouped_deadlocks(&report, None, 1).new_since, None);
+}
+
+#[test]
+fn two_different_statements_of_a_deadlock_are_shown() {
+    let shown = |texts: &[&str]| {
+        let mut report = with_deadlocks(vec![deadlock("2026-10-11T09:00:00Z", "cycle", &["a"])]);
+        let process = report.deadlocks[0].processes[0].clone();
+        report.deadlocks[0].processes = texts
+            .iter()
+            .map(|text| {
+                let mut process = process.clone();
+                process.statement = Some((*text).into());
+                process
+            })
+            .collect();
+        grouped_deadlocks(&report, None, 5).patterns.remove(0).statements
+    };
+    assert_eq!(shown(&["x", "x", "y"]), ["x", "y"]);
+    assert_eq!(shown(&["x", "y", "z"]), ["x", "y"]);
+    assert_eq!(shown(&["", "z"]), ["z"]);
+}
+
+/// No deadlock in a complete history is none. A counter, a note or a short history may know of others.
+#[test]
+fn an_empty_history_is_a_zero_only_when_it_is_complete() {
+    let count = |change: fn(&mut DeadlockReport)| {
+        let mut report = with_deadlocks(Vec::new());
+        change(&mut report);
+        grouped_deadlocks(&report, None, 5).count
+    };
+    assert_eq!(count(|_| ()), Some(0));
+    assert_eq!(count(|report| report.counted = Some(3.0)), None);
+    assert_eq!(count(|report| report.note = Some("Read in part.".into())), None);
+    assert_eq!(count(|report| report.recent_only = true), None);
+    let one = |report: &mut DeadlockReport| report.deadlocks = vec![deadlock("2026-10-11T09:00:00Z", "cycle", &["a"])];
+    let mut counted = with_deadlocks(Vec::new());
+    one(&mut counted);
+    counted.counted = Some(3.0);
+    counted.recent_only = true;
+    let digest = grouped_deadlocks(&counted, Some("2026-10-11T08:00:00Z"), 5);
+    assert_eq!((digest.count, digest.new_since), (Some(1), Some(1)));
+}
+
+#[test]
+fn a_digest_counts_what_needs_attention_by_grade() {
+    let scan = statements(ScanFixture::TAKEN_AT);
+    let findings = [
+        Finding { severity: Severity::High, ..evidence("a") },
+        Finding { severity: Severity::Low, ..evidence("b") },
+        Finding { severity: Severity::Low, ..evidence("c") },
+        evidence("d"),
+        Finding { inactive: true, ..evidence("e") },
+        Finding { actionability: Actionability::Information, ..evidence("f") },
+    ];
+    let inputs = findings.each_ref().map(projected);
+    let digest = compose(
+        DigestComposeInput {
+            base: scan.base(),
+            findings: &inputs,
+            headline: "One thing to look at.",
+            measurement: None,
+            baseline: None,
+            top_queries: Vec::new(),
+            index_advice: Default::default(),
+            deadlocks: Default::default(),
+            top: 3,
+        },
+        |_| panic!("no earlier scan"),
+        |_, _, _| panic!("no earlier scan"),
+    );
+    let counts = digest.counts;
+    assert_eq!((counts.active, counts.high, counts.medium, counts.low, counts.stopped), (4, 1, 1, 2, 1));
+    assert_eq!((digest.top.len(), digest.findings.len()), (3, 5));
+    assert!(digest.since.is_none() && digest.day.is_none());
+}

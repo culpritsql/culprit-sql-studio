@@ -110,3 +110,6 @@ pub fn findings<'a, P, C, V, W, F: 'a>(
         .collect();
     tile
 }
+
+#[cfg(test)]
+mod tests;
