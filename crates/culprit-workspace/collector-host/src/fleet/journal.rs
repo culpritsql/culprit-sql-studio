@@ -12,9 +12,11 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 mod changes;
 mod definitions;
+mod gaps;
 mod investigations;
 mod scheduler;
 pub use changes::accept_database;
+pub use gaps::recorded_gaps;
 pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
@@ -99,14 +101,12 @@ impl<D: ScheduleDomain> ScheduleJournal<D> {
     }
     /// Unresolved coverage gaps remain durable independently of stdout and destination availability.
     pub async fn gaps(&self, after: Option<&str>, limit: u32) -> Result<FleetGapPage> {
-        if !(1..=500).contains(&limit) {
-            return Err(locate_error!(state_failed()));
-        }
-        let after = after.unwrap_or("0").parse::<i64>().map_err(|_| locate_error!(state_failed()))?;
-        if after < 0 {
-            return Err(locate_error!(state_failed()));
-        }
-        self.files.run(|| move |files| files.gaps(after, limit)).await
+        self.files
+            .run(|| {
+                let after = after.map(str::to_owned);
+                move |files| gaps::page(&files.connection, after.as_deref(), limit)
+            })
+            .await
     }
 }
 
@@ -248,32 +248,6 @@ impl<D: ScheduleDomain> Files<D> {
                 .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
         transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))
-    }
-    fn gaps(&self, after: i64, limit: u32) -> Result<FleetGapPage> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT ordinal,event_json FROM gaps WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let rows = statement
-            .query_map(params![after, limit + 1], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-        let mut page = FleetGapPage { gaps: Vec::new(), cursor: after.to_string(), more: false };
-        let mut bytes = 0usize;
-        for row in rows {
-            let (ordinal, json) =
-                row.map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
-            if json.len() > MAX_CHECKPOINT_BYTES {
-                return Err(locate_error!(state_failed()));
-            }
-            if page.gaps.len() == limit as usize || bytes + json.len() > 4 * 1024 * 1024 {
-                page.more = true;
-                break;
-            }
-            bytes += json.len();
-            page.gaps.push(serde_json::from_str(&json).map_err(|_| locate_error!(state_failed()))?);
-            page.cursor = ordinal.to_string();
-        }
-        Ok(page)
     }
 }
 

@@ -22,7 +22,7 @@ mod windows;
 mod work;
 pub use admission_state::MIN_RESOURCE_GAP_SECONDS;
 pub use holds::{UnsettledRead, UnsettledReads, settle_outbox};
-pub use journal::{FleetJournal, accept_database};
+pub use journal::{FleetJournal, accept_database, recorded_gaps};
 
 use crate::collector::capture::CollectionAdmissionWindow;
 use crate::collector::outbox::{Outbox, UnsettledCapture};

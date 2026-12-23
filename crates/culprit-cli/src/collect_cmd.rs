@@ -38,6 +38,8 @@ pub(crate) enum CollectCommand {
     Activity(crate::activity_cmd::ActivityArgs),
     #[command(about=culprit_model::t!("fleet.cli.about"))]
     Fleet(crate::fleet_cmd::FleetArgs),
+    #[command(about=culprit_model::t!("fleet.gaps.about"))]
+    Gaps(crate::gaps_cmd::GapsArgs),
 }
 
 #[derive(Args)]
@@ -278,6 +280,7 @@ pub(crate) fn run(
             let ws = args.identity.configure(Workspace::open(roster)?)?;
             crate::fleet_cmd::run(&ws, args, out).await
         }),
+        CollectCommand::Gaps(args) => crate::command_task(|| async move { crate::gaps_cmd::run(&args, out) }),
         CollectCommand::Admission(command) => {
             crate::command_task(
                 || async move { crate::admission_cmd::run(&Workspace::open(roster)?, command, out).await },

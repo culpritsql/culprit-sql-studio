@@ -1,7 +1,9 @@
 use super::*;
 use crate::collector::{fleet::UnsettledReads, outbox::UnsettledCapture};
 use crate::collector::{
-    fleet::{FleetBackend, FleetCaptureOutcome, FleetMetadataResult, FleetSourceAdmission, test_support::*},
+    fleet::{
+        FleetBackend, FleetCaptureOutcome, FleetMetadataResult, FleetSourceAdmission, recorded_gaps, test_support::*,
+    },
     outbox::Outbox,
 };
 use culprit_collector::journal_open::SCHEDULE_JOURNAL_FILENAME;
@@ -222,4 +224,11 @@ async fn failed_pending_write_prevents_dispatch_and_the_second_gap_rolls_back_wi
     assert_eq!(native.range, expired.canonical().unwrap());
     assert_ne!(backfill.id, native.id);
     assert!(gaps.iter().all(|saved| saved.capture == retried.event.capture));
+    // A command reads them beside the collector that owns the journal, and when none runs.
+    let first = recorded_gaps(&state, None, 1).unwrap();
+    assert!(first.more && first.gaps == [backfill.clone()]);
+    drop(journal);
+    let rest = recorded_gaps(&state, Some(&first.cursor), 1).unwrap();
+    assert!(!rest.more && rest.gaps == [native.clone()]);
+    assert!(recorded_gaps(&root.path().join("elsewhere"), None, 1).is_err());
 }

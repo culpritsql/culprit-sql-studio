@@ -1487,7 +1487,8 @@ collector does not change either setting.
 If the collector or its database was away for longer, the intervals that closed meanwhile follow as soon as the
 last two hours are read, the oldest one first. They make way again for every new hour. The collector goes back 24
 hours at most. Each of these intervals can use the database for up to 12 minutes, so a full day takes less than five
-hours of reading beside the current work. Whatever is older becomes a recorded gap. Before the first start nothing was missed, so the first read covers two hours. If
+hours of reading beside the current work. Whatever is older becomes a recorded gap, which
+`culprit collect gaps` lists. Before the first start nothing was missed, so the first read covers two hours. If
 Query Store has already deleted an interval, it looks the same as an hour without any query, and no gap says so.
 
 In a schedule of your own, `lookback_seconds` can be longer than `reconcile_seconds`. A second lane then reads the
@@ -1586,6 +1587,17 @@ A schedule can skip older history at its backfill limit and then find that the d
 requested window. The collection event reports everything that the read gave up as one range. The journal saves both
 gaps with their separate reasons and the new checkpoint in one transaction. If a write fails, the scheduler retries
 the original window after restart.
+
+List the saved gaps, also while the collector runs:
+
+```sh
+culprit collect gaps --state STATE_DIRECTORY
+```
+
+`STATE_DIRECTORY` is the `--state` directory of `collect fleet`, and the `fleet` folder in the configured `state`
+directory of the service. Each line names the connection, the schedule, the time and why nobody read it. `--json` adds
+the record's ID, target and capture. `--after` goes on behind the cursor of the page before. The warehouse doesn't
+have these records.
 
 When part of a resource history has expired, the gap covers only what no read has collected: from the end of the last
 read to where the database says that its history begins. A first read has no earlier one, so its gap starts with its own
