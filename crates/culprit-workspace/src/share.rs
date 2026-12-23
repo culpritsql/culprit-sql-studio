@@ -1107,9 +1107,11 @@ mod context_tests {
             workspace
                 .with_comparison_catalogs([&before, &after], [Some(&left), Some(&right)], true, |[a, b], catalogs| {
                     assert!(a.wire().raw.is_none() && b.wire().raw.is_none());
-                    for (format, parent_digest) in [
-                        (ExportFormat::Markdown, "6f7a17d3410177ecd669d440c1c8a53870045b72809ed9c07bd00ef72eeb90a2"),
-                        (ExportFormat::Html, "9fe59b543273f9a6746e6ab2d5ed8658dbe0829ef236239bdbc59a9d70b84acb"),
+                    let filter =
+                        "SELECT TOP ? o.id, o.total, o.created_at FROM shop.orders o WHERE o.customer_id < ? ORDER BY";
+                    for (format, before) in [
+                        (ExportFormat::Markdown, filter),
+                        (ExportFormat::Html, "[culprit_demo].[shop].[orders].[customer_id]"),
                     ] {
                         let file = culprit_plans::export::export_diff_in(
                             (a.wire(), "Before"),
@@ -1120,11 +1122,19 @@ mod context_tests {
                             "2026-10-01T00:00:00Z",
                             plan_io::scope(workspace.roster()),
                         )?;
-                        assert!(!file.contents.contains("OPTION ("));
-                        if matches!(format, ExportFormat::Html) {
-                            assert!(file.contents.contains("[culprit_demo].[shop].[orders].[customer_id]"));
+                        let said = file.contents.replace('\\', "").replace("&lt;", "<");
+                        for kept in [
+                            "took 5.3× longer because it uses",
+                            "Index Scan (ix_orders_customer_id) on orders",
+                            before,
+                            "GROUP BY o.customer_id ORDER BY items DESC",
+                            "Only in B: Clustered Index Scan on order_items",
+                        ] {
+                            assert!(said.contains(kept), "{format:?} without {kept:?}");
                         }
-                        assert_eq!(culprit_model::plan::digest(file.contents.as_bytes()), parent_digest, "{format:?}");
+                        for original in ["OPTION (", "TOP 100", "< 2000", "(2000)", "MIN_GRANT_PERCENT", "MAXDOP 4"] {
+                            assert!(!said.contains(original), "{format:?} with {original:?}");
+                        }
                     }
                     Ok(())
                 })

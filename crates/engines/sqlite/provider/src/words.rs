@@ -27,7 +27,9 @@ fn reasons(missing: &[MissingCapability]) -> String {
                 "{:?}: {} | {}",
                 m.capability,
                 m.reason,
-                m.fix.as_ref().map(culprit_model::LocalizedText::text).unwrap_or("-")
+                m.present_fix(culprit_model::AdviceDisclosure::Granted, &culprit_sqlite_portable::PROFILE)
+                    .unwrap()
+                    .unwrap_or_else(|| "-".into())
             )
         })
         .collect::<Vec<_>>()
