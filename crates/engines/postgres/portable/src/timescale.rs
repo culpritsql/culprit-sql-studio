@@ -1,7 +1,7 @@
 //! DDL for TimescaleDB-managed hypertables. Ordinary PostgreSQL tables keep the PostgreSQL dialect.
 
 use crate::dialect::Postgres;
-use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
 
 /// Table kind attached to plan nodes referencing a TimescaleDB managed chunk.
 pub const CHUNK_TABLE_KIND: &str = "timescale-chunk";
@@ -21,20 +21,13 @@ impl Dialect for Timescale {
         Postgres.quote(ident)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
-        let mut sql = format!("CREATE {}INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        // CONCURRENTLY is unsupported on hypertables. Per-chunk transactions are supported for non-unique indexes.
-        if self.per_chunk && !index.unique {
+        let keys = index.keys.join(", ");
+        let mut sql = format!("CREATE INDEX {name}\n    ON {} ({keys})", index.target);
+        // CONCURRENTLY is unsupported on hypertables.
+        if self.per_chunk {
             sql.push_str("\n    WITH (timescaledb.transaction_per_chunk)");
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
         }
         sql.push(';');
         Some(sql)
@@ -62,6 +55,7 @@ impl Dialect for Timescale {
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::CLOSE_PAREN)
             .index_include(index.keys, index.include, &frag::ADVICE_SYNTAX, Engine);
+        // Per-chunk transactions are supported for non-unique indexes.
         if self.per_chunk && !index.unique {
             b.fragment(frag::TIMESCALE_TX_PER_CHUNK);
         }

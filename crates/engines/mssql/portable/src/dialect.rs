@@ -6,8 +6,8 @@ use culprit_model::dialect::{
     Backslash::Literal,
     DashCommentRule, Dialect,
     DoubleQuote::{Identifier, String as StringQuote},
-    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, NewIndex, Online,
-    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token, included, unique,
+    EmptyIdentifier, GrammarProfile, IdentifierQuote, ImplicitStatementBoundary, NewIndex, Online, PredicateCase,
+    PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, SqlToken as Token,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{
@@ -55,17 +55,10 @@ impl Dialect for Mssql {
         Some(self)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
-        let mut sql = format!("CREATE {}NONCLUSTERED INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
+        let keys = index.keys.join(", ");
+        let mut sql = format!("CREATE NONCLUSTERED INDEX {name}\n    ON {} ({keys})", index.target);
         match index.online {
             Online::Yes => sql.push_str("\n    WITH (ONLINE = ON);"),
             Online::No => sql.push(';'),

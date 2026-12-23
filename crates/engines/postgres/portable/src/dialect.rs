@@ -1,6 +1,6 @@
 //! Pure PostgreSQL SQL dialect and own reserved identifier vocabulary.
 
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, NewIndex};
 use culprit_postgres_family_portable as family;
 
 // PostgreSQL 15–18, Appendix C, PostgreSQL column (union across supported majors).
@@ -120,19 +120,10 @@ impl Dialect for Postgres {
         family::quote(ident, RESERVED_IDENTIFIERS)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
-        let mut sql = format!("CREATE {}INDEX CONCURRENTLY {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push(';');
-        Some(sql)
+        let keys = index.keys.join(", ");
+        Some(format!("CREATE INDEX CONCURRENTLY {name}\n    ON {} ({keys});", index.target))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {

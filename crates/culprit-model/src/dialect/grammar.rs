@@ -705,23 +705,15 @@ pub enum Online {
     Unknown,
 }
 
-/// An index that rewrites one from a statement. `target` is the statement's own token for the table. `name` is
+/// An index that rewrites one from a statement. The table and the keys are the statement's own tokens. `name` is
 /// rendered by the dialect.
 pub struct NewIndex<'a> {
     pub target: &'a str,
-    pub unique: bool,
+    /// The table's schema, which the statement may leave out.
+    pub table_schema: &'a str,
     pub name: &'a str,
-    pub keys: &'a [String],
-    pub include: &'a [String],
-    /// The rows it keeps (a filtered or partial index), written as the engine keeps filters.
-    pub filter: Option<&'a str>,
+    pub keys: &'a [&'a str],
     pub online: Online,
-}
-
-/// Index keys as the original DDL spells them.
-#[derive(Clone, Copy)]
-pub enum IndexKeys<'a> {
-    Statement { keys: &'a [&'a str], table_schema: &'a str },
 }
 
 /// An identifier with no characters. Quoters refuse it instead of emitting an empty quoted name.
@@ -772,7 +764,7 @@ pub trait Dialect: Send + Sync {
 
     /// The `CREATE INDEX` of a statement, rewritten with the statement's own table and key tokens so that it doesn't
     /// block writes where the engine can build it that way.
-    fn create_index_with_keys(&self, _index: &NewIndex, _keys: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, _index: &NewIndex) -> Option<String> {
         None
     }
 
@@ -850,21 +842,4 @@ pub fn strip_asc_desc(column: &str) -> (&str, bool) {
 
 pub fn strip_direction(column: &str) -> &str {
     column.strip_suffix(" DESC").unwrap_or(column)
-}
-
-/// The included columns that aren't keys already, quoted.
-pub fn included(d: &dyn Dialect, index: &NewIndex) -> Result<Vec<String>, EmptyIdentifier> {
-    index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
-}
-
-impl IndexKeys<'_> {
-    pub fn render(self, force_order: bool) -> String {
-        let asc = if force_order { " ASC" } else { "" };
-        let Self::Statement { keys, .. } = self;
-        keys.iter().map(|token| format!("{token}{asc}")).collect::<Vec<_>>().join(", ")
-    }
-}
-
-pub fn unique(index: &NewIndex) -> &'static str {
-    if index.unique { "UNIQUE " } else { "" }
 }

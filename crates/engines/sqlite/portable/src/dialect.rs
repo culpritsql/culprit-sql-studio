@@ -3,9 +3,8 @@
 #[cfg(feature = "native-profile")]
 use culprit_model::Result;
 use culprit_model::dialect::{
-    Backslash, DashCommentRule, Dialect, DoubleQuote, EmptyIdentifier, GrammarProfile, IdentifierQuote, IndexKeys,
-    NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode,
-    identifier_token_end_for_grammar, unique,
+    Backslash, DashCommentRule, Dialect, DoubleQuote, EmptyIdentifier, GrammarProfile, IdentifierQuote, NewIndex,
+    PredicateCase, PreviewLimit, ReadSafetyProfile, SettingTextLiteral, SqlMode, identifier_token_end_for_grammar,
 };
 #[cfg(feature = "native-profile")]
 use culprit_model::dialect::{CreateIndexGrammar, MaintenanceGrammar, MaintenanceKind, SqlToken, maintenance::word};
@@ -20,31 +19,23 @@ impl Dialect for Sqlite {
         Ok(format!("\"{}\"", ident.replace('"', "\"\"")))
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // No INCLUDE and no online build: SQLite builds an index under the database's write lock, so writers wait.
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
+        // No online build: SQLite builds an index under the database's write lock, so writers wait.
         // A SQLite index lives in its table's schema, which is written before the index name.
         let qualified = identifier_token_end_for_grammar(&GRAMMAR, index.target).and_then(|at| {
             let leaf = index.target[at..].trim_start().strip_prefix('.')?.trim_start();
             Some((index.target[..at].trim_end(), leaf))
         });
         let quoted_name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
+        let keys = index.keys.join(", ");
         let (name, target) = match qualified {
             Some((schema, leaf)) => (format!("{schema}.{quoted_name}"), leaf),
-            None => {
-                let IndexKeys::Statement { table_schema, .. } = key_source;
-                if !table_schema.eq_ignore_ascii_case("main") {
-                    return None;
-                }
-                (quoted_name, index.target)
-            }
+            None if index.table_schema.eq_ignore_ascii_case("main") => (quoted_name, index.target),
+            None => return None,
         };
-        let mut sql = format!("CREATE {}INDEX IF NOT EXISTS {name}\n    ON {target} ({keys})", unique(index));
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push_str(";\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.");
-        Some(sql)
+        Some(format!(
+            "CREATE INDEX IF NOT EXISTS {name}\n    ON {target} ({keys});\n-- SQLite builds an index under the database's write lock: writers wait until it finishes."
+        ))
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
@@ -317,17 +308,9 @@ mod tests {
 
     #[test]
     fn a_statement_on_an_attached_database_is_not_rewritten_without_its_schema() {
-        let unqualified = NewIndex {
-            target: "stock",
-            unique: false,
-            name: "ix_stock",
-            keys: &["sku".into()],
-            include: &[],
-            filter: None,
-            online: Online::No,
-        };
-        let attached = IndexKeys::Statement { keys: &["sku"], table_schema: "archive" };
-        assert_eq!(Sqlite.create_index_with_keys(&unqualified, attached), None);
+        let unqualified =
+            NewIndex { target: "stock", table_schema: "archive", name: "ix_stock", keys: &["sku"], online: Online::No };
+        assert_eq!(Sqlite.create_index_with_keys(&unqualified), None);
     }
 
     #[test]

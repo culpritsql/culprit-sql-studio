@@ -1,4 +1,4 @@
-use culprit_model::dialect::{Dialect, EmptyIdentifier, IndexKeys, NewIndex, unique};
+use culprit_model::dialect::{Dialect, EmptyIdentifier, NewIndex};
 
 /// The pure MySQL and MariaDB SQL dialect.
 pub struct Mysql;
@@ -15,16 +15,10 @@ impl Dialect for Mysql {
         Ok(format!("`{}`", ident.replace('`', "``")))
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
-        // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
-        // keys. No partial indexes either.
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
-        Some(format!(
-            "CREATE {}INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;",
-            unique(index),
-            index.target
-        ))
+        let keys = index.keys.join(", ");
+        Some(format!("CREATE INDEX {name}\n    ON {} ({keys})\n    ALGORITHM=INPLACE LOCK=NONE;", index.target))
     }
 
     fn drop_index_from_tokens(&self, table: &str, index: &str) -> Option<String> {
@@ -33,6 +27,8 @@ impl Dialect for Mysql {
     }
 
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
+        // InnoDB has no INCLUDE: secondary indexes already carry the primary key, so extra columns would have to become
+        // keys. No partial indexes either.
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();

@@ -13,7 +13,7 @@ use culprit_model::{
     TextSpec, UnstableQueryGuidance, WriteLog, catalog_key,
     dialect::{
         Backslash, DashCommentRule, DollarQuote, DoubleQuote, GrammarProfile, HashLineComment, IdentifierQuote,
-        IndexKeys, LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
+        LineCommentEnd, MaintenanceGrammar, NewIndex, PredicateCase, PreviewLimit, ReadSafetyProfile,
         SettingTextLiteral, SqlMode,
     },
     i18n::CatalogKey,
@@ -39,9 +39,9 @@ impl Dialect for FixtureDialect {
         GRAMMAR.quote_strict(ident)
     }
 
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         let name = self.quote(index.name).ok()?;
-        let keys = key_source.render(false);
+        let keys = index.keys.join(", ");
         Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
     }
 }

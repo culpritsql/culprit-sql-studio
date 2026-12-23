@@ -10,7 +10,7 @@ use crate::{
     evidence::RateBasis,
 };
 use culprit_model::catalog::{ConstraintIssue, ConstraintKind, ForeignKey, IndexStat, TableStat};
-use culprit_model::dialect::{IndexKeys, NewIndex, Online};
+use culprit_model::dialect::{NewIndex, Online};
 use culprit_model::finding::{Actionability, Category, Confidence, Subject, SubjectKind};
 use culprit_model::{FindingFacts, MetricKey, Profile, ServerInfo, Severity, Unit, i18n::Message};
 use culprit_model::{
@@ -220,16 +220,8 @@ pub fn create_statement_index_sql_in(
     // A validated statement rewrite preserves the user's original table token and key spelling.
     let dialect = profile.table_dialect(table_kind);
     let name = generated_name(profile, table_name, columns);
-    let index = NewIndex {
-        target: token,
-        unique: false,
-        name: &name,
-        keys: columns,
-        include: &[],
-        filter: None,
-        online: online_mode(server, profile),
-    };
-    dialect.create_index_with_keys(&index, IndexKeys::Statement { keys, table_schema })
+    let online = online_mode(server, profile);
+    dialect.create_index_with_keys(&NewIndex { target: token, table_schema, name: &name, keys, online })
 }
 
 fn generated_name(profile: &Profile, table: &str, keys: &[String]) -> String {

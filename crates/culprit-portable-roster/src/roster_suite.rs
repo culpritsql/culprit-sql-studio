@@ -1,7 +1,8 @@
 use crate::{builtin_roster, engine_ids, engine_suite::granted_advice};
 use culprit_model::authentication_endpoint::entra_host_allowed_for_suffixes;
 use culprit_model::dialect::{
-    CatalogIdentifier, catalog_identifier_parts_for_grammar, grammar::Online, statement_identifier_prefix_for_grammar,
+    CatalogIdentifier, NewIndex, catalog_identifier_parts_for_grammar, grammar::Online,
+    statement_identifier_prefix_for_grammar,
 };
 use culprit_model::{AdviceIndexKeys, AdviceRelation, NewIndexSpec, Profile, ServerInfo};
 use engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
@@ -199,6 +200,38 @@ fn indexes_are_built_without_blocking_where_the_engine_can_and_refused_when_unsu
     assert!(create(clickhouse_profile, &index(Online::No)).is_none());
     assert!(analyze(clickhouse_profile, "analytics", "events").is_none());
     assert!(roster.require(&engine_ids::SQLITE).unwrap().spec().dialect().end_session_advice("1").is_none());
+}
+
+/// A rewrite keeps the statement's own tokens for the table and the keys. Only the index name is quoted.
+#[test]
+fn a_statement_gets_the_index_its_engine_can_build() {
+    let roster = builtin_roster();
+    let create = |engine: &culprit_model::EngineId, kind, online| {
+        let index = NewIndex { target: "Sales", table_schema: "main", name: "ix_new", keys: &["A", "b"], online };
+        roster.require(engine).unwrap().spec().table_dialect(kind).create_index_with_keys(&index)
+    };
+    for (engine, kind, online, expected) in [
+        (POSTGRES, None, Online::No, "CREATE INDEX CONCURRENTLY ix_new\n    ON Sales (A, b);"),
+        (
+            POSTGRES,
+            Some("hypertable"),
+            Online::No,
+            "CREATE INDEX ix_new\n    ON Sales (A, b)\n    WITH (timescaledb.transaction_per_chunk);",
+        ),
+        (YUGABYTE, None, Online::No, "CREATE INDEX ix_new\n    ON Sales (A ASC, b ASC);"),
+        (MYSQL, None, Online::No, "CREATE INDEX `ix_new`\n    ON Sales (A, b)\n    ALGORITHM=INPLACE LOCK=NONE;"),
+        (MSSQL, None, Online::No, "CREATE NONCLUSTERED INDEX [ix_new]\n    ON Sales (A, b);"),
+        (MSSQL, None, Online::Yes, "CREATE NONCLUSTERED INDEX [ix_new]\n    ON Sales (A, b)\n    WITH (ONLINE = ON);"),
+        (
+            SQLITE,
+            None,
+            Online::No,
+            "CREATE INDEX IF NOT EXISTS \"ix_new\"\n    ON Sales (A, b);\n-- SQLite builds an index under the database's write lock: writers wait until it finishes.",
+        ),
+    ] {
+        assert_eq!(create(&engine, kind, online).as_deref(), Some(expected));
+    }
+    assert_eq!(create(&CLICKHOUSE, None, Online::No), None);
 }
 
 #[test]

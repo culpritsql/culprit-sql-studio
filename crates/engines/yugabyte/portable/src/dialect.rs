@@ -1,7 +1,7 @@
 //! Pure YugabyteDB SQL dialect and own reserved identifier vocabulary.
 
 use crate::profile::session_target;
-use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
+use culprit_model::dialect::{Dialect, NewIndex};
 use culprit_postgres_family_portable as family;
 
 // YSQL documents the base keywords and the NONCONCURRENTLY index-build modifier separately.
@@ -117,20 +117,11 @@ impl Dialect for Yugabyte {
     fn quote(&self, name: &str) -> Result<String, culprit_model::dialect::EmptyIdentifier> {
         family::quote(name, RESERVED_IDENTIFIERS)
     }
-    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+    fn create_index_with_keys(&self, index: &NewIndex) -> Option<String> {
         // A bare first key defaults to HASH outside enhanced compatibility mode, and cannot serve a range filter.
-        let keys = key_source.render(true);
+        let keys = index.keys.iter().map(|key| format!("{key} ASC")).collect::<Vec<_>>().join(", ");
         let name = self.quote(index.name).ok()?;
-        let mut sql = format!("CREATE {}INDEX {name}\n    ON {} ({keys})", unique(index), index.target);
-        let include = included(self, index).ok()?;
-        if !include.is_empty() {
-            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
-        }
-        if let Some(filter) = index.filter {
-            sql.push_str(&format!("\n    WHERE {filter}"));
-        }
-        sql.push(';');
-        Some(sql)
+        Some(format!("CREATE INDEX {name}\n    ON {} ({keys});", index.target))
     }
     fn create_index_advice(&self, index: &culprit_model::NewIndexSpec<'_>) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
