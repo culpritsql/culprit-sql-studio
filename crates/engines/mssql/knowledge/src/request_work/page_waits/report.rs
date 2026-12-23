@@ -1,4 +1,5 @@
 //! Page-target explanations reference observed waiters and metadata. They never assert transient latch ownership.
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::{
     i18n::{Message, MessageValue},
@@ -107,7 +108,7 @@ struct ObservedPage<'a, Request> {
     key: String,
     wait: WaitKind,
     investigation: Investigation,
-    index: Option<IndexPoint<'a>>,
+    index: Option<IndexPoint>,
 }
 
 #[derive(Clone, Copy)]
@@ -150,8 +151,8 @@ fn is_tempdb_system_catalog(target: &MappedPageTarget) -> bool {
         })
 }
 
-enum IndexPoint<'a> {
-    Measured { waits: &'a str, milliseconds: &'a str, relation: PageIndexOperationRelation },
+enum IndexPoint {
+    Measured { waits: Counter, milliseconds: Counter, relation: PageIndexOperationRelation },
     Unknown { relation: PageIndexOperationRelation },
     Missing,
     Denied,
@@ -365,7 +366,7 @@ fn render_blocking(blocking: &PageWaitBlockingParticipation, details: &mut Vec<M
     }
 }
 
-fn index_point(point: &PageIndexOperations, wait: WaitKind) -> IndexPoint<'_> {
+fn index_point(point: &PageIndexOperations, wait: WaitKind) -> IndexPoint {
     match point {
         PageIndexOperations::Observed { counters, relation, .. } => {
             let (count, milliseconds) = match wait {
@@ -383,7 +384,7 @@ fn index_point(point: &PageIndexOperations, wait: WaitKind) -> IndexPoint<'_> {
     }
 }
 
-fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: WaitKind) {
+fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint, wait: WaitKind) {
     let relation = match point {
         IndexPoint::Measured { waits, milliseconds, relation } => {
             let message = match wait {
@@ -393,8 +394,8 @@ fn render_index_point(details: &mut Vec<Message>, point: &IndexPoint<'_>, wait: 
             details.push(Message::catalog(
                 message,
                 &[
-                    ("waits", MessageValue::Digits((*waits).to_owned())),
-                    ("milliseconds", MessageValue::Digits((*milliseconds).to_owned())),
+                    ("waits", MessageValue::Digits((*waits).into())),
+                    ("milliseconds", MessageValue::Digits((*milliseconds).into())),
                 ],
             ));
             Some(*relation)

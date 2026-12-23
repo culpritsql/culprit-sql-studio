@@ -1,5 +1,6 @@
 //! Bind the original SQL Server catalog reader to its portable selection and host records.
 
+use culprit_model::Counter;
 use culprit_mssql_portable::reports::catalog::{MssqlCatalogAvailability, MssqlIndexUsage};
 
 use super::*;
@@ -141,7 +142,7 @@ async fn table_capture_shares_native_decoding_and_requires_full_metadata_visibil
         else {
             panic!("table")
         };
-        assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
+        assert_eq!(table.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(table.full_text.index.as_ref().unwrap().enabled, Some(false));
         assert_eq!(table.full_text.index.as_ref().unwrap().last_crawl_completed, Some(true));
         assert_eq!(observation.key, table.identity.key().unwrap());
@@ -185,7 +186,7 @@ async fn full_text_catalog_availability_survives_original_stream_sealing_without
         };
         assert_eq!(table.full_text.availability, expected);
         assert!(table.full_text.index.is_none());
-        assert_eq!(table.estimated_rows.as_deref(), Some("9007199254740993"));
+        assert_eq!(table.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
         let completed = initial.completed(source.finish().await.unwrap()).unwrap().unwrap();
         assert_eq!(completed.observation.snapshot().unwrap().records, 1);
         assert_eq!(trace.stream_count(), 1);
@@ -346,7 +347,7 @@ async fn index_capture_uses_native_column_identities_and_preserves_counter_avail
     assert_eq!(record.key, index.key().unwrap());
     assert_eq!(index.columns[0].name, "owner\u{1f}name");
     let MssqlIndexUsage::Observed(usage) = &index.usage else { panic!("usage") };
-    assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
+    assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
     let exported = ExportedRecord::new_in(
         &initial,
         &CaptureIdentity { observation_id: "fixture".into(), revision: None },

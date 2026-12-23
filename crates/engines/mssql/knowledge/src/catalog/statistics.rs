@@ -1,7 +1,6 @@
 //! Statistics properties are observations, not a guarantee that every catalog entry has a readable blob.
-use super::valid_counter;
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_counter, optional_integer, optional_text, text};
-use culprit_model::{Result, plan::digest, time::valid_reset};
+use crate::row::{NativeRow, boolean, integer, invalid_data, optional_count, optional_integer, optional_text, text};
+use culprit_model::{Counter, Result, plan::digest, time::valid_reset};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -21,12 +20,12 @@ pub struct MssqlStatisticsSnapshot {
     pub memory_optimized: bool,
     pub properties_available: bool,
     pub last_updated_without_offset: Option<String>,
-    pub rows: Option<String>,
-    pub rows_sampled: Option<String>,
+    pub rows: Option<Counter>,
+    pub rows_sampled: Option<Counter>,
     pub histogram_steps: Option<u32>,
-    pub unfiltered_rows: Option<String>,
+    pub unfiltered_rows: Option<Counter>,
     /// Modifications of the leading column; on memory-optimized tables the native counter covers the table.
-    pub modifications: Option<String>,
+    pub modifications: Option<Counter>,
     /// A local statistics-update time alone cannot establish a UTC epoch or exclude other native resets.
     pub modifications_reset: culprit_model::ResetMarker,
 }
@@ -37,17 +36,16 @@ impl MssqlStatisticsSnapshot {
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub fn is_valid(&self) -> bool {
-        let counters = [&self.rows, &self.rows_sampled, &self.unfiltered_rows, &self.modifications];
+        let counters = [self.rows, self.rows_sampled, self.unfiltered_rows, self.modifications];
         self.table.is_valid()
             && self.statistics_id > 0
             && [&self.schema, &self.table_name, &self.name]
                 .into_iter()
                 .all(|name| !name.is_empty() && name.len() <= 2048)
-            && counters.into_iter().flatten().all(|value| valid_counter(value))
             && self.last_updated_without_offset.as_deref().is_none_or(culprit_model::time::valid_local_time)
             && valid_reset(&self.modifications_reset)
             && (self.properties_available
-                || (counters.into_iter().all(Option::is_none)
+                || (counters.iter().all(Option::is_none)
                     && self.last_updated_without_offset.is_none()
                     && self.histogram_steps.is_none()))
     }
@@ -68,11 +66,11 @@ impl MssqlStatisticsSnapshot {
             memory_optimized: boolean(row, "is_memory_optimized")?,
             properties_available: boolean(row, "properties_available")?,
             last_updated_without_offset: optional_text(row, "last_updated_without_offset")?,
-            rows: optional_counter(row, "rows")?,
-            rows_sampled: optional_counter(row, "rows_sampled")?,
+            rows: optional_count(row, "rows")?,
+            rows_sampled: optional_count(row, "rows_sampled")?,
             histogram_steps: optional_integer(row, "steps")?.map(crate::row::narrow).transpose()?,
-            unfiltered_rows: optional_counter(row, "unfiltered_rows")?,
-            modifications: optional_counter(row, "modification_counter")?,
+            unfiltered_rows: optional_count(row, "unfiltered_rows")?,
+            modifications: optional_count(row, "modification_counter")?,
             modifications_reset: culprit_model::ResetMarker::Unknown,
         };
         if !value.is_valid() {

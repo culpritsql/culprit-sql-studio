@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter;
 use culprit_protocol::CollectionStop;
 use std::collections::BTreeSet;
@@ -52,7 +53,7 @@ async fn exact_partition_points_reuse_native_units_and_never_expand_to_a_databas
     let mut reader = FakeRead::new(vec![Ok(vec![point_row()])]);
     let points = read(&mut reader, &layout, &targets).await.unwrap();
     let point = &points[&selected(1)];
-    assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
+    assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some(Counter::new(9_007_199_254_740_993)));
     assert!(point.counters.counters[&MssqlIndexCounter::PageIoLatchWaits].is_none());
     assert_eq!(point.counters.reset, culprit_model::ResetMarker::Unknown);
     assert_eq!(point.partition_id.as_deref(), Some("9007199254740993"));
@@ -146,7 +147,7 @@ async fn a_missing_checked_partition_keeps_counters_without_substituting_a_new_p
     let points = read(&mut reader, &layout, &[selected(1)].into()).await.unwrap();
     let point = &points[&selected(1)];
     assert!(point.partition_id.is_none());
-    assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaits), Some("3"));
+    assert_eq!(point.counters.counter(MssqlIndexCounter::PageLatchWaits), Some(Counter::new(3)));
     assert_eq!(point.counters.reset, culprit_model::ResetMarker::Unknown);
     let sql = &reader.calls[0].sql;
     assert!(sql.contains("LEFT JOIN sys.partitions part ON part.partition_id=@P5"));

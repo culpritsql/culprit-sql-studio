@@ -1,7 +1,9 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
 use crate::catalog::projection::ProjectedTable;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
-use crate::row::{NativeRow, invalid_data, optional_boolean, optional_integer, optional_text, text};
+use crate::row::{
+    NativeRow, invalid_data, optional_boolean, optional_integer, optional_text, optional_text_count, text,
+};
 use crate::session::SqlServerSession;
 use culprit_model::Result;
 
@@ -33,7 +35,7 @@ fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -
 }
 
 pub fn decode(row: &NativeRow, layout: &Layout) -> Result<MssqlTableSnapshot> {
-    let count = |name| optional_text(row, name);
+    let count = |name| optional_text_count(row, name);
     let sizes_available = optional_boolean(row, "sizes_available")?.ok_or_else(invalid_data)?;
     let size_source = if !sizes_available {
         MssqlTableSizeSource::Unavailable

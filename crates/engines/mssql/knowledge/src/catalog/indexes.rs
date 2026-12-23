@@ -1,6 +1,5 @@
 //! Native index metadata and usage remain separate from app display strings and inferred reset clocks.
-use super::valid_counter;
-use culprit_model::{Result, catalog::CatalogExpression, plan::digest, time::valid_reset};
+use culprit_model::{Counter, Result, catalog::CatalogExpression, plan::digest, time::valid_reset};
 use culprit_mssql_portable::plan::{MssqlCatalogIndexColumn, MssqlObjectIdentity};
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -17,15 +16,14 @@ pub const MAX_MSSQL_INDEX_COLUMNS: usize = 1024;
 
 pub use culprit_mssql_portable::reports::catalog::{MssqlIndexUsage, MssqlIndexUsageCounters};
 fn valid_usage(usage: &MssqlIndexUsageCounters) -> bool {
-    let counters = [&usage.user_seeks, &usage.user_scans, &usage.user_lookups, &usage.user_updates];
+    let counters = [usage.user_seeks, usage.user_scans, usage.user_lookups, usage.user_updates];
     let times = [
         &usage.last_user_seek_without_offset,
         &usage.last_user_scan_without_offset,
         &usage.last_user_lookup_without_offset,
         &usage.last_user_update_without_offset,
     ];
-    counters.into_iter().flatten().all(|value| valid_counter(value))
-        && counters.into_iter().all(|value| value.is_some() == usage.row_present)
+    counters.into_iter().all(|value| value.is_some() == usage.row_present)
         && times.into_iter().flatten().all(|at| culprit_model::time::valid_local_time(at))
         && (usage.row_present || times.into_iter().all(Option::is_none))
         && valid_reset(&usage.reset)
@@ -52,7 +50,7 @@ pub struct MssqlIndexSnapshot {
     #[serde(deserialize_with = "configuration::required_nullable")]
     pub configuration: Option<Box<MssqlIndexConfiguration>>,
     pub filter: Option<CatalogExpression>,
-    pub reserved_bytes: Option<String>,
+    pub reserved_bytes: Option<Counter>,
     pub usage: MssqlIndexUsage,
 }
 impl MssqlIndexSnapshot {
@@ -99,7 +97,6 @@ impl MssqlIndexSnapshot {
             && self.columnstore.as_ref().is_none_or(|configuration| configuration.is_valid_for(self))
             && self.configuration.as_ref().is_none_or(|configuration| configuration.is_valid_for(self))
             && self.filter.as_ref().is_none_or(CatalogExpression::is_valid)
-            && self.reserved_bytes.as_deref().is_none_or(valid_counter)
             && match &self.usage {
                 MssqlIndexUsage::Observed(usage) => {
                     self.parent_memory_optimized != Some(true) && self.type_code != 4 && valid_usage(usage)

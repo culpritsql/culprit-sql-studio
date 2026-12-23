@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::measurement::CounterUnit;
 use culprit_mssql_knowledge::catalog::index_operations::MssqlIndexCounter::{self, *};
 use culprit_mssql_knowledge::catalog::{index_operations::summary, reads::index_operations::MAX_APPLICATION_ROWS};
@@ -51,9 +52,9 @@ async fn decoding_preserves_exact_counters_nulls_hidden_names_and_only_direct_de
         ],
     );
     let fact = decode(&native, &layout).unwrap();
-    assert_eq!(fact.counter(LeafInserts), Some("9007199254740993"));
+    assert_eq!(fact.counter(LeafInserts), Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(fact.counters.get(&RowLockWaits), Some(&None));
-    assert_eq!(fact.counter(PageLockWaits), Some("0"));
+    assert_eq!(fact.counter(PageLockWaits), Some(Counter::new(0)));
     assert!(fact.schema.is_none());
     assert_eq!(fact.identity.hobt_id.as_deref(), Some("9223372036854775807"));
     assert_eq!(fact.leading_key_default, Some(culprit_mssql_knowledge::catalog::defaults::DefaultGenerator::Sequence));
@@ -89,7 +90,7 @@ async fn partition_sums_are_exact_and_missing_partition_values_never_become_zero
     .unwrap();
     let mut second = first.clone();
     second.identity.partition_number = 2;
-    second.counters.insert(LeafInserts, Some("1".into()));
+    second.counters.insert(LeafInserts, Some(Counter::new(1)));
     let summary = summary::summarize(&[first.clone(), second.clone()]).unwrap();
     let contention = summary.contention.values().next().unwrap();
     assert_eq!(contention.row_lock_waits, 6.0);

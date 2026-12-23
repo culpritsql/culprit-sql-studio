@@ -5,7 +5,10 @@ use crate::catalog::indexes::{
 };
 use crate::catalog::projection::{MssqlIndexPresentation, ProjectedIndex};
 use crate::catalog::sql::CatalogWindow;
-use crate::row::{NativeRow, boolean, integer, invalid_data, optional_boolean, optional_counter, optional_text, text};
+use crate::row::{
+    NativeRow, boolean, integer, invalid_data, optional_boolean, optional_count, optional_text, optional_text_count,
+    text,
+};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
@@ -58,10 +61,10 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
     } else {
         MssqlIndexUsage::Observed(Box::new(MssqlIndexUsageCounters {
             row_present: optional_boolean(row, "usage_row_present")?.ok_or_else(invalid_data)?,
-            user_seeks: optional_counter(row, "user_seeks")?,
-            user_scans: optional_counter(row, "user_scans")?,
-            user_lookups: optional_counter(row, "user_lookups")?,
-            user_updates: optional_counter(row, "user_updates")?,
+            user_seeks: optional_count(row, "user_seeks")?,
+            user_scans: optional_count(row, "user_scans")?,
+            user_lookups: optional_count(row, "user_lookups")?,
+            user_updates: optional_count(row, "user_updates")?,
             last_user_seek_without_offset: optional_text(row, "last_user_seek")?,
             last_user_scan_without_offset: optional_text(row, "last_user_scan")?,
             last_user_lookup_without_offset: optional_text(row, "last_user_lookup")?,
@@ -94,7 +97,7 @@ pub fn decode_in(row: &NativeRow, layout: &Layout, grammar: &GrammarProfile) -> 
             layout.expression_limit,
             grammar,
         )?,
-        reserved_bytes: optional_text(row, "reserved_bytes")?,
+        reserved_bytes: optional_text_count(row, "reserved_bytes")?,
         usage,
     };
     snapshot.columnstore = columnstore::configuration(row, &snapshot, columns.columnstore)?;

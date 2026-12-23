@@ -1,4 +1,5 @@
 use super::{PageWaitObservation, SourceState, WaitResourceKind, explain, observation, source, t};
+use culprit_model::Counter;
 use culprit_mssql::{
     catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations},
     request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations, PageWaitResolution},
@@ -29,10 +30,10 @@ pub(super) fn with_point(kind: WaitResourceKind) -> PageWaitObservation {
             leading_key_default: None,
             optimize_for_sequential_key: None,
             counters: [
-                (MssqlIndexCounter::PageLatchWaits, Some("3".into())),
-                (MssqlIndexCounter::PageLatchWaitMs, Some("9007199254740993".into())),
-                (MssqlIndexCounter::PageIoLatchWaits, Some("1".into())),
-                (MssqlIndexCounter::PageIoLatchWaitMs, Some("12".into())),
+                (MssqlIndexCounter::PageLatchWaits, Some(Counter::new(3))),
+                (MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(9_007_199_254_740_993))),
+                (MssqlIndexCounter::PageIoLatchWaits, Some(Counter::new(1))),
+                (MssqlIndexCounter::PageIoLatchWaitMs, Some(Counter::new(12))),
             ]
             .into(),
             reset: culprit_model::time::ResetMarker::Unknown,
@@ -76,8 +77,8 @@ fn unknown_counter_components_are_never_inserted_as_measured_zero() {
             .unwrap();
     assert!(report.entries[0].explanation.contains(&t!("view.page_waits.index.memory_unknown")));
     let Some(PageIndexOperations::Observed { counters, .. }) = &mut row.index_operations else { panic!() };
-    assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaits, Some("0".into())).is_some());
-    assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaitMs, Some("0".into())).is_some());
+    assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaits, Some(Counter::new(0))).is_some());
+    assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(0))).is_some());
     let report =
         explain(&[&row], None, None, crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL))
             .unwrap();

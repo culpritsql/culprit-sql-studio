@@ -4,6 +4,7 @@ use super::{
 };
 use crate::capture_fixtures::{Recovery, activity::activity_evidence_cases, activity_sample, fixture};
 use culprit_core::telemetry::NativeDataset;
+use culprit_model::Counter;
 use culprit_model::wait_resources::{ObservedWaitResource, WaitResourceKind};
 use culprit_model::{
     coverage::StateSourceCoverage,
@@ -439,10 +440,10 @@ pub(super) fn index_point(target: &MappedPageTarget, relation: PageIndexOperatio
             leading_key_default: None,
             optimize_for_sequential_key: None,
             counters: [
-                (MssqlIndexCounter::PageLatchWaits, Some("3".into())),
-                (MssqlIndexCounter::PageLatchWaitMs, Some("9007199254740993".into())),
+                (MssqlIndexCounter::PageLatchWaits, Some(Counter::new(3))),
+                (MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(9_007_199_254_740_993))),
                 (MssqlIndexCounter::PageIoLatchWaits, None),
-                (MssqlIndexCounter::PageIoLatchWaitMs, Some("0".into())),
+                (MssqlIndexCounter::PageIoLatchWaitMs, Some(Counter::new(0))),
             ]
             .into(),
             reset: culprit_model::ResetMarker::Unknown,

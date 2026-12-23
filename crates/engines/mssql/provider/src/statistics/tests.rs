@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
 use culprit_protocol::CollectionStop;
 fn unavailable() -> Rec {
@@ -25,8 +26,8 @@ fn unavailable() -> Rec {
 #[tokio::test]
 async fn shared_rows_preserve_exact_counts_native_time_and_missing_properties() {
     let value = MssqlStatisticsSnapshot::decode(&row()).unwrap();
-    assert_eq!(value.rows.as_deref(), Some("9007199254740993"));
-    assert_eq!(value.modifications.as_deref(), Some("0"));
+    assert_eq!(value.rows, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(value.modifications, Some(Counter::new(0)));
     assert_eq!(value.last_updated_without_offset.as_deref(), Some("2026-11-10T07:00:10.123"));
     assert_eq!(value.modifications_reset, culprit_model::ResetMarker::Unknown);
     let mut reader = FakeRead::new(vec![Ok(vec![row(), unavailable()])]);

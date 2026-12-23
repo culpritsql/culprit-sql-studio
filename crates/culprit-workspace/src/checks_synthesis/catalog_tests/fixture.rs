@@ -1,6 +1,7 @@
 use super::*;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::Counter;
 use culprit_model::{
     MeasurementScope,
     catalog::{CatalogExpression, MAX_CATALOG_EXPRESSION_BYTES},
@@ -219,11 +220,11 @@ pub(super) async fn statistics(primary: &NativeProjection<'_>, at: &str, sequenc
         memory_optimized: false,
         properties_available: true,
         last_updated_without_offset: Some("2020-01-01T09:00:00.003".into()),
-        rows: Some("10".into()),
-        rows_sampled: Some("10".into()),
+        rows: Some(Counter::new(10)),
+        rows_sampled: Some(Counter::new(10)),
         histogram_steps: Some(2),
-        unfiltered_rows: Some("10".into()),
-        modifications: Some("0".into()),
+        unfiltered_rows: Some(Counter::new(10)),
+        modifications: Some(Counter::new(0)),
         modifications_reset: ResetMarker::Unknown,
     };
     let rows = vec![TelemetryRecord::Operational(culprit_core::Observation::sample(

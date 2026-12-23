@@ -5,7 +5,8 @@ pub use full_text_report::{TableFullTextEntry, TableFullTextReport};
 pub mod temporal_report;
 pub use temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
 
-use super::{indexes::MssqlIndexConfiguration, valid_counter};
+use super::indexes::MssqlIndexConfiguration;
+use culprit_model::Counter;
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::NativeReadContext;
 use serde::{Deserialize, Serialize};
@@ -42,13 +43,13 @@ pub struct MssqlTableSnapshot {
     pub name: String,
     pub modified_without_offset: String,
     /// SQL Server's approximate row count, not COUNT(*) and not a cumulative counter.
-    pub estimated_rows: Option<String>,
-    pub reserved_bytes: Option<String>,
-    pub data_bytes: Option<String>,
-    pub index_bytes: Option<String>,
-    pub in_row_bytes: Option<String>,
-    pub lob_bytes: Option<String>,
-    pub row_overflow_bytes: Option<String>,
+    pub estimated_rows: Option<Counter>,
+    pub reserved_bytes: Option<Counter>,
+    pub data_bytes: Option<Counter>,
+    pub index_bytes: Option<Counter>,
+    pub in_row_bytes: Option<Counter>,
+    pub lob_bytes: Option<Counter>,
+    pub row_overflow_bytes: Option<Counter>,
     pub has_primary_key: Option<bool>,
     pub is_heap: Option<bool>,
     pub size_source: MssqlTableSizeSource,
@@ -70,12 +71,12 @@ fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 impl MssqlTableSnapshot {
     pub fn is_valid(&self) -> bool {
         let sizes = [
-            &self.reserved_bytes,
-            &self.data_bytes,
-            &self.index_bytes,
-            &self.in_row_bytes,
-            &self.lob_bytes,
-            &self.row_overflow_bytes,
+            self.reserved_bytes,
+            self.data_bytes,
+            self.index_bytes,
+            self.in_row_bytes,
+            self.lob_bytes,
+            self.row_overflow_bytes,
         ];
         self.identity.is_valid()
             && self.full_text.is_valid()
@@ -84,11 +85,9 @@ impl MssqlTableSnapshot {
             && self.temporal_configuration.is_valid()
             && self.temporal_configuration.history_table_id != Some(self.identity.object_id)
             && (self.storage_configuration.memory_optimized != Some(true)
-                || self.estimated_rows.is_none() && sizes.iter().all(|value| value.is_none()))
+                || self.estimated_rows.is_none() && sizes.iter().all(Option::is_none))
             && [&self.schema, &self.name].into_iter().all(|name| !name.is_empty() && name.len() <= 2048)
             && culprit_model::time::valid_local_time(&self.modified_without_offset)
-            && self.estimated_rows.as_deref().is_none_or(valid_counter)
-            && sizes.iter().all(|value| value.as_deref().is_none_or(valid_counter))
-            && (self.size_source != MssqlTableSizeSource::Unavailable || sizes.iter().all(|value| value.is_none()))
+            && (self.size_source != MssqlTableSizeSource::Unavailable || sizes.iter().all(Option::is_none))
     }
 }

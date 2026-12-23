@@ -3,6 +3,7 @@ use crate::{
     row::{NativeRow as Rec, Val, replace},
     session::scripted::FakeRead,
 };
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, ResetMarker};
 
 fn link(group: i64, hash: &str) -> Rec {
@@ -75,7 +76,7 @@ async fn raw_advice_keeps_native_identity_exact_counters_and_unknown_association
     let mut reader = FakeRead::new(vec![Ok(vec![row.clone()]), Ok(Vec::new())]);
     let read = read(&mut reader, 10).await.unwrap();
     let sample = &read.indexes[0].sample;
-    assert_eq!(sample.seeks, "9007199254740993");
+    assert_eq!(sample.seeks, Counter::new(9_007_199_254_740_993));
     assert_eq!(sample.index_handle, 8);
     assert_eq!(sample.query_hashes, Some(Vec::new()));
     assert_eq!(sample.reset, ResetMarker::Unknown);

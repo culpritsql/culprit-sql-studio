@@ -1,5 +1,6 @@
 //! One SQL Server interpretation for scan and retained catalog rows.
 use super::{columns::MssqlColumnDefinition, indexes, statistics::MssqlStatisticsSnapshot, tables};
+use culprit_model::Counter;
 use culprit_model::catalog::{ColumnInfo, IndexFilterFacts, IndexStat, StatisticsInfo, TableStat};
 use indexes::{MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlIndexUsageCounters};
 use serde::{Deserialize, Serialize};
@@ -53,8 +54,8 @@ pub struct MssqlIndexPresentation {
     pub filter_facts: Option<IndexFilterFacts>,
     pub last_read: Option<String>,
 }
-fn display(value: Option<String>) -> Option<f64> {
-    value.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
+fn display(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 
 /// A SQL Server catalog scan before its portable rows and native companions are bound to a snapshot.
@@ -135,18 +136,16 @@ impl MssqlIndexSnapshot {
         if index.parent_kind != MssqlIndexParentKind::Table {
             return None;
         }
-        let counter = |field: fn(&MssqlIndexUsageCounters) -> &Option<String>| match &index.usage {
+        let counter = |field: fn(&MssqlIndexUsageCounters) -> Option<Counter>| match &index.usage {
             MssqlIndexUsage::Observed(usage) if !usage.row_present => Some(0.0),
-            MssqlIndexUsage::Observed(usage) => {
-                field(usage).as_ref().and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
-            }
+            MssqlIndexUsage::Observed(usage) => display(field(usage)),
             _ => None,
         };
         let (seeks, scans, lookups, writes) = (
-            counter(|v| &v.user_seeks),
-            counter(|v| &v.user_scans),
-            counter(|v| &v.user_lookups),
-            counter(|v| &v.user_updates),
+            counter(|v| v.user_seeks),
+            counter(|v| v.user_scans),
+            counter(|v| v.user_lookups),
+            counter(|v| v.user_updates),
         );
         let mut keys = index.columns.iter().filter(|column| column.key_ordinal > 0).collect::<Vec<_>>();
         keys.sort_by_key(|column| column.key_ordinal);
@@ -172,7 +171,7 @@ impl MssqlIndexSnapshot {
                 state: None,
                 maintained: None,
                 has_statistics: None,
-                size_bytes: index.reserved_bytes.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64),
+                size_bytes: display(index.reserved_bytes),
                 reads: seeks.zip(scans).zip(lookups).map(|((a, b), c)| a + b + c),
                 writes,
                 seeks,

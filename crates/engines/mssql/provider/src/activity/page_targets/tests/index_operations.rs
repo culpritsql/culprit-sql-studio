@@ -1,6 +1,7 @@
 use super::*;
 use crate::index_operations::{targeted::tests::point_row, tests::layout_row};
 use crate::resources::test_support::refusal;
+use culprit_model::Counter;
 use culprit_model::{ResetMarker, SourceState};
 use culprit_mssql_knowledge::{
     catalog::index_operations::MssqlIndexCounter, request_work::page_waits::PageIndexOperationRelation,
@@ -58,7 +59,7 @@ async fn same_index_participants_and_pages_share_one_exact_counter_read_and_keep
             panic!()
         };
         assert_eq!(*relation, PageIndexOperationRelation::CheckedTarget);
-        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
+        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(partition_id.as_deref(), Some("9007199254740993"));
         assert_eq!(counters.reset, ResetMarker::Unknown);
         assert_eq!(observed_at, "2020-01-01T06:00:00.000000000Z");
@@ -115,7 +116,7 @@ async fn acquired_points_survive_changed_headers_or_lost_catalog_readability_wit
                 PageIndexOperationRelation::UnverifiedTarget
             }
         );
-        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaits), Some("3"));
+        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaits), Some(Counter::new(3)));
         assert!(captured.snapshot.is_valid());
     }
 }
@@ -219,7 +220,7 @@ async fn hidden_or_recreated_intermediate_catalog_keeps_a_positive_unlinked_poin
         assert!(row.target.is_some(), "independent header mapping remains visible");
         let PageIndexOperations::Observed { relation, counters, .. } = point(row) else { panic!() };
         assert_eq!(*relation, expected);
-        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaits), Some("3"));
+        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaits), Some(Counter::new(3)));
         assert!(row.is_valid());
     }
 }

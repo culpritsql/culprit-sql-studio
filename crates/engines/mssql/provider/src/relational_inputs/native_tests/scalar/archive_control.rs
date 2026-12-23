@@ -1,5 +1,6 @@
 //! Keep native scalar fixture interventions and exact metadata selection on their owned SQL Server connections.
 use super::*;
+use culprit_model::Counter;
 use culprit_model::{NativePlanIdentity, Result};
 use culprit_mssql_knowledge::catalog::statistics::MssqlStatisticsSnapshot;
 mod blocking;
@@ -61,8 +62,8 @@ pub async fn current_statistics(probe: &mut Probe) -> MssqlStatisticsSnapshot {
         .collect::<Vec<_>>();
     let [row] = matching.as_slice() else { panic!("one native bucket statistic") };
     assert!(row.properties_available && row.last_updated_without_offset.is_some());
-    assert_eq!(row.rows.as_deref(), Some("32768"));
-    assert_eq!(row.rows_sampled.as_deref(), Some("32768"));
+    assert_eq!(row.rows, Some(Counter::new(32_768)));
+    assert_eq!(row.rows_sampled, Some(Counter::new(32_768)));
     row.clone()
 }
 

@@ -7,6 +7,7 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     telemetry::*,
 };
+use culprit_model::Counter;
 use culprit_mssql::{
     catalog::{MssqlCatalogAvailability, tables::MssqlTableSnapshot},
     row::{NativeRow, Val},
@@ -85,12 +86,12 @@ async fn table_operational_telemetry_record_roundtrips_with_available_denied_and
     let index = available.full_text.index.as_ref().expect("decoded full-text index");
     assert_eq!(index.enabled, Some(false));
     assert_eq!(index.last_crawl_completed, Some(true));
-    assert_eq!(available.estimated_rows.as_deref(), Some("9007199254740993"));
+    assert_eq!(available.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
 
     let (_, denied) = bind_table_row(native::without_full_text(2)).await;
     assert_eq!(denied.full_text.availability, MssqlCatalogAvailability::PermissionDenied);
     assert!(denied.full_text.index.is_none());
-    assert_eq!(denied.estimated_rows.as_deref(), Some("9007199254740993"));
+    assert_eq!(denied.estimated_rows, Some(Counter::new(9_007_199_254_740_993)));
 
     let temporal_row = replace(
         &native::without_full_text(0),

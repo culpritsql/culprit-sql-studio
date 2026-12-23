@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::catalog::MAX_CATALOG_EXPRESSION_BYTES;
 use culprit_mssql_portable::reports::catalog::{MssqlIndexParentKind, MssqlIndexUsage};
 use culprit_protocol::CollectionStop;
@@ -33,7 +34,7 @@ fn cold() -> Rec {
 async fn shared_index_projection_keeps_column_names_order_exact_counts_and_redacted_filters() {
     let raw = decode(&row(), &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &raw.snapshot.usage else { panic!("usage") };
-    assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
+    assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(usage.reset, culprit_model::ResetMarker::Unknown);
     assert!(!serde_json::to_string(&raw.snapshot).unwrap().contains("private-owner"));
     assert!(raw.snapshot.key().is_ok());
@@ -64,7 +65,7 @@ fn absent_native_row_unsupported_usage_and_a_measured_zero_remain_distinct() {
     let measured = decode(&measured, &layout(true)).unwrap();
     let MssqlIndexUsage::Observed(usage) = &measured.snapshot.usage else { panic!("observation") };
     assert!(usage.row_present);
-    assert_eq!(usage.user_seeks.as_deref(), Some("0"));
+    assert_eq!(usage.user_seeks, Some(Counter::new(0)));
 }
 #[test]
 fn malformed_flags_counters_columns_and_unreadable_filters_never_become_defaults() {

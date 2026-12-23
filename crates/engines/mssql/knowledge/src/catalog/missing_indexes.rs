@@ -1,6 +1,5 @@
 //! Native optimizer advice is a point observation with unknown counter continuity and optional query associations.
-use super::valid_counter;
-use culprit_model::{Result, plan::digest, time::valid_reset};
+use culprit_model::{Counter, Result, plan::digest, time::valid_reset};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 use serde::{Deserialize, Serialize};
@@ -34,8 +33,8 @@ pub struct MssqlMissingIndexSnapshot {
     pub equality: Vec<String>,
     pub inequality: Vec<String>,
     pub include: Vec<String>,
-    pub seeks: String,
-    pub scans: String,
+    pub seeks: Counter,
+    pub scans: Counter,
     /// Optimizer cost units, not measured CPU time or duration.
     pub average_query_cost: f64,
     pub estimated_impact_percent: f64,
@@ -58,7 +57,6 @@ impl MssqlMissingIndexSnapshot {
                 .into_iter()
                 .all(|names| names.len() <= 1024 && names.iter().all(|name| !name.is_empty() && name.len() <= 2048))
             && (!self.equality.is_empty() || !self.inequality.is_empty())
-            && [&self.seeks, &self.scans].into_iter().all(|value| valid_counter(value))
             && self.average_query_cost.is_finite()
             && self.average_query_cost >= 0.0
             && self.estimated_impact_percent.is_finite()

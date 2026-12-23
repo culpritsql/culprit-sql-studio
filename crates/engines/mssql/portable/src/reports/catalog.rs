@@ -1,6 +1,7 @@
 //! SQL Server catalog records shared by interpretation and presentation.
 use crate::plan::MssqlCatalogIndexColumn;
 use crate::plan::MssqlObjectIdentity;
+use culprit_model::Counter;
 use culprit_model::Metric;
 use culprit_model::SourceOutcome;
 use culprit_model::SourceState;
@@ -132,7 +133,7 @@ pub struct IndexedViewIndexEntry {
     pub native_type: String,
     pub unique: bool,
     pub disabled: bool,
-    pub reserved_bytes: Option<String>,
+    pub reserved_bytes: Option<Counter>,
     pub native_columns: u32,
     pub columns_limited: bool,
     pub columns: Vec<MssqlCatalogIndexColumn>,
@@ -166,11 +167,11 @@ pub struct IndexedViewsReport<NativeContext> {
 #[ts(export)]
 pub struct MssqlIndexUsageCounters {
     pub row_present: bool,
-    pub user_seeks: Option<String>,
-    pub user_scans: Option<String>,
-    pub user_lookups: Option<String>,
+    pub user_seeks: Option<Counter>,
+    pub user_scans: Option<Counter>,
+    pub user_lookups: Option<Counter>,
     /// Update operations, not rows modified.
-    pub user_updates: Option<String>,
+    pub user_updates: Option<Counter>,
     pub last_user_seek_without_offset: Option<String>,
     pub last_user_scan_without_offset: Option<String>,
     pub last_user_lookup_without_offset: Option<String>,

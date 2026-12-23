@@ -7,7 +7,7 @@ use culprit_model::{Error, Result};
 use culprit_mssql_portable::plan::MssqlObjectIdentity;
 use culprit_protocol::CollectionStop;
 
-use crate::row::{NativeRow, optional_counter};
+use crate::row::{NativeRow, count};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use crate::sql_time::utc_local_iso;
@@ -58,8 +58,8 @@ fn decode(row: &NativeRow) -> Result<NativeRecommendation> {
         equality: bracket_list(optional_text(row, "equality_columns")?)?,
         inequality: bracket_list(optional_text(row, "inequality_columns")?)?,
         include: bracket_list(optional_text(row, "included_columns")?)?,
-        seeks: optional_counter(row, "user_seeks")?.ok_or_else(invalid_data)?,
-        scans: optional_counter(row, "user_scans")?.ok_or_else(invalid_data)?,
+        seeks: count(row, "user_seeks")?,
+        scans: count(row, "user_scans")?,
         average_query_cost: required_nonnegative_number(row, "avg_total_user_cost")?,
         estimated_impact_percent: required_nonnegative_number(row, "avg_user_impact")?,
         last_seek_without_offset: optional_text(row, "last_seek")?,
@@ -147,10 +147,9 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
         .into_iter()
         .map(|native| {
             let sample = native.sample;
-            let display = |counter: &str| counter.parse::<u64>().map(|value| value as f64).map_err(|_| invalid_data());
-            Ok(MissingIndex {
-                seeks: display(&sample.seeks)?,
-                scans: display(&sample.scans)?,
+            MissingIndex {
+                seeks: sample.seeks.get() as f64,
+                scans: sample.scans.get() as f64,
                 schema: sample.schema,
                 table: sample.table_name,
                 equality: sample.equality,
@@ -160,9 +159,9 @@ pub async fn application(reader: &mut impl SqlServerSession) -> Result<Recommend
                 avg_impact_pct: sample.estimated_impact_percent,
                 last_used: native.display_last_used,
                 query_hashes: sample.query_hashes.unwrap_or_default(),
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect();
     Ok(Recommendations { indexes, query_link_failure: read.query_link_failure })
 }
 

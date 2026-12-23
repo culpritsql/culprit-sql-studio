@@ -3,6 +3,7 @@ use crate::collected_evidence::{RetainedEvidenceFixture as Fixture, catalogs::Ca
 use culprit_core::SnapshotDraft;
 use culprit_core::evidence::EvidenceCapture;
 use culprit_core::evidence::NativeProjection;
+use culprit_model::Counter;
 use culprit_model::{
     Capability, MeasurementScope,
     catalog::{NativeCatalogCounters, NativeCatalogDefinition},
@@ -157,12 +158,12 @@ async fn heap_and_large_value_findings_link_the_measured_table_even_with_dots_in
     };
     table.schema = "owned.schema".into();
     table.name = "orders.archive".into();
-    table.estimated_rows = Some("100000".into());
+    table.estimated_rows = Some(Counter::new(100_000));
     table.is_heap = Some(true);
     table.size_source = culprit_mssql::catalog::tables::MssqlTableSizeSource::PartitionStatistics;
-    table.in_row_bytes = Some("104857600".into());
-    table.lob_bytes = Some("2147483648".into());
-    table.data_bytes = Some("2252341248".into());
+    table.in_row_bytes = Some(Counter::new(104_857_600));
+    table.lob_bytes = Some(Counter::new(2_147_483_648));
+    table.data_bytes = Some(Counter::new(2_252_341_248));
     let tables = capture(description, rows, 308, "2020-01-01T10:00:00Z", EvidenceFamily::OperationalSamples).await;
     let result = policy().synthesize_captures(&tables, &[], "2020-01-01T12:02:00Z", &display()).unwrap();
     result.validate().unwrap();

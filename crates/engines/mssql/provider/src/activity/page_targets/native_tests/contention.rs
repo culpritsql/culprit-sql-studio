@@ -50,7 +50,7 @@ async fn local_concurrent_insert_patterns_map_real_targets_without_blaming_an_un
                     if *relation==PageIndexOperationRelation::CheckedTarget {
                         if !row.index_operations.as_ref().unwrap().matches_target(target) {return Err(invalid("native index point escaped its checked object/partition mapping"));}
                         linked_index_points+=1;
-                        if counters.counter(MssqlIndexCounter::PageLatchWaits).is_some_and(|count|count.parse::<u64>().is_ok_and(|count|count>0)) {
+                        if counters.counter(MssqlIndexCounter::PageLatchWaits).is_some_and(|count|count.get()>0) {
                             point_for_cost=Some(point.clone());
                         }
                     } else { unlinked_index_points+=1; }
@@ -275,6 +275,7 @@ fn compare(baseline: &[RoundMeasurement], separated: &[RoundMeasurement]) -> Res
 mod tests {
     use super::*;
     use crate::{index_operations, resources::test_support::FakeRead};
+    use culprit_model::Counter;
 
     fn round(hot: u64, split: u64, seconds: u64) -> RoundMeasurement {
         RoundMeasurement {
@@ -336,9 +337,9 @@ mod tests {
                 let mut row = index_operations::decode(&index_operations::tests::row(), &layout).unwrap();
                 row.identity.object_id += ordinal as u32;
                 row.object = Some(name.into());
-                row.counters.insert(MssqlIndexCounter::LeafInserts, Some("1".into()));
-                row.counters.insert(MssqlIndexCounter::PageLatchWaits, Some("5".into()));
-                row.counters.insert(MssqlIndexCounter::PageLatchWaitMs, Some("10".into()));
+                row.counters.insert(MssqlIndexCounter::LeafInserts, Some(Counter::new(1)));
+                row.counters.insert(MssqlIndexCounter::PageLatchWaits, Some(Counter::new(5)));
+                row.counters.insert(MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(10)));
                 (name.into(), row)
             })
             .collect()
@@ -363,7 +364,7 @@ mod tests {
             .get_mut("page_fixture_hot")
             .unwrap()
             .counters
-            .insert(MssqlIndexCounter::LeafInserts, Some((writes + 1).to_string()));
+            .insert(MssqlIndexCounter::LeafInserts, Some(Counter::new(writes + 1)));
         let measured = completed_round(&before, &after, &actors, false, Duration::from_secs(1)).unwrap();
         assert_eq!(measured.writes, writes);
         assert_eq!(measured.combined_latch_ms, 0, "measured zero stays zero, not a positive baseline");
@@ -384,21 +385,21 @@ mod tests {
                         .get_mut("page_fixture_hot")
                         .unwrap()
                         .counters
-                        .insert(MssqlIndexCounter::PageLatchWaitMs, Some("9".into()));
+                        .insert(MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(9)));
                 }
                 "lost-insert" => {
                     changed
                         .get_mut("page_fixture_hot")
                         .unwrap()
                         .counters
-                        .insert(MssqlIndexCounter::LeafInserts, Some(writes.to_string()));
+                        .insert(MssqlIndexCounter::LeafInserts, Some(Counter::new(writes)));
                 }
                 _ => {
                     changed
                         .get_mut("page_fixture_select")
                         .unwrap()
                         .counters
-                        .insert(MssqlIndexCounter::LeafInserts, Some("2".into()));
+                        .insert(MssqlIndexCounter::LeafInserts, Some(Counter::new(2)));
                 }
             }
             assert!(completed_round(&before, &changed, &actors, false, Duration::from_secs(1)).is_err(), "{change}");

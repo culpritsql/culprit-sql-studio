@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::catalog::MssqlCatalogAvailability;
 use culprit_mssql_knowledge::catalog::tables::{
     MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration,
@@ -79,7 +80,7 @@ fn native_nulls_and_unavailable_storage_stay_unknown_and_no_unknown_primary_key_
         ],
     );
     let native = decode(&unavailable, &layout).unwrap();
-    assert_eq!(native.estimated_rows.as_deref(), Some("0"));
+    assert_eq!(native.estimated_rows, Some(Counter::new(0)));
     assert_eq!(native.size_source, MssqlTableSizeSource::Unavailable);
     assert!(native.reserved_bytes.is_none());
     let app = project(native).unwrap();
@@ -184,7 +185,7 @@ fn table_configuration_native_nulls_are_independent_and_malformed_or_contradicto
         value.storage_configuration,
         MssqlTableStorageConfiguration { memory_optimized: None, durability: None, durability_desc: None }
     );
-    assert_eq!(value.reserved_bytes.as_deref(), Some("81920"));
+    assert_eq!(value.reserved_bytes, Some(Counter::new(81_920)));
     for changes in [
         vec![("is_memory_optimized", Val::Int(2))],
         vec![("durability", Val::Int(-1))],

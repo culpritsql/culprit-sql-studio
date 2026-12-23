@@ -42,9 +42,9 @@ pub fn indexed_views(report: &IndexedViewsReport) -> String {
             unique = if entry.unique { "true" } else { "false" },
             disabled = if entry.disabled { "true" } else { "false" }
         ));
-        if let Some(bytes) = &entry.reserved_bytes {
+        if let Some(bytes) = entry.reserved_bytes {
             output.push('\n');
-            output.push_str(&t!("view.indexed_views.reserved", bytes = format::digits(bytes.clone())));
+            output.push_str(&t!("view.indexed_views.reserved", bytes = format::digits(bytes.into())));
         }
         match &entry.usage {
             MssqlIndexUsage::Observed(usage) => {
@@ -55,18 +55,17 @@ pub fn indexed_views(report: &IndexedViewsReport) -> String {
                 ));
                 if usage.row_present {
                     for (label, value) in [
-                        (key!("view.indexed_views.user_seeks"), &usage.user_seeks),
-                        (key!("view.indexed_views.user_scans"), &usage.user_scans),
-                        (key!("view.indexed_views.user_lookups"), &usage.user_lookups),
-                        (key!("view.indexed_views.user_updates"), &usage.user_updates),
+                        (key!("view.indexed_views.user_seeks"), usage.user_seeks),
+                        (key!("view.indexed_views.user_scans"), usage.user_scans),
+                        (key!("view.indexed_views.user_lookups"), usage.user_lookups),
+                        (key!("view.indexed_views.user_updates"), usage.user_updates),
                     ] {
                         output.push('\n');
                         output.push_str(&t!(
                             "view.counter_ratios.cli.metric",
                             label = culprit_model::i18n::t(label, &[]),
                             value = value
-                                .as_ref()
-                                .map(|value| format::digits(value.clone()))
+                                .map(|value| format::digits(value.into()))
                                 .unwrap_or_else(|| t!("ui.memory_failures.not_reported"))
                         ));
                     }

@@ -2,6 +2,7 @@ use super::{MssqlCatalogEvidence, explain, explain_snapshot};
 use crate::SnapshotDraft as Snapshot;
 use crate::telemetry::RecordedOperationalRead;
 use crate::telemetry::{CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_model::{
@@ -35,13 +36,13 @@ fn view() -> MssqlIndexSnapshot {
         columnstore: None,
         configuration: None,
         filter: None,
-        reserved_bytes: Some("9007199254740993".into()),
+        reserved_bytes: Some(Counter::new(9_007_199_254_740_993)),
         usage: MssqlIndexUsage::Observed(Box::new(MssqlIndexUsageCounters {
             row_present: true,
-            user_seeks: Some("9007199254740993".into()),
-            user_scans: Some("0".into()),
-            user_lookups: Some("0".into()),
-            user_updates: Some("3".into()),
+            user_seeks: Some(Counter::new(9_007_199_254_740_993)),
+            user_scans: Some(Counter::new(0)),
+            user_lookups: Some(Counter::new(0)),
+            user_updates: Some(Counter::new(3)),
             last_user_seek_without_offset: Some("2026-11-10T07:00:10.123".into()),
             last_user_scan_without_offset: None,
             last_user_lookup_without_offset: None,
@@ -184,9 +185,9 @@ fn current_and_original_keep_view_identity_usage_unknown_reset_and_local_clock_w
     assert_eq!(report.native_index_rows, Some(1));
     let entry = &report.entries[0];
     assert_eq!(entry.parent_object.object_id, 101);
-    assert_eq!(entry.reserved_bytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(entry.reserved_bytes, Some(Counter::new(9_007_199_254_740_993)));
     let MssqlIndexUsage::Observed(usage) = &entry.usage else { panic!() };
-    assert_eq!(usage.user_seeks.as_deref(), Some("9007199254740993"));
+    assert_eq!(usage.user_seeks, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(usage.reset, culprit_model::time::ResetMarker::Unknown);
     assert_eq!(usage.last_user_seek_without_offset.as_deref(), Some("2026-11-10T07:00:10.123"));
     assert!(report.limitations.contains(&t!("view.indexed_views.limit.usage")));

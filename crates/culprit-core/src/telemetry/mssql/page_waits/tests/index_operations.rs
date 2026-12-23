@@ -1,5 +1,6 @@
 use super::{PageWaitObservation, PageWaitRelation, PageWaitRequestState, PageWaitResolution, observation, snapshot};
 use culprit_model::ActivityScopeBasis;
+use culprit_model::Counter;
 use culprit_mssql::{
     catalog::index_operations::{MssqlIndexCounter, MssqlIndexIdentity, MssqlIndexOperations},
     request_work::page_waits::{PageIndexOperationRelation, PageIndexOperations},
@@ -36,10 +37,10 @@ fn with_point() -> PageWaitObservation {
         leading_key_default: None,
         optimize_for_sequential_key: None,
         counters: [
-            (MssqlIndexCounter::PageLatchWaits, Some("3".into())),
-            (MssqlIndexCounter::PageLatchWaitMs, Some("9007199254740993".into())),
+            (MssqlIndexCounter::PageLatchWaits, Some(Counter::new(3))),
+            (MssqlIndexCounter::PageLatchWaitMs, Some(Counter::new(9_007_199_254_740_993))),
             (MssqlIndexCounter::PageIoLatchWaits, None),
-            (MssqlIndexCounter::PageIoLatchWaitMs, Some("0".into())),
+            (MssqlIndexCounter::PageIoLatchWaitMs, Some(Counter::new(0))),
         ]
         .into(),
         reset: culprit_model::time::ResetMarker::Unknown,
@@ -75,8 +76,8 @@ fn independent_index_points_keep_exact_values_unknown_reset_and_ended_or_changed
         assert_eq!(roundtrip, row);
     }
     let PageIndexOperations::Observed { counters, .. } = original.index_operations.unwrap() else { panic!() };
-    assert_eq!(counters.counter(MssqlIndexCounter::PageIoLatchWaitMs), Some("0"));
-    assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
+    assert_eq!(counters.counter(MssqlIndexCounter::PageIoLatchWaitMs), Some(Counter::new(0)));
+    assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(counters.counters[&MssqlIndexCounter::PageIoLatchWaits], None);
     assert_eq!(counters.reset, culprit_model::time::ResetMarker::Unknown);
 }
@@ -101,7 +102,7 @@ fn changed_catalog_keeps_a_counter_point_without_claiming_a_link_to_the_original
 
 #[test]
 fn a_point_cannot_borrow_another_database_partition_catalog_or_clock() {
-    for field in ["database", "partition", "object", "counter", "clock", "partition-number", "unbounded-id"] {
+    for field in ["database", "partition", "object", "clock", "partition-number", "unbounded-id"] {
         let mut row = with_point();
         let Some(PageIndexOperations::Observed { observed_at, counters, partition_id, object, .. }) =
             &mut row.index_operations
@@ -115,9 +116,6 @@ fn a_point_cannot_borrow_another_database_partition_catalog_or_clock() {
                 assert!(
                     object.as_mut().unwrap().qualifiers.insert("native-file".into(), "another-file".into()).is_some()
                 );
-            }
-            "counter" => {
-                assert!(counters.counters.insert(MssqlIndexCounter::PageLatchWaits, Some("-1".into())).is_some());
             }
             "clock" => *observed_at = "2026-11-13T10:00:01Z".into(),
             "partition-number" => counters.identity.partition_number = 0,
@@ -160,7 +158,7 @@ fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_with
         };
         assert_eq!(counters.identity.object_id, 128);
         assert_eq!(object.as_ref().unwrap().id, "128");
-        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some("9007199254740993"));
+        assert_eq!(counters.counter(MssqlIndexCounter::PageLatchWaitMs), Some(Counter::new(9_007_199_254_740_993)));
         assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
         assert!(serde_json::to_string(&evidence).unwrap().contains("point-private-canary"));
     }

@@ -4,6 +4,7 @@ use crate::{
     local_source::Context,
     read::{NativeRead, Parameter, ReadError},
 };
+use culprit_model::Counter;
 use culprit_model::Result;
 use culprit_mssql_knowledge::catalog::index_operations::{MssqlIndexCounter, MssqlIndexOperations};
 use culprit_mssql_knowledge::catalog::reads::index_operations::{self, Layout};
@@ -84,9 +85,7 @@ pub(in crate::activity::page_targets::native_tests) fn counter_delta(
         return Err(invalid("native index generation changed during fixture measurement"));
     }
     let value = |row: &MssqlIndexOperations| {
-        row.counter(counter)
-            .and_then(|value| value.parse::<u64>().ok())
-            .ok_or_else(|| invalid("required native index counter is unknown"))
+        row.counter(counter).map(Counter::get).ok_or_else(|| invalid("required native index counter is unknown"))
     };
     value(after)?.checked_sub(value(before)?).ok_or_else(|| invalid("native index counter reset during fixture work"))
 }
