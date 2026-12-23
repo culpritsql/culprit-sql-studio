@@ -1,6 +1,6 @@
-//! A long queue can publish the most expensive queries early. A second pass
+//! The most expensive queries are read and published first. A second pass
 //! finishes the rest. Recompiles get at most one refresh within the same turn.
-use super::{parse_time, state_failed};
+use super::{NextBatch, parse_time, state_failed};
 use chrono::{DateTime, TimeDelta, Utc};
 use culprit_model::{Result, TelemetryInterval, locate_error};
 use culprit_protocol::query_definitions::hydration::MissingBody;
@@ -27,12 +27,7 @@ enum Phase {
 }
 
 impl Turn {
-    pub fn first(
-        interval: &TelemetryInterval,
-        now: DateTime<Utc>,
-        missing: &[MissingBody],
-        page_rows: u32,
-    ) -> Result<Self> {
+    pub fn first(interval: &TelemetryInterval, now: DateTime<Utc>, missing: &[MissingBody]) -> Result<Self> {
         let until = parse_time(&interval.until)?;
         let span = until - parse_time(&interval.from)?;
         if span <= TimeDelta::zero() {
@@ -50,11 +45,19 @@ impl Turn {
         };
         let deadline = now.checked_add_signed(duration).ok_or_else(|| locate_error!(state_failed()))?;
         let priority = missing.iter().take_while(|row| row.priority).count();
-        let phase = match NonZeroUsize::new(priority) {
-            Some(end) if missing.len() - priority >= page_rows as usize => Phase::Priority { end },
-            _ => Phase::Remaining,
-        };
+        let phase = NonZeroUsize::new(priority).map_or(Phase::Remaining, |end| Phase::Priority { end });
         Ok(Self { deadline, phase })
+    }
+
+    pub fn next_batch(&self) -> NextBatch {
+        match self.phase {
+            Phase::Priority { .. } => NextBatch::TopQueries,
+            Phase::Remaining | Phase::Refresh => NextBatch::Rest,
+        }
+    }
+
+    pub fn is_last(&self) -> bool {
+        matches!(self.phase, Phase::Refresh)
     }
 
     pub fn boundary(&self, count: usize) -> usize {
@@ -68,15 +71,14 @@ impl Turn {
         now < self.deadline
     }
 
-    pub fn last_pass(self) -> Option<Self> {
-        (!matches!(self.phase, Phase::Refresh)).then_some(Self { phase: Phase::Refresh, ..self })
-    }
-
-    pub fn following(self) -> Option<Self> {
-        match self.phase {
-            Phase::Priority { .. } => Some(Self { phase: Phase::Remaining, ..self }),
-            _ => self.last_pass(),
-        }
+    /// The next pass of this turn. Without a rest to read, only recompiled plans are left.
+    pub fn following(self, has_rest: bool) -> Option<Self> {
+        let phase = match self.phase {
+            Phase::Priority { .. } if has_rest => Phase::Remaining,
+            Phase::Priority { .. } | Phase::Remaining => Phase::Refresh,
+            Phase::Refresh => return None,
+        };
+        Some(Self { phase, ..self })
     }
 }
 
@@ -110,12 +112,12 @@ mod tests {
         let now = end + TimeDelta::minutes(8);
         let mut queue = vec![missing(true); 3];
         queue.extend(vec![missing(false); 250]);
-        let priority = Turn::first(&hour(end), now, &queue, 250).unwrap();
+        let priority = Turn::first(&hour(end), now, &queue).unwrap();
         assert_eq!(priority.boundary(queue.len()), 3);
-        let remaining = priority.following().unwrap();
+        let remaining = priority.following(true).unwrap();
         assert_eq!(remaining.boundary(250), 250);
-        let refresh = remaining.following().unwrap();
-        assert!(refresh.following().is_none());
+        let refresh = remaining.following(false).unwrap();
+        assert!(refresh.following(true).is_none());
         for turn in [priority, remaining, refresh] {
             assert!(turn.within_deadline(end + TimeDelta::minutes(54)));
             assert!(!turn.within_deadline(end + TimeDelta::minutes(55)));
@@ -126,18 +128,28 @@ mod tests {
     fn a_late_start_does_not_push_the_deadline_into_the_next_hour() {
         let end = parse_time("2026-12-01T10:00:00Z").unwrap();
         let now = end + TimeDelta::minutes(58);
-        let turn = Turn::first(&hour(end), now, &[missing(true)], 250).unwrap();
+        let turn = Turn::first(&hour(end), now, &[missing(true)]).unwrap();
         assert!(!turn.within_deadline(now));
     }
 
     #[test]
-    fn small_queues_skip_the_priority_pass_and_catch_up_does_not_hold_the_next_hour() {
+    fn a_small_queue_publishes_the_top_queries_first_too_and_catch_up_does_not_hold_the_next_hour() {
         let end = parse_time("2026-12-01T10:00:00Z").unwrap();
         let now = end + TimeDelta::hours(1);
         let queue = [missing(true), missing(false)];
-        let turn = Turn::first(&hour(end), now, &queue, 250).unwrap();
-        assert_eq!(turn.boundary(queue.len()), queue.len());
-        assert!(turn.following().unwrap().following().is_none());
+        let turn = Turn::first(&hour(end), now, &queue).unwrap();
+        assert_eq!((turn.boundary(queue.len()), turn.next_batch()), (1, NextBatch::TopQueries));
+        let remaining = turn.following(true).unwrap();
+        assert_eq!((remaining.boundary(queue.len()), remaining.next_batch()), (2, NextBatch::Rest));
         assert!(!turn.within_deadline(now + CATCH_UP_SLICE));
+    }
+
+    #[test]
+    fn a_queue_of_top_queries_alone_needs_no_pass_for_the_rest() {
+        let end = parse_time("2026-12-01T10:00:00Z").unwrap();
+        let turn = Turn::first(&hour(end), end, &[missing(true), missing(true)]).unwrap();
+        assert_eq!((turn.boundary(2), turn.next_batch()), (2, NextBatch::TopQueries));
+        let refresh = turn.following(false).unwrap();
+        assert!(refresh.is_last() && refresh.following(false).is_none());
     }
 }

@@ -107,8 +107,6 @@ pub const MAX_SCHEDULE_FAMILIES: usize = MAX_FLEET_TARGETS * MAX_TARGET_SCHEDULE
 pub struct ScheduleClock {
     pub revision: u64,
     pub sequence: u64,
-    /// Alternate competing investigations with regular work across restarts.
-    pub yield_to_background: bool,
     pub wall: DateTime<Utc>,
     /// An uncompleted backend call has no established native end, regardless of elapsed wall time.
     pub pending_job: Option<WorkKey>,
@@ -154,12 +152,20 @@ impl Delay {
             .ok_or_else(|| locate_error!(state_failed()))
     }
 }
+/// What the next batch of an unfinished query-history interval reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NextBatch {
+    /// The SQL and plans of the interval's costliest queries.
+    TopQueries,
+    Rest,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobState {
     pub delay: Delay,
     pub protected_deadline: Delay,
-    pub continuation: bool,
+    pub continuation: Option<NextBatch>,
     pub attempts: u32,
     pub failures: u32,
     pub turn: u64,

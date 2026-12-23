@@ -19,12 +19,12 @@ mod restore;
 use super::admission_state::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, FocusedJob, IntentIdentity,
     JobState, MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS,
-    MIN_RESOURCE_GAP_SECONDS, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey, focus_family_key,
-    state_failed, valid_attempt, valid_wall,
+    MIN_RESOURCE_GAP_SECONDS, NextBatch, ResourceState, ScheduleClock, ScheduleState, ScheduleUpdate, WorkKey,
+    focus_family_key, state_failed, valid_attempt, valid_wall,
 };
 pub(super) use cadence::ScheduleClass;
 pub(super) use checkpoint::native_reservation;
-use deadlines::PeriodicDeadlines;
+use deadlines::{PeriodicDeadlines, Rank};
 pub use focus::{FocusEnrollment, FocusedRuntimeState, Work, focused_job};
 use focus::{FocusFamilyAdmission, FocusedAdmission};
 
@@ -64,7 +64,8 @@ struct ScheduledJob<N> {
     due: Duration,
     /// Like readiness, the first attempt is local to this run. Durable attempts still own backoff.
     awaiting_first_attempt: bool,
-    continuation: bool,
+    /// A failed batch is still the next one.
+    continuation: Option<NextBatch>,
     protected_deadline: Duration,
     attempts: u32,
     failures: u32,
@@ -76,7 +77,7 @@ pub enum Outcome {
     /// No source progress. Keep the existing backoff without charging a new failure.
     NotReady,
     /// One verified portion of a single interval committed. The next batch is not a new observation.
-    ContinueBatch,
+    ContinueBatch(NextBatch),
     /// A settled access or capability failure backs off the affected read.
     ReadUnavailable,
     /// Admission expired or was canceled before any native work. Only this job owes a retry.
@@ -151,9 +152,11 @@ impl Outcome {
 
     fn kind(&self) -> OutcomeKind {
         match self {
-            Self::Complete | Self::More | Self::ContinueBatch | Self::Expired { .. } | Self::FocusedComplete { .. } => {
-                OutcomeKind::Complete
-            }
+            Self::Complete
+            | Self::More
+            | Self::ContinueBatch(_)
+            | Self::Expired { .. }
+            | Self::FocusedComplete { .. } => OutcomeKind::Complete,
             Self::NotReady | Self::FocusedRetry { reason: FocusRetry::More, .. } => OutcomeKind::NotReady,
             Self::ReadUnavailable | Self::FocusedRetry { reason: FocusRetry::ReadUnavailable, .. } => {
                 OutcomeKind::ReadUnavailable
@@ -203,7 +206,6 @@ pub struct Scheduler<N> {
     held: BTreeSet<String>,
     families: BTreeMap<String, Duration>,
     sequence: u64,
-    yield_to_background: bool,
     active: Option<Admission>,
     completed: Option<WorkKey>,
     clock: Option<ScheduleClock>,
@@ -272,7 +274,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                             job,
                             due,
                             awaiting_first_attempt: true,
-                            continuation: false,
+                            continuation: None,
                             protected_deadline,
                             attempts: 0,
                             failures: 0,
@@ -295,7 +297,6 @@ impl<N: Clone + Eq> Scheduler<N> {
             held: BTreeSet::new(),
             families,
             sequence,
-            yield_to_background: false,
             active: None,
             completed: None,
             clock: None,
@@ -345,8 +346,8 @@ impl<N: Clone + Eq> Scheduler<N> {
                     && fits(Due::Scheduled(&pending.job.schedule))
             })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
-            .map(|(index, _)| index);
-        let selected_focus = self
+            .map(|(index, pending)| (pending.rank(), index));
+        let follow_up = self
             .focused
             .iter()
             .filter(|(_, pending)| {
@@ -357,22 +358,15 @@ impl<N: Clone + Eq> Scheduler<N> {
                 left.turn.cmp(&right.turn).then_with(|| left_key.cmp(right_key))
             })
             .map(|(key, _)| key.clone())
-            .filter(|_| {
-                !self.yield_to_background
-                    || scheduled.is_none_or(|index| !ScheduleClass::short_batch(&self.jobs[index].job.schedule))
-            });
+            .filter(|_| scheduled.is_none_or(|(rank, _)| rank < Rank::FollowUp));
         let next_sequence = self.sequence.checked_add(1).ok_or_else(|| locate_error!(state_failed()))?;
-        let work = if let Some(key) = selected_focus {
+        let work = if let Some(key) = follow_up {
             let pending = self.focused.get_mut(&key).ok_or_else(|| locate_error!(state_failed()))?;
             pending.turn = self.sequence;
             pending.status = FocusStatus::Admitted;
-            self.yield_to_background = true;
             Work::Focused(pending.job.clone())
         } else {
-            let Some(index) = scheduled else { return Ok(None) };
-            if ScheduleClass::for_schedule(&self.jobs[index].job.schedule) == ScheduleClass::Background {
-                self.yield_to_background = false;
-            }
+            let Some((_, index)) = scheduled else { return Ok(None) };
             self.jobs[index].turn = self.sequence;
             Work::Scheduled(self.jobs[index].job.clone())
         };
@@ -574,14 +568,22 @@ impl<N: Clone + Eq> Scheduler<N> {
 }
 
 impl<N> ScheduledJob<N> {
-    fn continuation_after(&self, outcome: &Outcome) -> Result<bool> {
-        if !matches!(outcome, Outcome::ContinueBatch) {
-            return Ok(false);
+    fn continuation_after(&self, outcome: &Outcome) -> Result<Option<NextBatch>> {
+        match outcome {
+            Outcome::ContinueBatch(_)
+                if !matches!(self.job.schedule.collection, ScheduledCollection::QueryHistory { .. }) =>
+            {
+                Err(locate_error!(state_failed()))
+            }
+            Outcome::ContinueBatch(next) => Ok(self.supports_continuation().then_some(*next)),
+            Outcome::Complete | Outcome::More | Outcome::Expired { .. } | Outcome::Skipped { .. } => Ok(None),
+            _ => Ok(self.continuation),
         }
-        if !matches!(self.job.schedule.collection, ScheduledCollection::QueryHistory { .. }) {
-            return Err(locate_error!(state_failed()));
-        }
-        Ok(self.supports_continuation())
+    }
+
+    /// The last batch succeeded, and the next one belongs to the same interval.
+    fn is_continuing(&self) -> bool {
+        self.continuation.is_some() && self.failures == 0
     }
 
     fn supports_continuation(&self) -> bool {
@@ -595,10 +597,18 @@ impl<N> ScheduledJob<N> {
         if matches!(outcome.kind(), OutcomeKind::Skipped { more: true } | OutcomeKind::NoRoom) {
             return Duration::ZERO;
         }
-        if self.continuation || matches!(outcome, Outcome::Expired { resume: true }) {
+        if matches!(outcome, Outcome::Expired { resume: true })
+            || matches!(outcome, Outcome::ContinueBatch(_)) && self.continuation.is_some()
+        {
             return cadence::CONTINUATION_DELAY;
         }
-        failure_delay(self.job.schedule.every_seconds, self.failures) + jitter(&self.job, self.attempts)
+        let regular = self.job.schedule.every_seconds;
+        // The costliest queries don't wait a whole period for their next try. Their pool rests as long as before.
+        let period = match self.continuation {
+            Some(NextBatch::TopQueries) => regular.min(MIN_RESOURCE_GAP_SECONDS),
+            _ => regular,
+        };
+        failure_delay(period, self.failures) + jitter(&self.job, self.attempts)
     }
 }
 fn jitter<N>(job: &Job<N>, attempt: u32) -> Duration {

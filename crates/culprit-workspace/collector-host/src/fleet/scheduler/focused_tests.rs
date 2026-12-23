@@ -175,7 +175,7 @@ fn a_due_history_retry_competes_with_continuations_only_after_serving_its_full_b
         assert_eq!(scheduler.wait(Duration::ZERO), seconds(first_peer));
         for at in (first_peer..120).step_by(30) {
             assert_ne!(reserve(&mut scheduler, &mut state, at).key(), first);
-            finish(&mut scheduler, &mut state, at, Outcome::ContinueBatch);
+            finish(&mut scheduler, &mut state, at, Outcome::ContinueBatch(NextBatch::Rest));
         }
         let mut resumed = Scheduler::new(&fleet, "one").unwrap();
         resumed.restore(state, Duration::ZERO, wall(90)).unwrap();
@@ -194,7 +194,7 @@ fn restored_schedules_get_a_first_turn_even_when_a_plan_queue_keeps_refilling() 
     fleet.targets[0].schedules.push(tests::pools::history());
     let (mut scheduler, mut state) = initialize(&fleet);
     let history = reserve(&mut scheduler, &mut state, 0).key();
-    finish(&mut scheduler, &mut state, 0, Outcome::ContinueBatch);
+    finish(&mut scheduler, &mut state, 0, Outcome::ContinueBatch(NextBatch::Rest));
     let baseline = reserve(&mut scheduler, &mut state, 2).key();
     assert_ne!(baseline, history);
     finish(&mut scheduler, &mut state, 2, Outcome::Complete);
@@ -208,7 +208,7 @@ fn restored_schedules_get_a_first_turn_even_when_a_plan_queue_keeps_refilling() 
             return;
         }
         assert_eq!(next, history);
-        finish(&mut resumed, &mut state, at, Outcome::ContinueBatch);
+        finish(&mut resumed, &mut state, at, Outcome::ContinueBatch(NextBatch::Rest));
     }
     panic!("a full plan queue hid an operational check for two periods");
 }
@@ -221,18 +221,21 @@ fn resuming_restores_the_cadence_only_for_a_committed_single_lane_batch() {
     fleet.targets[0].schedules[0].budget.total_timeout_ms = 15_000;
     let (mut scheduler, mut state) = initialize(&fleet);
     let mut invalid = state.clone();
-    invalid.jobs.values_mut().next().unwrap().continuation = true;
+    invalid.jobs.values_mut().next().unwrap().continuation = Some(NextBatch::Rest);
     assert!(Scheduler::new(&fleet, "one").unwrap().restore(invalid, Duration::ZERO, wall(0)).is_err());
     reserve(&mut scheduler, &mut state, 0);
-    finish(&mut scheduler, &mut state, 2, Outcome::ContinueBatch);
+    finish(&mut scheduler, &mut state, 2, Outcome::ContinueBatch(NextBatch::Rest));
     let mut resumed = Scheduler::new(&fleet, "one").unwrap();
     resumed.restore(state.clone(), Duration::ZERO, wall(2)).unwrap();
-    assert!(resumed.jobs[0].continuation);
+    assert_eq!(resumed.jobs[0].continuation, Some(NextBatch::Rest));
     assert_eq!(resumed.wait(Duration::ZERO), seconds(30));
     reserve(&mut scheduler, &mut state, 32);
-    assert!(!state.jobs.values().next().unwrap().continuation);
+    // An interrupted batch is still the next one.
+    let interrupted = state.jobs.values().next().unwrap();
+    assert_eq!((interrupted.continuation, interrupted.failures), (Some(NextBatch::Rest), 1));
+    Scheduler::new(&fleet, "one").unwrap().restore(state.clone(), Duration::ZERO, wall(32)).unwrap();
     finish(&mut scheduler, &mut state, 35, Outcome::Complete);
-    assert!(!state.jobs.values().next().unwrap().continuation);
+    assert!(state.jobs.values().next().unwrap().continuation.is_none());
     assert_eq!(scheduler.wait(seconds(35)), seconds(120));
 }
 fn job(inventory: &FleetInventory, seed: &str, recipe: &str) -> FocusedJob {
@@ -955,7 +958,7 @@ fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_his
                 ScheduledCollection::DeadlockHistory { .. } => (1, Outcome::ReadUnavailable),
                 ScheduledCollection::QueryHistory { .. } => {
                     histories.entry(pending.target).or_default().push(now);
-                    (4, Outcome::ContinueBatch)
+                    (4, Outcome::ContinueBatch(NextBatch::Rest))
                 }
                 _ => (2, Outcome::Complete),
             },
@@ -978,7 +981,7 @@ fn three_bounded_followups_fit_the_five_database_shard_beside_polls_and_cold_his
 }
 
 #[test]
-fn a_focused_read_pays_its_measured_rest_and_preserves_a_periodic_turn_across_restart() {
+fn a_focused_read_pays_its_measured_rest_before_the_next_one_across_restart() {
     let mut fleet = single_target(120);
     let schedule = &mut fleet.targets[0].schedules[0];
     schedule.collection = ScheduledCollection::Snapshot { dataset: SnapshotDataset::Operational };
@@ -995,6 +998,110 @@ fn a_focused_read_pays_its_measured_rest_and_preserves_a_periodic_turn_across_re
     assert_eq!(resumed.resources["shared"].batch_due, seconds(9));
     assert_eq!(resumed.resources["shared"].focus_due, seconds(60));
     assert!(resumed.take(seconds(8)).unwrap().is_none());
-    // A delayed wake now has both lanes available. The next turn belongs to periodic work.
-    assert!(matches!(resumed.take(seconds(60)).unwrap(), Some(Work::Scheduled(_))));
+    assert!(matches!(resumed.take(seconds(9)).unwrap(), Some(Work::Scheduled(_))));
+}
+
+/// Every database has a pool of its own, so nothing but the order decides who goes first.
+#[test]
+fn a_poll_goes_first_then_follow_ups_then_the_costliest_queries_then_the_rest() {
+    let short = |collection| {
+        let mut target = single_target(300).targets.remove(0);
+        target.schedules[0].budget.total_timeout_ms = 15_000;
+        target.schedules[0].collection = collection;
+        target
+    };
+    let poll = tests::pools::busy_shard().targets[0].schedules[0].clone();
+    let mut fleet = FleetInventory { targets: Vec::new() };
+    for id in ["polled", "queries", "settings", "incident", "second incident"] {
+        let mut target = short(ScheduledCollection::Snapshot { dataset: SnapshotDataset::Settings });
+        match id {
+            "queries" => target.schedules = vec![tests::pools::history()],
+            "settings" => {}
+            _ => target.schedules = vec![FleetSchedule { every_seconds: 600, ..poll.clone() }],
+        }
+        (target.id, target.connection, target.admission_group) = (id.into(), id.into(), id.into());
+        fleet.targets.push(target);
+    }
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let follow_up = |target: &str| {
+        let mut one = fleet.clone();
+        one.targets.retain(|candidate| candidate.id == target);
+        let mut job = job(&one, target, "request-work");
+        job.budget.total_timeout_ms = 5_000;
+        job
+    };
+    let next = |scheduler: &mut Scheduler, state: &mut ScheduleState, at, outcome: Outcome| {
+        let (target, outcome) = match reserve(scheduler, state, at) {
+            Work::Focused(job) => (job.target, Outcome::FocusedComplete { result: result(&job.key) }),
+            Work::Scheduled(job) => (job.target, outcome),
+        };
+        finish(scheduler, state, at + 1, outcome);
+        target
+    };
+    let polls = [0, 1, 2].map(|at| next(&mut scheduler, &mut state, at, Outcome::Complete));
+    assert_eq!(polls, ["polled", "incident", "second incident"]);
+    let top_queries = Outcome::ContinueBatch(NextBatch::TopQueries);
+    assert_eq!(next(&mut scheduler, &mut state, 3, top_queries), "queries");
+    for target in ["incident", "second incident"] {
+        enqueue(&mut scheduler, &mut state, follow_up(target), 4);
+    }
+    // The settings have not been read once since the start, and for more than half their period.
+    let order = [400, 401, 402, 403].map(|at| next(&mut scheduler, &mut state, at, Outcome::Complete));
+    assert_eq!(order, ["incident", "second incident", "queries", "settings"]);
+
+    enqueue(&mut scheduler, &mut state, follow_up("polled"), 610);
+    let Work::Scheduled(first) = reserve(&mut scheduler, &mut state, 610) else { panic!("a poll is due") };
+    assert_eq!(first.target, "polled");
+}
+
+/// Five databases have read their counters when the collector restarts, so every other schedule is owed a first turn.
+/// One pool is under pressure from then on, and each database has two reads that never succeed.
+#[test]
+fn a_restart_does_not_put_every_other_schedule_before_the_costliest_queries() {
+    let fleet = tests::pools::busy_shard();
+    let (mut scheduler, mut state) = initialize(&fleet);
+    let mut now = 0;
+    let mut restarted_at = None;
+    let mut histories = BTreeMap::<_, Vec<u64>>::new();
+    let mut polls = BTreeMap::<_, Vec<u64>>::new();
+    while now < 1_500 {
+        // The first database is in the middle of its costliest queries, and the others are still behind it.
+        if restarted_at.is_none() && histories.values().any(|times: &Vec<u64>| times.len() >= 4) {
+            restarted_at = Some(now);
+            scheduler = Scheduler::new(&fleet, "one").unwrap();
+            scheduler.restore(state.clone(), seconds(now), wall(now as i64)).unwrap();
+        }
+        now += scheduler.wait(seconds(now)).as_secs();
+        let Work::Scheduled(job) = reserve(&mut scheduler, &mut state, now) else { panic!("nothing was enqueued") };
+        let (elapsed, outcome) = match job.schedule.collection {
+            _ if restarted_at.is_some() && job.resource == "west" => (1, Outcome::Pressure),
+            ScheduledCollection::DeadlockHistory { .. }
+            | ScheduledCollection::Snapshot { dataset: SnapshotDataset::Statistics } => (1, Outcome::ReadUnavailable),
+            ScheduledCollection::Activity { .. } => {
+                polls.entry(job.target).or_default().push(now);
+                (2, Outcome::Complete)
+            }
+            ScheduledCollection::QueryHistory { .. } => {
+                let times = histories.entry(job.target).or_default();
+                times.push(now);
+                match times.len() {
+                    1 => (2, Outcome::More),
+                    // The counters, four batches of SQL and plans, and the capture that publishes them.
+                    2..=6 => (6, Outcome::ContinueBatch(NextBatch::TopQueries)),
+                    _ => (6, Outcome::ContinueBatch(NextBatch::Rest)),
+                }
+            }
+            _ => (4, Outcome::Complete),
+        };
+        now += elapsed;
+        finish(&mut scheduler, &mut state, now, outcome);
+    }
+    let restarted_at = restarted_at.expect("every database reads its counters");
+    for target in ["2", "3", "4"] {
+        // Five steps of 6 seconds are 30 seconds apart, which makes 3 minutes. The polls and the other databases'
+        // costliest queries may take 2 more.
+        let published = histories[target][6] - histories[target][1].max(restarted_at);
+        assert!(published <= 300, "{target} published after {published} s: {:?}", histories[target]);
+        assert!(polls[target].windows(2).all(|pair| pair[1] - pair[0] <= 75), "{:?}", polls[target]);
+    }
 }

@@ -211,7 +211,6 @@ impl<N: Clone + Eq> Scheduler<N> {
         Ok(ScheduleClock {
             revision,
             sequence: self.sequence,
-            yield_to_background: self.yield_to_background,
             wall: self.clock.as_ref().map_or(wall, |previous| wall.max(previous.wall)),
             pending_job: None,
         })
@@ -220,7 +219,6 @@ impl<N: Clone + Eq> Scheduler<N> {
         let wanted = self.clock.as_ref().map_or(Some(0), |previous| previous.revision.checked_add(1));
         if wanted != Some(clock.revision)
             || clock.sequence != self.sequence
-            || clock.yield_to_background != self.yield_to_background
             || !valid_wall(clock.wall)
             || self.clock.as_ref().is_some_and(|previous| clock.wall < previous.wall)
             || clock.pending_job.as_ref() != self.active.as_ref().map(|admission| &admission.key)

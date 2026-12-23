@@ -1386,12 +1386,14 @@ Azure SQL database the example targets 60 seconds between activity and deadlock 
 periods when the shared workload needs more time. Activity analysis uses 30 seconds for blocking and 60 seconds
 for running requests. These thresholds do not filter the saved baseline. Short requests can finish between polls.
 
-Investigations and background reads with a total timeout of at most 30 seconds take turns when both fit
-between polls. Admission reserves the full execution and shutdown time and protects long-running jobs.
+When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
+look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then everything else.
+An investigation still waits for a read that is already running and for the rest its pool needs.
+Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
 The charges are elapsed time, 100 ms per statement, one second per 8 MiB, and, where measured, one second
 per 20 ms of CPU or 5,000 logical reads. This wait ranges from two to 60 seconds. Two investigations on
-the same pool always start at least 60 seconds apart.
+the same pool always start at least 60 seconds apart, which leaves room for the other reads.
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.
@@ -1400,7 +1402,7 @@ its saved retry and pool delays.
 
 A longer investigation must fit before every protected deadline, including the resource cooldown.
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at
-five minutes. A restart preserves both the turn order and the original grace period.
+five minutes. A restart preserves the original grace period and what each unfinished Query Store interval reads next.
 
 The existing schedule journal persists due times, retry and pressure counters, fairness and resource/family
 cooldowns, including each catalog's protected deadline. A reservation commits before a backend call can start;
@@ -1434,8 +1436,9 @@ policy limit what the database exposes. The collector does not change either set
 
 When lookback and reconciliation cover the same window and the total timeout is at most 30 seconds,
 a committed batch can continue after 30 seconds. Separate current and backfill lanes share their
-regular timer. A failed batch must wait for its full retry delay. A missed local start preserves
-the batch size and the next pending definition.
+regular timer. A failed batch must wait for its full retry delay. That delay starts at one minute for the
+costliest queries and at the regular period for the rest, and doubles with each further failure. A missed local
+start preserves the batch size and the next pending definition.
 
 1. Read runtime and wait fragments by interval and native key. Verify each referenced query and plan in
    batches of at most 250 IDs. The first capture can publish counters and definition identities while
@@ -1448,16 +1451,18 @@ the batch size and the next pending definition.
 3. Keep only redacted bodies in the local journal. A new observation must verify the database, native
    identity, permissions and exact revision before the collector reuses a body. A changed route or source
    cannot inherit another owner's cache. A cache miss leaves the execution counts intact. A confirmed
-   timeout permits one smaller retry. If a single body times out, the collector can set it aside for
-   one last pass through the other definitions. The gap stays visible for later reconciliation.
-   Unconfirmed cancellation retains the source fence.
+   timeout permits one smaller retry. If that times out too, the collector sets its bodies aside and
+   goes on with the others. They get one more try after the rest, one at a time. Until then the
+   published capture marks them `not-collected`. After 16 bodies set aside in one pass the server is
+   slow, not the bodies, and the pass ends. Unconfirmed cancellation retains the source fence.
    The definition reader asks SQL Server for a SHA-256 digest of eligible plan XML. Each
    statement can hash at most 32 MiB. For plans above their share of that budget, the
    reader checks pressure and requests the headers again in smaller groups. It verifies
    permissions again and never requests XML in a counter query. Unchanged XML survives a
    recompile. Changed XML gets a new revision even if its length and plan shape stay the same.
-4. Recheck the interval and publish the verified revision. When at least one full page of other work
-   remains, publish the priority group first. Read the latest complete revision of a range before summing
+4. Recheck the interval and publish the verified revision, first with the costliest queries and again
+   with the rest. Every capture contains all counters of the interval, and a later one only adds
+   definitions. Read the latest complete revision of a range before summing
    its counters. Later captures of that range are replacements. Recent intervals are eligible for a
    late-counter check 15 minutes after close. Unresolved definitions get another opportunity within
    the reconciliation window. For hourly intervals the collector stops starting definition batches

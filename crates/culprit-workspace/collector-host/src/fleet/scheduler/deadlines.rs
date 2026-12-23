@@ -1,8 +1,8 @@
 //! An idle workspace may still lack room for a whole step. Check both the serial
 //! source deadline and the rest required before the next read on the same resource.
 use super::{
-    BTreeMap, Duration, FocusedJob, RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob, Scheduler,
-    native_reservation,
+    BTreeMap, Duration, FocusedJob, NextBatch, RESOURCE_GAP, ScheduleClass, ScheduledCollection, ScheduledJob,
+    Scheduler, native_reservation,
 };
 use std::cmp::Ordering;
 
@@ -12,6 +12,19 @@ const MAX_POLL_ALIGNMENT: Duration = Duration::from_secs(6);
 const MAX_BATCH_AGING_SECONDS: u64 = 600;
 // Discovery and capture each need a turn before the first counters are visible.
 const HISTORY_HEAD_START: u128 = 2;
+
+/// Which of the reads that could start now goes first. Nothing else decides between them.
+///
+/// A follow-up looks at a wait that may be over in two seconds, so it is lost if it waits itself. Two of them on one
+/// pool are a minute apart, which leaves time for the others. The SQL and plans of the costliest queries can wait
+/// that minute. They go before the rest because the counters name queries that nobody can read without them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Rank {
+    Rest,
+    TopQueries,
+    FollowUp,
+    Poll,
+}
 
 #[derive(Default)]
 struct Deadlines {
@@ -59,13 +72,14 @@ impl PeriodicDeadlines<'_> {
         }
     }
 
-    /// Poll deadlines have already been protected at admission. Age the work
+    /// Poll deadlines have already been protected at admission. Within a rank, age the work
     /// that fits until even a cold catalog outranks a newly due history step.
     /// Within the same priority, give the next database a turn before repeating a busy one.
     pub(super) fn urgency<N>(&self, left: &ScheduledJob<N>, right: &ScheduledJob<N>, now: Duration) -> Ordering {
         let last = |pending: &ScheduledJob<N>| self.last_turn.get(pending.job.target.as_str());
-        left.priority(now)
-            .cmp(&right.priority(now))
+        left.rank()
+            .cmp(&right.rank())
+            .then_with(|| left.priority(now).cmp(&right.priority(now)))
             .then_with(|| last(right).cmp(&last(left)))
             .then_with(|| right.due.cmp(&left.due))
             .then_with(|| right.turn.cmp(&left.turn))
@@ -73,6 +87,16 @@ impl PeriodicDeadlines<'_> {
 }
 
 impl<N> ScheduledJob<N> {
+    pub(super) fn rank(&self) -> Rank {
+        if ScheduleClass::for_schedule(&self.job.schedule) == ScheduleClass::Incident {
+            Rank::Poll
+        } else if self.continuation == Some(NextBatch::TopQueries) {
+            Rank::TopQueries
+        } else {
+            Rank::Rest
+        }
+    }
+
     /// Reserve a turn for each source at startup and for the counters that precede plan batches.
     /// Begin prioritizing these at half a period overdue, leaving room for other databases in the pool.
     fn priority(&self, now: Duration) -> (Duration, u128) {
@@ -81,7 +105,7 @@ impl<N> ScheduledJob<N> {
         let overdue = now.saturating_sub(self.due);
         let history = matches!(schedule.collection, ScheduledCollection::QueryHistory { .. });
         let short = ScheduleClass::short_batch(schedule);
-        let waiting = if short && (self.awaiting_first_attempt || (history && !self.continuation)) {
+        let waiting = if short && (self.awaiting_first_attempt || (history && !self.is_continuing())) {
             overdue.saturating_sub(Duration::from_secs(regular) / 2)
         } else {
             Duration::ZERO
@@ -89,7 +113,7 @@ impl<N> ScheduledJob<N> {
         let interval = if short { regular.min(MAX_BATCH_AGING_SECONDS) } else { regular };
         // A retry has already served its full backoff before it can compete here.
         // Give it the same turn as a continuing batch so queued plans cannot starve counters.
-        let resuming = self.continuation || (self.failures > 0 && self.supports_continuation());
+        let resuming = self.is_continuing() || (self.failures > 0 && self.supports_continuation());
         let cadence = if resuming { super::cadence::CONTINUATION_DELAY.as_secs() } else { interval };
         let credit = Duration::from_secs(interval.saturating_sub(cadence));
         let age = overdue.saturating_add(credit).as_nanos() / u128::from(cadence);

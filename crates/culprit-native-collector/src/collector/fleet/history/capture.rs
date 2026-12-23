@@ -1,6 +1,7 @@
 //! The selected interval owns receipt checks, manifest identity and committing a verified revision.
 use super::{
-    AdmittedBackend, Checkpoint, FleetJournal, Job, Outcome, Policy, Stage, WorkResult, advance, definitions::Pending,
+    AdmittedBackend, Checkpoint, FleetJournal, Job, Outcome, Policy, Stage, WorkResult, advance,
+    definitions::{Pending, Queue},
     metadata_result, parse_time, state_failed, work,
 };
 use crate::collector::fleet::storage::CaptureStorage;
@@ -135,19 +136,23 @@ impl Interval {
             _ => None,
         };
         let all_resolved = missing.is_empty();
-        let turn = match previous {
+        let queue = match previous {
             _ if all_resolved => None,
             Some(pending) => pending.requeue(self.now, &mut missing),
-            None => Some(super::turn::Turn::first(&self.interval, self.now, &missing, job.schedule.budget.page_rows)?),
+            None => {
+                let turn = super::turn::Turn::first(&self.interval, self.now, &missing)?;
+                Some(Queue { turn, alone: 0 })
+            }
         };
         let owner = history.acquisition_owner.as_deref().filter(|_| history.uses_versioned_definitions());
-        if let Some(turn) = turn.filter(|turn| turn.within_deadline(self.now)) {
+        if let Some(queue) = queue.filter(|queue| queue.turn.within_deadline(self.now)) {
+            let next = queue.turn.next_batch();
             let owner = owner.ok_or_else(|| locate_error!(state_failed()))?;
             let route = route.ok_or_else(|| locate_error!(state_failed()))?;
-            let pending = Pending::new(owner, route, missing.len(), turn)?;
+            let pending = Pending::new(owner, route, missing.len(), queue)?;
             scan.stage = Stage::Definitions(Box::new(pending));
             journal.queue_definitions(&job.key, checkpoint, missing).await?;
-            return Ok(Outcome::ContinueBatch);
+            return Ok(Outcome::ContinueBatch(next));
         }
         let unfinished = previous.is_some_and(|pending| !pending.complete());
         if let Some(owner) = owner {

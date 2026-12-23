@@ -74,19 +74,34 @@ fn only_a_settled_single_lane_history_batch_can_resume_early() {
     let mut fleet = inventory();
     fleet.targets.truncate(1);
     fleet.targets[0].schedules = vec![history()];
-    for (outcome, wait) in
-        [(Outcome::ContinueBatch, 30), (Outcome::More, 120), (Outcome::Failed, 120), (Outcome::Pressure, 120)]
-    {
+    for (outcome, wait) in [
+        (Outcome::ContinueBatch(NextBatch::Rest), 30),
+        (Outcome::More, 120),
+        (Outcome::Failed, 120),
+        (Outcome::Pressure, 120),
+    ] {
         let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
         scheduler.take(Duration::ZERO).unwrap().unwrap();
         scheduler.finish(seconds(2), outcome).unwrap();
         assert_eq!(scheduler.wait(seconds(2)), seconds(wait));
     }
+    // The costliest queries are tried again after a minute instead of a whole period, and twice as long each time.
+    for (next, waits) in [(NextBatch::TopQueries, [60, 120]), (NextBatch::Rest, [120, 240])] {
+        let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
+        let mut now = Duration::ZERO;
+        let outcomes = [Outcome::ContinueBatch(next), Outcome::Failed, Outcome::Failed, Outcome::ContinueBatch(next)];
+        for (outcome, wait) in outcomes.into_iter().zip([30, waits[0], waits[1], 30]) {
+            scheduler.take(now).unwrap().unwrap();
+            scheduler.finish(now, outcome).unwrap();
+            assert_eq!(scheduler.wait(now), seconds(wait), "{next:?}");
+            now += seconds(wait);
+        }
+    }
     fleet.targets[0].schedules[0].collection =
         ScheduledCollection::QueryHistory { lookback_seconds: 86_400, reconcile_seconds: 7_200 };
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     scheduler.take(Duration::ZERO).unwrap().unwrap();
-    scheduler.finish(seconds(2), Outcome::ContinueBatch).unwrap();
+    scheduler.finish(seconds(2), Outcome::ContinueBatch(NextBatch::Rest)).unwrap();
     assert_eq!(scheduler.wait(seconds(2)), seconds(120));
 }
 
@@ -215,7 +230,9 @@ fn five_databases_in_three_pools_keep_their_turns_during_history_backlog_and_slo
         times.push(now);
         let (cost, outcome) = match job.schedule.collection {
             ScheduledCollection::QueryHistory { .. } if times.len() % 3 == 1 => (1, Outcome::More),
-            ScheduledCollection::QueryHistory { .. } if times.len() % 3 == 2 => (4, Outcome::ContinueBatch),
+            ScheduledCollection::QueryHistory { .. } if times.len() % 3 == 2 => {
+                (4, Outcome::ContinueBatch(NextBatch::Rest))
+            }
             ScheduledCollection::Snapshot { .. } if job.target == "0" => (8, Outcome::Complete),
             _ => (2, Outcome::Complete),
         };
@@ -294,7 +311,7 @@ fn four_denied_databases_leave_the_authorized_member_time_for_every_poll_and_his
         } else if history {
             match times.len() {
                 1 => Outcome::More,
-                2 | 3 => Outcome::ContinueBatch,
+                2 | 3 => Outcome::ContinueBatch(NextBatch::Rest),
                 _ => Outcome::Complete,
             }
         } else {
@@ -335,7 +352,10 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
     let mut scheduler = Scheduler::new(&fleet, "one").unwrap();
     let mut now = Duration::ZERO;
     let mut starts = BTreeMap::<_, Vec<Duration>>::new();
-    while now < seconds(3600) {
+    // The costliest queries of the two databases in a pool go before everything but the polls. Each has four batches
+    // of 3 seconds with 6 of rest, and a capture of 12 seconds with 60 of rest.
+    let top_queries = seconds(2 * (4 * (3 + 6) + 12 + 60));
+    while now < seconds(3600) + top_queries {
         now += scheduler.wait(now);
         let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
         let times = starts.entry((job.target.clone(), job.schedule.id.clone())).or_default();
@@ -345,12 +365,13 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
         let (elapsed, cpu_ms, outcome) = match job.schedule.collection {
             ScheduledCollection::QueryHistory { .. } => match times.len() {
                 1 => (2, 200, Outcome::More),
-                2 => (10, 1_900, Outcome::ContinueBatch),
-                3..=6 | 8..=10 => (3, 110, Outcome::ContinueBatch),
-                7 => (12, 1_300, Outcome::ContinueBatch),
-                11..=21 => (5, 160, Outcome::ContinueBatch),
-                22 => (15, 1_300, Outcome::ContinueBatch),
-                23 => (3, 110, Outcome::ContinueBatch),
+                2 => (10, 1_900, Outcome::ContinueBatch(NextBatch::TopQueries)),
+                3..=6 => (3, 110, Outcome::ContinueBatch(NextBatch::TopQueries)),
+                8..=10 => (3, 110, Outcome::ContinueBatch(NextBatch::Rest)),
+                7 => (12, 1_300, Outcome::ContinueBatch(NextBatch::Rest)),
+                11..=21 => (5, 160, Outcome::ContinueBatch(NextBatch::Rest)),
+                22 => (15, 1_300, Outcome::ContinueBatch(NextBatch::Rest)),
+                23 => (3, 110, Outcome::ContinueBatch(NextBatch::Rest)),
                 24 => (15, 1_300, Outcome::Complete),
                 _ => (2, 200, Outcome::Complete),
             },
@@ -366,14 +387,17 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
             let times = starts
                 .get(&(target.id.clone(), schedule.id.clone()))
                 .unwrap_or_else(|| panic!("no turn for {} {}", target.id, schedule.id));
-            let first_window = seconds(u64::from(schedule.every_seconds) * 2);
+            let first_window = seconds(u64::from(schedule.every_seconds) * 2) + top_queries;
             assert!(times[0] <= first_window, "late first turn for {} {}: {times:?}", target.id, schedule.id);
             if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident {
                 assert!(times.len() >= 48);
                 assert!(times.windows(2).all(|p| p[1] - p[0] <= seconds(75)), "{times:?}");
             }
             if matches!(schedule.collection, ScheduledCollection::QueryHistory { .. }) {
-                assert!(times[1] <= seconds(360), "{times:?}");
+                // The second turn reads the counters, after the costliest queries of the other database. The seventh
+                // publishes the costliest queries.
+                assert!(times[1] <= seconds(360) + top_queries / 2, "{times:?}");
+                assert!(times[6] <= seconds(900), "{times:?}");
                 assert!(times.len() >= 24 && times[23] + seconds(15) <= seconds(3300), "{times:?}");
             }
         }

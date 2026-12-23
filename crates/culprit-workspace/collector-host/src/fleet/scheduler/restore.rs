@@ -73,8 +73,7 @@ impl<N: Clone + Eq> Scheduler<N> {
             let saved = state.jobs.get(&pending.job.key).ok_or_else(|| locate_error!(state_failed()))?;
             validate_turn(saved.turn, &state.clock, &mut turns)?;
             if saved.failures > saved.attempts
-                || (saved.continuation
-                    && (saved.attempts == 0 || saved.failures > 0 || !pending.supports_continuation()))
+                || (saved.continuation.is_some() && (saved.attempts == 0 || !pending.supports_continuation()))
             {
                 return Err(locate_error!(state_failed()));
             }
@@ -116,7 +115,6 @@ impl<N: Clone + Eq> Scheduler<N> {
         self.focused = focused;
         self.focused_families = focused_families;
         self.sequence = state.clock.sequence;
-        self.yield_to_background = state.clock.yield_to_background;
         self.completed = state.clock.pending_job.clone();
         self.clock = Some(state.clock);
         Ok(())

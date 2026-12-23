@@ -18,7 +18,7 @@ pub use investigations::{FocusedReceipt, FocusedSettlement, FocusedStage};
 const MAX_CHECKPOINT_BYTES: usize = 256 * 1024;
 // One scheduling limit and one native retention boundary can affect the same window.
 const MAX_GAPS_PER_CHECKPOINT: usize = 2;
-const JOURNAL_VERSION: i64 = 26;
+const JOURNAL_VERSION: i64 = 27;
 
 /// The native composition owns intent admission. Host persists the original payload, its
 /// authenticated identity and the independent scheduling state in one journal.

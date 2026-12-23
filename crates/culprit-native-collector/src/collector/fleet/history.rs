@@ -8,7 +8,7 @@ mod turn;
 use super::{
     FleetMetadataFailure,
     admission::AdmittedBackend,
-    admission_state::state_failed,
+    admission_state::{NextBatch, state_failed},
     journal::FleetJournal,
     schedule::Job,
     scheduler::{HistoryLane, Outcome},
