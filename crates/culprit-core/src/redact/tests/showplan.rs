@@ -22,7 +22,7 @@ fn showplan_routine_names_stay_whole_and_anything_else_is_withheld() {
             ("[archive].[shop].[part.no]", "[archive].[shop].[part.no]"),
             ("[linked].[archive].[shop].[part_no]", "[linked].[archive].[shop].[part_no]"),
             ("a.b.c.d.e", "…"),
-            ("[shop]..[part_no]", "…"),
+            ("[shop]..[part_no]", "[shop]..[part_no]"),
             ("[shop].[part_no] 'PRIVATE_LITERAL'", "…"),
             ("[shop].[bad&#x202e;name]", "…"),
             (oversized.as_str(), "…"),

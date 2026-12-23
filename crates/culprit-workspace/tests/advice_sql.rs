@@ -1560,7 +1560,7 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
                 id: "p1".into(),
                 session: Some("1".into()),
                 victim: true,
-                procedure: Some("canary_malformed..sp_proc".into()),
+                procedure: Some("canary_malformed..".into()),
                 ..Default::default()
             },
             DeadlockProcess {
@@ -1575,7 +1575,7 @@ fn a_shared_deadlock_keeps_its_names_and_hides_literals_and_malformed_names() {
             DeadlockResource {
                 id: "r1".into(),
                 kind: "keylock".into(),
-                object: Some("canary_malformed..orders".into()),
+                object: Some("canary_malformed..'orders'".into()),
                 index: Some("ix; canary_idx_inject".into()),
                 holders: vec![LockHolder { process: "p1".into(), mode: Some("X".into()) }],
                 waiters: vec![LockHolder { process: "p2".into(), mode: Some("X".into()) }],

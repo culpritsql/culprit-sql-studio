@@ -537,13 +537,14 @@ fn validated_identifier_parts(
 }
 
 /// Validate a dotted SQL object/procedure/index identifier from a deadlock graph under `grammar`. A name that was
-/// shared before can lead with `….`. Returns `None` for empty, malformed, empty-component,
-/// control/BiDi/line-separator, path-like, or multi-token inputs.
+/// shared before can lead with `….`, and one can leave out its schema. Returns `None` for empty, malformed,
+/// control/BiDi/line-separator, path-like, or multi-token inputs, and when another component is empty.
 pub(crate) fn sanitize_deadlock_identifier(text: &str, grammar: &GrammarProfile) -> Option<String> {
     let name = text.strip_prefix("….").unwrap_or(text);
     let parts = validated_identifier_parts(name, grammar, 4, false)?;
-    let empty =
-        |&(start, end): &(usize, usize)| crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty();
+    let empty = |&(start, end): &(usize, usize)| {
+        start < end && crate::dialect::lexical::clean_identifier(&name[start..end]).is_empty()
+    };
     (!parts.iter().any(empty)).then(|| text.to_owned())
 }
 
@@ -874,6 +875,7 @@ fn scan_identifier_parts(
 ) -> Option<Vec<(usize, usize)>> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     let mut expect_ident = true;
+    let mut after_name = false;
     let mut pending_hashes = 0usize;
     let mut pending_hash_start = 0usize;
     let mut valid = true;
@@ -882,6 +884,8 @@ fn scan_identifier_parts(
     scan_spanned(text, ScanOptions::for_redact_mode(grammar, mode), |start, end, span| {
         if expect_ident {
             match span {
+                // `sales..orders` leaves its schema out.
+                RawSpan::Punct(".") if after_name => parts.push((start, start)),
                 RawSpan::Punct("#") if allows_temp_hash && pending_hashes < 2 => {
                     if pending_hashes == 0 {
                         pending_hash_start = start;
@@ -921,6 +925,7 @@ fn scan_identifier_parts(
                     return false;
                 }
             }
+            after_name = !matches!(span, RawSpan::Punct(_) | RawSpan::Marker(_));
             if parts.len() > max_parts {
                 valid = false;
                 return false;
@@ -944,7 +949,15 @@ fn scan_identifier_parts(
         true
     });
 
-    if valid && !expect_ident && pending_hashes == 0 && !parts.is_empty() && parts.len() <= max_parts {
+    let only_the_schema_is_missing =
+        parts.iter().position(|(start, end)| start == end).is_none_or(|missing| missing + 2 == parts.len());
+    if valid
+        && only_the_schema_is_missing
+        && !expect_ident
+        && pending_hashes == 0
+        && !parts.is_empty()
+        && parts.len() <= max_parts
+    {
         Some(parts)
     } else {
         None

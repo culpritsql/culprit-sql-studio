@@ -71,6 +71,80 @@ fn schema_changes_and_writes_keep_the_whole_target() {
 }
 
 #[test]
+fn a_shared_plan_and_deadlock_show_a_name_that_leaves_out_only_its_schema() {
+    use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockResource, classify_in, redact_in};
+    let source: crate::SnapshotDraft =
+        serde_json::from_str(include_str!("../../../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mut plan = source.queries().iter().find_map(|query| query.plan.as_ref()).unwrap().portable().clone();
+    let roster = culprit_portable_roster::builtin_roster();
+    for owner in roster.engines() {
+        plan.engine = owner.id();
+        let policy = crate::test_support::engine(&roster, &owner.id()).plan_policy();
+        let mut share = |name: &str| {
+            let process = DeadlockProcess { id: "p".into(), procedure: Some(name.into()), ..Default::default() };
+            let resource = DeadlockResource {
+                id: "r".into(),
+                kind: "keylock".into(),
+                object: Some(name.into()),
+                index: None,
+                holders: vec![],
+                waiters: vec![],
+            };
+            let mut graph = Deadlock::new("pasted", None, vec![process], vec![resource]);
+            classify_in(owner.spec(), &mut graph);
+            redact_in(&mut graph, owner.spec());
+            plan.root.facts.user_functions = vec![name.into()];
+            plan.root.facts.table_missing = Some(name.into());
+            let input = culprit_plans::insights::PlanInput::for_policy(&plan, policy).unwrap();
+            let shared = culprit_plans::redact::portable(input);
+            let wire = serde_json::to_string(&(&graph, &shared)).unwrap();
+            let facts = shared.root.facts;
+            let names = [
+                graph.processes.remove(0).procedure,
+                graph.resources.remove(0).object,
+                facts.user_functions.into_iter().next(),
+                facts.table_missing,
+            ];
+            (names, wire)
+        };
+        // SQLite can read a name in double quotes as a text.
+        let quoted = |name: &str| match owner.id() == SQLITE {
+            true => format!("[{name}]"),
+            false => owner.grammar().quote_strict(name).unwrap(),
+        };
+        for name in
+            ["sales..orders".into(), "server.sales..orders".into(), format!("{}..{}", quoted("sales"), quoted("a.b"))]
+        {
+            assert_eq!(share(&name).0, std::array::from_fn(|_| Some(name.clone())), "{:?}", owner.id());
+        }
+        for refused in [
+            ".Alice",
+            "..Alice",
+            "Alice.",
+            "Alice..",
+            "Alice...orders",
+            "Alice..dbo.orders",
+            "\"\"..Alice",
+            "sales..'Alice'",
+            "sales..'Alice",
+            "sales..\"Alice",
+            "sales..`Alice",
+            "sales..[Alice",
+            "sales..4217",
+            "sales..-4217",
+            "sales..--Alice",
+            "sales../*Alice*/orders",
+            "sales.. Alice",
+            "sales..orders Alice",
+        ] {
+            let (names, wire) = share(refused);
+            assert_eq!(names, [None, None, None, None], "{:?} {refused}", owner.id());
+            assert!(!wire.contains("Alice") && !wire.contains("4217"), "{:?} {refused}: {wire}", owner.id());
+        }
+    }
+}
+
+#[test]
 fn invalid_name_parts_are_withheld_without_losing_the_rest_of_the_statement() {
     for engine in super::all_engines() {
         let grammar = grammar_of(&engine);

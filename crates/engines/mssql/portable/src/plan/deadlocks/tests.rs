@@ -38,7 +38,7 @@ fn a_shared_deadlock_shows_the_names_of_its_objects_and_procedures() {
     redact(&mut graph);
     assert_eq!(graph.processes[0].procedure.as_deref(), Some("[sales].[shop].[find.item]"));
     assert_eq!(graph.resources[0].object.as_deref(), Some("[sales].[shop].[order.lines]"));
-    assert_eq!(graph.resources[1].object, None, "a name without its schema isn't a whole name");
+    assert_eq!(graph.resources[1].object.as_deref(), Some("sales..orders"));
 }
 
 #[test]

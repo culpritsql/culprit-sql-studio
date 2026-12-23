@@ -2598,9 +2598,15 @@ pub(crate) mod tests {
         static DATABASE_FIRST: GrammarProfile = test_grammar(&["main", "temp"]);
         static SCHEMA_FIRST: GrammarProfile = test_grammar(&[]);
 
-        for name in
-            ["orders", "main.orders", "\"shop\".\"orders\"", "shop.dbo.orders", "srv.shop.dbo.orders", "….orders"]
-        {
+        for name in [
+            "orders",
+            "main.orders",
+            "\"shop\".\"orders\"",
+            "shop..orders",
+            "shop.dbo.orders",
+            "srv.shop.dbo.orders",
+            "….orders",
+        ] {
             for grammar in [&DATABASE_FIRST, &SCHEMA_FIRST] {
                 assert_eq!(crate::plan::sanitize_deadlock_identifier(name, grammar).as_deref(), Some(name));
             }
@@ -2611,7 +2617,7 @@ pub(crate) mod tests {
             "",
             "….",
             "….….orders",
-            "canary_db..orders",
+            "canary_db...orders",
             "canary_db.",
             ".orders",
             "\"\".orders",
