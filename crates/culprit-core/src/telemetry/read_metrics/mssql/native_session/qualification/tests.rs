@@ -27,6 +27,7 @@ fn metrics<Native>(queries: u32) -> culprit_protocol::read_metrics::ReadWorkMetr
             rows_decoded: culprit_model::Counter::new(0),
             charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 0.0,
+            slowest: None,
         }]
     };
     culprit_protocol::read_metrics::ReadWorkMetrics {

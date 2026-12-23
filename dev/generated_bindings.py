@@ -196,7 +196,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     BlockingClosureDescription BlockingClosureStatus
     ConnectionSpec SshConfig ActivitySessionContext NativeBlockingOwnerContext NativeRelationLockEdge SessionProgressContext ActivityPoint ActivityWait ActivityCounters RequestResourceCounters LockWait RetainedActualPlanRequest
     ReadConnectionAttempt ReadConnectionOutcome ReadConnectionPhase ReadConnectionStage ReadConnectionUse ReadConnectionWork
-    ReadQueryMetrics ReadStopCount
+    ReadQueryMetrics ReadStopCount StatementTiming
     SampleHistoryDescription Session SessionActionOutcome SessionActionTarget SessionResourceUsage SessionStatementContext
     CollectionTarget CollectionSubject NativeReadContext ObservationReadContext SourcePartition DeliveryBacklog DeliveryEntry DeliveryPhase DeliveryTimes QuarantineCounts
     OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState

@@ -86,7 +86,7 @@ pub mod read_metrics;
 mod read_statements;
 pub use read_statements::{
     MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES, ReadQueryMetrics, ReadStopCount,
-    valid_read_templates,
+    StatementTiming, valid_read_templates,
 };
 mod read_fingerprint;
 mod recorded_statement;

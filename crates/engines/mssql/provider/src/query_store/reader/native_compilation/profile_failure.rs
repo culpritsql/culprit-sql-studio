@@ -108,6 +108,7 @@ mod tests {
             rows_decoded: culprit_model::Counter::new(0),
             charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 0.5,
+            slowest: None,
         };
         let metrics = ClientReadMetrics {
             connection_work: None,

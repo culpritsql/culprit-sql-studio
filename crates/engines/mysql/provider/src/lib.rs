@@ -477,7 +477,7 @@ async fn read_result_tracked(
     let mut rows: Vec<Vec<Json>> = Vec::new();
     let mut budget = culprit_model::limits::ResultBudget::new(limit);
     while let Some(row) = result.next().await? {
-        progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        progress.row_arrived();
         let values = rows::decode_values(row.unwrap());
         let charged = rows::decoded_value_bytes(&values);
         progress.bytes.fetch_add(charged as u64, std::sync::atomic::Ordering::Relaxed);

@@ -482,6 +482,7 @@ mod tests {
                 rows_decoded: culprit_model::Counter::new(1),
                 charged_value_bytes: culprit_model::Counter::new(16),
                 client_elapsed_ms: 2.0,
+                slowest: None,
             }],
         };
         let base = |session: Option<SourceSessionWork>| Phase {

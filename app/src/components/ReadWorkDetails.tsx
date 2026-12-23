@@ -1,6 +1,7 @@
 import type { ReadQueryMetrics } from "../gen/ReadQueryMetrics";
 import type { SourceConnectionExplanation } from "../gen/SourceConnectionExplanation";
 import type { SourceNativeIntervalExplanation } from "../gen/SourceNativeIntervalExplanation";
+import type { StatementTiming } from "../gen/StatementTiming";
 import { digits, duration } from "../lib/format";
 import { t } from "../lib/i18n";
 /** Shared numerical leaves only. Each caller retains its own current or historical scope. */
@@ -34,6 +35,15 @@ export function NativeReadDetails({ report }: { report: SourceNativeIntervalExpl
     </details>
   );
 }
+/** A statement that finished without a row has nothing to add to the time that is already shown. */
+function slowest({ first_row_ms: first, last_row_ms: last }: StatementTiming) {
+  if (first === null) {
+    return last === null ? t("view.source_overhead.cli.slowest_without_rows") : null;
+  }
+  return last === null
+    ? t("view.source_overhead.cli.slowest_unfinished", { first: duration(first) })
+    : t("view.source_overhead.cli.slowest", { first: duration(first), last: duration(last) });
+}
 export function ReadTemplateValues({ templates, order }: { templates: readonly ReadQueryMetrics[]; order: number[] }) {
   return (
     <>
@@ -59,6 +69,7 @@ export function ReadTemplateValues({ templates, order }: { templates: readonly R
                   unconfirmed: digits(String(metric.unconfirmed_cancellations)),
                 })}
               </p>
+              {metric.slowest && <p>{slowest(metric.slowest)}</p>}
             </div>
           )
         );

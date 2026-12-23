@@ -387,7 +387,7 @@ async fn read_scripted(
                 return Err(ReadError::Stopped(CollectionStop::Cancelled));
             }
             budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
-            progress.rows.fetch_add(1, Ordering::Relaxed);
+            progress.row_arrived();
             let row_bytes = row.value_bytes();
             progress.bytes.fetch_add(row_bytes as u64, Ordering::Relaxed);
             if let Some(admission) = &admission {

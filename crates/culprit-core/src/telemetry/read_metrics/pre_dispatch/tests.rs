@@ -240,6 +240,7 @@ fn any_dispatched_active_or_untracked_read_work_withholds_the_proof() {
         rows_decoded: culprit_model::Counter::new(0),
         charged_value_bytes: culprit_model::Counter::new(0),
         client_elapsed_ms: 0.0,
+        slowest: None,
     });
     dispatched.connection_work = failed_roster(1).connection_work;
     assert!(dispatched.is_valid());

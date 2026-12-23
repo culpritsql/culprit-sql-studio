@@ -23,6 +23,7 @@ fn summary() -> ProviderAcquisitionSummary {
         rows_decoded: culprit_model::Counter::new(0),
         charged_value_bytes: culprit_model::Counter::new(0),
         client_elapsed_ms: 2.0,
+        slowest: None,
     };
     let work = ReadWorkSummary {
         connection_work: None,

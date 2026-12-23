@@ -26,6 +26,7 @@ fn single_stop(reason: CollectionStop) -> ReadWorkMetrics {
             rows_decoded: culprit_model::Counter::new(0),
             charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 1.0,
+            slowest: None,
         }],
         native_session_work: None,
     }
@@ -57,6 +58,7 @@ fn aggregate() -> ReadWorkMetrics {
             rows_decoded: culprit_model::Counter::new(0),
             charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 8.0,
+            slowest: None,
         }],
         native_session_work: None,
     }

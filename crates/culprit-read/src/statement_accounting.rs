@@ -6,7 +6,7 @@ use culprit_model::{
 };
 use culprit_protocol::{
     CollectionStop, MAX_READ_TEMPLATE_PREVIEW_BYTES, MAX_READ_TEMPLATE_TEXT_BYTES, MAX_READ_TEMPLATES,
-    ReadQueryMetrics, ReadStopCount, read_metrics::ClientReadMetrics,
+    ReadQueryMetrics, ReadStopCount, StatementTiming, read_metrics::ClientReadMetrics,
 };
 use std::{
     collections::BTreeMap,
@@ -19,6 +19,7 @@ const UNAVAILABLE_PREVIEW_ALLOWANCE: usize = 128;
 struct State {
     active: u32,
     untracked: u32,
+    shortest: Option<Duration>,
     templates: BTreeMap<String, Accumulator>,
 }
 struct Accumulator {
@@ -32,6 +33,7 @@ struct Accumulator {
     rows: u64,
     bytes: u64,
     elapsed_ms: f64,
+    slowest: Option<(Duration, StatementTiming)>,
 }
 #[derive(Clone)]
 pub struct ReadMetricsRecorder {
@@ -73,6 +75,7 @@ impl ReadMetricsRecorder {
                     rows: 0,
                     bytes: 0,
                     elapsed_ms: 0.0,
+                    slowest: None,
                 },
             );
         }
@@ -81,6 +84,10 @@ impl ReadMetricsRecorder {
     pub fn finish(&self, id: Option<&str>, elapsed: Duration, progress: &ReadProgress, outcome: &ReadTaskOutcome) {
         let Ok(mut state) = self.state.lock() else { return };
         state.active = state.active.saturating_sub(1);
+        let round_trip = state.shortest;
+        if !outcome.failed {
+            state.shortest = Some(round_trip.map_or(elapsed, |shortest| shortest.min(elapsed)));
+        }
         let Some(metric) = id.and_then(|id| state.templates.get_mut(id)) else { return };
         metric.completed = metric.completed.saturating_add(1);
         metric.failures = metric.failures.saturating_add(u32::from(outcome.failed));
@@ -95,7 +102,16 @@ impl ReadMetricsRecorder {
         }
         metric.rows = metric.rows.saturating_add(progress.rows.load(Ordering::Relaxed));
         metric.bytes = metric.bytes.saturating_add(progress.bytes.load(Ordering::Relaxed));
-        metric.elapsed_ms += elapsed.as_secs_f64() * 1000.0;
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        metric.elapsed_ms += ms(elapsed);
+        if metric.slowest.is_none_or(|(before, _)| elapsed > before) {
+            let timing = StatementTiming {
+                first_row_ms: progress.first_row().map(|first| ms(first.min(elapsed))),
+                last_row_ms: progress.drained.load(Ordering::Relaxed).then(|| ms(elapsed)),
+                round_trip_ms: round_trip.map(ms),
+            };
+            metric.slowest = Some((elapsed, timing));
+        }
     }
     pub fn snapshot(&self) -> Option<ClientReadMetrics> {
         let state = self.state.lock().ok()?;
@@ -126,6 +142,7 @@ impl ReadMetricsRecorder {
                     rows_decoded: culprit_model::Counter::new(value.rows),
                     charged_value_bytes: culprit_model::Counter::new(value.bytes),
                     client_elapsed_ms: value.elapsed_ms,
+                    slowest: value.slowest.map(|(_, timing)| timing),
                 }
             })
             .collect();

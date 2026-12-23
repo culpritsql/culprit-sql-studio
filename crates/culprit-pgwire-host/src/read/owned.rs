@@ -200,7 +200,7 @@ async fn drain_messages(
                         continue;
                     }
                 };
-                progress.counters.rows.fetch_add(1, Ordering::Relaxed);
+                progress.counters.row_arrived();
                 progress.counters.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
                 let retained = match budget.row_started().and_then(|_| budget.charge_values(bytes)) {
                     Ok(()) => output.push(row, bytes).await,

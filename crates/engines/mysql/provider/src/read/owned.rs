@@ -539,7 +539,7 @@ pub(super) async fn drain<P: Protocol>(
         let retained = match crate::rows::decode_row(row) {
             Ok(row) => {
                 let bytes = row.decoded_value_bytes();
-                progress.rows.fetch_add(1, Ordering::Relaxed);
+                progress.row_arrived();
                 progress.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
                 match budget.row_started().and_then(|_| budget.charge_values(bytes)) {
                     Ok(()) => output.push(row, bytes).await,

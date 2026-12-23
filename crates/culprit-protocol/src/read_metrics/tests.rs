@@ -1,6 +1,6 @@
 //! Qualification and disclosure of measured client work independent of native session evidence.
 use super::{client_cost_fits, restrict_read_templates};
-use crate::{CollectionStop, ReadQueryMetrics, ReadStopCount};
+use crate::{CollectionStop, ReadQueryMetrics, ReadStopCount, StatementTiming};
 use culprit_model::plan::{DefinitionPayload, PayloadUnavailable, digest};
 
 fn sample_metric(sql_tag: &str, statement: DefinitionPayload) -> ReadQueryMetrics {
@@ -16,6 +16,7 @@ fn sample_metric(sql_tag: &str, statement: DefinitionPayload) -> ReadQueryMetric
         rows_decoded: culprit_model::Counter::new(42),
         charged_value_bytes: culprit_model::Counter::new(1024),
         client_elapsed_ms: 12.5,
+        slowest: None,
     }
 }
 
@@ -101,4 +102,20 @@ fn cost_accepts_only_positive_settled_work_within_both_limits() {
     measured[0] = metric("first");
     measured[0].unconfirmed_cancellations = 1;
     assert!(!accepts(0, 0, &measured));
+}
+
+#[test]
+fn a_last_row_never_comes_before_the_first_and_a_time_is_never_negative() {
+    let timing = |first_row_ms, last_row_ms| StatementTiming { first_row_ms, last_row_ms, round_trip_ms: Some(0.5) };
+    for (first, last, valid) in [
+        (None, None, true),
+        (Some(900.0), None, true),
+        (None, Some(3.0), true),
+        (Some(3.0), Some(3.0), true),
+        (Some(3.1), Some(3.0), false),
+        (Some(-1.0), None, false),
+        (None, Some(f64::NAN), false),
+    ] {
+        assert_eq!(timing(first, last).is_valid(), valid, "{first:?} {last:?}");
+    }
 }

@@ -121,6 +121,7 @@ mod tests {
             rows_decoded: culprit_model::Counter::new(2),
             charged_value_bytes: culprit_model::Counter::new(32),
             client_elapsed_ms: 1.5,
+            slowest: None,
         };
         let settled = ReadWorkMetrics::from(SourceReadMetrics {
             client: ClientReadMetrics {

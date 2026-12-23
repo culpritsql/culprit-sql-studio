@@ -276,6 +276,7 @@ async fn sampled_native_coverage_is_allowed_but_a_failed_or_stopped_source_read_
             rows_decoded: culprit_model::Counter::new(1),
             charged_value_bytes: culprit_model::Counter::new(1),
             client_elapsed_ms: 1.0,
+            slowest: None,
         }],
     };
     assert!(metrics.is_valid());

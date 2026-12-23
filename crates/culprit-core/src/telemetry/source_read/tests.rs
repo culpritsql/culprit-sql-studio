@@ -595,6 +595,7 @@ fn recipe(original: &Original) -> (RecipeDescriptor, culprit_model::ComponentVer
                 rows_decoded: culprit_model::Counter::new(1),
                 charged_value_bytes: culprit_model::Counter::new(100),
                 client_elapsed_ms: 1.0,
+                slowest: None,
             }],
         },
     };

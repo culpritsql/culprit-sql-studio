@@ -737,7 +737,7 @@ async fn read(
                 }
                 budget.row_started().map_err(|error| ReadError::Stopped(CollectionStop::from_error(&error)))?;
                 let row = crate::value::from_tds(&row);
-                progress.rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                progress.row_arrived();
                 let row_bytes = row.value_bytes();
                 progress.bytes.fetch_add(row_bytes as u64, std::sync::atomic::Ordering::Relaxed);
                 if let Some(admission) = &admission {

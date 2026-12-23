@@ -419,6 +419,7 @@ fn export_protocol_declarations() {
     ReadConnectionWork::export(&config).unwrap();
     ReadQueryMetrics::export(&config).unwrap();
     ReadStopCount::export(&config).unwrap();
+    StatementTiming::export(&config).unwrap();
     connection::ConnectionSpec::export(&config).unwrap();
     connection::SshConfig::export(&config).unwrap();
     connection::ConnectionSecurity::export(&config).unwrap();

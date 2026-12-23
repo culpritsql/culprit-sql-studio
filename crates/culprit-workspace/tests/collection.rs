@@ -332,6 +332,7 @@ impl CaptureSource<BuiltinCaptureFiles> for TestSource {
                     rows_decoded: Counter::new(1),
                     charged_value_bytes: Counter::new(16),
                     client_elapsed_ms: 1.0,
+                    slowest: None,
                 }],
             });
         }

@@ -71,7 +71,7 @@ impl<'a, C: Borrow<Connection>> CatalogReader<'a, C> {
                     values.push(value);
                 }
                 self.rows += 1;
-                progress.rows.fetch_add(1, Ordering::Relaxed);
+                progress.row_arrived();
                 if self.rows > self.budget.max_snapshot_rows as usize {
                     return Err(CollectionStop::RowLimit.error());
                 }

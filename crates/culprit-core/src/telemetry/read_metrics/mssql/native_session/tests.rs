@@ -147,6 +147,7 @@ fn public_summary_retains_an_opaque_original_proof_receipt_and_no_private_identi
             rows_decoded: culprit_model::Counter::new(1),
             charged_value_bytes: culprit_model::Counter::new(9_007_199_254_740_993),
             client_elapsed_ms: 2.0,
+            slowest: None,
         }],
         native_session_work: Some(Box::new(native.clone())),
     };

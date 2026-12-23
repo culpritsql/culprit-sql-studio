@@ -56,7 +56,7 @@ impl ScriptedSession {
             let bytes = row.value_bytes();
             self.admission.charge(bytes).map_err(ReadError::Stopped)?;
             let (_, progress) = self.pending.as_ref().unwrap();
-            progress.rows.fetch_add(1, Ordering::Relaxed);
+            progress.row_arrived();
             progress.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
         }
         Ok(())

@@ -16,6 +16,7 @@ pub fn source_overhead_read_metrics() -> ReadWorkMetrics {
     );
     let progress = ReadProgress::default();
     progress.rows.store(u64::MAX, Ordering::Relaxed);
+    progress.drained.store(true, Ordering::Relaxed);
     progress.bytes.store(9_007_199_254_740_993, Ordering::Relaxed);
     for index in 0..SOURCE_OVERHEAD_QUERY_COUNT {
         let id = recorder

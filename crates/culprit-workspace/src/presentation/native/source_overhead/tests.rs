@@ -2,7 +2,7 @@ use super::*;
 use culprit_core::SourceOverheadEvidence;
 use culprit_model::t;
 use culprit_model::{CaptureIdentity, error_detail::CollectionStop};
-use culprit_protocol::CollectionStatus;
+use culprit_protocol::{CollectionStatus, StatementTiming};
 
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
@@ -50,6 +50,21 @@ fn text_shows_only_top_five_template_ids_with_exact_counts_and_all_limits() {
             .iter()
             .all(|metric| metric["statement"]["text"].is_null())
     );
+}
+
+#[test]
+fn the_slowest_statement_says_how_long_it_took_to_its_first_row_and_whether_it_finished() {
+    let text = |first_row_ms, last_row_ms| {
+        let mut input = evidence();
+        for metric in &mut input.read_metrics.as_mut().unwrap().templates {
+            metric.slowest = Some(StatementTiming { first_row_ms, last_row_ms, round_trip_ms: None });
+        }
+        source_overhead(&culprit_core::analysis::source_overhead::explain(&input).unwrap())
+    };
+    assert!(text(Some(900.0), Some(950.0)).contains("Slowest statement: 900 ms to its first row, 950 ms to its last."));
+    assert!(text(Some(900.0), None).contains("Slowest statement: 900 ms to its first row. It didn’t finish."));
+    assert!(text(None, None).contains("Slowest statement: it didn’t finish and returned no row."));
+    assert!(!text(None, Some(950.0)).contains("Slowest statement"));
 }
 
 #[test]

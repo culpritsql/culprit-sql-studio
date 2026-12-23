@@ -152,6 +152,7 @@ fn scenario() -> Scenario {
                 rows_decoded: culprit_model::Counter::new(2),
                 charged_value_bytes: culprit_model::Counter::new(4096),
                 client_elapsed_ms: 1.25,
+                slowest: None,
             }],
         },
     };

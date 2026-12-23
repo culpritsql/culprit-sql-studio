@@ -2,6 +2,7 @@
 import type { Counter } from "./Counter";
 import type { DefinitionPayload } from "./DefinitionPayload";
 import type { ReadStopCount } from "./ReadStopCount";
+import type { StatementTiming } from "./StatementTiming";
 
 export type ReadQueryMetrics = { template_id: string, statement: DefinitionPayload, completed_tasks: number, failures: number, timeouts: number, cancellations: number, unconfirmed_cancellations: number, 
 /**
@@ -15,4 +16,8 @@ charged_value_bytes: Counter,
 /**
  * Includes transport and decoding after connection acquisition; it does not measure database CPU.
  */
-client_elapsed_ms: number, };
+client_elapsed_ms: number, 
+/**
+ * Of the statement that took the longest, also when it was stopped.
+ */
+slowest?: StatementTiming, };

@@ -43,6 +43,7 @@ fn original() -> CapturedSourceAcquisition {
                 rows_decoded: culprit_model::Counter::new(9_007_199_254_740_993),
                 charged_value_bytes: culprit_model::Counter::new(18_446_744_073_709_551_615),
                 client_elapsed_ms: ROUNDTRIP_ELAPSED_MS,
+                slowest: None,
             }],
         }),
     };

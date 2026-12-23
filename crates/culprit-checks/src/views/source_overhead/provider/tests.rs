@@ -92,6 +92,7 @@ fn summary(separate: bool, complete: bool) -> ProviderAcquisitionSummary<NoSessi
         rows_decoded: culprit_model::Counter::new(0),
         charged_value_bytes: culprit_model::Counter::new(0),
         client_elapsed_ms: 2.0,
+        slowest: None,
     });
     let (setup_accounting, setup_queries, setup_work) = if separate {
         (ProviderSetupAccounting::Separate, Some(1), Some(empty_work()))
