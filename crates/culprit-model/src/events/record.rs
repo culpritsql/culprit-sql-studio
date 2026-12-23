@@ -277,8 +277,8 @@ impl<Identity> TimelineEvent for ChangeEvent<Identity> {
     fn until(&self) -> Option<&str> {
         self.until.as_deref()
     }
-    fn title_text(&self) -> &str {
-        self.title.text()
+    fn title(&self) -> &LocalizedText {
+        &self.title
     }
     fn table(&self) -> Option<&EventTable> {
         self.table.as_ref()

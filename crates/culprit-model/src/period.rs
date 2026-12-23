@@ -1,4 +1,5 @@
 //! Independent measurements for one execution period.
+use crate::i18n::ReportText;
 use crate::workload::TimelineSource;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -84,7 +85,7 @@ pub struct QueryPeriods {
     pub plans: Vec<PlanPeriods>,
     /// Why a missing period can't be read as "didn't run" (sources that only track their heaviest queries). With a
     /// reason, a query seen in one period only is not comparable rather than new or stopped.
-    pub untracked: Option<String>,
+    pub untracked: Option<ReportText>,
 }
 
 /// Everything a source measured for a comparison.
@@ -101,13 +102,13 @@ pub struct PeriodData {
     /// may simply not have been recorded, so it is "not comparable" rather than "new".
     pub baseline_coverage: f64,
     pub queries: Vec<QueryPeriods>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
     /// Why the source can't compare these periods at all (too few scans, no data inside them), when it can't.
     #[serde(default)]
-    pub unavailable: Option<String>,
+    pub unavailable: Option<ReportText>,
     /// How the periods follow Culprit's own scans, where they do.
     #[serde(default)]
-    pub periods_from_scans: Option<String>,
+    pub periods_from_scans: Option<ReportText>,
 }
 
 /// UTC seconds at the comparison clock's recorded millisecond precision.

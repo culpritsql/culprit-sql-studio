@@ -188,7 +188,7 @@ fn query_periods<P, C, R, W>(
             ..Default::default()
         };
         if earlier.is_none() || later.is_none() {
-            query.untracked = Some(culprit_model::t!("core.changes.reason.native_intervals"));
+            query.untracked = Some(culprit_model::message!("core.changes.reason.native_intervals").into());
             gaps.push(CollectedComparisonGap::QueryMissingFromPeriod { query_id: id.into() });
         }
         if let Some((before, after)) = earlier.zip(later) {

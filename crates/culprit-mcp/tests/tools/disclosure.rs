@@ -1945,7 +1945,7 @@ impl ProviderReads for CanarySweepProvider {
                 recent: Some(PeriodStats::measured(100.0, 8000.0)),
                 ..Default::default()
             }],
-            notes: vec!["CANARY_ENGINE_ERR_CHANGES_NOTE_3319".into()],
+            notes: vec![culprit_model::i18n::ReportText::display_only("CANARY_ENGINE_ERR_CHANGES_NOTE_3319")],
             unavailable: None,
             periods_from_scans: None,
         }))

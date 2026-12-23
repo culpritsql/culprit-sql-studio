@@ -561,9 +561,8 @@ pub fn changes(
     if let Some(id) = population {
         *id = mask_native_identity(id, SensitiveKind::NativeIdentity, policy, masker);
     }
-    mask_string(summary, policy);
-    mask_strings(notes, policy);
-    mask_opt_string(periods_from_scans, policy);
+    let share = |text: &mut culprit_model::i18n::ReportText| *text = policy.report_text(text);
+    [&mut *summary].into_iter().chain(notes).chain(periods_from_scans).for_each(share);
 
     for query in queries {
         let culprit_model::changes::QueryChange {
@@ -594,12 +593,11 @@ pub fn changes(
             withhold_invalid_instant_opt(at);
             mask_opt_string(what, policy);
         }
-        mask_string(headline, policy);
-        mask_opt_string(reason, policy);
+        [&mut *headline].into_iter().chain(reason).for_each(share);
         for culprit_model::events::EventLink { event, why, strong } in context {
             public(strong);
             *event = masker.mask_if(policy, SensitiveKind::NativeIdentity, event);
-            mask_string(why, policy);
+            share(why);
         }
     }
 
@@ -816,6 +814,7 @@ fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, 
 #[cfg(test)]
 mod tests {
     use crate::reports::mssql::QueryStoreStatementExplanation;
+    use culprit_model::i18n::ReportText;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
 
     use super::*;
@@ -971,7 +970,7 @@ mod tests {
             baseline_coverage: 1.0,
             min_executions: 1.0,
             threshold: 1.5,
-            summary: String::new(),
+            summary: ReportText::display_only(""),
             queries: vec![culprit_model::changes::QueryChange {
                 query_id: "q".into(),
                 text: "SELECT 1".into(),
@@ -987,7 +986,7 @@ mod tests {
                     ..Default::default()
                 }),
                 same_plan: false,
-                headline: String::new(),
+                headline: ReportText::display_only(""),
                 reason: None,
                 context: Vec::new(),
             }],
@@ -1152,7 +1151,7 @@ mod tests {
             baseline_coverage: 1.0,
             min_executions: 1.0,
             threshold: 1.5,
-            summary: "CANARY_CHANGES_SUMMARY".into(),
+            summary: ReportText::display_only("CANARY_CHANGES_SUMMARY"),
             queries: vec![culprit_model::changes::QueryChange {
                 query_id: "q".into(),
                 text: sql.into(),
@@ -1165,7 +1164,7 @@ mod tests {
                 recent_share: 0.0,
                 plan_switch: None,
                 same_plan: false,
-                headline: String::new(),
+                headline: ReportText::display_only(""),
                 reason: None,
                 context: Vec::new(),
             }],

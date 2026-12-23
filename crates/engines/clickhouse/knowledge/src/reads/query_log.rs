@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_model::{
     Result,
+    i18n::ReportText,
     period::{Period, PeriodStats},
     plan::{DefinitionPayload, PayloadUnavailable},
     workload::{HistoryWording, QueryTrend, Timeline, TimelineSource, Workload},
@@ -101,7 +102,7 @@ impl WorkloadLog {
         recent: &Period,
         endpoint_labels: &str,
     ) -> Result<ComparedPeriods> {
-        let limitation = (HISTORY_WORDING.incomplete)();
+        let limitation = ReportText::worded(HISTORY_WORDING.incomplete);
         let mut queries = BTreeMap::<String, FamilyPeriods>::new();
         let mut totals = [PeriodStats::default(), PeriodStats::default()];
         for (index, period) in [baseline, recent].into_iter().enumerate() {
@@ -150,7 +151,7 @@ fn period_window(period: &Period) -> Result<Window> {
 
 pub struct ComparedPeriods {
     pub source: TimelineSource,
-    pub limitation: String,
+    pub limitation: ReportText,
     pub baseline_total: PeriodStats,
     pub recent_total: PeriodStats,
     pub queries: Vec<FamilyPeriods>,

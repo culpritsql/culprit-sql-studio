@@ -16,6 +16,7 @@ use culprit_model::{
     Engine, OwnerVisitor,
     engine_access::EngineAccess,
     error::{Error, ErrorCode, Result},
+    i18n::ReportText,
     t,
 };
 
@@ -143,7 +144,7 @@ impl Timeline<'_> {
                                     "engine.events.database_events_unavailable",
                                     error = error.summary_message()
                                 )
-                                .render(),
+                                .into(),
                             );
                             Vec::new()
                         }
@@ -174,7 +175,7 @@ impl Timeline<'_> {
                 let data = periods::compare_scans(counters, latest_counters.as_ref(), &compare_request, now)?;
                 let mut comparison = changes::compare_in(&report_name, engine, data, &options);
                 if let Some(message) = history.counts().diagnostic() {
-                    comparison.notes.push(message.render());
+                    comparison.notes.push(message.into());
                 }
                 Ok(comparison)
             })
@@ -214,7 +215,7 @@ impl Timeline<'_> {
         engine: Engine,
         metrics: MetricsRequest,
         cloud: Option<bool>,
-        notes: &mut Vec<String>,
+        notes: &mut Vec<ReportText>,
     ) -> Result<Vec<culprit_core::ChangeEvent>> {
         let MetricsRequest { start, end, .. } = metrics;
         self.connections.require_current_route(route)?;
@@ -236,7 +237,7 @@ impl Timeline<'_> {
             Err(error) => {
                 notes.push(
                     culprit_model::message!("engine.events.saved_events_unavailable", error = error.summary_message())
-                        .render(),
+                        .into(),
                 );
                 Vec::new()
             }
@@ -254,7 +255,7 @@ impl Timeline<'_> {
             .await
             {
                 Ok(signals) => events.extend(culprit_model::cloud::signal_events(&signals)),
-                Err(error) => notes.push(cloud::unavailable(&error).render()),
+                Err(error) => notes.push(cloud::unavailable(&error).into()),
             }
         }
         Ok(events)

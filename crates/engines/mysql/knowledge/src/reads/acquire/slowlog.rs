@@ -10,7 +10,7 @@ use crate::reads::session::Value;
 use culprit_model::format::iso_from_epoch as iso;
 use culprit_model::period::{Period, PeriodData, PeriodStats, QueryPeriods, epoch, sql_timestamp};
 use culprit_model::{
-    Result, t,
+    Result, message,
     waits::{WaitClass, WaitStat},
     workload::{QueryStat, QueryTrend, Spread, Timeline, TimelineSource, Workload},
 };
@@ -494,7 +494,7 @@ pub fn periods(
     let since = logged_since.unwrap_or(b0);
     data.baseline_coverage = if b1 > b0 { ((b1 - since.max(b0)) / (b1 - b0)).clamp(0.0, 1.0) } else { 0.0 };
     data.queries = by_key.into_values().collect();
-    data.notes.push(t!("provider.mysql.slow_log.periods"));
+    data.notes.push(message!("provider.mysql.slow_log.periods").into());
     data
 }
 

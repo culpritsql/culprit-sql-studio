@@ -137,7 +137,7 @@ impl Out {
         self.line(self.paint(DIM, &periods));
         self.line(format_args!("{}\n", c.summary));
         // A note the summary already says (why there's nothing to compare) isn't repeated.
-        let notes: Vec<&String> =
+        let notes: Vec<_> =
             c.periods_from_scans.iter().chain(c.notes.iter().filter(|n| !c.summary.contains(n.as_str()))).collect();
         for note in &notes {
             self.line(self.paint(DIM, note));

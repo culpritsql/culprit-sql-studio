@@ -6,7 +6,7 @@ use std::borrow::Borrow;
 use std::ops::Deref;
 use ts_rs::TS;
 
-#[derive(Clone, Debug, TS, crate::EngineOwners)]
+#[derive(Clone, TS, crate::EngineOwners)]
 #[engine_owners(api = crate, generic_id)]
 #[ts(export, type = "string")]
 pub struct ReportText(LocalizedText);
@@ -112,6 +112,13 @@ impl Borrow<str> for ReportText {
 impl AsRef<str> for ReportText {
     fn as_ref(&self) -> &str {
         self.as_str()
+    }
+}
+
+/// The words, as in every output. Two texts that read the same are equal.
+impl std::fmt::Debug for ReportText {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), out)
     }
 }
 

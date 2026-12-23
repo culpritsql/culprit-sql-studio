@@ -11,9 +11,10 @@ use ts_rs::TS;
 
 use crate::events::EventLink;
 use crate::format::{self, digits, iso_from_epoch};
+use crate::i18n::ReportText;
 pub use crate::period::{Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch, sql_timestamp};
 use crate::workload::{HistoryWording, TimelineSource};
-use crate::{Error, NativeIdentity, Result, t};
+use crate::{Error, NativeIdentity, Result, message, t};
 
 /// Which two periods to compare. Everything is optional: by default the recent period is the last half of the
 /// history (at most a day) and the baseline is the same length right before it.
@@ -217,9 +218,11 @@ pub struct QueryChange {
     pub plan_switch: Option<PlanSwitch>,
     /// The plan stayed the same in both periods (only said when the source keeps plan history).
     pub same_plan: bool,
-    pub headline: String,
+    #[ts(as = "String")]
+    pub headline: ReportText,
     /// Why it couldn't be compared, when it couldn't.
-    pub reason: Option<String>,
+    #[ts(as = "Option<String>")]
+    pub reason: Option<ReportText>,
     /// Changes around then that may explain it (a dropped index on a table it reads, a deploy, throttling), likeliest
     /// first; ids point into `Changes::events`.
     pub context: Vec<EventLink>,
@@ -301,17 +304,19 @@ pub struct Changes<Identity> {
     /// How much slower or faster (×) counts as a change.
     pub threshold: f64,
     /// One or two sentences about the whole workload.
-    pub summary: String,
+    #[ts(as = "String")]
+    pub summary: ReportText,
     /// Changed, new, stopped and not comparable queries, most important first within each status.
     pub queries: Vec<QueryChange>,
     /// Queries that ran about the same in both periods (the heaviest few are listed in `queries`).
     pub unchanged: usize,
-    pub notes: Vec<String>,
+    #[ts(as = "Vec<String>")]
+    pub notes: Vec<ReportText>,
     /// How the periods follow Culprit's own scans ("Periods follow Culprit's scans: 3 scans between …"), where they
     /// do: a note for the surfaces that don't show the periods' scans themselves, said before the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub periods_from_scans: Option<String>,
+    #[ts(as = "Option<String>", optional)]
+    pub periods_from_scans: Option<ReportText>,
     /// What changed around the two periods (marks, schema, settings, restarts, throttling), oldest first.
     pub events: Vec<crate::events::ChangeEvent<Identity>>,
 }
@@ -346,20 +351,22 @@ pub fn compare_queries<Identity>(
     let mut notes = data.notes;
     // A comparison that couldn't be made has no coverage to describe: its reason leads the summary instead.
     if data.unavailable.is_none() && data.baseline_coverage < 0.999 && data.baseline.hours() > 0.0 {
-        let share = format::percent(data.baseline_coverage);
-        notes.push(match (wording, data.source) {
-            (Some(own), _) => (own.coverage)(&share),
-            (None, TimelineSource::Scans) => t!("core.changes.coverage.scans", share = share),
-            (None, TimelineSource::SlowLog) => t!("core.changes.coverage.slow_log", share = share),
-            (None, _) => t!("core.changes.coverage.native_intervals", share = share),
-        });
+        notes.push(ReportText::worded(|| {
+            let share = format::percent(data.baseline_coverage);
+            match (wording, data.source) {
+                (Some(own), _) => (own.coverage)(&share),
+                (None, TimelineSource::Scans) => t!("core.changes.coverage.scans", share = share),
+                (None, TimelineSource::SlowLog) => t!("core.changes.coverage.slow_log", share = share),
+                (None, _) => t!("core.changes.coverage.native_intervals", share = share),
+            }
+        }));
     }
     let workload = WorkloadChange::between(&data.baseline, &data.baseline_total, &data.recent, &data.recent_total);
     // A comparison that couldn't be made says so first, rather than "no queries ran".
-    let summary = match &data.unavailable {
-        Some(why) => [t!("core.changes.unavailable"), why.clone()].join(" "),
+    let summary = ReportText::worded(|| match &data.unavailable {
+        Some(why) => [t!("core.changes.unavailable"), why.message().render()].join(" "),
         None => summarize(&judged, workload, &data.baseline, &data.recent, &data.baseline_total, &data.recent_total),
-    };
+    });
     Changes {
         connection: connection.into(),
         engine: engine.id(),
@@ -418,12 +425,14 @@ fn judge(
     };
     let (plan_switch, same_plan) = plan_switch(&q.plans);
     let reason = match status {
-        ChangeStatus::NotComparable if unknown => Some(t!("core.changes.reason.no_data")),
-        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| match (wording, source) {
-            (Some(own), _) => (own.incomplete)(),
-            (None, TimelineSource::Scans) => t!("core.changes.reason.scans"),
-            (None, TimelineSource::SlowLog) => t!("core.changes.reason.slow_log"),
-            (None, _) => t!("core.changes.reason.native_intervals"),
+        ChangeStatus::NotComparable if unknown => Some(message!("core.changes.reason.no_data").into()),
+        ChangeStatus::NotComparable => Some(q.untracked.clone().unwrap_or_else(|| {
+            ReportText::worded(|| match (wording, source) {
+                (Some(own), _) => (own.incomplete)(),
+                (None, TimelineSource::Scans) => t!("core.changes.reason.scans"),
+                (None, TimelineSource::SlowLog) => t!("core.changes.reason.slow_log"),
+                (None, _) => t!("core.changes.reason.native_intervals"),
+            })
         })),
         _ => None,
     };
@@ -439,11 +448,11 @@ fn judge(
         recent_share,
         plan_switch,
         same_plan,
-        headline: String::new(),
+        headline: ReportText::display_only(""),
         reason,
         context: Vec::new(),
     };
-    change.headline = headline(&change, wording, source, min);
+    change.describe(wording, source, min);
     Some(change)
 }
 
@@ -527,6 +536,13 @@ fn share(part: f64, whole: f64) -> f64 {
 pub fn times(ratio: f64) -> String {
     let n = if ratio >= 10.0 { format!("{ratio:.0}") } else { format!("{ratio:.1}") };
     t!("common.factor", n = digits(n))
+}
+
+impl QueryChange {
+    /// Say in one line what changed, with the plan switch as it is known by now.
+    pub fn describe(&mut self, wording: Option<HistoryWording>, source: TimelineSource, min: f64) {
+        self.headline = ReportText::worded(|| headline(self, wording, source, min));
+    }
 }
 
 pub fn headline(c: &QueryChange, wording: Option<HistoryWording>, source: TimelineSource, min: f64) -> String {
@@ -620,7 +636,8 @@ pub fn headline(c: &QueryChange, wording: Option<HistoryWording>, source: Timeli
             min = count(min)
         ),
         (ChangeStatus::NotComparable, b, r) => {
-            let why = c.reason.clone().unwrap_or_else(|| t!("core.changes.reason.no_data"));
+            let no_data = || t!("core.changes.reason.no_data");
+            let why = c.reason.as_ref().map_or_else(no_data, |reason| reason.message().render());
             match (b.as_ref().and_then(|p| p.executions), r.as_ref().and_then(|p| p.executions)) {
                 (_, Some(runs)) => {
                     t!("core.changes.headline.not_comparable_recent", times = times_word(runs), why = why)
@@ -746,7 +763,9 @@ fn times_word(n: f64) -> String {
 /// "Tue 14:05 UTC".
 pub fn short_time(iso: &str) -> String {
     crate::parse_utc_instant(iso)
-        .map(|t| t!("core.changes.time.short", weekday = weekday(&t), time = t.format("%H:%M").to_string()))
+        .map(|t| {
+            t!("core.changes.time.short", weekday = weekday(&t), time = format::moment(&t.format("%H:%M").to_string()))
+        })
         .unwrap_or_else(|_| iso.to_string())
 }
 
@@ -774,7 +793,7 @@ pub fn dated_time(iso: &str) -> String {
                 weekday = weekday(&t),
                 month = month,
                 day = digits(t.day().to_string()),
-                time = t.format("%H:%M").to_string()
+                time = format::moment(&t.format("%H:%M").to_string())
             )
         })
         .unwrap_or_else(|_| iso.to_string())

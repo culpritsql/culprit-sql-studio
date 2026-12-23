@@ -190,7 +190,7 @@ fn query_periods(
         let (baseline, recent) = (before.get(&statement).cloned(), after.get(&statement).cloned());
         let untracked = (baseline.is_none() || recent.is_none()).then(|| {
             gaps.push(Gap::QueryMissingFromPeriod { query_id: id.into() });
-            t!("core.changes.reason.native_intervals")
+            culprit_model::message!("core.changes.reason.native_intervals").into()
         });
         output.push(QueryPeriods {
             query_id: id.into(),

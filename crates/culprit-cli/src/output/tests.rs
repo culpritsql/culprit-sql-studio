@@ -3,6 +3,7 @@ use culprit_model::presentation::section::Section;
 use culprit_model::{
     Environment,
     error::{Error, FailureClass, HttpFailure, StorageCode},
+    i18n::ReportText,
     t,
 };
 use culprit_workspace::presentation::mask::IdentityMasker;
@@ -2225,7 +2226,7 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
         baseline_coverage: 1.0,
         min_executions: 10.0,
         threshold: 1.5,
-        summary: "CANARY_CHANGES_SUMMARY".into(),
+        summary: ReportText::display_only("CANARY_CHANGES_SUMMARY"),
         queries: vec![QueryChange {
             query_id: "q-42".into(),
             text: "SELECT * FROM shop.orders WHERE token = N'CANARY_CHANGES_SQL_SECRET'".into(),
@@ -2245,13 +2246,17 @@ fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
                 what: Some("CANARY_PLAN_SWITCH_WHAT".into()),
             }),
             same_plan: false,
-            headline: "CANARY_QUERY_HEADLINE".into(),
-            reason: Some("CANARY_QUERY_REASON".into()),
-            context: vec![EventLink { event: event.id.clone(), why: "CANARY_EVENT_LINK_WHY".into(), strong: true }],
+            headline: ReportText::display_only("CANARY_QUERY_HEADLINE"),
+            reason: Some(ReportText::display_only("CANARY_QUERY_REASON")),
+            context: vec![EventLink {
+                event: event.id.clone(),
+                why: ReportText::display_only("CANARY_EVENT_LINK_WHY"),
+                strong: true,
+            }],
         }],
         unchanged: 3,
-        notes: vec!["CANARY_CHANGES_NOTE".into()],
-        periods_from_scans: Some("CANARY_PERIODS_FROM_SCANS".into()),
+        notes: vec![ReportText::display_only("CANARY_CHANGES_NOTE")],
+        periods_from_scans: Some(ReportText::display_only("CANARY_PERIODS_FROM_SCANS")),
         events: vec![event],
     };
 

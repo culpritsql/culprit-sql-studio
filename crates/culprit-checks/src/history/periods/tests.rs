@@ -342,7 +342,12 @@ fn periods_and_their_notes_say_what_they_said() {
         ]
     );
     let untracked = |data: &PeriodData, id: &str| {
-        data.queries.iter().find(|q| q.query_id == id).and_then(|q| q.untracked.clone()).unwrap_or_default()
+        data.queries
+            .iter()
+            .find(|q| q.query_id == id)
+            .and_then(|q| q.untracked.as_ref())
+            .map(ToString::to_string)
+            .unwrap_or_default()
     };
     assert_eq!(
         untracked(&data, "b"),

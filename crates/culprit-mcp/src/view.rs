@@ -237,11 +237,11 @@ fn plan_insights_with(
                 // The record's `impact` can be a ranking weight. An agent gets only a measured share, under its own name.
                 "stated_share": stated_share(item),
                 "nodes": item.nodes,
-                "title": policy.opaque(&item.title),
-                "detail": policy.opaque(&item.detail),
-                "fix": policy.opaque(&item.fix),
+                "title": policy.report_text(&item.title),
+                "detail": policy.report_text(&item.detail),
+                "fix": policy.report_text(&item.fix),
                 "fix_sql": fix_sql,
-                "verify": policy.opaque(&item.verify),
+                "verify": policy.report_text(&item.verify),
             }))
         })
         .collect::<culprit_model::error::Result<Vec<_>>>()?;
@@ -249,7 +249,7 @@ fn plan_insights_with(
         "engine": plan.engine,
         "kind": plan.kind,
         "insights": insights,
-        "note": found.note.as_deref().map(|text| policy.opaque(text)),
+        "note": found.note.as_ref().map(|text| policy.report_text(text)),
         "tree": plan_tree_in(view, policy)?,
     });
     records::shorten(&mut answer, policy, STATEMENT);
@@ -265,7 +265,7 @@ pub fn prepared_plan(plan: &culprit_workspace::PreparedPlan, policy: SqlDisclosu
     let view = plan.view();
     let mut value = plan_with_insights(view, plan.insights(), policy)?;
     if let Some(note) = plan.acquisition_note() {
-        value["note"] = json!(plan_disclosure(view, policy).opaque(note));
+        value["note"] = json!(plan_disclosure(view, policy).report_text(note));
     }
     Ok(value)
 }
@@ -320,7 +320,7 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
             "rule": i.rule,
             "severity": i.severity,
             "nodes": i.nodes,
-            "title": policy.opaque(&i.title),
+            "title": policy.report_text(&i.title),
         })).collect::<Vec<_>>(),
         "engine": plan.engine,
         "kind": plan.kind,
@@ -626,7 +626,7 @@ pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: 
         "start": log.start,
         "end": log.end,
         "events": log.events.iter().map(|e| event(e, policy, masker)).collect::<Vec<_>>(),
-        "notes": log.notes.iter().map(|note| policy.opaque(note)).collect::<Vec<_>>(),
+        "notes": log.notes.iter().map(|note| policy.report_text(note)).collect::<Vec<_>>(),
     }))
 }
 

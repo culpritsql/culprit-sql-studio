@@ -8,7 +8,8 @@ use culprit_model::changes::{
 use culprit_model::{
     Result,
     format::{self, iso_from_epoch as iso},
-    t,
+    i18n::ReportText,
+    message, t,
     workload::TimelineSource,
 };
 
@@ -163,11 +164,10 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     let at = |p: &Period| (epoch(&p.start).unwrap_or(0.0), epoch(&p.end).unwrap_or(0.0));
     let ((b0, _), (r0, r1)) = (at(baseline), at(recent));
     if points.len() < 3 {
-        let why = format!(
-            "{} {}",
-            t!("engine.changes.too_few_scans", count = format::digits(points.len().to_string())),
-            t!("engine.changes.scan_again")
-        );
+        let why = ReportText::worded(|| {
+            let few = t!("engine.changes.too_few_scans", count = format::digits(points.len().to_string()));
+            [few, t!("engine.changes.scan_again")].join(" ")
+        });
         data.notes.push(why.clone());
         data.unavailable = Some(why);
         return data;
@@ -182,7 +182,7 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
         }
     }
     if !(start < mid && mid < end) {
-        let why = t!("engine.changes.outside_periods");
+        let why = ReportText::from(message!("engine.changes.outside_periods"));
         data.notes.push(why.clone());
         data.unavailable = Some(why);
         return data;
@@ -192,18 +192,20 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
     let wanted = (r0 - b0).max(1.0);
     data.baseline_coverage = ((points[mid].0 - points[start].0) / wanted).clamp(0.0, 1.0);
     let scans = end - start + 1;
-    data.periods_from_scans = Some(t!(
-        "engine.changes.periods_follow_scans",
-        n = scans,
-        count = format::digits(scans.to_string()),
-        from = culprit_model::changes::short_time(&iso(points[start].0)),
-        to = culprit_model::changes::short_time(&iso(points[end].0))
-    ));
+    data.periods_from_scans = Some(ReportText::worded(|| {
+        t!(
+            "engine.changes.periods_follow_scans",
+            n = scans,
+            count = format::digits(scans.to_string()),
+            from = culprit_model::changes::short_time(&iso(points[start].0)),
+            to = culprit_model::changes::short_time(&iso(points[end].0))
+        )
+    }));
 
     let before = span(&points, start, mid);
     let after = span(&points, mid, end);
     if before.unknown_steps + after.unknown_steps > 0 {
-        data.notes.push(t!("engine.changes.lower_bound"));
+        data.notes.push(message!("engine.changes.lower_bound").into());
     }
     data.baseline_total = PeriodStats::measured(before.executions, before.time_ms);
     data.recent_total = PeriodStats::measured(after.executions, after.time_ms);
@@ -222,9 +224,11 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
         let unknown_after = after.queries.get(&id).is_none_or(Option::is_none);
         let meta = latest_meta(&id, start, end);
         let untracked = match (&b, &r) {
-            (None, Some(_)) if unknown_before && baseline_empty => Some(t!("engine.changes.untracked.empty_before")),
-            (None, Some(_)) if unknown_before => Some(t!("engine.changes.untracked.not_tracked")),
-            (Some(_), None) if unknown_after => Some(t!("engine.changes.untracked.dropped_out")),
+            (None, Some(_)) if unknown_before && baseline_empty => {
+                Some(message!("engine.changes.untracked.empty_before"))
+            }
+            (None, Some(_)) if unknown_before => Some(message!("engine.changes.untracked.not_tracked")),
+            (Some(_), None) if unknown_after => Some(message!("engine.changes.untracked.dropped_out")),
             _ => None,
         };
         // A query the source says last ran before the recent period really stopped; one it says first ran after the
@@ -278,7 +282,7 @@ pub fn from_scans(history: &[Counters], baseline: &Period, recent: &Period) -> P
             baseline: b,
             recent: r,
             plans,
-            untracked,
+            untracked: untracked.map(ReportText::from),
         });
     }
     data

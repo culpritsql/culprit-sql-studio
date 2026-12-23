@@ -135,7 +135,8 @@ pub struct EventLog {
     pub end: String,
     pub events: Vec<culprit_core::ChangeEvent>,
     /// Why something is missing (cloud metrics unavailable, not signed in).
-    pub notes: Vec<String>,
+    #[ts(as = "Vec<String>")]
+    pub notes: Vec<culprit_model::i18n::ReportText>,
 }
 
 /// What the UI and CLI send to save a connection. `input` is anything `connstr::parse` understands; explicit fields win over it.

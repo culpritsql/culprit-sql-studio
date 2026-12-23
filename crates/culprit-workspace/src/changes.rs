@@ -56,12 +56,7 @@ pub(crate) async fn describe_switches(
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;
-        change.headline = culprit_model::changes::headline(
-            change,
-            culprit_core::native_spec(engine).history_wording(),
-            changes.source,
-            changes.min_executions,
-        );
+        change.describe(culprit_core::native_spec(engine).history_wording(), changes.source, changes.min_executions);
     }
     Ok(())
 }
@@ -162,7 +157,7 @@ mod comparison_tests {
         QueryPeriods, dated_time, headline, run_time, short_time, times,
     };
     use culprit_model::workload::TimelineSource;
-    use culprit_model::{format, t};
+    use culprit_model::{format, i18n::ReportText, t};
 
     #[test]
     fn unknown_periods_are_not_read_as_no_executions() {
@@ -321,7 +316,7 @@ mod comparison_tests {
     fn untracked_queries_are_not_comparable() {
         let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::POSTGRES]).unwrap();
         let mut q = query("seen-late", None, Some(stats(80.0, 3.0)));
-        q.untracked = Some("Culprit's earlier scans didn't track it".into());
+        q.untracked = Some(ReportText::display_only("Culprit's earlier scans didn't track it"));
         let changes = compare_in(
             "shop",
             roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap(),
@@ -377,7 +372,7 @@ mod comparison_tests {
             recent_share: 0.123,
             plan_switch: None,
             same_plan: false,
-            headline: String::new(),
+            headline: ReportText::display_only(""),
             reason: None,
             context: vec![],
         };
@@ -406,7 +401,7 @@ mod comparison_tests {
             change(ChangeStatus::NotComparable, Some(stats(30.0, 2.0)), None, None),
             change(ChangeStatus::NotComparable, None, r.clone(), None),
             QueryChange {
-                reason: Some("Query Store has no data for the baseline period".into()),
+                reason: Some(ReportText::display_only("Query Store has no data for the baseline period")),
                 ..change(ChangeStatus::NotComparable, None, Some(stats(1.0, 2.0)), None)
             },
             change(ChangeStatus::Unchanged, b.clone(), Some(stats(100.0, 2_500.0)), Some(1.0)),
@@ -451,29 +446,33 @@ mod comparison_tests {
             out.push(format!("{source:?}: {} | {}", c.summary, c.notes.join(" | ")));
         }
         let mut d = data(vec![], 1.0);
-        d.unavailable = Some("Culprit has one scan in the baseline period; it needs two.".into());
-        out.push(compare_in("shop", postgres, d, &CompareOptions::default()).summary);
-        out.push(compare_in("shop", postgres, data(vec![], 1.0), &CompareOptions::default()).summary);
+        d.unavailable = Some(ReportText::display_only("Culprit has one scan in the baseline period; it needs two."));
+        out.push(compare_in("shop", postgres, d, &CompareOptions::default()).summary.to_string());
+        out.push(compare_in("shop", postgres, data(vec![], 1.0), &CompareOptions::default()).summary.to_string());
         let only_recent = vec![query("n", None, Some(stats(100.0, 3.0)))];
-        out.push(compare_in("shop", postgres, data(only_recent, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(only_recent, 1.0), &CompareOptions::default()).summary.to_string());
         let mut queries = vec![
             query("s1", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.0))),
             query("s2", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0))),
             query("f1", Some(stats(100.0, 40.0)), Some(stats(100.0, 10.0))),
             query("n1", None, Some(stats(100.0, 3.0))),
         ];
-        out.push(compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+        out.push(
+            compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary.to_string(),
+        );
         queries.push(query("n2", None, Some(stats(100.0, 3.0))));
         queries.remove(1);
-        out.push(compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+        out.push(
+            compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary.to_string(),
+        );
         let falls = vec![query("f", Some(stats(100.0, 40.0)), Some(stats(100.0, 4.0)))];
-        out.push(compare_in("shop", postgres, data(falls, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(falls, 1.0), &CompareOptions::default()).summary.to_string());
         let steady = vec![query("u", Some(stats(100.0, 4.0)), Some(stats(100.0, 4.2)))];
-        out.push(compare_in("shop", postgres, data(steady, 1.0), &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, data(steady, 1.0), &CompareOptions::default()).summary.to_string());
         let mut short = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
         short.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
         short.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:40:05Z".into() };
-        out.push(compare_in("shop", postgres, short, &CompareOptions::default()).summary);
+        out.push(compare_in("shop", postgres, short, &CompareOptions::default()).summary.to_string());
         for ms in [0.004, 0.5, 5.0, 50.0, 5_000.0] {
             out.push(format!("{ms}: {}", run_time(ms)));
         }
@@ -634,5 +633,61 @@ not a time: not a time | not a time
         assert!(
             !changes.notes.iter().any(|note| note == &t!("core.changes.coverage.scans", share = format::percent(0.4)))
         );
+    }
+
+    /// Only a title that Culprit didn't write can hold a value, so its sentence stays hidden.
+    #[test]
+    fn a_shared_comparison_says_what_changed() {
+        use culprit_model::disclosure::SqlDisclosure;
+        use culprit_model::events::{EventAction, EventKind, EventSource, EventTable, correlate_in};
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
+        let reads = |id: &str, b: Option<f64>, r: Option<f64>| QueryPeriods {
+            text: "SELECT id FROM shop.orders WHERE id = 4217".into(),
+            untracked: r.is_none().then(|| culprit_model::message!("engine.changes.untracked.dropped_out").into()),
+            ..query(id, b.map(|mean| stats(100.0, mean)), r.map(|mean| stats(100.0, mean)))
+        };
+        let dropped = |title: culprit_model::i18n::Message| {
+            let mut event = culprit_core::ChangeEvent::new(
+                EventKind::Index,
+                EventSource::Scans,
+                "ix",
+                "2026-10-11T10:30:00Z",
+                title,
+            );
+            event.table = Some(EventTable::new("shop", "orders"));
+            event.action = Some(EventAction::Dropped);
+            event.after = Some("2026-10-11T10:00:00Z".into());
+            event
+        };
+        let copies = |title| {
+            let queries = vec![reads("slower", Some(2.0), Some(80.0)), reads("gone", Some(2.0), None)];
+            let mut measured = data(queries, 0.8);
+            measured.periods_from_scans = Some(culprit_model::message!("engine.changes.lower_bound").into());
+            let mut whole = compare_in("shop", owner, measured, &CompareOptions::default());
+            correlate_in(&mut whole, vec![dropped(title)], owner).unwrap();
+            let mut shared = whole.clone();
+            let masker = crate::presentation::mask::IdentityMasker::unstamped();
+            let policy = SqlDisclosure::redacted(owner);
+            crate::presentation::disclosure::changes(&mut shared, policy, &masker, &roster).unwrap();
+            (whole, shared)
+        };
+
+        let title = culprit_model::message!("engine.history.index.dropped", index = "ix", table = "shop.orders");
+        let (whole, shared) = copies(title);
+        assert!(whole.queries[0].headline.contains("Around then: Index ix was dropped from shop.orders between"));
+        assert_eq!((&shared.summary, &shared.notes), (&whole.summary, &whole.notes));
+        assert_eq!(shared.periods_from_scans, whole.periods_from_scans);
+        assert_eq!(shared.queries.len(), 2);
+        for (shared, whole) in shared.queries.iter().zip(&whole.queries) {
+            assert_eq!((&shared.headline, &shared.reason), (&whole.headline, &whole.reason));
+            assert_eq!(shared.context, whole.context);
+        }
+
+        let (whole, shared) = copies(culprit_model::i18n::Message::from("tenant 4217 moved"));
+        assert!(whole.queries[0].headline.contains("tenant 4217 moved"));
+        let headline = &shared.queries[0].headline;
+        assert!(headline.starts_with("Got 40× slower (2.0 ms → 80 ms per run)."), "{headline}");
+        assert!(!serde_json::to_string(&shared).unwrap().contains("4217"));
     }
 }
