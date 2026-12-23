@@ -44,16 +44,6 @@ impl FreezeAge {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct WalCounters {
-    pub stats_reset: Option<UtcInstant>,
-    pub wal_bytes: Option<Counter>,
-    pub wal_buffers_full: Option<Counter>,
-    pub write_ms: Option<f64>,
-    pub sync_ms: Option<f64>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct Checkpoints {
     pub timed: Option<Counter>,
     pub requested: Option<Counter>,
@@ -67,25 +57,6 @@ pub struct ArchiveCounters {
     pub last_archived_time: Option<UtcInstant>,
     pub last_failed_time: Option<UtcInstant>,
     pub stats_reset: Option<UtcInstant>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct AutovacuumWorker {
-    pub pid: u32,
-    pub database_oid: u32,
-    pub backend_start: UtcInstant,
-    pub query_start: Option<UtcInstant>,
-    pub wait_event_type: Option<String>,
-    pub wait_event: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct CronJob {
-    pub jobid: i64,
-    pub schedule: String,
-    pub active: bool,
 }
 
 /// What `ALTER TABLE … SET` stored for the table `c`. PostgreSQL keeps the settings of its TOAST table with that table and

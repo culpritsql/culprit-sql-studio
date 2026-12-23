@@ -331,7 +331,7 @@ def declared_read_ids(root, owner, enum):
         if not entry.strip():
             continue
         match = re.fullmatch(
-            rf'\s*(\w+)\([^()]*\)\s*=>\s*\(\s*("[^"]+"|(?:\w+::)+\w+\.name|{MODEL_SOURCE.pattern})\s*,.*\)\s*',
+            rf'\s*(\w+)(?:\([^()]*\))?\s*=>\s*\(\s*("[^"]+"|(?:\w+::)+\w+\.name|{MODEL_SOURCE.pattern})\s*,.*\)\s*',
             entry, re.S,
         )
         if not match or match[1] in ids:

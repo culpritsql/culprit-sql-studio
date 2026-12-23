@@ -387,7 +387,7 @@ pub mod source_id {{
 macro_rules! reads {
     () => { impl Owner { fn source(self) -> Source { match self { Self::$kind => Source { name: $name } } } } };
 }
-reads! { Tables(Row) => ("tables", label, &[]), Locks(Row) => ("locks", label, &[]) }
+reads! { Tables(Row) => ("tables", label, &[]), Locks => ("locks", label, &[]) }
 """.replace("Owner", read))
                 self.assertEqual(CHECK.shared_source_values(self.root, coverage, registered, {}), {'"tables"'})
                 self.write(owner / "scan_sources.rs", inventory.replace("Tables", "Locks"))

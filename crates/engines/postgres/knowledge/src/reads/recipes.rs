@@ -75,7 +75,7 @@ impl Registration {
     }
 }
 
-macro_rules! reads {
+macro_rules! recipes {
     (@row $id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+], $guarded:literal, $limit:expr, $statements:expr) => {
         Registration {
             id: $id, version: $version, purpose: RecipePurpose::$purpose, subject: $subject, route: $($route)+,
@@ -84,14 +84,14 @@ macro_rules! reads {
     };
     ($($id:literal, $version:literal, $purpose:ident, $subject:expr, [$($route:tt)+] $(or [$($also:tt)+])?, $guarded:literal, $limit:expr, $statements:expr;)+) => {
         pub const REGISTRATIONS: &[Registration] =
-            &[$(reads!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $statements)),+];
+            &[$(recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $statements)),+];
 
         impl Route {
             /// The row of this read. A read without one does not compile.
             pub fn declared(self) -> &'static Registration {
                 match self {
                     $($($route)+ $(| $($also)+)? => const {
-                        &reads!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $statements)
+                        &recipes!(@row $id, $version, $purpose, $subject, [$($route)+], $guarded, $limit, $statements)
                     }),+
                 }
             }
@@ -102,7 +102,7 @@ macro_rules! reads {
 const PAGES: CollectionBudget = CollectionBudget::upper_limits();
 
 // Recipe ID and version, purpose, subject, read, whether the built-in safety policy covers it, budget, statements.
-reads! {
+recipes! {
     "postgres.readable-secondary-recovery", 1, Investigation, Database, [Route::ReadableSecondaryRecovery], true, native::readable_secondary_recovery::acquire::LIMIT, statements::recovery;
     "postgres.transaction-metadata", 2, Investigation, Database, [Route::TransactionMetadata], true, native::transaction_metadata::LIMIT, statements::transactions;
     "postgres.timescale-jobs", 5, Investigation, Database, [Route::Jobs], false, native::jobs::LIMIT, native::jobs::statements;

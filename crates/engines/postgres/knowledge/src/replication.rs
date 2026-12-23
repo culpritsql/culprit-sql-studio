@@ -1,22 +1,6 @@
 //! Versioned sender, slot and recovery projections; the provider supplies qualified endpoint and pause access.
 
-use culprit_model::{Result, UtcInstant, measurement::CounterUnit};
-
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
-pub struct ReplicationRow {
-    pub native_source: String,
-    pub native_id: String,
-    pub observed_at: UtcInstant,
-    pub database_oid: u32,
-    pub full_visibility: bool,
-    pub backend_start: Option<UtcInstant>,
-    pub state: Option<String>,
-    pub received_lsn: Option<String>,
-    pub replay_lsn: Option<String>,
-    pub replay_pause_requested: Option<bool>,
-    pub replay_pause_state: Option<String>,
-}
+use culprit_model::{Result, measurement::CounterUnit};
 
 pub const SOURCE: &str = "postgres-replication";
 pub const MIN_REPLICATION_VERSION: u32 = 100_000;
