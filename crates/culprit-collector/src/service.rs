@@ -112,7 +112,7 @@ impl DatabaseChange {
         let ChangedDatabase { connection, expected, found, .. } = &self.database;
         t!(
             "collector.source.database_changed",
-            connection = connection,
+            connection = name_text(connection),
             expected = database_text(expected),
             found = database_text(found),
             state = self.state.display().to_string()
@@ -122,10 +122,11 @@ impl DatabaseChange {
 
 const NAME_CHARS: usize = 1_024;
 
-/// A name that a server chose, inside a line of text. Line breaks, escape sequences and invisible marks are written
-/// out, so that one event can't look like two or change a terminal. JSON keeps the exact name.
+/// A name that a person or a server chose, inside a line of text, without a password that somebody put into it. Line
+/// breaks, escape sequences and invisible marks are written out, so that one event can't look like two or change a
+/// terminal. JSON keeps the exact name.
 pub fn name_text(name: &str) -> String {
-    format::escaped_preview(name, NAME_CHARS).text
+    format::escaped_preview(&culprit_model::without_secrets(name), NAME_CHARS).text
 }
 
 /// The name, where the database is and the ID that it keeps when it is renamed. Two databases can have the same name.

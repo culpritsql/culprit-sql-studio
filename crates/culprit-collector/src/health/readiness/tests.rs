@@ -310,6 +310,19 @@ fn a_connection_that_leads_to_another_database_waits_for_a_person_and_is_never_l
 }
 
 #[test]
+fn a_reason_shows_a_name_on_one_line_and_without_the_password_in_it() {
+    let health = two_pools();
+    let name = "shop password=hunter2\nready";
+    health.source_notice(&SourceNotice::Changed(changed(name))).unwrap();
+    health.group_wait(&wait(name, 1, None)).unwrap();
+    let (_, lines) = health.readiness().unwrap();
+    for reason in ["database-changed", "group-held"] {
+        let line = lines.iter().find(|line| line.contains(reason)).unwrap();
+        assert!(line.contains("shop password=") && !line.contains("hunter2") && !line.contains('\n'), "{line}");
+    }
+}
+
+#[test]
 fn a_collector_that_only_delivers_has_no_late_reads_and_names_a_read_that_may_still_run() {
     let health = two_pools();
     pass(&health, 50);
