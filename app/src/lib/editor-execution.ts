@@ -73,7 +73,7 @@ export class EditorExecution {
     this.ask(tab, null);
   }
 
-  /** Plan `sql` in `tab`. No consent travels with a plan request: the engine measures only provable reads on production. */
+  /** Plan `sql` in `tab`. A plan needs no yes: the engine measures only provable reads on production. */
   async explain(tab: string, connection: SavedConnectionTarget, engine: Engine, sql: string, mode: ExplainMode): Promise<Acted> {
     const owner = this.claim(tab);
     if (!owner) return "busy";
@@ -91,7 +91,7 @@ export class EditorExecution {
       }
       this.show(tab, { kind: "busy", label: mode === "analyze" ? t("ui.editor_execution.analyzing") : t("ui.editor_execution.planning") });
       owner.nativePending = true;
-      const plan = await client.explain(connection, statement, mode, false, true);
+      const plan = await client.explain(connection, statement, mode, true);
       if (!live()) return "stopped";
       this.owners.delete(tab);
       this.show(tab, { kind: "plan", plan });

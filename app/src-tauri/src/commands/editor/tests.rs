@@ -190,10 +190,7 @@ async fn a_window_showing_the_former_server_never_reaches_the_one_that_took_its_
         ("catalog", catalog(ws(), lang(), target()).await.err().map(plain)),
         (
             "explain analyze",
-            plans::explain(ws(), lang(), target(), "SELECT 1".into(), ExplainMode::Analyze, true, None)
-                .await
-                .err()
-                .map(wire),
+            plans::explain(ws(), lang(), target(), "SELECT 1".into(), ExplainMode::Analyze, None).await.err().map(wire),
         ),
         ("mark", timeline::mark(ws(), lang(), target(), "deploy".into(), None).await.err().map(plain)),
         ("unmark", timeline::unmark(ws(), lang(), target(), "deploy".into()).await.err().map(plain)),

@@ -402,7 +402,7 @@ Keyboard: `j`/`k` move, `↵` opens, `c` copies the SQL, `o` opens the finding, 
 
 ### Editor
 
-CodeMirror (loaded lazily). Run (⌘↵, read-only transaction), Explain (⌘E, estimated plan, safe everywhere), Explain Analyze (⌘⇧E, executes the query, needs confirmation on production). Pin a plan and run again to compare.
+CodeMirror (loaded lazily). Run (⌘↵, reads in a read-only transaction; on production, anything else needs confirmation), Explain (⌘E, estimated plan, safe everywhere), Explain Analyze (⌘⇧E, executes the query, which can load the server; on production only one that provably just reads). Pin a plan and run again to compare.
 
 Each tab does one thing at a time: while it runs, plans or waits for a production yes, another Run or Explain there is
 refused with a note, and only that operation's result fills the tab. Other tabs run independently. Closing a tab (or
@@ -508,7 +508,8 @@ MariaDB runs on the MySQL provider and is first-class, not "MySQL with gaps" (th
 |---|---|---|
 | Session | Read-only, `LOCK_TIMEOUT` 2 s, statement timeout 10 s, `DEADLOCK_PRIORITY LOW` | Same defaults, can be relaxed |
 | Explain (estimated) | Allowed | Allowed |
-| Explain Analyze / Run | Explicit confirmation each time | Allowed |
+| Explain Analyze | Provable reads only | Allowed |
+| Run | Provable reads allowed; explicit confirmation each time for anything else | Allowed |
 | Kill session | Not available | Confirmation |
 | Coding agents (`culprit mcp`) | Statistics and estimated plans by default; statements only with `query` access and a per-statement approval in the app | Same |
 | Fix scripts | Copied, never applied | Copied, never applied (v1) |

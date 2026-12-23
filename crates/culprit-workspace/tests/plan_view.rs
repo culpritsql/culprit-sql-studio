@@ -351,7 +351,7 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     }
     let explained = ws
         .execution()
-        .explain(&ws.connections().select("replayed").unwrap(), "SELECT 1", ExplainMode::Estimated, false)
+        .explain(&ws.connections().select("replayed").unwrap(), "SELECT 1", ExplainMode::Estimated)
         .await
         .unwrap();
     assert!(explained.view.is_some());

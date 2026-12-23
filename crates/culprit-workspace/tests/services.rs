@@ -315,7 +315,7 @@ async fn server_parser_refusal_never_reaches_a_read_or_measured_execution() {
         );
         assert_eq!(
             ws.execution()
-                .explain(&ws.connections().select("shop").unwrap(), "SELECT id FROM orders", ExplainMode::Analyze, true)
+                .explain(&ws.connections().select("shop").unwrap(), "SELECT id FROM orders", ExplainMode::Analyze)
                 .await
                 .unwrap_err()
                 .code,

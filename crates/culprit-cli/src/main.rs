@@ -360,7 +360,8 @@ struct ExplainArgs {
     /// With --query-id: a specific stored plan, e.g. one of the plans Query Store kept for the query.
     #[arg(long, requires = "query_id", allow_hyphen_values = true)]
     plan_id: Option<String>,
-    /// Execute the statement and report actual rows and timings.
+    /// Execute the statement and report actual rows and timings. On production, only a statement that provably just
+    /// reads.
     #[arg(long, conflicts_with = "last_actual")]
     analyze: bool,
     /// With --query-id: the actual plan of the query's last run as SQL Server kept it (2019+, LAST_QUERY_PLAN_STATS).
@@ -370,8 +371,6 @@ struct ExplainArgs {
     /// Test virtual indexes in planner memory without building them (PostgreSQL or YugabyteDB `hypopg`).
     #[arg(long = "with-index", allow_hyphen_values = true, value_name = "CREATE_INDEX_SQL", conflicts_with_all = ["analyze", "last_actual"])]
     with_index: Vec<String>,
-    #[arg(long)]
-    yes_execute_on_production: bool,
 }
 
 #[derive(Subcommand)]

@@ -170,12 +170,7 @@ async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
         );
         let explained = scoped
             .execution()
-            .explain(
-                &scoped.connections().select("sample").unwrap(),
-                "SELECT id FROM orders",
-                ExplainMode::Estimated,
-                false,
-            )
+            .explain(&scoped.connections().select("sample").unwrap(), "SELECT id FROM orders", ExplainMode::Estimated)
             .await
             .unwrap();
         assert_eq!(explained.depth(), depth);

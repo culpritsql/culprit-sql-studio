@@ -412,7 +412,6 @@ async fn a_plugin_hands_the_engines_plan_text_to_the_built_in_parser() {
             &ws.connections().select("wrapped").unwrap(),
             "SELECT * FROM events ORDER BY created_at DESC",
             ExplainMode::Estimated,
-            true,
         )
         .await
         .expect("explained");

@@ -65,9 +65,8 @@ impl LocalSavedReport<'_> {
         &self,
         sql: &str,
         mode: culprit_model::interactive::ExplainMode,
-        confirmed: bool,
     ) -> Result<culprit_portable_roster::BuiltinPlan> {
-        self.workspace.execution().explain_on(&self.route, sql, mode, confirmed).await
+        self.workspace.execution().explain_on(&self.route, sql, mode).await
     }
 
     /// The estimated plan of `sql` with one or more virtual indexes (`CREATE INDEX ...`).

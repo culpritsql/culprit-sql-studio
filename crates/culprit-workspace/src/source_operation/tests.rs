@@ -252,8 +252,8 @@ async fn a_statement_stopped_at_its_limit_leaves_the_connection_usable() {
             "read" => execution.run_read("pilot", sql, 10).await.map(drop),
             "preview" => execution.read_on("pilot", None, sql, 10, true).await.map(drop),
             "change" => execution.run("pilot", "UPDATE orders SET status = 1", 10, true).await.map(drop),
-            "estimated plan" => execution.explain(&pilot, sql, ExplainMode::Estimated, true).await.map(drop),
-            _ => execution.explain(&pilot, sql, ExplainMode::Analyze, true).await.map(drop),
+            "estimated plan" => execution.explain(&pilot, sql, ExplainMode::Estimated).await.map(drop),
+            _ => execution.explain(&pilot, sql, ExplainMode::Analyze).await.map(drop),
         }
         .unwrap_err();
         assert_eq!(
@@ -366,8 +366,8 @@ async fn a_chosen_connection_is_never_swapped_for_the_one_that_took_its_name() {
         ("read", execution.run_editor_statement(&chosen, "SELECT 1", 1, None).await.err()),
         ("write", execution.run_editor_statement(&chosen, write, 1, None).await.err()),
         ("approved write", execution.run_editor_statement(&chosen, write, 1, Some(&approval)).await.err()),
-        ("explain", execution.explain(&chosen, "SELECT 1", ExplainMode::Estimated, false).await.err()),
-        ("explain analyze", execution.explain(&chosen, "SELECT 1", ExplainMode::Analyze, true).await.err()),
+        ("explain", execution.explain(&chosen, "SELECT 1", ExplainMode::Estimated).await.err()),
+        ("explain analyze", execution.explain(&chosen, "SELECT 1", ExplainMode::Analyze).await.err()),
         ("catalog", execution.catalog(&chosen).await.err()),
         ("preview", execution.preview_table(&chosen, &options).await.err()),
         ("live", execution.live(&chosen).await.err()),
@@ -443,7 +443,7 @@ async fn an_answer_is_withheld_when_its_connection_changed_while_settling() {
         let shown = connections.select("pilot").unwrap();
         let route = shown.route().unwrap();
         let error = match call {
-            "explain" => execution.explain(&shown, "SELECT 1", ExplainMode::Estimated, false).await.err(),
+            "explain" => execution.explain(&shown, "SELECT 1", ExplainMode::Estimated).await.err(),
             "explain with an index" => {
                 execution.explain_hypothetical_on(&route, "SELECT 1", &["CREATE INDEX i ON t (c)".into()]).await.err()
             }

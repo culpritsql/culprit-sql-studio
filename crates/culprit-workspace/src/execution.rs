@@ -299,24 +299,12 @@ impl Execution<'_> {
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
-    pub async fn explain(
-        &self,
-        connection: &SelectedConnection<'_>,
-        sql: &str,
-        mode: ExplainMode,
-        confirmed: bool,
-    ) -> Result<Plan> {
+    pub async fn explain(&self, connection: &SelectedConnection<'_>, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let route = connection.route()?;
-        self.explain_on(&route, sql, mode, confirmed).await
+        self.explain_on(&route, sql, mode).await
     }
 
-    pub(crate) async fn explain_on(
-        &self,
-        route: &SavedRoute,
-        sql: &str,
-        mode: ExplainMode,
-        _confirmed: bool,
-    ) -> Result<Plan> {
+    pub(crate) async fn explain_on(&self, route: &SavedRoute, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         // One statement only: Analyze runs it inside a transaction that's rolled back, and a second statement
         // (`… COMMIT …` on SQL Server, which needs no semicolons) could end that transaction early.
@@ -398,7 +386,7 @@ impl Execution<'_> {
         }
         let route = self.connections.saved_route(name)?;
         let hypothetical = self.explain_hypothetical_on(&route, sql, indexes).await?;
-        let baseline = self.explain_on(&route, sql, ExplainMode::Estimated, false).await?;
+        let baseline = self.explain_on(&route, sql, ExplainMode::Estimated).await?;
         culprit_plans::verify_hypothetical_index_in(baseline, hypothetical, crate::plan_io::scope(self.reports.roster))
     }
 
@@ -1351,7 +1339,7 @@ pub fn validate_dashboard_live(roster: &culprit_model::Roster, reply: &culprit_c
 }
 
 #[cfg(test)]
-fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool, _confirmed: bool) -> Result<()> {
+fn guard_execution(info: &ConnectionInfo, sql: &str, executes: bool) -> Result<()> {
     guard_execution_in(info, sql, executes, culprit_portable_roster::builtin_roster().require(&info.engine)?)
 }
 
@@ -1400,15 +1388,14 @@ mod tests {
     #[test]
     fn production_analyze_only_measures_reads() {
         let prod = info(engine_ids::MSSQL, Environment::Production);
-        assert!(guard_execution(&prod, "SELECT * FROM t", true, true).is_ok());
-        assert!(guard_execution(&prod, "SELECT * FROM t", true, false).is_ok());
-        assert!(guard_execution(&prod, "DELETE FROM t", true, true).is_err());
-        assert!(guard_execution(&prod, "SELECT 1; DELETE FROM t", true, true).is_err());
-        assert!(guard_execution(&prod, "SELECT * INTO copy FROM t", true, true).is_err());
+        assert!(guard_execution(&prod, "SELECT * FROM t", true).is_ok());
+        assert!(guard_execution(&prod, "DELETE FROM t", true).is_err());
+        assert!(guard_execution(&prod, "SELECT 1; DELETE FROM t", true).is_err());
+        assert!(guard_execution(&prod, "SELECT * INTO copy FROM t", true).is_err());
         // Estimated plans don't execute, so they are never gated.
-        assert!(guard_execution(&prod, "DELETE FROM t", false, false).is_ok());
+        assert!(guard_execution(&prod, "DELETE FROM t", false).is_ok());
         let dev = info(engine_ids::POSTGRES, Environment::Development);
-        assert!(guard_execution(&dev, "DELETE FROM t", true, false).is_ok());
+        assert!(guard_execution(&dev, "DELETE FROM t", true).is_ok());
     }
 
     #[test]

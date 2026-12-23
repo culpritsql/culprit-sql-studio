@@ -831,7 +831,7 @@ impl AgentRead<'_> {
         self.admission
             .run_agent_error_route(async |route| {
                 if indexes.is_empty() {
-                    execution.explain_on(route, sql, culprit_model::interactive::ExplainMode::Estimated, false).await
+                    execution.explain_on(route, sql, culprit_model::interactive::ExplainMode::Estimated).await
                 } else {
                     execution.explain_hypothetical_on(route, sql, indexes).await
                 }

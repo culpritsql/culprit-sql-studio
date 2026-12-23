@@ -74,7 +74,7 @@ export function LastActualRun(props: { connection: string; engine: Engine; query
       const target = shownConnection(connection);
       const client = await api();
       if (!current()) return;
-      show({ status: "ready", value: await client.explain(target, query.text, "analyze", true, true) });
+      show({ status: "ready", value: await client.explain(target, query.text, "analyze", true) });
     } catch (e) {
       const { error, nativeDetail } = operationError(e);
       show({ status: "error", error, nativeDetail });

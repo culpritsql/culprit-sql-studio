@@ -31,7 +31,6 @@ pub(crate) async fn explain(
     target: SavedConnectionTarget,
     sql: String,
     mode: ExplainMode,
-    confirmed: bool,
     asked_for: Option<bool>,
 ) -> DesktopResult<PresentedJson> {
     lang.current()
@@ -39,7 +38,7 @@ pub(crate) async fn explain(
             let reject = DesktopError::for_call(asked_for);
             let connections = ws.connections();
             let connection = target.select(&connections).map_err(reject)?;
-            let plan = ws.execution().explain(&connection, &sql, mode, confirmed).await.map_err(reject)?;
+            let plan = ws.execution().explain(&connection, &sql, mode).await.map_err(reject)?;
             ws.plan_view(&plan).map_err(reject)?;
             granted(ws.roster(), &plan).map_err(reject)
         })

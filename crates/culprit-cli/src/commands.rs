@@ -218,7 +218,7 @@ pub(super) async fn explain(ws: &Workspace, args: ExplainArgs, out: &Out) -> Res
         source.explain_hypothetical(&sql, &args.with_index).await?
     } else {
         let mode = if args.analyze { ExplainMode::Analyze } else { ExplainMode::Estimated };
-        source.explain(&sql, mode, args.yes_execute_on_production).await?
+        source.explain(&sql, mode).await?
     };
     out.plan_in(ws.plan_view(&plan)?)?;
     Ok(0)

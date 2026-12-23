@@ -10,7 +10,7 @@ import type { Invoke } from "../owned-requests";
 import type { PlanSource } from "../plans";
 
 export interface PlansApi {
-  explain(connection: SavedConnectionTarget, sql: string, mode: ExplainMode, confirmed: boolean, askedFor?: boolean): Promise<Plan>;
+  explain(connection: SavedConnectionTarget, sql: string, mode: ExplainMode, askedFor?: boolean): Promise<Plan>;
   queryPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
   /** The actual plan of the query's last run as the engine kept it (SQL Server 2019+); never runs the query. */
   lastActualPlan(name: string, queryId: string, planId: string | null, reportId: string, askedFor?: boolean): Promise<Plan>;
@@ -27,7 +27,7 @@ export interface PlansApi {
 
 export function desktopPlans(invoke: Invoke): PlansApi {
   return {
-    explain: (connection, sql, mode, confirmed, askedFor) => invoke("explain", { target: savedConnectionTarget(connection), sql, mode, confirmed, askedFor }),
+    explain: (connection, sql, mode, askedFor) => invoke("explain", { target: savedConnectionTarget(connection), sql, mode, askedFor }),
     queryPlan: (name, queryId, planId, reportId, askedFor) => invoke("query_plan", { name, queryId, planId, reportId, askedFor }),
     lastActualPlan: (name, queryId, planId, reportId, askedFor) => invoke("last_actual_plan", { name, queryId, planId, reportId, askedFor }),
     queryProgress: (connection, session, withPlan) => invoke("query_progress", { target: savedConnectionTarget(connection), session, withPlan }),
