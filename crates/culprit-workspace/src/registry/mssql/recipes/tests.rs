@@ -81,11 +81,11 @@ fn registered_source_versions_include_native_acquisition_policy_revisions() {
             ("mssql.settings", 8),
             ("mssql.statement-grants", 3),
             ("mssql.index-operations", 3),
-            ("mssql.tables", 9),
+            ("mssql.tables", 10),
             ("mssql.foreign-keys", 3),
             ("mssql.columns", 3),
             ("mssql.statistics", 3),
-            ("mssql.indexes", 6),
+            ("mssql.indexes", 7),
             ("mssql.check-constraints", 3),
             ("mssql.query-compilation", 6),
             ("mssql.cached-runtime", 4),
@@ -873,9 +873,11 @@ fn durable_catalogs_share_bounded_native_read_policies_and_preserve_stricter_cal
         assert_eq!(declaration.subjects, [RecipeSubject::Database]);
         assert_eq!(catalog.read.editions, [2, 3, 4, 5, 8]);
         let RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) = catalog.selector else { panic!() };
-        let paged =
-            matches!(dataset, SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics);
-        assert_eq!(declaration.budget.max_queries, if paged { 31 } else { 13 }, "{}", declaration.id);
+        let paged = matches!(
+            dataset,
+            SnapshotDataset::Tables | SnapshotDataset::Indexes | SnapshotDataset::Columns | SnapshotDataset::Statistics
+        );
+        assert_eq!(declaration.budget.max_queries, if paged { 35 } else { 13 }, "{}", declaration.id);
         let caller = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(dataset),

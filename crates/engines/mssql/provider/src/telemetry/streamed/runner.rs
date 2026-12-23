@@ -4,7 +4,7 @@ use culprit_model::Result;
 use culprit_mssql_knowledge::session::StreamDeclaration;
 use culprit_protocol::{SnapshotRecheck, SourceShutdown};
 use culprit_read::{NativePagedCapture, ReadBatch};
-use std::convert::Infallible;
+use std::{convert::Infallible, time::Instant};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Pending,
@@ -19,10 +19,11 @@ pub(super) struct StreamReader<R, D> {
     pub(super) io: R,
     declaration: D,
     stage: Stage,
+    began: Instant,
 }
 impl<R, D> StreamReader<R, D> {
     pub(super) fn bind(io: R, declaration: D) -> Self {
-        Self { io, declaration, stage: Stage::Pending }
+        Self { io, declaration, stage: Stage::Pending, began: Instant::now() }
     }
 }
 #[async_trait::async_trait]
@@ -47,6 +48,7 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
         }
         self.stage = Stage::Retired;
         self.stage = if let Some(query) = self.declaration.begin(&mut self.io).await? {
+            self.began = Instant::now();
             self.io.begin_read(query).await.map_err(ReadError::into_error)?;
             Stage::Active
         } else {
@@ -81,7 +83,7 @@ impl<R: NativeStreamRead, D: StreamDeclaration> NativePagedCapture for StreamRea
         };
         self.stage = if !native_complete {
             Stage::Active
-        } else if self.declaration.advance() {
+        } else if self.declaration.advance(self.began.elapsed()) {
             Stage::BetweenStatements
         } else {
             Stage::Drained

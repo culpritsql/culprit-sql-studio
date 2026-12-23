@@ -18,6 +18,46 @@ impl CatalogWindow {
             }
         }
     }
+
+    /// Finds the last object of a page of `rows`, so that the statement sums the storage of its own page and not of the
+    /// whole database.
+    pub(crate) fn declaration(self, rows: &str) -> String {
+        match self {
+            Self::FromStart => String::new(),
+            Self::Seek => format!(
+                r#"DECLARE /* culprit */ @culprit_last int,@culprit_rows int;
+SELECT /* culprit */ @culprit_last=MAX(object_id),@culprit_rows=COUNT(*)
+FROM (SELECT TOP (@P1) {rows}) AS page OPTION(MAXDOP 1);
+"#
+            ),
+        }
+    }
+
+    fn objects(self, keyword: &str, object: &str) -> String {
+        match self {
+            Self::FromStart => String::new(),
+            Self::Seek => format!(" {keyword} {object} BETWEEN @P2 AND @culprit_last"),
+        }
+    }
+
+    /// The reader takes a short page for the end of the catalog. One that lost an object in the meantime isn't.
+    pub(crate) fn verification(self) -> String {
+        match self {
+            Self::FromStart => String::new(),
+            Self::Seek => format!("\nIF @@ROWCOUNT<@culprit_rows THROW 51000,N'{CATALOG_CHANGED}',1;"),
+        }
+    }
+}
+
+/// The rows of a page of tables, in the order of the page.
+pub(crate) const TABLE_PAGE: &str =
+    "object_id FROM sys.tables WHERE is_ms_shipped=0 AND object_id>=CONVERT(int,@P2) ORDER BY object_id";
+const INDEX_SCOPE: &str = "o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0";
+pub(crate) fn index_page() -> String {
+    format!(
+        "i.object_id FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id WHERE {INDEX_SCOPE} {} ORDER BY i.object_id,i.index_id",
+        CatalogWindow::Seek.predicate("i.object_id", "i.index_id")
+    )
 }
 
 pub fn foreign_keys() -> String {
@@ -284,7 +324,13 @@ LEFT JOIN sys.allocation_units au
  OR (au.type=2 AND au.container_id=p.partition_id)
 GROUP BY p.object_id,p.index_id,p.partition_id,p.rows"#;
 
-pub fn tables(with_partition_statistics: bool, full_text_columns: &str, full_text_join: &str) -> (String, String) {
+pub(crate) fn tables(
+    window: CatalogWindow,
+    with_partition_statistics: bool,
+    full_text_columns: &str,
+    full_text_join: &str,
+) -> (String, String) {
+    let (summed, listed) = (window.objects("WHERE", "object_id"), window.objects("AND", "t.object_id"));
     let relation = partition_storage(with_partition_statistics);
     let page_bytes = PAGE_BYTES;
     let measurable = if with_partition_statistics {
@@ -304,7 +350,7 @@ WITH partitions AS ({relation}), totals AS (
   SUM(CASE WHEN index_id IN (0,1) THEN in_row_pages ELSE 0 END)*{page_bytes} AS in_row_bytes,
   SUM(CASE WHEN index_id IN (0,1) THEN lob_pages ELSE 0 END)*{page_bytes} AS lob_bytes,
   SUM(CASE WHEN index_id IN (0,1) THEN overflow_pages ELSE 0 END)*{page_bytes} AS overflow_bytes
- FROM partitions GROUP BY object_id
+ FROM partitions{summed} GROUP BY object_id
 )
 SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name AS table_name,
  CONVERT(varchar(40),t.create_date,126) AS created_without_offset,
@@ -329,7 +375,7 @@ SELECT TOP (@P1) DB_ID() AS database_id,t.object_id,s.name AS schema_name,t.name
 FROM sys.tables t JOIN sys.schemas s ON s.schema_id=t.schema_id
 LEFT MERGE JOIN totals p ON p.object_id=t.object_id
 {full_text_join}
-WHERE t.is_ms_shipped=0
+WHERE t.is_ms_shipped=0{listed}
 ORDER BY t.object_id OPTION(MAXDOP 1)
 "#
         ),
@@ -343,7 +389,8 @@ pub(crate) fn indexes(
     maximum_columns: usize,
     last_read_display: impl FnOnce(&str) -> String,
 ) -> (String, String, String) {
-    let predicate = window.predicate("i.object_id", "i.index_id");
+    let predicate = window.predicate("i.object_id", "i.index_id") + &window.objects("AND", "i.object_id");
+    let summed = window.objects("WHERE", "object_id");
     let relation = partition_storage(with_dmvs);
     let page_bytes = PAGE_BYTES;
     let measurable = if with_dmvs {
@@ -363,16 +410,17 @@ pub(crate) fn indexes(
         "CAST(NULL AS int) AS usage_row_present,CAST(NULL AS bigint) AS user_seeks,CAST(NULL AS bigint) AS user_scans,CAST(NULL AS bigint) AS user_lookups,CAST(NULL AS bigint) AS user_updates,CAST(NULL AS varchar(40)) AS last_user_seek,CAST(NULL AS varchar(40)) AS last_user_scan,CAST(NULL AS varchar(40)) AS last_user_lookup,CAST(NULL AS varchar(40)) AS last_user_update,CAST(NULL AS varchar(40)) AS display_last_read".into()
     };
     let usage_join = if with_dmvs {
-        "LEFT MERGE JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id"
+        "LEFT MERGE JOIN sys.dm_db_index_usage_stats us ON us.database_id=DB_ID() AND us.object_id=i.object_id AND us.index_id=i.index_id".to_owned()
+            + &window.objects("AND", "us.object_id")
     } else {
-        ""
+        String::new()
     };
     (
         format!(
             r#"
 WITH native_partitions AS ({relation}), totals AS (
  SELECT object_id,index_id,SUM(reserved_pages)*{page_bytes} AS reserved_bytes
- FROM native_partitions GROUP BY object_id,index_id
+ FROM native_partitions{summed} GROUP BY object_id,index_id
 )
 SELECT TOP (@P1) DB_ID() AS database_id,o.object_id,
  CONVERT(varchar(40),o.create_date,126) AS created_without_offset,
@@ -395,7 +443,7 @@ FROM sys.indexes i JOIN sys.objects o ON o.object_id=i.object_id
 LEFT JOIN sys.tables native_table ON native_table.object_id=o.object_id AND o.type='U'
 JOIN sys.schemas s ON s.schema_id=o.schema_id {usage_join}
 LEFT MERGE JOIN totals p ON p.object_id=i.object_id AND p.index_id=i.index_id
-WHERE o.is_ms_shipped=0 AND o.type IN('U','V') AND i.type>0 AND i.is_hypothetical=0 {predicate}
+WHERE {INDEX_SCOPE} {predicate}
 ORDER BY i.object_id,i.index_id OPTION(MAXDOP 1)
 "#
         ),

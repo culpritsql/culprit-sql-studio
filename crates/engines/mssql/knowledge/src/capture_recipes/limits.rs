@@ -157,12 +157,9 @@ pub(super) fn catalog(requested: &CollectionBudget) -> CollectionBudget {
 }
 
 pub(super) fn paged_catalog(requested: &CollectionBudget) -> CollectionBudget {
-    // At most ten native pages, each charged once for admission and once for
-    // the seek. Keep the existing statement and whole-capture deadlines.
-    const MAX_NATIVE_PAGES: u32 = 10;
-    const AUTHORITY_AND_RECHECK: u32 = 10;
+    // Each page is charged once for admission and once for the seek. The statement and whole-capture deadlines stay.
     CollectionBudget {
-        max_queries: requested.max_queries.min(AUTHORITY_AND_RECHECK + 2 * MAX_NATIVE_PAGES),
+        max_queries: requested.max_queries.min(crate::catalog::reads::capture::cursor::MAX_QUERIES),
         ..catalog(requested)
     }
 }

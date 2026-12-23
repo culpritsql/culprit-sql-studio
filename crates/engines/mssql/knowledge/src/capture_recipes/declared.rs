@@ -1141,13 +1141,13 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.tables",
-        version: 9,
+        version: 10,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Tables),
         subjects: &[RecipeSubject::Database],
         editions: crate::catalog::EDITIONS,
         sources: &[read_sources::catalog::TABLES.id],
-        limit: CaptureLimit::Source(limits::catalog),
+        limit: CaptureLimit::Source(limits::paged_catalog),
         builtin_safety: true,
         measured_profile: false,
         sql: DeclaredSql {
@@ -1209,7 +1209,7 @@ pub const DECLARED: &[CaptureRead] = &[
     },
     CaptureRead {
         id: "mssql.indexes",
-        version: 6,
+        version: 7,
         purpose: RecipePurpose::Baseline,
         selects: Selects::Dataset(DatasetFields::Indexes),
         subjects: &[RecipeSubject::Database],

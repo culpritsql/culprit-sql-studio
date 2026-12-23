@@ -10,10 +10,13 @@ use crate::{
 use culprit_model::{DatabaseIdentity, ErrorCode, Result, coverage::UnreadCount};
 use culprit_protocol::{CollectionBudget, NativeReadContext, SnapshotRecheck, SnapshotScope, SourcePartition};
 use cursor::CatalogCursor;
-use std::convert::Infallible;
+use std::{
+    convert::Infallible,
+    time::{Duration, Instant},
+};
 pub mod check_constraints;
 pub mod columns;
-mod cursor;
+pub(crate) mod cursor;
 pub mod foreign_keys;
 pub mod index_operations;
 pub mod indexes;
@@ -69,11 +72,12 @@ pub struct CatalogCapture<D: CatalogRecipe> {
     budget: CollectionBudget,
     host: String,
     port: u16,
+    ends: Option<Instant>,
     observed: Option<ObservedCatalog<D::Layout>>,
 }
 impl<D: CatalogRecipe> CatalogCapture<D> {
     pub fn new(recipe: D, budget: CollectionBudget, host: String, port: u16) -> Self {
-        Self { recipe, budget, host, port, observed: None }
+        Self { recipe, budget, host, port, ends: None, observed: None }
     }
     fn needs_visibility(&self) -> bool {
         D::READ != CatalogRead::IndexOperations
@@ -88,6 +92,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
     type Row = CatalogRow;
     async fn describe<S: SqlServerSession>(&mut self, io: &mut S) -> Result<CatalogHeader> {
         self.observed = None;
+        self.ends = Some(Instant::now() + Duration::from_millis(self.budget.total_timeout_ms.into()));
         if let Some(guard) = io.read_binding() {
             guard.ensure_active()?;
         }
@@ -110,7 +115,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         }
         authority.admit(io).await?;
         let layout = self.recipe.layout(io, &self.budget).await?;
-        let cursor = CatalogCursor::new(D::READ, self.budget.max_snapshot_rows);
+        let cursor = CatalogCursor::new(D::READ, &self.budget);
         self.observed = Some(ObservedCatalog { authority, layout, cursor, unread_counts: Vec::new() });
         Ok(CatalogHeader {
             read: D::READ,
@@ -140,11 +145,12 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
         original.cursor.observe(rows)?;
         Ok(decoded)
     }
-    fn advance(&mut self) -> bool {
-        self.observed.as_mut().is_some_and(|original| original.cursor.advance())
+    fn advance(&mut self, took: Duration) -> bool {
+        let left = self.ends.map_or(Duration::ZERO, |ends| ends.saturating_duration_since(Instant::now()));
+        self.observed.as_mut().is_some_and(|original| original.cursor.advance(took, left))
     }
     async fn recheck<S: SqlServerSession>(&self, io: &mut S) -> Result<SnapshotRecheck<Infallible>> {
-        let ObservedCatalog { authority, unread_counts, .. } = self.original()?;
+        let ObservedCatalog { authority, cursor, unread_counts, .. } = self.original()?;
         let (observed_until, execution, complete, visible) = match authority {
             Authority::Azure { database, physical, .. } => {
                 let current = profile::identity(io, &self.host, self.port).await?;
@@ -181,7 +187,7 @@ impl<D: CatalogRecipe> crate::session::StreamDeclaration for CatalogCapture<D> {
             settings_context: None,
             scopes: vec![SnapshotScope::Available {
                 source: D::READ.source().into(),
-                complete,
+                complete: complete && cursor.read_everything(),
                 error_code: (!visible).then_some(ErrorCode::PermissionDenied),
                 unread_counts: unread_counts.clone(),
             }],

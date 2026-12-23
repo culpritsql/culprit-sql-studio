@@ -8,6 +8,7 @@ use crate::{
 };
 use culprit_model::{Error, ErrorCode, ErrorDetail, Result, time::canonical_time};
 use culprit_protocol::{CollectionBudget, CollectionStop, CollectionSubject};
+use std::time::Duration;
 
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod scripted;
@@ -65,9 +66,9 @@ pub trait StreamDeclaration: Send + Sync {
     /// An absent statement is a native not-applicable result, distinct from an empty stream.
     async fn begin<S: SqlServerSession>(&self, io: &mut S) -> Result<Option<StreamQuery>>;
     fn decode(&mut self, rows: &[NativeRow]) -> Result<Vec<Self::Row>>;
-    /// Called only after a statement drains. A continuation uses the original
+    /// Called only after a statement drains, with the time that it `took`. A continuation uses the original
     /// description and passes through admission again on the next demand.
-    fn advance(&mut self) -> bool {
+    fn advance(&mut self, _took: Duration) -> bool {
         false
     }
     async fn recheck<S: SqlServerSession>(

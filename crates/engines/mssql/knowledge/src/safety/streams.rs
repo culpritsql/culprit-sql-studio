@@ -16,7 +16,7 @@ use culprit_protocol::CollectionBudget;
 pub(crate) fn catalog(read: CatalogRead, budget: &CollectionBudget) -> Vec<String> {
     let limit = MAX_CATALOG_EXPRESSION_BYTES.min(budget.max_sql_bytes as usize);
     let sql = match read {
-        CatalogRead::Tables => tables::select_sql(&tables::Layout::new(true)),
+        CatalogRead::Tables => tables::window_sql(&tables::Layout::new(true), CatalogWindow::Seek),
         CatalogRead::Indexes => {
             indexes::window_sql(&indexes::Layout { with_dmvs: true, expression_limit: limit }, CatalogWindow::Seek)
         }

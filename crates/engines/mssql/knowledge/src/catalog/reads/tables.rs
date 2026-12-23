@@ -1,5 +1,6 @@
 //! Table metadata and partition accounting share one native relation for scans and streamed capture.
 use crate::catalog::projection::ProjectedTable;
+use crate::catalog::sql::CatalogWindow;
 use crate::catalog::tables::{MssqlTableSizeSource, MssqlTableSnapshot, MssqlTableStorageConfiguration};
 use crate::row::{
     NativeRow, RowError, decode_rows, invalid_data, optional_boolean, optional_integer, optional_text,
@@ -24,12 +25,21 @@ impl Layout {
 }
 
 pub fn select_sql(layout: &Layout) -> String {
-    full_text::query(|columns, join| table_query(layout, columns, join))
+    window_sql(layout, CatalogWindow::FromStart)
 }
 
-fn table_query(layout: &Layout, full_text_columns: &str, full_text_join: &str) -> temporal::QueryParts {
+pub(crate) fn window_sql(layout: &Layout, window: CatalogWindow) -> String {
+    full_text::query(window, |columns, join| table_query(layout, window, columns, join))
+}
+
+fn table_query(
+    layout: &Layout,
+    window: CatalogWindow,
+    full_text_columns: &str,
+    full_text_join: &str,
+) -> temporal::QueryParts {
     let (before_temporal, after_temporal) =
-        crate::catalog::sql::tables(layout.with_partition_statistics, full_text_columns, full_text_join);
+        crate::catalog::sql::tables(window, layout.with_partition_statistics, full_text_columns, full_text_join);
     temporal::QueryParts {
         before_temporal,
         companion_expression: crate::catalog::reads::indexes::configuration::columns_expression(false, "t"),

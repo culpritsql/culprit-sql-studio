@@ -216,11 +216,11 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
                 .collect()
         };
         let batches = vec![
-            Ok(ReadBatch { rows: columns(1, 123), complete: false }),
-            Ok(ReadBatch { rows: columns(124, 400), complete: true }),
-            Ok(ReadBatch { rows: columns(401, 402), complete: true }),
+            Ok(ReadBatch { rows: columns(1, 23), complete: false }),
+            Ok(ReadBatch { rows: columns(24, 50), complete: true }),
+            Ok(ReadBatch { rows: columns(51, 52), complete: true }),
         ];
-        let budget = CollectionBudget { max_snapshot_rows: 410, ..Default::default() };
+        let budget = CollectionBudget { max_snapshot_rows: 60, ..Default::default() };
         let mut source = reader(Columns, FakeRead::new(replies), batches, false, budget);
         source.describe().await.unwrap();
         source.begin().await.unwrap();
@@ -241,7 +241,7 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
             assert_eq!(call.limit, 11);
             assert!(matches!(
                 call.parameters.as_slice(),
-                [Parameter::Integer(11), Parameter::Integer(100), Parameter::Integer(400)]
+                [Parameter::Integer(11), Parameter::Integer(100), Parameter::Integer(50)]
             ));
             assert!(source.recheck().await.unwrap().unchanged);
         }
@@ -249,17 +249,22 @@ async fn catalog_windows_resume_at_the_last_native_key_only_after_fresh_admissio
     }
 }
 
+fn table(object: i64, rows: &str) -> Rec {
+    replace(
+        &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
+        &[
+            ("object_id", Val::Int(object)),
+            ("full_text_object_id", Val::Int(object)),
+            ("row_count", Val::Text(rows.into())),
+        ],
+    )
+}
+
 #[tokio::test]
 async fn a_paged_table_list_keeps_its_tables_past_a_negative_row_count_and_counts_them_across_batches() {
-    let table = |rows: &str| {
-        replace(
-            &culprit_mssql_knowledge::catalog::reads::tables::fixture::row(),
-            &[("row_count", Val::Text(rows.into()))],
-        )
-    };
     let batches = vec![
-        Ok(ReadBatch { rows: vec![table("5"), table("-5")], complete: false }),
-        Ok(ReadBatch { rows: vec![table("-6")], complete: true }),
+        Ok(ReadBatch { rows: vec![table(100, "5"), table(101, "-5")], complete: false }),
+        Ok(ReadBatch { rows: vec![table(102, "-6")], complete: true }),
     ];
     let native = FakeRead::new(azure_replies(CatalogRead::Tables));
     let mut source = reader(Tables, native, batches, false, CollectionBudget::default());

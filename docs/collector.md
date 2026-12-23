@@ -1402,6 +1402,22 @@ durably before another admission. Completed schedules can credit valid elapsed w
 shortens their saved delays. Missing/corrupt scheduler rows and stale writers stop admission. This protects
 restart behavior; it does not replace the existing native shutdown fence or implement automatic signal escalation.
 
+### SQL Server catalogs in pages
+
+SQL Server's tables, indexes, columns and statistics are read in pages, each with a statement of its own that has one
+second. The first page has 50 rows. Each later one aims at a quarter of that second and has at most 1,000 rows. After a
+page that took more than half a second, the next is half as large. A page of tables or indexes sums the storage of its own
+tables only, not of the whole database. This keeps each statement short. It doesn't make the whole catalog cheaper: four
+pages of 1,000 tables cost more than one statement over all of them.
+
+A catalog still has at most 10,000 rows, 12 pages and 10 seconds. If the pages or the time run out first, or if a page of 10
+rows still takes more than half a second, the capture ends in good order with what it has. Its source is then marked
+incomplete, with the number of rows that were read. A statement that does run into its second ends the connection. Then the
+capture is incomplete, and its earlier pages are kept for inspection but don't count as evidence.
+
+The statements alone were measured on SQL Server 2022 and 2025 with 4,000 small tables. Of the boxed versions, the collector
+reads these catalogs only from SQL Server 2022, not from 2025 yet. On Hyperscale nobody has measured them yet.
+
 ### SQL Server Query Store in Standard mode
 
 The collector discovers closed intervals separately from activity. The current lane reads the latest

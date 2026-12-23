@@ -2,7 +2,7 @@
 use crate::catalog::indexes::{
     MAX_MSSQL_INDEX_COLUMNS, MssqlColumnstoreColumn, MssqlColumnstoreConfiguration, MssqlIndexSnapshot,
 };
-use crate::catalog::sql::CatalogWindow;
+use crate::catalog::sql::{CatalogWindow, index_page};
 use crate::catalog::visibility::index_column_capability as capability;
 use crate::row::{NativeRow, invalid_data, optional_integer};
 use culprit_model::Result;
@@ -18,8 +18,9 @@ pub(super) struct QueryParts {
 pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
     let (keys, arguments) = match window {
         CatalogWindow::FromStart => ("", ""),
-        CatalogWindow::Seek => (",@P2 int,@P3 int", ",@P2=@P2,@P3=@P3"),
+        CatalogWindow::Seek => (",@P2 int,@P3 int,@culprit_last int", ",@P2=@P2,@P3=@P3,@culprit_last=@culprit_last"),
     };
+    let (page, verification) = (window.declaration(&index_page()), window.verification());
     let configuration = super::configuration::columns_expression(true, "o");
     let configuration_declarations = super::configuration::declarations(true);
     let configuration_parameters = super::configuration::parameters(true);
@@ -43,7 +44,7 @@ pub(super) fn query(parts: QueryParts, window: CatalogWindow) -> String {
  @culprit_index_metadata int=HAS_PERMS_BY_NAME(DB_NAME(),N'DATABASE',N'VIEW DEFINITION');
 {capabilities}
 {configuration_declarations}
-DECLARE /* culprit */ @culprit_index_sql nvarchar(max)=CAST({before} AS nvarchar(max))
+{page}DECLARE /* culprit */ @culprit_index_sql nvarchar(max)=CAST({before} AS nvarchar(max))
  +{configuration}+N','
  +CASE WHEN @culprit_compression=0 THEN N'i.compression_delay' ELSE N'CAST(NULL AS int)' END
  +N' AS compression_delay,@culprit_compression AS compression_availability,@culprit_ordering AS ordering_availability,@culprit_clustering AS clustering_availability,'
@@ -55,7 +56,7 @@ DECLARE /* culprit */ @culprit_index_sql nvarchar(max)=CAST({before} AS nvarchar
  +{after};
 EXEC /* culprit */ sys.sp_executesql @culprit_index_sql,
  N'@P1 int{keys},@culprit_compression int,@culprit_ordering int,@culprit_clustering int{configuration_parameters}',
- @P1=@P1{arguments},@culprit_compression=@culprit_compression,@culprit_ordering=@culprit_ordering,@culprit_clustering=@culprit_clustering{configuration_arguments};"#
+ @P1=@P1{arguments},@culprit_compression=@culprit_compression,@culprit_ordering=@culprit_ordering,@culprit_clustering=@culprit_clustering{configuration_arguments};{verification}"#
     )
 }
 
