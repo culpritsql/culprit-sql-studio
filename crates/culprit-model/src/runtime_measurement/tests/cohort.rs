@@ -1,8 +1,7 @@
-use super::RuntimeMeasurement;
-use culprit_model::runtime_measurement::{
+use crate::runtime_measurement::{
     MeasurementValue, NativeMeasurementKey, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit, WaitMeasurement,
 };
-use culprit_model::{NativeIdentity, runtime_measurement::StatementReferences};
+use crate::{NativeIdentity, runtime_measurement::StatementReferences};
 
 fn key() -> NativeMeasurementKey {
     NativeMeasurementKey {
@@ -33,7 +32,7 @@ fn malformed_cohort_invalidates_both_runtime_and_wait_measurements() {
     let mut native = key();
     native.cohort = Some(NativeIdentity::new(""));
     assert!(!native.is_valid());
-    let runtime = RuntimeMeasurement {
+    let runtime = crate::runtime_measurement::RuntimeMeasurement::<std::convert::Infallible> {
         key: native.clone(),
         executions: "1".into(),
         metrics: vec![RuntimeMetric::average(RuntimeMetricKey::Duration, RuntimeMetricUnit::Milliseconds, 1.0)],

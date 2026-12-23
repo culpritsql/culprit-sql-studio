@@ -1,5 +1,5 @@
-use culprit_model::Counter;
-use culprit_model::resources::{FileIoCounters, FileSize, FileSizeLimit};
+use crate::Counter;
+use crate::resources::{FileIoCounters, FileSize, FileSizeLimit};
 
 fn counters() -> FileIoCounters {
     FileIoCounters {
@@ -8,10 +8,10 @@ fn counters() -> FileIoCounters {
         file_id: "1".into(),
         native_name: Some("app_data".into()),
         native_type: Some("0".into()),
-        kind: culprit_model::FileKind::Data,
-        context: culprit_model::resources::FileIoContext::STORAGE,
-        scope: culprit_model::resources::FileScope::Database,
-        reset: culprit_model::time::ResetMarker::Unknown,
+        kind: crate::FileKind::Data,
+        context: crate::resources::FileIoContext::STORAGE,
+        scope: crate::resources::FileScope::Database,
+        reset: crate::time::ResetMarker::Unknown,
         reads: Counter::new(10),
         read_ms: Some(Counter::new(25)),
         queued_read_ms: Some(Counter::new(9007199254740993)),

@@ -332,3 +332,6 @@ impl WaitMeasurement {
                 .all(|value| value.encode_utf16().count() <= MAX_NATIVE_WAIT_DESCRIPTION_UNITS)
     }
 }
+
+#[cfg(test)]
+mod tests;

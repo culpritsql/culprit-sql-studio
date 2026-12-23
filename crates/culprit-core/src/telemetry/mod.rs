@@ -70,8 +70,6 @@ mod focus;
 mod focused_request;
 mod identity;
 mod investigations;
-#[cfg(test)]
-mod io;
 mod jobs;
 mod maintenance_progress;
 mod monitoring;

@@ -1,4 +1,4 @@
-use culprit_model::runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit};
+use crate::runtime_measurement::{MeasurementValue, RuntimeMetric, RuntimeMetricKey, RuntimeMetricUnit};
 fn metric() -> RuntimeMetric {
     RuntimeMetric {
         key: RuntimeMetricKey::Duration,
