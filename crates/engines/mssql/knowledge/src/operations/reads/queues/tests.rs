@@ -4,6 +4,7 @@ use crate::{
     scan::areas::queues::{collect_queues, record_application_result},
     session::scripted::FakeRead,
 };
+use culprit_model::Counter;
 use culprit_model::{Coverage, SourceState};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -13,7 +14,7 @@ async fn queue_gauges_keep_exact_counts_native_units_thresholds_and_unknown_wait
         let queued = replace(&row(), &[("confirmed_count", Val::Int(9_007_199_254_740_993))]);
         let mut reader = FakeRead::new(vec![Ok(vec![queued])]);
         let sample = read(&mut reader, kind).await.unwrap();
-        assert_eq!(sample.count, "9007199254740993");
+        assert_eq!(sample.count, Counter::new(9_007_199_254_740_993));
         assert_eq!(sample.kind, kind);
         assert_eq!(sample.scope, MeasurementScope::Database);
         assert_eq!(sample.longest_wait_ms, None);
@@ -83,7 +84,7 @@ async fn compilation_admission_counts_requests_in_this_database_separately_from_
     let sample = read(&mut reader, QueueKind::CompilationRequests).await.unwrap();
     assert_eq!(sample.minimum_wait_ms, 1000);
     assert_eq!(sample.scope, MeasurementScope::Database);
-    assert_eq!(sample.longest_wait_ms.as_deref(), Some("4000"));
+    assert_eq!(sample.longest_wait_ms, Some(Counter::new(4000)));
     let query = &reader.calls[0];
     assert!(query.sql.contains("RESOURCE_SEMAPHORE_QUERY_COMPILE"));
     assert!(query.sql.contains("r.database_id=DB_ID()"));

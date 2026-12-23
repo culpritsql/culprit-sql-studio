@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{SourceState, resources::TransactionActivity};
 
 pub(crate) fn row() -> Rec {
@@ -33,9 +34,9 @@ async fn oldest_native_holder_keeps_identity_ticks_precise_counters_and_two_diff
     assert_eq!(raw.transaction.id, "9007199254740993");
     assert_eq!(raw.session.generation, "2020-01-01T07:00:00.1533333");
     assert_eq!(raw.transaction.generation, "2020-01-01T07:58:30.1533333");
-    assert_eq!(raw.age_seconds.as_deref(), Some("90"));
-    assert_eq!(raw.versioning_age_seconds.as_deref(), Some("30"));
-    assert_eq!(raw.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(raw.age_seconds, Some(Counter::new(90)));
+    assert_eq!(raw.versioning_age_seconds, Some(Counter::new(30)));
+    assert_eq!(raw.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     let app = oldest_open_transaction(&horizon, Some(1_048_576.0)).unwrap();
     assert_eq!(app.seconds, 90.0);
     assert_eq!(app.held_bytes, Some(1_048_576.0));
@@ -173,7 +174,7 @@ async fn scan_retains_confirmed_and_unattributed_native_transactions_separately_
     let unowned = horizon.oldest_unattributed_versioning.as_ref().unwrap();
     assert_eq!(unowned.session.id, "43");
     assert_eq!(unowned.transaction.id, "9007199254740994");
-    assert_eq!(unowned.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(unowned.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(unowned.observed_time_without_offset, "2020-01-01T08:00:00.1533333");
 }
 

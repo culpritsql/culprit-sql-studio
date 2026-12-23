@@ -5,6 +5,7 @@ use culprit_core::{
     facts::{EngineFact, MssqlFact},
     source_id,
 };
+use culprit_model::Counter;
 use culprit_model::{
     coverage::{SourceState, StateSourceCoverage},
     error::ErrorCode,
@@ -124,9 +125,9 @@ async fn cleanup_horizon_positive_and_unattributed_compose_valid_observations_th
     assert_eq!(confirmed.transaction.id, "9007199254740993");
     assert_eq!(confirmed.session.generation, "2020-01-01T07:00:00.1533333");
     assert_eq!(confirmed.transaction.generation, "2020-01-01T07:58:30.1533333");
-    assert_eq!(confirmed.age_seconds.as_deref(), Some("90"));
-    assert_eq!(confirmed.versioning_age_seconds.as_deref(), Some("30"));
-    assert_eq!(confirmed.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(confirmed.age_seconds, Some(Counter::new(90)));
+    assert_eq!(confirmed.versioning_age_seconds, Some(Counter::new(30)));
+    assert_eq!(confirmed.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     assert!(horizon.oldest_unattributed_versioning.is_none());
     export_roundtrip(&description, "cleanup-horizon-positive", record.clone());
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);
@@ -156,7 +157,7 @@ async fn cleanup_horizon_positive_and_unattributed_compose_valid_observations_th
     let unowned = horizon.oldest_unattributed_versioning.as_ref().unwrap();
     assert_eq!(unowned.session.id, "43");
     assert_eq!(unowned.transaction.id, "9007199254740994");
-    assert_eq!(unowned.transaction_sequence_number.as_deref(), Some("9007199254740993"));
+    assert_eq!(unowned.transaction_sequence_number, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(unowned.observed_time_without_offset, "2020-01-01T08:00:00.1533333");
     export_roundtrip(&description, "cleanup-horizon-unattributed", record.clone());
     assert_eq!(src.finish().await.unwrap(), SourceCompletion::Verified);

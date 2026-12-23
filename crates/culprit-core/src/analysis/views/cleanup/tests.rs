@@ -1,5 +1,6 @@
 use super::{CleanupEvidence, CleanupReport, SourceOutcome, explain, native_reference, native_row};
 use culprit_checks::views::cleanup::consistent_native_source;
+use culprit_model::Counter;
 use culprit_model::{
     NativeActivityIdentity,
     identity::NativeIdentity,
@@ -71,11 +72,11 @@ fn native_report(rows: &[&crate::Observation], states: &[SourceOutcome]) -> Clea
 fn positive_native_skip_reasons_stay_separate_and_online_rebuild_is_not_inferred_from_snapshot_spelling() {
     let mut row = persistent();
     let store = pvs(&mut row);
-    store.pages_skipped_for_secondaries = Some("1".into());
-    store.pages_skipped_for_oldest_active_transaction = Some("9007199254740993".into());
-    store.pages_skipped_for_long_snapshot_scan = Some("2".into());
-    store.pages_skipped_for_online_index_rebuild = Some("3".into());
-    store.pages_skipped_for_oldest_aborted_transaction = Some("4".into());
+    store.pages_skipped_for_secondaries = Some(Counter::new(1));
+    store.pages_skipped_for_oldest_active_transaction = Some(Counter::new(9_007_199_254_740_993));
+    store.pages_skipped_for_long_snapshot_scan = Some(Counter::new(2));
+    store.pages_skipped_for_online_index_rebuild = Some(Counter::new(3));
+    store.pages_skipped_for_oldest_aborted_transaction = Some(Counter::new(4));
     let report = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
     let [entry] = report.entries.as_slice() else { panic!("one original row") };
     for mechanism in [
@@ -134,16 +135,16 @@ fn transaction(confirmed: bool) -> MssqlCleanupTransaction {
         session: NativeActivityIdentity { id: "62".into(), generation: "native-session-generation".into() },
         transaction: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T10:00:00.003".into() },
         observed_time_without_offset: "2020-01-01T11:00:00.003".into(),
-        age_seconds: Some("3600".into()),
+        age_seconds: Some(Counter::new(3600)),
         program: None,
         native_status: None,
-        log_record_count: confirmed.then(|| "1".into()),
+        log_record_count: confirmed.then(|| Counter::new(1)),
         log_bytes_used: None,
         begin_lsn: Some("1234567890123456789012345".into()),
         row_version_participant: true,
         snapshot_isolation: Some(confirmed),
-        transaction_sequence_number: Some("7".into()),
-        versioning_age_seconds: Some("3500".into()),
+        transaction_sequence_number: Some(Counter::new(7)),
+        versioning_age_seconds: Some(Counter::new(3500)),
     }
 }
 
@@ -348,9 +349,6 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
         explain(CleanupEvidence { retention: None, native: &[&row] }, &[source(&row.source, SourceState::Unavailable)])
             .is_err()
     );
-    let mut wrong = row.clone();
-    pvs(&mut wrong).off_row_kibibytes = Some("-1".into());
-    assert!(explain(CleanupEvidence { retention: None, native: &[&wrong] }, &[]).is_err());
     let empty = horizon();
     assert!(!consistent_native_source(Some(&source("different source", SourceState::Empty)), &[native_row(&empty)]));
     let counter = NativeCounterSample::gauge(
@@ -369,7 +367,7 @@ fn duplicates_incompatible_sources_and_unsupported_native_facts_fail_without_hid
 fn confirmed_transaction(snapshot: Option<bool>, log_records: Option<&str>, versioning: bool) -> crate::Observation {
     let mut transaction = transaction(true);
     transaction.snapshot_isolation = snapshot;
-    transaction.log_record_count = log_records.map(str::to_owned);
+    transaction.log_record_count = log_records.and_then(Counter::from_native_decimal);
     transaction.row_version_participant = versioning;
     if !versioning {
         transaction.transaction_sequence_number = None;
@@ -475,7 +473,7 @@ fn unattributed_versioning_cannot_borrow_database_qualification_from_a_matching_
     };
     native.oldest_unattributed_versioning = Some(Box::new(transaction(false)));
     let mut store = persistent();
-    pvs(&mut store).pages_skipped_for_oldest_active_transaction = Some("9007199254740993".into());
+    pvs(&mut store).pages_skipped_for_oldest_active_transaction = Some(Counter::new(9_007_199_254_740_993));
     let report = native_report(
         &[&row, &store],
         &[source(&row.source, SourceState::Partial), source(&store.source, SourceState::Collected)],
@@ -492,7 +490,7 @@ fn independent_pvs_causes_and_capture_order_cannot_change_a_transactions_recorde
     let row = confirmed_transaction(None, Some("3"), false);
     let baseline = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
     let mut store = persistent();
-    pvs(&mut store).pages_skipped_for_oldest_active_transaction = Some("9007199254740993".into());
+    pvs(&mut store).pages_skipped_for_oldest_active_transaction = Some(Counter::new(9_007_199_254_740_993));
     for rows in [[&row, &store], [&store, &row]] {
         let report = native_report(
             &rows,
@@ -556,7 +554,7 @@ fn unavailable_sources_and_invalid_generations_cannot_supply_a_transaction_mecha
         };
         let transaction = native.oldest_confirmed.as_mut().unwrap();
         transaction.snapshot_isolation = Some(false);
-        transaction.log_record_count = logs.map(str::to_owned);
+        transaction.log_record_count = logs.and_then(Counter::from_native_decimal);
         assert!(!unqualified.is_valid(), "versioning membership alone cannot qualify this database");
         assert!(
             explain(

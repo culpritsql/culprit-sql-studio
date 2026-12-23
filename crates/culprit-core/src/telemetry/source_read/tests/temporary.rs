@@ -15,6 +15,7 @@ use crate::telemetry::{
     TaskSpaceObservation, observe_diagnostic_original,
 };
 use crate::telemetry::{MssqlAnswer, SourceReadAnswer};
+use culprit_model::Counter;
 use culprit_model::NativeActivityIdentity;
 use culprit_mssql::{
     operations::transactions::{MssqlCleanupHorizon, MssqlCleanupTransaction},
@@ -58,16 +59,16 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         session: NativeActivityIdentity { id: "57".into(), generation: "2020-01-01T10:00:00.003".into() },
         transaction: NativeActivityIdentity { id: "1001".into(), generation: "2020-01-01T11:00:00.003".into() },
         observed_time_without_offset: "2020-01-01T12:00:00.003".into(),
-        age_seconds: Some("3600".into()),
+        age_seconds: Some(Counter::new(3600)),
         program: None,
         native_status: None,
-        log_record_count: Some("1".into()),
-        log_bytes_used: Some("9007199254740993".into()),
+        log_record_count: Some(Counter::new(1)),
+        log_bytes_used: Some(Counter::new(9_007_199_254_740_993)),
         begin_lsn: None,
         row_version_participant: snapshot_protector,
         snapshot_isolation: snapshot_protector.then_some(true),
-        transaction_sequence_number: snapshot_protector.then(|| "123".into()),
-        versioning_age_seconds: snapshot_protector.then(|| "300".into()),
+        transaction_sequence_number: snapshot_protector.then(|| Counter::new(123)),
+        versioning_age_seconds: snapshot_protector.then(|| Counter::new(300)),
     };
     let capture = capture("cleanup-original");
     let original = ExportedRecord::new_in(
@@ -659,7 +660,7 @@ fn observed_boundary(
     else {
         panic!()
     };
-    horizon.oldest_confirmed.as_mut().unwrap().age_seconds = age.map(str::to_owned);
+    horizon.oldest_confirmed.as_mut().unwrap().age_seconds = age.and_then(Counter::from_native_decimal);
     let mut capture = seed.original.capture.clone();
     capture.observation_id = format!("cleanup-age-{}", age.unwrap_or("unknown"));
     let row = ExportedRecord::new_in(

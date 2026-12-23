@@ -1,6 +1,6 @@
 //! Current queue reads preserve counting units and native request-level database attribution.
 use crate::operations::queues::{QueueKind, QueueSample};
-use crate::row::{integer, invalid_data, optional_integer};
+use crate::row::{count, invalid_data, optional_count};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::{MeasurementScope, Result};
@@ -84,10 +84,10 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, kind: QueueKind) -> Resul
     };
     let sample = QueueSample {
         kind,
-        count: integer(row, "confirmed_count")?.to_string(),
+        count: count(row, "confirmed_count")?,
         scope: MeasurementScope::Database,
-        unattributed_count: integer(row, "unattributed_count")?.to_string(),
-        longest_wait_ms: optional_integer(row, "longest_wait_ms")?.map(|value| value.to_string()),
+        unattributed_count: count(row, "unattributed_count")?,
+        longest_wait_ms: optional_count(row, "longest_wait_ms")?,
         minimum_wait_ms: minimum_wait_ms(kind),
     };
     if !sample.is_valid() {

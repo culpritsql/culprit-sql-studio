@@ -530,7 +530,7 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 tempdb_version_stores += 1;
             }
             ObservationBody::Engine(EngineFact::Mssql(MssqlFact::MssqlPersistentVersionStore(pvs))) => {
-                assert_eq!(pvs.off_row_kibibytes.as_deref(), Some("9007199254740993"));
+                assert_eq!(pvs.off_row_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(pvs.minimum_transaction_timestamp.as_deref(), Some("-1"));
                 assert_eq!(pvs.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T07:58:30.1533333"));
                 pvs_records += 1;
@@ -602,15 +602,18 @@ async fn operational_database_capture_binds_storage_io_queues_sequences_and_vers
                 ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Queue(ref queue))) => {
                     assert!(observation.is_valid());
                     assert_eq!(queue.scope, MeasurementScope::Database);
-                    observed_queues.push((queue.kind, queue.count.clone()));
+                    observed_queues.push((queue.kind, queue.count));
                 }
                 _ => {}
             }
         }
     }
     for kind in [QueueKind::MemoryGrants, QueueKind::WorkerTasks, QueueKind::CompilationRequests] {
-        for count in ["0", "9007199254740993"] {
-            assert!(observed_queues.contains(&(kind, count.into())), "missing bound queue {kind:?} count={count}");
+        for count in [0, 9_007_199_254_740_993] {
+            assert!(
+                observed_queues.contains(&(kind, Counter::new(count))),
+                "missing bound queue {kind:?} count={count}"
+            );
         }
     }
     assert_eq!(hs_io["2:1"].context.read, IoAccounting::PageServerResponse);

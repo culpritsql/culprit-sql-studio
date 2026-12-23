@@ -1,6 +1,7 @@
 use super::*;
 use crate::presentation::records;
 use crate::reports::fixtures::ReportFixture;
+use culprit_model::Counter;
 use culprit_model::i18n::ReportText;
 use culprit_model::resources::Signal;
 use culprit_model::{resources::SignalUnit, waits::SignalScope};
@@ -837,10 +838,10 @@ fn cleanup_output_bounds_entries_and_tied_boundary_references_without_repeating_
                                 generation: "2026-11-13T09:00:00.003".into(),
                             },
                             observed_time_without_offset: "2026-11-13T10:00:00.003".into(),
-                            age_seconds: Some("3600".into()),
+                            age_seconds: Some(Counter::new(3600)),
                             program: Some("private-cleanup-program-canary".into()),
                             native_status: None,
-                            log_record_count: Some("1".into()),
+                            log_record_count: Some(Counter::new(1)),
                             log_bytes_used: None,
                             begin_lsn: None,
                             row_version_participant: false,

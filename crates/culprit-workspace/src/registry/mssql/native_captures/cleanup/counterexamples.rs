@@ -25,7 +25,7 @@ async fn read_only_snapshot(fixture: &mut Fixture, cancellation: &CancellationTo
     let native = horizon(&original).oldest_confirmed.as_ref().expect("original read-only snapshot");
     assert!(actor.matches(native));
     assert_eq!(native.snapshot_isolation, Some(true));
-    assert_eq!(native.log_record_count.as_deref(), Some("0"));
+    assert_eq!(native.log_record_count, Some(Counter::new(0)));
     let original_report = report(&original)?;
     assert_candidate_only(&original_report);
     let observed_versions = version_kibibytes(&original);

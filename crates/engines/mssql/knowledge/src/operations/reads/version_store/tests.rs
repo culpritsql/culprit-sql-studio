@@ -4,6 +4,7 @@ use crate::{
     scan::areas::version_store::application_with,
     session::{ReadResult, scripted::FakeRead},
 };
+use culprit_model::Counter;
 use culprit_model::{Coverage, native_counters::CounterNature};
 use culprit_protocol::{CollectionStop, SourceShutdown};
 
@@ -81,7 +82,7 @@ async fn scan_retains_original_pvs_facts_and_its_own_read_bounds_after_confirmed
     let end = chrono::DateTime::parse_from_rfc3339(&snapshot.observed_until).unwrap();
     assert!(before <= start && start <= end && end <= after);
     let sample = snapshot.value;
-    assert_eq!(sample.off_row_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(sample.off_row_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(sample.minimum_transaction_timestamp.as_deref(), Some("-1"));
     assert_eq!(sample.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T07:58:30.1533333"));
     assert!(coverage.outcomes().iter().all(|outcome| outcome.state == culprit_model::SourceState::Collected));

@@ -138,7 +138,7 @@ impl<'a> LogCapture<'_, 'a> {
             return;
         }
         let Some(transaction) = horizon.oldest_confirmed.as_deref() else { return };
-        let Some(bytes) = transaction.log_bytes_used.as_deref().and_then(Counter::from_native_decimal) else { return };
+        let Some(bytes) = transaction.log_bytes_used else { return };
         self.samples.transactions.push(Point {
             capture: self.original,
             context: self.context.clone(),

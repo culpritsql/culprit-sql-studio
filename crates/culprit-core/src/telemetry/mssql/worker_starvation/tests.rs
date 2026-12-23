@@ -4,6 +4,7 @@ use crate::telemetry::{
     StateSnapshotDescription, TelemetryRecord,
 };
 use crate::telemetry::{NativeDataset, SnapshotDataset};
+use culprit_model::Counter;
 use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, NativeIdentity, SourceContinuity, StateSourceCoverage};
 use culprit_mssql::operations::queues::{QueueKind, QueueSample};
@@ -200,10 +201,10 @@ fn worker_queue() -> crate::Observation {
         "worker-tasks",
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(QueueSample {
             kind: QueueKind::WorkerTasks,
-            count: "1".into(),
+            count: Counter::new(1),
             scope: culprit_model::MeasurementScope::Database,
-            unattributed_count: "0".into(),
-            longest_wait_ms: Some("100".into()),
+            unattributed_count: Counter::new(0),
+            longest_wait_ms: Some(Counter::new(100)),
             minimum_wait_ms: 100,
         })),
     )
@@ -275,7 +276,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     else {
         panic!()
     };
-    queue.count = "0".into();
+    queue.count = Counter::new(0);
     queue.longest_wait_ms = None;
     assert!(!zero.mssql_has_positive_worker_queue());
 }

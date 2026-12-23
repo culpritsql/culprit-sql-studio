@@ -5,6 +5,7 @@ use crate::{
     conn::{Pool, SessionKind},
     read::Parameter,
 };
+use culprit_model::Counter;
 use culprit_model::{
     Coverage, MeasurementScope, Result, SourceState,
     plan::DefinitionPayload,
@@ -240,7 +241,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
         culprit_mssql_knowledge::operations::reads::queues::read(&mut reader, QueueKind::CompilationRequests)
             .await
             .unwrap();
-    assert_eq!(compile_queue.count, "0");
+    assert_eq!(compile_queue.count, Counter::new(0));
     assert_eq!(compile_queue.minimum_wait_ms, 1000);
     reader.read_rows(&costs::database_compilation_sql()).await.unwrap();
     let snapshots =

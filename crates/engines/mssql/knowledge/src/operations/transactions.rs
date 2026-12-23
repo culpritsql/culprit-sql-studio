@@ -1,8 +1,7 @@
 //! SQL Server's oldest qualifying cleanup holder is one current statistic, not a history of all transactions.
-use super::valid_counter;
 use crate::facts::snapshot::{SnapshotSample, original_rows};
 use culprit_model::{
-    EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
+    Counter, EngineId, NativeActivityIdentity, SourceState, StateSourceCoverage,
     ids::valid_evidence_key as valid_key,
     resources::{CLEANUP_ATTENTION_AGE_SECONDS, OpenTransaction, TransactionActivity},
 };
@@ -16,57 +15,40 @@ pub struct MssqlCleanupTransaction {
     /// The generation is the engine's native begin time, with no invented UTC offset.
     pub transaction: NativeActivityIdentity,
     pub observed_time_without_offset: String,
-    pub age_seconds: Option<String>,
+    pub age_seconds: Option<Counter>,
     pub program: Option<String>,
     pub native_status: Option<String>,
-    pub log_record_count: Option<String>,
-    pub log_bytes_used: Option<String>,
+    pub log_record_count: Option<Counter>,
+    pub log_bytes_used: Option<Counter>,
     /// Native LSNs can exceed u64; decimal text preserves the entire value.
     pub begin_lsn: Option<String>,
     /// XSN membership includes transactions which make versions, independently of snapshot isolation.
     pub row_version_participant: bool,
     pub snapshot_isolation: Option<bool>,
-    pub transaction_sequence_number: Option<String>,
+    pub transaction_sequence_number: Option<Counter>,
     /// Time since the XSN was assigned, distinct from the transaction's age.
-    pub versioning_age_seconds: Option<String>,
+    pub versioning_age_seconds: Option<Counter>,
 }
 impl MssqlCleanupTransaction {
     pub fn needs_cleanup_investigation(&self) -> bool {
-        self.is_valid()
-            && self
-                .age_seconds
-                .as_deref()
-                .and_then(|age| age.parse::<u64>().ok())
-                .is_some_and(|age| age >= CLEANUP_ATTENTION_AGE_SECONDS)
+        self.is_valid() && self.age_seconds.is_some_and(|age| age.get() >= CLEANUP_ATTENTION_AGE_SECONDS)
     }
     pub fn has_database_evidence(&self) -> bool {
-        self.snapshot_isolation == Some(true)
-            || self.log_record_count.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|count| count > 0))
+        self.snapshot_isolation == Some(true) || self.has_logged_work()
+    }
+    pub fn has_logged_work(&self) -> bool {
+        self.log_record_count.is_some_and(|count| count.get() > 0)
     }
     pub fn is_valid(&self) -> bool {
         let text = |value: &String| value.len() <= 2048;
         self.session.is_valid()
             && self.transaction.is_valid()
             && valid_key(&self.observed_time_without_offset)
-            && [
-                &self.age_seconds,
-                &self.log_record_count,
-                &self.log_bytes_used,
-                &self.transaction_sequence_number,
-                &self.versioning_age_seconds,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| valid_counter(value))
             && [&self.program, &self.native_status].into_iter().flatten().all(text)
             && self.begin_lsn.as_deref().is_none_or(|value| {
                 !value.is_empty() && value.len() <= 25 && value.bytes().all(|byte| byte.is_ascii_digit())
             })
-            && (self.row_version_participant
-                || self
-                    .log_record_count
-                    .as_deref()
-                    .is_some_and(|value| value.parse::<u64>().is_ok_and(|count| count > 0)))
+            && (self.row_version_participant || self.has_logged_work())
             && (self.row_version_participant
                 || (self.snapshot_isolation.is_none()
                     && self.transaction_sequence_number.is_none()
@@ -128,7 +110,7 @@ pub fn oldest_open_transaction(
     Some(OpenTransaction {
         catalog_only: false,
         session: row.session.id.clone(),
-        seconds: row.age_seconds.as_ref()?.parse::<u64>().ok()? as f64,
+        seconds: row.age_seconds?.get() as f64,
         program: row.program.clone().filter(|value| !value.trim().is_empty()),
         activity: match (row.native_status.as_deref(), row.snapshot_isolation == Some(true)) {
             (Some("sleeping"), _) => TransactionActivity::IdleInTransaction,
@@ -140,7 +122,7 @@ pub fn oldest_open_transaction(
         held_bytes: version_store_bytes.filter(|_| row.snapshot_isolation == Some(true)),
         holder: culprit_model::resources::CleanupHolder::Session,
         xid_age: None,
-        wrote: row.log_record_count.as_ref().and_then(|value| value.parse::<u64>().ok()).map(|count| count > 0),
+        wrote: row.log_record_count.map(|count| count.get() > 0),
         database: None,
     })
 }
@@ -158,10 +140,10 @@ mod tests {
             session: NativeActivityIdentity { id: "42".into(), generation: "2026-01-01T00:00:00Z".into() },
             transaction: NativeActivityIdentity { id: "100".into(), generation: "2026-01-01T00:00:01".into() },
             observed_time_without_offset: "2026-01-01T00:10:00".into(),
-            age_seconds: Some("599".into()),
+            age_seconds: Some(Counter::new(599)),
             program: None,
             native_status: None,
-            log_record_count: Some("10".into()),
+            log_record_count: Some(Counter::new(10)),
             log_bytes_used: None,
             begin_lsn: None,
             row_version_participant: true,

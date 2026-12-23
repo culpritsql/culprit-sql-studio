@@ -5,6 +5,7 @@ use crate::{
     resources::test_support::{FakeRead, latest_row, replace},
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_mssql_knowledge::{
     operations::{queues::QueueKind, storage::OperationalRows},
     query_store::snapshot::{QueryPlanPoint, QueryPlanRows},
@@ -379,8 +380,8 @@ async fn unassigned_queue_scope_preserves_raw_work_without_publishing_complete_d
     assert_eq!(batches.len(), 1);
     let batch = batches.pop().unwrap();
     let OperationalPopulation::Queue(sample) = batch.population else { panic!("queue") };
-    assert_eq!(sample.count, "0");
-    assert_eq!(sample.unattributed_count, "1");
+    assert_eq!(sample.count, Counter::new(0));
+    assert_eq!(sample.unattributed_count, Counter::new(1));
 }
 
 #[tokio::test]

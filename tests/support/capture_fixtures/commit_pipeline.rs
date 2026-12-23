@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     investigations::memory::request_memory_investigation_fixture,
     storage::{StorageCase, storage_evidence},
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -133,11 +134,11 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
         session: producer.key.session.clone(),
         transaction: NativeActivityIdentity { id: "900".into(), generation: "2020-01-01T13:59:00".into() },
         observed_time_without_offset: "2020-01-01T14:00:00".into(),
-        age_seconds: Some("60".into()),
+        age_seconds: Some(Counter::new(60)),
         program: Some("native-log-producer".into()),
         native_status: Some("sleeping".into()),
-        log_record_count: Some("1".into()),
-        log_bytes_used: Some("100".into()),
+        log_record_count: Some(Counter::new(1)),
+        log_bytes_used: Some(Counter::new(100)),
         begin_lsn: None,
         row_version_participant: false,
         snapshot_isolation: None,
@@ -154,19 +155,19 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
     let before = transaction_point(&source, &transaction, "2020-01-01T12:00:00Z");
     let mut changed = transaction;
     changed.observed_time_without_offset = "2020-01-01T14:00:02".into();
-    changed.log_bytes_used = Some("116".into());
-    changed.log_record_count = Some("2".into());
-    changed.age_seconds = Some("62".into());
+    changed.log_bytes_used = Some(Counter::new(116));
+    changed.log_record_count = Some(Counter::new(2));
+    changed.age_seconds = Some(Counter::new(62));
     if case == CommitPipelineCase::ReusedTransaction {
         changed.transaction.generation = "2020-01-01T14:00:01".into();
-        changed.age_seconds = Some("1".into());
+        changed.age_seconds = Some(Counter::new(1));
     }
     if case == CommitPipelineCase::DecreasedBytes {
-        changed.log_bytes_used = Some("17".into());
+        changed.log_bytes_used = Some(Counter::new(17));
     }
     if case == CommitPipelineCase::NativeClockBackwards {
         changed.observed_time_without_offset = "2020-01-01T13:59:59".into();
-        changed.age_seconds = Some("59".into());
+        changed.age_seconds = Some(Counter::new(59));
     }
     let mut after = transaction_point(&source, &changed, "2020-01-01T12:00:02Z");
     mutate_after(&mut after, case);

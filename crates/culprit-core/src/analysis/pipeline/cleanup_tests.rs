@@ -2,6 +2,7 @@ use crate::SnapshotDraft as Snapshot;
 use crate::analysis::cleanup::{self, CleanupEvidence};
 use crate::analysis::waits::snapshot_with;
 use crate::{source_id, telemetry::*};
+use culprit_model::Counter;
 use culprit_model::MeasurementScope;
 use culprit_model::SourceOutcome;
 use culprit_model::SourceState;
@@ -73,11 +74,11 @@ fn transaction() -> MssqlCleanupTransaction {
             generation: "native-transaction-generation".into(),
         },
         observed_time_without_offset: "2020-01-01T08:00:00.1533333".into(),
-        age_seconds: Some("60".into()),
+        age_seconds: Some(Counter::new(60)),
         program: None,
         native_status: Some("sleeping".into()),
-        log_record_count: Some("1".into()),
-        log_bytes_used: Some("0".into()),
+        log_record_count: Some(Counter::new(1)),
+        log_bytes_used: Some(Counter::new(0)),
         begin_lsn: None,
         row_version_participant: false,
         snapshot_isolation: None,

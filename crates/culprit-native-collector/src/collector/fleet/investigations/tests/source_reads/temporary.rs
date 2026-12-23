@@ -1,5 +1,6 @@
 //! Actual controller/scheduler/Outbox ownership with controlled native facts; no test approves native source cost.
 
+use culprit_model::Counter;
 use culprit_mssql::diagnostic_signal::original::MssqlOriginalCondition;
 use culprit_mssql::source_read::temporary::{TemporaryResourceContribution, TemporaryResourceMechanism};
 
@@ -36,7 +37,7 @@ async fn fixture_with_age(qualified: bool, boundary: bool, age: Option<&str>) ->
         }) = record
             && let Some(transaction) = &mut horizon.oldest_confirmed
         {
-            transaction.age_seconds = age.map(str::to_owned);
+            transaction.age_seconds = age.and_then(Counter::from_native_decimal);
         }
     }
     if !boundary {

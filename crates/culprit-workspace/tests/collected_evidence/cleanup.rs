@@ -4,6 +4,7 @@ use crate::capture_fixtures::cleanup::assert_cleanup_capture;
 use crate::capture_fixtures::cleanup::cleanup_evidence;
 use crate::capture_fixtures::cleanup::cleanup_evidence_cases;
 use culprit_core::{collected_resource_analysis::CollectedResourceAnalysis, source_id};
+use culprit_model::Counter;
 use culprit_model::{
     cleanup_report::{CleanupMechanism, CleanupReport},
     coverage::SourceState,
@@ -364,7 +365,7 @@ async fn pvs_precision_opaque_clocks_and_native_skip_reasons_never_turn_into_an_
             _ => None,
         })
         .unwrap();
-    assert_eq!(native.off_row_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(native.off_row_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.minimum_transaction_timestamp.as_deref(), Some("-9223372036854775808"));
     assert_eq!(native.secondary_low_water_mark.as_deref(), Some("9007199254740993"));
     assert_eq!(native.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T13:00:00.1234567"));

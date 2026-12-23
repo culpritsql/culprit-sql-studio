@@ -5,6 +5,7 @@ use super::{
 };
 use crate::capture_fixtures::{fixture, source_partitions::replica_activity_evidence_cases};
 use culprit_core::source_id;
+use culprit_model::Counter;
 use culprit_model::{ErrorCode, MeasurementScope};
 use culprit_model::{
     NativeActivityIdentity,
@@ -165,7 +166,7 @@ fn native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     };
     if case == CleanupCase::UnattributedParticipant {
         let mut unknown = transaction("58", "1002");
-        unknown.log_record_count = Some("0".into());
+        unknown.log_record_count = Some(Counter::new(0));
         unknown.log_bytes_used = None;
         unknown.snapshot_isolation = Some(false);
         horizon.oldest_unattributed_versioning = Some(Box::new(unknown));
@@ -266,8 +267,8 @@ fn local_native(case: CleanupCase) -> (CollectionDescription, Vec<TelemetryRecor
                 participant.session.id = "58".into();
                 participant.transaction.id = "1002".into();
                 participant.snapshot_isolation = Some(true);
-                participant.log_record_count = Some("0".into());
-                participant.log_bytes_used = Some("0".into());
+                participant.log_record_count = Some(Counter::new(0));
+                participant.log_bytes_used = Some(Counter::new(0));
                 participant.begin_lsn = None;
             }
             horizon.oldest_confirmed = Some(Box::new(participant));
@@ -340,9 +341,9 @@ fn persistent_versions() -> MssqlPersistentVersionStore {
     MssqlPersistentVersionStore {
         available_columns: columns,
         filegroup_id: Some(1),
-        off_row_kibibytes: Some("9007199254740993".into()),
-        online_index_kibibytes: Some("0".into()),
-        aborted_transactions: Some("5".into()),
+        off_row_kibibytes: Some(Counter::new(9_007_199_254_740_993)),
+        online_index_kibibytes: Some(Counter::new(0)),
+        aborted_transactions: Some(Counter::new(5)),
         oldest_active_transaction_id: Some("1001".into()),
         oldest_aborted_transaction_id: Some("-1".into()),
         minimum_transaction_timestamp: Some("-9223372036854775808".into()),
@@ -353,12 +354,12 @@ fn persistent_versions() -> MssqlPersistentVersionStore {
             ended_without_offset: None,
         },
         aborted_cleanup: MssqlVersionCleanupSweep { started_without_offset: None, ended_without_offset: None },
-        pages_skipped_for_secondaries: Some("9007199254740993".into()),
-        pages_skipped_for_aborted_transactions: Some("7".into()),
-        pages_skipped_for_oldest_active_transaction: Some("9007199254740993".into()),
-        pages_skipped_for_long_snapshot_scan: Some("0".into()),
+        pages_skipped_for_secondaries: Some(Counter::new(9_007_199_254_740_993)),
+        pages_skipped_for_aborted_transactions: Some(Counter::new(7)),
+        pages_skipped_for_oldest_active_transaction: Some(Counter::new(9_007_199_254_740_993)),
+        pages_skipped_for_long_snapshot_scan: Some(Counter::new(0)),
         pages_skipped_for_online_index_rebuild: None,
-        pages_skipped_for_oldest_aborted_transaction: Some("9".into()),
+        pages_skipped_for_oldest_aborted_transaction: Some(Counter::new(9)),
     }
 }
 
@@ -367,16 +368,16 @@ fn transaction(session: &str, transaction: &str) -> MssqlCleanupTransaction {
         session: NativeActivityIdentity { id: session.into(), generation: "2020-01-01T10:00:00.003".into() },
         transaction: NativeActivityIdentity { id: transaction.into(), generation: "2020-01-01T12:00:00.003".into() },
         observed_time_without_offset: "2020-01-01T13:00:00.003".into(),
-        age_seconds: Some("3600".into()),
+        age_seconds: Some(Counter::new(3600)),
         program: Some("application-worker".into()),
         native_status: Some("sleeping".into()),
-        log_record_count: Some("1".into()),
-        log_bytes_used: Some("9007199254740993".into()),
+        log_record_count: Some(Counter::new(1)),
+        log_bytes_used: Some(Counter::new(9_007_199_254_740_993)),
         begin_lsn: Some("9999999999999999999999999".into()),
         row_version_participant: true,
         snapshot_isolation: Some(false),
-        transaction_sequence_number: Some("9007199254740993".into()),
-        versioning_age_seconds: Some("12".into()),
+        transaction_sequence_number: Some(Counter::new(9_007_199_254_740_993)),
+        versioning_age_seconds: Some(Counter::new(12)),
     }
 }
 

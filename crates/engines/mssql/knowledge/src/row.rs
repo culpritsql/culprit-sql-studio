@@ -119,6 +119,9 @@ pub fn optional_integer(row: &NativeRow, name: &str) -> Result<Option<i64>> {
         value => Ok(value),
     }
 }
+pub(crate) fn count(row: &NativeRow, name: &str) -> Result<culprit_model::Counter> {
+    Ok(culprit_model::Counter::new(integer(row, name)? as u64))
+}
 pub(crate) fn optional_count(row: &NativeRow, name: &str) -> Result<Option<culprit_model::Counter>> {
     Ok(optional_integer(row, name)?.map(|value| culprit_model::Counter::new(value as u64)))
 }

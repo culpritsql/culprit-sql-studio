@@ -3,6 +3,7 @@ use super::{
     *,
 };
 use crate::{operations::persistent_versions::off_row_signal, row::replace, session::scripted::FakeRead};
+use culprit_model::Counter;
 
 fn reader(row: NativeRow) -> FakeRead {
     FakeRead::new(vec![Ok(vec![layout(5, 12, 1, 1)]), Ok(vec![NativeRow::of(&[("adr", Val::Int(1))])]), Ok(vec![row])])
@@ -11,9 +12,9 @@ fn reader(row: NativeRow) -> FakeRead {
 async fn persistent_versions_keep_off_row_units_exact_counts_native_watermarks_and_local_cleaner_times() {
     let mut reader = reader(row());
     let sample = read(&mut reader).await.unwrap().unwrap();
-    assert_eq!(sample.off_row_kibibytes.as_deref(), Some("9007199254740993"));
+    assert_eq!(sample.off_row_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(sample.online_index_kibibytes, None);
-    assert_eq!(sample.aborted_transactions.as_deref(), Some("0"));
+    assert_eq!(sample.aborted_transactions, Some(Counter::new(0)));
     assert_eq!(sample.oldest_active_transaction_id.as_deref(), Some("9007199254740993"));
     assert_eq!(sample.minimum_transaction_timestamp.as_deref(), Some("-1"));
     assert_eq!(sample.off_row_cleanup.started_without_offset.as_deref(), Some("2020-01-01T07:58:30.1533333"));
@@ -85,11 +86,11 @@ async fn documented_cleanup_skip_mechanisms_keep_distinct_native_counts_and_colu
     let native = NativeRow::of(&fields);
     let mut io = reader(native.clone());
     let sample = read(&mut io).await.unwrap().unwrap();
-    assert_eq!(sample.pages_skipped_for_oldest_active_transaction.as_deref(), Some("9007199254740993"));
-    assert_eq!(sample.pages_skipped_for_long_snapshot_scan.as_deref(), Some("0"));
-    assert_eq!(sample.pages_skipped_for_online_index_rebuild.as_deref(), Some("7"));
+    assert_eq!(sample.pages_skipped_for_oldest_active_transaction, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(sample.pages_skipped_for_long_snapshot_scan, Some(Counter::new(0)));
+    assert_eq!(sample.pages_skipped_for_online_index_rebuild, Some(Counter::new(7)));
     assert_eq!(sample.pages_skipped_for_oldest_aborted_transaction, None);
-    assert_eq!(sample.pages_skipped_for_aborted_transactions.as_deref(), Some("99"));
+    assert_eq!(sample.pages_skipped_for_aborted_transactions, Some(Counter::new(99)));
     assert!(sample.available_columns.iter().any(|name| name == "pvs_off_row_page_skipped_oldest_aborted_xdesid"));
     assert_eq!(io.calls.len(), 3, "the existing SELECT * supplies all four fields without an extra query");
 

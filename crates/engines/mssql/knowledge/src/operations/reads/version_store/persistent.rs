@@ -1,9 +1,9 @@
 //! Bounded ADR metadata; missing capability, disabled ADR and unreadable data have different outcomes.
 use crate::operations::persistent_versions::{MssqlPersistentVersionStore, MssqlVersionCleanupSweep};
-use crate::row::{NativeRow, Val, boolean, integer, invalid_data, optional_counter, optional_integer, optional_text};
+use crate::row::{NativeRow, Val, boolean, integer, invalid_data, optional_count, optional_integer, optional_text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_time::native_time;
-use culprit_model::Result;
+use culprit_model::{Counter, Result};
 use culprit_protocol::CollectionStop;
 
 pub const LAYOUT: &str = r#"SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition,
@@ -52,8 +52,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R) -> Result<Option<MssqlPer
 fn has(row: &NativeRow, name: &str) -> bool {
     row.columns().any(|(column, _)| column == name)
 }
-fn counter(row: &NativeRow, name: &str) -> Result<Option<String>> {
-    if has(row, name) { optional_counter(row, name) } else { Ok(None) }
+fn counter(row: &NativeRow, name: &str) -> Result<Option<Counter>> {
+    if has(row, name) { optional_count(row, name) } else { Ok(None) }
 }
 fn native_sequence(row: &NativeRow, name: &str) -> Result<Option<String>> {
     match row.columns().find(|(column, _)| *column == name).map(|(_, value)| value) {
@@ -80,7 +80,7 @@ fn decode(row: &NativeRow) -> Result<MssqlPersistentVersionStore> {
     Ok(MssqlPersistentVersionStore {
         available_columns: columns,
         filegroup_id: optional_integer(row, "pvs_filegroup_id")?.map(crate::row::narrow).transpose()?,
-        off_row_kibibytes: optional_counter(row, "persistent_version_store_size_kb")?,
+        off_row_kibibytes: optional_count(row, "persistent_version_store_size_kb")?,
         online_index_kibibytes: counter(row, "online_index_version_store_size_kb")?,
         aborted_transactions: counter(row, "current_aborted_transaction_count")?,
         oldest_active_transaction_id: native_sequence(row, "oldest_active_transaction_id")?,
