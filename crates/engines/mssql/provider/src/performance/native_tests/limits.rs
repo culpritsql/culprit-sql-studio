@@ -144,12 +144,7 @@ async fn bounded(
         }
     } else {
         let metrics = settlement.metrics.as_ref().expect("settled source metrics");
-        let bytes = metrics
-            .client
-            .templates
-            .iter()
-            .map(|metric| metric.charged_value_bytes.parse::<u64>().unwrap())
-            .sum::<u64>();
+        let bytes = metrics.client.templates.iter().map(|metric| metric.charged_value_bytes.get()).sum::<u64>();
         assert!(bytes <= u64::from(case.budget().page_bytes));
         assert_eq!(settlement.shutdown, SourceShutdown::Quiescent);
     }

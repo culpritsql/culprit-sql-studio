@@ -710,8 +710,8 @@ mod tests {
         assert_eq!(metrics.templates[0].template_id, digest(sql.as_bytes()));
         assert_eq!(metrics.templates[0].completed_tasks, 1);
         assert_eq!(metrics.templates[0].failures, 0);
-        assert_eq!(metrics.templates[0].rows_decoded, "2");
-        assert_eq!(metrics.templates[0].charged_value_bytes, expected_bytes.to_string());
+        assert_eq!(metrics.templates[0].rows_decoded, culprit_model::Counter::new(2));
+        assert_eq!(metrics.templates[0].charged_value_bytes, culprit_model::Counter::new(expected_bytes as u64));
         assert_eq!(session.close().await, SourceShutdown::Quiescent);
         assert_eq!(trace.close_count(), 1);
 

@@ -130,7 +130,7 @@ async fn observe(
         version,
     );
     assert_eq!(show.failures, 0);
-    assert_eq!(show.rows_decoded, "1");
+    assert_eq!(show.rows_decoded, culprit_model::Counter::new(1));
     Coordinates {
         received_file: properties.get("source_log_file").cloned().expect("original received source filename"),
         executed_file: properties.get("relay_source_log_file").cloned().expect("original applied source filename"),

@@ -69,8 +69,8 @@ fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
         cancellations: 0,
         unconfirmed_cancellations: 0,
         stop_causes: vec![],
-        rows_decoded: "18446744073709551615".into(),
-        charged_value_bytes: "9007199254740993".into(),
+        rows_decoded: culprit_model::Counter::new(18_446_744_073_709_551_615),
+        charged_value_bytes: culprit_model::Counter::new(9_007_199_254_740_993),
         client_elapsed_ms: elapsed,
     }
 }
@@ -100,8 +100,14 @@ fn exact_native_counts_and_original_total_survive_without_a_tracked_task_sum() {
     let report = explain(&input).unwrap();
     assert_eq!(report.evidence.source_queries, Some(91));
     assert_eq!(report.template_order, [0, 1]);
-    assert_eq!(report.evidence.read_metrics.as_ref().unwrap().templates[0].rows_decoded, "18446744073709551615");
-    assert_eq!(report.evidence.read_metrics.as_ref().unwrap().templates[0].charged_value_bytes, "9007199254740993");
+    assert_eq!(
+        report.evidence.read_metrics.as_ref().unwrap().templates[0].rows_decoded,
+        culprit_model::Counter::new(18_446_744_073_709_551_615)
+    );
+    assert_eq!(
+        report.evidence.read_metrics.as_ref().unwrap().templates[0].charged_value_bytes,
+        culprit_model::Counter::new(9_007_199_254_740_993)
+    );
     assert_eq!(serde_json::to_value(&input.read_metrics).unwrap(), original);
     assert!(
         report.limitations.contains(&t!("view.source_overhead.limit.untracked", count = format::digits("40".into())))
@@ -228,13 +234,10 @@ fn maximum_bounded_template_population_is_sorted_without_copying_metrics() {
 }
 
 #[test]
-fn malformed_counters_clocks_duplicate_templates_and_nonfinite_time_are_rejected() {
-    for scenario in ["counter", "clock", "unfinished_complete", "duplicate", "elapsed", "negative", "payload"] {
+fn malformed_clocks_duplicate_templates_and_nonfinite_time_are_rejected() {
+    for scenario in ["clock", "unfinished_complete", "duplicate", "elapsed", "negative", "payload"] {
         let mut input = evidence();
         match scenario {
-            "counter" => {
-                input.read_metrics.as_mut().unwrap().templates[0].charged_value_bytes = "18446744073709551616".into()
-            }
             "clock" => input.finished_at = Some("2026-11-16T00:00:00Z".into()),
             "unfinished_complete" => input.finished_at = None,
             "duplicate" => {

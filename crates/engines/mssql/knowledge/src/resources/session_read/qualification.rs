@@ -479,8 +479,8 @@ mod tests {
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "1".into(),
-                charged_value_bytes: "16".into(),
+                rows_decoded: culprit_model::Counter::new(1),
+                charged_value_bytes: culprit_model::Counter::new(16),
                 client_elapsed_ms: 2.0,
             }],
         };

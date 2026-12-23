@@ -552,10 +552,7 @@ impl Observer {
         self.queries += 1;
         let started = Instant::now();
         let before_bytes = self.connection.owner.source_metrics().map(|work| work.client).and_then(|metrics| {
-            metrics
-                .templates
-                .iter()
-                .try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.parse::<u64>().ok()?))
+            metrics.templates.iter().try_fold(0u64, |sum, metric| sum.checked_add(metric.charged_value_bytes.get()))
         });
         let attempted = observed_session::sample(&mut self.connection.owner, &self.identity).await;
         self.elapsed_ms += started.elapsed().as_secs_f64() * 1000.0;
@@ -567,13 +564,7 @@ impl Observer {
                     .owner
                     .source_metrics()
                     .map(|work| work.client)
-                    .map(|metrics| {
-                        metrics
-                            .templates
-                            .iter()
-                            .filter_map(|template| template.charged_value_bytes.parse::<u64>().ok())
-                            .sum()
-                    })
+                    .map(|metrics| metrics.templates.iter().map(|template| template.charged_value_bytes.get()).sum())
                     .unwrap_or(self.charged_bytes);
                 if let Some(bytes) = before_bytes.and_then(|before| after_bytes.checked_sub(before)) {
                     self.charged_bytes += bytes;

@@ -58,7 +58,7 @@ async fn minimal_monitor_captures_multiple_real_channels_with_native_clocks_and_
         &fixture.native.version,
     );
     assert_eq!(show.failures, 0);
-    assert_eq!(show.rows_decoded, "2");
+    assert_eq!(show.rows_decoded, culprit_model::Counter::new(2));
     let points = captured
         .records
         .iter()
@@ -150,7 +150,7 @@ async fn denied_native_show_preserves_the_terminal_failure_without_alias_retry_o
         &fixture.native.version,
     );
     assert_eq!(show.failures, 1);
-    assert_eq!(show.rows_decoded, "0");
+    assert_eq!(show.rows_decoded, culprit_model::Counter::new(0));
     assert!(captured.manifest.files.iter().all(|file| file.rows == 0 && file.status != CollectionStatus::Complete));
     let observed = required(
         support::witnessed_show(&fixture.specification(Login::Denied), &budget(), &fixture.native, false).await,
@@ -259,8 +259,8 @@ async fn incident_owner_cost_on_a_minimal_monitor() {
             assert_eq!(source.observation.snapshot().unwrap().records, 2);
             let metrics = &capture.manifest.read_metrics.as_ref().unwrap().templates;
             let elapsed = metrics.iter().map(|m| m.client_elapsed_ms).sum::<f64>();
-            let charged = metrics.iter().map(|m| m.charged_value_bytes.parse::<u64>().unwrap()).sum::<u64>();
-            let rows = metrics.iter().map(|m| m.rows_decoded.parse::<u64>().unwrap()).sum::<u64>();
+            let charged = metrics.iter().map(|m| m.charged_value_bytes.get()).sum::<u64>();
+            let rows = metrics.iter().map(|m| m.rows_decoded.get()).sum::<u64>();
             eprintln!(
                 "channel-owner-cost product={:?} candidate={candidate} qualified={qualified} queries={} rows={rows} charged_bytes={charged} client_ms={elapsed:.3}",
                 fixture.native.flavor, capture.manifest.source_queries

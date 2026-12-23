@@ -24,8 +24,8 @@ fn metrics<Native>(queries: u32) -> culprit_protocol::read_metrics::ReadWorkMetr
             cancellations: 0,
             unconfirmed_cancellations: 0,
             stop_causes: vec![],
-            rows_decoded: "0".into(),
-            charged_value_bytes: "0".into(),
+            rows_decoded: culprit_model::Counter::new(0),
+            charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 0.0,
         }]
     };
@@ -107,8 +107,9 @@ fn aggregate_includes_source_preparation_observer_and_both_actual_set_batches() 
     paid.aggregate_budget.max_queries = 18;
     assert!(!paid.covers_source(&source, 9));
     paid.aggregate_budget.max_queries = 19;
-    paid.observer.metrics.templates[0].charged_value_bytes = paid.aggregate_budget.total_bytes.to_string();
-    paid.preparation.metrics.templates[0].charged_value_bytes = "1".into();
+    paid.observer.metrics.templates[0].charged_value_bytes =
+        culprit_model::Counter::new(paid.aggregate_budget.total_bytes.into());
+    paid.preparation.metrics.templates[0].charged_value_bytes = culprit_model::Counter::new(1);
     assert!(!paid.covers_source(&source, 9));
 }
 #[test]

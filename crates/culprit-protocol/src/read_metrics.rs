@@ -74,7 +74,7 @@ fn client_task_count(active_tasks: u32, untracked_tasks: u32, templates: &[ReadQ
 }
 
 fn client_charged_bytes(templates: &[ReadQueryMetrics]) -> Option<u64> {
-    templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.parse().ok()?))
+    templates.iter().try_fold(0u64, |sum, template| sum.checked_add(template.charged_value_bytes.get()))
 }
 
 fn client_is_settled(

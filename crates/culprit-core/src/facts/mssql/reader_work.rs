@@ -118,8 +118,8 @@ mod tests {
             cancellations: 0,
             unconfirmed_cancellations: 0,
             stop_causes: vec![],
-            rows_decoded: "2".into(),
-            charged_value_bytes: "32".into(),
+            rows_decoded: culprit_model::Counter::new(2),
+            charged_value_bytes: culprit_model::Counter::new(32),
             client_elapsed_ms: 1.5,
         };
         let settled = ReadWorkMetrics::from(SourceReadMetrics {

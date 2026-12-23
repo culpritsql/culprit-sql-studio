@@ -89,7 +89,11 @@ async fn capture(
         .find(|metric| metric.template_id == id)
         .expect("unchanged actual projection was executed");
     assert_eq!(projection.completed_tasks, 2);
-    assert_eq!(projection.rows_decoded, "2", "one context row at each native bound, independent of unrelated sessions");
+    assert_eq!(
+        projection.rows_decoded.get(),
+        2,
+        "one context row at each native bound, independent of unrelated sessions"
+    );
     assert_eq!(projection.failures, 0);
     assert_eq!(metrics.client.templates.len(), 3, "no workload/population query enters the source window");
     assert_eq!(accounting["measurement_complete"], true, "missing native counters cannot qualify a numeric sample");

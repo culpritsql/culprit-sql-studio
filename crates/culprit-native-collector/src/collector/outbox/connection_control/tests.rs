@@ -778,11 +778,7 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
     reject("missing query", |manifest| manifest.source_queries += 1);
     reject("unaccounted check result", |manifest| {
         let query = metrics(manifest).templates.iter_mut().find(|q| q.failures == 0).unwrap();
-        query.charged_value_bytes = "0".into();
-    });
-    reject("zero charge with leading zeros", |manifest| {
-        let query = metrics(manifest).templates.iter_mut().find(|q| q.failures == 0).unwrap();
-        query.charged_value_bytes = "00".into();
+        query.charged_value_bytes = culprit_model::Counter::new(0);
     });
     reject("conflicting refusal", |manifest| manifest.files[0].error_code = Some(ErrorCode::AuthFailed));
     reject("collected rows", |manifest| manifest.files[0].rows = 1);
@@ -790,8 +786,8 @@ async fn check_probe_receipt(statements: &[&str], code: culprit_model::ErrorCode
         reject("missing settlement", |manifest| metrics(manifest).native_session_work = None);
         reject("failed read decoded data", |manifest| {
             let query = metrics(manifest).templates.iter_mut().find(|q| q.failures > 0).unwrap();
-            query.rows_decoded = "1".into();
-            query.charged_value_bytes = "8".into();
+            query.rows_decoded = culprit_model::Counter::new(1);
+            query.charged_value_bytes = culprit_model::Counter::new(8);
         });
     }
     reject("unexpected native session", |manifest| {

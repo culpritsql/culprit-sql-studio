@@ -1,6 +1,6 @@
 //! Bounded client statement observations recorded during a read.
 use crate::CollectionStop;
-use culprit_model::{plan::DefinitionPayload, valid_digest};
+use culprit_model::{Counter, plan::DefinitionPayload, valid_digest};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -28,9 +28,9 @@ pub struct ReadQueryMetrics {
     pub unconfirmed_cancellations: u32,
     /// At most one original owner request per failed task; native errors without a known request stay absent.
     pub stop_causes: Vec<ReadStopCount>,
-    pub rows_decoded: String,
+    pub rows_decoded: Counter,
     /// Decoded values charged by the reader, not bytes read from disk or the network.
-    pub charged_value_bytes: String,
+    pub charged_value_bytes: Counter,
     /// Includes transport and decoding after connection acquisition; it does not measure database CPU.
     pub client_elapsed_ms: f64,
 }
@@ -55,12 +55,6 @@ impl ReadQueryMetrics {
 pub fn valid_read_templates(templates: &[ReadQueryMetrics]) -> bool {
     let mut ids = std::collections::BTreeSet::new();
     let mut preview_bytes = 0usize;
-    let count = |value: &str| {
-        !value.is_empty()
-            && value.len() <= 20
-            && value.bytes().all(|byte| byte.is_ascii_digit())
-            && value.parse::<u64>().is_ok()
-    };
     templates.len() <= MAX_READ_TEMPLATES
         && templates.iter().all(|metric| {
             let text_bounded = match &metric.statement {
@@ -87,7 +81,5 @@ pub fn valid_read_templates(templates: &[ReadQueryMetrics]) -> bool {
                 && metric.cancellations <= metric.failures
                 && metric.unconfirmed_cancellations <= metric.failures
                 && metric.valid_stop_causes()
-                && count(&metric.rows_decoded)
-                && count(&metric.charged_value_bytes)
         })
 }

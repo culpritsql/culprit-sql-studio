@@ -24,8 +24,8 @@ fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
         cancellations: 0,
         unconfirmed_cancellations: 0,
         stop_causes: vec![],
-        rows_decoded: "18446744073709551615".into(),
-        charged_value_bytes: "9007199254740993".into(),
+        rows_decoded: culprit_model::Counter::new(18_446_744_073_709_551_615),
+        charged_value_bytes: culprit_model::Counter::new(9_007_199_254_740_993),
         client_elapsed_ms: elapsed,
     }
 }

@@ -105,8 +105,8 @@ mod tests {
             cancellations: 0,
             unconfirmed_cancellations: 0,
             stop_causes: vec![],
-            rows_decoded: "0".into(),
-            charged_value_bytes: "0".into(),
+            rows_decoded: culprit_model::Counter::new(0),
+            charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 0.5,
         };
         let metrics = ClientReadMetrics {

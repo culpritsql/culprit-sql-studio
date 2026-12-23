@@ -140,7 +140,7 @@ async fn run(directory: &Path, cancellation: &CancellationToken) -> Result<()> {
         template.template_id == metadata_template
             && template.completed_tasks == 1
             && template.failures == 0
-            && template.rows_decoded.parse::<usize>().is_ok_and(|rows| rows >= OWNED_IDLE_SESSIONS)
+            && template.rows_decoded.get() >= OWNED_IDLE_SESSIONS as u64
     }) {
         return Err(invalid_data());
     }

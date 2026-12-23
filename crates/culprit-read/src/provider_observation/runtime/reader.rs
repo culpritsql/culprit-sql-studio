@@ -135,18 +135,8 @@ fn progresses<Summary>(before: &ReadWorkSummary<Summary>, after: &ReadWorkSummar
                         after.stop_causes.iter().any(|next| next.reason == cause.reason && next.tasks >= cause.tasks)
                     })
                     && after.client_elapsed_ms >= before.client_elapsed_ms
-                    && before
-                        .rows_decoded
-                        .parse::<u64>()
-                        .ok()
-                        .zip(after.rows_decoded.parse::<u64>().ok())
-                        .is_some_and(|(before, after)| after >= before)
-                    && before
-                        .charged_value_bytes
-                        .parse::<u64>()
-                        .ok()
-                        .zip(after.charged_value_bytes.parse::<u64>().ok())
-                        .is_some_and(|(before, after)| after >= before)
+                    && after.rows_decoded >= before.rows_decoded
+                    && after.charged_value_bytes >= before.charged_value_bytes
             })
         })
 }

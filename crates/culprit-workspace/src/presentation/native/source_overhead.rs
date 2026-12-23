@@ -89,8 +89,8 @@ pub(super) fn append_work(
             text.push('\n');
             text.push_str(&t!(
                 "view.source_overhead.cli.values",
-                rows = format::digits(metric.rows_decoded.clone()),
-                bytes = format::digits(metric.charged_value_bytes.clone()),
+                rows = format::digits(metric.rows_decoded.into()),
+                bytes = format::digits(metric.charged_value_bytes.into()),
                 timeouts = format::digits(metric.timeouts.to_string()),
                 cancellations = format::digits(metric.cancellations.to_string()),
                 unconfirmed = format::digits(metric.unconfirmed_cancellations.to_string())

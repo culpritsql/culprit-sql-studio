@@ -123,8 +123,8 @@ impl ReadMetricsRecorder {
                     cancellations: value.cancelled,
                     unconfirmed_cancellations: value.unconfirmed,
                     stop_causes: value.stop_causes.clone(),
-                    rows_decoded: value.rows.to_string(),
-                    charged_value_bytes: value.bytes.to_string(),
+                    rows_decoded: culprit_model::Counter::new(value.rows),
+                    charged_value_bytes: culprit_model::Counter::new(value.bytes),
                     client_elapsed_ms: value.elapsed_ms,
                 }
             })

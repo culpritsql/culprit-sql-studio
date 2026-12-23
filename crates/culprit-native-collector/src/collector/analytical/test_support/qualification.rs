@@ -72,7 +72,7 @@ impl QualificationFixture {
         assert!(scope.is_valid());
         source.partition = scope.partition.clone();
         let mut metrics = receipt.read_metrics;
-        metrics.templates[0].rows_decoded = records.len().to_string();
+        metrics.templates[0].rows_decoded = culprit_model::Counter::new(records.len() as u64);
         if !matches!(case, QualificationFixtureCase::ClientAccountingOnly) {
             let tasks = u32::try_from(metrics.task_count()).unwrap();
             metrics.native_session_work = Some(compilation_session_work(&source, &scope, tasks));
@@ -109,7 +109,7 @@ impl QualificationFixture {
         fixture.records = records;
         // The baseline admits the original activity sample itself, never a compilation reader's work.
         fixture.metrics.native_session_work = None;
-        fixture.metrics.templates[0].rows_decoded = fixture.records.len().to_string();
+        fixture.metrics.templates[0].rows_decoded = culprit_model::Counter::new(fixture.records.len() as u64);
         fixture.recipe.id = "fixture.native-activity".into();
         fixture.recipe.selector = RecipeSelector::Collection(TelemetryCollection::Activity);
         fixture

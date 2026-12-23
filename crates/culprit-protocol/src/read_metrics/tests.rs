@@ -13,8 +13,8 @@ fn sample_metric(sql_tag: &str, statement: DefinitionPayload) -> ReadQueryMetric
         cancellations: 0,
         unconfirmed_cancellations: 0,
         stop_causes: vec![ReadStopCount { reason: CollectionStop::TimedOut, tasks: 1 }],
-        rows_decoded: "42".into(),
-        charged_value_bytes: "1024".into(),
+        rows_decoded: culprit_model::Counter::new(42),
+        charged_value_bytes: culprit_model::Counter::new(1024),
         client_elapsed_ms: 12.5,
     }
 }
@@ -94,8 +94,8 @@ fn cost_accepts_only_positive_settled_work_within_both_limits() {
     measured[0].completed_tasks = 4;
     assert!(!accepts(0, 0, &measured));
     measured[0] = metric("first");
-    for charge in ["1025".to_string(), u64::MAX.to_string(), "unknown".to_string()] {
-        measured[0].charged_value_bytes = charge;
+    for charge in [1025, u64::MAX] {
+        measured[0].charged_value_bytes = culprit_model::Counter::new(charge);
         assert!(!accepts(0, 0, &measured));
     }
     measured[0] = metric("first");

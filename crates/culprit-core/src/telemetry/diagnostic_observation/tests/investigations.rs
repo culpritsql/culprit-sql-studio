@@ -149,8 +149,8 @@ fn scenario() -> Scenario {
                 cancellations: 0,
                 unconfirmed_cancellations: 0,
                 stop_causes: vec![],
-                rows_decoded: "2".into(),
-                charged_value_bytes: "4096".into(),
+                rows_decoded: culprit_model::Counter::new(2),
+                charged_value_bytes: culprit_model::Counter::new(4096),
                 client_elapsed_ms: 1.25,
             }],
         },
@@ -349,10 +349,10 @@ fn active_untracked_failed_or_over_budget_measurements_never_form_a_valid_cost_r
             "queries" => receipt.read_metrics.templates[0].completed_tasks = receipt.tested_budget.max_queries + 1,
             "bytes" => {
                 receipt.read_metrics.templates[0].charged_value_bytes =
-                    (u64::from(receipt.tested_budget.total_bytes) + 1).to_string()
+                    culprit_model::Counter::new(u64::from(receipt.tested_budget.total_bytes) + 1)
             }
             "overflow" => {
-                receipt.read_metrics.templates[0].charged_value_bytes = u64::MAX.to_string();
+                receipt.read_metrics.templates[0].charged_value_bytes = culprit_model::Counter::new(u64::MAX);
                 let mut second = receipt.read_metrics.templates[0].clone();
                 second.template_id = digest(b"second-native-template");
                 receipt.read_metrics.templates.push(second);

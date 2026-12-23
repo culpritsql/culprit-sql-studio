@@ -23,8 +23,8 @@ fn single_stop(reason: CollectionStop) -> ReadWorkMetrics {
             cancellations: u32::from(reason == CollectionStop::Cancelled),
             unconfirmed_cancellations: 0,
             stop_causes: vec![ReadStopCount { reason, tasks: 1 }],
-            rows_decoded: "0".into(),
-            charged_value_bytes: "0".into(),
+            rows_decoded: culprit_model::Counter::new(0),
+            charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 1.0,
         }],
         native_session_work: None,
@@ -54,8 +54,8 @@ fn aggregate() -> ReadWorkMetrics {
                 ReadStopCount { reason: CollectionStop::TimedOut, tasks: 1 },
                 ReadStopCount { reason: CollectionStop::Cancelled, tasks: 1 },
             ],
-            rows_decoded: "0".into(),
-            charged_value_bytes: "0".into(),
+            rows_decoded: culprit_model::Counter::new(0),
+            charged_value_bytes: culprit_model::Counter::new(0),
             client_elapsed_ms: 8.0,
         }],
         native_session_work: None,
@@ -139,7 +139,7 @@ fn curated_work_summary_shares_counter_validation_but_refuses_any_available_sql_
     preview.templates[0].statement = metrics.templates[0].statement.clone();
     assert!(preview.templates[0].statement.is_available());
     assert!(!preview.is_valid());
-    let mut malformed = summary;
-    malformed.templates[0].rows_decoded = "18446744073709551616".into();
-    assert!(!malformed.is_valid());
+    let mut malformed = serde_json::to_value(&summary).unwrap();
+    malformed["templates"][0]["rows_decoded"] = "18446744073709551616".into();
+    assert!(serde_json::from_value::<ReadWorkSummary>(malformed).is_err());
 }

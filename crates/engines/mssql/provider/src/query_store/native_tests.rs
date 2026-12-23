@@ -507,7 +507,7 @@ async fn owned_read_metrics_cover_bound_commands_and_timeout_without_persisting_
         .find(|metric| metric.template_id == crate::statement_origin::template_id(sql))
         .unwrap();
     assert_eq!(successful.completed_tasks, 2);
-    assert_eq!(successful.rows_decoded, "2");
+    assert_eq!(successful.rows_decoded, Counter::new(2));
     assert_eq!(successful.failures, 0);
     let timed = metrics.templates.iter().find(|metric| metric.timeouts > 0).unwrap();
     assert_eq!(timed.timeouts, 1);
