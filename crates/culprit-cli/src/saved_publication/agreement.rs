@@ -4,7 +4,8 @@
 //!
 //! A door may leave a field out. Everything else it prints is looked up in the record, for every engine's demo: a new
 //! field or a new record is held to this without a new test. What a door can't yet say in the record's own words is in
-//! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test.
+//! `OWN_WORDS` with its reason, and a line there that nothing needs any more fails the test. What the masked record hides
+//! is compared field by field in Workspace's `disclosure_both_sides`.
 
 use super::SavedWorkspace;
 use culprit_mcp::{CulpritMcp, Options};
@@ -72,15 +73,6 @@ const NOT_ASKED: &[(&str, &str)] = &[
     ("analyze_capture", "a captured file, not a scan"),
     ("analyze_event_xml", "a file of events, not a scan"),
     ("analyze_event_xel", "a file of events, not a scan"),
-];
-
-/// What the masked record has that the app's record doesn't, and why. Take a line out once it's no longer true.
-const MASKING_WRITES: [(&str, &str); 2] = [
-    ("report.schema_version", "a printed document says its version"),
-    (
-        "report.snapshot.workload.queries.plan.facts.statement_hints",
-        "read from the statement before its text is hidden",
-    ),
 ];
 
 /// How much of a statement's text MCP keeps in a list and on its own.
@@ -264,43 +256,6 @@ fn app_record(ws: &Workspace) -> Value {
     ws.report_for_app("demo", &scope, ReportTarget::Latest(Default::default())).unwrap().unwrap().0
 }
 
-/// Masking hides words and may leave something out. It never states another number and never adds a fact.
-fn masked_only(path: &str, masked: &Value, original: &Value, own: &mut BTreeSet<String>, wrong: &mut Vec<String>) {
-    match (masked, original) {
-        _ if masked == original => {}
-        _ if MASKING_WRITES.iter().any(|(written, _)| *written == path) => {
-            own.insert(path.into());
-        }
-        (Value::Object(fields), Value::Object(known)) => {
-            for (name, value) in fields {
-                let path = format!("{path}.{name}");
-                match known.get(name) {
-                    // An empty list says what a missing one says.
-                    None if *value == json!([]) || *value == json!({}) => {}
-                    // Which of Culprit's sentences stands in for the hidden words.
-                    None if value["key"].as_str().is_some_and(|key| key.starts_with("core.redact.")) => {}
-                    known => masked_only(&path, value, known.unwrap_or(&json!("no such field")), own, wrong),
-                }
-            }
-        }
-        (Value::Array(items), Value::Array(known)) if items.len() == known.len() => {
-            items.iter().zip(known).for_each(|(item, known)| masked_only(path, item, known, own, wrong));
-        }
-        (Value::Array(items), Value::Array(known)) if items.len() < known.len() => {}
-        (Value::Null, _) | (Value::String(_), Value::String(_)) => {}
-        _ => wrong.push(format!("{path} is {masked} once masked, and {original} in the app")),
-    }
-}
-
-/// Whether `line` says `masked`, whose hidden words may be readable in it: an export keeps the names of tables.
-fn says(line: &str, masked: &str) -> bool {
-    let mut rest = Some(line);
-    for piece in masked.split("[redacted]").flat_map(|words| words.split('…')) {
-        rest = rest.and_then(|rest| rest.split_once(piece)).map(|(_, rest)| rest);
-    }
-    rest.is_some()
-}
-
 /// The last cell of a Markdown table's row.
 fn last_cell(row: &str) -> &str {
     row.strip_suffix(" |").and_then(|row| row.rsplit_once(" | ")).map_or(row, |(_, cell)| cell)
@@ -333,7 +288,7 @@ async fn texts(workspace: &SavedWorkspace, record: &Value, app: &Value) -> Vec<S
         if !text.contains(id) || !text.contains(title) {
             wrong.push(format!("the text of the findings lacks {title:?}"));
         }
-        if !says(&as_read(row), title) || as_read(last_cell(row)) != impact {
+        if !as_read(row).contains(title) || as_read(last_cell(row)) != impact {
             wrong.push(format!("the export's row {row:?} doesn't say {title:?} and {impact:?}"));
         }
     }
@@ -387,10 +342,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
 
         let app = app_record(&ws);
         let masked = workspace.json(&["--format", "json", "findings", "demo"]).await;
-        let mut changed = Vec::new();
-        masked_only("report", &masked, &app, &mut own, &mut changed);
-        changed.extend(texts(&workspace, &masked, &app).await);
-        wrong.extend(changed.into_iter().map(|line| format!("{name}: {line}")));
+        wrong.extend(texts(&workspace, &masked, &app).await.into_iter().map(|line| format!("{name}: {line}")));
 
         for access in [AgentAccess::Stats, AgentAccess::Query] {
             ws.set_agent_access("demo", access).unwrap();
@@ -462,8 +414,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
     }
     let fields: BTreeSet<_> = QueryDetail::Whole.names().map(str::to_string).collect();
     assert_eq!(documented_query_fields(), fields, "docs/agents.md names the fields of a statement");
-    let listed = OWN_WORDS.iter().chain(&MASKING_WRITES);
-    let unused = listed.filter(|(word, _)| !own.contains(*word));
+    let unused = OWN_WORDS.iter().filter(|(word, _)| !own.contains(*word));
     wrong.splice(..0, unused.map(|(word, _)| format!("{word} is in the record's words now, so take it off the list")));
     assert!(wrong.is_empty(), "{} fields disagree:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
 }
