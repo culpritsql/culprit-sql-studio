@@ -33,6 +33,19 @@ pub enum CollectorCaptureOutcome {
     Unknown,
 }
 
+/// What the attempt was for. Only a baseline read is recorded when it succeeds, so only those give a failure rate.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum AttemptPurpose {
+    /// A scheduled read of a connection.
+    Baseline,
+    /// Its capture stays in the outbox until the investigation that asked for it has written down the result.
+    Investigation,
+    FileFeed,
+}
+
 /// An opaque link copied only from the same original authenticated native description, never a new admission proof.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +99,7 @@ pub enum CollectorConnectionOriginalEvidence {
 pub struct CollectorConnectionObservation {
     /// Original allocated attempt. A missing digest explicitly means no terminal native manifest was sealed.
     pub original: DiagnosticAttemptReceipt,
+    pub purpose: AttemptPurpose,
     pub original_state: OutboxCaptureState,
     pub original_status: Option<CollectionStatus>,
     pub original_evidence: CollectorConnectionOriginalEvidence,

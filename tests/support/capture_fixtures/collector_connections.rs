@@ -5,7 +5,7 @@ use culprit_model::{
     plan::digest, time::SourceContinuity,
 };
 use culprit_protocol::connection_control::{
-    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
+    AttemptPurpose, COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
     CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
 };
 use culprit_protocol::{
@@ -87,6 +87,7 @@ pub fn collector_connection_evidence(case: CollectorConnectionCase) -> (Collecti
             capture: capture.clone(),
             manifest_sha256: (!interrupted).then(|| digest(b"exact-controlled-terminal-attempt-manifest")),
         },
+        purpose: AttemptPurpose::Baseline,
         original_status: match case {
             CollectorConnectionCase::Interrupted => None,
             CollectorConnectionCase::CompleteCapture => Some(CollectionStatus::Complete),

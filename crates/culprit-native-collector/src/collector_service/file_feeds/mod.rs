@@ -23,11 +23,12 @@ use super::{
 };
 use crate::collector::{
     fleet::{FleetCaptureOutcome, FleetSourceAdmission},
-    outbox::{AttemptPurpose, Outbox},
+    outbox::Outbox,
 };
 use culprit_core::telemetry::BuiltinCaptureFiles;
 use culprit_core::telemetry::*;
 use culprit_model::{EngineId, error::Result, plan::NativeLogLimits};
+use culprit_protocol::connection_control::AttemptPurpose;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, PathBuf};

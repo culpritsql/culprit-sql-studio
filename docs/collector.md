@@ -156,8 +156,8 @@ query or timer, and creates no new source schedule. Manual scans/probes and qual
 included. Missing instrumentation, including an unhooked provider or file-reader path, stays unknown.
 
 A focused investigation read or a file read is recorded here only when it fails, because the record carries the
-failed read out of the outbox. Do not compute a failure rate over the whole table: these reads add failures
-without adding the successes beside them.
+failed read out of the outbox. So filter on `Purpose == "baseline"` before you compute a failure rate. The other
+reads add failures without the successes beside them.
 
 The subject is a configured connection: its saved name, configured engine, opaque connection ID and frozen route
 revision. It is not a native database/member identity. These records are deliberately excluded from published
@@ -169,6 +169,7 @@ The generated schema contains these fields in addition to the common publication
 | Columns | Meaning |
 |---|---|
 | `ConnectionId`, `RouteRevision`, `ConnectionName`, common `Engine` | Exact configured metadata for this attempt, captured before its lazy factory opens |
+| `Purpose` | What the attempt was for: `baseline`, `investigation` or `file-feed`. Only baseline reads are also recorded when they succeed |
 | `OriginalAttempt`, `OriginalState`, `OriginalStatus`, `OriginalStop` | Original allocated capture/optional terminal-manifest receipt, Outbox state, complete/incomplete manifest status and optional typed stop; absent terminal status stays null |
 | `CollectorOutcome` | The original API returned a manifest, failed with a typed code, or was not retained; `returned` can still accompany an incomplete manifest |
 | `ConnectionOutcome` | `success`, `failure` or `unknown` for the recorded collector connection work; it is not a database-up/down verdict |

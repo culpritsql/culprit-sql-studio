@@ -3,12 +3,11 @@
 use super::*;
 use crate::collector::delivery::object_store::ObjectRecoveryStore;
 use crate::collector::delivery::recovery::*;
-use crate::collector::outbox::AttemptPurpose;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::range::{MAX_CAPTURE_FILES, PartialFile};
 use culprit_evidence::delivery::recovery::{PayloadObject, RecoveryRead as _};
-use culprit_protocol::ArchiveOutbox as _;
+use culprit_protocol::{ArchiveOutbox as _, connection_control::AttemptPurpose};
 use tokio::io::AsyncReadExt;
 
 struct Archive {
@@ -119,7 +118,7 @@ async fn more_failed_reads_than_the_queue_has_slots_leave_with_their_records_acr
         assert_eq!(&kept, files);
         let row: ExportedRecord = serde_json::from_slice(&archive.read(&(&manifest.batches[0]).into()).await).unwrap();
         let TelemetryRecord::CollectorConnection(row) = row.record else { panic!("the record of the attempt") };
-        assert_eq!(&row.original.capture.observation_id, id);
+        assert_eq!((&row.original.capture.observation_id, row.purpose), (id, AttemptPurpose::Baseline));
     }
     assert!(left_behind(&archive.outbox().join("captures")).is_empty());
 }
@@ -203,9 +202,19 @@ async fn only_a_failure_is_recorded_for_a_read_that_is_no_baseline() {
     let status = outbox.status(10, None).await.unwrap();
     assert_eq!((status.captures, status.connection_controls_pending), (2, 0));
     failed_for(&mut outbox, AttemptPurpose::FileFeed).await;
+    let mut recorded = vec![];
     for _ in 0..3 {
-        archive.turn(&outbox).await.unwrap();
+        let committed = archive.turn(&outbox).await.unwrap();
+        for batch in &committed.manifest().batches {
+            let bytes = archive.read(&batch.into()).await;
+            let rows = serde_json::Deserializer::from_slice(&bytes).into_iter::<ExportedRecord>();
+            recorded.extend(rows.filter_map(|row| match row.unwrap().record {
+                TelemetryRecord::CollectorConnection(row) => Some(row.purpose),
+                _ => None,
+            }));
+        }
     }
+    assert_eq!(recorded, [AttemptPurpose::FileFeed]);
     assert!(archive.turn(&outbox).await.is_none());
     assert_eq!(outbox.status(10, None).await.unwrap().captures, 0);
 }

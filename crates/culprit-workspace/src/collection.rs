@@ -22,8 +22,9 @@ use culprit_native_collector::collector::capture;
 use culprit_native_collector::collector::capture::SourceFactory;
 use culprit_native_collector::collector::fleet::FleetSourceAdmission;
 use culprit_native_collector::collector::fleet::{FleetCaptureOutcome, FleetMetadataResult};
-use culprit_native_collector::collector::outbox::{AttemptPurpose, Outbox};
+use culprit_native_collector::collector::outbox::Outbox;
 use culprit_protocol::collector_fleet::DiagnosticAttemptReceipt;
+use culprit_protocol::connection_control::AttemptPurpose;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 

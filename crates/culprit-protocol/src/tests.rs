@@ -592,6 +592,7 @@ fn export_protocol_declarations() {
     WarehouseWindowView::export(&config).unwrap();
     WindowNativeClock::export(&config).unwrap();
     WindowPopulationComparison::export(&config).unwrap();
+    connection_control::AttemptPurpose::export(&config).unwrap();
     connection_control::CollectorCaptureOutcome::export(&config).unwrap();
     connection_control::CollectorConnectionDescription::export(&config).unwrap();
     connection_control::CollectorConnectionNativeLink::export(&config).unwrap();

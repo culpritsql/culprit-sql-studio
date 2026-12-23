@@ -12,7 +12,7 @@ use culprit_model::{
     time::canonical_time,
 };
 use culprit_protocol::connection_control::{
-    CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
+    AttemptPurpose, CollectorCaptureOutcome, CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
 };
 use culprit_protocol::{OutboxCaptureState, SourceWorkState, collector_fleet::DiagnosticAttemptReceipt};
 use serde::{Deserialize, Serialize};
@@ -32,16 +32,6 @@ pub(super) struct Registration {
     purpose: AttemptPurpose,
 }
 
-/// A failed read always leaves a record, because the record frees its slot. This decides what else is recorded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum AttemptPurpose {
-    /// A scheduled read of a connection also records its success.
-    Baseline,
-    /// A failed capture stays until the investigation that asked for it has written down the result.
-    Investigation,
-    FileFeed,
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Completion {
@@ -170,6 +160,7 @@ pub(super) fn seal(
             capture: capture.identity.clone(),
             manifest_sha256: original.map(|attempt| attempt.sha256.into()),
         },
+        purpose: pending.registration.purpose,
         original_state: state,
         original_status: original.map(|attempt| attempt.manifest.status.clone()),
         original_evidence: match original {

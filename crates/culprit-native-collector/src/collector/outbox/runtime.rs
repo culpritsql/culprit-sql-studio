@@ -1,8 +1,7 @@
 //! Outbox transactions retain file ownership on a blocking worker while async source cancellation remains runnable.
 
 use super::{
-    AttemptPurpose, Files, OutboxQuarantines, Reservation, extensions, problem, records::connection_control as record,
-    room::Room,
+    Files, OutboxQuarantines, Reservation, extensions, problem, records::connection_control as record, room::Room,
 };
 use crate::collector::{
     blocking_state::{BlockingAccess, BlockingState},
@@ -13,6 +12,7 @@ use culprit_core::telemetry::*;
 use culprit_model::locate_error;
 use culprit_model::{CaptureIdentity, error_detail::OutboxProblem};
 use culprit_model::{Error, Result};
+use culprit_protocol::connection_control::AttemptPurpose;
 use culprit_protocol::connection_control::CollectorCaptureOutcome;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, SourceShutdown};
 use culprit_protocol::{

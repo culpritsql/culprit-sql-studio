@@ -6,7 +6,7 @@ use culprit_model::{CaptureRevision, ConfiguredConnectionIdentity, NativeQueryId
 use culprit_protocol::CollectorConnectionOutcome;
 use culprit_protocol::SourcePartition;
 use culprit_protocol::connection_control::{
-    COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
+    AttemptPurpose, COLLECTOR_CONNECTION_SOURCE, CollectorCaptureOutcome, CollectorConnectionDescription,
     CollectorConnectionObservation, CollectorConnectionOriginalEvidence,
 };
 use culprit_protocol::query_definitions::NativeDefinitionIdentity;
@@ -45,6 +45,7 @@ fn observation(connections: Option<ReadConnectionWork>) -> CollectorConnectionOb
             },
             manifest_sha256: Some(digest(b"original terminal manifest")),
         },
+        purpose: AttemptPurpose::Baseline,
         original_state: OutboxCaptureState::Incomplete,
         original_status: Some(CollectionStatus::Incomplete(CollectionStop::SourceUnavailable)),
         original_evidence: CollectorConnectionOriginalEvidence::NoNativeEvidence,

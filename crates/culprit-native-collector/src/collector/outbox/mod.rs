@@ -29,7 +29,6 @@ pub use completed_snapshot::CompletedSnapshot;
 pub(crate) mod artifacts;
 mod attempts;
 mod connection_control;
-pub use connection_control::AttemptPurpose;
 pub(crate) mod diagnostic_types;
 pub(crate) mod extensions;
 mod metadata;

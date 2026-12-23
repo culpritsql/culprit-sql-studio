@@ -111,6 +111,7 @@ fn collector_connections_use_one_catalog_table_and_canonical_append_only_eligibi
         "ConnectionId",
         "RouteRevision",
         "ConnectionName",
+        "Purpose",
         "OriginalAttempt",
         "OriginalStatus",
         "OriginalStop",
