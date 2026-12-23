@@ -287,7 +287,7 @@ def default_rules():
                   for package in ("culprit-read", DRIVER_STREAM)})
     rules["culprit-core"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | LOCAL_DATABASE_FILES | DATABASE_DRIVERS
-        | {"culprit-read", DRIVER_STREAM, "roxmltree", "culprit-process", "process-wrap"} | lower_than_synthesis
+        | {"culprit-read", DRIVER_STREAM, "culprit-process", "process-wrap"} | lower_than_synthesis
     )
     rules["culprit-checks"] = (
         FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
@@ -452,11 +452,12 @@ def verify_direct_owner_dependencies(workspace, knowledge_rules):
                 owner = dependency.get("package", alias)
                 if owner in allowed_consumers and consumer not in allowed_consumers[owner]:
                     raise RuntimeError(f"{consumer} directly depends on {owner} outside its composition boundary")
+    # Core binds SQL Server's plans, but only their owner parses the XML.
     if "culprit-core" in workspace.packages:
         for alias, declarations in workspace.dependencies("culprit-core", include_dev=True).items():
             for dependency in declarations:
                 owner = dependency.get("package", alias)
-                if owner in {"culprit-read", DRIVER_STREAM}:
+                if owner in {"culprit-read", DRIVER_STREAM, "roxmltree"}:
                     raise RuntimeError(f"culprit-core directly depends on {owner} outside its composition boundary")
 
 
@@ -544,15 +545,8 @@ def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
     rules = default_rules()
     for package in ("culprit-core", "culprit-archive-web"):
         if package in workspace.packages:
-            all_features = workspace.all_features(package)
-            selections = [(), ("default",), all_features]
-            if package == "culprit-core" and "native-plan-codecs" in all_features:
-                selections.append(tuple(feature for feature in all_features if feature != "native-plan-codecs"))
-            for features in selections:
-                forbidden = rules[package] - (
-                    {"roxmltree"} if package == "culprit-core" and "native-plan-codecs" in features else set()
-                )
-                workspace.reject_dependencies(package, features, forbidden)
+            for features in ((), ("default",), workspace.all_features(package)):
+                workspace.reject_dependencies(package, features, rules[package])
     verify_direct_owner_dependencies(workspace, knowledge_rules)
     verify_feature_dependencies(workspace)
 
@@ -611,10 +605,7 @@ def verify_final_graphs(root=ROOT):
     rules = default_rules()
     for package in ("culprit-core", "culprit-archive-web"):
         for features, target in FINAL_SELECTIONS:
-            forbidden = rules[package] - (
-                {"roxmltree"} if package == "culprit-core" and features is ALL_FEATURES else set()
-            )
-            verify(package, features, forbidden, target=target)
+            verify(package, features, rules[package], target=target)
             if package == "culprit-archive-web":
                 verify_read_features(package, features, target=target)
     adapter_rules = read_adapter_rules()

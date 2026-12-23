@@ -679,8 +679,7 @@ class DependencyBoundaryTests(unittest.TestCase):
         forbidden = BOUNDARIES.default_rules()["culprit-evidence"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | {"culprit-auth", "culprit-synthesis", "culprit-workspace", "tempfile", "rusqlite"}) <= forbidden)
-        for core_pkg in ("culprit-core", "culprit-read"):
-            self.assertIn("roxmltree", BOUNDARIES.default_rules()[core_pkg], core_pkg)
+        self.assertIn("roxmltree", BOUNDARIES.default_rules()["culprit-read"])
         synth_forbidden = BOUNDARIES.default_rules()["culprit-synthesis"]
         self.assertTrue((BOUNDARIES.FLEET | BOUNDARIES.SOURCES | BOUNDARIES.PGWIRE_SHARED | BOUNDARIES.AUTHENTICATION |
                          BOUNDARIES.CLOUD | BOUNDARIES.NOTIFICATIONS | BOUNDARIES.DATABASE_DRIVERS |
@@ -1165,7 +1164,7 @@ class FinalArchitectureTests(unittest.TestCase):
                     BOUNDARIES.verify_direct_owner_dependencies(workspace, [])
                 with self.assertRaisesRegex(RuntimeError, rf"{consumer}.*culprit-read"):
                     BOUNDARIES.verify_final_manifest_graphs(workspace, set(), [])
-        for forbidden in ("culprit-read", BOUNDARIES.DRIVER_STREAM):
+        for forbidden in ("culprit-read", BOUNDARIES.DRIVER_STREAM, "roxmltree"):
             for manifest in (
                 {"dev-dependencies": {forbidden: "1"}},
                 {"dev-dependencies": {"reader_alias": {"package": forbidden, "workspace": True}}},
@@ -1265,8 +1264,6 @@ class FinalArchitectureTests(unittest.TestCase):
                     return set(notifications[features])
                 if (package, (features, target)) == (injected_package, injected_selection):
                     return {injected_leak}
-                if package == "culprit-core" and features is BOUNDARIES.ALL_FEATURES:
-                    return {"roxmltree"}
                 return set()
 
             with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
@@ -1289,11 +1286,6 @@ class FinalArchitectureTests(unittest.TestCase):
                 self.assertIn((package, features, target, "normal,build"), seen)
                 if package == "culprit-archive-web":
                     read_features.assert_any_call("culprit-archive-web", features, target=target)
-
-        for selection in ((None, None), ("", None)):
-            with self.subTest(package="culprit-core", selection=selection, leak="roxmltree"):
-                with self.assertRaisesRegex(RuntimeError, r"culprit-core \[.*\] includes forbidden build dependencies: roxmltree"):
-                    run_final("culprit-core", selection, "roxmltree")
 
         for package, leaks in (
             ("culprit-core", ("culprit-read", BOUNDARIES.DRIVER_STREAM)),

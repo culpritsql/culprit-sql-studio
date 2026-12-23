@@ -8,12 +8,11 @@ publish.workspace = true
 
 [features]
 test-support = ["culprit-evidence/test-support", "dep:flate2", "serde_json/raw_value"]
-native-plan-codecs = ["culprit-portable-roster/plan-codecs", "culprit-mssql/plan-codecs"]
 
 [dependencies]
 culprit-model = { path = "../culprit-model", default-features = false, features = ["locales", "native-profile"] }
 culprit-clickhouse-knowledge.workspace = true
-culprit-mssql.workspace = true
+culprit-mssql = { workspace = true, features = ["plan-codecs"] }
 culprit-mysql-knowledge.workspace = true
 culprit-protocol.workspace = true
 culprit-plans.workspace = true
@@ -23,7 +22,7 @@ culprit-evidence.workspace = true
 culprit-postgres-knowledge = { path = "../engines/postgres/knowledge" }
 culprit-sqlite-knowledge.workspace = true
 culprit-yugabyte-knowledge = { path = "../engines/yugabyte/knowledge" }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile", "plan-codecs"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }
 culprit-yugabyte-portable = { path = "../engines/yugabyte/portable", default-features = false }
@@ -39,9 +38,7 @@ ts-rs.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 culprit-check-kit = { workspace = true, features = ["test-support"] }
-culprit-mssql = { workspace = true, features = ["plan-codecs"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 futures-util.workspace = true
 tokio.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }

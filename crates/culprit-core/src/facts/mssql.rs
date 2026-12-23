@@ -351,12 +351,10 @@ impl From<crate::telemetry::MssqlReadableSecondaryRecoveryPoint> for EngineFact 
     }
 }
 
-#[cfg(feature = "native-plan-codecs")]
 pub type DecodedImportedMssqlEvents =
     culprit_mssql::native_failures::extended_events::DecodedImportedEvents<crate::JobExecutionIdentity>;
 
 /// Decode an offline SQL Server Extended Events XML or binary `.xel` buffer without claiming a native feed (`Issue 6`).
-#[cfg(feature = "native-plan-codecs")]
 pub fn decode_imported_extended_events(
     input: &[u8],
     limits: culprit_model::plan::NativeLogLimits,

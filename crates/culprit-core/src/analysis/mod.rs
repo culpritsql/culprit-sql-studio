@@ -300,7 +300,6 @@ mod tests {
 #[cfg(test)]
 use culprit_model::plan::fixture as plan_fixture;
 
-#[cfg(any(test, feature = "native-plan-codecs"))]
 #[path = "mssql/plan_capture/mod.rs"]
 pub mod mssql_plan_capture;
 pub(crate) mod plan_advice;

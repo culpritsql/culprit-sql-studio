@@ -132,15 +132,10 @@ impl NativeCachedPlans for Mssql {
             &statement.payload,
             native.plan(),
             || {
-                #[cfg(any(test, feature = "native-plan-codecs"))]
-                {
-                    view.scope
-                        .require_codec(engine_id, culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
-                        .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
-                    native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
-                }
-                #[cfg(not(any(test, feature = "native-plan-codecs")))]
-                Err(culprit_model::EngineRefusal::ParserNotInstalled { id: engine_id.clone() }.into())
+                view.scope
+                    .require_codec(engine_id, culprit_mssql_portable::plan::CODEC_SHOWPLAN_XML.tag)
+                    .map_err(|refusal| culprit_plans::PlanReadError::from(refusal).into_error())?;
+                native.parse_for_report()?.map(crate::facts::mssql::bind_plan).transpose()
             },
         )
     }

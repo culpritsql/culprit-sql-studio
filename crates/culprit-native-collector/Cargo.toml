@@ -24,7 +24,7 @@ culprit-admission.workspace = true
 culprit-auth = { workspace = true, optional = true }
 culprit-collector.workspace = true
 culprit-collector-host.workspace = true
-culprit-core = { workspace = true, features = ["native-plan-codecs"] }
+culprit-core.workspace = true
 culprit-evidence.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }

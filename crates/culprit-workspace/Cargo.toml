@@ -100,7 +100,7 @@ culprit-auth.workspace = true
 culprit-auth-aws = { workspace = true, optional = true }
 culprit-auth-azure = { workspace = true, optional = true }
 async-trait.workspace = true
-culprit-core = { workspace = true, features = ["native-plan-codecs"] }
+culprit-core.workspace = true
 culprit-native-collector = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 culprit-evidence.workspace = true
