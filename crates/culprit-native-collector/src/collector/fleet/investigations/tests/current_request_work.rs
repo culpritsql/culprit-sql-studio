@@ -1,5 +1,6 @@
 //! The actual adaptive owner runs on sealed synthetic native events, never on qualified production cost.
 
+use culprit_model::Counter;
 use culprit_mysql_knowledge::request_work::{
     MysqlCurrentRequestWork, MysqlCurrentRequestWorkObservation, MysqlStageObservation,
 };
@@ -107,12 +108,12 @@ pub(super) fn focused_frame(focus: &ActivityRequestFocus) -> Frame {
             thread_id: focus.original.key.session.generation.clone(),
             statement_event_id: request.id.clone(),
             timer_start_ps: request.generation.clone(),
-            timer_wait_ps: Some("9007199254740993".into()),
-            rows_examined: Some("9007199254740993".into()),
-            rows_sent: Some("1".into()),
-            created_tmp_tables: Some("3".into()),
-            created_tmp_disk_tables: Some("2".into()),
-            sort_merge_passes: Some("7".into()),
+            timer_wait_ps: Some(Counter::new(9_007_199_254_740_993)),
+            rows_examined: Some(Counter::new(9_007_199_254_740_993)),
+            rows_sent: Some(Counter::new(1)),
+            created_tmp_tables: Some(Counter::new(3)),
+            created_tmp_disk_tables: Some(Counter::new(2)),
+            sort_merge_passes: Some(Counter::new(7)),
             stage: MysqlStageObservation::NotObserved,
         }),
     };

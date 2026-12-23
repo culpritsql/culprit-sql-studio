@@ -8,6 +8,7 @@ use crate::capture_fixtures::{
     blocking::{BlockingCase, blocking_evidence},
     fixture,
 };
+use culprit_model::Counter;
 use culprit_model::{
     coverage::StateSourceCoverage,
     identity::{FocusedRequestMembership, NativeIdentity},
@@ -63,8 +64,8 @@ pub fn maintenance_blocking_evidence(case: MaintenanceBlockingCase) -> Maintenan
         phase: "waiting for writers before build".into(),
         work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
-                lockers_total: Some("9007199254740993".into()),
-                lockers_done: Some("0".into()),
+                lockers_total: Some(Counter::new(9_007_199_254_740_993)),
+                lockers_done: Some(Counter::new(0)),
                 current_locker_pid: Some("43".into()),
                 ..Default::default()
             }),

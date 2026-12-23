@@ -16,7 +16,7 @@ use crate::request_work::original::{
     redact_showplan_payload_in,
 };
 use crate::row::NativeRow;
-use crate::row::{integer, invalid_data, optional_counter, optional_signed_integer, text};
+use crate::row::{integer, invalid_data, optional_count, optional_signed_integer, text};
 use crate::session::{ReadError, SqlServerSession};
 use crate::sql_parameter::SqlParameter;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
@@ -158,10 +158,10 @@ impl<R: SqlServerSession> ActivityReader<R> {
                     checked_until: check.at.clone(),
                     elapsed_ms: signed("work_elapsed_ms")?,
                     cpu_ms: signed("work_cpu_ms")?,
-                    reads: optional_counter(row, "work_reads")?,
-                    writes: optional_counter(row, "work_writes")?,
-                    logical_reads: optional_counter(row, "work_logical_reads")?,
-                    rows_returned: optional_counter(row, "work_rows_returned")?,
+                    reads: optional_count(row, "work_reads")?,
+                    writes: optional_count(row, "work_writes")?,
+                    logical_reads: optional_count(row, "work_logical_reads")?,
+                    rows_returned: optional_count(row, "work_rows_returned")?,
                     request_plan: None,
                     current_plan: MssqlCurrentRequestPlan::Unavailable {
                         reason: MssqlCurrentPlanUnavailable::NotCollected,

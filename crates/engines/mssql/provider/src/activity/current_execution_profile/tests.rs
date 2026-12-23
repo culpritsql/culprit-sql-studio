@@ -7,6 +7,7 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
+use culprit_model::Counter;
 use culprit_model::{CaptureIdentity, CaptureRevision, ErrorCode, NativeIdentity, plan::NodeKind};
 use culprit_mssql_knowledge::request_work::execution_profile::{CurrentExecutionProfileEvidence, ExecutionTaskContext};
 use culprit_protocol::{
@@ -245,7 +246,7 @@ async fn empty_hidden_and_absent_profiling_preserve_request_work_without_healthy
         }
         let mut reader = reader(current::io(native));
         let point = reader.read_current_execution_profile(&native_focus().await).await.unwrap();
-        assert_eq!(point.work.as_ref().unwrap().reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(point.work.as_ref().unwrap().reads, Some(Counter::new(9_007_199_254_740_993)));
         let evidence = CurrentExecutionProfileEvidence::from_point(&point).unwrap();
         assert!(evidence.nodes.is_empty());
         if unavailable == "empty" {

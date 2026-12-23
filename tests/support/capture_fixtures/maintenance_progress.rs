@@ -5,6 +5,7 @@ use super::{
     bind_postgres_maintenance, bind_yugabyte_maintenance,
 };
 use crate::capture_fixtures::{activity::activity_observation, fixture};
+use culprit_model::Counter;
 use culprit_model::{
     ActivityScopeBasis,
     coverage::StateSourceCoverage,
@@ -75,8 +76,8 @@ fn evidence(
                     phase: "building index: scanning table".into(),
                     work: PostgresMaintenanceWork::IndexBuild {
                         progress: Box::new(PostgresIndexBuildProgress {
-                            blocks_total: Some("9007199254740993".into()),
-                            blocks_done: Some("0".into()),
+                            blocks_total: Some(Counter::new(9_007_199_254_740_993)),
+                            blocks_done: Some(Counter::new(0)),
                             current_locker_pid: Some("0".into()),
                             ..Default::default()
                         }),
@@ -96,8 +97,8 @@ fn evidence(
                     command: MaintenanceCommand::CreateIndexConcurrently,
                     phase: "backfilling".into(),
                     progress: Box::new(YsqlIndexBuildProgress {
-                        tuples_done: Some("9007199254740993".into()),
-                        tuples_total_estimate: Some("42".into()),
+                        tuples_done: Some(Counter::new(9_007_199_254_740_993)),
+                        tuples_total_estimate: Some(Counter::new(42)),
                     }),
                 },
                 "pg_stat_progress_create_index",

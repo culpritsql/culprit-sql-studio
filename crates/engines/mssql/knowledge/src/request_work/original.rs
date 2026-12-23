@@ -17,10 +17,6 @@ use culprit_protocol::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-fn exact_counter(value: &str) -> bool {
-    Counter::parse(value).is_ok()
-}
-
 pub(crate) fn redact_showplan_payload(text: &str) -> DefinitionPayload {
     redact_showplan_payload_in(text, culprit_mssql_portable::PROFILE.grammar())
 }
@@ -97,10 +93,10 @@ pub struct MssqlCurrentRequestWork {
     pub elapsed_ms: Option<i32>,
     pub cpu_ms: Option<i32>,
     /// Exact native request counters, not cached-plan totals or a server population.
-    pub reads: Option<String>,
-    pub writes: Option<String>,
-    pub logical_reads: Option<String>,
-    pub rows_returned: Option<String>,
+    pub reads: Option<Counter>,
+    pub writes: Option<Counter>,
+    pub logical_reads: Option<Counter>,
+    pub rows_returned: Option<Counter>,
     /// Same current native plan token at request endpoints, independently of cache metadata availability.
     pub request_plan: Option<NativeIdentity>,
     pub current_plan: MssqlCurrentRequestPlan,
@@ -109,10 +105,9 @@ impl MssqlCurrentRequestWork {
     pub fn is_valid(&self) -> bool {
         (1..=i16::MAX as u32).contains(&self.native_database_id)
             && canonical_time(&self.checked_until).is_ok()
-            && [&self.reads, &self.writes, &self.logical_reads, &self.rows_returned]
+            && [self.reads, self.writes, self.logical_reads, self.rows_returned]
                 .into_iter()
-                .flatten()
-                .all(|value| exact_counter(value) && value.parse::<i64>().is_ok())
+                .all(crate::row::fits_bigint)
             && self.request_plan.as_ref().is_none_or(|plan| {
                 plan.is_valid()
                     && plan.qualifiers.get("native_object").map(String::as_str)

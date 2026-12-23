@@ -6,6 +6,7 @@ use super::{
 };
 use crate::capture_fixtures::investigations::compiler_admission::compiler_admission_investigation_fixture;
 use culprit_model::CaptureIdentity;
+use culprit_model::Counter;
 use culprit_model::workload::StatementOrigin;
 use culprit_model::{
     ActivityScopeBasis, NativeActivityIdentity,
@@ -135,10 +136,10 @@ pub fn mssql_current_work_evidence(case: MssqlWorkCase) -> (CollectionDescriptio
                 checked_until: "2020-01-01T12:00:01.6Z".into(),
                 elapsed_ms: Some(if matches!(case, MssqlWorkCase::NegativeTime) { -1 } else { 60000 }),
                 cpu_ms: Some(3200),
-                reads: Some("9007199254740993".into()),
-                writes: Some("0".into()),
+                reads: Some(Counter::new(9_007_199_254_740_993)),
+                writes: Some(Counter::new(0)),
                 logical_reads: None,
-                rows_returned: Some("42".into()),
+                rows_returned: Some(Counter::new(42)),
                 request_plan: Some(plan_token),
                 current_plan,
             }),

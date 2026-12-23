@@ -5,6 +5,7 @@ use super::{
 };
 use crate::telemetry::RequestFocusPolicy;
 use crate::telemetry::{FocusedSnapshotHeader, SnapshotCaptureHeader, bind_postgres_copy};
+use culprit_model::Counter;
 use culprit_model::plan::PayloadUnavailable;
 use culprit_postgres_knowledge::request_work::{
     PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress, copy::PostgresCopyWorkObservation,
@@ -73,10 +74,10 @@ pub(in crate::telemetry) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
             relation_oid: "0".into(),
             command: PostgresCopyCommand::To,
             io_type: PostgresCopyIo::Pipe,
-            bytes_processed: Some("9223372036854775807".into()),
-            bytes_total: Some("0".into()),
-            tuples_processed: Some("9007199254740993".into()),
-            tuples_excluded: Some("0".into()),
+            bytes_processed: Some(Counter::new(9_223_372_036_854_775_807)),
+            bytes_total: Some(Counter::new(0)),
+            tuples_processed: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_excluded: Some(Counter::new(0)),
             tuples_skipped: None,
         }),
     };
@@ -92,9 +93,9 @@ fn native_copy_counts_zero_total_and_query_relation_survive_exact_export_and_rea
     let recovered: CurrentRequestWorkSnapshot = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
     assert_eq!(recovered, input);
     let progress = &pg_row(&recovered).progress;
-    assert_eq!(progress.bytes_processed.as_deref(), Some("9223372036854775807"));
-    assert_eq!(progress.bytes_total.as_deref(), Some("0"));
-    assert_eq!(progress.tuples_processed.as_deref(), Some("9007199254740993"));
+    assert_eq!(progress.bytes_processed, Some(Counter::new(9_223_372_036_854_775_807)));
+    assert_eq!(progress.bytes_total, Some(Counter::new(0)));
+    assert_eq!(progress.tuples_processed, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(progress.tuples_skipped, None);
     assert_eq!(progress.relation_oid, "0");
     let descriptor = source(&input);
@@ -156,13 +157,12 @@ fn copy_identity_never_borrows_mysql_or_a_replaced_backend_request_or_database()
 
 #[test]
 fn copy_unknowns_remain_unknown_and_malformed_native_numbers_are_not_repaired() {
-    for field in ["database", "relation", "counter"] {
+    for field in ["database", "relation"] {
         for malformed in ["-1", "01", "18446744073709551616", "NaN"] {
             let mut input = copy_snapshot();
             edit_pg_row(&mut input, |point| match field {
                 "database" => point.progress.database_oid = malformed.into(),
-                "relation" => point.progress.relation_oid = malformed.into(),
-                _ => point.progress.tuples_processed = Some(malformed.into()),
+                _ => point.progress.relation_oid = malformed.into(),
             });
             assert!(!input.is_valid(), "{field}={malformed}");
         }
@@ -235,10 +235,10 @@ fn a_logical_copy_origin_stays_structural_without_receiving_current_member_autho
 #[test]
 fn native_copy_bigint_and_command_relation_contracts_reject_impossible_values_without_unsigned_repair() {
     let mut input = copy_snapshot();
-    edit_pg_row(&mut input, |point| point.progress.bytes_processed = Some(i64::MAX.to_string()));
+    edit_pg_row(&mut input, |point| point.progress.bytes_processed = Some(Counter::new(i64::MAX as u64)));
     assert!(input.is_valid());
     let mut invalid = input.clone();
-    edit_pg_row(&mut invalid, |point| point.progress.bytes_processed = Some("9223372036854775808".into()));
+    edit_pg_row(&mut invalid, |point| point.progress.bytes_processed = Some(Counter::new(9_223_372_036_854_775_808)));
     assert!(!invalid.is_valid());
     for counter in ["bytes_total", "tuples_processed", "tuples_excluded", "tuples_skipped"] {
         let mut invalid = input.clone();
@@ -251,7 +251,7 @@ fn native_copy_bigint_and_command_relation_contracts_reject_impossible_values_wi
                 "tuples_excluded" => &mut point.progress.tuples_excluded,
                 _ => &mut point.progress.tuples_skipped,
             };
-            *field = Some("9223372036854775808".into());
+            *field = Some(Counter::new(9_223_372_036_854_775_808));
         });
         assert!(!invalid.is_valid(), "{counter}");
     }
@@ -262,7 +262,7 @@ fn native_copy_bigint_and_command_relation_contracts_reject_impossible_values_wi
     assert!(impossible.is_valid());
     edit_pg_row(&mut impossible, |point| {
         point.progress.command = PostgresCopyCommand::To;
-        point.progress.bytes_total = Some("1".into());
+        point.progress.bytes_total = Some(Counter::new(1));
     });
     assert!(!impossible.is_valid(), "COPY TO has no source-file size");
     edit_pg_row(&mut impossible, |point| point.progress.bytes_total = None);

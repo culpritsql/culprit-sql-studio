@@ -43,10 +43,10 @@ impl culprit_check_kit::request_work::ExplainRequestWork for original::MssqlCurr
     fn explain_request_work(&self) -> RequestWorkDetails {
         let work = &self.work;
         let mut metrics = counter_metrics([
-            (key!("view.current_request_work.mssql.metric.reads"), &work.reads),
-            (key!("view.current_request_work.mssql.metric.writes"), &work.writes),
-            (key!("view.current_request_work.mssql.metric.logical_reads"), &work.logical_reads),
-            (key!("view.current_request_work.mssql.metric.rows"), &work.rows_returned),
+            (key!("view.current_request_work.mssql.metric.reads"), work.reads),
+            (key!("view.current_request_work.mssql.metric.writes"), work.writes),
+            (key!("view.current_request_work.mssql.metric.logical_reads"), work.logical_reads),
+            (key!("view.current_request_work.mssql.metric.rows"), work.rows_returned),
         ]);
         for (label, value) in [
             (key!("view.current_request_work.mssql.metric.elapsed"), work.elapsed_ms),

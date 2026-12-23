@@ -1,4 +1,5 @@
 use super::{test_support::*, *};
+use culprit_model::Counter;
 use culprit_model::{
     error_detail::CollectionStop,
     identity::{FocusedRequestBinding, FocusedRequestMembership},
@@ -37,8 +38,8 @@ async fn one_existing_progress_read_retains_exact_phase_counts_without_promoting
         panic!()
     };
     let PostgresMaintenanceWork::IndexBuild { progress } = &point.work else { panic!() };
-    assert_eq!(progress.blocks_total.as_deref(), Some("9007199254740993"));
-    assert_eq!(progress.blocks_done.as_deref(), Some("0"));
+    assert_eq!(progress.blocks_total, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(progress.blocks_done, Some(Counter::new(0)));
     assert!(point.index_reference().is_none());
     assert!(reader.calls[3].contains("a.backend_start=") && reader.calls[3].contains("a.query_start="));
     assert!(reader.calls[3].contains("p.datid=16384") && reader.calls[3].ends_with("LIMIT 2"));

@@ -1,5 +1,6 @@
 //! A qualified COPY point retains native actor identity and bounded original work counters.
 use super::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeIdentity, Result, plan::DefinitionPayload, time::canonical_time,
 };
@@ -93,9 +94,9 @@ impl PostgresCopyProgress {
     pub fn decode(row: &impl NativeRow) -> Result<Self> {
         let invalid = || CollectionStop::InvalidPage.error();
         let text = |name| row.value(name).flatten().filter(|value| !value.is_empty()).ok_or_else(invalid);
-        let counter = |name| -> Result<Option<String>> {
+        let counter = |name| -> Result<Option<Counter>> {
             let value = row.value(name).ok_or_else(invalid)?;
-            value.map(|raw| culprit_model::Counter::parse(raw).map(|_| raw.into()).map_err(|_| invalid())).transpose()
+            value.map(Counter::parse).transpose().map_err(|_| invalid())
         };
         let point = Self {
             database_oid: text("database_oid")?.into(),
@@ -139,8 +140,8 @@ mod tests {
             ("tuples_skipped", None),
         ]));
         let point = PostgresCopyProgress::decode(&row).unwrap();
-        assert_eq!(point.bytes_processed.as_deref(), Some("9007199254740993"));
-        assert_eq!(point.bytes_total.as_deref(), Some("0"));
+        assert_eq!(point.bytes_processed, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(point.bytes_total, Some(Counter::new(0)));
         assert_eq!(point.tuples_skipped, None);
         row.0.remove("tuples_skipped");
         assert!(PostgresCopyProgress::decode(&row).is_err());

@@ -1,5 +1,6 @@
 use super::{CurrentRequestWorkSnapshot, explain, t};
 use crate::telemetry::{CurrentRequestWorkProfile, FocusedRequestResult, bind_mysql_request_work};
+use culprit_model::Counter;
 use culprit_model::format;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
@@ -67,11 +68,11 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
             thread_id: "107".into(),
             statement_event_id: "3".into(),
             timer_start_ps: "0".into(),
-            timer_wait_ps: Some("18446744073709551615".into()),
-            rows_examined: Some("9007199254740993".into()),
-            rows_sent: Some("0".into()),
-            created_tmp_tables: Some("1".into()),
-            created_tmp_disk_tables: Some("0".into()),
+            timer_wait_ps: Some(Counter::new(u64::MAX)),
+            rows_examined: Some(Counter::new(9_007_199_254_740_993)),
+            rows_sent: Some(Counter::new(0)),
+            created_tmp_tables: Some(Counter::new(1)),
+            created_tmp_disk_tables: Some(Counter::new(0)),
             sort_merge_passes: None,
             stage: MysqlStageObservation::Observed {
                 event: Box::new(MysqlStageEvent {
@@ -82,8 +83,8 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
                     event_name: "stage/sql/copy to tmp table".into(),
                     timer_start_ps: None,
                     timer_wait_ps: None,
-                    work_completed: Some("9007199254740993".into()),
-                    work_estimated: Some("42".into()),
+                    work_completed: Some(Counter::new(9_007_199_254_740_993)),
+                    work_estimated: Some(Counter::new(42)),
                 }),
             },
         }),
@@ -160,17 +161,17 @@ fn native_event_counters_and_stage_estimates_remain_exact_without_a_percent_or_m
 #[test]
 fn temporary_and_sort_mechanisms_are_distinct_and_all_zero_or_missing_is_not_a_health_verdict() {
     for (temporary, sort, message) in [
-        (Some("1"), None, t!("view.current_request_work.entry.temporary")),
-        (None, Some("2"), t!("view.current_request_work.entry.sort")),
-        (Some("1"), Some("2"), t!("view.current_request_work.entry.mixed")),
-        (Some("0"), Some("0"), t!("view.current_request_work.entry.observed")),
+        (Some(1), None, t!("view.current_request_work.entry.temporary")),
+        (None, Some(2), t!("view.current_request_work.entry.sort")),
+        (Some(1), Some(2), t!("view.current_request_work.entry.mixed")),
+        (Some(0), Some(0), t!("view.current_request_work.entry.observed")),
         (None, None, t!("view.current_request_work.entry.observed")),
     ] {
         let mut input = snapshot();
         mutate_mysql(&mut input, |obs| {
-            obs.work.created_tmp_tables = temporary.map(str::to_owned);
+            obs.work.created_tmp_tables = temporary.map(Counter::new);
             obs.work.created_tmp_disk_tables = None;
-            obs.work.sort_merge_passes = sort.map(str::to_owned);
+            obs.work.sort_merge_passes = sort.map(Counter::new);
         });
         let report = explain(&input, true).unwrap();
         assert!(report.entries[0].explanation.starts_with(&message));
@@ -253,7 +254,7 @@ fn schema_context_zero_examined_and_unavailable_sql_keep_their_limits() {
     let mut input = snapshot();
     mutate_mysql(&mut input, |row| {
         row.scope = ActivityScopeBasis::SessionDatabase;
-        row.work.rows_examined = Some("0".into());
+        row.work.rows_examined = Some(Counter::new(0));
         row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     });
     let report = explain(&input, true).unwrap();
@@ -308,7 +309,7 @@ fn zero_stage_timer_and_unavailable_work_units_do_not_become_an_untimed_or_compl
     mutate_mysql(&mut input, |obs| {
         obs.work.timer_wait_ps = None;
         let MysqlStageObservation::Observed { event } = &mut obs.work.stage else { panic!() };
-        event.timer_wait_ps = Some("0".into());
+        event.timer_wait_ps = Some(Counter::new(0));
         event.work_completed = None;
         event.work_estimated = None;
     });
@@ -330,19 +331,19 @@ mod postgres;
 #[test]
 fn elapsed_disk_temporary_work_requires_a_matching_instrument_on_the_original_statement() {
     for (name, timer, disk) in [
-        ("stage/sql/Copying to tmp table on disk", Some("250000000000"), true),
+        ("stage/sql/Copying to tmp table on disk", Some(250_000_000_000), true),
         ("stage/sql/converting HEAP to ondisk", None, true),
-        ("stage/sql/converting HEAP to Aria", Some("250000000000"), true),
-        ("stage/sql/converting HEAP to MyISAM", Some("250000000000"), true),
-        ("stage/sql/Copying to tmp table", Some("250000000000"), false),
-        ("stage/sql/copy to tmp table", Some("250000000000"), false),
-        ("stage/sql/Creating sort index", Some("250000000000"), false),
+        ("stage/sql/converting HEAP to Aria", Some(250_000_000_000), true),
+        ("stage/sql/converting HEAP to MyISAM", Some(250_000_000_000), true),
+        ("stage/sql/Copying to tmp table", Some(250_000_000_000), false),
+        ("stage/sql/copy to tmp table", Some(250_000_000_000), false),
+        ("stage/sql/Creating sort index", Some(250_000_000_000), false),
     ] {
         let mut input = snapshot();
         mutate_mysql(&mut input, |obs| {
             let MysqlStageObservation::Observed { event } = &mut obs.work.stage else { panic!() };
             event.event_name = name.into();
-            event.timer_wait_ps = timer.map(str::to_owned);
+            event.timer_wait_ps = timer.map(Counter::new);
         });
         let report = explain(&input, true).unwrap();
         let measured = t!("view.current_request_work.stage.disk_temp_timed", elapsed = format::duration(250.0));

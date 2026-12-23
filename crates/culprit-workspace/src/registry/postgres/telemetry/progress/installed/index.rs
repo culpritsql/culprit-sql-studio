@@ -1,5 +1,6 @@
 use super::*;
 use super::{capture_from, test_support::*};
+use culprit_model::Counter;
 use culprit_model::identity::FocusedRequestBinding;
 use culprit_pgwire::rows::Row;
 use culprit_postgres_knowledge::maintenance_progress::PostgresIndexWaitPhase;
@@ -48,8 +49,8 @@ fn native_decoder_retains_exact_wait_code_and_uses_the_common_typed_interpretati
         assert_eq!(point.postgres_index_wait().unwrap().phase, expected);
         assert_eq!(point.postgres_index_wait().unwrap().unresolved_locker_pid.as_deref(), Some("91"));
         let PostgresMaintenanceWork::IndexBuild { progress } = &point.work else { panic!() };
-        assert_eq!(progress.lockers_total.as_deref(), Some("9007199254740993"));
-        assert_eq!(progress.lockers_done.as_deref(), Some("0"));
+        assert_eq!(progress.lockers_total, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(progress.lockers_done, Some(Counter::new(0)));
     }
 }
 

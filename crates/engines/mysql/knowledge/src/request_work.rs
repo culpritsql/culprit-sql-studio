@@ -5,6 +5,7 @@ use crate::{
     reads::{Flavor, NativeEvidenceRow},
 };
 use culprit_check_kit::request_work::{RequestWorkDetails, RequestWorkGuidance, counter_metrics};
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, Metric, NativeIdentity, Result, format, key, plan::DefinitionPayload,
     time::canonical_time,
@@ -44,11 +45,11 @@ pub struct MysqlStageEvent {
     pub nesting_event_type: String,
     pub event_name: String,
     /// Native picosecond timers have a native origin and may be unavailable for an untimed stage.
-    pub timer_start_ps: Option<String>,
-    pub timer_wait_ps: Option<String>,
+    pub timer_start_ps: Option<Counter>,
+    pub timer_wait_ps: Option<Counter>,
     /// Native stage work units, not bytes or a fraction of the whole statement's completion.
-    pub work_completed: Option<String>,
-    pub work_estimated: Option<String>,
+    pub work_completed: Option<Counter>,
+    pub work_estimated: Option<Counter>,
 }
 
 impl MysqlStageEvent {
@@ -61,10 +62,6 @@ impl MysqlStageEvent {
             && !self.event_name.is_empty()
             && self.event_name.len() <= MAX_NATIVE_STAGE_NAME_BYTES
             && !self.event_name.chars().any(char::is_control)
-            && [&self.timer_start_ps, &self.timer_wait_ps, &self.work_completed, &self.work_estimated]
-                .into_iter()
-                .flatten()
-                .all(|value| exact_counter(value))
     }
 }
 
@@ -92,12 +89,12 @@ pub struct MysqlCurrentRequestWork {
     pub thread_id: String,
     pub statement_event_id: String,
     pub timer_start_ps: String,
-    pub timer_wait_ps: Option<String>,
-    pub rows_examined: Option<String>,
-    pub rows_sent: Option<String>,
-    pub created_tmp_tables: Option<String>,
-    pub created_tmp_disk_tables: Option<String>,
-    pub sort_merge_passes: Option<String>,
+    pub timer_wait_ps: Option<Counter>,
+    pub rows_examined: Option<Counter>,
+    pub rows_sent: Option<Counter>,
+    pub created_tmp_tables: Option<Counter>,
+    pub created_tmp_disk_tables: Option<Counter>,
+    pub sort_merge_passes: Option<Counter>,
     pub stage: MysqlStageObservation,
 }
 
@@ -106,17 +103,6 @@ impl MysqlCurrentRequestWork {
         activity::positive_id(&self.thread_id).is_some()
             && activity::positive_id(&self.statement_event_id).is_some()
             && exact_counter(&self.timer_start_ps)
-            && [
-                &self.timer_wait_ps,
-                &self.rows_examined,
-                &self.rows_sent,
-                &self.created_tmp_tables,
-                &self.created_tmp_disk_tables,
-                &self.sort_merge_passes,
-            ]
-            .into_iter()
-            .flatten()
-            .all(|value| exact_counter(value))
             && match &self.stage {
                 MysqlStageObservation::Observed { event } => event.belongs_to(self),
                 _ => true,
@@ -141,7 +127,7 @@ pub fn guidance<'a>(
     if rows.clone().any(|row| row.scope == ActivityScopeBasis::SessionDatabase) {
         guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.session_database")));
     }
-    if rows.clone().any(|row| row.work.rows_examined.as_deref() == Some("0")) {
+    if rows.clone().any(|row| row.work.rows_examined == Some(Counter::new(0))) {
         guidance.counters.push(ReportText::from(message!("view.current_request_work.limit.rows_examined")));
     }
     if rows.any(|row| matches!(row.work.stage, MysqlStageObservation::Observed { .. })) {
@@ -168,10 +154,9 @@ impl culprit_check_kit::request_work::ExplainRequestWork for MysqlCurrentRequest
 }
 
 fn explain_counters(native: &MysqlCurrentRequestWork) -> Message {
-    let temporary = [&native.created_tmp_tables, &native.created_tmp_disk_tables]
-        .into_iter()
-        .any(|value| value.as_deref().is_some_and(|value| value != "0"));
-    let sort = native.sort_merge_passes.as_deref().is_some_and(|value| value != "0");
+    let some = |value: Option<Counter>| value.is_some_and(|value| value.get() > 0);
+    let temporary = some(native.created_tmp_tables) || some(native.created_tmp_disk_tables);
+    let sort = some(native.sort_merge_passes);
     match (temporary, sort) {
         (true, true) => message!("view.current_request_work.entry.mixed"),
         (true, false) => message!("view.current_request_work.entry.temporary"),
@@ -206,11 +191,10 @@ fn describe_observed_stage(event: &MysqlStageEvent) -> Message {
     if !DISK_TEMP_STAGES.iter().any(|name| event.event_name.eq_ignore_ascii_case(name)) {
         return message!("view.current_request_work.stage.observed");
     }
-    let elapsed = event.timer_wait_ps.as_deref().and_then(|ps| ps.parse::<u64>().ok());
-    match elapsed {
+    match event.timer_wait_ps {
         Some(ps) => message!(
             "view.current_request_work.stage.disk_temp_timed",
-            elapsed = MessageValue::Duration(ps as f64 / PICOSECONDS_PER_MILLISECOND)
+            elapsed = MessageValue::Duration(ps.get() as f64 / PICOSECONDS_PER_MILLISECOND)
         ),
         None => message!("view.current_request_work.stage.disk_temp"),
     }
@@ -229,12 +213,12 @@ fn metrics(native: &MysqlCurrentRequestWork) -> Vec<Metric> {
         ),
     ];
     metrics.extend(counter_metrics([
-        (key!("view.current_request_work.metric.timer_wait_ps"), &native.timer_wait_ps),
-        (key!("view.current_request_work.metric.rows_examined"), &native.rows_examined),
-        (key!("view.current_request_work.metric.rows_sent"), &native.rows_sent),
-        (key!("view.current_request_work.metric.created_tmp_tables"), &native.created_tmp_tables),
-        (key!("view.current_request_work.metric.created_tmp_disk_tables"), &native.created_tmp_disk_tables),
-        (key!("view.current_request_work.metric.sort_merge_passes"), &native.sort_merge_passes),
+        (key!("view.current_request_work.metric.timer_wait_ps"), native.timer_wait_ps),
+        (key!("view.current_request_work.metric.rows_examined"), native.rows_examined),
+        (key!("view.current_request_work.metric.rows_sent"), native.rows_sent),
+        (key!("view.current_request_work.metric.created_tmp_tables"), native.created_tmp_tables),
+        (key!("view.current_request_work.metric.created_tmp_disk_tables"), native.created_tmp_disk_tables),
+        (key!("view.current_request_work.metric.sort_merge_passes"), native.sort_merge_passes),
     ]));
     if let MysqlStageObservation::Observed { event } = &native.stage {
         metrics.extend([
@@ -249,10 +233,10 @@ fn metrics(native: &MysqlCurrentRequestWork) -> Vec<Metric> {
             ),
         ]);
         metrics.extend(counter_metrics([
-            (key!("view.current_request_work.metric.stage_timer_start_ps"), &event.timer_start_ps),
-            (key!("view.current_request_work.metric.stage_timer_wait_ps"), &event.timer_wait_ps),
-            (key!("view.current_request_work.metric.stage_work_completed"), &event.work_completed),
-            (key!("view.current_request_work.metric.stage_work_estimated"), &event.work_estimated),
+            (key!("view.current_request_work.metric.stage_timer_start_ps"), event.timer_start_ps),
+            (key!("view.current_request_work.metric.stage_timer_wait_ps"), event.timer_wait_ps),
+            (key!("view.current_request_work.metric.stage_work_completed"), event.work_completed),
+            (key!("view.current_request_work.metric.stage_work_estimated"), event.work_estimated),
         ]));
     }
     metrics
@@ -382,8 +366,8 @@ pub fn decode_stage(row: &impl NativeEvidenceRow, request: &MysqlCurrentRequestW
     if row.unsigned("end_event_id")?.is_some() {
         return Ok(MysqlStageObservation::NotObserved);
     }
-    let thread_id = counter(row, "thread_id")?;
-    let nesting_event_id = counter(row, "nesting_event_id")?;
+    let thread_id = counter(row, "thread_id")?.map(String::from);
+    let nesting_event_id = counter(row, "nesting_event_id")?.map(String::from);
     let nesting_event_type = row.native_text("nesting_event_type")?;
     if thread_id.as_ref() != Some(&request.thread_id)
         || nesting_event_id.as_ref() != Some(&request.statement_event_id)
@@ -410,8 +394,8 @@ pub fn decode_stage(row: &impl NativeEvidenceRow, request: &MysqlCurrentRequestW
     Ok(stage)
 }
 
-fn counter(row: &impl NativeEvidenceRow, field: &str) -> Result<Option<String>> {
-    Ok(row.unsigned(field)?.map(|value| value.to_string()))
+fn counter(row: &impl NativeEvidenceRow, field: &str) -> Result<Option<Counter>> {
+    Ok(row.unsigned(field)?.map(Counter::new))
 }
 
 pub struct StatementActor<'a> {

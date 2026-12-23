@@ -7,6 +7,7 @@ use crate::telemetry::{
     SnapshotSelectionFocus, SourceObservation, TelemetryRecord,
 };
 use crate::telemetry::{SnapshotDataset, SnapshotInput, StateSnapshotDescription};
+use culprit_model::Counter;
 use culprit_model::identity::DatabaseIdentity;
 use culprit_model::{ActivityScopeBasis, plan::DefinitionPayload};
 use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, SourceContinuity};
@@ -92,11 +93,11 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
             thread_id: "73".into(),
             statement_event_id: "91".into(),
             timer_start_ps: "0".into(),
-            timer_wait_ps: Some("18446744073709551615".into()),
-            rows_examined: Some("9007199254740993".into()),
+            timer_wait_ps: Some(Counter::new(u64::MAX)),
+            rows_examined: Some(Counter::new(9_007_199_254_740_993)),
             rows_sent: None,
-            created_tmp_tables: Some("2".into()),
-            created_tmp_disk_tables: Some("0".into()),
+            created_tmp_tables: Some(Counter::new(2)),
+            created_tmp_disk_tables: Some(Counter::new(0)),
             sort_merge_passes: None,
             stage: MysqlStageObservation::Observed {
                 event: Box::new(MysqlStageEvent {
@@ -107,8 +108,8 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
                     event_name: "stage/sql/Creating sort index".into(),
                     timer_start_ps: None,
                     timer_wait_ps: None,
-                    work_completed: Some("0".into()),
-                    work_estimated: Some("9007199254740993".into()),
+                    work_completed: Some(Counter::new(0)),
+                    work_estimated: Some(Counter::new(9_007_199_254_740_993)),
                 }),
             },
         }),
@@ -258,11 +259,11 @@ fn exact_request_counters_and_untimed_linked_stages_roundtrip_without_inventing_
     let recovered: CurrentRequestWorkSnapshot = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
     assert_eq!(input, recovered);
     let point = mysql_row(&recovered);
-    assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.work.rows_examined, Some(Counter::new(9_007_199_254_740_993)));
     let MysqlStageObservation::Observed { event } = &point.work.stage else { panic!() };
     assert_eq!(event.timer_start_ps, None);
-    assert_eq!(event.work_completed.as_deref(), Some("0"));
-    assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
+    assert_eq!(event.work_completed, Some(Counter::new(0)));
+    assert_eq!(point.work.created_tmp_disk_tables, Some(Counter::new(0)));
     assert!(input.observations[0].fits_current_request_work_source(&source(&input)));
 }
 

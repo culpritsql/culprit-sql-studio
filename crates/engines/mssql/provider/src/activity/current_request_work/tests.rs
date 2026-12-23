@@ -6,6 +6,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_model::Counter;
 use culprit_model::{NativeActivityIdentity, SourceState};
 use culprit_mssql_knowledge::request_work::mssql_request_statement_identity;
 use culprit_mssql_knowledge::session::SqlServerSession;
@@ -205,7 +206,7 @@ async fn held_current_request_counts_and_cache_generation_keep_exact_native_owne
     assert_eq!(read.coverage.state, SourceState::Collected);
     assert_eq!(reader.query_count(), 10);
     let native = work(&read);
-    assert_eq!(native.reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(native.reads, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(native.logical_reads, None);
     let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, plan } = &native.current_plan
     else {
@@ -319,7 +320,7 @@ async fn independent_cache_change_or_successful_unavailability_preserves_request
         }
         let (result, mut reader) = read_native(rows, &origin).await;
         let read = result.unwrap();
-        assert_eq!(work(&read).reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(work(&read).reads, Some(Counter::new(9_007_199_254_740_993)));
         if defect == "payload-unavailable" {
             assert!(!work_point(&read).statement.is_available());
             assert!(matches!(

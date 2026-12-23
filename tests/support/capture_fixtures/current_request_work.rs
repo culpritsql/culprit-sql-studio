@@ -8,6 +8,7 @@ use crate::capture_fixtures::{Recovery, activity::activity_observation, assert_o
 use culprit_clickhouse_knowledge::evidence::{
     ClickHouseProcessInterval, clickhouse_running_actor, clickhouse_running_statement,
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -114,9 +115,9 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 nesting_event_type: "STATEMENT".into(),
                 event_name: "stage/sql/copy to tmp table".into(),
                 timer_start_ps: None,
-                timer_wait_ps: Some("0".into()),
-                work_completed: (case != Case::MariaStage).then(|| "9007199254740993".into()),
-                work_estimated: (case != Case::MariaStage).then(|| "42".into()),
+                timer_wait_ps: Some(Counter::new(0)),
+                work_completed: (case != Case::MariaStage).then(|| Counter::new(9_007_199_254_740_993)),
+                work_estimated: (case != Case::MariaStage).then(|| Counter::new(42)),
             }),
         },
     };
@@ -135,11 +136,11 @@ fn evidence(case: Case) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 thread_id: "107".into(),
                 statement_event_id: "3".into(),
                 timer_start_ps: "0".into(),
-                timer_wait_ps: Some("18446744073709551615".into()),
-                rows_examined: Some("9007199254740993".into()),
-                rows_sent: Some("0".into()),
-                created_tmp_tables: Some("1".into()),
-                created_tmp_disk_tables: Some("0".into()),
+                timer_wait_ps: Some(Counter::new(u64::MAX)),
+                rows_examined: Some(Counter::new(9_007_199_254_740_993)),
+                rows_sent: Some(Counter::new(0)),
+                created_tmp_tables: Some(Counter::new(1)),
+                created_tmp_disk_tables: Some(Counter::new(0)),
                 sort_merge_passes: None,
                 stage,
             }),
@@ -433,8 +434,8 @@ pub fn assert_current_request_work_capture(
             }
             culprit_core::facts::EngineFact::Mysql(culprit_core::facts::MysqlFact::CurrentRequestWork(point)) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
-                assert_eq!(point.work.rows_examined.as_deref(), Some("9007199254740993"));
-                assert_eq!(point.work.created_tmp_disk_tables.as_deref(), Some("0"));
+                assert_eq!(point.work.rows_examined, Some(Counter::new(9_007_199_254_740_993)));
+                assert_eq!(point.work.created_tmp_disk_tables, Some(Counter::new(0)));
                 assert!(point.work.sort_merge_passes.is_none());
                 assert!(
                     point.work.stage != MysqlStageObservation::Unlinked
@@ -443,16 +444,16 @@ pub fn assert_current_request_work_capture(
             }
             culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::CurrentRequestWork(point)) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
-                assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
-                assert_eq!(point.work.writes.as_deref(), Some("0"));
+                assert_eq!(point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
+                assert_eq!(point.work.writes, Some(Counter::new(0)));
                 assert_eq!(point.work.logical_reads, None);
                 assert!(point.work.is_valid());
             }
             culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::CurrentRequestWork(point)) => {
                 assert_eq!(&point.actor, result.expected_actor().unwrap());
-                assert_eq!(point.progress.bytes_processed.as_deref(), Some("9007199254740993"));
-                assert_eq!(point.progress.bytes_total.as_deref(), Some("0"));
-                assert_eq!(point.progress.tuples_processed.as_deref(), Some("9007199254740993"));
+                assert_eq!(point.progress.bytes_processed, Some(Counter::new(9_007_199_254_740_993)));
+                assert_eq!(point.progress.bytes_total, Some(Counter::new(0)));
+                assert_eq!(point.progress.tuples_processed, Some(Counter::new(9_007_199_254_740_993)));
                 assert_eq!(point.progress.relation_oid, "0");
             }
             _ => panic!("current request work point"),

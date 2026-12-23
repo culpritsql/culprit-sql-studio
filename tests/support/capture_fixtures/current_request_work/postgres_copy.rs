@@ -6,6 +6,7 @@ use super::{
 };
 use culprit_core::telemetry::bind_postgres_copy;
 use culprit_model::CaptureIdentity;
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, NativeActivityIdentity,
     coverage::StateSourceCoverage,
@@ -122,10 +123,10 @@ fn evidence(case: CopyCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
                 relation_oid: "0".into(),
                 command: PostgresCopyCommand::To,
                 io_type: PostgresCopyIo::Pipe,
-                bytes_processed: Some("9007199254740993".into()),
-                bytes_total: Some("0".into()),
-                tuples_processed: Some("9007199254740993".into()),
-                tuples_excluded: Some("0".into()),
+                bytes_processed: Some(Counter::new(9_007_199_254_740_993)),
+                bytes_total: Some(Counter::new(0)),
+                tuples_processed: Some(Counter::new(9_007_199_254_740_993)),
+                tuples_excluded: Some(Counter::new(0)),
                 tuples_skipped: None,
             }),
         };

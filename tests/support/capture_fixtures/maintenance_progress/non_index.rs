@@ -9,6 +9,7 @@ use crate::capture_fixtures::Recovery;
 use culprit_core::telemetry::FocusedSnapshotHeader;
 #[cfg(test)]
 use culprit_core::telemetry::SnapshotCaptureHeader;
+use culprit_model::Counter;
 use culprit_model::{ActivityKey, NativeActivityIdentity};
 use culprit_model::{
     ActivityScopeBasis,
@@ -70,17 +71,17 @@ pub(super) fn evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRecor
 fn vacuum(version: u32) -> PostgresMaintenanceWork {
     PostgresMaintenanceWork::Vacuum {
         progress: Box::new(PostgresVacuumProgress {
-            heap_blks_total: Some("1000".into()),
-            heap_blks_scanned: Some("0".into()),
+            heap_blks_total: Some(Counter::new(1000)),
+            heap_blks_scanned: Some(Counter::new(0)),
             heap_blks_vacuumed: None,
-            index_vacuum_count: Some("0".into()),
-            max_dead_tuples: (version < 170_000).then(|| "291".into()),
-            num_dead_tuples: (version < 170_000).then(|| "0".into()),
-            indexes_total: (version >= 170_000).then(|| "2".into()),
-            indexes_processed: (version >= 170_000).then(|| "0".into()),
-            max_dead_tuple_bytes: (version >= 170_000).then(|| "67108864".into()),
-            dead_tuple_bytes: (version >= 170_000).then(|| "0".into()),
-            num_dead_item_ids: (version >= 170_000).then(|| "0".into()),
+            index_vacuum_count: Some(Counter::new(0)),
+            max_dead_tuples: (version < 170_000).then(|| Counter::new(291)),
+            num_dead_tuples: (version < 170_000).then(|| Counter::new(0)),
+            indexes_total: (version >= 170_000).then(|| Counter::new(2)),
+            indexes_processed: (version >= 170_000).then(|| Counter::new(0)),
+            max_dead_tuple_bytes: (version >= 170_000).then(|| Counter::new(67_108_864)),
+            dead_tuple_bytes: (version >= 170_000).then(|| Counter::new(0)),
+            num_dead_item_ids: (version >= 170_000).then(|| Counter::new(0)),
             cost_delay_ms: (version >= 180_000).then(|| "0".into()),
         }),
     }
@@ -89,12 +90,12 @@ fn vacuum(version: u32) -> PostgresMaintenanceWork {
 fn analyze(version: u32) -> PostgresMaintenanceWork {
     PostgresMaintenanceWork::Analyze {
         progress: Box::new(PostgresAnalyzeProgress {
-            sample_blks_total: Some("1000".into()),
-            sample_blks_scanned: Some("0".into()),
-            ext_stats_total: Some("2".into()),
+            sample_blks_total: Some(Counter::new(1000)),
+            sample_blks_scanned: Some(Counter::new(0)),
+            ext_stats_total: Some(Counter::new(2)),
             ext_stats_computed: None,
-            child_tables_total: Some("4".into()),
-            child_tables_done: Some("1".into()),
+            child_tables_total: Some(Counter::new(4)),
+            child_tables_done: Some(Counter::new(1)),
             current_child_table_relid: Some("0".into()),
             cost_delay_ms: (version >= 180_000).then(|| "0.125".into()),
         }),
@@ -105,11 +106,11 @@ fn cluster() -> PostgresMaintenanceWork {
     PostgresMaintenanceWork::Cluster {
         progress: Box::new(PostgresClusterProgress {
             // Exact int8-domain stress remains raw counter text, never a size, rate or completion proof.
-            heap_tuples_scanned: Some("9007199254740993".into()),
-            heap_tuples_written: Some("0".into()),
+            heap_tuples_scanned: Some(Counter::new(9_007_199_254_740_993)),
+            heap_tuples_written: Some(Counter::new(0)),
             heap_blks_total: None,
             heap_blks_scanned: None,
-            index_rebuild_count: Some("1".into()),
+            index_rebuild_count: Some(Counter::new(1)),
         }),
     }
 }

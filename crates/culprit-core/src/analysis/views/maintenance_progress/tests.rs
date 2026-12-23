@@ -1,5 +1,6 @@
 use super::{FocusedRequestResult, MaintenanceProgressSnapshot, explain, t};
 use crate::facts::{EngineFact, PostgresFact};
+use culprit_model::Counter;
 use culprit_model::DatabaseIdentity;
 use culprit_model::coverage::SourceState;
 use culprit_model::format;
@@ -37,7 +38,7 @@ fn pg_point() -> PostgresMaintenanceProgressObservation {
         phase: "building index: scanning table".into(),
         work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
-                blocks_done: Some("9007199254740993".into()),
+                blocks_done: Some(Counter::new(9_007_199_254_740_993)),
                 blocks_total: None,
                 current_locker_pid: Some("91".into()),
                 ..Default::default()
@@ -159,8 +160,8 @@ fn ysql_table_backfill_estimate_is_not_a_postgresql_heap_fraction() {
         command: base.command,
         phase: "waiting for writers before build".into(),
         progress: Box::new(YsqlIndexBuildProgress {
-            tuples_done: Some("9007199254740993".into()),
-            tuples_total_estimate: Some("42".into()),
+            tuples_done: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
     let ysql_key = ysql.key().unwrap();
@@ -210,7 +211,7 @@ fn native_null_counters_are_omitted_and_zero_remains_a_recorded_value() {
     let mut input = snapshot();
     mutate_pg(&mut input, |obs| {
         let PostgresMaintenanceWork::IndexBuild { progress } = &mut obs.work else { panic!() };
-        **progress = PostgresIndexBuildProgress { blocks_done: Some("0".into()), ..Default::default() };
+        **progress = PostgresIndexBuildProgress { blocks_done: Some(Counter::new(0)), ..Default::default() };
     });
     let report = explain(&input, true).unwrap();
     assert_eq!(report.entries[0].metrics.len(), 1);

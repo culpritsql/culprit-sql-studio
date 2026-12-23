@@ -43,6 +43,7 @@ pub(crate) fn pid(session: &str) -> Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::Counter;
     use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
     use culprit_protocol::connection::ConnectionSpec;
 
@@ -55,8 +56,8 @@ mod tests {
             command: PostgresCopyCommand::From,
             io_type: PostgresCopyIo::File,
             bytes_processed: None,
-            bytes_total: Some("0".into()),
-            tuples_processed: Some("1200".into()),
+            bytes_total: Some(Counter::new(0)),
+            tuples_processed: Some(Counter::new(1200)),
             tuples_excluded: None,
             tuples_skipped: None,
         };

@@ -3,6 +3,7 @@ use super::{
     FocusedRequestMembership, NativeActivityIdentity, SourcePartition, SourceState, StateSourceCoverage, explain,
     snapshot, t,
 };
+use culprit_model::Counter;
 use culprit_model::format;
 use culprit_mssql::request_work::MssqlCurrentPlanUnavailable;
 use culprit_mssql::request_work::mssql_request_statement_identity;
@@ -44,10 +45,10 @@ fn input() -> CurrentRequestWorkSnapshot {
             checked_until: "2026-11-15T10:00:00.9Z".into(),
             elapsed_ms: Some(-1),
             cpu_ms: Some(3200),
-            reads: Some("9007199254740993".into()),
-            writes: Some("0".into()),
+            reads: Some(Counter::new(9_007_199_254_740_993)),
+            writes: Some(Counter::new(0)),
             logical_reads: None,
-            rows_returned: Some("42".into()),
+            rows_returned: Some(Counter::new(42)),
             request_plan: None,
             current_plan: MssqlCurrentRequestPlan::Unavailable { reason: MssqlCurrentPlanUnavailable::NotObserved },
         }),

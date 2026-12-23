@@ -1,5 +1,6 @@
 use super::focus_fixture::*;
 use culprit_core::telemetry::*;
+use culprit_model::Counter;
 use culprit_model::error::Result;
 use culprit_model::{
     error_detail::CollectionStop,
@@ -38,8 +39,8 @@ async fn local_ysql_progress_retains_exact_backfill_work_and_unknown_original_sc
         panic!()
     };
     let progress = &obs.progress;
-    assert_eq!(progress.tuples_done.as_deref(), Some("9007199254740993"));
-    assert_eq!(progress.tuples_total_estimate.as_deref(), Some("42"));
+    assert_eq!(progress.tuples_done, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(progress.tuples_total_estimate, Some(Counter::new(42)));
     assert!(point.is_valid(), "native estimate may be lower than work already observed");
 }
 

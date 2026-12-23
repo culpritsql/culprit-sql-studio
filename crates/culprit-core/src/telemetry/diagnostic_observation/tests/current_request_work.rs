@@ -12,6 +12,7 @@ use crate::telemetry::{
     RecipeSelector, analyze_diagnostic_current_request_work,
 };
 use crate::telemetry::{DiagnosticFocusPlan, DiagnosticFocusUpdate};
+use culprit_model::Counter;
 use culprit_model::identity::{FocusedRequestBinding, FocusedRequestMembership};
 use culprit_model::{SharedResourceIdentity, SharedResourceKind};
 use culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation;
@@ -127,12 +128,12 @@ fn result(
             thread_id: focus.original.key.session.generation.clone(),
             statement_event_id: request.id.clone(),
             timer_start_ps: request.generation.clone(),
-            timer_wait_ps: Some("9007199254740993".into()),
-            rows_examined: Some("9007199254740993".into()),
-            rows_sent: Some("1".into()),
-            created_tmp_tables: Some("3".into()),
-            created_tmp_disk_tables: Some("2".into()),
-            sort_merge_passes: Some("7".into()),
+            timer_wait_ps: Some(Counter::new(9_007_199_254_740_993)),
+            rows_examined: Some(Counter::new(9_007_199_254_740_993)),
+            rows_sent: Some(Counter::new(1)),
+            created_tmp_tables: Some(Counter::new(3)),
+            created_tmp_disk_tables: Some(Counter::new(2)),
+            sort_merge_passes: Some(Counter::new(7)),
             stage: MysqlStageObservation::NotObserved,
         }),
     };
@@ -394,7 +395,7 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
     else {
         panic!()
     };
-    point.work.created_tmp_disk_tables = Some("999".into());
+    point.work.created_tmp_disk_tables = Some(Counter::new(999));
     let records = super::operational_records(&captured.2);
     let rows = super::original_rows(&captured.2, &records);
     assert!(

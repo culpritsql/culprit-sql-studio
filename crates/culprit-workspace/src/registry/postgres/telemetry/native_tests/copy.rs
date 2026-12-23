@@ -1,5 +1,6 @@
 //! Real COPY is fixture-only work; collection uses the ordinary read-only focused source and native owner.
 
+use culprit_model::Counter;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo};
 
 use super::{Factory, owned_fixture, retained_activity};
@@ -64,13 +65,13 @@ async fn genuine_copy_stdin_retains_exact_original_native_scope_request_and_prog
             assert_eq!(progress.io_type, PostgresCopyIo::Pipe);
             assert_eq!(progress.relation_oid, fixture.relation_oid);
             assert_ne!(progress.database_oid, "0");
-            assert_eq!(progress.bytes_total.as_deref(), Some("0"));
-            let bytes = progress.bytes_processed.as_deref().unwrap().parse::<u64>().unwrap();
-            let tuples = progress.tuples_processed.as_deref().unwrap().parse::<u64>().unwrap();
+            assert_eq!(progress.bytes_total, Some(Counter::new(0)));
+            let bytes = progress.bytes_processed.unwrap().get();
+            let tuples = progress.tuples_processed.unwrap().get();
             assert!((1..=COPY_BYTES).contains(&bytes));
             assert!((1..=COPY_ROWS).contains(&tuples));
-            assert_eq!(progress.tuples_excluded.as_deref(), Some("0"));
-            assert!(matches!(progress.tuples_skipped.as_deref(), None | Some("0")));
+            assert_eq!(progress.tuples_excluded, Some(Counter::new(0)));
+            assert!(matches!(progress.tuples_skipped.map(Counter::get), None | Some(0)));
             assert_eq!(point.manifest.source_queries, 8, "one setup and seven original-owner reads");
             assert!(matches!(
                 crate::registry::postgres::recipes::declarations()

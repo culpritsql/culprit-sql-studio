@@ -6,6 +6,7 @@ use crate::telemetry::{
     ActivityRequestFocus, CollectionDescription, ExportedRecord, SnapshotDataset, SourceObservation,
     StateSnapshotDescription,
 };
+use culprit_model::Counter;
 use culprit_model::{
     ActivityKey, ActivityScopeBasis, CaptureIdentity, CaptureRevision, NativeActivityIdentity, NativeIdentity,
     SharedResourceKind, SourceContinuity,
@@ -72,8 +73,8 @@ fn base_pg_point() -> PostgresMaintenanceProgressObservation {
         phase: "building index: scanning table".into(),
         work: PostgresMaintenanceWork::IndexBuild {
             progress: Box::new(PostgresIndexBuildProgress {
-                blocks_total: Some("9007199254740993".into()),
-                blocks_done: Some("0".into()),
+                blocks_total: Some(Counter::new(9_007_199_254_740_993)),
+                blocks_done: Some(Counter::new(0)),
                 current_locker_pid: Some("0".into()),
                 ..Default::default()
             }),
@@ -116,10 +117,10 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             None,
             PostgresMaintenanceWork::Vacuum {
                 progress: Box::new(PostgresVacuumProgress {
-                    heap_blks_scanned: Some("9007199254740993".into()),
+                    heap_blks_scanned: Some(Counter::new(9_007_199_254_740_993)),
                     max_dead_tuples: None,
-                    max_dead_tuple_bytes: Some("18446744073709551615".into()),
-                    dead_tuple_bytes: Some("0".into()),
+                    max_dead_tuple_bytes: Some(Counter::new(u64::MAX)),
+                    dead_tuple_bytes: Some(Counter::new(0)),
                     cost_delay_ms: Some("0".into()),
                     ..Default::default()
                 }),
@@ -131,7 +132,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             None,
             PostgresMaintenanceWork::Analyze {
                 progress: Box::new(PostgresAnalyzeProgress {
-                    sample_blks_scanned: Some("0".into()),
+                    sample_blks_scanned: Some(Counter::new(0)),
                     current_child_table_relid: Some("0".into()),
                     cost_delay_ms: Some("0.25".into()),
                     ..Default::default()
@@ -144,7 +145,7 @@ fn non_index_work_preserves_command_specific_units_and_native_index_availability
             Some("0".into()),
             PostgresMaintenanceWork::Cluster {
                 progress: Box::new(PostgresClusterProgress {
-                    heap_tuples_written: Some("9007199254740993".into()),
+                    heap_tuples_written: Some(Counter::new(9_007_199_254_740_993)),
                     ..Default::default()
                 }),
             },
@@ -369,8 +370,8 @@ fn ysql_snapshot() -> MaintenanceProgressSnapshot {
         command: base.command,
         phase: base.phase,
         progress: Box::new(YsqlIndexBuildProgress {
-            tuples_done: Some("9007199254740993".into()),
-            tuples_total_estimate: Some("42".into()),
+            tuples_done: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_total_estimate: Some(Counter::new(42)),
         }),
     };
     snapshot.observations = vec![bind_yugabyte_maintenance(ysql, snapshot.source.clone()).unwrap()];

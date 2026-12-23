@@ -2,6 +2,7 @@ use super::*;
 use super::{self as progress, test_support::*};
 use culprit_core::telemetry::RequestFocusPolicy;
 use culprit_core::telemetry::{ActivityRequestFocus, CurrentRequestWorkSnapshot, SourceObservation};
+use culprit_model::Counter;
 use culprit_model::{ActivityScopeBasis, error_detail::CollectionStop, plan::DefinitionPayload};
 use culprit_model::{
     coverage::SourceState,
@@ -87,10 +88,10 @@ async fn selected_copy_uses_one_native_view_and_exact_counts_without_a_phase_or_
         assert_eq!(point.statement_identity, original_focus().statement_identity);
         assert_eq!(point.scope, ActivityScopeBasis::SessionDatabase);
         assert!(matches!(point.statement, DefinitionPayload::Unavailable { .. }));
-        assert_eq!(native(&input).bytes_processed.as_deref(), Some("9007199254740993"));
-        assert_eq!(native(&input).bytes_total.as_deref(), Some("0"));
-        assert_eq!(native(&input).tuples_processed.as_deref(), Some("9007199254740993"));
-        assert_eq!(native(&input).tuples_skipped.as_deref(), skipped);
+        assert_eq!(native(&input).bytes_processed, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(native(&input).bytes_total, Some(Counter::new(0)));
+        assert_eq!(native(&input).tuples_processed, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(native(&input).tuples_skipped.map(String::from).as_deref(), skipped);
         assert_eq!(native(&input).relation_oid, "0");
         assert_eq!(input.result.binding, FocusedRequestBinding::UnverifiedOriginalScope);
     }

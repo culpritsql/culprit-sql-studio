@@ -1,4 +1,5 @@
 use super::{test_support::*, *};
+use culprit_model::Counter;
 use culprit_model::{error_detail::CollectionStop, identity::FocusedRequestMembership};
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
@@ -46,23 +47,23 @@ async fn manual_vacuum_retains_legacy_and_new_native_counters_without_manufactur
         assert_eq!(point.index_oid, None);
         assert_eq!(point.relation_reference().unwrap().id, "16420");
         let PostgresMaintenanceWork::Vacuum { progress } = &point.work else { panic!() };
-        assert_eq!(progress.heap_blks_total.as_deref(), Some("9007199254740993"));
-        assert_eq!(progress.heap_blks_vacuumed.as_deref(), Some("0"));
-        assert_eq!(progress.index_vacuum_count.as_deref(), Some("0"));
+        assert_eq!(progress.heap_blks_total, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(progress.heap_blks_vacuumed, Some(Counter::new(0)));
+        assert_eq!(progress.index_vacuum_count, Some(Counter::new(0)));
         if version < 170_000 {
-            assert_eq!(progress.max_dead_tuples.as_deref(), Some("291"));
-            assert_eq!(progress.num_dead_tuples.as_deref(), Some("0"));
+            assert_eq!(progress.max_dead_tuples, Some(Counter::new(291)));
+            assert_eq!(progress.num_dead_tuples, Some(Counter::new(0)));
             assert_eq!(progress.dead_tuple_bytes, None);
             assert_eq!(progress.num_dead_item_ids, None);
             assert_eq!(progress.indexes_total, None);
         } else {
             assert_eq!(progress.max_dead_tuples, None);
             assert_eq!(progress.num_dead_tuples, None);
-            assert_eq!(progress.max_dead_tuple_bytes.as_deref(), Some("9007199254740993"));
-            assert_eq!(progress.dead_tuple_bytes.as_deref(), Some("0"));
-            assert_eq!(progress.num_dead_item_ids.as_deref(), Some("1"));
-            assert_eq!(progress.indexes_total.as_deref(), Some("2"));
-            assert_eq!(progress.indexes_processed.as_deref(), Some("0"));
+            assert_eq!(progress.max_dead_tuple_bytes, Some(Counter::new(9_007_199_254_740_993)));
+            assert_eq!(progress.dead_tuple_bytes, Some(Counter::new(0)));
+            assert_eq!(progress.num_dead_item_ids, Some(Counter::new(1)));
+            assert_eq!(progress.indexes_total, Some(Counter::new(2)));
+            assert_eq!(progress.indexes_processed, Some(Counter::new(0)));
         }
         assert_eq!(progress.cost_delay_ms.as_deref(), (version >= 180_000).then_some("0.125"));
         let sql = io.calls.iter().find(|sql| sql.contains("FROM pg_catalog.pg_stat_progress_vacuum")).unwrap();
@@ -83,12 +84,12 @@ async fn analyze_retains_sampling_statistics_and_child_oid_as_independent_native
     assert_eq!(point.command, MaintenanceCommand::Analyze);
     assert_eq!(point.index_oid, None);
     let PostgresMaintenanceWork::Analyze { progress } = &point.work else { panic!() };
-    assert_eq!(progress.sample_blks_total.as_deref(), Some("9007199254740993"));
-    assert_eq!(progress.sample_blks_scanned.as_deref(), Some("0"));
-    assert_eq!(progress.ext_stats_total.as_deref(), Some("2"));
+    assert_eq!(progress.sample_blks_total, Some(Counter::new(9_007_199_254_740_993)));
+    assert_eq!(progress.sample_blks_scanned, Some(Counter::new(0)));
+    assert_eq!(progress.ext_stats_total, Some(Counter::new(2)));
     assert_eq!(progress.ext_stats_computed, None);
-    assert_eq!(progress.child_tables_total.as_deref(), Some("4"));
-    assert_eq!(progress.child_tables_done.as_deref(), Some("1"));
+    assert_eq!(progress.child_tables_total, Some(Counter::new(4)));
+    assert_eq!(progress.child_tables_done, Some(Counter::new(1)));
     assert_eq!(progress.current_child_table_relid.as_deref(), Some("16421"));
     assert_eq!(progress.cost_delay_ms.as_deref(), Some("0"));
     assert_eq!(phase_fraction(point), None, "inherited sampling is not whole-command progress");
@@ -109,10 +110,10 @@ async fn cluster_and_vacuum_full_use_native_command_and_preserve_optional_index_
         assert_eq!(point.index_oid.as_deref(), Some(index));
         assert_eq!(point.index_reference().map(|identity| identity.id), (index != "0").then(|| index.into()));
         let PostgresMaintenanceWork::Cluster { progress } = &point.work else { panic!() };
-        assert_eq!(progress.heap_tuples_scanned.as_deref(), Some("9007199254740993"));
-        assert_eq!(progress.heap_tuples_written.as_deref(), Some("0"));
+        assert_eq!(progress.heap_tuples_scanned, Some(Counter::new(9_007_199_254_740_993)));
+        assert_eq!(progress.heap_tuples_written, Some(Counter::new(0)));
         assert_eq!(progress.heap_blks_total, None);
-        assert_eq!(progress.index_rebuild_count.as_deref(), Some("1"));
+        assert_eq!(progress.index_rebuild_count, Some(Counter::new(1)));
         assert_eq!(phase_fraction(point), None, "index rebuilding does not inherit heap-scan completion");
     }
 }
@@ -300,9 +301,9 @@ async fn live_copy_retains_native_current_work_without_a_fake_phase_or_completio
         panic!()
     };
     let copy = &point.progress;
-    assert_eq!(copy.bytes_processed.as_deref(), Some("20"));
-    assert_eq!(copy.bytes_total.as_deref(), Some("100"));
-    assert_eq!(copy.tuples_processed.as_deref(), Some("12"));
+    assert_eq!(copy.bytes_processed, Some(Counter::new(20)));
+    assert_eq!(copy.bytes_total, Some(Counter::new(100)));
+    assert_eq!(copy.tuples_processed, Some(Counter::new(12)));
     let query = &io.calls[7];
     assert!(query.contains("pg_stat_progress_copy"));
     assert!(query.contains("a.backend_start=") && query.contains("a.query_start="));

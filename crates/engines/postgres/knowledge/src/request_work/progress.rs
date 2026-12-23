@@ -3,6 +3,7 @@ use crate::{
     maintenance_progress::{PostgresMaintenanceProgressObservation, PostgresMaintenanceWork},
     request_work::PostgresCopyProgress,
 };
+use culprit_model::Counter;
 use culprit_model::{format::digits, t};
 
 /// Postgres doesn't count rows per operator while a query runs; only these commands report how far along they are.
@@ -96,14 +97,14 @@ fn ratio(done: Option<f64>, total: Option<f64>) -> Option<f64> {
 /// A native COPY caption has exact row counts and is not a progress phase.
 pub fn copy_text(progress: &PostgresCopyProgress) -> String {
     let step = format!("{} {}", progress.command.as_native(), progress.io_type.as_native());
-    match progress.tuples_processed.as_deref().and_then(|value| value.parse::<u64>().ok()) {
+    match progress.tuples_processed.map(Counter::get) {
         Some(n) => t!("provider.postgres.progress.copy_rows", step = step, n = n, count = digits(n.to_string())),
         None => step,
     }
 }
 
-fn number(value: &Option<String>) -> Option<f64> {
-    value.as_deref()?.parse().ok()
+fn number(value: Option<Counter>) -> Option<f64> {
+    value.map(|value| value.get() as f64)
 }
 
 pub fn phase_label(point: &PostgresMaintenanceProgressObservation) -> String {
@@ -118,21 +119,21 @@ pub fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<
     match &point.work {
         PostgresMaintenanceWork::IndexBuild { progress } => {
             if point.phase.contains("scanning") {
-                ratio(number(&progress.blocks_done), number(&progress.blocks_total))
+                ratio(number(progress.blocks_done), number(progress.blocks_total))
             } else {
-                ratio(number(&progress.tuples_done), number(&progress.tuples_total)).filter(|value| *value > 0.0)
+                ratio(number(progress.tuples_done), number(progress.tuples_total)).filter(|value| *value > 0.0)
             }
         }
         PostgresMaintenanceWork::Vacuum { progress } if point.phase == "scanning heap" => {
-            ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
+            ratio(number(progress.heap_blks_scanned), number(progress.heap_blks_total))
         }
         PostgresMaintenanceWork::Analyze { progress } if point.phase == "acquiring sample rows" => {
-            ratio(number(&progress.sample_blks_scanned), number(&progress.sample_blks_total))
+            ratio(number(progress.sample_blks_scanned), number(progress.sample_blks_total))
         }
         PostgresMaintenanceWork::Cluster { progress }
             if matches!(point.phase.as_str(), "seq scanning heap" | "index scanning heap") =>
         {
-            ratio(number(&progress.heap_blks_scanned), number(&progress.heap_blks_total))
+            ratio(number(progress.heap_blks_scanned), number(progress.heap_blks_total))
         }
         _ => None,
     }
@@ -194,8 +195,8 @@ mod tests {
             phase: "scanning heap".into(),
             work: PostgresMaintenanceWork::Vacuum {
                 progress: Box::new(crate::maintenance_progress::PostgresVacuumProgress {
-                    heap_blks_scanned: Some("25".into()),
-                    heap_blks_total: Some("100".into()),
+                    heap_blks_scanned: Some(Counter::new(25)),
+                    heap_blks_total: Some(Counter::new(100)),
                     ..Default::default()
                 }),
             },

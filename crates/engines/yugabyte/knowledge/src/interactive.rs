@@ -113,11 +113,8 @@ impl ProgressCommand {
                 Some(index_step(
                     text("command")?,
                     text("phase")?,
-                    work.tuples_done.as_deref().and_then(|value| value.parse().ok()),
-                    work.tuples_total_estimate
-                        .as_deref()
-                        .and_then(|value| value.parse().ok())
-                        .filter(|n: &f64| *n > 0.0),
+                    work.tuples_done.map(|value| value.get() as f64),
+                    work.tuples_total_estimate.map(|value| value.get() as f64).filter(|n| *n > 0.0),
                 ))
             }
             Self::Analyze => Some(analyze_step(text("phase")?)),

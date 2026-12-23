@@ -1,6 +1,7 @@
 //! Existing interactive display and optional native plan inspection; no application statement is executed.
 use super::*;
 use crate::reads::acquire::native_plan::MysqlPlan;
+use culprit_model::Counter;
 use culprit_model::{format, plan::PlanKind, t};
 
 /// What MySQL can say about a running statement, where it says no more.
@@ -119,18 +120,11 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Mys
     progress.state = Some(point.state.clone());
     progress.wait =
         crate::reads::native::activity::waiting_on_lock(Some(&point.state), false).map(|_| point.state.clone());
-    progress.elapsed_ms =
-        work.timer_wait_ps.as_deref().and_then(|value| value.parse::<u64>().ok()).map(|ps| ps as f64 / 1_000_000_000.0);
-    progress.rows_examined = work
-        .rows_examined
-        .as_deref()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|rows| *rows > 0)
-        .map(|rows| rows as f64);
+    progress.elapsed_ms = work.timer_wait_ps.map(|ps| ps.get() as f64 / 1_000_000_000.0);
+    progress.rows_examined = work.rows_examined.map(Counter::get).filter(|rows| *rows > 0).map(|rows| rows as f64);
     if let MysqlStageObservation::Observed { event } = &work.stage {
         progress.phase = Some(event.event_name.trim_start_matches("stage/").replace('/', ": "));
-        if let (Some(done), Some(total)) = (event.work_completed.as_deref(), event.work_estimated.as_deref())
-            && let (Ok(done), Ok(total)) = (done.parse::<u64>(), total.parse::<u64>())
+        if let Some((done, total)) = event.work_completed.map(Counter::get).zip(event.work_estimated.map(Counter::get))
             && total > 0
             && done <= total
         {

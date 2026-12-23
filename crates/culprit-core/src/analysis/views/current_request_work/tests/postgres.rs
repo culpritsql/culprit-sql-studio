@@ -5,6 +5,7 @@ use super::{
 };
 use crate::facts::PostgresFact;
 use crate::telemetry::bind_postgres_copy;
+use culprit_model::Counter;
 use culprit_model::format;
 use culprit_postgres_knowledge::request_work::copy::PostgresCopyWorkObservation;
 use culprit_postgres_knowledge::request_work::{PostgresCopyCommand, PostgresCopyIo, PostgresCopyProgress};
@@ -44,10 +45,10 @@ fn copy() -> CurrentRequestWorkSnapshot {
             relation_oid: "0".into(),
             command: PostgresCopyCommand::To,
             io_type: PostgresCopyIo::Pipe,
-            bytes_processed: Some("9223372036854775807".into()),
-            bytes_total: Some("0".into()),
-            tuples_processed: Some("9007199254740993".into()),
-            tuples_excluded: Some("0".into()),
+            bytes_processed: Some(Counter::new(9_223_372_036_854_775_807)),
+            bytes_total: Some(Counter::new(0)),
+            tuples_processed: Some(Counter::new(9_007_199_254_740_993)),
+            tuples_excluded: Some(Counter::new(0)),
             tuples_skipped: None,
         }),
     };
@@ -99,8 +100,8 @@ fn a_filtered_or_skipped_tuple_count_remains_separate_and_zero_does_not_mean_suc
     let mut input = copy();
     mutate_copy(&mut input, |obs| {
         obs.progress.relation_oid = "16420".into();
-        obs.progress.tuples_excluded = Some("3".into());
-        obs.progress.tuples_skipped = Some("0".into());
+        obs.progress.tuples_excluded = Some(Counter::new(3));
+        obs.progress.tuples_skipped = Some(Counter::new(0));
         obs.progress.bytes_processed = None;
     });
     let report = explain(&input, true).unwrap();

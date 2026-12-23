@@ -1,6 +1,7 @@
 //! Composed SQL Server current-request-work tests routed through `MssqlBinding`.
 
 use culprit_core::telemetry::SnapshotInput;
+use culprit_model::Counter;
 use culprit_mssql::request_work::original::{MssqlCurrentRequestPlan, MssqlCurrentRequestWorkObservation};
 
 use super::*;
@@ -145,7 +146,7 @@ async fn bound_current_request_work_keeps_exact_owners_clocks_and_redaction_thro
     assert_eq!(snapshot.coverage_state().unwrap(), SourceState::Collected);
 
     let point = extract_work_point(&records);
-    assert_eq!(point.work.reads.as_deref(), Some("9007199254740993"));
+    assert_eq!(point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(point.work.logical_reads, None);
     let MssqlCurrentRequestPlan::Observed { context, observed_from, observed_until, plan } = &point.work.current_plan
     else {
@@ -279,7 +280,7 @@ async fn bound_cache_change_or_unavailability_preserves_request_counters() {
         assert_eq!(records.len(), 1);
         assert_exported(&description, &records[0]);
         let work_point = extract_work_point(&records);
-        assert_eq!(work_point.work.reads.as_deref(), Some("9007199254740993"));
+        assert_eq!(work_point.work.reads, Some(Counter::new(9_007_199_254_740_993)));
         if defect == "payload-unavailable" {
             assert!(!work_point.statement.is_available());
             assert!(matches!(

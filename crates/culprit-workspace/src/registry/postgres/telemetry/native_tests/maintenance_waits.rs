@@ -1,5 +1,6 @@
 //! Optional owned concurrent-index cases. Source reads remain read-only; fixture writers are separate.
 
+use culprit_model::Counter;
 use culprit_postgres_knowledge::{
     family::maintenance_command::MaintenanceCommand,
     maintenance_progress::{PostgresIndexWaitPhase, PostgresMaintenanceWork},
@@ -52,8 +53,8 @@ async fn concurrent_index_wait_is_generation_bound_and_the_reported_locker_remai
             assert_eq!(wait.phase, PostgresIndexWaitPhase::WritersBeforeBuild);
             assert_eq!(wait.unresolved_locker_pid, Some(fixture.holder_pid.to_string()));
             let PostgresMaintenanceWork::IndexBuild { progress } = &native.work else { panic!() };
-            assert!(progress.lockers_total.as_deref().is_some_and(|value| value.parse::<u64>().unwrap() >= 1));
-            assert_eq!(progress.lockers_done.as_deref(), Some("0"));
+            assert!(progress.lockers_total.is_some_and(|lockers| lockers.get() >= 1));
+            assert_eq!(progress.lockers_done, Some(Counter::new(0)));
             assert!(native.index_reference().is_some());
             assert!(
                 point.manifest.source_queries

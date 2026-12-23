@@ -5,6 +5,7 @@ use super::{
 };
 use crate::analysis::views::focused_blocking::tests::evidence;
 use crate::facts::{EngineFact, PostgresFact};
+use culprit_model::Counter;
 use culprit_model::{
     CaptureIdentity, CaptureRevision,
     coverage::StateSourceCoverage,
@@ -61,8 +62,8 @@ impl Pair {
             phase: "waiting for writers before build".into(),
             work: PostgresMaintenanceWork::IndexBuild {
                 progress: Box::new(PostgresIndexBuildProgress {
-                    lockers_total: Some("9007199254740993".into()),
-                    lockers_done: Some("0".into()),
+                    lockers_total: Some(Counter::new(9_007_199_254_740_993)),
+                    lockers_done: Some(Counter::new(0)),
                     current_locker_pid: Some("43".into()),
                     ..Default::default()
                 }),
