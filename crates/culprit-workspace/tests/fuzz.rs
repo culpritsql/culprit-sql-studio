@@ -496,7 +496,8 @@ mod leak {
     use std::collections::BTreeMap;
 
     const UUID: &str = "deadbeef-1234-5678-9abc-def012345678";
-    const CANARY_DB: &str = "canary_secret_db";
+    /// A database that a statement names where a headline cuts the statement off.
+    const NAMED_DB: &str = "canary_shop_db";
     // Include the token budget before a trailing ellipsis as well as the complete preview budget.
     // The upper bounds include MCP query/plan text (400, 2000) and the audit log (2048).
     const CLIP_LENGTHS: &[usize] =
@@ -539,8 +540,8 @@ mod leak {
         let tag_at = format!("{}$secret_tag$body$secret_tag$", "y".repeat(50));
         vec![
             (
-                "canary_secret_db",
-                format!("SELECT a, b, c, d, e, f, g, h, i, j, k FROM {CANARY_DB}.public.orders WHERE x = 1"),
+                "canary_shop_db",
+                format!("SELECT a, b, c, d, e, f, g, h, i, j, k FROM {NAMED_DB}.public.orders WHERE x = 1"),
             ),
             ("deadbeef", uuid_at),
             ("secret_tag", tag_at),
@@ -556,8 +557,8 @@ mod leak {
 
     fn assert_private(surface: &str, engine: &str, output: &str) {
         assert_eq!(violation(output), None, "{surface} | {engine}");
-        // Fixed replay inputs include an overlapping window ("secret") and supplied markup.
-        for marker in [CANARY_DB, UUID, "secret_tag", "zzq<img9m", "zzq](http://evil9m"] {
+        // Fixed replay inputs include supplied markup.
+        for marker in [UUID, "secret_tag", "zzq<img9m", "zzq](http://evil9m"] {
             assert_eq!(window(output, marker), None, "{surface} | {engine} | {marker}");
         }
     }
@@ -1135,6 +1136,7 @@ mod leak {
             for (name, sql) in corpus_sql() {
                 let story = story_json(&sql, &engine);
                 assert_private(name, engine.as_str(), &story);
+                assert_eq!(story.contains(NAMED_DB), sql.contains(NAMED_DB), "{} | {story}", engine.as_str());
             }
         }
     }
@@ -1211,7 +1213,6 @@ mod leak {
         assert!(violation(&format!("{TABLE} and {}", &TABLE[2..8])).is_some());
         assert!(violation(&VALUE[3..9].to_ascii_lowercase()).is_some());
         assert!(window("secret", "secret_tag").is_some());
-        assert!(window("secret", CANARY_DB).is_some());
     }
 
     // Use the scanner and the current grammar's identifier admission, never an independent list of quote modes.
