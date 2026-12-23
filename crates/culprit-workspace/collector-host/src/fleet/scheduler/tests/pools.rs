@@ -403,3 +403,89 @@ fn a_cold_hour_with_measured_rest_still_leaves_room_for_incidents_and_every_queu
         }
     }
 }
+
+const BUSY_HOURS: Duration = Duration::from_secs(12 * 3600);
+
+/// When each read started, by database and schedule. The busiest database needs 20 batches for an hour of query history,
+/// and 54 at three times the `load`. The seventh publishes the costliest queries.
+fn busy_hours(fleet: &FleetInventory, load: usize, poll_cpu_ms: u64) -> BTreeMap<(String, String), Vec<Duration>> {
+    let mut scheduler = Scheduler::new(fleet, "one").unwrap();
+    let mut starts = BTreeMap::<_, Vec<Duration>>::new();
+    let mut steps = BTreeMap::<String, (u64, usize)>::new();
+    let last = 3 + 17 * load;
+    let mut now = Duration::ZERO;
+    loop {
+        now += scheduler.wait(now);
+        if now >= BUSY_HOURS {
+            return starts;
+        }
+        let job = scheduled(scheduler.take(now).unwrap().expect("wait must identify runnable work"));
+        starts.entry((job.target.clone(), job.schedule.id.clone())).or_default().push(now);
+        let (elapsed, cpu_ms, outcome) = match job.schedule.collection {
+            ScheduledCollection::QueryHistory { .. } => {
+                let (hour, step) = steps.entry(job.target.clone()).or_default();
+                (*hour, *step) = (now.as_secs() / 3600, if *hour == now.as_secs() / 3600 { *step + 1 } else { 1 });
+                match *step {
+                    1 => (2, 200, Outcome::More),
+                    2 => (10, 1_900, Outcome::ContinueBatch(NextBatch::TopQueries)),
+                    3..=6 => (3, 110, Outcome::ContinueBatch(NextBatch::TopQueries)),
+                    7 => (12, 1_300, Outcome::ContinueBatch(NextBatch::Rest)),
+                    step if step < last => (5, 160, Outcome::ContinueBatch(NextBatch::Rest)),
+                    step if step == last => (15, 1_300, Outcome::Complete),
+                    _ => (2, 200, Outcome::Complete),
+                }
+            }
+            ScheduledCollection::Snapshot { .. } if job.target == "0" => (4, 200, Outcome::Complete),
+            _ if ScheduleClass::for_schedule(&job.schedule) == ScheduleClass::Incident => {
+                (2, poll_cpu_ms, Outcome::Complete)
+            }
+            _ => (2, 40, Outcome::Complete),
+        };
+        let observed = culprit_protocol::read_metrics::ReadCost { cpu_ms: Some(cpu_ms), ..Default::default() };
+        now += seconds(elapsed);
+        scheduler.finish_with_cost(now, outcome, observed).unwrap();
+    }
+}
+
+fn longest_gap(mut starts: Vec<Duration>) -> Duration {
+    starts.extend([Duration::ZERO, BUSY_HOURS]);
+    starts.sort_unstable();
+    starts.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap()
+}
+
+#[test]
+fn other_reads_wait_ten_minutes_at_most_behind_polls_and_query_history() {
+    // With the costlier polls, a single pool never rests long enough for a read between them.
+    for (pools, load, poll_cpu_ms) in [(1, 1, 40), (1, 3, 40), (1, 3, 120), (3, 1, 40), (3, 3, 40)] {
+        let mut fleet = busy_shard();
+        if pools == 1 {
+            fleet.targets.iter_mut().for_each(|target| target.admission_group = "west".into());
+        }
+        let case = format!("{pools} pools, {load} times the load, polls of {poll_cpu_ms} ms");
+        let mut others = BTreeMap::<_, Vec<Duration>>::new();
+        for ((id, schedule), times) in busy_hours(&fleet, load, poll_cpu_ms) {
+            match schedule.as_str() {
+                "live" | "deadlocks" => {
+                    let gap = longest_gap(times);
+                    assert!(gap <= seconds(90), "{case}: {gap:?} without {schedule} of {id}");
+                }
+                // The polls of three pools have to stay close together, or there is no time for the rest of an hour.
+                "history" if pools == 3 => {
+                    for hour in times.chunk_by(|left, right| left.as_secs() / 3600 == right.as_secs() / 3600) {
+                        assert!(hour.len() >= if load == 1 { 20 } else { 7 }, "{case}: {hour:?} of {id}");
+                        assert!(hour[6].as_secs() % 3600 <= 1_000, "{case}: {hour:?} of {id}");
+                    }
+                }
+                "history" => {}
+                _ => {
+                    let target = fleet.targets.iter().find(|target| target.id == id).unwrap();
+                    others.entry(target.admission_group.clone()).or_default().extend(times);
+                }
+            }
+        }
+        for (pool, times) in others {
+            let gap = longest_gap(times);
+            assert!(gap <= seconds(660), "{case}: {gap:?} without another read in {pool}");
+        }
+    }
+}

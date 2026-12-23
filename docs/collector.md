@@ -1388,6 +1388,10 @@ for running requests. These thresholds do not filter the saved baseline. Short r
 
 When several reads could start, a due poll goes first. Then come incident investigations, because the wait they
 look at may be over in two seconds. Then come the SQL and plans of the costliest queries, then everything else.
+When a pool has read nothing but polls and query history for 8 minutes and something else is due, such as tables,
+indexes or settings, the read that has waited longest gets the next opening between the polls. After 10 minutes it no
+longer waits for an opening, and the polls behind it start one read later. A read with a time limit of more than
+30 seconds always waits for an opening, because it could cost several polls.
 An investigation still waits for a read that is already running and for the rest its pool needs.
 Admission reserves the full execution and shutdown time and protects long-running jobs.
 On a healthy pool, the next short background read waits for the largest charge from the previous read.
@@ -1397,8 +1401,8 @@ the same pool always start at least 60 seconds apart, which leaves room for the 
 
 After startup, a short job still waiting for its first attempt gets priority once it is half a period
 overdue. The same rule helps Query Store discovery and counter reads compete with plan downloads.
-This only orders eligible work. Every job must still fit before the next protected poll and respect
-its saved retry and pool delays.
+This only orders eligible work. Every job must still fit before the next protected poll, except for one that has waited
+10 minutes as described above. Every job also respects its saved retry and pool delays.
 
 A longer investigation must fit before every protected deadline, including the resource cooldown.
 Settings and structural catalog refreshes may yield for at most half their configured period, capped at

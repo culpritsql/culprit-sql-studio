@@ -185,6 +185,8 @@ struct ResourceAdmission {
     pressure_failures: u32,
     attempts: u64,
     max_reservation: Duration,
+    /// When a read other than polls and query history last started here, or when this run began.
+    others_read: Duration,
 }
 /// A read that could start now, if there is room for it.
 pub enum Due<'a, N> {
@@ -346,7 +348,7 @@ impl<N: Clone + Eq> Scheduler<N> {
                     && fits(Due::Scheduled(&pending.job.schedule))
             })
             .max_by(|(_, left), (_, right)| deadlines.urgency(left, right, now))
-            .map(|(index, pending)| (pending.rank(), index));
+            .map(|(index, pending)| (deadlines.rank(pending, now), index));
         let follow_up = self
             .focused
             .iter()
@@ -443,13 +445,18 @@ impl<N: Clone + Eq> Scheduler<N> {
             pending.due = self.renewed_deadline(&pending, now);
         }
         pending.protected_deadline = catalog::deadline(&pending.job.schedule, pending.due)?;
-        let resource = self.resource_completion(
-            &pending.job.resource,
-            now,
-            kind,
-            cadence::Spacing::periodic(&pending.job.schedule, elapsed, cost),
-            native_reservation(&pending.job.schedule.budget),
-        )?;
+        let schedule = &pending.job.schedule;
+        let mut spacing = cadence::Spacing::periodic(schedule, elapsed, cost);
+        if ScheduleClass::for_schedule(schedule) == ScheduleClass::Incident
+            && self.is_taking_turn(&pending.job.resource, now)
+        {
+            spacing.batch = ScheduleClass::poll_gap();
+        }
+        let reservation = native_reservation(&schedule.budget);
+        let mut resource = self.resource_completion(&pending.job.resource, now, kind, spacing, reservation)?;
+        if pending.is_other() && !matches!(kind, OutcomeKind::Skipped { .. } | OutcomeKind::NoRoom) {
+            resource.others_read = now.saturating_sub(elapsed);
+        }
         let family_due = (!matches!(kind, OutcomeKind::Skipped { .. })).then_some(pending.due);
         Ok(Completion { job: pending, resource, family_due })
     }
