@@ -394,7 +394,7 @@ async fn native_query_store_fragments_definitions_and_interactive_projections_ag
             assert!(values.iter().all(|value| value.value.is_some() && value.value_in_use.is_some()));
         }
     }
-    let topology = crate::processors::read(&mut operations, false).await.unwrap();
+    let topology = culprit_mssql_knowledge::resources::reads::processors::read(&mut operations, false).await.unwrap();
     assert!(topology.application().0.is_some_and(|processors| processors > 0.0));
     assert!(topology.application().1.is_some_and(|nodes| nodes > 0.0));
     let gauges = topology.gauges();

@@ -88,8 +88,6 @@ pub mod native_test_support;
 mod plan_tests;
 mod pressure;
 mod probe;
-#[cfg(test)]
-mod processors;
 mod query_store;
 mod read;
 mod read_metrics;

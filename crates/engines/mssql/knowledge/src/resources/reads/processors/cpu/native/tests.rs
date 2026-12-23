@@ -1,37 +1,21 @@
-use super::*;
-use crate::{
-    resources::test_support::{FakeRead, replace},
-    value::Val,
+use super::{
+    fixture::{history, history_row, pool_row},
+    *,
 };
-fn extend(row: &Rec, fields: &[(&str, Val)]) -> Rec {
-    Rec::of(&row.columns().map(|(key, value)| (key, value.clone())).chain(fields.iter().cloned()).collect::<Vec<_>>())
-}
+use crate::{
+    instance,
+    resources::{
+        processor::{MAX_MSSQL_CPU_POOLS, MssqlCpuHistoryPoint, MssqlCpuPoolPoint},
+        reads::processors::fixture::row,
+    },
+    row::{Val, replace},
+    session::scripted::FakeRead,
+};
+use culprit_model::ResetMarker;
+use culprit_protocol::CollectionStop;
+
 fn owner() -> instance::Context {
-    instance::observation(&crate::processors::tests::row())
-        .unwrap()
-        .context_from_epoch(&crate::processors::tests::row())
-        .unwrap()
-        .unwrap()
-}
-pub(crate) fn pool_row() -> Rec {
-    extend(&crate::processors::tests::row(),&[("pool_cpu_rows",Val::Text(r#"[{"pool_id":1,"statistics_started_without_offset":"2020-01-01T05:00:00.003","total_cpu_usage_ms":"9007199254740993"},{"pool_id":2,"statistics_started_without_offset":"2020-01-01T05:00:00.003","total_cpu_usage_ms":"0"}]"#.into()))])
-}
-pub(crate) fn history_row() -> Rec {
-    history("Windows", 10, 50)
-}
-fn history(platform: &str, process: i32, idle: i32) -> Rec {
-    let record = format!(
-        r#"<Record id="7"><SchedulerMonitorEvent><SystemHealth><ProcessUtilization>{process}</ProcessUtilization><SystemIdle>{idle}</SystemIdle><Unrelated>private-payload</Unrelated></SystemHealth></SchedulerMonitorEvent></Record>"#
-    );
-    extend(
-        &crate::processors::tests::row(),
-        &[
-            ("record_ms_ticks", Val::Int(400)),
-            ("host_platform", Val::Text(platform.into())),
-            ("record_bytes", Val::Int(record.encode_utf16().count() as i64 * 2)),
-            ("cpu_record", Val::Text(record)),
-        ],
-    )
+    instance::observation(&row()).unwrap().context_from_epoch(&row()).unwrap().unwrap()
 }
 #[tokio::test]
 async fn pool_cpu_keeps_every_native_pool_reset_and_exact_total_in_one_bounded_original_read() {
@@ -44,7 +28,7 @@ async fn pool_cpu_keeps_every_native_pool_reset_and_exact_total_in_one_bounded_o
     assert!(rows.iter().all(|row| row.counters[0].reset == ResetMarker::Unknown));
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, 2);
-    assert!(matches!(reader.calls[0].parameters.as_slice(), [Parameter::Integer(65)]));
+    assert!(matches!(reader.calls[0].parameters.as_slice(), [SqlParameter::Integer(65)]));
     let sql = &reader.calls[0].sql;
     assert!(
         sql.contains("sys.dm_resource_governor_resource_pools")
@@ -142,21 +126,4 @@ async fn unsupported_ring_percentage_is_retained_only_as_raw_diagnostic_and_quer
     let mut reader = FakeRead::new(vec![Err(ReadError::Stopped(CollectionStop::CancellationUnconfirmed))]);
     assert!(read_history(&mut reader, &owner(), 1).await.is_err());
     assert_eq!(reader.calls.len(), 1);
-}
-
-#[test]
-fn concrete_native_cpu_helpers_keep_reader_future_and_output_storage_bounded() {
-    fn future_size<Args, Future>(_: impl FnOnce(Args) -> Future) -> usize {
-        std::mem::size_of::<Future>()
-    }
-    let pool = future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static instance::Context)| {
-        read_pools(reader, owner, 64)
-    });
-    let history =
-        future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static instance::Context)| {
-            read_history(reader, owner, 1)
-        });
-    assert!(pool <= 4096, "native pool CPU future {pool}");
-    assert!(history <= 4096, "native CPU history future {history}");
-    assert!(std::mem::size_of::<Vec<NativeCounterSet>>() <= 4096);
 }

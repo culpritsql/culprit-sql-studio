@@ -30,3 +30,8 @@ pub async fn read<R: SqlServerSession>(reader: &mut R, include_process_cpu: bool
         if include_process_cpu { cpu::decode(row)? } else { None },
     )
 }
+
+#[cfg(any(test, feature = "native-test-support"))]
+pub mod fixture;
+#[cfg(test)]
+mod tests;

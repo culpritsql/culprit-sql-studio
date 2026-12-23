@@ -16,9 +16,9 @@ fn replies() -> Vec<crate::read::ReadResult<Vec<crate::value::Rec>>> {
         Ok(vec![metadata()]),
         Ok(vec![epoch(100)]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:00:00Z")]),
-        Ok(vec![crate::processors::tests::row()]),
-        Ok(vec![crate::processors::cpu_test_support::pool_row()]),
-        Ok(vec![crate::processors::cpu_test_support::history_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::fixture::row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::cpu::native::fixture::pool_row()]),
+        Ok(vec![culprit_mssql_knowledge::resources::reads::processors::cpu::native::fixture::history_row()]),
         Ok(vec![super::super::tests::clock(false, "2020-01-01T06:00:01Z")]),
         Ok(vec![replace(&metadata(), &[("observed_at", Val::Text("2020-01-01T06:00:02Z".into()))])]),
         Ok(vec![epoch(100)]),
@@ -145,4 +145,22 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
     assert_eq!(budget.total_bytes, 256 * 1024);
     assert_eq!(budget.statement_timeout_ms, 1000);
     assert_eq!(budget.total_timeout_ms, 5000);
+}
+
+#[test]
+fn concrete_native_cpu_helpers_keep_reader_future_and_output_storage_bounded() {
+    fn future_size<Args, Future>(_: impl FnOnce(Args) -> Future) -> usize {
+        std::mem::size_of::<Future>()
+    }
+    let pool =
+        future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static crate::instance::Context)| {
+            culprit_mssql_knowledge::resources::reads::processors::read_cpu_pools(reader, owner, 64)
+        });
+    let history =
+        future_size(|(reader, owner): (&'static mut crate::read::ReadSession, &'static crate::instance::Context)| {
+            culprit_mssql_knowledge::resources::reads::processors::read_cpu_history(reader, owner, 1)
+        });
+    assert!(pool <= 4096, "native pool CPU future {pool}");
+    assert!(history <= 4096, "native CPU history future {history}");
+    assert!(std::mem::size_of::<Vec<culprit_model::native_counters::NativeCounterSet>>() <= 4096);
 }
