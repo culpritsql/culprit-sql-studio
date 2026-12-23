@@ -166,8 +166,4 @@ impl super::NativeScan for Sqlite {
         crate::source_id::bind_scan_sources!(culprit_sqlite_knowledge::reads::SCAN_SOURCES)
     }
 }
-impl super::NativeSourceVocabulary for Sqlite {
-    fn recognizes_word(&self, word: &str) -> bool {
-        culprit_sqlite_knowledge::checks::is_error_code(word)
-    }
-}
+impl super::NativeSourceVocabulary for Sqlite {}

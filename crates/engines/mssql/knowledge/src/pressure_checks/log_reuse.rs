@@ -102,11 +102,6 @@ pub enum LogReuseBlocker {
     Other,
 }
 
-/// Whether `reason` is one of SQL Server's own.
-pub fn is_reuse_reason(reason: &str) -> bool {
-    REUSE_WAITS.contains(&reason)
-}
-
 /// What `sys.databases` can give in `log_reuse_wait_desc`.
 const REUSE_WAITS: &[&str] = &[
     "ACTIVE_BACKUP_OR_RESTORE",

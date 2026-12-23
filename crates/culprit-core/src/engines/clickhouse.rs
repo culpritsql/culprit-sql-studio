@@ -3,10 +3,7 @@ use super::{NativeEngineSpec, OperationalDashboard};
 use crate::facts::clickhouse::{retained::Projection, validation};
 use crate::retained_synthesis::collected_evidence::native_operations::{CaptureRegistration, ReadProjection};
 use culprit_checks::views::dashboard::health::OperationalTiles;
-use culprit_clickhouse_knowledge::{
-    evidence::{ClickHouseIncident, clickhouse_profile_events},
-    guidance, health, reads,
-};
+use culprit_clickhouse_knowledge::{guidance, health, reads};
 
 pub(super) struct ClickHouse;
 
@@ -20,13 +17,7 @@ pub(crate) const CLICKHOUSE_OPERATIONAL_READ: CaptureRegistration = CaptureRegis
 
 pub(crate) use culprit_clickhouse_knowledge::analysis_policy::ANALYSIS_POLICY;
 
-impl super::NativeSourceVocabulary for ClickHouse {
-    fn recognizes_word(&self, word: &str) -> bool {
-        ClickHouseIncident::from_exception_name(word)
-            .is_some_and(|incident| incident != ClickHouseIncident::RejectedQuery)
-            || clickhouse_profile_events().any(|event| event == word)
-    }
-}
+impl super::NativeSourceVocabulary for ClickHouse {}
 
 impl NativeEngineSpec for ClickHouse {
     super::provide_policies! {

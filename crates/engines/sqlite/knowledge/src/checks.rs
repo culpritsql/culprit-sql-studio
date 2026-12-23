@@ -215,11 +215,6 @@ enum ErrorCode {
     Unrecognized,
 }
 
-/// Whether `code` is one of SQLite's own that a finding explains.
-pub fn is_error_code(code: &str) -> bool {
-    !matches!(ErrorCode::of(code), ErrorCode::Unrecognized)
-}
-
 impl ErrorCode {
     fn of(code: &str) -> Self {
         match code {
