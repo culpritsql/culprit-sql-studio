@@ -3,7 +3,7 @@
 use crate::dialect::GrammarProfile;
 use crate::i18n::{LocalizedText, Message};
 use crate::redact::{identity_kind_for_key, redact_message_with};
-use crate::sql::{redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
+use crate::sql::{is_session_statement, redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
 use crate::{REDACTED_PLACEHOLDER, without_secrets};
 
 /// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
@@ -38,6 +38,7 @@ pub const NAMES: &[&str] = &[
     "format",
     "from",
     "group",
+    "handle",
     "include",
     "index",
     "indexes",
@@ -102,6 +103,13 @@ pub const NAMES: &[&str] = &[
 /// that a type lists are schema.
 const WHOLE: &[&str] = &["by", "child_type", "column_type", "data_type", "native", "parent_type", "source"];
 
+/// Names of a query. A text whose recipe is lost can be the whole statement instead, such as `SET app.tenant = 7`.
+const QUERIES: &[&str] = &["handle", "label", "query"];
+
+/// The words of a statement that starts or ends work. Together they hold no value.
+const CONTROL: &[&str] =
+    &["all", "begin", "commit", "discard", "end", "reset", "rollback", "start", "tran", "transaction", "work"];
+
 /// Arguments that hold SQL statements. A shared copy shows them without their values, and hides one that starts with a
 /// word the engine's grammar doesn't know.
 const STATEMENTS: &[&str] = &["definition", "definitions", "sample", "sql", "statement"];
@@ -120,8 +128,12 @@ pub fn shows_argument(role: &str) -> bool {
 
 /// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
 pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Option<String> {
-    if STATEMENTS.contains(&role) {
-        return Some(redact_sql_for_grammar(&without_secrets(value), grammar));
+    if STATEMENTS.contains(&role) || (QUERIES.contains(&role) && !only_names(value, grammar)) {
+        let control = value.split_whitespace().all(|word| CONTROL.iter().any(|known| known.eq_ignore_ascii_case(word)));
+        return Some(match control {
+            true => value.to_owned(),
+            false => redact_sql_for_grammar(&without_secrets(value), grammar),
+        });
     }
     if FRAGMENTS.contains(&role) {
         return Some(redact_expression_for_grammar(&without_secrets(value), grammar));
@@ -134,6 +146,26 @@ pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Opti
         return Some(shown_name(value, grammar));
     }
     (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| without_secrets(value).into_owned())
+}
+
+/// Whether the name of a query is nothing but words and names. A mark, a number or a first word that SQL can have makes
+/// it a statement, so that a value never passes for a name.
+fn only_names(text: &str, grammar: &GrammarProfile) -> bool {
+    if text.contains(['=', ';', '\'', '"']) || text.contains("--") || text.contains("/*") {
+        return false;
+    }
+    let mut words = text.split_whitespace();
+    let (Some(first), Some(_)) = (words.next(), words.next()) else {
+        // The ID of a query can be a number.
+        return true;
+    };
+    let is_first = |lead: &str| lead.eq_ignore_ascii_case(first);
+    let mut parts = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+    !text.contains(char::is_control)
+        && !parts.any(|part| part.starts_with(char::is_numeric))
+        && !is_session_statement(text)
+        && !grammar.redact_template_leads.iter().any(|lead| is_first(lead))
+        && !grammar.redact_known_non_template_leads.iter().any(|lead| lead.first().is_some_and(|lead| is_first(lead)))
 }
 
 /// The name of something as a shared copy shows it. An index can be on an expression, which can hold a literal.
@@ -269,6 +301,40 @@ mod tests {
             }
             // A long text is cut, sometimes inside a literal.
             assert!(!shown_argument(role, "name = 'ali…", &grammar).unwrap().contains("ali"));
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_query_is_shown_and_a_statement_in_its_place_loses_its_values() {
+        let mut grammar = test_grammar(&[]);
+        grammar.redact_template_leads = &["SELECT"];
+        grammar.redact_known_non_template_leads = &[&["SET"], &["VACUUM"]];
+        let names = ["Order Details", "`Order Details`", "[Order Details]", "dbo.usp_2024_total", "-4503599627370496"];
+        let control = ["COMMIT", "END", "DISCARD ALL", "begin transaction"];
+        for role in QUERIES {
+            let shown = |text| shown_argument(role, text, &grammar).unwrap();
+            for name in names.into_iter().chain(control) {
+                assert_eq!(shown(name), name, "{role}");
+            }
+            for statement in [
+                "-- x SET app.tenant = 4217",
+                "/* 4217 */ SET app.tenant",
+                "SET app.tenant = 4217 -- alice",
+                "SET app.tenant TO alice",
+                "SAVEPOINT alice",
+                "SELECT 4217",
+                "VACUUM alice",
+                "Order 4217",
+                "Order; alice",
+                "Order \"alice\"",
+                "Order\nalice",
+            ] {
+                let text = shown(statement);
+                assert!(!text.contains("4217") && !text.contains("alice"), "{role}: {statement} gave {text}");
+            }
+        }
+        for statement in control {
+            assert_eq!(shown_argument("statement", statement, &grammar).as_deref(), Some(statement));
         }
     }
 

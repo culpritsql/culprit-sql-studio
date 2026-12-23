@@ -26,7 +26,8 @@ pub enum Handle {
     StatisticsRefresh(String),
     /// A call of a routine or a function: "a call to SLEEP".
     Call(String),
-    /// A driver's or a pool's statement, named as it is: "DISCARD ALL", "SELECT 1".
+    /// A driver's or a pool's statement, named by its own text on one line and without comments: "DISCARD ALL",
+    /// "SELECT 1".
     Session(String),
     /// Anything else: "a query".
     Query,
@@ -57,7 +58,8 @@ impl Handle {
                 t!("support.handle.statistics_refresh", position = position, table = table)
             }
             Handle::Call(name) => t!("support.handle.call", position = position, name = name),
-            Handle::Session(text) => text.clone(),
+            // The argument says that this is a statement, whatever the sentence around it calls the query.
+            Handle::Session(text) => t!("support.handle.session", statement = text),
             Handle::Query => t!("support.handle.query", position = position),
         }
     }
@@ -436,8 +438,11 @@ fn statement_handle_inner(text: &str, statistics_maintenance: &dyn Fn(&str) -> O
     let text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
     // A driver's or a pool's statement (BEGIN, COMMIT, DISCARD ALL, SELECT 1) is named as it is: it is short, and
     // "a query" would hide what sends it.
-    if is_session_statement(text) && text.len() <= 40 {
-        return Handle::Session(text.trim_end_matches(';').split_whitespace().collect::<Vec<_>>().join(" "));
+    if is_session_statement(text)
+        && text.len() <= 40
+        && let Some(line) = without_comments(text)
+    {
+        return Handle::Session(line.trim_end_matches(';').trim_end().to_owned());
     }
     // A write behind a WITH list is named as the write.
     let main = main_statement(text);
@@ -462,6 +467,56 @@ fn statement_handle_inner(text: &str, statistics_maintenance: &dyn Fn(&str) -> O
         ("select" | "with", None) if lower.contains(" from ") => Handle::Read(None),
         // Statements without a table still have a name people recognise: `SELECT SLEEP(?)`, `DO SLEEP(?)`, `CALL p(?)`.
         _ => other_handle(text, &lower).map_or(Handle::Query, Handle::Call),
+    }
+}
+
+/// A short statement on one line and without its comments, which can hold a customer's value. Nothing when engines
+/// disagree about where a comment or a quoted text in it ends.
+fn without_comments(text: &str) -> Option<String> {
+    let mut line = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let (length, kept) = if rest.starts_with("--") {
+            let length = rest.find('\n').unwrap_or(rest.len());
+            // A carriage return on its own ends the comment in some engines.
+            (!rest[..length].trim_end().contains('\r')).then_some((length, false))?
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            let end = comment.find("*/")?;
+            // MySQL runs what stands in `/*!`, and only some engines nest comments.
+            (!comment.starts_with('!') && !comment[..end].contains("/*")).then_some((end + 4, false))?
+        } else if matches!(first, '\'' | '"' | '`' | '[') {
+            let length = quoted_length(rest, if first == '[' { ']' } else { first })?;
+            (!rest[..length].contains(['\n', '\r'])).then_some((length, true))?
+        } else if first == '#' || (first == '$' && !rest[1..].starts_with(|c: char| c.is_ascii_digit())) {
+            // A comment in MySQL and a quote in PostgreSQL.
+            return None;
+        } else {
+            (first.len_utf8(), !first.is_whitespace())
+        };
+        if kept {
+            line.push_str(&rest[..length]);
+        } else if !line.is_empty() && !line.ends_with(' ') {
+            line.push(' ');
+        }
+        rest = &rest[length..];
+    }
+    let line = line.trim_end();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// The bytes of the quoted text that `text` starts with. A closing quote after a backslash ends it only in some engines.
+fn quoted_length(text: &str, close: char) -> Option<usize> {
+    let mut at = 1;
+    loop {
+        at += text[at..].find(close)?;
+        if text[..at].ends_with('\\') {
+            return None;
+        }
+        at += 1;
+        if !text[at..].starts_with(close) {
+            return Some(at);
+        }
+        at += 1;
     }
 }
 
@@ -590,6 +645,66 @@ mod tests {
             "a read from orders"
         );
         assert_eq!(statement_handle("SELECT count(*) FROM (SELECT 1) s"), "a read");
+    }
+
+    /// Statements and what a title names each by. A shared copy of the title shows neither "4217" nor "alice".
+    const SESSION_STATEMENTS: [(&str, &str); 12] = [
+        ("-- x\nSET app.tenant = 4217", "SET app.tenant = 4217"),
+        ("/* 4217 */ SET app.tenant = 1;", "SET app.tenant = 1"),
+        ("SET /* alice */ app.tenant\r\n = 4217 ;", "SET app.tenant = 4217"),
+        ("SET x = 4217 -- alice", "SET x = 4217"),
+        ("SET x = 'a  b' /* alice */", "SET x = 'a  b'"),
+        ("SET x = 'it''s -- alice'", "SET x = 'it''s -- alice'"),
+        ("SET app.tenant TO alice", "SET app.tenant TO alice"),
+        ("SELECT 4217", "SELECT 4217"),
+        ("SET x = 1 /* alice", "a query"),
+        ("SET x = 1 # alice", "a query"),
+        ("SET x = 'alice\\' -- 4217'", "a query"),
+        ("SET x = 'alice\n4217'", "a query"),
+    ];
+
+    #[test]
+    fn a_session_statement_is_named_on_one_line_without_its_comments() {
+        for (statement, name) in SESSION_STATEMENTS {
+            assert_eq!(statement_handle(statement), name);
+        }
+        assert_eq!(statement_handle("/* ping */ SELECT 1"), "SELECT 1");
+        assert_eq!(statement_handle("-- keep-alive\nDISCARD ALL;"), "DISCARD ALL");
+    }
+
+    #[test]
+    fn a_shared_title_shows_no_value_of_a_session_statement() {
+        use culprit_model::{LocalizedText, i18n::recipe};
+
+        let grammar = crate::test_support::profile::engine().grammar();
+        // The second title takes the handle as finished text, as one does whose recipe is lost.
+        let shared = |statement: &str| {
+            let handle = statement_handle(statement);
+            [
+                recipe(|| t!("check.plan_insights.summary.seen_in", query = statement_handle(statement))),
+                culprit_model::message!("check.plan_insights.summary.seen_in", query = handle.as_str()),
+            ]
+            .map(|title| {
+                let mut title = LocalizedText::new(title);
+                assert!(title.share(grammar));
+                title.to_string()
+            })
+        };
+        let forty = format!("SET app.tenant_number_of_today = {}", "4217".repeat(2))[..40].to_owned();
+        let longer = format!("{forty}7");
+        assert_eq!((forty.len(), longer.len()), (40, 41));
+        assert_eq!((statement_handle(&forty), statement_handle(&longer).as_str()), (forty.clone(), "a query"));
+        for statement in SESSION_STATEMENTS.iter().map(|(statement, _)| *statement).chain([&*forty, &*longer]) {
+            for title in shared(statement) {
+                for value in ["4217", "alice", "a  b", "a b"] {
+                    assert!(!title.contains(value), "{statement} gave {title}");
+                }
+            }
+        }
+        for whole in ["DISCARD ALL", "BEGIN", "COMMIT"] {
+            assert_eq!(shared(whole), [format!("Seen in {whole}."), format!("Seen in {whole}.")]);
+        }
+        assert_eq!(shared("EXEC dbo.usp_2024_total")[0], "Seen in a call to dbo.usp_2024_total.");
     }
 
     #[test]

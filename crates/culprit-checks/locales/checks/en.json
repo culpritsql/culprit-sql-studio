@@ -1346,6 +1346,7 @@
   "support.handle.query": "{position, select, initial {A query} other {a query}}",
   "support.handle.read": "{position, select, initial {A read from {table}} other {a read from {table}}}",
   "support.handle.read_any": "{position, select, initial {A read} other {a read}}",
+  "support.handle.session": "{statement}",
   "support.handle.statistics_refresh": "{position, select, initial {A statistics refresh on {table}} other {a statistics refresh on {table}}}",
   "support.handle.update": "{position, select, initial {An update of {table}} other {an update of {table}}}",
   "support.handle.update_in_with": "{position, select, initial {An update in a WITH statement} other {an update in a WITH statement}}",

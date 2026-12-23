@@ -626,6 +626,24 @@ mod leak {
         }
     }
 
+    /// A finding names a statement that a driver sends by its own text, here behind a comment on a line of its own.
+    fn plant_session_statement(snapshot: &mut SnapshotDraft) {
+        let workload = snapshot.workload.as_mut().unwrap();
+        let query = &mut workload.queries[1];
+        query.text = format!("-- x\n{}", session_statement());
+        (query.object_name, query.resolved_write_target) = (None, None);
+        (query.plan, query.trend) = (None, None);
+        query.plans.clear();
+        workload.total_time_ms += 100_000.0 - query.total_time_ms;
+        // Fifty runs of two seconds among many that take almost nothing.
+        (query.executions, query.total_time_ms, query.mean_time_ms) = (10_000.0, 100_000.0, 10.0);
+        (query.max_time_ms, query.stddev_time_ms) = (Some(2_000.0), Some(200.0));
+    }
+
+    fn session_statement() -> String {
+        format!("SET app.tenant = {VALUE}")
+    }
+
     fn plant(engine: &EngineId, sql: &str) -> SnapshotDraft {
         let mut snapshot = marked_snapshot_with_sql(engine, sql.to_owned());
         let mut deadlocks = vec![opposite(sql, &format!("UPDATE {TABLE} SET {COLUMN} = '{VALUE}'"))];
@@ -644,6 +662,7 @@ mod leak {
             ..Default::default()
         });
         plant_clients(engine, &mut snapshot);
+        plant_session_statement(&mut snapshot);
         snapshot
     }
 
@@ -1050,6 +1069,45 @@ mod leak {
             publish_all(&mut hits, &engine, &planted_sql());
         }
         hits.finish(engines().len());
+    }
+
+    #[test]
+    fn a_shared_title_names_a_session_statement_without_its_value() {
+        let roster = crate::fixture_admission::fixture_roster();
+        let mut found = Vec::new();
+        for engine in engines() {
+            let owner = roster.require(&engine).unwrap();
+            let snapshot = plant(&engine, &planted_sql());
+            let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+            let shared = disclosure::report(&culprit_core::ResolvedReport::resolve(&report, roster).unwrap()).unwrap();
+            let title = |report: &culprit_core::Report| {
+                let finding = report.findings.iter().find(|finding| finding.check == "unstable-query")?;
+                Some(finding.title.clone())
+            };
+            let Some(full) = title(&report) else { continue };
+            let safe = redact_sql_for_grammar(&session_statement(), owner.grammar());
+            assert_eq!(violation(&safe), None);
+            assert!(full.contains(&session_statement()), "{}: {full}", engine.as_str());
+            assert_eq!(title(&shared).unwrap(), full.replace(&session_statement(), &safe), "{}", engine.as_str());
+            found.push(engine);
+        }
+        assert!(found.contains(&engine_ids::POSTGRES), "{found:?}");
+    }
+
+    /// A pool's statement holds no value, or one that the grammar takes out: its name isn't hidden whole.
+    #[test]
+    fn a_shared_copy_still_names_the_statement_of_a_pool() {
+        for engine in engines() {
+            let grammar = crate::fixture_admission::fixture_engine(&engine).grammar();
+            let shared = |statement| {
+                let name = culprit_check_kit::statement_handle::statement_handle(statement);
+                culprit_model::redact::shown_argument("statement", &name, grammar).unwrap()
+            };
+            for whole in ["BEGIN", "COMMIT", "END", "DISCARD ALL"] {
+                assert_eq!(shared(whole), whole, "{}", engine.as_str());
+            }
+            assert_eq!(shared("SELECT 1"), "SELECT ?", "{}", engine.as_str());
+        }
     }
 
     /// Scans of real servers. They hold what the planted ones don't: plans, and statements that a library writes.
