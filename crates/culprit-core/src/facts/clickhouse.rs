@@ -1,7 +1,15 @@
 //! ClickHouse native facts (`ClickhouseFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
+use crate::redact::SourceLabels;
 use crate::telemetry::SnapshotInput;
+use crate::telemetry::publication::PreparedNative;
 use culprit_clickhouse_knowledge::evidence::{ClickHouseInvestigation, ClickHouseObservation};
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 
 use culprit_protocol::CollectionSubject;
 
@@ -33,6 +41,43 @@ impl EngineFact {
         scope: &crate::telemetry::DiagnosticScope,
     ) -> bool {
         matches!(self, Self::Clickhouse(fact) if fact.matches_recorded_execution_scope(dataset, scope))
+    }
+}
+
+impl RequiredAnswers for ClickhouseFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        None
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        self.redact_sample();
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, lookup: &StampLookup<'_>) -> FactShareDisposition {
+        self.withdraw_for_sharing(lookup)
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        _: &mut SourceLabels<'_, '_>,
+        _: &StampLookup<'_>,
+    ) -> FactShareDisposition {
+        FactShareDisposition::Keep
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        self.visit_sensitive(visit);
     }
 }
 

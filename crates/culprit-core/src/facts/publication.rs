@@ -1,8 +1,8 @@
-use super::{EngineFact, postgres::PostgresRecords};
+use super::{EngineFact, ask, required::RequiredAnswers};
 use crate::telemetry::{ActivityCaptureHeader, SourceObservation, SourceReadExecutionScope, publication};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
-use publication::{MssqlPreparedFact, serialize};
+use publication::serialize;
 use serde_json::Value;
 
 impl EngineFact {
@@ -56,10 +56,6 @@ impl EngineFact {
     }
 
     pub(crate) fn prepare_publication(&self, row: &mut publication::PreparedNative) -> Result<()> {
-        match self {
-            Self::Mssql(fact) => fact.prepare_publication(row),
-            Self::Postgres(fact) => fact.prepare_publication(row),
-            Self::Clickhouse(_) | Self::Mysql(_) | Self::Sqlite(_) | Self::Yugabyte(_) => Ok(()),
-        }
+        ask!(every, self, |fact| RequiredAnswers::prepare_publication(fact, row))
     }
 }

@@ -1,12 +1,20 @@
 //! MySQL and MariaDB native facts (`MysqlFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::snapshot_field;
+use crate::redact::SourceLabels;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
 use culprit_mysql_knowledge::{
     group_replication::MYSQL_GROUP_REPLICATION_SOURCE,
     native_failures::error_log::{MysqlErrorLogObservation, MysqlErrorLogSnapshot},
     session_memory::SessionMemorySnapshot,
     source_question::MysqlQuestion,
 };
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
+use std::mem::discriminant;
 
 use culprit_protocol::{ActivitySnapshotDescription, NativeReadContext};
 
@@ -35,6 +43,43 @@ impl EngineFact {
     ) -> Option<&culprit_mysql_knowledge::request_work::MysqlCurrentRequestWorkObservation> {
         let Self::Mysql(fact) = self else { return None };
         fact.current_request_work()
+    }
+}
+
+impl RequiredAnswers for MysqlFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Mysql(discriminant(self)), self.singleton_envelope()?))
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {
+        self.redact_sample();
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+        self.withdraw_for_sharing()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        labels: &mut SourceLabels<'_, '_>,
+        lookup: &StampLookup<'_>,
+    ) -> FactShareDisposition {
+        self.redact_for_sharing(lookup, |raw| labels.name(raw))
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        self.visit_sensitive(visit);
     }
 }
 

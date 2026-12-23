@@ -41,11 +41,12 @@ use culprit_protocol::{CollectionStop, SampleHistoryHeader};
 use culprit_sqlite_knowledge::evidence::SqliteFact;
 use culprit_yugabyte_knowledge::evidence::YugabyteFact;
 pub use mssql::MssqlFact;
-use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact, sharing::SharedSnapshot};
+use mssql::{MssqlCaptureFact, MssqlHostFact, MssqlReportFact};
 pub use mysql::MysqlFact;
 use mysql::MysqlRecords;
 pub use postgres::PostgresFact;
 use postgres::PostgresRecords;
+use required::RequiredAnswers;
 use yugabyte::YugabyteEnvelope;
 
 use serde::{Deserialize, Serialize};
@@ -190,29 +191,12 @@ impl EngineFact {
     }
 
     pub(crate) fn redact_sample(&mut self, profile: &culprit_model::Profile) {
-        let grammar = profile.grammar();
-        match self {
-            Self::Mssql(fact) => fact.redact_sample(grammar),
-            Self::Postgres(fact) => fact.redact_sample(
-                |actor| actor.redact_for_grammar(grammar),
-                |request| request.original.redact_for_grammar(grammar),
-            ),
-            Self::Mysql(fact) => fact.redact_sample(),
-            Self::Yugabyte(_) => {}
-            Self::Clickhouse(fact) => fact.redact_sample(),
-            Self::Sqlite(_) => (),
-        }
+        ask!(every, self, |fact| RequiredAnswers::redact_sample(fact, profile.grammar()))
     }
 
     pub(crate) fn definition_fields(&self, prefix: &str) -> Vec<DefinitionReference<'_>> {
         let mut fields = culprit_protocol::DefinitionFields::new(prefix);
-        match self {
-            Self::Mssql(fact) => fact.record_definitions(&mut fields),
-            Self::Postgres(fact) => fact.record_definitions(&mut fields),
-            Self::Mysql(fact) => fact.record_definitions(&mut fields),
-            Self::Clickhouse(fact) => fact.record_definitions(&mut fields),
-            Self::Yugabyte(_) | Self::Sqlite(_) => {}
-        }
+        ask!(every, self, |fact| RequiredAnswers::record_definitions(fact, &mut fields));
         fields.into_references()
     }
 
@@ -276,17 +260,7 @@ impl EngineFact {
     /// engines can supply a schedule, failure log or maintenance read, but the
     /// snapshot has just one place for each of those assessments.
     fn snapshot_binding(&self) -> Option<(NativeSlot, &str, culprit_model::MeasurementScope)> {
-        use std::mem::discriminant;
-        let (native, (source, scope)) = match self {
-            Self::Mssql(fact) => (NativeSlot::Mssql(discriminant(fact)), fact.singleton_envelope()?),
-            Self::Postgres(fact) => (NativeSlot::Postgres(discriminant(fact)), fact.singleton_envelope()?),
-            Self::Mysql(fact) => (NativeSlot::Mysql(discriminant(fact)), fact.singleton_envelope()?),
-            Self::Yugabyte(fact) => {
-                (NativeSlot::Yugabyte(discriminant(fact)), fact.singleton_envelope(|read| &read.source)?)
-            }
-            Self::Clickhouse(_) => return None,
-            Self::Sqlite(fact) => (NativeSlot::Sqlite(discriminant(fact)), fact.singleton_envelope()),
-        };
+        let (native, (source, scope)) = ask!(every, self, |fact| RequiredAnswers::snapshot_slot(fact))?;
         let slot = if self.is_jobs_fact() {
             NativeSlot::Jobs
         } else if self.is_native_failures_fact() {
@@ -385,14 +359,7 @@ impl EngineFact {
     }
 
     pub(crate) fn withdraw_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) -> FactShareDisposition {
-        match self {
-            Self::Mssql(fact) => fact.withdraw_for_sharing(),
-            Self::Postgres(fact) => fact.withdraw_for_sharing(),
-            Self::Mysql(fact) => fact.withdraw_for_sharing(),
-            Self::Yugabyte(fact) => fact.snapshot_disposition(),
-            Self::Clickhouse(fact) => fact.withdraw_for_sharing(lookup),
-            Self::Sqlite(_) => FactShareDisposition::Keep,
-        }
+        ask!(every, self, |fact| RequiredAnswers::withdraw_for_sharing(fact, lookup))
     }
 
     pub(crate) fn redact_for_sharing(
@@ -403,17 +370,9 @@ impl EngineFact {
         sources: &mut crate::redact::SourceLabels<'_, '_>,
         lookup: &culprit_model::StampLookup<'_>,
     ) -> FactShareDisposition {
-        match self {
-            Self::Mssql(fact) => fact.redact_for_sharing(grammar, database, obs_source, sources, lookup),
-            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, lookup, |raw| sources.name(raw)),
-            Self::Mysql(fact) => fact.redact_for_sharing(lookup, |raw| sources.name(raw)),
-            Self::Yugabyte(fact) => {
-                fact.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
-                FactShareDisposition::Keep
-            }
-            Self::Clickhouse(_) => FactShareDisposition::Keep,
-            Self::Sqlite(fact) => crate::redact::redact_counter_reference(&mut fact.file_health_mut().before, lookup),
-        }
+        ask!(every, self, |fact| RequiredAnswers::redact_for_sharing(
+            fact, grammar, database, obs_source, sources, lookup
+        ))
     }
 
     pub(crate) fn is_withheld_replication_fact(&self) -> bool {
@@ -491,18 +450,7 @@ impl EngineFact {
     }
 
     pub(crate) fn visit_sensitive(&self, visit: &mut dyn FnMut(culprit_model::SensitiveKind, &str)) {
-        match self {
-            Self::Clickhouse(fact) => fact.visit_sensitive(visit),
-            Self::Yugabyte(fact) => fact.visit_sensitive(visit),
-            Self::Mssql(fact) => fact.visit_sensitive(visit),
-            Self::Postgres(fact) => fact.visit_sensitive(visit),
-            Self::Mysql(fact) => fact.visit_sensitive(visit),
-            Self::Sqlite(fact) => {
-                if let Some(reference) = fact.file_health().before.as_ref().and_then(|b| b.reference.as_ref()) {
-                    crate::redact::visit::visit_reference(reference, visit);
-                }
-            }
-        }
+        ask!(every, self, |fact| RequiredAnswers::visit_sensitive(fact, visit));
         if let Some(read) = self.maintenance_progress() {
             read.visit_sensitive(
                 crate::redact::visit::visit_activity_context,
@@ -639,6 +587,7 @@ impl crate::telemetry::SourceReadQuestion {
 }
 
 mod report_projection;
+mod required;
 pub(crate) use report_projection::CleanupObservation;
 
 impl EngineFact {

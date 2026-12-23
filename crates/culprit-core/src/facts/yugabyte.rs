@@ -1,7 +1,16 @@
 //! YugabyteDB native facts (`YugabyteFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
+use crate::redact::SourceLabels;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
 use culprit_yugabyte_knowledge::evidence::YsqlTerminationObservation;
+use std::mem::discriminant;
 
 use culprit_model::identity::NativeIdentity;
 
@@ -23,6 +32,40 @@ impl ObservationBody {
     pub(crate) fn terminated_query(&self) -> Option<&YsqlTerminationObservation> {
         let Self::Engine(EngineFact::Yugabyte(YugabyteFact::Termination(point))) = self else { return None };
         Some(point)
+    }
+}
+
+impl RequiredAnswers for YugabyteFact<MaintenanceProgressSnapshot> {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Yugabyte(discriminant(self)), self.singleton_envelope(|read| &read.source)?))
+    }
+
+    fn redact_sample(&mut self, _: &GrammarProfile) {}
+
+    fn record_definitions<'a>(&'a self, _: &mut DefinitionFields<'a, '_>) {}
+
+    fn prepare_publication(&self, _: &mut PreparedNative) -> Result<()> {
+        Ok(())
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+        self.snapshot_disposition()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        _: &mut ObservedSourceId,
+        _: &mut SourceLabels<'_, '_>,
+        lookup: &StampLookup<'_>,
+    ) -> FactShareDisposition {
+        self.redact_presentation(&|message| crate::redact::redact_scoped_message(message, lookup), lookup);
+        FactShareDisposition::Keep
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        self.visit_sensitive(visit);
     }
 }
 

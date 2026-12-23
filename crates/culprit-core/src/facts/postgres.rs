@@ -1,11 +1,20 @@
 //! PostgreSQL and TimescaleDB native facts (`PostgresFact`).
 
+use crate::facts::NativeSlot;
+use crate::facts::required::RequiredAnswers;
 use crate::facts::singleton::{is_maintenance, snapshot_field};
+use crate::redact::SourceLabels;
 use crate::telemetry::NativeDataset;
+use crate::telemetry::publication::PreparedNative;
+use culprit_model::MeasurementScope;
+use culprit_model::Result;
+use culprit_model::{DatabaseIdentity, GrammarProfile, SensitiveKind, StampLookup};
 use culprit_postgres_knowledge::settings::cohort::PostgresSettingsRead;
 use culprit_postgres_knowledge::{
     maintenance_progress::PostgresMaintenanceProgressObservation, retention::RetentionObservation,
 };
+use culprit_protocol::{DefinitionFields, ObservedSourceId, redact::FactShareDisposition};
+use std::mem::discriminant;
 
 use culprit_postgres_knowledge::native_failures::log::{PostgresLogFailureObservation, PostgresLogFailuresSnapshot};
 
@@ -75,13 +84,48 @@ impl From<RetentionObservation> for EngineFact {
     }
 }
 
+impl RequiredAnswers for PostgresFact {
+    fn snapshot_slot(&self) -> Option<(NativeSlot, (&str, MeasurementScope))> {
+        Some((NativeSlot::Postgres(discriminant(self)), self.singleton_envelope()?))
+    }
+
+    fn redact_sample(&mut self, grammar: &GrammarProfile) {
+        self.redact_sample(
+            |actor| actor.redact_for_grammar(grammar),
+            |request| request.original.redact_for_grammar(grammar),
+        );
+    }
+
+    fn record_definitions<'a>(&'a self, fields: &mut DefinitionFields<'a, '_>) {
+        self.record_definitions(fields);
+    }
+
+    fn prepare_publication(&self, row: &mut PreparedNative) -> Result<()> {
+        crate::telemetry::publication::prepare_postgres_publication(self, row)
+    }
+
+    fn withdraw_for_sharing(&mut self, _: &StampLookup<'_>) -> FactShareDisposition {
+        self.withdraw_for_sharing()
+    }
+
+    fn redact_for_sharing(
+        &mut self,
+        _: &GrammarProfile,
+        _: &DatabaseIdentity,
+        source: &mut ObservedSourceId,
+        labels: &mut SourceLabels<'_, '_>,
+        lookup: &StampLookup<'_>,
+    ) -> FactShareDisposition {
+        self.redact_for_sharing(source, lookup, |raw| labels.name(raw))
+    }
+
+    fn visit_sensitive(&self, visit: &mut dyn FnMut(SensitiveKind, &str)) {
+        self.visit_sensitive(visit);
+    }
+}
+
 /// Connects the owner's facts to host captures, receipts, and public report envelopes.
 pub(super) trait PostgresRecords {
-    fn prepare_publication(
-        &self,
-        row: &mut crate::telemetry::publication::PreparedNative,
-    ) -> culprit_model::error::Result<()>;
-
     fn accepts_scoped_operational_row(
         &self,
         _source: &CollectionDescription,
@@ -111,13 +155,6 @@ pub(super) trait PostgresRecords {
 }
 
 impl PostgresRecords for PostgresFact {
-    fn prepare_publication(
-        &self,
-        row: &mut crate::telemetry::publication::PreparedNative,
-    ) -> culprit_model::error::Result<()> {
-        crate::telemetry::publication::prepare_postgres_publication(self, row)
-    }
-
     fn accepts_scoped_operational_row(
         &self,
         _source: &CollectionDescription,
