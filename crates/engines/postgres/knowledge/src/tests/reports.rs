@@ -1,0 +1,172 @@
+//! Each check of this package needs a scan that makes it report, or it could stop reporting unnoticed.
+
+use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
+use culprit_model::{
+    Counter, Severity,
+    catalog::{TableStat, TableStorage},
+    resources::{SignalUnit, signal_id},
+    workload::{ParallelWorkerCounts, QueryCosts},
+};
+
+use crate::{
+    checkpoint_pressure::CheckpointPressureDiagnosis,
+    dead_rows::DeadRowsDiagnosis,
+    hot_updates::HotUpdatesDiagnosis,
+    jit_overhead::JitOverheadDiagnosis,
+    multixact::{AgeReading, MultixactAgeDiagnosis},
+    settings::DATABASE_FROZEN_XID_AGE,
+    table_bloat::TableBloatDiagnosis,
+    worker_shortfall::ParallelWorkerShortfallDiagnosis,
+    xid_age::XidAgeDiagnosis,
+};
+
+const MILLION: f64 = 1_000_000.0;
+const MB: f64 = 1024.0 * 1024.0;
+
+fn healthy() -> ScanFixture {
+    ScanFixture::of(&culprit_postgres_portable::PROFILE)
+}
+
+fn storage(table: &mut TableStat) -> &mut TableStorage {
+    table.storage.get_or_insert_default()
+}
+
+#[test]
+fn every_check_has_a_scan_that_makes_it_report() {
+    assert_eq!(checks_without_a_scan(env!("CARGO_MANIFEST_DIR")), [""; 0], "a check without `assert_reports`");
+}
+
+#[test]
+fn checkpoints_that_wal_volume_may_have_requested_report() {
+    let checkpoints = |requested_percent, total| {
+        let fixture = healthy()
+            .signal(signal_id::CHECKPOINTS_REQUESTED, requested_percent, SignalUnit::Percent)
+            .signal(signal_id::CHECKPOINTS, total, SignalUnit::Count)
+            .admit();
+        findings(&fixture, &CheckpointPressureDiagnosis)
+    };
+    assert_reports("checkpoint-pressure:max_wal_size", Severity::Low, checkpoints(100.0, 1_000.0));
+
+    assert_eq!(severity(checkpoints(30.0, 10.0)), Some(Severity::Low));
+    assert_eq!(severity(checkpoints(29.9, 1_000.0)), None);
+    assert_eq!(severity(checkpoints(100.0, 9.0)), None);
+}
+
+#[test]
+fn transaction_ids_that_vacuum_leaves_to_age_report() {
+    let multixacts = |age, freeze_max_age| {
+        let fixture = healthy().admit();
+        let ages = fixture.contributed(vec![AgeReading { subject: "app.orders", age, freeze_max_age }]);
+        findings(&fixture, &MultixactAgeDiagnosis::bind(ages))
+    };
+    assert_reports("multixact-age:orders", Severity::High, multixacts(2_000.0 * MILLION, None));
+    assert_eq!(severity(multixacts(800.0 * MILLION - 1.0, None)), None);
+    assert_eq!(severity(multixacts(800.0 * MILLION, None)), Some(Severity::Medium));
+    assert_eq!(severity(multixacts(1_200.0 * MILLION - 1.0, None)), Some(Severity::Medium));
+    assert_eq!(severity(multixacts(1_200.0 * MILLION, None)), Some(Severity::High));
+    assert_eq!(severity(multixacts(1_000.0 * MILLION - 1.0, Some(500.0 * MILLION))), None);
+    assert_eq!(severity(multixacts(1_000.0 * MILLION, Some(500.0 * MILLION))), Some(Severity::Medium));
+
+    let transactions = |age: f64, freeze_max_age: &str| {
+        let fixture = healthy()
+            .setting(DATABASE_FROZEN_XID_AGE, &age.to_string())
+            .setting("autovacuum_freeze_max_age", freeze_max_age)
+            .admit();
+        findings(&fixture, &XidAgeDiagnosis::bind(fixture.contributed(Vec::new())))
+    };
+    assert_reports("xid-age:orders", Severity::High, transactions(2_000.0 * MILLION, "200000000"));
+    assert_eq!(severity(transactions(500.0 * MILLION - 1.0, "200000000")), None);
+    assert_eq!(severity(transactions(500.0 * MILLION, "200000000")), Some(Severity::Medium));
+    assert_eq!(severity(transactions(1_000.0 * MILLION - 1.0, "500000000")), None);
+    assert_eq!(severity(transactions(1_200.0 * MILLION, "200000000")), Some(Severity::High));
+}
+
+#[test]
+fn tables_that_vacuum_leaves_dead_rows_in_report() {
+    let dead_rows = |rows, dead, options: &[&str]| {
+        let fixture = healthy()
+            .table("orders", |table| {
+                (table.rows, table.dead_rows) = (Some(rows), Some(dead));
+                storage(table).options = options.iter().map(|&option| option.into()).collect();
+            })
+            .admit();
+        findings(&fixture, &DeadRowsDiagnosis::bind(fixture.contributed(Vec::new())))
+    };
+    assert_reports("dead-rows:app.orders", Severity::Medium, dead_rows(MILLION, 2.0 * MILLION, &[]));
+
+    assert_eq!(severity(dead_rows(MILLION, 400_099.0, &[])), None, "autovacuum starts at 200,050");
+    assert_eq!(severity(dead_rows(MILLION, 400_100.0, &[])), Some(Severity::Low));
+    assert_eq!(severity(dead_rows(MILLION, MILLION - 1.0, &[])), Some(Severity::Low));
+    assert_eq!(severity(dead_rows(MILLION, MILLION, &[])), Some(Severity::Medium));
+    assert_eq!(severity(dead_rows(1_000.0, 9_999.0, &[])), None);
+    assert_eq!(severity(dead_rows(1_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::Medium));
+    assert_eq!(severity(dead_rows(100_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::High));
+}
+
+#[test]
+fn tables_that_waste_space_or_updates_report() {
+    let empty_space = |bytes, of, dead_rows| {
+        let fixture = healthy()
+            .table("orders", |table| {
+                (table.data_bytes, table.dead_rows) = (Some(of), dead_rows);
+                storage(table).bloat_bytes = Some(bytes);
+            })
+            .admit();
+        findings(&fixture, &TableBloatDiagnosis::bind(fixture.contributed(Vec::new())))
+    };
+    assert_reports("table-bloat:app.orders", Severity::Medium, empty_space(4_096.0 * MB, 8_192.0 * MB, Some(0.0)));
+    assert_eq!(severity(empty_space(100.0 * MB, 250.0 * MB, Some(0.0))), Some(Severity::Low));
+    assert_eq!(severity(empty_space(100.0 * MB, 251.0 * MB, Some(0.0))), None);
+    assert_eq!(severity(empty_space(99.0 * MB, 100.0 * MB, Some(0.0))), None);
+    assert_eq!(severity(empty_space(1_024.0 * MB, 3_000.0 * MB, Some(0.0))), Some(Severity::Medium));
+    assert_eq!(severity(empty_space(1_024.0 * MB, 3_000.0 * MB, None)), Some(Severity::Low), "VACUUM may be enough");
+
+    let updates = |updates, hot, hours| {
+        let fixture = healthy()
+            .table("orders", |table| {
+                table.updates = Some(updates);
+                (storage(table).hot_updates, storage(table).counter_hours) = (Some(hot), hours);
+            })
+            .index("orders", "ix_status", &["status"], |_| {})
+            .admit();
+        findings(&fixture, &HotUpdatesDiagnosis)
+    };
+    let ten_days = Some(ScanFixture::WINDOW_HOURS);
+    assert_reports("hot-updates:app.orders", Severity::Medium, updates(100.0 * MILLION, 0.0, ten_days));
+    assert_eq!(severity(updates(10_000.0, 4_999.0, ten_days)), Some(Severity::Low));
+    assert_eq!(severity(updates(10_000.0, 5_000.0, ten_days)), None);
+    assert_eq!(severity(updates(9_999.0, 0.0, ten_days)), None);
+    assert_eq!(severity(updates(10.0 * MILLION - 1.0, 0.0, ten_days)), Some(Severity::Low));
+    assert_eq!(severity(updates(10.0 * MILLION, 0.0, ten_days)), Some(Severity::Medium));
+    assert_eq!(severity(updates(100.0 * MILLION, 0.0, None)), Some(Severity::Low), "over an unknown period");
+}
+
+#[test]
+fn statements_that_plan_for_more_than_they_get_report() {
+    let statement = |total_ms, costs: QueryCosts| {
+        healthy()
+            .query("q1", "SELECT sum(total) FROM app.orders", |query| {
+                query.total_time_ms = total_ms;
+                query.costs = Some(costs);
+            })
+            .admit()
+    };
+    let workers = |launched| {
+        let counts = ParallelWorkerCounts { requested: Counter::new(1_000), launched: Counter::new(launched) };
+        findings(&statement(1_000.0, counts.into()), &ParallelWorkerShortfallDiagnosis)
+    };
+    assert_reports("parallel-worker-shortfall:q1", Severity::Low, workers(0));
+    assert_eq!(severity(workers(999)), Some(Severity::Low));
+    assert_eq!(severity(workers(1_000)), None);
+
+    let compiling = |jit_ms, total_ms| {
+        findings(&statement(total_ms, QueryCosts { jit_ms: Some(jit_ms), ..Default::default() }), &JitOverheadDiagnosis)
+    };
+    assert_reports("jit-overhead:q1", Severity::Medium, compiling(6.0 * MILLION, 10.0 * MILLION));
+    assert_eq!(severity(compiling(1_000.0, 4_000.0)), Some(Severity::Low));
+    assert_eq!(severity(compiling(999.0, 999.0)), None);
+    assert_eq!(severity(compiling(1_000.0, 4_001.0)), None);
+    assert_eq!(severity(compiling(600_000.0, 1_200_000.0)), Some(Severity::Medium), "a minute a day");
+    assert_eq!(severity(compiling(599_999.0, 1_000_000.0)), Some(Severity::Low));
+    assert_eq!(severity(compiling(600_000.0, 1_200_001.0)), Some(Severity::Low));
+}

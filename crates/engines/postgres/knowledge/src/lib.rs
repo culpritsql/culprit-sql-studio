@@ -135,6 +135,9 @@ pub(crate) fn bounded_rows(limit: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod reports;
+
     #[test]
     fn source_inventory_uses_the_same_declarations_as_capture() {
         let names: std::collections::BTreeSet<_> = sources().map(|source| source.name).collect();
