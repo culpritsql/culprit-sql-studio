@@ -5,4 +5,4 @@ import type { OutboxCaptureState } from "../OutboxCaptureState";
 import type { OutboxProblem } from "../OutboxProblem";
 import type { SourceWorkState } from "../SourceWorkState";
 
-export type OutboxEntryFields<Req> = { capture: CaptureIdentity, connection: string, request: Req, state: OutboxCaptureState, source_work: SourceWorkState, charged_bytes: number, problem: OutboxProblem | null, quarantine_rule?: NamedRule, };
+export type OutboxEntryFields<Req> = { capture: CaptureIdentity, connection: string, request: Req, state: OutboxCaptureState, source_work: SourceWorkState, charged_bytes: number, problem: OutboxProblem | null, quarantine_rule?: NamedRule, quarantined_at?: string, };
