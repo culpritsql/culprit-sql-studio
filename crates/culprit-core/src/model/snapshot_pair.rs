@@ -16,10 +16,7 @@ use crate::{
 use culprit_model::error::Result;
 use culprit_mssql::{
     catalog::{
-        index_operations::contention::{
-            IndexContention,
-            history::{ContentionBaseline, EscalationBaseline},
-        },
+        index_operations::contention::{IndexContention, history::ContentionBaseline},
         projection::{MssqlIndexExt, MssqlTableExt},
     },
     query_store::compilation::baseline::CompilationBaseline,
@@ -53,7 +50,6 @@ pub struct SnapshotNative {
     pub wait_categories: BTreeMap<usize, String>,
     pub pressure: Option<PressureNative>,
     pub facts: Option<NativeSnapshotFacts>,
-    pub escalations_before: Option<EscalationBaseline>,
     pub compilations_before: Option<CompilationBaseline>,
     pub contention_before: Option<ContentionBaseline>,
     pub redaction_stamps: Option<culprit_model::RedactionStamps>,
@@ -96,7 +92,6 @@ impl SnapshotNative {
             wait_categories: BTreeMap::new(),
             pressure: None,
             facts: None,
-            escalations_before: None,
             compilations_before: None,
             contention_before: None,
             redaction_stamps: None,
@@ -264,7 +259,6 @@ impl TryFrom<SnapshotDraft> for Snapshot {
             wait_categories,
             pressure: native_pressure,
             facts: draft.native,
-            escalations_before: draft.escalations_before,
             compilations_before: draft.compilations_before,
             contention_before: draft.contention_before,
             redaction_stamps: draft.redaction_stamps,
@@ -349,7 +343,6 @@ impl Snapshot {
             deadlocks: base.deadlocks,
             constraints: base.constraints,
             histograms: base.histograms,
-            escalations_before: native.escalations_before,
             compilations_before: native.compilations_before,
             contention_before: native.contention_before,
             evictions_before: base.evictions_before,

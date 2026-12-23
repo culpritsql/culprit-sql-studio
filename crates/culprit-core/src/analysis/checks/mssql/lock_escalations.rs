@@ -17,7 +17,7 @@ pub(crate) fn bind(
     let snapshot = source.wire();
     let evidence = EscalationRead::observe(
         counters,
-        snapshot.escalations_before.as_ref(),
+        snapshot.mssql().and_then(|facts| facts.escalations_before.as_ref()),
         snapshot.options.as_ref().map(|options| options.window_in_minutes()),
         workload,
         |fk| crate::analysis::indexes::fk_is_indexed(snapshot, fk),

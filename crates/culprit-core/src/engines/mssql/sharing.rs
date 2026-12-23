@@ -31,12 +31,18 @@ impl NativeSnapshotRedaction for Mssql {
         }
     }
 
-    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, grammar: &GrammarProfile) {
+    fn snapshot_facts(
+        &self,
+        facts: &mut Option<NativeSnapshotFacts>,
+        grammar: &GrammarProfile,
+        lookup: &StampLookup<'_>,
+    ) {
         match facts {
             None => {}
             Some(NativeSnapshotFacts::Mssql(facts)) => redact::redact_snapshot_facts(
                 facts,
                 grammar,
+                lookup,
                 || culprit_model::t!("core.redact.failure_omitted"),
                 || culprit_model::t!("core.redact.recommendation_reason_omitted"),
             ),

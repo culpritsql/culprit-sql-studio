@@ -291,7 +291,8 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
     current.evictions_before = None;
     current.clear_counters();
     current.workload.as_mut().unwrap().history_inputs.clear();
-    current.escalations_before = Some(current.index_baselines_from(&previous).escalations.unwrap());
+    current.mssql_mut().unwrap().escalations_before =
+        Some(current.index_baselines_from(&previous).escalations.unwrap());
     current.contention_before = Some(current.index_baselines_from(&previous).contention.unwrap());
     current.sizes_before = Some(size_baseline(&previous).unwrap());
     let refs = current.baseline_references();
@@ -302,8 +303,8 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
         assert!(reference.measurement.is_none(), "index counters do not borrow the workload clock");
     }
     let mut legacy = serde_json::to_value(current).unwrap();
-    for field in ["escalations_before", "contention_before", "sizes_before"] {
-        legacy[field].as_object_mut().unwrap().remove("reference");
+    for field in ["/native/facts/escalations_before", "/contention_before", "/sizes_before"] {
+        legacy.pointer_mut(field).unwrap().as_object_mut().unwrap().remove("reference");
     }
     let legacy: Snapshot = serde_json::from_value(legacy).unwrap();
     for reference in legacy.baseline_references() {

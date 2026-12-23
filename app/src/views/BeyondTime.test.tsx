@@ -92,7 +92,7 @@ test("native finding evidence keeps index scope and requires the recorded compar
   expect(render()).not.toContain("unrelated");
   expect(render()).toContain("second_member");
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
-  report.snapshot.escalations_before = { taken_at: "2026-01-02T03:04:05Z", tables: {} };
+  report.snapshot.native = { engine: "mssql", facts: { escalations_before: { taken_at: "2026-01-02T03:04:05Z", tables: {} } } };
   expect(render()).toContain("A comparison needs matching native counter owners and reset generations.");
   finding.metrics = [{ key: "check.lock_escalations.metric.since_previous", label: "Escalations", unit: "count", text: null, value: 0 }];
   expect(render()).toContain("None since the previous scan");

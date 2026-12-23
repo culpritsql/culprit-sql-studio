@@ -707,7 +707,6 @@
     },
     "duration_ms": 657.663583,
     "environment": "local",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
     "format": 73,

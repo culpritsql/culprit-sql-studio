@@ -1039,7 +1039,7 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
         None,
     ));
     let reference = Some(culprit_model::identity::ScanReference::from(&snapshot));
-    snapshot.escalations_before =
+    snapshot.mssql_mut().unwrap().escalations_before =
         Some(culprit_mssql::catalog::index_operations::contention::history::EscalationBaseline {
             reference: reference.clone(),
             ..Default::default()
@@ -1060,7 +1060,10 @@ fn shared_sql_server_tuning_and_contention_keep_only_public_references() {
     let shared = share_with_private_endpoint(&snapshot);
     assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
     assert_eq!(shared.mssql().unwrap().tuning.as_ref().unwrap().recommendations.len(), 1);
-    assert_eq!(shared.escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
+    assert_eq!(
+        shared.mssql().unwrap().escalations_before.as_ref().unwrap().reference.as_ref().unwrap().database,
+        shared.identity
+    );
     assert_eq!(shared.contention_before.as_ref().unwrap().reference.as_ref().unwrap().database, shared.identity);
 }
 

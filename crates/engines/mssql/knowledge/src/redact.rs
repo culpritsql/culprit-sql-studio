@@ -2,6 +2,7 @@
 
 pub mod snapshot;
 
+use crate::catalog::index_operations::contention::{IndexEscalationCounts, history::EscalationBaseline};
 use crate::request_work::page_waits::{MappedPageIdentity, PageScopeAdmission};
 use culprit_model::redact::{
     ReplicaStatuses, redact_native_identity, redact_native_qualifiers, redact_resource_identity,
@@ -260,15 +261,32 @@ pub fn redact_mssql_resource_counters(
 pub fn redact_snapshot_facts(
     facts: &mut crate::snapshot_facts::MssqlSnapshotFacts,
     grammar: &culprit_model::dialect::grammar::GrammarProfile,
+    lookup: &StampLookup<'_>,
     failure_omitted: impl Fn() -> String,
     recommendation_reason_omitted: impl Fn() -> String,
 ) {
-    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning, suspect_pages } = facts;
+    let crate::snapshot_facts::MssqlSnapshotFacts { plan_cache, tuning, suspect_pages, escalations_before } = facts;
     culprit_model::redact::public(plan_cache);
     // Never shared. The snapshot has recorded the gap by now.
     *suspect_pages = None;
     if let Some(tuning) = tuning {
         redact_tuning_advice(tuning, grammar, failure_omitted, recommendation_reason_omitted);
+    }
+    if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
+        culprit_model::redact::public(taken_at);
+        for IndexEscalationCounts { source_owner, reset, count } in
+            tables.values_mut().flat_map(|indexes| indexes.values_mut())
+        {
+            culprit_model::redact::public((reset, count));
+            redact_resource_identity(source_owner, lookup);
+        }
+        redact_scan(reference, lookup);
+    }
+}
+
+fn redact_scan(reference: &mut Option<culprit_model::identity::ScanReference>, lookup: &StampLookup<'_>) {
+    if let Some(reference) = reference {
+        culprit_model::redact::redact_reference(reference, lookup);
     }
 }
 

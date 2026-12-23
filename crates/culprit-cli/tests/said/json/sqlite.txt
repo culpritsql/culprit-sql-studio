@@ -106,7 +106,6 @@ snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 214.635166
 snapshot.environment = "development"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys[].columns[] = "product_id"  (first of 3, #fa08e98d)
 snapshot.foreign_keys[].name = "order_items_fk_0"  (first of 3, #f19867bd)

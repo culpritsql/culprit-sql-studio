@@ -308,13 +308,13 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
     let current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     let rebased = reread_on_original_endpoint(old, current);
     assert!(rebased.contention_before.is_none());
-    assert!(rebased.escalations_before.is_none());
+    assert!(rebased.native.is_none());
 
     let old = index_snapshot("first.example", "2026-10-09T00:00:00Z");
     let current = index_snapshot("second.example", "2026-10-11T00:00:00Z");
     let rebased = reread_on_original_endpoint(old, current);
     assert!(rebased.contention_before.is_some());
-    assert!(rebased.escalations_before.is_some());
+    assert!(rebased.mssql().unwrap().escalations_before.is_some());
 }
 
 fn reread_on_original_endpoint(old: Snapshot, mut current: Snapshot) -> Snapshot {
@@ -330,7 +330,7 @@ fn reread_on_original_endpoint(old: Snapshot, mut current: Snapshot) -> Snapshot
     assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_none());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();
     assert!(current.contention_before.is_none());
-    assert!(current.escalations_before.is_none());
+    assert!(current.mssql().is_none_or(|facts| facts.escalations_before.is_none()));
     current.bind_identity(originally_read);
     assert!(history::growth_baseline(&SavedHistory::new(&dir, &roster), &current).is_some());
     culprit_workspace::reports::rebase_on_scans_for_roster(&dir, &mut current, &roster).unwrap();

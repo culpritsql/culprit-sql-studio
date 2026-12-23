@@ -190,6 +190,8 @@ impl SnapshotNative {
                 plan_cache: originals.plan_cache,
                 tuning: originals.tuning,
                 suspect_pages,
+                // The baselines come from an earlier scan, when this one is compared with it.
+                ..Default::default()
             }
             .into(),
         );

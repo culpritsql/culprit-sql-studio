@@ -134,11 +134,13 @@ impl super::NativeHistory for Sqlite {
         }
     }
 
-    fn baseline_reference<'a>(
-        &self,
-        snapshot: &'a crate::SnapshotDraft,
-    ) -> Option<&'a culprit_model::measurement::CounterReading> {
-        crate::facts::sqlite::file_health(snapshot).and_then(|s| s.before.as_ref())
+    fn baseline_references(&self, snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
+        let before = crate::facts::sqlite::file_health(snapshot).and_then(|health| health.before.as_ref());
+        let purpose = culprit_model::BaselinePurpose::Operations;
+        before
+            .map(|before| culprit_model::BaselineReference::new(purpose, &before.at, before.reference.as_ref()))
+            .into_iter()
+            .collect()
     }
 }
 

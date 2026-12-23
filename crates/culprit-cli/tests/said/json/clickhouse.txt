@@ -102,7 +102,6 @@ snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 137.176875
 snapshot.environment = "development"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys = []
 snapshot.format = 73

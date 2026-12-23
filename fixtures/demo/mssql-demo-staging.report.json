@@ -1574,7 +1574,6 @@
     },
     "duration_ms": 456.244667,
     "environment": "staging",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {

@@ -2115,7 +2115,6 @@
     },
     "duration_ms": 33.813666999999995,
     "environment": "local",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {

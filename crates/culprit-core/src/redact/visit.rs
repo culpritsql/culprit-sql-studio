@@ -104,16 +104,11 @@ pub fn visit_snapshot_sensitive(snapshot: &Snapshot, visit: &mut dyn FnMut(Sensi
             visit_resource_identity(owner, visit);
         }
     }
-    for point in snapshot
-        .escalations_before
-        .iter()
-        .flat_map(|baseline| baseline.tables.values())
-        .flat_map(|indexes| indexes.values())
-    {
+    let escalations = snapshot.mssql().and_then(|facts| facts.escalations_before.as_ref());
+    for point in escalations.iter().flat_map(|baseline| baseline.tables.values()).flat_map(|indexes| indexes.values()) {
         visit_resource_identity(&point.source_owner, visit);
     }
-    for reference in snapshot
-        .escalations_before
+    for reference in escalations
         .iter()
         .filter_map(|b| b.reference.as_ref())
         .chain(snapshot.contention_before.iter().filter_map(|b| b.reference.as_ref()))

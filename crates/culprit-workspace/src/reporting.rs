@@ -713,7 +713,7 @@ impl Reports<'_> {
             ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
         let (mut current, current_engine) = rebase_digest_input(&current_path, current, self.roster)?;
-        let unbased = current.snapshot.escalations_before.is_none();
+        let unbased = current.snapshot.mssql().is_some_and(|facts| facts.escalations_before.is_none());
         if let Some(previous) = &previous_digest {
             self.roster.admit_value(previous).map_err(|error| {
                 // A baseline's engine tag is untrusted. Keep the refusal without quoting that tag.
@@ -749,15 +749,20 @@ impl Reports<'_> {
         let previous = previous_rebased.map(analyze).transpose()?;
         if previous_digest.is_some() {
             // An imported digest has no native proof for a per-index baseline.
-            current.snapshot.escalations_before = None;
+            if let Some(facts) = current.snapshot.mssql_mut() {
+                facts.escalations_before = None;
+            }
         } else if let Some(previous) = &previous {
             if unbased || since.is_some() {
-                current.snapshot.escalations_before = previous
+                let escalations = previous
                     .snapshot
                     .report_comparison(&current.snapshot)
                     .allows_comparison()
                     .then(|| current.snapshot.index_baselines_from(&previous.snapshot).escalations)
                     .flatten();
+                if let Some(facts) = current.snapshot.mssql_mut() {
+                    facts.escalations_before = escalations;
+                }
             }
             if current.snapshot.evictions_before.is_none() {
                 current.snapshot.evictions_before =

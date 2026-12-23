@@ -155,7 +155,7 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
 
     // Without an earlier reading or native reset time, the first scan reports a total as information.
     let first = scan().await;
-    assert!(first.snapshot.escalations_before.is_none());
+    assert!(first.snapshot.mssql().unwrap().escalations_before.is_none());
     assert_eq!(escalation(&first).severity, Severity::Low);
     assert_eq!(escalation(&first).actionability, culprit_model::finding::Actionability::Information);
     assert!(escalation(&first).title.contains("2 times since its indexes were loaded"), "{}", escalation(&first).title);
@@ -163,7 +163,10 @@ async fn each_scan_compares_escalations_with_the_scan_before() {
     // A second scan 5ms later does not cover the 7d window, so zero delta over 5ms does not silence the finding.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let second = scan().await;
-    assert_eq!(second.snapshot.escalations_before.as_ref().map(|b| &b.taken_at), Some(&first.snapshot.taken_at));
+    assert_eq!(
+        second.snapshot.mssql().unwrap().escalations_before.as_ref().map(|b| &b.taken_at),
+        Some(&first.snapshot.taken_at)
+    );
     assert_eq!(escalation(&second).severity, Severity::Low);
     assert_eq!(escalation(&second).actionability, culprit_model::finding::Actionability::Information);
     assert!(!escalation(&second).title.contains(", no observed increase since "), "{}", escalation(&second).title);

@@ -1027,7 +1027,6 @@
     "deadlocks": null,
     "duration_ms": 214.635166,
     "environment": "development",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {

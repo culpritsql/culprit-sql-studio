@@ -1780,7 +1780,6 @@
     },
     "duration_ms": 64.63325,
     "environment": "development",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [
       {

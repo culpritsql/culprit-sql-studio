@@ -141,7 +141,6 @@ snapshot.deadlocks.since_hours = 6.0
 snapshot.deadlocks.source = "pg_stat_database"
 snapshot.duration_ms = 132.211333
 snapshot.environment = "local"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys[].columns[] = "customer_id"  (first of 3, #11fb7350)
 snapshot.foreign_keys[].name = "orders_customer_id_fkey"  (first of 3, #5d9116c9)

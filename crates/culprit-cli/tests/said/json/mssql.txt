@@ -243,7 +243,6 @@ snapshot.deadlocks.since_hours = 6.0
 snapshot.deadlocks.source = "[redacted]"
 snapshot.duration_ms = 456.244667
 snapshot.environment = "local"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys[].columns[] = "order_id"  (first of 5, #26b21de6)
 snapshot.foreign_keys[].name = "fk_order_items_order"  (first of 5, #b64ef545)

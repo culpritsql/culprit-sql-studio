@@ -280,7 +280,7 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
     let previous = before();
     let mut current = after();
     current.contention_before = current.index_baselines_from(&previous).contention;
-    current.escalations_before = current.index_baselines_from(&previous).escalations;
+    current.mssql_mut().unwrap().escalations_before = current.index_baselines_from(&previous).escalations;
     crate::redact::stamp_snapshot_for_test(&mut current);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
@@ -297,7 +297,7 @@ fn shared_snapshots_preserve_native_counter_relationships_without_publishing_nat
         100.0
     );
     assert_eq!(
-        shared.escalations_before.as_ref().unwrap().since(&shared.index_counters(), "shop", "orders"),
+        shared.mssql().unwrap().escalations_before.as_ref().unwrap().since(&shared.index_counters(), "shop", "orders"),
         Some(100.0)
     );
     assert_eq!(counters(&mut current).source_owner, Some(owner("native-member-a-private")));

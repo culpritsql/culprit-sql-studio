@@ -12,12 +12,9 @@ pub trait NativeHistory: Send + Sync {
     /// Attach prior-scan baselines to engine-specific operational observations when comparing two snapshots.
     fn compare_observations(&self, _previous: &crate::SnapshotDraft, _current: &mut crate::SnapshotDraft) {}
 
-    /// Baseline reading recorded on an engine-specific operational observation, if any.
-    fn baseline_reference<'a>(
-        &self,
-        _snapshot: &'a crate::SnapshotDraft,
-    ) -> Option<&'a culprit_model::measurement::CounterReading> {
-        None
+    /// The earlier readings that the engine's own facts are compared with.
+    fn baseline_references(&self, _snapshot: &crate::SnapshotDraft) -> Vec<culprit_model::BaselineReference> {
+        Vec::new()
     }
 
     /// An engine must opt into comparing its retained plan measurements.

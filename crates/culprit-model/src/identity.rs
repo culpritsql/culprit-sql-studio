@@ -508,6 +508,14 @@ pub struct BaselineReference {
     pub redaction_stamps: Option<crate::RedactionStamps>,
 }
 
+impl BaselineReference {
+    /// A reading that names no scan keeps its date.
+    pub fn new(purpose: BaselinePurpose, taken_at: &str, scan: Option<&ScanReference>) -> Self {
+        let scan = scan.cloned().unwrap_or_else(|| ScanReference::dated(taken_at));
+        Self { purpose, scan, measurement: None, redaction_stamps: None }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

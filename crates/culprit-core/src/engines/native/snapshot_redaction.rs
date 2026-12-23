@@ -40,7 +40,12 @@ pub trait NativeSnapshotRedaction: Send + Sync {
     }
 
     /// An engine that keeps facts of its own must say how to mask them. Until then none are shared.
-    fn snapshot_facts(&self, facts: &mut Option<NativeSnapshotFacts>, _grammar: &GrammarProfile) {
+    fn snapshot_facts(
+        &self,
+        facts: &mut Option<NativeSnapshotFacts>,
+        _grammar: &GrammarProfile,
+        _lookup: &StampLookup<'_>,
+    ) {
         *facts = None;
     }
 

@@ -3672,7 +3672,7 @@ fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, r
             }
         }
     }
-    s.escalations_before = s.index_baselines_from(&before).escalations;
+    s.mssql_mut().unwrap().escalations_before = s.index_baselines_from(&before).escalations;
 }
 
 #[test]
@@ -4017,7 +4017,7 @@ fn lock_escalations_since_an_earlier_scan() {
     // Native counters changed generation after the earlier point. A probe restart cannot turn their total into a delta.
     let mut s = escalated("orders", 4.0, 0.0, Some("2026-10-11T08:13:47Z"));
     scanned_before(&mut s, 6.0, "orders", 9.0, started);
-    assert!(s.escalations_before.is_none());
+    assert!(s.mssql().unwrap().escalations_before.is_none());
     findings.extend(run("lock-escalations", &s));
     // None since: history, with writes listed and without.
     let mut s = escalated("customers", 3.0, 0.0, started);

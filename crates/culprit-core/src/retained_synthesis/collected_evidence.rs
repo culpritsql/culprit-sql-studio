@@ -244,7 +244,6 @@ fn snapshot(
         deadlocks: None,
         constraints: vec![],
         histograms: None,
-        escalations_before: None,
         compilations_before: None,
         contention_before: None,
         evictions_before: None,

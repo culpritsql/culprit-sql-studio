@@ -170,7 +170,6 @@ snapshot.deadlocks.since_hours = 6.0
 snapshot.deadlocks.source = "InnoDB status"
 snapshot.duration_ms = 33.813667
 snapshot.environment = "local"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys[].columns[] = "order_id"  (first of 3, #4035e13d)
 snapshot.foreign_keys[].name = "fk_items_order"  (first of 3, #493adebd)

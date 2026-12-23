@@ -18,8 +18,7 @@ use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
 use culprit_model::{MissingCapability, SensitiveKind, ServerInfo, SharedResourceIdentity};
 use culprit_mssql::catalog::index_operations::contention::{
-    IndexContention, IndexEscalationCounts, IndexLockCounts,
-    history::{ContentionBaseline, EscalationBaseline},
+    IndexContention, IndexLockCounts, history::ContentionBaseline,
 };
 use culprit_mssql::query_store::compilation::baseline::CompilationBaseline;
 
@@ -58,7 +57,6 @@ impl SnapshotShare<'_, '_> {
             deadlocks,
             constraints,
             histograms,
-            escalations_before,
             compilations_before,
             contention_before,
             evictions_before,
@@ -153,7 +151,7 @@ impl SnapshotShare<'_, '_> {
         for wait in waits {
             self.waits.redact_stat(wait);
         }
-        self.redaction.snapshot_facts(native, grammar);
+        self.redaction.snapshot_facts(native, grammar, self.lookup);
         for QueryFamily { key, sample, variants, executions, total_time_ms, cached_bytes, query_ids } in query_families
         {
             public((key, variants, executions, total_time_ms, cached_bytes, query_ids));
@@ -163,16 +161,6 @@ impl SnapshotShare<'_, '_> {
             redact_deadlock_report(report, profile, || culprit_model::t!("core.redact.deadlock_omitted"));
         }
 
-        if let Some(EscalationBaseline { taken_at, tables, reference }) = escalations_before {
-            public(taken_at);
-            for IndexEscalationCounts { source_owner, reset, count } in
-                tables.values_mut().flat_map(|indexes| indexes.values_mut())
-            {
-                public((reset, count));
-                redact_resource_identity(source_owner, self.lookup);
-            }
-            self.reference(reference.as_mut());
-        }
         if let Some(ContentionBaseline { taken_at, indexes, reference }) = contention_before {
             public(taken_at);
             for IndexLockCounts { source_owner, reset, waits, wait_ms } in indexes.values_mut() {

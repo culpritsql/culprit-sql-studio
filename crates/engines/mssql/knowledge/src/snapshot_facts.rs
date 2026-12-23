@@ -1,6 +1,9 @@
-//! What a scan read that only SQL Server has. A field is absent when its read returned nothing or was never made; the
-//! scan's `sources` say which.
-use crate::{plan_cache::PlanCacheUse, suspect_pages::SuspectPagesRead, workload_advice::TuningAdvice};
+//! What only SQL Server has: what a scan read and, in the fields named `_before`, what an earlier scan counted. A field
+//! is absent when its read returned nothing or was never made; the scan's `sources` say which.
+use crate::{
+    catalog::index_operations::contention::history::EscalationBaseline, plan_cache::PlanCacheUse,
+    suspect_pages::SuspectPagesRead, workload_advice::TuningAdvice,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -20,6 +23,11 @@ pub struct MssqlSnapshotFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub suspect_pages: Option<SuspectPagesRead>,
+    /// The lock escalations an earlier scan counted, which tells new ones from old. It comes from the scans Culprit
+    /// keeps or from a previous digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub escalations_before: Option<EscalationBaseline>,
 }
 
 impl MssqlSnapshotFacts {

@@ -760,7 +760,7 @@ fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)],
             .expect("native index point");
         i.contention.as_mut().unwrap().lock_escalations = *n;
     }
-    s.escalations_before = s.index_baselines_from(&earlier).escalations;
+    s.mssql_mut().unwrap().escalations_before = s.index_baselines_from(&earlier).escalations;
     s
 }
 
@@ -827,10 +827,13 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     let s = escalations_on("orders", escalating(3.0, 0.0, 0.0), escalating(2.0, 0.0, 0.0));
     // A table sum of 4 is insufficient when it masks an individual index shrinking 4→3.
     let ambiguous = with_earlier_scan(s.clone(), &[("pk_orders", 4.0)], None);
-    assert!(ambiguous.escalations_before.is_none());
+    assert!(ambiguous.mssql().unwrap().escalations_before.is_none());
     // The actual controlled native points 2,2→3,2 establish exactly one new escalation.
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
-    assert_eq!(s.escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"), Some(1.0));
+    assert_eq!(
+        s.mssql().unwrap().escalations_before.as_ref().unwrap().since(&s.index_counters(), "dbo", "orders"),
+        Some(1.0)
+    );
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");
@@ -932,9 +935,19 @@ fn an_escalation_baseline_cannot_extend_the_window_beyond_its_source_scan() {
         Some(culprit_model::snapshot_options::SnapshotOptions::default().with_window_minutes(60).unwrap());
     let mut observed = with_earlier_scan_at(snapshot, "2026-10-11T12:00:00Z", &[("pk_orders", 2.0)], None);
     let counters = observed.index_counters();
-    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&counters, "dbo", "orders"), Some(0.0));
-    observed.escalations_before.as_mut().unwrap().taken_at = "2026-10-11T06:00:00Z".into();
-    assert_eq!(observed.escalations_before.as_ref().unwrap().since(&observed.index_counters(), "dbo", "orders"), None);
+    assert_eq!(
+        observed.mssql().unwrap().escalations_before.as_ref().unwrap().since(&counters, "dbo", "orders"),
+        Some(0.0)
+    );
+    observed.mssql_mut().unwrap().escalations_before.as_mut().unwrap().taken_at = "2026-10-11T06:00:00Z".into();
+    assert_eq!(
+        observed.mssql().unwrap().escalations_before.as_ref().unwrap().since(
+            &observed.index_counters(),
+            "dbo",
+            "orders"
+        ),
+        None
+    );
     let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &observed)[0];
     assert_eq!(finding.severity, Severity::High);
     assert!(finding.is_actionable());
@@ -948,7 +961,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     // A separate pooled probe changed its start time. It cannot date these metadata-cache counters or explain
     // why this index's total shrank.
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
-    assert!(s.escalations_before.is_none());
+    assert!(s.mssql().unwrap().escalations_before.is_none());
     let f = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);

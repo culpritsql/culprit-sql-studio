@@ -110,7 +110,6 @@ snapshot.contention_before = null
 snapshot.deadlocks = null
 snapshot.duration_ms = 1622.433166
 snapshot.environment = "local"
-snapshot.escalations_before = null
 snapshot.evictions_before = null
 snapshot.foreign_keys[].columns[] = "customer_id"
 snapshot.foreign_keys[].name = "orders_customer_id_fkey"

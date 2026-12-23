@@ -528,7 +528,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let top_queries = 5;
 
     let mut input = detached_digest_input(&path);
-    input.snapshot.escalations_before = prior
+    input.snapshot.mssql_mut().unwrap().escalations_before = prior
         .snapshot
         .report_comparison(&input.snapshot)
         .allows_comparison()
@@ -557,7 +557,7 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let prior_digest = fixture_digest(&prior, None, top, top_queries);
     std::fs::write(&prior_digest_path, serde_json::to_vec(&prior_digest).unwrap()).unwrap();
     let mut input = detached_digest_input(&path);
-    input.snapshot.escalations_before = None;
+    input.snapshot.mssql_mut().unwrap().escalations_before = None;
     let report = fixture_source(input);
     let (_, roster) = fixture_scope(&report.snapshot);
     let source = resolve_report(&report, roster).unwrap();

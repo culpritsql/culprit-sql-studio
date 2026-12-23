@@ -90,7 +90,6 @@
     "deadlocks": null,
     "duration_ms": 15.0,
     "environment": "local",
-    "escalations_before": null,
     "evictions_before": null,
     "foreign_keys": [],
     "format": 73,

@@ -62,7 +62,7 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
         </div>
         <p className="beyond-foot">
           {t("ui.beyond_time.escalations.explain")}{" "}
-          {escalationsSince(snapshot.escalations_before?.taken_at, finding)}
+          {escalationsSince(snapshot.native?.facts.escalations_before?.taken_at, finding)}
         </p>
       </section>
     );

@@ -618,7 +618,8 @@ mod tests {
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = observed(7.0, 6.0);
         current.snapshot.indexes.reverse();
-        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
+        current.snapshot.mssql_mut().unwrap().escalations_before =
+            current.snapshot.index_baselines_from(&previous.snapshot).escalations;
 
         let roster = culprit_portable_roster::builtin_roster();
         let growth = |before: &Report, after: &Report| {
@@ -657,7 +658,8 @@ mod tests {
         assert_ne!(previous.findings.last().unwrap().metrics[0].label, english_label);
         previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let mut current = with_native_escalations(report(), 7.0);
-        current.snapshot.escalations_before = current.snapshot.index_baselines_from(&previous.snapshot).escalations;
+        current.snapshot.mssql_mut().unwrap().escalations_before =
+            current.snapshot.index_baselines_from(&previous.snapshot).escalations;
         {
             let roster = culprit_portable_roster::builtin_roster();
             let owner = crate::native_spec(roster.require(&current.snapshot.server.engine).unwrap());
