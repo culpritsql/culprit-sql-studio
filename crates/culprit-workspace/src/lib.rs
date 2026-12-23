@@ -19,10 +19,6 @@ pub mod collected_resources;
 mod collection;
 #[cfg(feature = "collector")]
 pub use collection::inspect_source_overhead;
-#[cfg(feature = "collector")]
-pub use culprit_native_collector::collector;
-#[cfg(feature = "analytical-delivery")]
-pub use culprit_native_collector::collector_service;
 mod connection;
 mod connection_preview;
 pub mod connstr;
