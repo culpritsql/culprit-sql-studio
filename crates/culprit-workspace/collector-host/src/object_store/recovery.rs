@@ -128,66 +128,6 @@ impl<P: RecoveryPolicy> RecoveryStore<P::Domain> for ObjectRecoveryStore<P> {
         })
         .await
     }
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<P::Domain>> {
-        if limit == 0 || limit > MAX_RECOVERY_PAGE {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        let (root, _) = self.root().await?;
-        let Some(head) = &root.head else {
-            if cursor.is_some() {
-                return Err(locate_error!(integrity()));
-            }
-            return Ok(RecoveryPage { ranges: vec![], next_cursor: None, high_sequence: 0 });
-        };
-        let mut cursor = match cursor {
-            Some(value) if value.len() <= MAX_INDEX_BYTES => {
-                serde_json::from_str::<RecoveryCursor>(value).map_err(|_| locate_error!(integrity()))?
-            }
-            Some(_) => return Err(locate_error!(DeliveryProblem::Capacity.error())),
-            None => RecoveryCursor {
-                store_id: self.reader.id().to_owned(),
-                after: 0,
-                head: head.clone(),
-                high_sequence: root.high_sequence,
-            },
-        };
-        cursor.validate(&root)?;
-        let boundary = self
-            .index(&cursor.head.order_key(), &root)
-            .await?
-            .or_else(|| root.head.as_ref().filter(|head| head.order == cursor.head.order).cloned())
-            .ok_or_else(|| locate_error!(integrity()))?;
-        if boundary != cursor.head {
-            return Err(locate_error!(integrity()));
-        }
-        let mut ranges = Vec::new();
-        let mut bytes = 0usize;
-        while cursor.after < cursor.head.order && ranges.len() < limit as usize {
-            let order = cursor.after + 1;
-            let index = self
-                .index(&format!("commits/{order:020}.json"), &root)
-                .await?
-                .or_else(|| (order == cursor.head.order).then(|| cursor.head.clone()))
-                .ok_or_else(|| locate_error!(integrity()))?;
-            if index.order != order || (order == cursor.head.order && index != cursor.head) {
-                return Err(locate_error!(integrity()));
-            }
-            let manifest = self.manifest(&index).await?;
-            let length = encode(&manifest, MAX_MANIFEST_BYTES)?.len();
-            if !ranges.is_empty() && bytes + length > MAX_MANIFEST_BYTES {
-                break;
-            }
-            bytes += length;
-            ranges.push(manifest);
-            cursor.after = order;
-        }
-        let next_cursor = if cursor.after < cursor.head.order {
-            Some(String::from_utf8(encode(&cursor, MAX_INDEX_BYTES)?).map_err(|_| locate_error!(integrity()))?)
-        } else {
-            None
-        };
-        Ok(RecoveryPage { ranges, next_cursor, high_sequence: cursor.high_sequence })
-    }
 }
 #[async_trait]
 impl<P: RecoveryPolicy> RecoveryRead<P::Domain> for ObjectRecoveryStore<P> {

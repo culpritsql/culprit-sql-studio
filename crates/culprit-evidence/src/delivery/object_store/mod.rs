@@ -114,6 +114,24 @@ impl<D: RangeDomain> TypedRecoveryReader<D> {
     pub async fn committed_index(&self, range_id: &str, root: &Root) -> Result<Option<CommitIndex>> {
         root.committed(range_id, self.saved_range_index(range_id).await?)
     }
+    /// Every committed range from the first to the newest, along the links from each commit to the one before it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub async fn committed_ranges(&self) -> Result<Vec<RangeManifest<D>>> {
+        let (root, _) = self.root().await?;
+        let mut next = root.head_id().map(str::to_owned);
+        let mut ranges = vec![];
+        while let Some(id) = next {
+            let index = self.committed_index(&id, &root).await?.ok_or_else(|| locate_error!(integrity()))?;
+            ranges.push(self.manifest(&index).await?);
+            next = index.previous;
+        }
+        if ranges.len() as u64 != root.head.map_or(0, |head| head.order) {
+            return Err(locate_error!(integrity()));
+        }
+        ranges.reverse();
+        Ok(ranges)
+    }
     pub async fn capture_for_index(
         &self,
         index: &CommitIndex,

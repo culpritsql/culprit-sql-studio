@@ -605,7 +605,7 @@ async fn a_charged_failed_fresh_acquisition_expires_after_exact_control_archive_
     assert_eq!(outbox.status(10, None).await.unwrap().connection_controls_pending, 1);
     drop(owner);
     let owner = store.acquire().await.unwrap();
-    let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
+    let high_sequence = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     outbox.begin_diagnostic_epoch(&owner, high_sequence).await.unwrap();
     let error = outbox.reserve("native-stays-fenced", &original_request()).await.err().unwrap();
     assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::RecoveryRequired)));

@@ -567,7 +567,7 @@ async fn volume_loss_preserves_the_remote_namespace_and_advances_epoch_and_seque
     drop(owner);
     let replacement = tempfile::TempDir::new().unwrap();
     let owner = store.acquire().await.unwrap();
-    let recovered = store.recover(None, 1).await.unwrap();
+    let recovered = store.diagnostic_heads(None, 1).await.unwrap();
     let mut outbox = Outbox::create_remote(
         crate::collector::capture::test_capture_admission(),
         &replacement.path().join("outbox"),

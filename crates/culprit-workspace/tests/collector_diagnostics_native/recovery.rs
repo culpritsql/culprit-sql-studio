@@ -280,9 +280,6 @@ impl RecoveryStore<NativeRange> for RecoveryProbe {
     async fn captured_range(&self, _: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         panic!("no native discovery")
     }
-    async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
-        panic!("no unbounded history recovery")
-    }
     async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("no delivery enumeration")
     }
@@ -397,7 +394,7 @@ async fn a_read_whose_original_sample_is_lost_ends_its_question_and_other_databa
         let mut cold = ColdCapture::with_question(true).await;
         let archive = cold.archive.path().join("recovery");
         let original = cold.store.capture_manifest(&cold.focus.participant().parent.capture).await.unwrap();
-        let sequence = cold.store.recover(None, 1).await.unwrap().high_sequence;
+        let sequence = cold.store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
         let object = match fault {
             "deleted manifest" => archive.join(format!("manifests/{}.json", original.digest().unwrap())),
             _ => archive.join(&cold.payload_object),

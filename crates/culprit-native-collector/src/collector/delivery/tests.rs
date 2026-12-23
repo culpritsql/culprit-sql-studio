@@ -158,10 +158,8 @@ async fn payload_commit_checkpoint_reopen_and_replay_keep_original_membership() 
     let store = ObjectRecoveryStore::open(FileObjects::at(&temp.path().join("recovery")), contract()).await.unwrap();
     let recovered = reopen(&store, &committed.manifest().range_id).await.unwrap();
     assert_eq!(recovered.manifest(), committed.manifest());
-    let page = store.recover(None, 1).await.unwrap();
-    assert_eq!(page.ranges.len(), 1);
-    assert_eq!(page.high_sequence, 1);
-    assert!(page.next_cursor.is_none());
+    assert_eq!(store.committed_ranges().await.unwrap(), [committed.manifest().clone()]);
+    assert_eq!(store.diagnostic_heads(None, 1).await.unwrap().high_sequence, 1);
 }
 #[tokio::test]
 async fn stale_owners_and_wrong_checkpoints_cannot_advance_recovery() {
@@ -185,10 +183,10 @@ async fn stale_owners_and_wrong_checkpoints_cannot_advance_recovery() {
         DeliveryProblem::Conflict
     );
     stage_and_commit(&store, &owner, Some(&first.manifest().range_id), &second).await.unwrap();
-    let first_page = store.recover(None, 1).await.unwrap();
-    let second_page = store.recover(first_page.next_cursor.as_deref(), 1).await.unwrap();
-    assert_eq!(second_page.ranges[0].capture.revision.as_ref().unwrap().sequence, "2");
-    assert_eq!(second_page.high_sequence, 2);
+    let ranges = store.committed_ranges().await.unwrap();
+    let sequences = ranges.iter().map(|range| range.capture.revision.as_ref().unwrap().sequence.as_str());
+    assert_eq!(sequences.collect::<Vec<_>>(), ["1", "2"]);
+    assert_eq!(store.diagnostic_heads(None, 1).await.unwrap().high_sequence, 2);
 }
 #[tokio::test]
 async fn corrupt_payloads_and_changed_destinations_never_become_dispatchable() {
@@ -202,7 +200,7 @@ async fn corrupt_payloads_and_changed_destinations_never_become_dispatchable() {
         problem(stage_and_commit(&store, &owner, None, &prepared).await.err().unwrap()),
         DeliveryProblem::Integrity
     );
-    assert!(store.recover(None, 10).await.unwrap().ranges.is_empty());
+    assert!(store.committed_ranges().await.unwrap().is_empty());
     let other = Contract::new("pipeline".into(), "shard-0".into(), "file:other".into(), digest(b"schema")).unwrap();
     assert_eq!(
         problem(ObjectRecoveryStore::open(FileObjects::at(&root), other).await.err().unwrap()),

@@ -408,7 +408,7 @@ async fn cold_archived_pending_profile_authenticates_originals_to_eof_and_retain
     cold.restore_diagnostic_input("saved-source", load_diagnostic_input(&store, range).await.unwrap(), &store)
         .await
         .unwrap();
-    let sequence = store.recover(None, 1).await.unwrap().high_sequence;
+    let sequence = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     cold.begin_diagnostic_epoch(&owner, sequence).await.unwrap();
     let policies = runtime.policies();
     let cancelled = CancellationToken::new();

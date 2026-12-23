@@ -46,7 +46,7 @@ impl Archive {
         let mut outbox = Outbox::open(crate::collector::capture::test_capture_admission(), &self.outbox()).unwrap();
         outbox.recover().await.unwrap();
         self.fence = self.store.acquire().await.unwrap();
-        let high = self.store.recover(None, 1).await.unwrap().high_sequence;
+        let high = self.store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
         outbox.begin_remote_epoch(&self.fence, high).await.unwrap();
         outbox
     }

@@ -281,9 +281,6 @@ impl RecoveryStore<NativeRange> for ScriptedStore {
     async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("publication lag is not pending diagnostic work")
     }
-    async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
-        panic!("startup does not replay all history")
-    }
     async fn checkpoint_head(&self) -> Result<Option<String>> {
         panic!("no remote write during restoration")
     }

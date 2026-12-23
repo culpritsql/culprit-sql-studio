@@ -112,7 +112,7 @@ impl Machine {
     async fn start(mut outbox: Outbox, store: ObjectRecoveryStore) -> Started {
         outbox.recover().await.unwrap();
         let owner = store.acquire().await.unwrap();
-        let high = store.recover(None, 1).await.unwrap().high_sequence;
+        let high = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
         outbox.begin_remote_epoch(&owner, high).await.unwrap();
         Started { outbox, store: Arc::new(store), owner }
     }
@@ -206,7 +206,7 @@ async fn a_stop_after_any_request_commits_each_capture_once_and_in_order() {
         }
         let started = machine.restart().await;
         assert!(machine.archives_everything(&started).await);
-        let archived = started.store.recover(None, 64).await.unwrap().ranges;
+        let archived = started.store.committed_ranges().await.unwrap();
         let archived = archived.into_iter().map(|range| range.capture.observation_id).collect::<Vec<_>>();
         assert_eq!(archived, captures, "after request {request}");
     }

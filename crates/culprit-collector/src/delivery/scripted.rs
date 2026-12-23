@@ -179,9 +179,6 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
     async fn captured_range(&self, _: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         unreachable!()
     }
-    async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
-        unreachable!()
-    }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
         let page = {
             let saved = self.saved.lock().unwrap();

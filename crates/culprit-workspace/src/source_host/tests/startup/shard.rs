@@ -10,7 +10,6 @@ use culprit_evidence::delivery::object_store::transport::{
 };
 use culprit_model::{ErrorCode, coverage::StateSourceCoverage, error::NamedRule};
 use culprit_native_collector::collector::analytical::test_support::{QualificationFixture, QualificationFixtureCase};
-use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_portable_roster::engine_ids;
 use culprit_protocol::{CollectionStatus, DiagnosisRefusal};
 use culprit_protocol::{
@@ -375,15 +374,7 @@ impl<Log: Accepted + Default> Shard<Log> {
     }
 
     pub(super) async fn archived(&self) -> Vec<RangeManifest> {
-        let (mut ranges, mut cursor) = (vec![], None);
-        loop {
-            let page = self.local.recovery.recover(cursor.as_deref(), 64).await.unwrap();
-            ranges.extend(page.ranges);
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                return ranges;
-            }
-        }
+        self.local.recovery.committed_ranges().await.unwrap()
     }
 }
 

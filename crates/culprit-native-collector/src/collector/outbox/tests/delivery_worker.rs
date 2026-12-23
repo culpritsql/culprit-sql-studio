@@ -483,7 +483,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         }
     }
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
-    assert_eq!(store.recover(None, 50).await.unwrap().ranges.len(), 2);
+    assert_eq!(store.committed_ranges().await.unwrap().len(), 2);
     sink.available.store(true, Ordering::Release);
     for _ in 0..60 {
         let mut next = now + 1_000;

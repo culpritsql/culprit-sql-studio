@@ -337,7 +337,7 @@ async fn cold_start(directory: &Path, store: &ObjectRecoveryStore, owner: &Fence
     cold.restore_diagnostics(load_diagnostic_checkpoint(store, head).await.unwrap()).await.unwrap();
     let answer = load_diagnostic_input(store, answer).await.unwrap();
     cold.restore_diagnostic_input("saved-source", answer, store).await.unwrap();
-    let high_sequence = store.recover(None, 1).await.unwrap().high_sequence;
+    let high_sequence = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     cold.begin_diagnostic_epoch(owner, high_sequence).await.unwrap();
     cold
 }

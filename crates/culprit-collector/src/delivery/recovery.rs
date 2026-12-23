@@ -60,7 +60,6 @@ pub trait RecoveryStore<D: RangeDomain>: RecoveryWrite<D> {
         range: &culprit_protocol::CapturedRange,
     ) -> Result<Option<culprit_model::CaptureIdentity>>;
 
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage<D>>;
     /// Cold recovery enumerates unpublished work, rather than replaying the entire retained history.
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage>;
     /// Native inputs still lacking their initial diagnostic checkpoint, including already-published captures.

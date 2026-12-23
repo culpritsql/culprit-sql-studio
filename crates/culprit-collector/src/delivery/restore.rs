@@ -1,6 +1,4 @@
-//! Rebuilds bounded delivery metadata from remote commits without querying a source database.
-use super::journal::DeliveryJournal;
-use super::journal::HydrationPriority;
+//! Brings the diagnoses and their waiting inputs back from the archive without a question to a source database.
 use super::recovery::RecoveryStore;
 use culprit_evidence::delivery::heads::{DiagnosticHead, DiagnosticHeadPage};
 use culprit_evidence::delivery::{range::RangeManifest, recovery::RecoveryPage};
@@ -9,40 +7,6 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::DiagnosticRestore;
 use culprit_protocol::RangeDomain;
-
-/// Advance the caller's durable cursor only after success. An interrupted page can be applied again safely.
-pub async fn restore_page<D: RangeDomain + PartialEq>(
-    journal: &DeliveryJournal,
-    store: &dyn RecoveryStore<D>,
-    cursor: Option<&str>,
-    limit: u32,
-    now: i64,
-) -> Result<RecoveryPage<D>> {
-    journal.bind_store(store.id()).await?;
-    let page = store.recover(cursor, limit).await?;
-    restore_ranges(journal, store, &page, limit, now).await?;
-    Ok(page)
-}
-
-async fn restore_ranges<D: RangeDomain + PartialEq>(
-    journal: &DeliveryJournal,
-    store: &dyn RecoveryStore<D>,
-    page: &RecoveryPage<D>,
-    limit: u32,
-    now: i64,
-) -> Result<()> {
-    if page.ranges.len() > limit as usize {
-        return Err(locate_error!(DeliveryProblem::Capacity.error()));
-    }
-    for manifest in &page.ranges {
-        let committed = culprit_evidence::delivery::recovery::reopen(store, &manifest.range_id).await?;
-        if committed.manifest() != manifest {
-            return Err(locate_error!(DeliveryProblem::Integrity.error()));
-        }
-        journal.restore(&committed, HydrationPriority::Historical, now).await?;
-    }
-    Ok(())
-}
 
 /// Restore the full working set before source activation; successful empty checkpoints are installed too.
 pub async fn restore_diagnostics_page<D: RangeDomain + PartialEq, S: RecoveryStore<D> + ?Sized>(

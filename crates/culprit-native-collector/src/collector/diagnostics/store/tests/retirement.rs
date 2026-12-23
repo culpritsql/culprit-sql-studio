@@ -63,7 +63,7 @@ impl Fixture {
         drop(files);
         drop(owner);
         let owner = store.acquire().await.unwrap();
-        let high = store.recover(None, 1).await.unwrap().high_sequence;
+        let high = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
         let mut files =
             Files::open(crate::collector::capture::test_capture_admission(), &root.path().join("outbox")).unwrap();
         files.recover().unwrap();

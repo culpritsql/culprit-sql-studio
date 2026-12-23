@@ -47,9 +47,6 @@ impl RecoveryStore<NativeRange> for ReadProbe<'_> {
     async fn captured_range(&self, _: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         panic!("no native discovery")
     }
-    async fn recover(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage> {
-        panic!("no history sweep")
-    }
     async fn pending_ranges(&self, _: Option<&str>, _: u32, _: RecoveryOrder) -> Result<PendingPage> {
         panic!("no delivery enumeration")
     }

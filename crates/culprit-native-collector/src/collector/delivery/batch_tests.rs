@@ -87,10 +87,6 @@ impl RecoveryStore<NativeRange> for Transfers {
     async fn captured_range(&self, range: &CapturedRange) -> Result<Option<CaptureIdentity>> {
         self.store.captured_range(range).await
     }
-
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
-        self.store.recover(cursor, limit).await
-    }
 }
 #[async_trait::async_trait]
 impl culprit_evidence::delivery::recovery::RecoveryRead<NativeRange> for Transfers {

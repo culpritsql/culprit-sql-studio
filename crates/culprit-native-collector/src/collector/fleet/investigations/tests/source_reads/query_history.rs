@@ -349,7 +349,7 @@ async fn large_pending_original_cold_restore_keeps_selected_ordinal_and_cancelle
     cold.restore_diagnostic_input("saved-source", load_diagnostic_input(&store, result_range).await.unwrap(), &store)
         .await
         .unwrap();
-    let sequence = store.recover(None, 1).await.unwrap().high_sequence;
+    let sequence = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     cold.begin_diagnostic_epoch(&owner, sequence).await.unwrap();
     let restored = cold.diagnostic_input(&capture.capture.observation_id, DIAGNOSTIC_CONTROLLER_VERSION).await.unwrap();
     assert_eq!(restored.rows.len(), 1);

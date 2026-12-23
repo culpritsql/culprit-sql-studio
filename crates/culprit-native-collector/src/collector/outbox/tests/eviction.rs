@@ -305,7 +305,7 @@ async fn an_archive_handoff_interrupted_after_the_marker_keeps_its_commit_and_fi
     assert_eq!(outbox.status(50, None).await.unwrap().captures, 0);
     let committed = reopen(&store, &committed.manifest().range_id).await.unwrap();
     outbox.delivery().mark_archived(&committed).await.unwrap();
-    assert_eq!(store.recover(None, 50).await.unwrap().ranges, [prepared.manifest().clone()]);
+    assert_eq!(store.committed_ranges().await.unwrap(), [prepared.manifest().clone()]);
 }
 
 #[tokio::test]

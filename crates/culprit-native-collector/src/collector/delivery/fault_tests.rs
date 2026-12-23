@@ -75,10 +75,6 @@ impl RecoveryStore<NativeRange> for CrashStore {
     ) -> Result<Option<culprit_model::CaptureIdentity>> {
         self.inner.captured_range(range).await
     }
-
-    async fn recover(&self, cursor: Option<&str>, limit: u32) -> Result<RecoveryPage> {
-        self.inner.recover(cursor, limit).await
-    }
 }
 
 #[async_trait::async_trait]

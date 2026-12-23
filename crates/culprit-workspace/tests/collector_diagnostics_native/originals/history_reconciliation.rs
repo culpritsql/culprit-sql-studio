@@ -264,7 +264,7 @@ async fn more_than_4096_groups_across_intervals_archive_restart_and_reconcile_th
     let owner = store.acquire().await.unwrap();
     harness.outbox = Outbox::open(capture_admission(), &harness.path).unwrap();
     assert_eq!(harness.outbox.recover().await.unwrap().source_debts, 0);
-    let high = store.recover(None, 1).await.unwrap().high_sequence;
+    let high = store.diagnostic_heads(None, 1).await.unwrap().high_sequence;
     harness.outbox.begin_remote_epoch(&owner, high).await.unwrap();
     let mut fixture = History { archive, objects, store, owner, contract, harness };
     let mut repeated = frame(0, GROUPS);

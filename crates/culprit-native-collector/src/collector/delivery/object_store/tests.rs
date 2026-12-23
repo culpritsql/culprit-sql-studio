@@ -58,7 +58,7 @@ async fn publication_retirement_waits_for_the_local_commit_and_preserves_its_new
     let reopened = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     let pending = reopened.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(pending.range_ids, [second.manifest().range_id.clone()]);
-    assert_eq!(reopened.recover(None, 128).await.unwrap().ranges.len(), 2);
+    assert_eq!(reopened.committed_ranges().await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -90,7 +90,7 @@ async fn publication_retirement_is_fenced_atomic_and_recovers_a_lost_acknowledge
     assert_eq!(continued.range_ids, [second.manifest().range_id.clone()]);
     assert!(continued.next_cursor.is_none());
     reopened.retire(&fence, &publication).await.unwrap();
-    assert_eq!(reopened.recover(None, 128).await.unwrap().ranges.len(), 2);
+    assert_eq!(reopened.committed_ranges().await.unwrap().len(), 2);
     assert_eq!(reopened.load(&range.manifest().range_id).await.unwrap(), *range.manifest());
 }
 
@@ -193,12 +193,10 @@ async fn restores_exact_committed_payloads_and_checkpoints_after_local_capture_l
     drop(store);
     let restored = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     assert_eq!(restored.checkpoint("db/resource-history").await.unwrap().as_deref(), Some("2"));
-    let page = restored.recover(None, 1).await.unwrap();
-    assert_eq!(page.high_sequence, 2);
-    assert_eq!(page.ranges[0], *committed.manifest());
-    let next = restored.recover(page.next_cursor.as_deref(), 1).await.unwrap();
-    assert_eq!(next.ranges.len(), 1);
-    assert!(next.next_cursor.is_none());
+    assert_eq!(restored.diagnostic_heads(None, 1).await.unwrap().high_sequence, 2);
+    let ranges = restored.committed_ranges().await.unwrap();
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(ranges[0], *committed.manifest());
     let mut reader = restored.open_object(&PayloadObject::from(&committed.manifest().batches[0])).await.unwrap();
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes).await.unwrap();
@@ -250,7 +248,7 @@ async fn orphan_manifest_is_not_a_committed_range() {
     blobs.fail(ROOT_KEY, false);
     assert_eq!(failure(stage_and_commit(&store, &fence, None, &first).await), DeliveryProblem::Transport);
     assert_eq!(failure(store.load(&first.manifest().range_id).await), DeliveryProblem::NotReady);
-    assert!(store.recover(None, 1).await.unwrap().ranges.is_empty());
+    assert!(store.committed_ranges().await.unwrap().is_empty());
     stage_and_commit(&store, &fence, None, &first).await.unwrap();
 }
 
@@ -262,13 +260,13 @@ async fn lost_commit_acknowledgement_and_missing_indexes_recover_without_resubmi
     blobs.fail(ROOT_KEY, true);
     assert_eq!(failure(stage_and_commit(&store, &fence, None, &first).await), DeliveryProblem::Transport);
     assert_eq!(store.load(&first.manifest().range_id).await.unwrap(), *first.manifest());
-    assert_eq!(store.recover(None, 1).await.unwrap().ranges, vec![first.manifest().clone()]);
+    assert_eq!(store.committed_ranges().await.unwrap(), vec![first.manifest().clone()]);
     drop(store);
     let store = ObjectRecoveryStore::open(blobs, contract()).await.unwrap();
     let next_owner = store.acquire().await.unwrap();
     let second = prepared(temp.path(), 2);
     stage_and_commit(&store, &next_owner, Some(&first.manifest().range_id), &second).await.unwrap();
-    assert_eq!(store.recover(None, 2).await.unwrap().ranges.len(), 2);
+    assert_eq!(store.committed_ranges().await.unwrap().len(), 2);
     assert_eq!(failure(stage_and_commit(&store, &fence, None, &first).await), DeliveryProblem::Fenced);
 }
 
@@ -281,36 +279,7 @@ async fn interrupted_index_write_is_repaired_before_a_later_commit() {
     assert_eq!(failure(stage_and_commit(&store, &fence, None, &first).await), DeliveryProblem::Transport);
     let second = prepared(temp.path(), 2);
     stage_and_commit(&store, &fence, Some(&first.manifest().range_id), &second).await.unwrap();
-    assert_eq!(store.recover(None, 2).await.unwrap().ranges.len(), 2);
-}
-
-#[tokio::test]
-async fn recovery_page_boundary_is_stable_while_new_ranges_arrive_and_cursor_tampering_is_refused() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let (_, store, fence) = fixture().await;
-    let first = prepared(temp.path(), 1);
-    let second = prepared(temp.path(), 2);
-    stage_and_commit(&store, &fence, None, &first).await.unwrap();
-    stage_and_commit(&store, &fence, Some(&first.manifest().range_id), &second).await.unwrap();
-    let page = store.recover(None, 1).await.unwrap();
-    let third = prepared(temp.path(), 3);
-    stage_and_commit(&store, &fence, Some(&second.manifest().range_id), &third).await.unwrap();
-    let last = store.recover(page.next_cursor.as_deref(), 2).await.unwrap();
-    assert_eq!(last.ranges, vec![second.manifest().clone()]);
-    assert_eq!(last.high_sequence, 2);
-    assert!(last.next_cursor.is_none());
-    let mut cursor: RecoveryCursor = serde_json::from_str(page.next_cursor.as_ref().unwrap()).unwrap();
-    cursor.head.manifest_digest = digest(b"orphan");
-    assert_eq!(
-        failure(store.recover(Some(&serde_json::to_string(&cursor).unwrap()), 1).await),
-        DeliveryProblem::Integrity
-    );
-    cursor.head.manifest_digest = second.manifest().digest().unwrap();
-    cursor.high_sequence = 1;
-    assert_eq!(
-        failure(store.recover(Some(&serde_json::to_string(&cursor).unwrap()), 1).await),
-        DeliveryProblem::Integrity
-    );
+    assert_eq!(store.committed_ranges().await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -401,7 +370,7 @@ async fn a_commit_reads_the_root_only_after_a_lost_answer_or_another_writer() {
     let owner = other.acquire().await.unwrap();
     assert_eq!(failure(stage_and_commit(&store, &fence, id(3), &ranges[4]).await), DeliveryProblem::Fenced);
     stage_and_commit(&store, &owner, id(3), &ranges[4]).await.unwrap();
-    assert_eq!(other.recover(None, 8).await.unwrap().ranges, ranges.each_ref().map(|range| range.manifest().clone()));
+    assert_eq!(other.committed_ranges().await.unwrap(), ranges.each_ref().map(|range| range.manifest().clone()));
 }
 
 #[tokio::test]

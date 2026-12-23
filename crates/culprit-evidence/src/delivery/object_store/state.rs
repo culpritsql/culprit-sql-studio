@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 pub const ROOT_KEY: &str = "recovery.json";
 pub const MAX_ROOT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_INDEX_BYTES: usize = 2048;
-pub const MAX_RECOVERY_PAGE: u32 = 128;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -149,29 +148,5 @@ impl Root {
     }
     pub fn head_id(&self) -> Option<&str> {
         self.head.as_ref().map(|head| head.range_id.as_str())
-    }
-}
-
-/// A traversal freezes its upper boundary. Concurrent commits appear in the next traversal.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecoveryCursor {
-    pub store_id: String,
-    pub after: u64,
-    pub head: CommitIndex,
-    pub high_sequence: u64,
-}
-impl RecoveryCursor {
-    pub fn validate(&self, root: &Root) -> Result<()> {
-        self.head.validate(&root.store_id)?;
-        if self.store_id != root.store_id
-            || self.after >= self.head.order
-            || self.high_sequence != self.head.high_sequence
-            || self.high_sequence > root.high_sequence
-            || root.head.as_ref().is_none_or(|head| head.order < self.head.order)
-        {
-            return Err(locate_error!(integrity()));
-        }
-        Ok(())
     }
 }

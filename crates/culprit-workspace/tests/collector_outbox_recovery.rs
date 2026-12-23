@@ -60,10 +60,8 @@ pub async fn verify_recovery_contract(transport: Arc<dyn ObjectTransport>) {
     drop(store);
     assert_eq!(reopened.checkpoint("db/resource-history").await.unwrap().as_deref(), Some("1"));
     assert_eq!(reopened.load(&manifest.range_id).await.unwrap(), *manifest);
-    let page = reopened.recover(None, 1).await.unwrap();
-    assert_eq!(page.ranges, [(*manifest).clone()]);
-    assert_eq!(page.high_sequence, 1);
-    assert!(page.next_cursor.is_none());
+    assert_eq!(reopened.committed_ranges().await.unwrap(), [(*manifest).clone()]);
+    assert_eq!(reopened.diagnostic_heads(None, 1).await.unwrap().high_sequence, 1);
 }
 
 fn fixture_contract() -> culprit_evidence::delivery::contract::Contract {

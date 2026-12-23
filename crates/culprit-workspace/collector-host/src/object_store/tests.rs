@@ -80,7 +80,7 @@ async fn a_restart_reads_the_committed_range_back_and_fences_the_replaced_owner(
     let detached = stage_and_commit(&store, &owner, None, &second).await;
     assert_eq!(problem(detached), DeliveryProblem::Conflict);
     stage_and_commit(&store, &owner, Some(&head), &second).await.unwrap();
-    assert_eq!(store.recover(None, 8).await.unwrap().ranges, [first.manifest().clone(), second.manifest().clone()]);
+    assert_eq!(store.committed_ranges().await.unwrap(), [first.manifest().clone(), second.manifest().clone()]);
 }
 
 #[tokio::test]

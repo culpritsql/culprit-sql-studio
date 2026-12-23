@@ -1,16 +1,17 @@
-use super::restore::*;
 use crate::collector::delivery::{
-    driver::{DeliveryDriver, DeliveryPolicy},
+    driver::DeliveryPolicy,
     file_sink::FileTelemetrySink,
     journal::DeliveryJournal,
     object_store::{ObjectRecoveryStore, files::FileObjects},
     recovery::{RecoveryStore, stage_and_commit},
-    tests::{contract, prepared, problem},
+    tests::{contract, prepared},
+    worker::{DeliveryJournals, DeliveryWorker},
 };
-use culprit_evidence::delivery::recovery::RecoveryOrder;
-use culprit_model::error_detail::DeliveryProblem;
-use culprit_protocol::DeliveryPhase;
+use crate::collector::outbox::Outbox;
+use culprit_evidence::delivery::recovery::{RecoveryOrder, RecoveryRead as _};
+use culprit_protocol::OutboxLimits;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_local_state_is_lost() {
@@ -21,59 +22,46 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     );
     let owner = store.acquire().await.unwrap();
     let first = prepared(original.path(), 1);
-    let id = first.manifest().range_id.clone();
     stage_and_commit(&*store, &owner, None, &first).await.unwrap();
     let second = prepared(original.path(), 2);
-    stage_and_commit(&*store, &owner, Some(&id), &second).await.unwrap();
+    let ids = [&first, &second].map(|range| range.manifest().range_id.clone());
+    stage_and_commit(&*store, &owner, Some(&ids[0]), &second).await.unwrap();
     drop(first);
     drop(second);
     drop(original);
-    let replacement = tempfile::TempDir::new().unwrap();
-    let directory = replacement.path().join("delivery");
-    let journal = DeliveryJournal::create(&directory, contract()).unwrap();
-    let page = restore_page(&journal, &*store, None, 1, 0).await.unwrap();
-    assert_eq!(journal.status(&id).await.unwrap().phase, DeliveryPhase::Committed);
-    restore_page(&journal, &*store, None, 1, 0).await.unwrap();
-    drop(journal);
-    let journal = DeliveryJournal::open(&directory, contract()).unwrap();
-    let next = restore_page(&journal, &*store, page.next_cursor.as_deref(), 1, 0).await.unwrap();
-    assert!(next.next_cursor.is_none());
-    assert_eq!(next.high_sequence, 2);
-    let sink = FileTelemetrySink::create(&remote.path().join("warehouse"), contract(), store.clone()).unwrap();
-    let policy = DeliveryPolicy { visibility_delay_ms: 1, ..Default::default() };
-    let capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-    let driver = DeliveryDriver::new(&journal, &*store, &sink, &capabilities, policy).unwrap();
-    let mut now = 0;
-    for _ in 0..10 {
-        let status = driver.step(&id, &owner, now).await.unwrap();
-        if status.phase == DeliveryPhase::Retired {
-            break;
-        }
-        now = status.retry_at_ms.parse::<i64>().unwrap().max(now + 1);
+    let volume = tempfile::TempDir::new().unwrap();
+    let admission = crate::collector::capture::test_capture_admission();
+    let mut outbox =
+        Outbox::create_remote(admission, &volume.path().join("outbox"), OutboxLimits::default(), store.id()).unwrap();
+    outbox.recover().await.unwrap();
+    let journals = ["archive", "analytical"].map(|name| volume.path().join(name));
+    for path in &journals {
+        DeliveryJournal::create(path, contract()).unwrap();
     }
-    assert_eq!(journal.status(&id).await.unwrap().phase, DeliveryPhase::Retired);
-    assert_eq!(sink.physical_rows(&id).await.unwrap(), 1);
-    restore_page(&journal, &*store, None, 1, 0).await.unwrap();
-    assert_eq!(
-        journal.status(&id).await.unwrap().phase,
-        DeliveryPhase::Retired,
-        "restoring cannot reset delivery progress"
-    );
-}
-
-#[tokio::test]
-async fn a_different_recovery_namespace_cannot_adopt_existing_delivery_backlog() {
-    let root = tempfile::TempDir::new().unwrap();
-    let first = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("first")), contract()).await.unwrap();
-    let second = ObjectRecoveryStore::create(FileObjects::at(&root.path().join("second")), contract()).await.unwrap();
-    let journal = DeliveryJournal::create(&root.path().join("delivery"), contract()).unwrap();
-    restore_page(&journal, &first, None, 1, 0).await.unwrap();
-    drop(journal);
-    let journal = DeliveryJournal::open(&root.path().join("delivery"), contract()).unwrap();
-    assert_eq!(
-        problem(restore_page(&journal, &second, None, 1, 0).await.err().unwrap()),
-        DeliveryProblem::DestinationChanged
-    );
+    let sink = FileTelemetrySink::create(&remote.path().join("warehouse"), contract(), store.clone()).unwrap();
+    let policy = DeliveryPolicy { visibility_delay_ms: 1, retry_delay_ms: 1, ..Default::default() };
+    let mut now = 0;
+    // Each turn is a new process, so a restart that forgets the progress sends a range twice.
+    while !store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap().range_ids.is_empty() {
+        assert!(now < 60_000, "delivery makes no progress");
+        let [mut archive, mut analytical] =
+            journals.each_ref().map(|path| DeliveryJournal::open(path, contract()).unwrap());
+        let mut worker = DeliveryWorker::new(
+            outbox.delivery(),
+            DeliveryJournals { archive: &mut archive, analytical: &mut analytical },
+            &*store,
+            &sink,
+            owner.clone(),
+            contract(),
+            policy,
+        )
+        .unwrap();
+        worker.work_once(now, &CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
+        now += 1_000;
+    }
+    for id in &ids {
+        assert_eq!(sink.physical_rows(id).await.unwrap(), 1);
+    }
 }
 
 #[tokio::test]
@@ -101,6 +89,6 @@ async fn cold_recovery_restores_only_unpublished_work_and_keeps_historical_sourc
     let page = store.pending_ranges(None, 128, RecoveryOrder::OldestFirst).await.unwrap();
     assert_eq!(page.range_ids, [second.manifest().range_id.clone()]);
     assert!(page.next_cursor.is_none());
-    assert_eq!(store.recover(None, 128).await.unwrap().ranges.len(), 2);
+    assert_eq!(store.committed_ranges().await.unwrap().len(), 2);
     assert!(store.captured_range(&range.manifest().source.captured_range().unwrap()).await.unwrap().is_some());
 }
