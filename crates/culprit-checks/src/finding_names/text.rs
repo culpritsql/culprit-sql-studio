@@ -1,32 +1,28 @@
 //! What a shared copy keeps of a finding's text.
 //!
-//! A check words its finding through the catalog, so each text has a recipe: fixed words and typed arguments. The words
-//! and the measurements are public. A text argument stays when its role is a name and the scan's catalog holds that
-//! name, when it is one of the product's own words, or when the shared fix says it too. Text whose recipe is missing
-//! or doesn't say what the text says is withheld whole.
+//! A check words its finding through the catalog, so each text has a recipe: fixed words and typed arguments. The words,
+//! the names and the measurements stay. A text argument that can hold a value from a query is withheld, and so is one
+//! whose role nobody sorted. Text whose recipe is missing or doesn't say what the text says is withheld whole.
 
+use culprit_model::Profile;
 use culprit_model::finding::{Finding, FindingMessages};
 use culprit_model::i18n::{Message, MessageValue};
 use culprit_model::redact::{redact_recorded_value, redact_text_with};
-use culprit_model::sql::redact_sql_for_grammar;
-use culprit_model::{AdviceDisclosure, Profile, SuggestedSql};
 
-use culprit_check_kit::recipes::NAMES;
+use culprit_check_kit::recipes;
+use std::collections::BTreeMap;
 
-use super::CatalogNameEvidence;
-
-/// What stands in for a private value and for a whole text.
+/// What stands in for a value and for a whole text.
 const WITHHELD: &str = "…";
 
-pub(super) fn withhold_private_text<F>(
+pub(super) fn withhold_values<F>(
     finding: &mut Finding<F>,
     messages: FindingMessages,
-    names: &[&CatalogNameEvidence<'_>],
     owner: &Profile,
 ) -> FindingMessages {
     let FindingMessages { title, summary, fix_summary, verify, mut metric_texts, other } = messages;
-    let fix_sql = finding.fix.as_ref().and_then(|fix| fix.sql.as_ref());
-    let mut mask = TextMask::new(names, owner, fix_sql, other);
+    let recipes = other.into_iter().map(|recipe| (recipe.render(), recipe)).collect();
+    let mut mask = TextMask { owner, recipes, kept: BTreeMap::new() };
     let mut shared = FindingMessages {
         title: mask.text(&mut finding.title, title),
         summary: mask.text(&mut finding.summary, summary),
@@ -53,36 +49,23 @@ pub(super) fn withhold_private_text<F>(
     for note in finding.queries.iter_mut().filter_map(|query| query.note.as_mut()).chain(&mut finding.caveats) {
         mask.other(Some(note));
     }
-    shared.other = mask.kept;
+    shared.other = mask.kept.into_values().collect();
     shared
 }
 
 struct TextMask<'a> {
-    names: &'a [&'a CatalogNameEvidence<'a>],
     owner: &'a Profile,
-    /// The SQL of the shared fix. It names what to create or to change, and holds no private value.
-    fix_sql: String,
     /// Recipes without a field of their own, by what they say in the reader's language.
     recipes: Vec<(String, Message)>,
-    kept: Vec<Message>,
+    /// What is left of each of them, by its place, so a shared copy lists them in the order of the original.
+    kept: BTreeMap<usize, Message>,
 }
 
-impl<'a> TextMask<'a> {
-    fn new(
-        names: &'a [&'a CatalogNameEvidence<'a>],
-        owner: &'a Profile,
-        fix_sql: Option<&SuggestedSql>,
-        recipes: Vec<Message>,
-    ) -> Self {
-        let fix_sql =
-            fix_sql.and_then(|sql| sql.render(AdviceDisclosure::Redacted, owner.dialect(), owner.grammar()).ok());
-        let recipes = recipes.into_iter().map(|recipe| (recipe.render(), recipe)).collect();
-        Self { names, owner, fix_sql: fix_sql.unwrap_or_default(), recipes, kept: Vec::new() }
-    }
-
+impl TextMask<'_> {
     /// Mask one text and return the recipe of what is left of it.
     fn text(&self, text: &mut String, recipe: Option<Message>) -> Option<Message> {
-        let recipe = recipe.filter(|recipe| recipe.matches_rendering(text)).or_else(|| self.find(text));
+        let found = || self.find(text).map(|at| self.recipes[at].1.clone());
+        let recipe = recipe.filter(|recipe| recipe.matches_rendering(text)).or_else(found);
         redact_text_with(text, recipe, &mut |role, value| self.argument(role, value))
     }
 
@@ -90,7 +73,7 @@ impl<'a> TextMask<'a> {
     fn value(&self, text: &mut String, recipe: Option<MessageValue>) -> Option<MessageValue> {
         match recipe {
             Some(MessageValue::Text(name)) if name == *text => {
-                *text = self.name(text).unwrap_or_else(|| WITHHELD.into());
+                *text = recipes::shown_name(text, self.owner.grammar());
                 Some(MessageValue::Text(text.clone()))
             }
             Some(MessageValue::Message(recipe)) => self.text(text, Some(*recipe)).map(MessageValue::from),
@@ -106,84 +89,36 @@ impl<'a> TextMask<'a> {
     }
 
     fn other(&mut self, text: Option<&mut String>) {
-        if let Some(text) = text
-            && let Some(left) = self.text(text, None)
-        {
-            self.kept.push(left);
+        let Some(text) = text else { return };
+        let at = self.find(text);
+        if let Some((at, left)) = at.zip(self.text(text, None)) {
+            self.kept.insert(at, left);
         }
     }
 
     /// A report keeps the language it was written in, so a miss in the reader's language looks at the others.
-    fn find(&self, text: &str) -> Option<Message> {
-        let same = self.recipes.iter().filter(|(said, _)| said == text);
-        same.chain(&self.recipes).map(|(_, recipe)| recipe).find(|recipe| recipe.matches_rendering(text)).cloned()
+    fn find(&self, text: &str) -> Option<usize> {
+        let same = (0..self.recipes.len()).filter(|&at| self.recipes[at].0 == text);
+        same.chain(0..self.recipes.len()).find(|&at| self.recipes[at].1.matches_rendering(text))
     }
 
     fn argument(&self, role: &str, value: &str) -> String {
-        if matches!(value, "" | WITHHELD | culprit_model::REDACTED_PLACEHOLDER) {
-            return value.to_owned();
-        }
-        match role {
-            _ if !NAMES.contains(&role) => None,
-            _ if self.is_product_word(value) || self.is_in_fix(value) => Some(value.to_owned()),
-            // A number someone chose for a setting can read like a plan's ID.
-            "value" => None,
-            _ => self.name(value).or_else(|| self.is_in_a_statement(value).then(|| value.to_owned())),
-        }
-        .unwrap_or_else(|| WITHHELD.into())
+        recipes::shown_argument(role, value, self.owner.grammar()).unwrap_or_else(|| WITHHELD.into())
     }
-
-    fn name(&self, value: &str) -> Option<String> {
-        self.names.iter().find_map(|names| names.shown(value, self.owner.grammar()))
-    }
-
-    fn is_in_fix(&self, value: &str) -> bool {
-        holds_word(&self.fix_sql, value)
-    }
-
-    /// The scan's catalog can lack a table that a statement names, when someone dropped it since.
-    fn is_in_a_statement(&self, value: &str) -> bool {
-        let shown = |sql: &&str| holds_word(&redact_sql_for_grammar(sql, self.owner.grammar()), value);
-        self.names.iter().flat_map(|names| &names.statements).any(shown)
-    }
-
-    fn is_product_word(&self, value: &str) -> bool {
-        value == self.owner.label()
-            || value == crate::indexes::wording::WHAT_CHANGED_COMMAND
-            || crate::heavy_query::is_waiting_call(value)
-            || culprit_model::plan::is_known_operator(value, self.owner.plan.plan_operators)
-            || self.owner.dialect().advice_fragments().contains_str(value)
-    }
-}
-
-/// A number can equal one in the SQL by chance, so it doesn't count.
-fn holds_word(sql: &str, value: &str) -> bool {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    value.parse::<f64>().is_err() && sql.split(|c| !is_word(c)).any(|word| word == value)
 }
 
 #[cfg(test)]
 mod tests {
     use culprit_check_kit::test_support::{profile::engine, unworded_finding};
-    use culprit_model::finding::{CatalogObjectRef, QueryRef};
+    use culprit_model::finding::QueryRef;
+    use culprit_model::i18n::MessageValue::Digits;
     use culprit_model::{Fix, Metric, Unit, format, message};
 
     use super::*;
 
-    fn names() -> CatalogNameEvidence<'static> {
-        CatalogNameEvidence {
-            tables: vec![("app", "orders")],
-            indexes: vec![("app", "orders", "ix_total")],
-            settings: vec!["work_mem"],
-            other_names: vec!["42"],
-            statements: vec!["CREATE INDEX ix_kind ON app.dropped (kind) WHERE kind = 'secret' AND id = 7"],
-            ..CatalogNameEvidence::linked(&[], &[])
-        }
-    }
-
     /// What a shared copy of this finding says, and the recipes it keeps.
     fn shared(finding: &mut Finding, recorded: FindingMessages) -> FindingMessages {
-        withhold_private_text(finding, recorded, &[&names()], engine().spec())
+        withhold_values(finding, recorded, engine().spec())
     }
 
     fn summary(message: Message) -> String {
@@ -195,40 +130,26 @@ mod tests {
     }
 
     #[test]
-    fn a_name_the_scan_holds_stays_and_any_other_text_is_hidden() {
+    fn a_name_stays_and_a_value_from_a_query_is_hidden() {
         for (table, shown) in [
             ("app.orders", "app.orders"),
             ("app.orders, ix_total", "app.orders, ix_total"),
-            ("Database", "Database"),
-            ("dropped", "dropped"),
-            ("app.payroll", "…"),
-            ("app.orders, app.payroll", "…"),
-            ("secret", "…"),
-            ("7", "…"),
-            ("total = 'app.orders'", "…"),
+            ("coalesce(kind, 'secret')", "coalesce(kind, '?')"),
         ] {
             let read = message!("support.handle.read", position = "initial", table = table);
             assert_eq!(summary(read), format!("A read from {shown}"));
         }
-        // The scan holds this name, but the message quotes a statement there.
-        let quoted = message!("check.query_family.caveat.sample", sample = "app.orders");
-        assert!(!summary(quoted).contains("app.orders"));
+        let held = message!("incident.pg_cleanup.data", owner = "nightly_job", xid = Digits("731204".into()));
+        assert!(["nightly_job", "731204"].iter().all(|name| summary(held.clone()).contains(name)));
+        let quoted = message!("check.query_family.caveat.sample", sample = "SELECT 'secret'");
+        assert!(!summary(quoted).contains("secret"));
     }
 
     #[test]
-    fn a_name_in_the_shared_fix_stays_and_a_value_it_hides_does_not() {
-        let mut finding = unworded_finding();
-        let sql = "CREATE INDEX ix_new ON app.payroll (kind) WHERE kind = 'secret'";
-        let owner = engine();
-        let step = message!("support.handle.read", position = "initial", table = "ix_new");
-        for (name, shown) in [("ix_new", "ix_new"), ("secret", "…"), ("x_new", "…")] {
-            finding.title = step.render().replace("ix_new", name);
-            let title = message!("support.handle.read", position = "initial", table = name);
-            let shared_sql = culprit_model::sql::redact_sql_for_grammar(sql, owner.grammar());
-            let sql = Some(SuggestedSql::user_statement(shared_sql));
-            finding.fix = Some(Fix { summary: String::new(), sql, cost: None });
-            shared(&mut finding, FindingMessages { title: Some(title), ..Default::default() });
-            assert_eq!(finding.title, format!("A read from {shown}"));
+    fn an_argument_nobody_sorted_is_hidden() {
+        let grammar = engine().grammar();
+        for (role, shown) in [("table", true), ("login", true), ("literals", false), ("invented_role", false)] {
+            assert_eq!(recipes::shown_argument(role, "orders", grammar).is_some(), shown, "{role}");
         }
     }
 
@@ -263,7 +184,7 @@ mod tests {
     #[test]
     fn a_metric_shows_a_name_only_when_its_check_says_it_is_one() {
         for (text, is_name, shown) in
-            [("ix_total", true, "ix_total"), ("ix_payroll", true, WITHHELD), ("ix_total", false, WITHHELD)]
+            [("ix_total", true, "ix_total"), ("ix_total", false, WITHHELD), ("lower('secret')", true, "lower('?')")]
         {
             let mut finding = unworded_finding();
             finding.metrics = vec![Metric::text("", text)];
@@ -290,19 +211,10 @@ mod tests {
             ..Default::default()
         };
         let left = shared(&mut finding, recorded);
-        assert_eq!(finding.summary, "Every write to … maintains both.");
+        assert_eq!(finding.summary, "Every write to app.payroll maintains both.");
         assert_eq!(finding.metrics[0].text.as_deref(), Some("42%"));
         let once = finding.clone();
         assert_eq!(shared(&mut finding, left.clone()), left);
         assert_eq!(finding, once);
-    }
-
-    #[test]
-    fn a_finding_without_its_scan_names_what_it_links_to() {
-        let links = [CatalogObjectRef::Table { schema: "app".into(), table: "orders".into() }];
-        let names = CatalogNameEvidence::linked(&links, &[]);
-        let grammar = engine().grammar();
-        assert_eq!(names.shown("app.orders", grammar).as_deref(), Some("app.orders"));
-        assert_eq!(names.shown("app.payroll", grammar), None);
     }
 }

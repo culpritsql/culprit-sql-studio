@@ -113,8 +113,7 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
     assert!(rows[0].is_valid());
     assert_eq!(rows[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
     assert_eq!(rows[0].counters[0].unit, CounterUnit::Count);
-    let text = serde_json::to_string(&shared).unwrap();
-    assert!(!text.contains("_canary"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("clerk_private"));
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     assert_eq!(
@@ -165,12 +164,11 @@ fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_
     let roster = culprit_portable_roster::builtin_roster();
     let mut malformed = clerk();
     malformed.counters.push(malformed.counters[0].clone());
-    malformed.properties.insert("private_property_canary".into(), "private_value_canary".into());
     assert!(!malformed.is_valid());
     let mut s = snapshot(vec![malformed, other()]);
     crate::redact::stamp_snapshot_for_test(&mut s);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &s)).unwrap();
-    assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("clerk_private"));
     let rows = shared.pressure.as_ref().unwrap().native.resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_valid());
@@ -213,5 +211,5 @@ fn foreign_engines_do_not_partition_mssql_memory_clerks_or_withhold_mssql_topolo
     // PostgreSQL must NOT rewrite a source named like an MSSQL topology source to Unavailable.
     let repl = shared.pressure.as_ref().unwrap().native.replication.as_ref().unwrap();
     assert_eq!(repl.sources[0].state, SourceState::NotApplicable);
-    assert_ne!(repl.sources[0].source, MSSQL_HYPERSCALE_REPLICAS_SOURCE);
+    assert_eq!(repl.sources[0].source, MSSQL_HYPERSCALE_REPLICAS_SOURCE);
 }

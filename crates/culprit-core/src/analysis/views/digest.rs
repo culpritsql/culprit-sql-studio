@@ -67,13 +67,15 @@ impl<'a> DigestView<'a> {
             .iter()
             .map(|finding| crate::redact::redact_finding_in(finding, source.snapshot()))
             .collect::<culprit_model::error::Result<Vec<_>>>()?;
+        let grammar = source.snapshot().engine().grammar();
         let headline = report
             .summary
             .headline_message
             .clone()
             .map(|mut message| {
-                culprit_model::redact::redact_recorded_message(&mut message, &|_| {
-                    culprit_model::REDACTED_PLACEHOLDER.into()
+                culprit_model::redact::redact_message_with(&mut message, &mut |role, name| {
+                    culprit_check_kit::recipes::shown_argument(role, name, grammar)
+                        .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
                 });
                 message.render()
             })

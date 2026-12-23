@@ -120,10 +120,7 @@ mod tests {
 
     #[test]
     fn native_file_gauges_and_queued_stalls_do_not_change_source_identity() {
-        let mut file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
-        file.name_token = Some(RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap());
-        assert!(file_reference_key(&file.reference()).is_err());
-        file.name = file.name_token.as_ref().unwrap().as_str().into();
+        let file = file("native-data", FileKind::Data, 1000.0, 50_000.0);
         let mut changed = file.clone();
         changed.queued_read_ms = Some(Counter::new(9007199254740993));
         changed.queued_write_ms = Some(Counter::new(0));
@@ -134,58 +131,27 @@ mod tests {
 
     #[test]
     fn file_identity_survives_sharing_without_collapsing_distinct_paths_or_native_populations() {
-        let mut native = file("/private/first/data.db", FileKind::Data, 1000.0, 50_000.0);
-        assert!(file_reference_key(&native.reference()).is_err());
-        let token = |byte: &str| RedactionToken::parse(&format!("redacted-{}", byte.repeat(64))).unwrap();
-        native.name_token = Some(token("a"));
+        use crate::{RedactionStamps, SensitiveKind, StampLookup, resources::StorageIdentities};
+        let mut native = file("/data/first/data.db", FileKind::Data, 1000.0, 50_000.0);
+        let token = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
+        native.name_token = Some(token.clone());
         native.database = Some("shop".into());
         native.scope = Some(FileScope::Database);
         native.stats_reset = Some("2026-11-12T10:00:00Z".into());
         native.context.replica_id = Some("native-replica-1".into());
-        use crate::{RedactionStamps, SensitiveKind, StampLookup, resources::StorageIdentities};
-        assert!(file_reference_key(&native.reference()).is_err());
-        assert!(StorageIdentities::new("shop", None).key(&native.reference()).is_none());
-        let stamps = RedactionStamps::from_entries(
-            [
-                ((SensitiveKind::FilePath, native.name.clone()), token("a")),
-                ((SensitiveKind::FilePath, "/private/other/data.db".into()), token("b")),
-                ((SensitiveKind::DatabaseName, "shop".into()), token("c")),
-                ((SensitiveKind::DatabaseName, "other".into()), token("d")),
-                ((SensitiveKind::Replica, "native-replica-1".into()), token("e")),
-                ((SensitiveKind::Replica, "native-replica-2".into()), token("f")),
-            ]
-            .into(),
-        );
+        let stamps = RedactionStamps::from_entries([((SensitiveKind::FilePath, native.name.clone()), token)].into());
         let identities = StorageIdentities::new("shop", Some(&stamps));
         let key = identities.key(&native.reference()).unwrap();
-        let mut shared = native.projected("shop", &stamps.lookup()).unwrap();
-        let wire = serde_json::to_string(&shared).unwrap();
-        for private in ["/private/", "shop", "native-replica"] {
-            assert!(!wire.contains(private));
-        }
+        let mut shared = native.clone();
+        shared.redact_labels("shop", |kind, raw| StampLookup::shared().mask(kind, raw));
+        assert_eq!((&shared.name, &shared.database), (&native.name, &native.database));
         assert_eq!(file_reference_key(&shared.reference()).unwrap(), key);
-        shared = serde_json::from_str::<FileIo>(&wire).unwrap().projected("shop", &StampLookup::shared()).unwrap();
-        assert_eq!(file_reference_key(&shared.reference()).unwrap(), key, "sharing is idempotent");
-        for private in ["name", "database", "replica", "reset"] {
-            let mut partial = shared.reference();
-            match private {
-                "name" => partial.name = native.name.clone(),
-                "database" => partial.database = native.database.clone(),
-                "replica" => partial.context.replica_id = native.context.replica_id.clone(),
-                "reset" => partial.stats_reset = Some("private-reset".into()),
-                _ => unreachable!(),
-            }
-            assert!(file_reference_key(&partial).is_err(), "{private}");
-        }
         for change in
             ["path", "read-accounting", "write-accounting", "replica", "reset", "scope", "database", "operation"]
         {
             let mut different = native.clone();
             match change {
-                "path" => {
-                    different.name = "/private/other/data.db".into();
-                    different.name_token = Some(token("b"));
-                }
+                "path" => different.name = "/data/other/data.db".into(),
                 "read-accounting" => different.context.read = IoAccounting::CachePage,
                 "write-accounting" => different.context.write = IoAccounting::Unknown,
                 "replica" => different.context.replica_id = Some("native-replica-2".into()),

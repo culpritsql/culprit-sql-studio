@@ -64,7 +64,7 @@ impl<'a> AllocationEvidence<'a> {
         AllocationReading {
             origin: space.origin.clone(),
             name: space.name.clone(),
-            subject_key: culprit_model::shareable_stamped_name(&space.name, space.name_token.as_ref()),
+            subject_key: space.name.clone(),
             kind: space.kind,
             scope: space.scope,
             parts: space.parts.iter().map(|part| (part.name.clone(), part.bytes)).collect(),

@@ -14,7 +14,17 @@
         "provenance": {
           "engine": "mssql",
           "scan_id": "20261011T120001.000Z",
-          "database": null,
+          "database": {
+            "engine": "mssql",
+            "database": "culprit_demo",
+            "incarnation": null,
+            "location": {
+              "kind": "server",
+              "host": "agent.example",
+              "port": 14333,
+              "instance": null
+            }
+          },
           "taken_at": "2026-10-11T12:00:01Z"
         },
         "status": "collected",
@@ -41,7 +51,7 @@
             "cell": {
               "kind": "private",
               "identity": "database-name",
-              "value": "[redacted]"
+              "value": "culprit_demo"
             }
           },
           {
@@ -85,7 +95,17 @@
       "provenance": {
         "engine": "mssql",
         "scan_id": "20261011T120001.000Z",
-        "database": null,
+        "database": {
+          "engine": "mssql",
+          "database": "culprit_demo",
+          "incarnation": null,
+          "location": {
+            "kind": "server",
+            "host": "agent.example",
+            "port": 14333,
+            "instance": null
+          }
+        },
         "taken_at": "2026-10-11T12:00:01Z"
       },
       "status": "collected",
@@ -102,8 +122,8 @@
     "rows": [
       {
         "source": "mssql-agent-job-history",
-        "job_id": "[redacted]",
-        "observation_key": "[redacted]",
+        "job_id": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
+        "observation_key": "original-agent-history",
         "state": "failed",
         "occurred_at": null,
         "entry": {

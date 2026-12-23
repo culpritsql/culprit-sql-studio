@@ -16,11 +16,9 @@ use crate::{Finding, Report, ResolvedSnapshot, SnapshotDraft};
 const STILL_HIDDEN: &[(&str, &str, &str)] = &[
     ("deadlocks", "summary: \"…\"", "the engine's note about its counter is saved as text, without a recipe"),
     ("filtered-scan", "predicate", "a plan's condition can hold a value from the query"),
-    ("heavy-query", "object", "a plan reads a chunk of a Timescale table, which the scan's catalog doesn't hold"),
     ("plan-insights", "predicate", "a join's condition can hold a value from the query"),
     ("plan-warnings", "expression", "a plan's expression can hold a value from the query"),
     ("plan-warnings", "parameters", "a plan's parameters can hold values"),
-    ("replica-lag", "name", "the scan's catalog doesn't hold replication slots"),
 ];
 
 /// The findings of each demo scan and of the scan in each demo report, worded now.
@@ -55,13 +53,10 @@ fn is_listed(check: &str, lost: &str) -> bool {
 fn every_text_of_a_demo_finding_has_a_recipe_with_sorted_arguments() {
     let lost: Vec<_> = demos()
         .iter()
-        .flat_map(|(demo, report)| report.findings.iter().map(move |finding| (demo, report, finding)))
-        .flat_map(|(demo, report, finding)| {
-            let queries = report.snapshot.workload.iter().flat_map(|workload| &workload.queries);
-            let ids: BTreeSet<_> =
-                queries.flat_map(|query| query.plans.iter().map(|plan| &plan.id).chain([&query.id])).cloned().collect();
+        .flat_map(|(demo, report)| report.findings.iter().map(move |finding| (demo, finding)))
+        .flat_map(|(demo, finding)| {
             let messages = &finding.facts.base.messages;
-            let mut lost = unsorted_arguments(messages, |text| ids.contains(text));
+            let mut lost = unsorted_arguments(messages);
             lost.extend(without_a_recipe(&finding.base, messages));
             lost.retain(|lost| !is_listed(finding.check.as_str(), lost));
             lost.into_iter().map(move |lost| format!("{demo} {}: {lost}", finding.id))

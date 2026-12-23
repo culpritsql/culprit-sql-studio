@@ -1,7 +1,7 @@
 use culprit_check_kit::test_support::{ScanFixture, findings, profile::PROFILE};
 use culprit_model::{
     MeasurementScope, Profile,
-    deadlock::{DeadlockFix, DeadlockFixKind},
+    deadlock::{DeadlockFix, DeadlockFixKind, DeadlockFixMessages},
     finding::Finding,
     profile::ReportingProfile,
 };
@@ -23,7 +23,7 @@ fn latest_graph_and_dated_count_follow_known_instants_at_native_precision() {
         ],
         ..Default::default()
     };
-    let observed = cases(Some(&report), "2026-03-25T12:00:00Z", false);
+    let observed = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE);
     let [super::DeadlockCase::Pattern(group)] = observed.as_slice() else { panic!("expected one pattern") };
     assert_eq!(group.latest.at.as_deref(), Some(newest));
     assert_eq!((group.dated, group.undated), (3, 2));
@@ -48,7 +48,7 @@ fn deadlock_group_keys_distinguish_delimiters_and_the_unnamed_group() {
         ],
         ..Default::default()
     };
-    let keys = cases(Some(&report), "2026-03-25T12:00:00Z", false)
+    let keys = cases(Some(&report), "2026-03-25T12:00:00Z", &PROFILE)
         .into_iter()
         .map(|case| decision(case, "shop").subject_key)
         .collect::<std::collections::BTreeSet<_>>();
@@ -153,8 +153,9 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
         statement.number(7);
         Some(statement.build())
     };
-    let fix = |title: &str, runs: bool, kind| DeadlockFix {
-        title: title.into(),
+    let fix = |title: Message, runs: bool, kind| DeadlockFix {
+        title: title.render(),
+        messages: DeadlockFixMessages { title: Some(title), detail: None },
         sql: if runs { sql() } else { None },
         kind: Some(kind),
         ..Default::default()
@@ -166,10 +167,13 @@ fn a_fix_without_sql_offers_the_next_one_that_has_it() {
         (fix.summary.contains(" Or "), fix.sql.is_some())
     };
     use DeadlockFixKind::{ReadCommittedSnapshot, Retry, SameOrder, WriteLock};
-    let order = |runs| fix("Same order", runs, SameOrder);
+    let order = |runs| fix(message!("core.deadlock.fix.same_order.title"), runs, SameOrder);
     assert_eq!(offered(vec![order(false)]), (false, false));
-    assert_eq!(offered(vec![order(false), fix("Lock first", true, WriteLock)]), (true, true));
-    assert_eq!(offered(vec![order(false), fix("Lock first", false, WriteLock)]), (false, false));
-    assert_eq!(offered(vec![order(false), fix("Try again", true, Retry)]), (false, false));
-    assert_eq!(offered(vec![order(true), fix("Snapshot", true, ReadCommittedSnapshot)]), (false, true));
+    let lock_first = |runs| fix(message!("core.deadlock.fix.write_lock.title"), runs, WriteLock);
+    assert_eq!(offered(vec![order(false), lock_first(true)]), (true, true));
+    assert_eq!(offered(vec![order(false), lock_first(false)]), (false, false));
+    let try_again = fix(message!("core.deadlock.fix.retry.title"), true, Retry);
+    assert_eq!(offered(vec![order(false), try_again]), (false, false));
+    let snapshot = fix(message!("core.deadlock.fix.rcsi.title"), true, ReadCommittedSnapshot);
+    assert_eq!(offered(vec![order(true), snapshot]), (false, true));
 }

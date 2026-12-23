@@ -11,12 +11,9 @@ use culprit_check_kit::{
     storage::{STORAGE_MIN_OPERATIONS, same_storage_population, timed_storage_operation},
 };
 use culprit_model::{
-    CheckId, FileKind, Fix, MetricKey, Platform, RedactionStamps, ResetMarker, Result, SensitiveKind, Severity,
-    StorageFileGrouping, Unit,
+    CheckId, FileKind, Fix, MetricKey, Platform, ResetMarker, Result, Severity, StorageFileGrouping, Unit,
     finding::{Category, Confidence, DashboardSignalSlot, FindingFacts, Subject, SubjectKind},
-    format,
-    i18n::{Message, recipe},
-    key,
+    format, key,
     resources::{FileIo, FileReference, FileScope, FileWriteOperation},
     t,
 };
@@ -364,65 +361,6 @@ fn decision(case: SlowFiles) -> Decision<SlowFiles> {
     }
 }
 
-/// A stored finding may carry either the original references or the already
-/// projected ones. Bind the complete group before rewording any label or period.
-pub struct StorageEvidence<'a> {
-    pub files: &'a [FileIo],
-    pub database: &'a str,
-    /// When the scan ran: dates read relative to it.
-    pub taken_at: &'a str,
-    pub grouping: StorageFileGrouping,
-    pub stamps: &'a RedactionStamps,
-}
-
-/// What a shared copy says of a group of files, under the names the copy gives them.
-pub(crate) struct Published {
-    pub title: Message,
-    pub summary: Message,
-    pub subject_name: String,
-    pub files: Vec<FileReference>,
-}
-
-impl StorageEvidence<'_> {
-    pub(crate) fn published(&self, references: &[FileReference]) -> Option<Published> {
-        let stamps = self.stamps.lookup();
-        let database = stamps.mask(SensitiveKind::DatabaseName, self.database);
-        for group in slow_groups(self.files) {
-            if group.files.len() != references.len() {
-                continue;
-            }
-            let Some(projected) =
-                group.files.iter().map(|file| file.projected(self.database, &stamps)).collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            let public: Vec<_> = projected.iter().map(FileIo::reference).collect();
-            if public != references
-                && group.files.iter().zip(references).any(|(file, expected)| &file.reference() != expected)
-            {
-                continue;
-            }
-            let words = || {
-                observation_words(
-                    &file_label(self.grouping, &projected),
-                    group.operation(),
-                    group.avg_ms(),
-                    group.ops,
-                    group.avg_bytes().filter(|_| !group.write && group.bulk()),
-                    Counted { files: &projected, database: &database, taken_at: self.taken_at },
-                )
-            };
-            return Some(Published {
-                title: recipe(|| words().title),
-                summary: recipe(|| words().summary),
-                subject_name: words().subject_name.unwrap_or_default(),
-                files: public,
-            });
-        }
-        None
-    }
-}
-
 /// Where a group's counters come from: its files, the selected database and when the scan ran.
 struct Counted<'a> {
     files: &'a [FileIo],
@@ -535,13 +473,16 @@ fn words(slow: &SlowFiles) -> Words {
     words
 }
 
+fn file_names(files: &[FileIo]) -> String {
+    files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
 fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
     let number = |value, unit, key| MetricEvidence { key, value: MetricValue::Number { value, unit } };
-    let text = |value, key| MetricEvidence { key, value: MetricValue::Text(value) };
     let mut metrics = vec![
         number(slow.avg_ms, Unit::Ms, None),
         number(slow.ops, Unit::Count, None),
-        text(slow.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join(", "), None),
+        MetricEvidence { key: None, value: MetricValue::Name(file_names(&slow.files)) },
     ];
     if let Some(bytes) = slow.avg_bytes.filter(|_| slow.operation == Operation::Read) {
         metrics.push(number(
@@ -551,10 +492,10 @@ fn metric_evidence(slow: &SlowFiles) -> Vec<MetricEvidence> {
         ));
     }
     for _ in slow.files.iter().filter(|file| file.has_recorded_details()) {
-        metrics.push(text(
-            String::new(),
-            Some(MetricKey::parse(key!("check.slow_storage.metric.native_file")).expect("declared metric key")),
-        ));
+        metrics.push(MetricEvidence {
+            key: Some(MetricKey::parse(key!("check.slow_storage.metric.native_file")).expect("declared metric key")),
+            value: MetricValue::Text(String::new()),
+        });
     }
     metrics
 }

@@ -407,7 +407,7 @@ async fn unconfirmed_native_shutdown_cannot_publish_any_population() {
 
 #[tokio::test]
 async fn redacted_verification_preserves_selected_finding_links_and_withholds_unknown_selectors() {
-    use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
+    use culprit_workspace::presentation::disclosure;
 
     let (_home, workspace, state) = workspace(snapshots(), SourceShutdown::Quiescent);
     let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
@@ -422,11 +422,9 @@ async fn redacted_verification_preserves_selected_finding_links_and_withholds_un
         .findings
         .iter()
         .zip(&published.findings)
-        .find(|(finding, _)| finding_id_embeds_identity(finding))
-        .expect("the selected scan has a finding on a named object");
-    assert_ne!(original.id, public.id);
-    let (_, token) = public.id.split_once(':').unwrap();
-    assert!(culprit_model::RedactionToken::parse(token).is_ok());
+        .find(|(finding, _)| finding.subject.kind == culprit_model::finding::SubjectKind::Table)
+        .expect("the selected scan has a finding on a table");
+    assert_eq!(original.id, public.id);
 
     let unknown = "fixture.owner:private-unknown-selector";
     let targets = [public.id.to_string(), unknown.into()];
@@ -438,14 +436,13 @@ async fn redacted_verification_preserves_selected_finding_links_and_withholds_un
     assert_eq!(verified.findings[1].status, VerifyStatus::Unknown);
     assert_eq!(verified.findings[1].id, "[unknown]");
     let json = serde_json::to_string(&verified).unwrap();
-    assert!(!json.contains(original.id.as_str()));
     assert!(!json.contains(unknown));
     assert_eq!(state.acquisitions.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
-async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline() {
-    use culprit_workspace::presentation::{disclosure, mask::finding_id_embeds_identity};
+async fn a_verification_names_the_scan_and_the_finding_of_a_baseline_saved_without_stamps() {
+    use culprit_workspace::presentation::disclosure;
 
     let (_home, workspace, _) = workspace(snapshots(), SourceShutdown::Quiescent);
     let reports = crate::observed::run(&workspace, ProviderReadKind::Scan, async |operation| {
@@ -458,19 +455,17 @@ async fn fresh_scan_does_not_confer_its_key_on_an_unowned_verification_baseline(
     culprit_workspace::reports::save(&path, selected).unwrap();
     let detached = workspace.reports().at("shop", &selected.snapshot.id).unwrap();
     assert!(detached.snapshot.redaction_stamps.is_none());
-    let index = detached.findings.iter().position(finding_id_embeds_identity).unwrap();
     let published =
         disclosure::report(&culprit_workspace::resolve_report(&detached, workspace.roster()).unwrap()).unwrap();
-    let alias = published.findings[index].id.to_string();
-    assert!(alias.contains(culprit_model::REDACTED_PLACEHOLDER));
+    let finding = published.findings[0].id.to_string();
     let options = culprit_workspace::VerifyOptions {
         report_id: Some(&selected.snapshot.id),
-        finding_ids: std::slice::from_ref(&alias),
+        finding_ids: std::slice::from_ref(&finding),
     };
     let verified = workspace.verify_redacted("shop", options).await.unwrap();
-    assert_eq!(verified.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(verified.before_report_id.as_deref(), Some(selected.snapshot.id.as_str()));
     assert_eq!(verified.findings[0].status, VerifyStatus::StillPresent);
-    assert_eq!(verified.findings[0].id, alias);
+    assert_eq!(verified.findings[0].id, finding);
 }
 
 #[tokio::test]

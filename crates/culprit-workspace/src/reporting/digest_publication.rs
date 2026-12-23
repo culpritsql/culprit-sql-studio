@@ -19,23 +19,17 @@ fn invalid() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
 
-/// An earlier digest can identify an existing private subject only by a matching scoped token.
-/// Repeated placeholders have no identity, even when both scans happen to assign the same ordinal.
+/// Join each finding of an earlier digest with the same finding of this scan. Two rows with one ID can't be told apart,
+/// so such a digest is refused.
 pub(super) fn resolve_prior_ids(
     previous: &mut Digest,
     report: &Report,
     published: &culprit_core::SnapshotDraft,
 ) -> Result<()> {
-    if report.snapshot.redaction_stamps.is_none() {
-        previous.identity = None;
-        return Ok(());
-    }
     if !published.digest_comparison(previous).allows_comparison() {
         return Ok(());
     }
-    // Resolve only within the named check. Submitted selectors can compare with
-    // issued stamps but cannot cause a new stamp to be computed.
-    let masker = IdentityMasker::for_report(report);
+    // Resolve only within the named check.
     let mut by_check = BTreeMap::<_, Vec<_>>::new();
     let mut originals = BTreeSet::new();
     for finding in &report.findings {
@@ -45,10 +39,10 @@ pub(super) fn resolve_prior_ids(
     let mut resolved = BTreeSet::new();
     for row in &mut previous.findings {
         let eligible = by_check.get(row.check.as_str()).into_iter().flatten().copied();
-        if let Some((_, current)) = unique_finding_match(eligible, &row.id, false, &masker) {
+        if let Some((_, current)) = unique_finding_match(eligible, &row.id) {
             row.id = current.id.to_string();
         } else if originals.contains(row.id.as_str()) {
-            // A submitted raw subject or mismatched check must never join a current finding.
+            // A finding of another check must never join a current finding.
             return Err(invalid());
         }
         if !resolved.insert(row.id.as_str()) {

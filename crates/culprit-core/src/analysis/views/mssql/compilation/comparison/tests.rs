@@ -356,7 +356,7 @@ fn compact_baselines_have_independent_count_and_serialized_byte_limits_without_s
 }
 
 #[test]
-fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_namespace_or_baseline_location() {
+fn a_shared_comparison_keeps_its_counts_and_its_servers_and_hides_the_statement() {
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -391,10 +391,9 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         crate::redact::redact_snapshot_in(&crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap()).unwrap()
     };
     let json = serde_json::to_string(&shared).unwrap();
-    for secret in
-        ["private-host.invalid", "native-logical-database", "private-prior-report", "query compilation fixture"]
+    for name in ["private-host.invalid", "native-logical-database", "private-prior-report", "query compilation fixture"]
     {
-        assert!(!json.contains(secret), "{secret}");
+        assert!(json.contains(name), "{name}");
     }
     let current = crate::facts::mssql::query_compilation(&shared).unwrap();
     let previous = shared.mssql().unwrap().compilations_before.as_ref().unwrap();

@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn error_log_and_session_memory_visit_and_redact_identities() {
+    fn shared_error_logs_and_session_memory_name_the_server_they_come_from() {
         let resource = SharedResourceIdentity {
             engine: crate::ID,
             kind: SharedResourceKind::Instance,
@@ -221,15 +221,10 @@ mod tests {
             visit_error_log(&error_log, visit);
             visit_session_memory(&session_memory, visit);
         });
+        let named = session_memory.resource.clone();
         redact_error_log(&mut error_log, &stamps.lookup());
         assert!(redact_session_memory(&mut session_memory, &stamps.lookup(), str::to_owned));
-        assert_eq!(error_log.resource.as_ref(), Some(&session_memory.resource));
-        let wire = format!(
-            "{} {}",
-            serde_json::to_string(&error_log).unwrap(),
-            serde_json::to_string(&session_memory).unwrap()
-        );
-        assert!(!wire.contains("mysql-cluster-private"));
-        assert!(!wire.contains("mysql-host-private"));
+        assert_eq!(error_log.resource.as_ref(), Some(&named));
+        assert_eq!(session_memory.resource, named);
     }
 }

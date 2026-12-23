@@ -223,7 +223,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
-    assert!(!serialized.to_string().to_ascii_lowercase().contains("new-private"));
+    assert!(!serialized.to_string().contains("NEW-PRIVATE-statement-value"));
     let query = shared.queries().iter().find(|query| query.id == query_id).unwrap();
     assert!(query.native_identity.is_none() && query.native_plan_identity.is_none());
     assert!(query.plans.iter().all(|plan| plan.native_identity.is_none()));
@@ -237,7 +237,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     let shared_read = &pressure.native.grants[0];
     assert!(shared_read.is_valid());
     assert!(shared_read.capture.revision.is_none());
-    assert!(shared_read.capture.observation_id.starts_with("redacted-"));
+    assert_eq!(shared_read.capture.observation_id, read.capture.observation_id);
     assert_eq!(shared_read.observations[0].context, read.observations[0].context);
     assert_eq!(shared_read.observations[0].total_grant_kibibytes, Some(Counter::new(9_007_199_254_740_993)));
     assert_eq!(shared_read.observations[1].statement, read.observations[1].statement);
@@ -326,31 +326,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
 }
 
 #[test]
-fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordinary_original() {
-    let original = crate::telemetry::activity_frame::tests::idle_connection();
-    let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
-    assert!(shared.is_valid());
-    assert_eq!(shared.key, original.key);
-    assert_eq!(shared.scope, original.scope);
-    assert_eq!(shared.session_counters, original.session_counters);
-    let native = |row: &ActivityObservation| {
-        let Some(SessionNativeContext::Mssql(native)) = row.session_context.as_deref().unwrap().native.as_deref()
-        else {
-            unreachable!()
-        };
-        native.clone()
-    };
-    assert!(native(&original).idle_connection.is_some());
-    assert!(native(&shared).idle_connection.is_none());
-    assert_eq!(native(&shared).request_connection_id, None);
-    let before = serde_json::to_value(&shared).unwrap();
-    redact_activity_context_for_sharing(&mut shared, &culprit_model::RedactionStamps::default().lookup());
-    assert_eq!(serde_json::to_value(&shared).unwrap(), before);
-}
-
-#[test]
-fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdrawn() {
+fn a_shared_session_names_its_database_and_its_client() {
     let mut original = crate::telemetry::activity_frame::tests::idle_connection();
     let database = "private-session-database";
     original.database = Some(database.into());
@@ -362,25 +338,9 @@ fn session_database_and_activity_share_one_stamp_while_client_claims_are_withdra
     native.session_database_name = Some(database.into());
     assert!(original.is_valid());
 
-    let stamps = crate::redact::visit::test_stamps::stamps_for(|visit| {
-        crate::redact::visit::visit_activity_context(&original, visit);
-    });
     let mut shared = original.clone();
-    redact_activity_context_for_sharing(&mut shared, &stamps.lookup());
-    assert!(shared.is_valid());
-    let session = shared.session_context.as_deref().unwrap();
-    assert!(session.client_library.is_none() && session.client_process_id.is_none());
-    let Some(SessionNativeContext::Mssql(native)) = session.native.as_deref() else { panic!() };
-    assert_eq!(native.session_database_id.as_deref(), Some("7"));
-    assert_eq!(shared.database, native.session_database_name);
-    assert!(culprit_model::RedactionToken::parse(shared.database.as_deref().unwrap()).is_ok());
-    let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("private-"));
-    assert_eq!(original.database.as_deref(), Some(database));
-    assert!(serde_json::to_string(&original).unwrap().contains("private-client-library"));
-    let mut reopened: ActivityObservation = serde_json::from_str(&wire).unwrap();
-    redact_activity_context_for_sharing(&mut reopened, &culprit_model::StampLookup::shared());
-    assert_eq!(reopened, shared);
+    redact_activity_context_for_sharing(&mut shared, &culprit_model::StampLookup::unstamped());
+    assert_eq!(shared, original);
 }
 
 #[test]

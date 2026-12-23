@@ -393,7 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_uses_saved_finding_links_only_for_the_selected_owner() {
-        use culprit_model::{AuthKind, REDACTED_PLACEHOLDER, SensitiveKind};
+        use culprit_model::AuthKind;
         use culprit_workspace::{NewConnection, reports, secrets::Memory};
         use std::{path::Path, sync::Arc};
 
@@ -417,8 +417,7 @@ mod tests {
         let out = Out::new(Format::Json);
         let mut source = ws.require_local_saved_report(name).unwrap();
         let saved = from_connection(&ws, &args, &out, &mut source).await.unwrap();
-        let masker = source.identity_masker().unwrap();
-        assert_eq!(saved.database, masker.mask(SensitiveKind::DatabaseName, &report.snapshot.server.database));
+        assert_eq!(saved.database, report.snapshot.server.database);
         let current = source.report().unwrap().unwrap();
         let admitted = culprit_workspace::resolve_report(&current, ws.roster()).unwrap();
         let published = culprit_workspace::presentation::disclosure::report(&admitted).unwrap();
@@ -428,12 +427,7 @@ mod tests {
             assert!(published.findings.iter().any(|finding| finding.id == link), "{link}");
         }
 
-        // Neither the file's connection name nor a copy placed in the saved directory proves ownership.
-        let detached = from_file(&ws, fixture).unwrap();
-        assert_eq!(detached.database, REDACTED_PLACEHOLDER);
-        reports::save(&ws.reports().directory(name).unwrap(), &report).unwrap();
-        let unowned = from_connection(&ws, &args, &out, &mut source).await.unwrap();
-        assert_eq!(unowned.database, REDACTED_PLACEHOLDER);
+        assert_eq!(from_file(&ws, fixture).unwrap().database, report.snapshot.server.database);
     }
 
     #[test]

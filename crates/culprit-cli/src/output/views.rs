@@ -673,7 +673,7 @@ mod tests {
     use culprit_model::plan::{InsightArea, InsightDraft, PlanInsights, PlanRuleId, SqlIdent};
 
     #[test]
-    fn cli_plan_json_preserves_safe_names_and_presents_typed_sql_without_private_qualifiers() {
+    fn cli_plan_json_keeps_names_and_presents_typed_sql() {
         let roster = culprit_portable_roster::builtin_roster();
         let source = culprit_workspace::plan_io::read(
             r#"{"Plan":{"Node Type":"Seq Scan","Schema":"shop","Relation Name":"orders","Total Cost":12.5}}"#,
@@ -700,10 +700,10 @@ mod tests {
         project_insights(&mut found, policy).unwrap();
         let view = culprit_portable_roster::PlanView::open(&published, owner).unwrap();
         let value = plan_json(view, &found).unwrap();
-        assert!(!value.to_string().contains("CANARY"), "{value}");
+        assert!(!value.to_string().contains("CANARY_ALIAS"), "{value}");
         assert_eq!(value["root"]["object"], "shop.orders");
         assert!(value["root"]["index"].is_null());
         let sql = value["insights"]["items"][0]["fix_sql"].as_str().unwrap();
-        assert!(sql.contains("shop.orders") && sql.contains("customer_id"), "{sql}");
+        assert!(sql.contains(r#""CANARY_CATALOG".shop.orders (customer_id)"#), "{sql}");
     }
 }

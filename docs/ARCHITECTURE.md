@@ -979,7 +979,7 @@ and the current-memory telemetry profile reuse its context, row decoding, genera
 A request with unresolved generation or database ownership cannot acquire a database scope. Current SQL remains
 context rather than proof of the granting statement; native Resource Governor identifiers never imply an Azure
 elastic-pool owner. Default scans skip this reader. Provisional results require final identity checks and confirmed
-shutdown, and snapshot sharing strips client labels without changing retained native counters.
+shutdown, and a shared snapshot keeps client labels and native counters.
 
 [The memory failure reader](../crates/engines/mssql/knowledge/src/memory_failures/read.rs) is the single bounded native OOM decoder for scans and explicit shared-resource
 collection. Only documented Azure SQL Database/Managed Instance products are admitted; boxed SQL Server and default
@@ -1343,17 +1343,18 @@ MCP returns focused views. Reports and digests evaluate the admitted original ev
 Redaction projects that result for the reader. A projection cannot rerun checks, change severity or add
 an unredacted collection or recorded event to a shared replay.
 
-Sharing masks SQL literals, database names, physical paths, endpoint details and retained measurement and baseline
-identities. Redaction version 2 uses the admitted engine's grammar to scan statements. A schema, relation, index or
-column name can survive in an identifier position. The engine's qualification rules decide how much of a name is safe
-to keep. A database occupying a schema slot is still private. Unsupported or incomplete input must fail closed.
+Sharing hides the values of the user's tables: literals and parameters in statements and plans, predicates, histogram
+bounds, partition keys, lock keys and the text of an engine's errors. It shows every name, login, application, host,
+session, path and known setting, since a reader needs them to find what is at fault. Redaction version 2 uses the admitted
+engine's grammar to scan statements. Unsupported or incomplete input must fail closed.
 
 A shared finding keeps its title, summary, fix and steps. A check's words run once more under the
 [recorder](../crates/culprit-model/src/i18n/recording.rs), so each text has a recipe: a catalog message and its typed
 arguments. The [masker](../crates/culprit-checks/src/finding_names/text.rs) reads the recipe, never the finished
-sentence. Fixed words and measurements stay. A name stays when the scan, the engine, the shared fix or the shared
-statement holds it. Any other argument becomes "…". A text without a recipe, or with one that says something else, is
-withheld whole. So write a finding's text with catalog messages, and pass a measurement as a number.
+sentence. Fixed words and measurements stay. An argument stays when its role names something, as
+[the list of roles](../crates/culprit-check-kit/src/recipes.rs) says. Any other argument becomes "…". A text without a
+recipe, or with one that says something else, is withheld whole. So write a finding's text with catalog messages, pass
+a measurement as a number, and add the role of a new kind of name to the list.
 
 [Workspace redaction](../crates/culprit-workspace/src/redaction_ingress.rs) loads a key at an explicit
 intake boundary. Opening an existing workspace cannot create or replace its key. A scan, a saved digest

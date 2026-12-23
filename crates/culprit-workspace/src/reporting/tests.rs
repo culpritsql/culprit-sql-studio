@@ -101,7 +101,7 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let secrets = digest_secrets(&paths);
-    let (path, mut report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
+    let (path, report) = save(&paths, "2026-11-01T11:00:00Z", Some(NativeIdentity::new("7")));
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let service = report_reader(&paths, &store, &roster, Some(&secrets));
@@ -114,17 +114,7 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
         .digest(crate::DigestOptions { name: Some("shop"), report: Some(&path), since: None, top: 5, top_queries: 5 })
         .unwrap();
     assert_eq!(explicit.taken_at, report.snapshot.taken_at);
-    // The test file carries a deliberately unrelated key. Derive the expected selector from this
-    // workspace and directory, independently of any identity metadata supplied by the file.
-    let ingress =
-        RedactionIngress::for_detached_digest(&paths.config, secrets.as_ref(), path.parent().unwrap()).unwrap();
-    crate::redaction_ingress::detach_snapshot(&mut report.snapshot);
-    crate::redaction_ingress::stamp_snapshot_with(&mut report.snapshot, &ingress);
-    let checked = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
-    let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
-    let selected = explicit.measurement.unwrap().population;
-    assert_eq!(selected, shared.workload.unwrap().population);
-    assert!(culprit_model::RedactionToken::parse(&selected.unwrap().id).is_ok());
+    assert_eq!(explicit.measurement.unwrap().population, report.snapshot.workload.unwrap().population);
     assert!(explicit.since.is_none());
 }
 
@@ -231,12 +221,11 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
             assert_eq!(replay["since"][group], serde_json::json!([]), "{group}");
         }
     }
-    let mut raw = current.clone();
-    let row = raw["findings"].as_array_mut().unwrap().iter_mut().find(|row| row["check"] == "hot-updates").unwrap();
-    assert!(row["id"].as_str().unwrap().starts_with("hot-updates:redacted-"));
-    row["id"] = "hot-updates:archive.wide".into();
-    let refusal = compare(&raw).unwrap_err();
-    assert!(!serde_json::to_string(&refusal).unwrap().contains("archive.wide"));
+    // A row that names the finding of another check can't stand for it.
+    let mut other = current.clone();
+    let row = other["findings"].as_array_mut().unwrap().iter_mut().find(|row| row["check"] == "hot-updates").unwrap();
+    row["check"] = "table-bloat".into();
+    assert_eq!(compare(&other).unwrap_err().code, culprit_model::error::ErrorCode::InvalidInput);
 
     let marker = "PRIVATE_imported_digest_input";
     let mut hostile = current.clone();
@@ -261,7 +250,7 @@ fn public_digest_replays_only_scoped_selectors_and_never_renders_imported_fields
 }
 
 #[test]
-fn digest_masks_database_qualifiers_and_keeps_each_index_and_query_link() {
+fn digest_keeps_each_index_and_query_link_with_and_without_a_key() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());
     let secrets = digest_secrets(&paths);
@@ -283,17 +272,8 @@ fn digest_masks_database_qualifiers_and_keeps_each_index_and_query_link() {
         let advice = digest.index_advice.as_ref().unwrap();
         let row = advice.drop.iter().find(|row| row.kind == "duplicate").expect("duplicate index");
         let target = row.finding.as_deref().unwrap();
-        let alias = target.strip_prefix("duplicate-index:").unwrap();
         assert!(ids.contains(target));
         assert!(row.table.ends_with(".orders") || row.table.ends_with(".products"), "{}", row.table);
-        if key.is_some() {
-            assert!(culprit_model::RedactionToken::parse(alias).is_ok(), "{alias}");
-        } else {
-            assert!(alias.starts_with(culprit_model::REDACTED_PLACEHOLDER), "{alias}");
-        }
-        let wire = serde_json::to_string(&digest).unwrap();
-        assert!(!wire.contains("shop."));
-        assert!(!wire.contains("`shop`."));
     }
 }
 

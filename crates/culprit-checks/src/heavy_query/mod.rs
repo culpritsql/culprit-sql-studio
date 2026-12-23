@@ -56,7 +56,6 @@ use culprit_check_kit::index_findings::plan_target_in;
 use culprit_check_kit::predicate_columns::predicate_columns;
 use fix::*;
 use idle::NOTHING_READS;
-pub(crate) use idle::is_waiting_call;
 use rewrite::narrowing_above;
 use shape::calls;
 

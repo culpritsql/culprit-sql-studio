@@ -179,12 +179,12 @@ fn verification_fixture() -> Verification {
 
 #[cfg(test)]
 #[test]
-fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
+fn verify_json_names_its_scans_and_withholds_untrusted_words_unless_no_redact() {
     let mut disclosed = verification_fixture();
     let masker = culprit_workspace::presentation::mask::IdentityMasker::unstamped();
     culprit_workspace::presentation::disclosure::redact_verification(&mut disclosed, None, &masker);
-    assert_eq!(disclosed.before_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
-    assert_eq!(disclosed.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+    assert_eq!(disclosed.before_report_id.as_deref(), Some("canary-before-report-id"));
+    assert_eq!(disclosed.after_report_id.as_deref(), Some("canary-after-report-id"));
     assert_eq!(disclosed.findings[0].id, "[unknown]");
     assert_eq!(disclosed.before_taken_at, "…");
     assert_eq!(disclosed.after_taken_at, "2026-10-11T14:00:00Z");
@@ -194,8 +194,6 @@ fn verify_json_redacts_report_and_finding_ids_unless_no_redact() {
     }
     assert!(!redacted_args.redact(Format::Text));
     let json = serde_json::to_string(&disclosed).unwrap();
-    assert!(!json.contains("canary-before-report-id"), "{json}");
-    assert!(!json.contains("canary-after-report-id"), "{json}");
     assert!(!json.contains("CANARY_FIXED_TITLE"), "{json}");
     assert!(!json.contains("CANARY_BAD_BEFORE_TIME"), "{json}");
 

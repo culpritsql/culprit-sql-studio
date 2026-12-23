@@ -78,7 +78,7 @@ fn advice_steps_back_when_the_statement_doesnt_need_it() {
             impact: 0.5,
             fixed_weight: false,
             nodes: vec![1],
-            title: "Reads all of it".into(),
+            title: said("Reads all of it"),
             detail: said(""),
             fix: said("Add an index."),
             fix_sql: Some(statement.build()),

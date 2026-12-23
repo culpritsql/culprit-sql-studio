@@ -922,7 +922,7 @@ impl CulpritMcp {
                 let (connection, request) = input.checked(EventsArgs::cloud_metrics)?;
                 let route = self.start_agent_read(&connections, &connection)?;
                 let metrics = route.read.cloud_metrics(&request).await;
-                route.timeline(metrics, view::cloud)
+                route.timeline(metrics, |signals, policy, _| view::cloud(signals, policy))
             }),
             Online::Live => tool_task(move || async move {
                 let args: ConnectionArgs = input.decode()?;

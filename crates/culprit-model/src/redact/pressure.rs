@@ -3,7 +3,7 @@ use super::DetachedLabels;
 use crate::i18n::Message;
 use crate::resources::{FileIo, Pressure, Signal, signal_id};
 use crate::waits::SignalScope;
-use crate::{MeasurementScope, REDACTED_PLACEHOLDER, SensitiveKind, StampLookup};
+use crate::{MeasurementScope, SensitiveKind, StampLookup};
 
 impl Pressure {
     /// Enumerate untrusted identities before a workspace stamps the snapshot.
@@ -40,7 +40,6 @@ impl Pressure {
     ) -> PressureLabels<'a, 's> {
         let mut labels = PressureLabels { selected, lookup, detached: DetachedLabels::default() };
         if let Some(transaction) = &mut self.oldest_transaction {
-            transaction.program = None;
             transaction.session = labels.distinct(transaction.holder.sensitive_kind(), &transaction.session);
             labels.database(&mut transaction.database);
         }
@@ -76,7 +75,7 @@ impl Signal {
         {
             self.label_message = message;
         } else {
-            super::redact_message_with(&mut self.label_message, &mut |_, _| REDACTED_PLACEHOLDER.to_owned());
+            super::redact_scoped_message(&mut self.label_message, lookup);
         }
         if self.label_message.is_translatable() {
             self.label = self.label_message.render();
@@ -120,25 +119,5 @@ impl PressureLabels<'_, '_> {
                 self.distinct(kind, raw)
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Pressure, SensitiveKind};
-    use crate::{RedactionStamps, RedactionToken};
-
-    #[test]
-    fn attached_evidence_shares_the_selected_database_token_and_distinguishes_foreign_names() {
-        let kind = SensitiveKind::DatabaseName;
-        let token = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
-        let stamps = RedactionStamps::from_entries([((kind, "Selected".into()), token.clone())].into());
-        let lookup = stamps.lookup();
-        let mut labels = Pressure::default().redact_labels("Selected", &lookup, |_, _| None);
-        assert_eq!(labels.distinct(kind, "SELECTED"), token.as_str());
-        let first = labels.distinct(kind, "foreign");
-        assert_ne!(first, token.as_str());
-        assert_ne!(first, labels.distinct(kind, "other"));
-        assert_eq!(first, labels.distinct(kind, "foreign"));
     }
 }

@@ -87,24 +87,19 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
 }
 
 #[test]
-fn redacted_task_space_withholds_client_and_masks_identities_while_keeping_bounds_and_statement_shape() {
+fn shared_task_space_names_the_client_and_its_request_and_withholds_the_value() {
     let (context, prefix) = long_current_request();
     let value = entry(&explanation(Some(context.clone())), redacted_policy());
     let current = &value["current_request"];
-    assert!(current["client"].is_null());
+    assert_eq!(current["client"], json!(context.client));
     assert_eq!(current["request_check_bounds"], json!({"from":context.observed_from,"until":context.observed_until}));
     assert_eq!(current["statement"]["preview"], prefix);
     assert_eq!(current["statement"]["preview_truncated"], true);
     let encoded = value.to_string();
-    for secret in [
-        "reported-client",
-        "original-login",
-        "original-request",
-        "original-task-reference",
-        "current-mcp-secret-canary",
-    ] {
-        assert!(!encoded.contains(secret), "redacted task_space leaked `{secret}`");
+    for name in ["original-login", "original-request"] {
+        assert!(encoded.contains(name), "redacted task_space hides `{name}`");
     }
+    assert!(!encoded.contains("current-mcp-secret-canary"), "{encoded}");
 }
 
 #[test]
@@ -156,5 +151,5 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
     let redacted =
         crate::presentation::waits::wire::render_redacted_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(redacted["entries"][0], entry(&report.sections.task_space().unwrap().entries[0], redacted_policy()));
-    assert!(!redacted.to_string().contains("reported-client"));
+    assert!(redacted.to_string().contains("reported-client"));
 }

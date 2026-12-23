@@ -334,8 +334,8 @@ fn native_failure_snapshots_require_a_single_unambiguous_source_envelope() {
 }
 
 #[test]
-fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_observation() {
-    const PRIVATE: &str = "private-failure-reader-01";
+fn a_shared_failure_read_names_the_same_source_as_its_observation() {
+    const READER: &str = "failure-reader-01";
     let roster = culprit_portable_roster::builtin_roster();
     let cases = [
         (include_str!("../../../../../../fixtures/mysql-demo.json"), mysql_evidence(vec![])),
@@ -344,9 +344,9 @@ fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_o
     ];
     for (fixture, mut fact) in cases {
         match &mut fact {
-            EngineFact::Mysql(MysqlFact::ErrorLog(read)) => read.source = PRIVATE.into(),
-            EngineFact::Postgres(PostgresFact::LogFailures(read)) => read.source = PRIVATE.into(),
-            EngineFact::Mssql(MssqlFact::ExtendedEvents(read)) => read.source = PRIVATE.into(),
+            EngineFact::Mysql(MysqlFact::ErrorLog(read)) => read.source = READER.into(),
+            EngineFact::Postgres(PostgresFact::LogFailures(read)) => read.source = READER.into(),
+            EngineFact::Mssql(MssqlFact::ExtendedEvents(read)) => read.source = READER.into(),
             _ => panic!("a native failure fixture must be a failure read"),
         }
         assert!(fact.is_valid_native_failures_read());
@@ -358,9 +358,8 @@ fn sharing_projects_native_failure_sources_through_the_same_label_as_the_outer_o
         let retained = shared.native_failures_fact().unwrap().unwrap();
         assert!(retained.is_valid_native_failures_read());
         let label = primary_source(retained).unwrap();
-        assert_ne!(label, PRIVATE);
+        assert_eq!(label, READER);
         assert!(shared.observations.iter().any(|row| row.source == label && row.body.engine_fact() == Some(retained)));
-        assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
         assert_eq!(original.native_failures_fact().unwrap(), Some(&fact));
     }
 }

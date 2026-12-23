@@ -88,8 +88,8 @@ pub(super) fn captured_with(
             "chains_available": available_chains, "chains_presented": chains.len(),
             "chains_omitted": available_chains.saturating_sub(chains.len()), "chains": chains,
         },
-        "original": input(analysis.original(), policy, masker)?,
-        "followup": input(analysis.followup(), policy, masker)?,
+        "original": input(analysis.original())?,
+        "followup": input(analysis.followup())?,
         "local_verification_bytes": analysis.bytes_read(),
     }))
 }
@@ -228,12 +228,12 @@ fn redacted_metadata_queue(report: &MetadataQueueReport, policy: SqlDisclosure, 
     })
 }
 
-fn input(read: &LocalActivityRead, policy: Option<SqlDisclosure>, masker: &IdentityMasker<'_>) -> Result<Value> {
+fn input(read: &LocalActivityRead) -> Result<Value> {
     let source = read.source();
     let native = source.observation.activity().ok_or_else(|| DeliveryProblem::Integrity.error())?;
     let context = source.activity_read_context()?;
     Ok(json!({
-        "reference": reference(read, "capture", policy, masker),
+        "reference": reference(read, "capture"),
         "native_read_bounds": {"from":native.observed_from,"until":native.observed_until},
         "native_observed_at":native.at, "scope":native.scope,
         "database_writable":native.database_writable,
@@ -275,7 +275,7 @@ fn chain_value(
         None => chain.advice.clone(),
     };
     Ok(json!({
-        "reference":reference(read, &chain.tree.key, policy, masker), "head_kind":chain.head_kind,
+        "reference":reference(read, &chain.tree.key), "head_kind":chain.head_kind,
         "headline":headline, "advice":advice, "waiters":chain.waiters,
         "longest_wait_ms":chain.longest_wait_ms, "head_ms":chain.head_ms,
         "transaction_ms":chain.transaction_ms, "wait_type":chain.wait_type,
@@ -326,7 +326,7 @@ fn node_value(
         None => node.context.as_ref().map(|context| context.state.clone()),
     };
     Ok(json!({
-        "reference":reference(read, &node.key, policy, masker), "parent":parent.map(|parent|reference(read, parent, policy, masker)),
+        "reference":reference(read, &node.key), "parent":parent.map(|parent|reference(read, parent)),
         "session":session, "owner":owner, "lock":lock, "waits_for":waits_for,
         "context_available":node.context.is_some(),
         "participant_context":participant,
@@ -337,20 +337,13 @@ fn node_value(
     }))
 }
 
-fn reference(
-    read: &LocalActivityRead,
-    key: &str,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> String {
+fn reference(read: &LocalActivityRead, key: &str) -> String {
     let capture = read.capture();
-    let raw = format!(
-        "local-blocking:{}:{}:{}:{key}",
-        capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
-    );
-    if policy.is_some_and(|policy| !policy.allows_original()) {
-        masker.mask(SensitiveKind::NativeIdentity, &raw)
-    } else {
-        digest(raw.as_bytes())
-    }
+    digest(
+        format!(
+            "local-blocking:{}:{}:{}:{key}",
+            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+        )
+        .as_bytes(),
+    )
 }

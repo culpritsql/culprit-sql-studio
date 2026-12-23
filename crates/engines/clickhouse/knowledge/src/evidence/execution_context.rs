@@ -124,8 +124,8 @@ impl ClickHouseReplicationTask {
         };
         culprit_model::message!(
             "provider.clickhouse.postpone.task",
-            task = MessageValue::private_engine_text(&self.task_type),
-            entry = MessageValue::private_engine_text(&self.node_name),
+            task = self.task_type.as_str(),
+            entry = self.node_name.as_str(),
             count = MessageValue::Count(self.num_postponed as f64),
             reason = reason
         )

@@ -218,7 +218,7 @@ fn malformed_truncated_version_unknown_and_budget_limited_xel_inputs_preserve_ex
 }
 
 #[test]
-fn binary_xel_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
+fn a_key_lookup_deadlock_in_an_xel_file_names_its_database_in_the_fix() {
     use crate::plan::test_support::deadlocks::KEY_LOOKUP_XDL;
 
     let canary_db = "canary_xel_secret_db";
@@ -257,16 +257,12 @@ fn binary_xel_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() 
         .expect("key-lookup .xel deadlock produces RCSI fix");
     let sql = rcsi.sql.as_ref().expect("RCSI fix carries AdviceSql");
     let expected_rcsi = format!(
-        "{}{}{}",
+        "{}[{canary_db}]{}",
         crate::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
         crate::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
     for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
         let rendered = sql.render(disclosure, crate::profile::PLAN.dialect, &crate::GRAMMAR).unwrap();
         assert_eq!(rendered, expected_rcsi);
-        assert!(!rendered.contains(canary_db), "rendered .xel RCSI fix leaked canary db: {rendered}");
     }
-    let wire = serde_json::to_string(graph).unwrap();
-    assert!(!wire.contains(canary_db), "serialized .xel deadlock leaked canary db: {wire}");
 }

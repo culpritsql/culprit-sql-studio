@@ -1218,8 +1218,10 @@ fn redact_json_value_by_role(
             serde_json::Value::Null => {}
             _ => *val = serde_json::Value::String("…".into()),
         },
+        // PostgreSQL's JIT options use the names of its JIT timings, and there each is only on or off.
         JsonKeyRole::Metric(metric) => {
-            if !matches_json_metric(metric, val) {
+            let on_or_off = metric == PlanMetric::Duration && val.is_boolean();
+            if !on_or_off && !matches_json_metric(metric, val) {
                 *val = serde_json::Value::String("…".into());
             }
         }

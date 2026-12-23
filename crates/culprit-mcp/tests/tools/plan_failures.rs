@@ -237,16 +237,7 @@ async fn postgres_query_progress_withholds_the_unstructured_parser_note_from_sta
     });
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
     let s = server(&f, Options::default());
-    let (raw_failed, raw_body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"42"})).await;
-    assert!(raw_failed, "{raw_body}");
-    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
-    let token =
-        f.ws.agent_read("native-demo")
-            .unwrap()
-            .identity_masker()
-            .unwrap()
-            .mask(culprit_model::SensitiveKind::SessionId, "42");
-    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
+    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"42"})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert_eq!(body["note"], "…", "{body}");
@@ -567,16 +558,7 @@ async fn mysql_query_progress_withholds_the_unstructured_parser_note_from_stats(
     let peer = tokio::spawn(mysql_progress_peer::serve(listener));
     f.ws.set_agent_access("native-demo", AgentAccess::Stats).unwrap();
     let s = server(&f, Options::default());
-    let (raw_failed, raw_body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"7"})).await;
-    assert!(raw_failed, "{raw_body}");
-    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
-    let token =
-        f.ws.agent_read("native-demo")
-            .unwrap()
-            .identity_masker()
-            .unwrap()
-            .mask(culprit_model::SensitiveKind::SessionId, "7");
-    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":token})).await;
+    let (failed, body) = call(&s, "query_progress", json!({"connection":"native-demo","session":"7"})).await;
     assert!(!failed, "{body}");
     assert!(!body.to_string().contains("marker-plan"), "{body}");
     assert_eq!(body["note"], "…", "{body}");
@@ -589,7 +571,7 @@ mod mysql_progress_peer {
     use mysql_wire::{EOF, OK, SERVER_VERSION, column_definition, login, packet, reply, result};
 
     pub(super) async fn serve(listener: TcpListener) {
-        // First connection serves `live()` session-token resolution on Stats; second serves `query_progress()`.
+        // The first connection serves the live read that looks for the session, the second the progress itself.
         let listener = std::sync::Arc::new(listener);
         serve_one(listener.clone(), false).await;
         serve_one(listener, true).await;

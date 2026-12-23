@@ -213,7 +213,7 @@ fn hosting_scope_never_falls_back_to_the_selected_database() {
 }
 
 #[test]
-fn sharing_hides_pool_identity_and_free_form_diagnostics_without_changing_typed_memory_failure_evidence() {
+fn a_shared_memory_failure_names_its_pool_and_hides_the_engines_free_text() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut captured = snapshot(vec![observation()]);
     captured.scope = MeasurementScope::Pool;
@@ -229,8 +229,6 @@ fn sharing_hides_pool_identity_and_free_form_diagnostics_without_changing_typed_
     crate::redact::stamp_snapshot_for_test(&mut original);
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let serialized = serde_json::to_string(&shared).unwrap();
-    assert!(!serialized.contains("-canary"));
     let evidence = crate::facts::mssql::memory_failures(&shared).unwrap();
     assert!(evidence.is_valid());
     assert_eq!(evidence.scope, MeasurementScope::Pool);
@@ -244,18 +242,7 @@ fn sharing_hides_pool_identity_and_free_form_diagnostics_without_changing_typed_
     row.top_memory_clerks.as_mut().unwrap().raw = serde_json::to_string(culprit_model::REDACTED_PLACEHOLDER).unwrap();
     row.possible_leaked_memory_clerks.as_mut().unwrap().raw = format!("!{}", culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(evidence.observations, expected);
-    let identity = evidence.resource.as_ref().unwrap();
-    assert_eq!(identity.engine, pool.engine);
-    assert_eq!(identity.kind, SharedResourceKind::Pool);
-    for (private, public) in [(&pool.namespace, &identity.namespace), (&pool.native, &identity.native)] {
-        assert_ne!(private.id, public.id);
-        assert!(public.id.starts_with("redacted-"));
-        assert_eq!(private.qualifiers.keys().collect::<Vec<_>>(), public.qualifiers.keys().collect::<Vec<_>>());
-        for (name, value) in &public.qualifiers {
-            assert_ne!(value, &private.qualifiers[name]);
-            assert!(value.starts_with("redacted-"));
-        }
-    }
+    assert_eq!(evidence.resource, Some(pool));
     assert_eq!(crate::facts::mssql::memory_failures(&original).unwrap(), &captured);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -322,7 +309,7 @@ fn sharing_projects_private_oom_documents_and_descriptions_without_forgetting_na
     point.top_memory_clerks = Some(MemoryFailureJsonDocument::from_raw(r#"[{"name":"private-oom-clerk"}]"#).unwrap());
     point.possible_leaked_memory_clerks = Some(MemoryFailureJsonDocument::from_raw("{private-oom-json").unwrap());
     let mut read = snapshot(vec![point.clone()]);
-    read.source = "private-oom-source".into();
+    read.source = "oom-source".into();
     assert!(read.is_valid());
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();

@@ -44,13 +44,13 @@ fn s5_template_statements_parameter_header_and_explain_forms() {
         );
     }
 
-    // SQL Server leading parameter header before template statement (type sizes masked).
+    // SQL Server leading parameter header before template statement (type sizes are part of the schema).
     assert_eq!(
         redact_sql_for_grammar(
             "(@P1 int, @P2 nvarchar(4000))SELECT id FROM dbo.orders WHERE id = @P1",
             grammar_of(&culprit_portable_roster::engine_ids::MSSQL),
         ),
-        "(@P1 int, @P2 nvarchar(?))SELECT id FROM dbo.orders WHERE id = @P1"
+        "(@P1 int, @P2 nvarchar(4000))SELECT id FROM dbo.orders WHERE id = @P1"
     );
     assert_eq!(
         redact_sql_for_grammar(

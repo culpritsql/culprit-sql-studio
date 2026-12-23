@@ -18,7 +18,7 @@ fn insight(rule: PortablePlanRule, severity: Severity) -> PlanInsight {
         impact: 1.0,
         fixed_weight: false,
         nodes: vec![1],
-        title: "Title".into(),
+        title: ReportText::display_only("Title"),
         detail: said(),
         fix: said(),
         fix_sql: None,

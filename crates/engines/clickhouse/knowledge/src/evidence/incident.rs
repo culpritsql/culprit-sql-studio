@@ -70,10 +70,10 @@ impl ClickHouseFailure {
         };
         culprit_model::message!(
             "provider.clickhouse.query_summary",
-            node = MessageValue::private_engine_text(&self.node),
-            database = MessageValue::private_engine_text(&self.database),
+            node = self.node.as_str(),
+            database = self.database.as_str(),
             error = error,
-            request = MessageValue::private_engine_text(&self.query_id),
+            request = self.query_id.as_str(),
             duration = MessageValue::Duration(self.query_duration_ms as f64),
             rows = MessageValue::Count(self.read_rows as f64)
         )
@@ -106,7 +106,7 @@ fn relation_label(name: &str) -> MessageValue {
 
 impl ClickHouseViewEvent {
     fn summary_message(&self) -> Message {
-        let request = MessageValue::private_engine_text(&self.initial_query_id);
+        let request = self.initial_query_id.as_str();
         let duration = MessageValue::Duration(self.view_duration_ms as f64);
         let view = relation_label(&self.view_name);
         let destination = relation_label(&self.view_target);
@@ -239,7 +239,7 @@ impl ClickHouseObservation {
             Self::NodePressure(row) => row.summary_message(),
             Self::DistributedRegression(row) => culprit_model::message!(
                 "provider.clickhouse.regression_summary",
-                family = MessageValue::private_engine_text(&row.family),
+                family = row.family.as_str(),
                 earlier = MessageValue::Duration(row.earlier_ms as f64 / row.earlier_runs as f64),
                 recent = MessageValue::Duration(row.recent_ms as f64 / row.recent_runs as f64),
                 runs = MessageValue::Count(row.recent_runs as f64)
@@ -247,9 +247,9 @@ impl ClickHouseObservation {
             Self::ViewEvent(row) => row.summary_message(),
             Self::Replica(row) => culprit_model::message!(
                 "provider.clickhouse.replica_summary",
-                node = MessageValue::private_engine_text(&row.node),
+                node = row.node.as_str(),
                 table = relation_label(&format!("{}.{}", row.database, row.table)),
-                replica = MessageValue::private_engine_text(&row.replica_name),
+                replica = row.replica_name.as_str(),
                 tasks = MessageValue::Count(row.queue_size as f64),
                 lag = MessageValue::Duration(row.absolute_delay as f64 * 1000.)
             ),
@@ -268,10 +268,10 @@ impl ClickHouseObservation {
         let table = label("table");
         culprit_model::message!(
             "provider.clickhouse.table_summary",
-            node = MessageValue::private_engine_text(label("node")),
-            database = MessageValue::private_engine_text(label("database")),
+            node = label("node"),
+            database = label("database"),
             table = table_argument(table),
-            record = MessageValue::private_engine_text(record)
+            record = record
         )
     }
 

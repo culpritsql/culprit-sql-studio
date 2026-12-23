@@ -1,100 +1,5 @@
 use super::*;
-use culprit_model::dialect::{
-    Backslash, DashCommentRule, DollarQuote, DoubleQuote, HashLineComment, IdentifierQuote, LineCommentEnd,
-    PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
-};
-
-static TEST_GRAMMAR: GrammarProfile = GrammarProfile {
-    editor_batch_word: None,
-    editor_configuration_section: None,
-    strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
-    modes: &[
-        SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::Identifier },
-        SqlMode { backslash: Backslash::Literal, double_quote: DoubleQuote::String },
-    ],
-    default_double_quote: DoubleQuote::Identifier,
-    default_string_backslash_escapes: false,
-    ansi_quotes_sql_mode: false,
-    accept_bracket_identifiers: false,
-    accept_backtick_identifiers: false,
-    unambiguous_double_quoted_identifiers: true,
-    backtick_identifier_backslash_escapes: false,
-    double_quoted_identifier_backslash_escapes: false,
-    reject_identifier_backslashes_for_catalog_lookup: false,
-    lowercase_bare_catalog_identifiers: false,
-    catalog_identifier_case_may_be_ambiguous: false,
-    statement_word_extra_continue: b"",
-    predicate_case: PredicateCase::FoldAll,
-    bare_predicate_keywords: &[],
-    reserved_identifiers: &[],
-    regular_identifier: culprit_model::dialect::RegularIdentifier::ASCII_WORD,
-    dollar_quote: DollarQuote::Disabled,
-    as_dollar_routine_bodies: false,
-    unicode_quotes: None,
-    parenthesized_parameter_prefixes: b"",
-    e_prefixed_string_escapes: false,
-    escape_string_continuation_space: b"",
-    hash_line_comment: HashLineComment::Disabled,
-    slash_line_comments: false,
-    line_comment_end: LineCommentEnd::Lf,
-    read_dash_comment: DashCommentRule::Always,
-    span_dash_comment: DashCommentRule::Always,
-    nested_block_comments: false,
-    executable_comments: false,
-    unclosed_quote_after_separator_is_error: false,
-    fingerprint_named_parameters: b"",
-    fingerprint_dollar_number_parameters: false,
-    fingerprint_fold_unary_sign: true,
-    fingerprint_interval_unit_prefix: None,
-    insert_format_has_raw_payload: false,
-    setting_text_literal: SettingTextLiteral::DoubledQuote,
-    preview_limit: PreviewLimit::TrailingLimit,
-    limit_offset_comma: false,
-    counter_return: None,
-    implicit_statement_boundary: None,
-    maintenance: None,
-    redact_template_leads: &[],
-    redact_ddl_modifiers: &[],
-    redact_parameter_header: false,
-    redact_explain_forms: &[],
-    redact_explain_paren_options: &[],
-    redact_known_non_template_leads: &[],
-    redact_batch_terminator: None,
-    redact_implicit_boundary_words: &[],
-    redact_implicit_boundary_exceptions: &[],
-    redact_cut_clauses: &[],
-    redact_external_relation_functions: &[],
-    redact_parameter_markers: &[],
-    redact_pattern_operators: &[],
-    two_part_relation_leads_with_database: false,
-    redact_two_part_builtin_qualifiers: &[],
-    compilation_recheck_directive: None,
-};
-
-#[test]
-fn uncorroborated_quoted_subject_and_table_names_are_masked_while_catalog_names_survive() {
-    let mut subject = Subject { kind: SubjectKind::Table, name: "app.'uncorroborated'".into() };
-    let mut facts = FindingFacts {
-        table: Some("app.'uncorroborated'".into()),
-        index_keys: vec!["'secret_col'".into()],
-        ..Default::default()
-    };
-    redact_display_names(&mut subject, &mut facts, None, &[&TEST_GRAMMAR]);
-    assert_eq!(subject.name, "…");
-    assert_eq!(facts.table.as_deref(), Some("…"));
-    assert_eq!(facts.index_keys, ["…"]);
-
-    let catalog = CatalogNameEvidence {
-        database: "shop",
-        tables: vec![("app", "'real_table'")],
-        ..CatalogNameEvidence::linked(&[], &[])
-    };
-    let mut verified_subject = Subject { kind: SubjectKind::Table, name: "app.'real_table'".into() };
-    let mut verified_facts = FindingFacts { table: Some("app.'real_table'".into()), ..Default::default() };
-    redact_display_names(&mut verified_subject, &mut verified_facts, Some(&catalog), &[&TEST_GRAMMAR]);
-    assert_eq!(verified_subject.name, "app.'real_table'");
-    assert_eq!(verified_facts.table.as_deref(), Some("app.'real_table'"));
-}
+use culprit_model::finding::SubjectKind;
 
 #[test]
 fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
@@ -109,7 +14,7 @@ fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
     tampered.facts.messages.metric_texts.insert(0, MessageValue::Text("CANARY_TEXTLESS_METRIC_999".into()));
     tampered.facts.messages.metric_texts.insert(5, MessageValue::Text("CANARY_OOB_METRIC_999".into()));
 
-    redact_finding_text(&mut tampered, |f| f, &[&TEST_GRAMMAR], None, &|_| None, engine().spec());
+    redact_finding_text(&mut tampered, |f| f, engine().spec());
     let debug = format!("{tampered:?}");
     assert!(!debug.contains("CANARY_FIX_999"), "orphaned fix_summary leaked: {debug}");
     assert!(!debug.contains("CANARY_VERIFY_999"), "out-of-bounds verify message leaked: {debug}");
@@ -133,7 +38,7 @@ fn tampered_orphaned_recorded_messages_are_cleared_on_redaction_r44b_h9() {
     a2.facts.messages.fix_summary = Some(deadlock_fix);
     a2.facts.messages.verify = vec![last_run_verify, deadlock_verify, Message::from("CANARY_TRAILING_VERIFY_999")];
 
-    redact_finding_text(&mut a2, |f| f, &[&TEST_GRAMMAR], None, &|_| None, engine().spec());
+    redact_finding_text(&mut a2, |f| f, engine().spec());
     let debug_a2 = format!("{a2:?}");
     assert!(!debug_a2.contains("CANARY_TRAILING_VERIFY_999"), "trailing verify leaked: {debug_a2}");
     assert_eq!(a2.facts.messages.verify.len(), 2);
@@ -157,7 +62,7 @@ fn about(kind: SubjectKind, name: &str) -> Finding<FindingFacts> {
 /// Two readers of the same text must agree on what to hide.
 #[test]
 fn text_is_withheld_when_two_grammars_disagree() {
-    use crate::test_grammar::DOUBLE_GRAMMAR;
+    use crate::test_grammar::{BRACKET_GRAMMAR as TEST_GRAMMAR, DOUBLE_GRAMMAR};
     let masked = |first: &'static str, second: &'static str| {
         mask_finding_text("a b", &[&TEST_GRAMMAR, &DOUBLE_GRAMMAR], |_, grammar| {
             if std::ptr::eq(grammar, &TEST_GRAMMAR) { first.into() } else { second.into() }

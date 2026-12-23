@@ -213,16 +213,6 @@ impl culprit_core::Check for UnboundFix {
     }
 }
 
-fn expected_plugin_finding_id(
-    masker: &culprit_workspace::presentation::mask::IdentityMasker<'_>,
-    raw_id: &str,
-) -> String {
-    // Only built-in prefixes are public. A plug-in identity must cover both the check and its subject.
-    let token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_id);
-    assert!(culprit_model::RedactionToken::parse(&token).is_ok());
-    format!("finding:{token}")
-}
-
 fn unbound_fix_fixture(tag: &str) -> (Fixture, culprit_core::Finding, Arc<UnboundFix>) {
     let check = Arc::new(UnboundFix::default());
     let f = fixture_configured(tag, None, |ws| ws.with_check(check.clone()));
@@ -275,23 +265,19 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
 
     f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
     let stats_list = success(&server, "findings", list_args).await;
-    let tokenized_id =
-        expected_plugin_finding_id(&f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker().unwrap(), id);
     let stats_entry = stats_list["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["id"] == tokenized_id)
-        .expect("redacted findings list must carry the route-specific plug-in token");
-    assert_ne!(tokenized_id, id);
+        .find(|entry| entry["id"] == id)
+        .expect("a shared list names the finding by its own ID");
     let orig_entry = original_list["findings"].as_array().unwrap().iter().find(|entry| entry["id"] == id).unwrap();
     for field in ["severity", "confidence", "category", "inactive", "title", "impact"] {
         assert_eq!(stats_entry[field], orig_entry[field], "field {field} must match across levels");
     }
 
-    let stats_detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &tokenized_id})).await;
-    assert!(!stats_detail.to_string().contains("orders"), "redacted finding detail leaked table name: {stats_detail}");
-    assert_eq!(stats_detail["finding"]["id"], tokenized_id);
+    let stats_detail = success(&server, "finding", detail_args).await;
+    assert_eq!(stats_detail["finding"]["id"], id);
     assert!(!stats_detail.to_string().contains("fixture_literal"), "{stats_detail}");
     // The plug-in wrote its own words, and they have no recipe.
     assert_eq!(stats_detail["finding"]["title"], "…");
@@ -300,47 +286,16 @@ async fn finding_list_detail_and_export_disclose_fix_sql_by_current_grant() {
     let (failed, denied) = call(&server, "export_finding", export_args).await;
     assert!(failed, "{denied}");
     assert_eq!(denied["error"]["code"], "permission_denied");
-    let redacted =
-        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &tokenized_id})).await;
+    let redacted = success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": id})).await;
     assert_eq!(redacted["redacted"], true);
     let markdown = redacted["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("## "));
     assert!(!markdown.contains("fixture_literal"));
-    assert!(!markdown.contains("orders"), "redacted finding markdown leaked table name: {markdown}");
     assert!(!markdown.contains("```sql"));
-    assert!(markdown.contains(&tokenized_id) && markdown.contains("low · Optional improvement"));
+    assert!(markdown.contains(id) && markdown.contains("low · Optional improvement"));
     assert!(original_markdown.contains(id) && original_markdown.contains("Optional improvement · low impact"));
     let saved = reports::latest(&f.ws.reports().directory(FIX_CONNECTION).unwrap(), None).unwrap().unwrap();
     assert_eq!(saved.findings.iter().find(|entry| entry.id == finding.id), Some(&finding));
-}
-
-#[tokio::test]
-async fn copied_report_cannot_issue_or_resolve_the_saved_owners_finding_links() {
-    let (f, finding, _) = unbound_fix_fixture("detached-finding-links");
-    f.ws.set_agent_access(FIX_CONNECTION, AgentAccess::Stats).unwrap();
-    let server = server(&f, Options::default());
-    let owner = f.ws.agent_read(FIX_CONNECTION).unwrap();
-    let public_id = expected_plugin_finding_id(&owner.identity_masker().unwrap(), finding.id.as_str());
-    let args = json!({"connection": FIX_CONNECTION, "id": &public_id});
-    let owned = success(&server, "finding", args.clone()).await;
-    assert_eq!(owned["finding"]["id"], public_id);
-
-    // Keep the content and file location identical. The copy has no saved-route provenance.
-    let directory = f.ws.reports().directory(FIX_CONNECTION).unwrap();
-    let saved = reports::latest(&directory, None).unwrap().unwrap();
-    reports::save(&directory, &saved).unwrap();
-    let list = success(&server, "findings", json!({"connection": FIX_CONNECTION, "limit": 100})).await;
-    let detached_id = format!("finding:{}", culprit_model::REDACTED_PLACEHOLDER);
-    assert!(list["findings"].as_array().unwrap().iter().any(|entry| entry["id"] == detached_id));
-    assert!(!list.to_string().contains(&public_id));
-    let (failed, error) = call(&server, "finding", args).await;
-    assert!(failed, "{error}");
-    let detail = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": &detached_id})).await;
-    assert_eq!(detail["finding"]["id"], detached_id);
-    let export =
-        success(&server, "export_finding", json!({"connection": FIX_CONNECTION, "finding_id": &detached_id})).await;
-    assert!(export["markdown"].as_str().unwrap().contains(&detached_id));
-    assert!(!export.to_string().contains(&public_id));
 }
 
 #[tokio::test]
@@ -374,16 +329,13 @@ async fn dashboard_statistics_withholds_the_same_finding_fix_on_stats() {
     let stats = tile(&stats);
     assert_eq!(full["items"][0]["finding_id"], finding.id.as_str());
     assert_eq!(full["fix_sql"], UNBOUND_FIX_SQL);
-    let tokenized_id = stats["items"][0]["finding_id"].as_str().unwrap();
-    let masker = f.ws.agent_read(FIX_CONNECTION).unwrap().identity_masker().unwrap();
-    assert_eq!(tokenized_id, expected_plugin_finding_id(&masker, finding.id.as_str()));
-    assert_ne!(tokenized_id, finding.id.as_str());
+    let shown_id = stats["items"][0]["finding_id"].as_str().unwrap();
+    assert_eq!(shown_id, finding.id.as_str());
     assert_eq!(stats["items"][0]["status"], full["items"][0]["status"]);
     assert_eq!(stats.get("fix_sql"), Some(&Value::Null));
     assert!(!stats.to_string().contains("fixture_literal"));
-    assert!(!stats.to_string().contains("orders"), "redacted dashboard tile leaked table name: {stats}");
-    let resolved = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": tokenized_id})).await;
-    assert_eq!(resolved["finding"]["id"], tokenized_id);
+    let resolved = success(&server, "finding", json!({"connection": FIX_CONNECTION, "id": shown_id})).await;
+    assert_eq!(resolved["finding"]["id"], shown_id);
 }
 
 #[tokio::test]
@@ -420,22 +372,7 @@ async fn lint_withholds_the_fix_sql_on_stats() {
     f.ws.set_agent_access(name, AgentAccess::Stats).unwrap();
     let stats = success(&s, "lint_sql", args).await;
     assert!(!stats.to_string().contains("fixture_literal") && !stats.to_string().contains("idx_review"), "{stats}");
-    let masker = f.ws.agent_read(name).unwrap().identity_masker().unwrap();
-    let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
-    assert!(
-        !stats.to_string().contains(&orders_token),
-        "lint_sql must never sign caller SQL with workspace key: {stats}"
-    );
-    assert!(
-        !stats["findings"].to_string().contains("redacted-"),
-        "lint_sql findings must not carry keyed tokens: {stats}"
-    );
     assert_eq!(stats["findings"][0]["id"], "lint:sql-lint:1");
-    let raw_db = full["database"].as_str().unwrap().to_owned();
-    let masked_db = masker.mask(culprit_model::SensitiveKind::DatabaseName, &raw_db);
-    assert_eq!(stats["database"], masked_db, "lint_sql must mask database on Stats: {stats}");
-    assert_ne!(stats["database"], raw_db);
-    full["database"] = json!(masked_db);
     full["findings"][0]["id"] = json!("lint:sql-lint:1");
     assert_eq!(stats, full);
 }
@@ -518,17 +455,9 @@ async fn query_discloses_only_the_permitted_statement_and_compiled_values() {
         finding["title"] = json!(shown.next().unwrap().title);
     }
     assert_eq!(original["scan"]["server"]["database"], "culprit_demo");
-    let masked_db =
-        f.ws.agent_read(CONNECTION)
-            .unwrap()
-            .identity_masker()
-            .unwrap()
-            .mask(culprit_model::SensitiveKind::DatabaseName, "culprit_demo");
-    original["scan"]["server"]["database"] = json!(masked_db);
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let stats = success(&s, "query", args).await;
     assert_no_literals(&stats);
-    assert_ne!(stats["scan"]["server"]["database"], "culprit_demo");
     assert_eq!(stats, original, "measurements, findings and plan identity must match after disclosure");
 }
 
@@ -618,27 +547,11 @@ async fn retained_plan_tools_preserve_the_acquisition_note_and_withheld_sql() {
     }
 }
 
-fn masked_live_response(
-    tool: &str,
-    mut original: Value,
-    masker: &culprit_workspace::presentation::mask::IdentityMasker<'_>,
-) -> Value {
-    let tok = |id: &str| masker.mask(culprit_model::SensitiveKind::SessionId, id);
-    let (t41, t42, t43) = (tok("41"), tok("42"), tok("43"));
+fn masked_live_response(tool: &str, mut original: Value) -> Value {
     if tool == "live" {
         let sessions = original["sessions"].as_array_mut().unwrap();
-        assert_eq!(sessions.len(), 3);
-        assert_eq!(sessions[0]["id"], "42");
-        assert_eq!(sessions[0]["blocked_by"], "41");
-        assert_eq!(sessions[1]["id"], "43");
-        assert_eq!(sessions[1]["blocked_by"], "42");
-        assert_eq!(sessions[2]["id"], "41");
-        assert!(sessions[2]["blocked_by"].is_null());
-        sessions[0]["id"] = json!(&t42);
-        sessions[0]["blocked_by"] = json!(&t41);
-        sessions[1]["id"] = json!(&t43);
-        sessions[1]["blocked_by"] = json!(&t42);
-        sessions[2]["id"] = json!(&t41);
+        let links: Vec<_> = sessions.iter().map(|session| json!([session["id"], session["blocked_by"]])).collect();
+        assert_eq!(links, [json!(["42", "41"]), json!(["43", "42"]), json!(["41", null])]);
         for session in sessions {
             assert_eq!(session["sql"], SQL);
             session["sql"] = json!(MASKED);
@@ -646,37 +559,25 @@ fn masked_live_response(
     } else {
         let chain = &mut original["chains"][0];
         assert_eq!(chain["head"], "41");
-        chain["head"] = json!(&t41);
-        if chain["headline"] != "" {
-            chain["headline"] = json!("…");
-        }
-        if chain["advice"] != "" {
-            chain["advice"] = json!("…");
+        for words in ["headline", "advice"] {
+            if chain[words] != "" {
+                chain[words] = json!("…");
+            }
         }
         // The native capture records no maintenance classification on any participant.
         for node in ["", "/children/0", "/children/0/children/0"] {
             assert_eq!(chain["tree"].pointer(&format!("{node}/context/maintenance")), None);
         }
-        let root = &mut chain["tree"];
-        assert_eq!(root["session"], "41");
-        root["session"] = json!(&t41);
-        root["context"]["id"] = json!(&t41);
-        assert_eq!(root["context"]["sql"], SQL);
-        root["context"]["sql"] = json!(MASKED);
-        let child = &mut root["children"][0];
-        assert_eq!(child["session"], "42");
-        child["session"] = json!(&t42);
-        child["context"]["id"] = json!(&t42);
-        child["context"]["blocked_by"] = json!(&t41);
-        assert_eq!(child["context"]["sql"], "SELECT N'private-tree'");
-        child["context"]["sql"] = json!("SELECT '?'");
-        let leaf = &mut child["children"][0];
-        assert_eq!(leaf["session"], "43");
-        leaf["session"] = json!(&t43);
-        leaf["context"]["id"] = json!(&t43);
-        leaf["context"]["blocked_by"] = json!(&t42);
-        assert_eq!(leaf["context"]["sql"], SQL);
-        leaf["context"]["sql"] = json!(MASKED);
+        for (node, session, sql, masked) in [
+            ("", "41", SQL, MASKED),
+            ("/children/0", "42", "SELECT N'private-tree'", "SELECT '?'"),
+            ("/children/0/children/0", "43", SQL, MASKED),
+        ] {
+            let node = chain["tree"].pointer_mut(node).unwrap();
+            assert_eq!((&node["session"], &node["context"]["id"]), (&json!(session), &json!(session)));
+            assert_eq!(node["context"]["sql"], sql);
+            node["context"]["sql"] = json!(masked);
+        }
     }
     original
 }
@@ -686,9 +587,6 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let f = disclosure_fixture("live-disclosure", None);
     let s = server(&f, Options::default());
     let args = json!({"connection":CONNECTION});
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
-    let mut stats_live = Value::Null;
-    let mut stats_blocking = Value::Null;
     for (tool, digest) in [
         ("live", "6cb1e3985fe5a4c2fb04aa343a17fa30cc2dc8c5ee0740da7c760ea19e4d3d2b"),
         ("blocking", "2b1b7d38e3beb704770e5d7f7ea9f8a3d66da4dbfc11467e97b5888f64a6b3f8"),
@@ -696,31 +594,12 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
         assert_base_response(&original, digest);
-        let expected = masked_live_response(tool, original, &masker);
+        let expected = masked_live_response(tool, original);
         f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
         let stats = success(&s, tool, args.clone()).await;
         assert_no_literals(&stats);
-        for raw_id in ["\"41\"", "\"42\"", "\"43\""] {
-            assert!(!stats.to_string().contains(raw_id), "{tool} leaked raw session id {raw_id}: {stats}");
-        }
-        assert_eq!(stats, expected, "{tool} changed something other than masked statement/identity/prose fields");
-        if tool == "live" {
-            stats_live = stats;
-        } else {
-            stats_blocking = stats;
-        }
+        assert_eq!(stats, expected, "{tool} changed something other than statements and prose");
     }
-    // Stable session linkage across `live` and `blocking` chains.
-    let live_blocker_id = stats_live["sessions"][2]["id"].clone();
-    let live_middle_id = stats_live["sessions"][0]["id"].clone();
-    let live_leaf_id = stats_live["sessions"][1]["id"].clone();
-    assert_eq!(stats_live["sessions"][0]["blocked_by"], live_blocker_id);
-    assert_eq!(stats_live["sessions"][1]["blocked_by"], live_middle_id);
-    let chain = &stats_blocking["chains"][0];
-    assert_eq!(chain["head"], live_blocker_id);
-    assert_eq!(chain["tree"]["session"], live_blocker_id);
-    assert_eq!(chain["tree"]["children"][0]["session"], live_middle_id);
-    assert_eq!(chain["tree"]["children"][0]["children"][0]["session"], live_leaf_id);
 }
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
@@ -1029,66 +908,25 @@ fn audit_row_without_hypothetical_indexes_keeps_its_original_bytes() {
 }
 
 #[tokio::test]
-async fn verify_never_signs_unknown_caller_ids_on_stats() {
+async fn verify_echoes_no_unknown_caller_id_on_stats() {
     let f = fixture("verify-no-signing-oracle");
     let s = server(&f, Options::default());
 
-    // Capture a real raw identity-bearing finding ID under Query, then verify at Stats that probing it
-    // answers identically to an unknown ID and never discloses its workspace token.
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-    let granted_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
-    let raw_real_id = granted_list["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find_map(|entry| {
-            let id = entry["id"].as_str()?;
-            id.starts_with("missing-index:").then(|| id.to_owned())
-        })
-        .expect("mssql-demo fixture has a missing-index table finding");
-
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
     let list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
-    let real_id = list["findings"][0]["id"].as_str().unwrap().to_owned();
-    let raw_real_tokenized = list["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find_map(|entry| {
-            let id = entry["id"].as_str()?;
-            id.starts_with("missing-index:redacted-").then(|| id.to_owned())
-        })
-        .expect("missing-index finding must be tokenized on Stats");
-    assert_ne!(real_id, raw_real_tokenized, "real_id should be distinct from raw_real_id so token absence is asserted");
-
-    let forged_token = format!("missing-index:redacted-{}", "0".repeat(64));
-    let probes = [raw_real_id.as_str(), "x:public.orders", "x:public.customers", forged_token.as_str()];
-    let body = success(
-        &s,
-        "verify",
-        json!({
-            "connection": CONNECTION,
-            "finding_ids": [real_id, probes[0], probes[1], probes[2], probes[3]],
-        }),
-    )
-    .await;
+    let real_id = list["findings"][0]["id"].as_str().unwrap();
+    let probes = ["x:public.orders", "x:public.customers", "missing-index:public.absent(id)"];
+    let args = json!({ "connection": CONNECTION, "finding_ids": [real_id, probes[0], probes[1], probes[2]] });
+    let body = success(&s, "verify", args).await;
 
     let findings = body["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 5, "{body}");
+    assert_eq!(findings.len(), 4, "{body}");
     assert_eq!(findings[0]["id"], real_id);
     assert_eq!(findings[0]["status"], "still-present");
 
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
-    let orders_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.orders");
-    let customers_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, "public.customers");
-    let raw_reply = body.to_string();
-    assert!(!raw_reply.contains(&raw_real_id), "verify echoed probed real raw id: {body}");
-    assert!(!raw_reply.contains(&raw_real_tokenized), "verify disclosed token for probed real raw id: {body}");
-    assert!(!raw_reply.contains(&orders_token), "verify signed attacker string public.orders: {body}");
-    assert!(!raw_reply.contains(&customers_token), "verify signed attacker string public.customers: {body}");
-    assert!(!raw_reply.contains("public.orders"), "verify echoed attacker string public.orders: {body}");
-    assert!(!raw_reply.contains("public.customers"), "verify echoed attacker string public.customers: {body}");
-    assert!(!raw_reply.contains(&forged_token), "verify echoed forged token: {body}");
+    for probe in probes {
+        assert!(!body.to_string().contains(probe), "verify echoed {probe}: {body}");
+    }
 
     for entry in &findings[1..] {
         assert_eq!(entry["status"], "unknown", "{entry}");
@@ -1140,76 +978,26 @@ async fn rejected_selectors_are_visible_only_to_the_granted_query_owner_and_neve
 }
 
 #[tokio::test]
-async fn stats_finding_lookup_refuses_raw_identity_bearing_ids_across_finding_export_and_verify() {
-    let f = fixture("raw-id-probe-oracle");
+async fn a_finding_has_one_id_at_every_level() {
+    let f = fixture("one-finding-id");
     let s = server(&f, Options::default());
-
-    // Read the raw IDs under Query so we have a real identity-bearing finding and an identity-free query finding.
+    let args = json!({ "connection": CONNECTION, "limit": 100 });
+    let ids = |list: &Value| -> Vec<Value> {
+        list["findings"].as_array().unwrap().iter().map(|entry| entry["id"].clone()).collect()
+    };
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-    let granted_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
-    let granted_findings = granted_list["findings"].as_array().unwrap();
-    let raw_table_id = granted_findings
-        .iter()
-        .find_map(|entry| {
-            let id = entry["id"].as_str()?;
-            id.starts_with("missing-index:").then(|| id.to_owned())
-        })
-        .expect("mssql-demo fixture has a missing-index table finding");
-    let query_id = granted_findings
-        .iter()
-        .find_map(|entry| {
-            let id = entry["id"].as_str()?;
-            id.starts_with("big-result:").then(|| id.to_owned())
-        })
-        .expect("mssql-demo fixture has a big-result query finding");
-
-    // Switch to Stats: obtain the tokenized ID from `findings`.
+    let granted = ids(&success(&s, "findings", args.clone()).await);
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let stats_list = success(&s, "findings", json!({ "connection": CONNECTION, "limit": 100 })).await;
-    let tokenized_table_id = stats_list["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find_map(|entry| {
-            let id = entry["id"].as_str()?;
-            id.starts_with("missing-index:redacted-").then(|| id.to_owned())
-        })
-        .expect("missing-index finding must be tokenized on Stats");
-    assert_ne!(tokenized_table_id, raw_table_id);
+    assert_eq!(ids(&success(&s, "findings", args).await), granted);
 
-    // Probing with the raw identity-bearing ID MUST NOT match on `finding`, `export_finding`, or `verify`.
-    let (failed, body) = call(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
-    assert!(failed, "finding must refuse raw identity-bearing ID on Stats: {body}");
-    assert_eq!(body["error"]["code"], "not_found");
-    assert!(!body.to_string().contains(&tokenized_table_id));
-    assert!(!body.to_string().contains(&raw_table_id));
-
-    let (failed, body) =
-        call(&s, "export_finding", json!({ "connection": CONNECTION, "finding_id": &raw_table_id })).await;
-    assert!(failed, "export_finding must refuse raw identity-bearing ID on Stats: {body}");
-    assert_eq!(body["error"]["code"], "not_found");
-    assert!(!body.to_string().contains(&tokenized_table_id));
-    assert!(!body.to_string().contains(&raw_table_id));
-
-    let verified =
-        success(&s, "verify", json!({ "connection": CONNECTION, "finding_ids": [&raw_table_id, &tokenized_table_id] }))
-            .await;
-    let verified_findings = verified["findings"].as_array().unwrap();
-    assert_eq!(verified_findings.len(), 2, "{verified}");
-    assert_eq!(verified_findings[0]["status"], "unknown", "raw ID probe must not resolve on verify: {verified}");
-    assert_eq!(verified_findings[0]["id"], "[unknown]");
-    assert_eq!(verified_findings[1]["status"], "still-present", "tokenized ID must still verify: {verified}");
-    assert_eq!(verified_findings[1]["id"], tokenized_table_id);
-
-    // Positive controls: tokenized table ID and identity-free query ID still work on Stats; raw ID works on Query.
-    let detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &tokenized_table_id })).await;
-    assert_eq!(detail["finding"]["id"], tokenized_table_id);
-    let query_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &query_id })).await;
-    assert_eq!(query_detail["finding"]["id"], query_id);
-
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
-    let granted_detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": &raw_table_id })).await;
-    assert_eq!(granted_detail["finding"]["id"], raw_table_id);
+    let names_a_table = |id: &&Value| id.as_str().unwrap().starts_with("missing-index:");
+    let id = granted.iter().find(names_a_table).expect("mssql-demo fixture has a missing-index table finding");
+    let detail = success(&s, "finding", json!({ "connection": CONNECTION, "id": id })).await;
+    assert_eq!(&detail["finding"]["id"], id);
+    let export = success(&s, "export_finding", json!({ "connection": CONNECTION, "finding_id": id })).await;
+    assert!(export["markdown"].as_str().unwrap().contains(id.as_str().unwrap()), "{export}");
+    let verified = success(&s, "verify", json!({ "connection": CONNECTION, "finding_ids": [id] })).await;
+    assert_eq!((&verified["findings"][0]["id"], &verified["findings"][0]["status"]), (id, &json!("still-present")));
 }
 
 const SWEEP_SAMPLE_XEL: &[u8] =
@@ -1765,9 +1553,12 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     let mut forbidden_tokens = Vec::new();
     for route in [&masker, &pg_masker] {
         for &kind in culprit_model::SensitiveKind::ALL {
-            forbidden_tokens.extend(candidates.iter().map(|value| route.mask(kind, value)));
+            let tokens = candidates.iter().map(|value| route.mask(kind, value));
+            forbidden_tokens.extend(tokens.filter(|token| culprit_model::RedactionToken::parse(token).is_ok()));
         }
     }
+
+    assert!(!forbidden_tokens.is_empty());
 
     let xel_b64 = sweep_base64_encode(SWEEP_SAMPLE_XEL);
     let probes: Vec<(&str, Value, bool)> = vec![
@@ -1896,93 +1687,6 @@ async fn every_mcp_tool_on_stats_never_computes_workspace_token_from_caller_inpu
     assert_eq!(seen, advertised, "caller-token sweep server must advertise every registered MCP tool");
 }
 
-struct TypedSubjectVerifyCheck;
-
-impl culprit_core::Check for TypedSubjectVerifyCheck {
-    fn info_in(&self, _: culprit_model::CheckEngines<'_>) -> culprit_model::finding::CheckInfo {
-        culprit_model::finding::CheckInfo {
-            id: culprit_model::CheckId::parse("test.typed-subject").unwrap(),
-            title: "Typed subject test".into(),
-            category: culprit_model::finding::Category::Configuration,
-            engines: vec![culprit_portable_roster::engine_ids::MSSQL],
-            requires: vec![],
-            description: String::new(),
-        }
-    }
-
-    fn run_in(
-        &self,
-        _: &culprit_core::SnapshotDraft,
-        _: culprit_model::engine_access::EngineAccess,
-        _: culprit_model::engine_access::CheckPlans<'_>,
-    ) -> Vec<culprit_core::Finding> {
-        let check = culprit_model::CheckId::parse("test.typed-subject").unwrap();
-        let make = |id: &str, kind: culprit_model::finding::SubjectKind, name: &str| {
-            culprit_core::Finding::from(culprit_model::finding::Finding {
-                id: culprit_model::FindingId::parse(id).unwrap(),
-                check: check.clone(),
-                category: culprit_model::finding::Category::Configuration,
-                severity: culprit_model::Severity::Low,
-                actionability: Default::default(),
-                confidence: culprit_model::finding::Confidence::Medium,
-                title: "Typed subject finding".into(),
-                summary: "Review subject masking".into(),
-                subject: culprit_model::finding::Subject { kind, name: name.into() },
-                impact: Default::default(),
-                metrics: vec![],
-                queries: vec![],
-                fix: None,
-                verify: vec![],
-                verification_basis: Default::default(),
-                caveats: vec![],
-                last_seen: None,
-                inactive: false,
-                facts: Default::default(),
-            })
-        };
-        vec![
-            make(
-                "config:dbo.secret_table_heuristic_trap",
-                culprit_model::finding::SubjectKind::Table,
-                "dbo.secret_table_heuristic_trap",
-            ),
-            make("test.typed-subject:bucket-alpha", culprit_model::finding::SubjectKind::Query, "bucket-alpha"),
-        ]
-    }
-}
-
-#[tokio::test]
-async fn verify_masks_finding_ids_by_typed_subject_not_check_name_heuristic() {
-    let f = fixture_configured("verify-typed-subject", None, |ws| ws.with_check(Arc::new(TypedSubjectVerifyCheck)));
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    let analyzed = f.ws.reports().analyze_file(&path).unwrap();
-    reports::save_for_connection(&f.ws, CONNECTION, &analyzed).unwrap();
-    f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-
-    let s = server(&f, Options::default());
-    let body = success(&s, "verify", json!({ "connection": CONNECTION })).await;
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
-    let expected_table_id = format!(
-        "config:{}",
-        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_table_heuristic_trap")
-    );
-    let verified_ids: Vec<&str> =
-        body["findings"].as_array().unwrap().iter().filter_map(|entry| entry["id"].as_str()).collect();
-
-    assert!(
-        verified_ids.contains(&expected_table_id.as_str()),
-        "table-subject finding with config: prefix must be tokenized by Subject, not check-name heuristic: {body}"
-    );
-    assert!(
-        !body.to_string().contains("secret_table_heuristic_trap"),
-        "verify leaked raw table identity via check-name heuristic skip list: {body}"
-    );
-    assert!(
-        verified_ids.contains(&"test.typed-subject:bucket-alpha"),
-        "query-subject finding with unlisted check name must stay unmasked by Subject: {body}"
-    );
-}
-
 struct CanarySweepProvider {
     inner: Replay,
 }
@@ -2029,7 +1733,7 @@ impl ProviderReads for CanarySweepProvider {
             self.inner.report.snapshot.workload.as_ref().unwrap().queries.iter().find_map(|q| q.plan.clone()).unwrap();
         plan.edit_portable(|plan_fields| {
             plan_fields.kind = culprit_model::plan::PlanKind::Actual;
-            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_value_9214'".into());
             Ok(())
         })?;
         let target = request.expected_target.clone().unwrap_or_else(|| {
@@ -2167,7 +1871,7 @@ impl ProviderReads for CanarySweepProvider {
         raw.explanation = "Session 9876543 from canary_secret_app_5109".into();
         raw.fixes.push(DeadlockFix {
             title: "Fix for canary_secret_table_7731".into(),
-            detail: "Detail for canary_secret_login_9214".into(),
+            detail: "Detail for canary_secret_value_9214".into(),
             finding: Some("missing-index:shop.canary_secret_table_7731(id)".into()),
             ..Default::default()
         });
@@ -2282,7 +1986,7 @@ impl Provider for CanarySweepProvider {
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         let mut plan = self.inner.explain(sql, mode).await?;
         plan.edit_portable(|plan_fields| {
-            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_login_9214'".into());
+            plan_fields.root.predicate = Some("[shop].[orders].[login] = 'canary_secret_value_9214'".into());
             Ok(())
         })?;
         Ok(plan)
@@ -2376,7 +2080,7 @@ impl culprit_core::Check for CanaryFindingCheck {
 }
 
 #[tokio::test]
-async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() {
+async fn every_mcp_tool_on_stats_shows_names_and_hides_values() {
     const DATABASE_CANARY: &str = "canary_secret_database_8471";
     const LOGIN_CANARY: &str = "canary_secret_login_9214";
     const HOST_CANARY: &str = "canary_secret_host_6352.internal";
@@ -2386,6 +2090,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     const REQUEST_KEY_CANARY: &str = "canary_req_key_4027";
     const FINDING_ID_CANARY: &str = "canary_secret_table_7731";
     const ENGINE_ERR_CANARY: &str = "CANARY_ENGINE_ERR_";
+    const VALUE_CANARY: &str = "canary_secret_value_9214";
     const SQL_LITERAL_CANARY: &str = "private-order";
     const XEL_CANARY: &str = "private-xel-error-canary";
     const CANARY_CONN: &str = "canary-primary";
@@ -2430,7 +2135,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             .as_mut()
             .expect("fixture query has plan")
             .edit_portable(|plan_fields| {
-                plan_fields.root.predicate = Some(format!("[shop].[orders].[login] = '{LOGIN_CANARY}'"));
+                plan_fields.root.predicate = Some(format!("[shop].[orders].[login] = '{VALUE_CANARY}'"));
                 Ok(())
             })
             .unwrap();
@@ -2441,7 +2146,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             .expect("fixture has missing-index workload query");
         assert_ne!(q_idx.id, QUERY_ID);
         q_idx.text =
-            format!("SELECT total FROM shop.orders WHERE shipped_at > '2026-01-01' AND login = '{LOGIN_CANARY}'");
+            format!("SELECT total FROM shop.orders WHERE shipped_at > '2026-01-01' AND login = '{VALUE_CANARY}'");
     }
     if let Some(pressure) = base.snapshot.pressure.as_mut()
         && let Some(file) = pressure.files.first_mut()
@@ -2473,9 +2178,9 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         Arc::new(move |_, _| Ok(Box::new(CanarySweepProvider { inner: Replay { report: replay_report.clone() } })));
     let cloud = Arc::new(SweepCloudMetrics {
         resource: HOST_CANARY.into(),
-        tier: Some(format!("CANARY_ENGINE_ERR_TIER_{APPLICATION_CANARY}")),
-        summary: format!("CANARY_ENGINE_ERR_CLOUD_SUMMARY {LOGIN_CANARY}"),
-        notes: vec![format!("CANARY_ENGINE_ERR_CLOUD_NOTE {DATABASE_CANARY}")],
+        tier: Some(APPLICATION_CANARY.into()),
+        summary: LOGIN_CANARY.into(),
+        notes: vec![DATABASE_CANARY.into()],
     });
     let f = fixture_configured("stats-all-tools-canary-sweep", Some(factory), |ws| {
         ws.with_check(Arc::new(CanaryFindingCheck)).with_cloud_metrics_provider(cloud.clone())
@@ -2559,25 +2264,15 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             .await;
     let raw_capture_id = capture_fixture.manifest.capture.observation_id.clone();
 
-    let warehouse = Arc::new(SweepWarehouse::new(LOGIN_CANARY));
+    let warehouse = Arc::new(SweepWarehouse::new(VALUE_CANARY));
     let delegation =
         Arc::new(culprit_mcp::WarehouseDelegation::read_only(warehouse.clone()).with_fleet(warehouse.clone()));
     let s = server(&f, Options::default()).with_local_captures(capture_reader).with_warehouse(delegation.clone());
 
-    let masker = f.ws.agent_read(CANARY_CONN).unwrap().identity_masker().unwrap();
-    let expected_db_token = masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
-    let staging_masker = f.ws.agent_read(CANARY_STAGING).unwrap().identity_masker().unwrap();
-    let expected_staging_db_token = staging_masker.mask(culprit_model::SensitiveKind::DatabaseName, DATABASE_CANARY);
-    assert_ne!(expected_db_token, expected_staging_db_token, "different routes must not correlate");
-    let expected_session_token = masker.mask(culprit_model::SensitiveKind::SessionId, SESSION_CANARY);
-    let expected_blocker_token = masker.mask(culprit_model::SensitiveKind::SessionId, BLOCKER_SESSION);
-    let expected_report_id_token = masker.mask(culprit_model::SensitiveKind::ScanId, &base.snapshot.id);
     let raw_finding_id = format!("test.canary-table:shop.{FINDING_ID_CANARY}");
-    let expected_finding_token = expected_plugin_finding_id(&masker, &raw_finding_id);
-    assert_ne!(expected_finding_token, expected_plugin_finding_id(&staging_masker, &raw_finding_id));
 
     let xml_payload = format!(
-        "<events><event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{DATABASE_CANARY}' WHERE login = '{LOGIN_CANARY}'</value></action></event></events>"
+        "<events><event name=\"attention\" package=\"sqlserver\" timestamp=\"2020-01-01T12:00:00Z\"><action name=\"sql_text\" package=\"sqlserver\"><value>SELECT '{VALUE_CANARY}' WHERE login = '{VALUE_CANARY}'</value></action></event></events>"
     );
     let xel_b64 = sweep_base64_encode(SWEEP_SAMPLE_XEL);
 
@@ -2595,14 +2290,14 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("finding", json!({ "connection": CANARY_CONN, "id": &raw_finding_id }), Some(FINDING_ID_CANARY)),
         ("top_queries", json!({ "connection": CANARY_CONN }), Some(SQL_LITERAL_CANARY)),
         ("query", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(SQL_LITERAL_CANARY)),
-        ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
-        ("plan_insights", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
+        ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(VALUE_CANARY)),
+        ("plan_insights", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(VALUE_CANARY)),
         (
             "plan_insights",
             json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }),
-            Some(LOGIN_CANARY),
+            Some(VALUE_CANARY),
         ),
-        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(LOGIN_CANARY)),
+        ("last_actual_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), Some(VALUE_CANARY)),
         ("what_changed", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("events", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("cloud_metrics", json!({ "connection": CANARY_CONN }), Some(HOST_CANARY)),
@@ -2610,17 +2305,17 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         (
             "explain",
             json!({ "connection": CANARY_CONN, "sql": "SELECT id FROM shop.orders WHERE id = 1" }),
-            Some(LOGIN_CANARY),
+            Some(VALUE_CANARY),
         ),
         ("live", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("blocking", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
         ("deadlocks", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
         ("waits", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
-        ("waits", json!({ "connection": CANARY_CONN, "now": true, "seconds": 1 }), Some(LOGIN_CANARY)),
+        ("waits", json!({ "connection": CANARY_CONN, "now": true, "seconds": 1 }), Some(ENGINE_ERR_CANARY)),
         ("query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY }), Some(REQUEST_KEY_CANARY)),
         ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), Some(DATABASE_CANARY)),
         ("schema", json!({ "connection": CANARY_CONN }), Some(DATABASE_CANARY)),
-        ("index_advice", json!({ "connection": CANARY_CONN }), Some(LOGIN_CANARY)),
+        ("index_advice", json!({ "connection": CANARY_CONN }), Some(VALUE_CANARY)),
         ("verify", json!({ "connection": CANARY_CONN }), Some(FINDING_ID_CANARY)),
         (
             "export_finding",
@@ -2686,7 +2381,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         match *tool {
             "deadlocks" => {
                 assert_eq!(body["deadlocks"][0]["processes"][0]["statement"], SQL);
-                assert_eq!(body["deadlocks"][0]["fixes"][0]["detail"], "Detail for canary_secret_login_9214");
+                assert_eq!(body["deadlocks"][0]["fixes"][0]["detail"], "Detail for canary_secret_value_9214");
                 assert_eq!(
                     deadlock_advice_sql(&body),
                     "ALTER DATABASE [canary_secret_database_8471] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;"
@@ -2727,16 +2422,15 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             "incident" => assert!(!body["incidents"].as_array().unwrap().is_empty()),
             "warehouse_plan_insights" => {
                 assert_eq!(body["engine"], "mssql");
-                assert!(!body.to_string().contains(LOGIN_CANARY));
+                assert!(!body.to_string().contains(VALUE_CANARY));
             }
             "warehouse_plan_compare" => {
                 assert!(!body["changes"].as_array().unwrap().is_empty());
-                assert!(!body.to_string().contains(LOGIN_CANARY));
+                assert!(!body.to_string().contains(VALUE_CANARY));
             }
             "analyze_event_xml" => {
                 assert!(!body["evidence"]["fact"]["data"]["observations"].as_array().unwrap().is_empty());
-                assert!(!body.to_string().contains(DATABASE_CANARY));
-                assert!(!body.to_string().contains(LOGIN_CANARY));
+                assert!(!body.to_string().contains(VALUE_CANARY));
             }
             "analyze_event_xel" => {
                 assert!(!body.to_string().contains(XEL_CANARY));
@@ -2762,11 +2456,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         let run_body = success(
             &s,
             "run_query",
-            json!({ "connection": CANARY_CONN, "sql": format!("SELECT '{LOGIN_CANARY}' AS v") }),
+            json!({ "connection": CANARY_CONN, "sql": format!("SELECT '{VALUE_CANARY}' AS v") }),
         )
         .await;
         approver.await.unwrap();
-        assert!(run_body.to_string().contains(LOGIN_CANARY), "run_query on Query must return canary: {run_body}");
+        assert!(run_body.to_string().contains(VALUE_CANARY), "run_query on Query must return canary: {run_body}");
     }
 
     // -------------------------------------------------------------------------
@@ -2780,29 +2474,23 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         sweep_mssql_local_capture(&f.ws, CANARY_CONN, DATABASE_CANARY, LOGIN_CANARY, HOST_CANARY, APPLICATION_CANARY)
             .await;
     let raw_capture_id_stats = capture_fixture_stats.manifest.capture.observation_id.clone();
-    let expected_capture_token_stats = masker.mask(culprit_model::SensitiveKind::ObservationId, &raw_capture_id_stats);
     let s_stats = server(&f, Options::default()).with_local_captures(capture_reader_stats).with_warehouse(delegation);
 
-    let all_canaries = [
-        DATABASE_CANARY,
-        LOGIN_CANARY,
-        HOST_CANARY,
-        APPLICATION_CANARY,
-        SESSION_CANARY,
-        BLOCKER_SESSION,
-        REQUEST_KEY_CANARY,
-        FINDING_ID_CANARY,
-        ENGINE_ERR_CANARY,
-        SQL_LITERAL_CANARY,
-        XEL_CANARY,
-    ];
+    let values = [VALUE_CANARY, SQL_LITERAL_CANARY, ENGINE_ERR_CANARY, XEL_CANARY];
+    // A shared answer names what the owner's own answer names.
+    let names = [DATABASE_CANARY, LOGIN_CANARY, FINDING_ID_CANARY, REQUEST_KEY_CANARY];
+    // Both lists hold the calls of a tool in the same order.
+    let mut named = std::collections::BTreeMap::<&str, std::collections::VecDeque<_>>::new();
+    for (tool, _, planted) in &granted_invocations {
+        named.entry(*tool).or_default().push_back(planted.filter(|name| names.contains(name)));
+    }
 
     let invocations: Vec<(&str, Value, bool)> = vec![
         ("list_connections", json!({}), true),
         ("dashboard", json!({ "connection": CANARY_CONN, "live": true }), true),
         ("scan", json!({ "connection": CANARY_CONN }), true),
         ("findings", json!({ "connection": CANARY_CONN, "limit": 100 }), true),
-        ("finding", json!({ "connection": CANARY_CONN, "id": &expected_finding_token }), true),
+        ("finding", json!({ "connection": CANARY_CONN, "id": &raw_finding_id }), true),
         ("top_queries", json!({ "connection": CANARY_CONN }), true),
         ("query", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
         ("query_plan", json!({ "connection": CANARY_CONN, "query_id": QUERY_ID }), true),
@@ -2819,12 +2507,12 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ("deadlocks", json!({ "connection": CANARY_CONN }), true),
         ("waits", json!({ "connection": CANARY_CONN }), true),
         ("waits", json!({ "connection": CANARY_CONN, "now": true, "seconds": 1 }), true),
-        ("query_progress", json!({ "connection": CANARY_CONN, "session": &expected_session_token }), true),
+        ("query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY }), true),
         ("schema", json!({ "connection": CANARY_CONN, "table": &table_name }), true),
         ("schema", json!({ "connection": CANARY_CONN }), true),
         ("index_advice", json!({ "connection": CANARY_CONN }), true),
-        ("verify", json!({ "connection": CANARY_CONN, "finding_ids": [&expected_finding_token] }), true),
-        ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &expected_finding_token }), true),
+        ("verify", json!({ "connection": CANARY_CONN, "finding_ids": [&raw_finding_id] }), true),
+        ("export_finding", json!({ "connection": CANARY_CONN, "finding_id": &raw_finding_id }), true),
         ("lint_sql", json!({ "connection": CANARY_CONN, "sql": "CREATE INDEX ix_test ON shop.orders (id);" }), true),
         ("drift", json!({ "a": CANARY_CONN, "b": CANARY_STAGING }), true),
         ("run_query", json!({ "connection": CANARY_CONN, "sql": "SELECT 1" }), false),
@@ -2849,7 +2537,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
         ),
         (
             "analyze_capture",
-            json!({ "connection": CANARY_CONN, "observation_id": &expected_capture_token_stats, "analysis": "blocking" }),
+            json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id_stats, "analysis": "blocking" }),
             true,
         ),
         ("analyze_event_xml", json!({ "xml": &xml_payload }), true),
@@ -2882,8 +2570,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             );
         }
         let serialized = body.to_string();
-        for canary in all_canaries {
-            assert!(!serialized.contains(canary), "tool `{tool}` on Stats leaked canary `{canary}`: {body}");
+        for value in values {
+            assert!(!serialized.contains(value), "tool `{tool}` on Stats shows the value `{value}`: {body}");
+        }
+        if let Some(name) = named.get_mut(tool).and_then(|planted| planted.pop_front()).flatten() {
+            assert!(serialized.contains(name), "tool `{tool}` on Stats hides the name `{name}`: {body}");
         }
         match *tool {
             "list_connections" => {
@@ -2893,21 +2584,15 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                     .iter()
                     .find(|c| c["name"] == CANARY_CONN)
                     .expect("canary connection listed");
-                assert_eq!(row["database"], expected_db_token, "list_connections must mask database on Stats: {row}");
+                assert_eq!(row["database"], DATABASE_CANARY);
             }
             "dashboard" => {
-                assert_eq!(body["database"], expected_db_token, "dashboard must mask database on Stats: {body}");
-                assert_eq!(
-                    body["report_id"], expected_report_id_token,
-                    "dashboard must mask non-timestamp report_id to its ScanId token: {body}"
-                );
+                assert_eq!(body["database"], DATABASE_CANARY);
+                assert_eq!(body["report_id"], base.snapshot.id);
                 assert_eq!(body["coverage"], "…", "dashboard must withhold coverage canary on Stats: {body}");
             }
             "findings" | "top_queries" | "query" | "schema" => {
-                assert_eq!(
-                    body["scan"]["server"]["database"], expected_db_token,
-                    "{tool} scan_header must mask database"
-                );
+                assert_eq!(body["scan"]["server"]["database"], DATABASE_CANARY);
                 if *tool == "schema" && args.get("table").is_some() {
                     assert!(body["full_text"]["source_reason"].is_null(), "schema leaked full_text.source_reason");
                 }
@@ -2915,7 +2600,7 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             "what_changed" | "events" => {
                 assert!(
                     !body["events"].as_array().unwrap().is_empty(),
-                    "{tool} on Stats must still return planted recent event(s) (masked): {body}"
+                    "{tool} on Stats must still return the planted recent events: {body}"
                 );
             }
             "live" => live_reply = body,
@@ -2924,33 +2609,19 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
             "deadlocks" => {
                 assert_eq!(
                     deadlock_advice_sql(&body),
-                    "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;"
+                    "ALTER DATABASE [canary_secret_database_8471] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;"
                 );
                 assert!(body["deadlocks"][0]["objects"].as_array().unwrap().contains(&json!("shop.orders")));
-                assert_eq!(body["deadlocks"][0]["processes"][0]["session"], expected_session_token);
+                assert_eq!(body["deadlocks"][0]["processes"][0]["session"], SESSION_CANARY);
                 let lock = &body["deadlocks"][0]["resources"][0];
                 assert_eq!(lock["object"], "shop.orders", "deadlocks lock object must strip DB qualifier: {lock}");
                 assert_eq!(lock["index"], "ix_orders_cust", "deadlocks lock index must keep leaf index name: {lock}");
-                assert_eq!(
-                    lock["holders"][0]["process"], expected_blocker_token,
-                    "deadlocks holders must link to blocker session token: {lock}"
-                );
-                assert_eq!(
-                    lock["waiters"][0]["process"], expected_session_token,
-                    "deadlocks waiters must link to waiter session token: {lock}"
-                );
+                assert_eq!(lock["holders"][0]["process"], BLOCKER_SESSION);
+                assert_eq!(lock["waiters"][0]["process"], SESSION_CANARY);
             }
             "index_advice" => {
                 let candidates = body["candidates"].as_array().unwrap();
                 assert!(!candidates.is_empty(), "index_advice on Stats must still return candidates: {body}");
-                for cand in candidates {
-                    if let Some(fid) = cand["finding_id"].as_str() {
-                        assert!(
-                            fid.contains("redacted-"),
-                            "index_advice candidate finding_id must be masked on Stats: {cand}"
-                        );
-                    }
-                }
             }
             "artifacts" => {
                 assert!(
@@ -2959,59 +2630,31 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
                 );
             }
             "verify" => {
-                assert_eq!(body["findings"][0]["id"], expected_finding_token, "verify must round-trip finding token");
-                assert_eq!(body["findings"][0]["status"], "still-present", "verify token must match finding: {body}");
+                assert_eq!(body["findings"][0]["id"], raw_finding_id);
+                assert_eq!(body["findings"][0]["status"], "still-present", "{body}");
             }
             "drift" => {
-                assert_eq!(body["a"]["database"], expected_db_token);
-                assert_eq!(body["b"]["database"], expected_staging_db_token);
+                assert_eq!(body["a"]["database"], DATABASE_CANARY);
+                assert_eq!(body["b"]["database"], DATABASE_CANARY);
             }
             _ => {}
         }
     }
 
-    // Round 43a/47b token round-trip refusal controls on Stats: raw observation_id, raw session, and raw finding_id are refused.
-    let (raw_cap_failed, raw_cap_body) = call(
-        &s_stats,
-        "analyze_capture",
-        json!({ "connection": CANARY_CONN, "observation_id": &raw_capture_id_stats, "analysis": "blocking" }),
-    )
-    .await;
-    assert!(raw_cap_failed, "analyze_capture must refuse raw observation_id on Stats: {raw_cap_body}");
-    assert_eq!(raw_cap_body["error"]["code"], "not_found", "{raw_cap_body}");
-
-    let (raw_prog_failed, raw_prog_body) =
-        call(&s_stats, "query_progress", json!({ "connection": CANARY_CONN, "session": SESSION_CANARY })).await;
-    assert!(raw_prog_failed, "query_progress must refuse raw session on Stats: {raw_prog_body}");
-    assert_eq!(raw_prog_body["error"]["code"], "not_found", "{raw_prog_body}");
-
-    save_analyzed(&mut analyzed);
-    let raw_verify_body =
-        success(&s_stats, "verify", json!({ "connection": CANARY_CONN, "finding_ids": [&raw_finding_id] })).await;
-    assert!(
-        !raw_verify_body.to_string().contains(FINDING_ID_CANARY),
-        "verify must not echo raw finding_id on Stats: {raw_verify_body}"
-    );
-    assert_eq!(raw_verify_body["findings"][0]["id"], "[unknown]");
-    assert_eq!(raw_verify_body["findings"][0]["status"], "unknown");
-
-    // Verify stable session-token linkage across `live`, `blocking`, and `query_progress`.
-    assert_eq!(progress_reply["session"], expected_session_token);
-    assert!(progress_reply["session_context"].is_null(), "query_progress must withhold session_context on Stats");
-    assert_eq!(
-        progress_reply["request_key"],
-        masker.mask(culprit_model::SensitiveKind::NativeIdentity, REQUEST_KEY_CANARY)
-    );
+    // One session has one ID in `live`, `blocking` and `query_progress`.
+    assert_eq!(progress_reply["session"], SESSION_CANARY);
+    assert_eq!(progress_reply["request_key"], REQUEST_KEY_CANARY);
     let live_sessions = live_reply["sessions"].as_array().unwrap();
-    let live_waiter = live_sessions.iter().find(|s| s["id"] == expected_session_token).expect("waiter token in live");
-    assert_eq!(live_waiter["blocked_by"], expected_blocker_token, "live blocked_by must link to blocker token");
-    assert!(live_sessions.iter().any(|s| s["id"] == expected_blocker_token), "blocker token in live");
+    let live_waiter = live_sessions.iter().find(|s| s["id"] == SESSION_CANARY).expect("the waiter in live");
+    assert_eq!(live_waiter["blocked_by"], BLOCKER_SESSION);
+    assert_eq!(live_waiter["user"], LOGIN_CANARY);
+    assert_eq!(live_waiter["host"], HOST_CANARY);
+    assert_eq!(live_waiter["application"], APPLICATION_CANARY);
     let chain = &blocking_reply["chains"][0];
-    assert_eq!(chain["head"], expected_blocker_token, "blocking head must match live blocker token");
-    assert_eq!(chain["tree"]["session"], expected_blocker_token);
-    assert_eq!(chain["tree"]["children"][0]["session"], expected_session_token);
+    assert_eq!(chain["head"], BLOCKER_SESSION);
+    assert_eq!(chain["tree"]["session"], BLOCKER_SESSION);
+    assert_eq!(chain["tree"]["children"][0]["session"], SESSION_CANARY);
     // `waits_for` is the lock phrase. This live fixture has no lock, so the waiter publishes none.
-    // The masked session link is the parent node, checked above.
     assert!(
         chain["tree"]["children"][0]["waits_for"].is_null(),
         "a waiter with no lock phrase publishes no waits_for: {chain}"
@@ -3176,7 +2819,7 @@ async fn what_changed_refuses_workload_population_on_stats_before_any_read() {
 }
 
 #[tokio::test]
-async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identically_to_absent() {
+async fn query_progress_on_stats_reads_only_a_session_that_is_there() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct CountingProgressProvider {
@@ -3249,39 +2892,28 @@ async fn query_progress_requires_session_token_on_stats_and_refuses_raw_identica
             progress_calls: pc.clone(),
         }))
     });
-    let f = fixture_with_factory("progress-token-oracle", Some(factory));
+    let f = fixture_with_factory("progress-session", Some(factory));
     f.ws.set_agent_access(CONNECTION, AgentAccess::Stats).unwrap();
-    let masker = f.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
-    let valid_token = masker.mask(culprit_model::SensitiveKind::SessionId, "42");
-    let absent_token = masker.mask(culprit_model::SensitiveKind::SessionId, "9999");
     let s = server(&f, Options::default());
 
-    let (raw_failed, raw_body) = call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "42" })).await;
-    let (bad_failed, bad_body) =
+    let (absent_failed, absent) =
+        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "9999" })).await;
+    let (bad_failed, bad) =
         call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "invalid session" })).await;
-    assert!(raw_failed && bad_failed, "raw and malformed sessions must fail on Stats: {raw_body} / {bad_body}");
-    assert_eq!(raw_body["error"]["code"], "not_found", "{raw_body}");
-    assert_eq!(raw_body, bad_body, "raw session and malformed session must return identical NotFound on Stats");
-    assert_eq!(live_calls.load(Ordering::SeqCst), 0, "non-token session must not call provider.live()");
-    assert_eq!(progress_calls.load(Ordering::SeqCst), 0, "non-token session must not call provider.query_progress()");
+    assert!(absent_failed && bad_failed, "{absent} / {bad}");
+    assert_eq!(absent["error"]["code"], "not_found", "{absent}");
+    assert_eq!(bad["error"]["code"], "invalid_input", "{bad}");
+    assert_eq!(live_calls.load(Ordering::SeqCst), 1, "an ID that no session can have is refused before a read");
+    assert_eq!(progress_calls.load(Ordering::SeqCst), 0, "a session that isn't there must not be probed");
 
-    let (absent_failed, absent_body) =
-        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": absent_token })).await;
-    assert!(absent_failed, "absent session token must fail on Stats: {absent_body}");
-    assert_eq!(absent_body, raw_body, "absent token and raw session must return identical NotFound on Stats");
-    assert_eq!(progress_calls.load(Ordering::SeqCst), 0);
-
-    let (ok_failed, ok_body) =
-        call(&s, "query_progress", json!({ "connection": CONNECTION, "session": valid_token })).await;
-    assert!(!ok_failed, "valid live session token must succeed on Stats: {ok_body}");
-    assert_eq!(ok_body["session"], valid_token);
+    let body = success(&s, "query_progress", json!({ "connection": CONNECTION, "session": "42" })).await;
+    assert_eq!(body["session"], "42");
     assert_eq!(progress_calls.load(Ordering::SeqCst), 1);
 
-    // At Query, raw session ID works directly as before.
     f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
     let (query_failed, query_body) =
         call(&s, "query_progress", json!({ "connection": CONNECTION, "session": "42" })).await;
-    assert!(!query_failed, "raw session id must work on Query: {query_body}");
+    assert!(!query_failed, "{query_body}");
     assert_eq!(query_body["session"], "42");
 }
 
@@ -3346,7 +2978,6 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
         );
         let serialized = canary_probe.to_string();
         for secret in [
-            "canary_lint_db_secret",
             "canary_lint_host_secret",
             "canary_lint_default_secret",
             "canary_lint_literal_secret",
@@ -3394,7 +3025,7 @@ async fn lint_sql_on_stats_ignores_masked_snapshot_canaries_and_matches_query_sc
 }
 
 #[tokio::test]
-async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
+async fn a_shared_scan_says_the_version_without_the_banner_and_names_the_deadlock_and_the_replica() {
     use culprit_model::{
         MeasurementScope,
         deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder},
@@ -3407,7 +3038,7 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let raw_product = "PostgreSQL on prod-billing-01.corp.internal";
     let raw_version = "16.4 (Ubuntu prod-billing-01.corp.internal)";
     let raw_deadlock_id = "deadlock:prod_billing_db:42";
-    let raw_replica = "private_replica_6612";
+    let raw_replica = "replica_6612";
     snap.pressure.get_or_insert_with(Default::default).replicas =
         vec![culprit_model::resources::Replica::new(raw_replica, culprit_model::resources::ReplicaRole::Slot)];
     snap.server.product = raw_product.into();
@@ -3450,8 +3081,6 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     f.ws.set_agent_access("pg-banner", AgentAccess::Stats).unwrap();
 
     let s = server(&f, Options::default());
-    let masker = f.ws.agent_read("pg-banner").unwrap().identity_masker().unwrap();
-    let expected_dl_token = masker.mask(culprit_model::SensitiveKind::NativeIdentity, raw_deadlock_id);
 
     for (tool, args) in [
         ("findings", json!({ "connection": "pg-banner" })),
@@ -3468,20 +3097,15 @@ async fn server_banner_and_dashboard_deadlock_id_are_sanitized_on_stats() {
     let dash = success(&s, "dashboard", json!({ "connection": "pg-banner", "live": false })).await;
     assert_eq!(dash["product"], "PostgreSQL", "dashboard leaked server banner: {dash}");
     assert!(!dash.to_string().contains("prod-billing-01"), "dashboard leaked hostname: {dash}");
-    assert!(!dash.to_string().contains("prod_billing_db"), "dashboard leaked deadlock id: {dash}");
     let replication_id = |dash: &Value| {
         let tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "replication").unwrap();
         tile["items"][0]["id"].as_str().unwrap().to_owned()
     };
-    assert!(!dash.to_string().contains(raw_replica));
-    assert_eq!(replication_id(&dash), masker.mask(culprit_model::SensitiveKind::Replica, raw_replica));
+    assert_eq!(replication_id(&dash), raw_replica);
     let dl_tile = dash["tiles"].as_array().unwrap().iter().find(|t| t["key"] == "deadlocks").expect("deadlocks tile");
     let dl_items = dl_tile["items"].as_array().expect("deadlocks tile items");
     assert!(!dl_items.is_empty(), "expected deadlock item in dashboard tile: {dl_tile}");
-    assert_eq!(
-        dl_items[0]["id"], expected_dl_token,
-        "dashboard deadlock item id must be masked with NativeIdentity token: {dl_tile}"
-    );
+    assert_eq!(dl_items[0]["id"], raw_deadlock_id);
 
     let list = success(&s, "list_connections", json!({})).await;
     let pg_row = list["connections"]
@@ -3693,45 +3317,23 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
         "CANARY_IMPACT_AFTER_QUERY",
         "CANARY_IMPACT_AFTER_SETTING",
         "CANARY_IMPACT_NEW_INDEX",
-        "secret_tbl_still",
-        "secret_idx_fixed",
-        "secret_idx_new",
-        "billing_slot",
     ] {
         assert!(!stats_json.contains(secret), "verify on Stats leaked `{secret}`: {stats_body}");
     }
 
-    let masker = f_stats.ws.agent_read(CONNECTION).unwrap().identity_masker().unwrap();
-    let expected_table =
-        format!("missing-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_tbl_still"));
-    let expected_index_fixed =
-        format!("unused-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_fixed"));
-    // The test plug-in uses an unregistered prefix. The opaque ID must bind the prefix as
-    // well as the private suffix, and it must select the same finding on the saved report.
-    let expected_db = format!(
-        "finding:{}",
-        masker.mask(culprit_model::SensitiveKind::NativeIdentity, "replication-slot:billing_slot")
-    );
-    assert!(!stats_json.contains("replication-slot:"), "{stats_json}");
-    let selected = success(&s_stats, "finding", json!({ "connection": CONNECTION, "id": expected_db })).await;
-    assert_eq!(selected["finding"]["id"], expected_db);
-    assert!(!selected.to_string().contains("billing_slot"));
-    let expected_new_index =
-        format!("duplicate-index:{}", masker.mask(culprit_model::SensitiveKind::NativeIdentity, "dbo.secret_idx_new"));
-
     let findings = stats_body["findings"].as_array().unwrap();
     let find_entry = |id: &str| findings.iter().find(|entry| entry["id"] == id);
-    let table_entry = find_entry(&expected_table).expect("Table StillPresent finding");
+    let table_entry = find_entry("missing-index:dbo.secret_tbl_still").expect("Table StillPresent finding");
     assert_eq!(table_entry["status"], "still-present");
     assert_eq!(table_entry["before"], "…");
     assert_eq!(table_entry["after"], "…");
 
-    let fixed_entry = find_entry(&expected_index_fixed).expect("Index Fixed finding");
+    let fixed_entry = find_entry("unused-index:dbo.secret_idx_fixed").expect("Index Fixed finding");
     assert_eq!(fixed_entry["status"], "fixed");
     assert_eq!(fixed_entry["before"], "…");
     assert!(fixed_entry["after"].is_null());
 
-    let db_entry = find_entry(&expected_db).expect("Database StillPresent finding");
+    let db_entry = find_entry("replication-slot:billing_slot").expect("Database StillPresent finding");
     assert_eq!(db_entry["status"], "still-present");
     assert_eq!(db_entry["before"], "…");
     assert_eq!(db_entry["after"], "…");
@@ -3747,8 +3349,10 @@ async fn verify_covers_all_subject_kinds_statuses_and_masks_before_after_impact_
     assert_eq!(setting_entry["after"], "…");
 
     let new_findings = stats_body["new_findings"].as_array().unwrap();
-    let new_entry =
-        new_findings.iter().find(|entry| entry["id"] == expected_new_index).expect("Index New finding in new_findings");
+    let new_entry = new_findings
+        .iter()
+        .find(|entry| entry["id"] == "duplicate-index:dbo.secret_idx_new")
+        .expect("Index New finding in new_findings");
     assert_eq!(new_entry["status"], "new");
     assert_eq!(new_entry["after"], "…");
 

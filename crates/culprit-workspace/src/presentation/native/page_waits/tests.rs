@@ -145,7 +145,7 @@ fn recorded_excerpt_and_client_values_are_bounded_and_terminal_control_text_is_e
             .grammar(),
     ));
     report.recorded_incident.as_mut().unwrap().client.as_mut().unwrap().application =
-        Some(format!("label\n\x1b[31m{}", "x".repeat(500)));
+        Some(format!("label\n\x1b[31m{}", "x".repeat(500)).into());
     let output = page_waits(&report);
     assert!(output.contains(culprit_model::REDACTED_PLACEHOLDER));
     assert!(!output.contains("dbo.hidden_tail"));

@@ -216,7 +216,7 @@ fn long_unicode_statement_and_client_context_are_bounded_without_hiding_verifica
             .grammar(),
     );
     row.request.as_mut().unwrap().client =
-        Some(ActivityClient { application: Some("界".repeat(100)), user: None, host: None });
+        Some(ActivityClient { application: Some("界".repeat(100).into()), user: None, host: None });
     let report = report(&[row], SourceState::Collected);
     let output = task_space(&report);
     assert!(output.contains('…'));

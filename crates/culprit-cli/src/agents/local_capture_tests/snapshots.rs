@@ -1,5 +1,4 @@
 use super::*;
-use culprit_model::SensitiveKind;
 use culprit_model::{
     coverage::SourceState,
     plan::{DefinitionPayload, PayloadUnavailable, digest},
@@ -644,26 +643,12 @@ async fn check_job_history(access: AgentAccess) {
     let native_calls = Arc::new(AtomicUsize::new(0));
     let (server, workspace) = server_and_workspace(&fixture, native_calls.clone(), Arc::new(roster), access);
     let digest = digest(raw_reference.as_bytes());
-    let (observation, expected_reference, expected_key) = match access {
-        AgentAccess::Stats => {
-            let masker = workspace.agent_read("local-evidence").unwrap().identity_masker().unwrap();
-            let observation = masker.mask(SensitiveKind::ObservationId, &receipt.capture.observation_id);
-            let reference = masker.mask(SensitiveKind::NativeIdentity, &raw_reference);
-            let key = masker.mask(SensitiveKind::ObservationId, &history_key);
-            for token in [&observation, &reference, &key] {
-                assert!(culprit_model::RedactionToken::parse(token).is_ok());
-            }
-            let (denied, raw) = analyze(&server, &receipt.capture.observation_id, LocalCaptureAnalysisKind::Jobs).await;
-            assert!(denied);
-            assert_eq!(raw["error"]["code"], "not_found");
-            let (denied, restricted) = analyze(&server, &observation, LocalCaptureAnalysisKind::SessionCensus).await;
-            assert!(denied);
-            assert_eq!(restricted["error"]["code"], "permission_denied");
-            (observation, reference, key)
-        }
-        AgentAccess::Query => (receipt.capture.observation_id.clone(), digest.clone(), history_key.clone()),
-        AgentAccess::Off => unreachable!("a granted local analysis"),
-    };
+    let observation = receipt.capture.observation_id.clone();
+    if access == AgentAccess::Stats {
+        let (denied, restricted) = analyze(&server, &observation, LocalCaptureAnalysisKind::SessionCensus).await;
+        assert!(denied);
+        assert_eq!(restricted["error"]["code"], "permission_denied");
+    }
     let (error, local) = analyze(&server, &observation, LocalCaptureAnalysisKind::Jobs).await;
     assert!(!error, "{local}");
     let header = source.observation.snapshot().unwrap();
@@ -672,12 +657,8 @@ async fn check_job_history(access: AgentAccess) {
     let jobs = &local["jobs"];
     assert_eq!(jobs["coverage"]["provenance"]["taken_at"], header.observed_until);
     let original_entries = jobs["entries"].as_array().unwrap();
-    let original_history = original_entries.iter().find(|entry| entry["reference"] == expected_reference).unwrap();
+    let original_history = original_entries.iter().find(|entry| entry["reference"] == digest).unwrap();
     assert_eq!(original_history["kind"], "retained-step");
-    if access == AgentAccess::Stats {
-        assert!(!local.to_string().contains(&receipt.capture.observation_id));
-        assert!(!local.to_string().contains(&digest));
-    }
     assert_eq!(original_history["state"], "failed");
     assert!(original_history["occurred_at"].is_null());
     assert_eq!(original_history["entry"]["verification"].as_array().unwrap().len(), 1);
@@ -704,10 +685,7 @@ async fn check_job_history(access: AgentAccess) {
     assert_public_agent_metrics(live_rows);
     assert!(section["header"]["provenance"]["database"].is_null());
     assert_eq!(section["header"]["provenance"]["taken_at"], header.observed_until);
-    assert!(live_rows.iter().any(|row| row["observation_key"] == expected_key && row["occurred_at"].is_null()));
-    if access == AgentAccess::Stats {
-        assert!(live_rows.iter().all(|row| row["observation_key"] != history_key));
-    }
+    assert!(live_rows.iter().any(|row| row["observation_key"] == history_key && row["occurred_at"].is_null()));
     assert_eq!(native_calls.load(Ordering::SeqCst), 0);
 }
 
@@ -807,14 +785,7 @@ async fn jobs_refuses_changed_saved_authority_before_the_body_and_rechecks_after
         let roster =
             Arc::new(culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MYSQL]).unwrap());
         let (server, workspace) = server_and_workspace(&fixture, calls.clone(), roster.clone(), AgentAccess::Stats);
-        let token = workspace
-            .agent_read("local-evidence")
-            .unwrap()
-            .identity_masker()
-            .unwrap()
-            .mask(SensitiveKind::ObservationId, &fixture.manifest.capture.observation_id);
-        let id = token.as_str();
-        assert!(culprit_model::RedactionToken::parse(id).is_ok());
+        let id = fixture.manifest.capture.observation_id.as_str();
         assert!(!analyze(&server, id, LocalCaptureAnalysisKind::Jobs).await.0);
         let after = matches!(change, JobsAuthorityChange::RevokeAfterVerification);
         if !after {

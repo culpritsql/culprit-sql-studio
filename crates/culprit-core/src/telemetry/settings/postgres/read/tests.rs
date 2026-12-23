@@ -201,9 +201,5 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
     ));
     assert!(shared.postgres_configuration().unwrap().setting("autovacuum").is_none());
     assert_eq!(shared.setting("autovacuum").unwrap().value, "off");
-    let json = serde_json::to_string(&shared).unwrap();
-    for private in ["settings-system", "settings-member", "settings-db-process-generation", "fixture.invalid"] {
-        assert!(!json.contains(private), "private original acquisition must be withdrawn");
-    }
     assert_eq!(crate::facts::postgres::settings_read(&snapshot).unwrap().observations.len(), 1);
 }

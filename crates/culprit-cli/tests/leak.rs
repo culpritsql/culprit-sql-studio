@@ -183,8 +183,6 @@ fn digest_publishes_advice_as_sql_and_never_replays_baseline_text() {
     assert!(replay["since"].is_null());
     assert_eq!(replay["top"], current["top"]);
     assert_eq!(replay["index_advice"], current["index_advice"]);
-    let index = current["findings"].as_array().unwrap().iter().find(|row| row["check"] == "duplicate-index").unwrap();
-    assert!(index["id"].as_str().unwrap().starts_with("duplicate-index:[redacted]"));
 
     // Previously emitted wire advice and public SQL are display payloads. Neither supplies evidence.
     let mut prior = current.clone();
@@ -232,12 +230,13 @@ fn dashboard_text_and_markdown_show_the_same_public_measurements_as_json() {
     let mut snapshot = marked_snapshot(&culprit_portable_roster::engine_ids::POSTGRES);
     let pressure = snapshot.pressure.get_or_insert_with(Default::default);
     pressure.replicas =
-        vec![culprit_model::resources::Replica::new(VALUE, culprit_model::resources::ReplicaRole::Slot)];
+        vec![culprit_model::resources::Replica::new("orders_slot", culprit_model::resources::ReplicaRole::Slot)];
     fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let file = path.to_str().unwrap();
     let dashboard = json(&h, &["dashboard", file]);
     let tile = |key| dashboard["tiles"].as_array().unwrap().iter().find(|tile| tile["key"] == key).unwrap();
-    assert_eq!(tile("replication")["items"].as_array().unwrap().len(), 1);
+    let slots = tile("replication")["items"].as_array().unwrap();
+    assert_eq!(slots.iter().map(|slot| &slot["id"]).collect::<Vec<_>>(), ["orders_slot"]);
     let findings = tile("findings");
     let high = findings["metrics"].as_array().unwrap().iter().find(|metric| metric["key"] == "high").unwrap();
     assert_eq!(high["label"], culprit_model::t!("view.dashboard.findings.metric.high"));

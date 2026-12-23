@@ -107,7 +107,7 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
 }
 
 #[test]
-fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_without_repairing_ownership() {
+fn a_shared_governor_counter_keeps_its_name_and_loses_its_properties() {
     let roster = culprit_portable_roster::builtin_roster();
     let (_, sample) = original();
     let exact = sample.counters[0].value.clone();
@@ -129,14 +129,8 @@ fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_withou
     assert_eq!(samples[0].properties.get(PERFORMANCE_COUNTER_WITHHELD_PROPERTY).map(String::as_str), Some("true"));
     assert!(MssqlResourceGovernorCounterSet::from_sample(&samples[0]).is_err());
     let text = serde_json::to_string(samples).unwrap();
-    for private in [
-        "name-matching-a-database",
-        "statistics_started_without_offset",
-        "2019-12-31T22:00:00.0000000",
-        "resource_governor_instance_id",
-    ] {
-        assert!(!text.contains(private), "{private}");
-    }
+    assert!(text.contains("name-matching-a-database"));
+    assert!(!text.contains("2019-12-31T22:00:00.0000000"));
 }
 
 #[test]

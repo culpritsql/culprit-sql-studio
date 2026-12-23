@@ -218,20 +218,17 @@ impl<'a> ReportSelection<'a> {
         Self(report)
     }
 
-    /// Trusted local callers may use either the original ID or the one a redacted export printed.
     pub fn finding_index(&self, id: &str) -> Option<usize> {
-        self.select_finding(id, true)
+        self.select_finding(id)
     }
 
     /// Select only the ID that publication of this replay would issue.
     pub fn finding_index_as_published(&self, id: &str) -> Option<usize> {
-        self.select_finding(id, false)
+        self.select_finding(id)
     }
 
-    fn select_finding(&self, id: &str, allows_original: bool) -> Option<usize> {
-        let masker = IdentityMasker::for_report(self.0);
-        crate::presentation::mask::unique_finding_match(&self.0.findings, id, allows_original, &masker)
-            .map(|(index, _)| index)
+    fn select_finding(&self, id: &str) -> Option<usize> {
+        crate::presentation::mask::unique_finding_match(&self.0.findings, id).map(|(index, _)| index)
     }
 
     /// `None` means there is no query history. Only a unique, nonblank ID selects a query.

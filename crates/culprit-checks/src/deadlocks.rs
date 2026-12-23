@@ -438,6 +438,7 @@ fn victim_text(victim: &DeadlockProcess) -> Option<String> {
     let by = victim
         .application
         .clone()
+        .map(String::from)
         .or_else(|| victim.login.as_deref().map(|l| t!("check.deadlocks.victim.login", login = l)));
     match (victim.session.as_deref(), by) {
         (Some(session), Some(by)) => Some(t!("check.deadlocks.victim.session_by", session = session, by = by)),

@@ -12,19 +12,6 @@ pub fn redact_wait_stat(wait: &mut crate::WaitStat, profile: &culprit_model::Pro
     WaitVocabulary::new(native.wait_rules(), native.waits()).redact_stat(wait);
 }
 
-/// Whether a shared copy keeps a wait of this name.
-pub(super) fn is_wait_name(name: &str, profile: &culprit_model::Profile) -> bool {
-    let mut wait = crate::WaitStat {
-        category: String::new(),
-        wait_type: Some(name.to_owned()),
-        wait_ms: None,
-        tasks: None,
-        mechanism: None,
-    };
-    redact_wait_stat(&mut wait, profile);
-    wait.wait_type.is_some()
-}
-
 pub(super) struct WaitVocabulary {
     rules: &'static WaitRules,
     labels: &'static [CatalogKey<'static>],

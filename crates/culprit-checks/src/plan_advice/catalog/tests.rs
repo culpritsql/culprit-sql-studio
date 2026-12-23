@@ -103,7 +103,7 @@ fn insight(rule: PlanRuleId, nodes: &[u32]) -> PlanInsight {
         impact: 1.0,
         fixed_weight: false,
         nodes: nodes.to_vec(),
-        title: "Title".into(),
+        title: ReportText::display_only("Title"),
         detail: said(),
         fix: said(),
         fix_sql: Some(sql()),
@@ -216,7 +216,7 @@ fn a_request_that_an_index_already_serves_is_history() {
     let told = |no_statement, matches| {
         let answers = Answers { no_statement, matches, ..Answers::default() };
         let told = scanned(&Case { answers, ..Case::default() }, "state = 7");
-        (told.severity, told.title)
+        (told.severity, told.title.to_string())
     };
     let (severity, title) = told(true, true);
     assert_eq!(severity, Severity::Low);

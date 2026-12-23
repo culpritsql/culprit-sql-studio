@@ -169,5 +169,4 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     assert_eq!(serde_json::to_value(&snapshot).unwrap(), original);
     let json = serde_json::to_string(&shared).unwrap();
     assert!(!json.contains("HIDDEN ONLINE"));
-    assert!(!json.contains("sys.dm_os_schedulers"));
 }

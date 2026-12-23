@@ -164,7 +164,7 @@ async fn detached_replay_needs_no_route_key_until_a_live_read_contributes() {
     let offline = source.dashboard(None, false).await.unwrap();
     let policy = SqlDisclosure::redacted(offline.engine());
     let board = offline.present(policy, || panic!("detached report attempted to use the route key")).unwrap();
-    assert_eq!(board.database, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(board.database, "demo");
     assert_eq!(fixture.reads.load(Ordering::SeqCst), 0);
 
     let refreshed = source.dashboard(None, true).await.unwrap();

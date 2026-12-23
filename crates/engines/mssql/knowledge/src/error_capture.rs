@@ -131,10 +131,10 @@ mod tests {
     #[test]
     fn capture_errors_omits_sql_for_control_chars_or_batch_splitting_database_name() {
         let escaped = capture_errors(&server("o'brien")).sql.expect("ordinary quoted database name emits DDL");
-        let redacted = escaped.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert!(redacted.contains("sqlserver.database_name = [database])") && !redacted.contains("brien"));
-        let escaped = escaped.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert!(escaped.contains("sqlserver.database_name = N'o''brien')"), "{escaped}");
+        for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            let sql = escaped.render(level, PROFILE.dialect(), PROFILE.grammar()).unwrap();
+            assert!(sql.contains("sqlserver.database_name = N'o''brien')"), "{sql}");
+        }
 
         for bad in [
             "shop')\nGO\nDROP DATABASE master;--",

@@ -33,7 +33,11 @@ fn a_server_wide_label_reads_without_its_scope_only_where_the_label_words_it() {
     let signal = measured(page_life(MessageValue::keyword("server")), server);
     assert_ne!(signal.label_message.render(), plain);
     assert_eq!(label_within_server(&signal).unwrap(), plain);
-    assert_eq!(label_within_server(&measured(page_life(MessageValue::Text("server".into())), server)), None);
+    let mut saved = page_life(MessageValue::keyword("server"));
+    if let Message::Catalog { arguments, .. } = &mut saved {
+        arguments.insert("whole".into(), MessageValue::Text("server".into()));
+    }
+    assert_eq!(label_within_server(&measured(saved, server)), None);
     // MySQL labels specify how to read a server-wide signal within a group.
     let row_locks = measured(message!("provider.mysql.signal.row_lock_time"), server);
     let within = message!("provider.mysql.signal.row_lock_time", whole = MessageValue::keyword("within")).render();

@@ -12,7 +12,7 @@ use crate::identity::{
     BaselineReference, DatabaseIdentity, DatabaseLocation, NativeIdentity, ScanReference, SharedResourceIdentity,
 };
 use crate::native_counters::NativeCounterSet;
-use crate::redaction_token::{REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
+use crate::redaction_token::{REDACTED_PLACEHOLDER, RedactionStamps, SensitiveKind, StampLookup};
 use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
@@ -54,30 +54,10 @@ pub fn redact_identity_with(identity: &mut DatabaseIdentity, lookup: &StampLooku
     identity.database = lookup.mask(SensitiveKind::DatabaseName, &identity.database);
     match &mut identity.location {
         DatabaseLocation::Server { host, port, instance } => {
-            if !host.trim().is_empty() {
-                *host = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(host).is_ok() {
-                    host.clone()
-                } else {
-                    lookup.mask(SensitiveKind::HostEndpoint, &canonical_server_endpoint(host, *port))
-                };
-            }
-            if *port != 0 {
-                *port = 1;
-            }
+            public((host, port));
             *instance = instance.as_deref().map(|value| lookup.mask(SensitiveKind::Node, value));
         }
-        DatabaseLocation::Socket { directory, port } => {
-            if !directory.is_empty() {
-                *directory = if lookup.is_already_shared() && *port == 1 && RedactionToken::parse(directory).is_ok() {
-                    directory.clone()
-                } else {
-                    lookup.mask(SensitiveKind::SocketEndpoint, &format!("{directory}:{port}"))
-                };
-            }
-            if *port != 0 {
-                *port = 1;
-            }
-        }
+        DatabaseLocation::Socket { directory, port } => public((directory, port)),
         DatabaseLocation::File { path } if !path.is_empty() => *path = lookup.mask(SensitiveKind::FilePath, path),
         _ => {}
     }
@@ -193,11 +173,7 @@ pub fn redact_scope(text: &str, lookup: &StampLookup<'_>) -> String {
         let value = &rest[..end];
         let valid = boundary && if label == "node " { value.replace('-', "").len() == 32 } else { !value.is_empty() };
         if valid {
-            out.push_str(&if label == "node " {
-                lookup.mask(SensitiveKind::Node, value)
-            } else {
-                REDACTED_PLACEHOLDER.into()
-            });
+            out.push_str(&if label == "node " { lookup.mask(SensitiveKind::Node, value) } else { value.into() });
         } else {
             out.push_str(value);
         }
@@ -239,12 +215,12 @@ pub use recorded::*;
 /// Retained observation labels carry private scope identifiers separately from translated words.
 ///
 /// Uses [`redact_message_with`] so uncataloged text leaves at any depth and non-empty `MessageValue::Text`
-/// arguments are withheld by default (`node` via `SensitiveKind::Node`, every other text argument with
-/// [`REDACTED_PLACEHOLDER`]); closed static strings must be carried as validated [`MessageValue::Keyword`]
-/// select branches.
+/// arguments are withheld by default, unless their role is a name; closed static strings must be carried as validated
+/// [`MessageValue::Keyword`] select branches.
 pub fn redact_scoped_message(message: &mut Message, lookup: &StampLookup<'_>) {
-    redact_message_with(message, &mut |name, text| {
-        if name == "node" { lookup.mask(SensitiveKind::Node, text) } else { REDACTED_PLACEHOLDER.into() }
+    redact_message_with(message, &mut |name, text| match identity_kind_for_key(name) {
+        Some(kind) => lookup.mask(kind, text),
+        None => REDACTED_PLACEHOLDER.into(),
     });
 }
 
@@ -376,9 +352,9 @@ pub fn redact_resource_counters(
         return Err(CollectionStop::InvalidPage.error());
     }
     for sample in &mut samples {
+        // The values that the validation reads are gone from a copy that was shared before.
         let already_withheld = sample.properties.get(withheld_property).is_some_and(|value| value == "true");
-        let matched = validate_withheld(sample)?;
-        let withheld = already_withheld || matched;
+        let withheld = already_withheld || validate_withheld(sample)?;
         redact_native_identity(&mut sample.identity, lookup);
         sample.identity.qualifiers = sample
             .identity
@@ -626,18 +602,19 @@ fn redact_replication_properties(
         .into_iter()
         .map(|(name, value)| {
             let public = public_replication_property(&name, &value);
-            let known = public.is_some() || private_replication_property(&name);
-            let redacted = if value.is_empty() || public == Some(true) {
+            let named = public == Some(true) || named_replication_property(&name) && !crate::carries_secret(&value);
+            let redacted = if value.is_empty() || named {
                 value
             } else {
                 lookup.mask(replication_property_value_kind(row_kind, &name), &value)
             };
-            (if known { name } else { lookup.mask(SensitiveKind::PropertyKey, &name) }, redacted)
+            (name, redacted)
         })
         .collect();
 }
 
-fn private_replication_property(name: &str) -> bool {
+/// Names, addresses, files and states of the replicas themselves, which the engine reports as text.
+fn named_replication_property(name: &str) -> bool {
     matches!(
         name,
         "name"
@@ -743,7 +720,7 @@ fn public_replication_property(name: &str, value: &str) -> Option<bool> {
         | "delay_s_native" => value.parse::<f64>().is_ok_and(f64::is_finite),
         "column_availability" => visibility(value, COLUMN_AVAILABILITY),
         "replay_pause_access" => visibility(value, &["paused", "requested", "state"]),
-        "withheld_fields" => value.split(',').all(private_replication_property),
+        "withheld_fields" => value.split(',').all(named_replication_property),
         _ => return None,
     })
 }
@@ -816,21 +793,11 @@ pub fn redact_resource_samples<Role>(
 
 pub fn redact_space_usage(space: &mut crate::resources::SpaceUsage, lookup: &StampLookup<'_>) {
     space.origin = None;
-    if space.name.contains(['/', '\\']) {
-        space.name = if let Some(token) = &space.name_token {
-            token.as_str().to_owned()
-        } else {
-            lookup.mask(SensitiveKind::FilePath, &space.name)
-        };
-    }
+    space.name = lookup.mask_if_path(&space.name);
+    space.name_token = None;
     for part in &mut space.parts {
-        if part.name.contains(['/', '\\']) {
-            part.name = if let Some(token) = &part.name_token {
-                token.as_str().to_owned()
-            } else {
-                lookup.mask(SensitiveKind::FilePath, &part.name)
-            };
-        }
+        part.name = lookup.mask_if_path(&part.name);
+        part.name_token = None;
     }
 }
 
@@ -1006,6 +973,7 @@ mod tests {
     use crate::identity::{BaselinePurpose, NativeActivityIdentity};
     use crate::measurement::CounterUnit;
     use crate::native_counters::{CounterNature, MeasurementValue, NativeCounterSample};
+    use crate::redaction_token::RedactionToken;
     use crate::{EngineId, MeasurementScope};
 
     fn stamps_for(visit_fn: impl FnOnce(&mut dyn FnMut(SensitiveKind, &str))) -> RedactionStamps {
@@ -1021,62 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn identity_visit_and_redaction_preserve_equivalence_and_idempotence() {
-        let owner = EngineId::from_static("fixture-owner");
-        let mut a =
-            DatabaseIdentity::server(owner.clone(), "shop", "DB.INTERNAL.INVALID.", 5432, Some("INST_1".into()));
-        a.incarnation = Some("gen-42".into());
-        let mut b = DatabaseIdentity::server(owner, "shop", "db.internal.invalid", 5432, Some("INST_1".into()));
-        b.incarnation = Some("gen-42".into());
-
-        let stamps = stamps_for(|visit| {
-            visit_identity(&a, visit);
-            visit_identity(&b, visit);
-        });
-        redact_identity_with(&mut a, &stamps.lookup());
-        redact_identity_with(&mut b, &stamps.lookup());
-        assert_eq!(a, b);
-        let wire = serde_json::to_string(&a).unwrap();
-        assert!(!wire.contains("db.internal.invalid"));
-        assert!(!wire.contains("INST_1"));
-        assert!(!wire.contains("gen-42"));
-
-        redact_identity_with(&mut a, &StampLookup::shared());
-        assert_eq!(serde_json::to_string(&a).unwrap(), wire);
-    }
-
-    #[test]
-    fn endpoint_stamps_without_a_database_name_never_establish_a_match() {
-        let engine = EngineId::from_static("fixture-owner");
-        for endpoint in ["orders.invalid", "/private/socket"] {
-            let database = |name| DatabaseIdentity::server(engine.clone(), name, endpoint, 5432, None);
-            let mut first = database("orders");
-            let mut second = database("reports");
-            let stamps = stamps_for(|visit| {
-                visit_identity(&first, &mut |kind, raw| {
-                    if kind != SensitiveKind::DatabaseName {
-                        visit(kind, raw);
-                    }
-                });
-            });
-            redact_identity_with(&mut first, &stamps.lookup());
-            redact_identity_with(&mut second, &stamps.lookup());
-            assert_eq!(first.location, second.location);
-            assert_eq!(first.database, REDACTED_PLACEHOLDER);
-            assert_eq!(second.database, REDACTED_PLACEHOLDER);
-            assert!(!first.comparison(&second).allows_comparison());
-
-            for missing in ["  ", REDACTED_PLACEHOLDER] {
-                let mut unknown = database(missing);
-                let stamps = stamps_for(|visit| visit_identity(&unknown, visit));
-                redact_identity_with(&mut unknown, &stamps.lookup());
-                assert!(!unknown.comparison(&unknown).allows_comparison());
-            }
-        }
-    }
-
-    #[test]
-    fn scope_and_baseline_visit_match_redaction() {
+    fn a_shared_baseline_names_its_scan_and_its_server() {
         let owner = EngineId::from_static("fixture-owner");
         let node = "01234567-89ab-cdef-0123-456789abcdef";
         let mut baseline = BaselineReference {
@@ -1103,12 +1016,10 @@ mod tests {
         };
         let stamps = stamps_for(|visit| visit_baseline_sensitive(&baseline, visit));
         baseline.redaction_stamps = Some(stamps);
+        let original = baseline.clone();
         redact_baseline(&mut baseline);
-        let wire = serde_json::to_string(&baseline).unwrap();
-        for secret in ["scan-private-9", "/var/private/shop.db", "/run/private", "pop-7", "node-a", node, "12345"] {
-            assert!(!wire.contains(secret), "leaked {secret}");
-        }
-        assert!(baseline.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
+        assert!(baseline.redaction_stamps.take().is_some_and(|stamps| stamps.is_already_shared()));
+        assert_eq!(baseline, BaselineReference { redaction_stamps: None, ..original });
     }
 
     #[test]
@@ -1136,9 +1047,10 @@ mod tests {
         let redacted =
             redact_resource_counters(vec![sample], "withheld_marker", |_| Ok(true), &stamps.lookup()).unwrap();
         let wire = serde_json::to_string(&redacted).unwrap();
-        for secret in ["private-obj", "secret_q", "secret_v", "PrivateObject", "inst-1", "boot-1", "private-owner"] {
-            assert!(!wire.contains(secret), "leaked {secret}");
+        for name in ["private-obj", "secret_q", "secret_v", "PrivateObject", "inst-1", "boot-1"] {
+            assert!(wire.contains(name), "hid {name}");
         }
+        assert!(!wire.contains("private-owner"), "nobody has vouched for the value of this property");
         assert_eq!(redacted[0].properties.get("withheld_marker").map(String::as_str), Some("true"));
 
         let mut repl = NativeReplicationSample::new(NativeCounterSet {
@@ -1166,6 +1078,7 @@ mod tests {
                 ("sent_lsn".into(), "0/16B3748".into()),
                 ("slot_name".into(), "private_slot".into()),
                 ("active_pid".into(), "9001".into()),
+                ("unvouched".into(), "customer-804512".into()),
             ]),
         })
         .unwrap();
@@ -1176,17 +1089,10 @@ mod tests {
         redact_native_replication_sample(&mut repl, &stamps.lookup()).unwrap();
         assert_eq!(repl.measurements.properties.get("state").map(String::as_str), Some("streaming"));
         assert_eq!(repl.measurements.properties.get("sent_lsn").map(String::as_str), Some("0/16B3748"));
-        // Qualifier native_id, property active_pid, and session.id share SensitiveKind::SessionId token.
-        assert_eq!(
-            repl.measurements.identity.qualifiers.get("native_id"),
-            repl.measurements.properties.get("active_pid")
-        );
-        assert_eq!(
-            repl.measurements.identity.qualifiers.get("native_id").map(String::as_str),
-            repl.session.as_ref().map(|session| session.id.as_str())
-        );
-        // Property slot_name and sample.slot_name share SensitiveKind::ReplicationSlot token.
-        assert_eq!(repl.measurements.properties.get("slot_name"), repl.slot_name.as_ref());
+        assert_eq!(repl.measurements.properties.get("active_pid").map(String::as_str), Some("9001"));
+        assert_eq!(repl.measurements.properties.get("slot_name").map(String::as_str), Some("private_slot"));
+        assert_ne!(repl.measurements.properties.get("unvouched").map(String::as_str), Some("customer-804512"));
+        assert_eq!(repl.slot_name.as_deref(), Some("private_slot"));
         assert!(repl.is_valid());
     }
 
@@ -1253,15 +1159,10 @@ mod tests {
 
     #[cfg(not(culprit_browser_catalog))]
     #[test]
-    fn redact_scoped_message_masks_every_text_argument_across_every_registered_catalog_key_and_keeps_closed_relation_keywords()
-     {
+    fn redact_scoped_message_shows_only_the_arguments_that_name_something() {
         const CANARY: &str = "CANARY_SCOPED_TEXT_SECRET_9876543";
         let english = crate::i18n::english();
-        let stamps = stamps_for(|visit| {
-            visit(SensitiveKind::Node, CANARY);
-            visit(SensitiveKind::Node, "01234567-89ab-cdef-0123-456789abcdef");
-        });
-        let lookup = stamps.lookup();
+        let lookup = StampLookup::unstamped();
 
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
@@ -1269,8 +1170,13 @@ mod tests {
             let mut arguments: BTreeMap<String, MessageValue> =
                 arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
             arguments.insert("extra_undeclared".to_owned(), MessageValue::Text(CANARY.to_owned()));
+            arguments.retain(|role, _| identity_kind_for_key(role).is_none());
+            let names = arg_kinds.keys().filter(|role| identity_kind_for_key(role).is_some());
+            arguments.extend(names.map(|role| (role.clone(), MessageValue::Text("shop_archive".into()))));
+            let named = arguments.values().any(|value| *value == MessageValue::Text("shop_archive".into()));
             let mut msg = Message::Catalog { key: key.to_owned(), arguments };
             redact_scoped_message(&mut msg, &lookup);
+            assert_eq!(serde_json::to_string(&msg).unwrap().contains("shop_archive"), named, "{key} hid a name");
             let wire = serde_json::to_string(&msg).unwrap();
             let rendered = msg.render();
             assert!(!wire.contains(CANARY), "redact_scoped_message leaked canary in wire JSON for {key}: {wire}");
@@ -1298,8 +1204,7 @@ mod tests {
                 rendered.contains(relation),
                 "closed relation keyword `{relation}` must survive redaction: {rendered}"
             );
-            assert!(!rendered.contains(node), "node UUID leaked: {rendered}");
-            assert!(rendered.contains("redacted-"), "node must be masked: {rendered}");
+            assert!(rendered.contains(node), "the node must be named: {rendered}");
         }
 
         let mut tampered_text = crate::message!(
@@ -1336,10 +1241,7 @@ mod tests {
     fn redact_scoped_message_withholds_nested_and_raw_text_leaves_at_every_depth() {
         const CANARY: &str = "CANARY_NESTED_TEXT_LEAF_9876543";
         let english = crate::i18n::english();
-        let stamps = stamps_for(|visit| {
-            visit(SensitiveKind::Node, CANARY);
-        });
-        let lookup = stamps.lookup();
+        let lookup = StampLookup::unstamped();
         let (sample_key, sample_arg) = english
             .keys()
             .find_map(|key| {

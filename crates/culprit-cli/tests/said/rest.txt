@@ -452,11 +452,11 @@ Health ("since start" covers 6 h 59 min)
     Oldest transaction holding cleanup        4.2 s  when scanned …
 
 Storage (average per operation, since start)
-  [redacted]                         reads   untimed × 11      writes   untimed × 1.4K  
-  [redacted]                         reads      3 µs × 16.5M   writes      4 µs × 359K  
+  WAL                                reads   untimed × 11      writes   untimed × 1.4K  
+  Tables and indexes                 reads      3 µs × 16.5M   writes      4 µs × 359K  
 
 Replication
-  slot        [replica]#00000002           inactive · physical · 1.1 GB kept
+  slot        analytics_slot               inactive · physical · 1.1 GB kept
 
 ```
 $ culprit --format sarif top x --report <repo>/fixtures/pg-demo.report.json

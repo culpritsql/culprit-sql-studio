@@ -1117,21 +1117,9 @@ impl AdviceSql {
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     // Always validate the identifier shape so a malformed name is refused at every level.
                     let rendered = render_identifier(value, *quote, dialect, grammar)?;
-                    if disclosure.allows_original() {
+                    if disclosure.allows_original() || !sensitive.hides(value) {
                         out.push_str(&rendered);
                     } else {
-                        if *sensitive == SensitiveKind::DatabaseName {
-                            while i + 2 < self.parts.len()
-                                && matches!(&self.parts[i + 1], AdvicePart::Product { text } if text.as_str() == ".")
-                                && is_database_name_part(&self.parts[i + 2])
-                            {
-                                if !fragments.contains_str(".") {
-                                    return Err(crate::invalid_source());
-                                }
-                                validate_database_name_part(&self.parts[i + 2], dialect, grammar)?;
-                                i += 2;
-                            }
-                        }
                         out.push_str(sensitive.sql_placeholder());
                     }
                 }
@@ -1235,19 +1223,11 @@ impl AdviceSql {
                 }
                 AdvicePart::SensitiveIdentifier { sensitive, value, quote } => {
                     render_identifier(value, *quote, dialect, grammar)?;
-                    if *sensitive == SensitiveKind::DatabaseName {
-                        while i + 2 < self.parts.len()
-                            && matches!(&self.parts[i + 1], AdvicePart::Product { text } if text.as_str() == ".")
-                            && is_database_name_part(&self.parts[i + 2])
-                        {
-                            if !fragments.contains_str(".") {
-                                return Err(crate::invalid_source());
-                            }
-                            validate_database_name_part(&self.parts[i + 2], dialect, grammar)?;
-                            i += 2;
-                        }
-                    }
-                    parts.push(AdvicePart::redacted_identifier(*sensitive));
+                    parts.push(if sensitive.hides(value) {
+                        AdvicePart::redacted_identifier(*sensitive)
+                    } else {
+                        part.clone()
+                    });
                 }
                 AdvicePart::UserExpression { text } => {
                     if text.len() > MAX_ADVICE_EXPRESSION_BYTES || text.contains('\0') {
@@ -1345,8 +1325,7 @@ impl AdviceSqlBuilder {
     ///   component list is classified by original position so an empty interior/trailing component can never
     ///   shift a database qualifier into a schema slot and fails closed on render/redact.
     /// - The kept trailing parts are the owner's `keep_parts` (`plan_ident_keep_parts`, clamped to `1..=2`);
-    ///   every leading part before them is classified as `SensitiveKind::DatabaseName` and collapses into
-    ///   a single `[database]` placeholder when redacted.
+    ///   every leading part before them is classified as `SensitiveKind::DatabaseName`.
     /// - The sole 2-part exception is a built-in qualifier declared in
     ///   `grammar.redact_two_part_builtin_qualifiers` (e.g. `main`/`temp` on 1-part-keep grammars).
     pub fn qualified_relation(
@@ -2320,12 +2299,12 @@ mod tests {
         let redacted = advice.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(
             redacted,
-            "-- keep guidance comment\nALTER DATABASE [database] SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = '?' AND log_output = ?;"
+            "-- keep guidance comment\nALTER DATABASE \"canary_prod_db\" SET fillfactor = 85, memory = '4GB';\nCREATE INDEX \"ix_orders_status\" ON \"public\".\"orders\" (\"status\") WHERE tenant = '?' AND log_output = ?;"
         );
         let shared = advice.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(shared.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(), redacted);
         let wire = serde_json::to_string(&shared).unwrap();
-        for canary in ["canary_prod_db", "canary_expr_secret", "canary_val_secret"] {
+        for canary in ["canary_expr_secret", "canary_val_secret"] {
             assert!(!redacted.contains(canary), "redacted advice leaked {canary}: {redacted}");
             assert!(!wire.contains(canary), "shared advice wire leaked {canary}: {wire}");
         }
@@ -2400,11 +2379,11 @@ mod tests {
             redacted_once.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
         assert_eq!(redacted_once, redacted_twice, "AdviceSql::redact must be idempotent");
         let wire = serde_json::to_string(&redacted_once).unwrap();
-        assert!(!wire.contains("canary_secret_db") && !wire.contains("canary_secret_val"), "wire leaked: {wire}");
+        assert!(!wire.contains("canary_secret_val"), "wire leaked: {wire}");
 
         let rendered_from_redacted =
             redacted_once.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
-        assert_eq!(rendered_from_redacted, "ALTER DATABASE [database] SET log_output = ? /* '64MB' */;");
+        assert_eq!(rendered_from_redacted, "ALTER DATABASE \"canary_secret_db\" SET log_output = ? /* '64MB' */;");
 
         // Presentation wrapper renders SQL as JSON string while default serialization keeps typed wire form.
         let suggested = SuggestedSql::advice(advice);
@@ -2423,59 +2402,9 @@ mod tests {
                 .unwrap();
         assert_eq!(
             presented_redacted,
-            serde_json::Value::String("ALTER DATABASE [database] SET log_output = ? /* '64MB' */;".into())
+            serde_json::Value::String("ALTER DATABASE \"canary_secret_db\" SET log_output = ? /* '64MB' */;".into())
         );
         assert_eq!(AdvicePresentation::redacted(&QuoteDoubleDialect, &TEST_GRAMMAR, 1).ident_keep_parts, 1);
-    }
-
-    #[test]
-    fn qualified_relation_obeys_two_part_database_grammar_and_builtin_qualifiers() {
-        static TWO_PART_DB_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
-        let mut user_db = AdviceSql::builder();
-        user_db.qualified_relation(
-            &["canary_db", "orders"],
-            &TEST_SYNTAX,
-            &TWO_PART_DB_GRAMMAR,
-            1,
-            AdviceIdentifierQuote::Engine,
-        );
-        let user_db = user_db.build();
-        assert_eq!(
-            user_db.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
-            "\"canary_db\".\"orders\""
-        );
-        assert_eq!(
-            user_db.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
-            "[database].\"orders\""
-        );
-
-        let mut builtin_db = AdviceSql::builder();
-        builtin_db.qualified_relation(
-            &["main", "orders"],
-            &TEST_SYNTAX,
-            &TWO_PART_DB_GRAMMAR,
-            1,
-            AdviceIdentifierQuote::Engine,
-        );
-        let builtin_db = builtin_db.build();
-        assert_eq!(
-            builtin_db.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TWO_PART_DB_GRAMMAR).unwrap(),
-            "\"main\".\"orders\""
-        );
-
-        let mut three_part = AdviceSql::builder();
-        three_part.qualified_relation(
-            &["canary_db", "dbo", "orders"],
-            &TEST_SYNTAX,
-            &TEST_GRAMMAR,
-            2,
-            AdviceIdentifierQuote::Engine,
-        );
-        let three_part = three_part.build();
-        assert_eq!(
-            three_part.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
-            "[database].\"dbo\".\"orders\""
-        );
     }
 
     #[test]
@@ -2589,105 +2518,31 @@ mod tests {
     }
 
     #[test]
-    fn qualified_relation_collapses_all_leading_qualifiers_into_one_database_placeholder() {
-        static ONE_PART_KEEP_GRAMMAR: GrammarProfile = test_grammar(false, &["main", "temp"]);
+    fn a_shared_relation_keeps_each_part_of_its_name() {
+        static ONE_PART_KEEP_GRAMMAR: GrammarProfile = test_grammar(true, &["main", "temp"]);
 
-        // 3-part on 1-part-keep grammar: all leading qualifiers collapse to ONE `[database]` placeholder;
-        // only the leaf table stays SchemaObject, and Granted preserves every part.
-        for three_part in
-            [&["def", "secret_db", "orders"][..], &[" ", "secret_db", "orders"][..], &["def", "main", "orders"][..]]
-        {
-            let mut b = AdviceSql::builder();
-            b.qualified_relation(three_part, &TEST_SYNTAX, &ONE_PART_KEEP_GRAMMAR, 1, AdviceIdentifierQuote::Engine);
-            let sql = b.build();
-            let granted = sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-            assert_eq!(granted, format!("\"{}\".\"{}\".\"{}\"", three_part[0], three_part[1], three_part[2]));
-            let rendered = sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-            assert_eq!(
-                rendered, "[database].\"orders\"",
-                "3-part name {three_part:?} on 1-part-keep grammar must collapse leading parts to one [database], got {rendered}"
-            );
-            assert!(!rendered.contains("secret_db"), "3-part name leaked secret_db: {rendered}");
-            assert!(!rendered.contains("def"), "3-part name leaked def: {rendered}");
-            let scrubbed = sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-            let scrubbed_twice =
-                scrubbed.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-            assert_eq!(scrubbed_twice, scrubbed, "redact must be idempotent on collapsed 3-part names");
-            assert_eq!(
-                scrubbed.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
-                "[database].\"orders\""
-            );
-            assert_eq!(
-                scrubbed.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
-                "[database].\"orders\""
-            );
-            let wire = serde_json::to_string(&scrubbed).unwrap();
-            assert!(!wire.contains("secret_db") && !wire.contains("\"def\""), "scrubbed wire leaked qualifier: {wire}");
-        }
-
-        // 4-part on 1-part-keep grammar: all three leading qualifiers collapse to ONE `[database]`.
-        let mut four = AdviceSql::builder();
-        four.qualified_relation(
-            &["srv_secret", "def", "secret_db", "orders"],
-            &TEST_SYNTAX,
-            &ONE_PART_KEEP_GRAMMAR,
-            1,
-            AdviceIdentifierQuote::Engine,
-        );
-        let four_sql = four.build();
-        assert_eq!(
-            four_sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
-            "\"srv_secret\".\"def\".\"secret_db\".\"orders\""
-        );
-        let four_rendered =
-            four_sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-        assert_eq!(four_rendered, "[database].\"orders\"");
-        let four_scrubbed =
-            four_sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap();
-        assert_eq!(
-            four_scrubbed.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
-            four_scrubbed
-        );
-        assert_eq!(
-            four_scrubbed.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR).unwrap(),
-            "[database].\"orders\""
-        );
-        let four_wire = serde_json::to_string(&four_scrubbed).unwrap();
-        for forbidden in ["srv_secret", "\"def\"", "secret_db"] {
-            assert!(!four_wire.contains(forbidden), "4-part scrubbed wire leaked {forbidden}: {four_wire}");
-        }
-
-        // 3-part and 4-part on 2-part-keep grammar: leading qualifiers before the last 2 parts
-        // collapse to ONE `[database]`, preserving schema and table.
-        for (parts, expected_granted) in [
-            (&["secret_db", "dbo", "orders"][..], "\"secret_db\".\"dbo\".\"orders\""),
-            (&["srv_secret", "secret_db", "dbo", "orders"][..], "\"srv_secret\".\"secret_db\".\"dbo\".\"orders\""),
+        for (parts, grammar, keep_parts) in [
+            (&["shop", "orders"][..], &ONE_PART_KEEP_GRAMMAR, 1u8),
+            (&["main", "orders"][..], &ONE_PART_KEEP_GRAMMAR, 1),
+            (&["def", "shop", "orders"][..], &ONE_PART_KEEP_GRAMMAR, 1),
+            (&["srv", "def", "shop", "orders"][..], &ONE_PART_KEEP_GRAMMAR, 1),
+            (&["shop", "dbo", "orders"][..], &TEST_GRAMMAR, 2),
+            (&["srv", "shop", "dbo", "orders"][..], &TEST_GRAMMAR, 2),
         ] {
             let mut b = AdviceSql::builder();
-            b.qualified_relation(parts, &TEST_SYNTAX, &TEST_GRAMMAR, 2, AdviceIdentifierQuote::Engine);
+            b.qualified_relation(parts, &TEST_SYNTAX, grammar, keep_parts, AdviceIdentifierQuote::Engine);
             let sql = b.build();
-            assert_eq!(
-                sql.render(AdviceDisclosure::Granted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
-                expected_granted
-            );
-            assert_eq!(
-                sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
-                "[database].\"dbo\".\"orders\""
-            );
-            let scrubbed = sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap();
-            assert_eq!(
-                scrubbed.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
-                scrubbed
-            );
-            assert_eq!(
-                scrubbed.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &TEST_GRAMMAR).unwrap(),
-                "[database].\"dbo\".\"orders\""
-            );
-            let wire = serde_json::to_string(&scrubbed).unwrap();
-            assert!(!wire.contains("secret_db") && !wire.contains("srv_secret"), "2-part-keep wire leaked: {wire}");
+            let named = parts.iter().map(|part| format!("\"{part}\"")).collect::<Vec<_>>().join(".");
+            let shared = sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).unwrap();
+            assert_eq!(shared.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).unwrap(), shared);
+            for sql in [&sql, &shared] {
+                for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                    assert_eq!(sql.render(level, &QuoteDoubleDialect, grammar).unwrap(), named);
+                }
+            }
         }
 
-        // Empty interior components inside a collapsed leading run must still fail closed at every level.
+        // An empty part inside the name still fails closed at every level.
         for (grammar, keep_parts, invalid) in [
             (&ONE_PART_KEEP_GRAMMAR, 1u8, &["srv", "", "orders"][..]),
             (&ONE_PART_KEEP_GRAMMAR, 1u8, &["", "secret_db", "orders"][..]),
@@ -2701,41 +2556,6 @@ mod tests {
             assert!(sql.render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
             assert!(sql.redact(AdviceDisclosure::Redacted, &QuoteDoubleDialect, grammar).is_err());
         }
-
-        // 2-part controls on 1-part-keep grammar: declared built-ins `main`/`temp` preserved,
-        // non-builtin `secret_db` masked.
-        for builtin_name in ["main", "temp"] {
-            let mut builtin = AdviceSql::builder();
-            builtin.qualified_relation(
-                &[builtin_name, "orders"],
-                &TEST_SYNTAX,
-                &ONE_PART_KEEP_GRAMMAR,
-                1,
-                AdviceIdentifierQuote::Engine,
-            );
-            assert_eq!(
-                builtin
-                    .build()
-                    .render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR)
-                    .unwrap(),
-                format!("\"{builtin_name}\".\"orders\"")
-            );
-        }
-        let mut non_builtin = AdviceSql::builder();
-        non_builtin.qualified_relation(
-            &["secret_db", "orders"],
-            &TEST_SYNTAX,
-            &ONE_PART_KEEP_GRAMMAR,
-            1,
-            AdviceIdentifierQuote::Engine,
-        );
-        assert_eq!(
-            non_builtin
-                .build()
-                .render(AdviceDisclosure::Redacted, &QuoteDoubleDialect, &ONE_PART_KEEP_GRAMMAR)
-                .unwrap(),
-            "[database].\"orders\""
-        );
     }
 
     #[test]

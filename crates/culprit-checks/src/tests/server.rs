@@ -37,8 +37,8 @@ const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 static CHURN: ConnectionChurnRule = ConnectionChurnRule {
     reported_from: |_| Some(10.0),
     kept_open: |evidence| evidence.session_length().is_some_and(|seconds| seconds >= 60.0),
-    explain: |_| "Each connection costs a handshake.".into(),
-    fix: |_, _| Fix { summary: "Pool connections.".into(), sql: None, cost: None },
+    explain: |_| t!("check.connection_churn.detail.postgres"),
+    fix: |_, _| Fix { summary: t!("check.connection_churn.fix.postgres"), sql: None, cost: None },
 };
 static OWNER: EngineAnalysisPolicy =
     EngineAnalysisPolicy { connection_churn: Some(&CHURN), ..EngineAnalysisPolicy::default_for(PROFILE.id) };
@@ -202,7 +202,7 @@ fn server_checks_report() {
     );
     assert_reports("sequence-capacity:int32-pk:app.events.id", Severity::High, integer_key(500_000_000.0));
     assert_reports(
-        "slow-storage:f9b5678a8702d2aa41b877ad46f5a3aa3a57aaeb4ee2b460abf3714adf23a4ac",
+        "slow-storage:39590c41a19c94685345002a0efebf8e473e9555c53daf8959a71647daa0c41b",
         Severity::Medium,
         reads(30_000.0, 20.0),
     );

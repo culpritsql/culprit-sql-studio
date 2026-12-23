@@ -7,7 +7,7 @@ use culprit_model::{
     CollectorNote, LocalizedText,
     coverage::{SourceOutcome, SourceState},
 };
-use culprit_model::{NativeIdentity, RedactionToken, SourceId, StampLookup};
+use culprit_model::{NativeIdentity, SourceId, StampLookup};
 
 const PRIVATE: &str = "private_provider_92a3";
 
@@ -38,54 +38,37 @@ fn shared(input: &SnapshotDraft) -> SnapshotDraft {
 }
 
 #[test]
-fn public_coverage_keeps_source_joins_states_and_only_the_authorized_table_suffix() {
-    for keyed in [false, true] {
-        let mut input = snapshot();
-        let spoof = format!("redacted-{}", "f".repeat(64));
-        let base = input.sources.len();
-        let first = input.notes.len();
-        input.sources.extend([outcome(PRIVATE), outcome(&spoof)]);
-        input.notes.push(CollectorNote {
-            collector: PRIVATE.into(),
-            table: Some(format!("{PRIVATE}.private_db.public.orders")),
-            message: LocalizedText::raw(PRIVATE),
-        });
-        input.notes.push(CollectorNote {
-            collector: spoof.clone(),
-            table: Some(format!("public.orders; select '{PRIVATE}'")),
-            message: LocalizedText::raw(PRIVATE),
-        });
-        input.observations.push(observation(PRIVATE));
-        if keyed {
-            stamp_snapshot_for_test(&mut input);
-        }
-        let public = shared(&input);
-        let wire = serde_json::to_string(&public).unwrap();
-        assert!(!wire.contains(PRIVATE));
-        assert!(!wire.contains("private_db"));
-        assert!(!wire.contains(&spoof));
-        assert_eq!(input.notes[first].collector, PRIVATE);
-        let source = &public.sources[base];
-        assert_eq!(source.state, SourceState::Partial);
-        assert!(source.reason.is_some());
-        assert_eq!(RedactionToken::parse(source.source.as_str()).is_ok(), keyed);
-        assert_ne!(source.source, public.sources[base + 1].source);
-        assert_eq!(source.source.as_str(), public.notes[first].collector);
-        assert_eq!(public.notes[first].table.as_deref(), Some("….public.orders"));
-        assert_eq!(public.sources[base + 1].source.as_str(), public.notes[first + 1].collector);
-        assert!(public.notes[first + 1].table.is_none());
-        let row = public.observations.iter().find(|row| row.source.as_str() == source.source.as_str()).unwrap();
-        assert_eq!(row.coverage.as_ref(), Some(source));
-        assert!(row.key.is_empty() && row.identity.is_none() && row.window.is_none());
-        let again = shared(&public);
-        assert_eq!(public.sources, again.sources);
-        assert_eq!(serde_json::to_value(&public.notes).unwrap(), serde_json::to_value(&again.notes).unwrap());
-        assert_eq!(public.observations, again.observations);
-    }
+fn shared_coverage_names_its_sources_and_hides_their_free_text() {
+    let mut input = snapshot();
+    let base = input.sources.len();
+    let first = input.notes.len();
+    input.sources.push(outcome("provider_92a3"));
+    input.notes.push(CollectorNote {
+        collector: "provider_92a3".into(),
+        table: Some(format!("public.orders; select '{PRIVATE}'")),
+        message: LocalizedText::raw(PRIVATE),
+    });
+    input.observations.push(observation("provider_92a3"));
+    stamp_snapshot_for_test(&mut input);
+    let public = shared(&input);
+    assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE));
+    let source = &public.sources[base];
+    assert_eq!(source.state, SourceState::Partial);
+    assert!(source.reason.is_some());
+    assert_eq!(source.source, input.sources[base].source);
+    assert_eq!(public.notes[first].collector, input.notes[first].collector);
+    assert!(public.notes[first].table.is_none());
+    let row = public.observations.iter().find(|row| row.source.as_str() == source.source.as_str()).unwrap();
+    assert_eq!(row.coverage.as_ref(), Some(source));
+    assert!(row.key.is_empty() && row.identity.is_none() && row.window.is_none());
+    let again = shared(&public);
+    assert_eq!(public.sources, again.sources);
+    assert_eq!(serde_json::to_value(&public.notes).unwrap(), serde_json::to_value(&again.notes).unwrap());
+    assert_eq!(public.observations, again.observations);
 }
 
 #[test]
-fn registered_sources_and_their_coverage_spellings_remain_readable() {
+fn every_source_keeps_its_name() {
     let owner = culprit_portable_roster::engine_ids::POSTGRES;
     let lookup = StampLookup::unstamped();
     let mut labels = SourceLabels::for_test(&owner, &lookup);
@@ -102,9 +85,6 @@ fn registered_sources_and_their_coverage_spellings_remain_readable() {
     ] {
         assert_eq!(labels.name(id), id);
     }
-    let private = ["sensitive_name", "sensitive_name_2", "[source-name]#00000001"];
-    let labels: std::collections::BTreeSet<_> = private.iter().map(|name| labels.name(name)).collect();
-    assert_eq!(labels.len(), private.len());
 }
 
 #[test]
@@ -154,7 +134,7 @@ fn shared_envelopes_keep_valid_sample_coordinates_without_accepting_arbitrary_sl
     let mut labels = SourceLabels::for_test(&owner, &lookup);
     for row in [&mut slot, &mut sample, &mut invalid] {
         labels.observation(row);
-        assert!(!serde_json::to_string(row).unwrap().contains(PRIVATE));
+        assert!(row.identity.is_none());
     }
     assert!(slot.key.is_empty());
     assert!(!slot.is_valid_sample());
@@ -224,29 +204,30 @@ fn retention_coverage_gap_wording_is_bound_to_the_postgresql_owner() {
 }
 
 #[test]
-fn refused_reads_release_only_their_own_source_labels_for_every_builtin_owner() {
+fn refused_reads_release_only_their_own_labels_for_every_builtin_owner() {
+    use culprit_model::SensitiveKind::PartitionId;
     let lookup = StampLookup::unstamped();
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let mut labels = SourceLabels::for_test(owner.spec().id, &lookup);
         let mut reference = SourceLabels::for_test(owner.spec().id, &lookup);
-        let first = reference.name("accepted-before");
-        let next = reference.name("accepted-after");
+        let first = reference.inner.project(PartitionId, "accepted-before");
+        let next = reference.inner.project(PartitionId, "accepted-after");
         assert_ne!(first, next);
         labels
             .try_read(|labels| {
-                assert_eq!(labels.name("accepted-before"), first);
+                assert_eq!(labels.inner.project(PartitionId, "accepted-before"), first);
                 Ok(())
             })
             .unwrap();
         let refused = labels.try_read(|labels| {
-            assert_eq!(labels.name("accepted-before"), first);
-            assert_eq!(labels.name(PRIVATE), next);
-            assert_ne!(labels.name("discarded"), next);
+            assert_eq!(labels.inner.project(PartitionId, "accepted-before"), first);
+            assert_eq!(labels.inner.project(PartitionId, PRIVATE), next);
+            assert_ne!(labels.inner.project(PartitionId, "discarded"), next);
             Err::<(), _>(culprit_protocol::CollectionStop::InvalidPage.error())
         });
         assert!(refused.is_err());
-        assert_eq!(labels.name("accepted-before"), first);
-        assert_eq!(labels.name("accepted-after"), next);
-        assert_ne!(labels.name(PRIVATE), next);
+        assert_eq!(labels.inner.project(PartitionId, "accepted-before"), first);
+        assert_eq!(labels.inner.project(PartitionId, "accepted-after"), next);
+        assert_ne!(labels.inner.project(PartitionId, PRIVATE), next);
     }
 }

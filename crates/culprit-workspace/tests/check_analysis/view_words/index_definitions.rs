@@ -265,20 +265,6 @@ fn missing_sharding_on_another_index_cannot_hide_a_known_redefinition() {
 #[test]
 fn redacted_predicates_keep_each_views_legacy_display_comparison() {
     let mut before = index_fixture("sqlite");
-    // Shared history compares only a stamped file and database. Two unstamped
-    // placeholders must not establish a match.
-    let identity = before.database_identity();
-    let culprit_model::DatabaseLocation::File { path } = identity.location else { panic!("expected a file") };
-    before.redaction_stamps = Some(culprit_model::RedactionStamps::from_entries(
-        [
-            ((culprit_model::SensitiveKind::FilePath, path.clone()), crate::check_analysis::fixture_file_token(&path)),
-            (
-                (culprit_model::SensitiveKind::DatabaseName, identity.database.clone()),
-                crate::check_analysis::fixture_file_token(&identity.database),
-            ),
-        ]
-        .into(),
-    ));
     before.taken_at = "2026-10-12T10:00:00Z".into();
     let mut after = before.clone();
     after.taken_at = "2026-10-12T12:00:00Z".into();
@@ -297,21 +283,13 @@ fn redacted_predicates_keep_each_views_legacy_display_comparison() {
 
     before.indexes[0].filter = Some("amount > 1".into());
     after.indexes[0].filter = Some("amount < 1".into());
-    let mut shared_after = {
+    let shared_after = {
         let snapshot: &culprit_core::SnapshotDraft = &after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
     assert_eq!(shared_after.indexes[0].filter.as_deref(), Some("amount < ?"));
-    let (drift, history) = index_changes(&before, &shared_after);
-    assert_eq!(drift.len(), 1);
-    assert_eq!(drift[0].presence, DriftPresence::Different);
-    assert!(history.is_empty(), "{history:?}");
-
-    // Replay the masked index with the scan's native identity to exercise admitted history.
-    shared_after.server = before.server.clone();
-    shared_after.identity = before.identity.clone();
     let (drift, history) = index_changes(&before, &shared_after);
     assert_eq!(drift.len(), 1);
     assert_eq!(drift[0].presence, DriftPresence::Different);

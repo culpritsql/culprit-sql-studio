@@ -1,8 +1,4 @@
-use crate::{
-    SnapshotDraft,
-    redact::{redact_snapshot_in, visit_snapshot_sensitive},
-    telemetry::WaitCounterSnapshot,
-};
+use crate::{SnapshotDraft, redact::redact_snapshot_in, telemetry::WaitCounterSnapshot};
 use culprit_model::Counter;
 use culprit_model::{
     CollectorNote,
@@ -10,8 +6,7 @@ use culprit_model::{
     resources::{CleanupHolder, OpenTransaction, Replica, ReplicaRole, TransactionActivity},
 };
 use culprit_model::{
-    MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, RedactionStamps, RedactionToken,
-    SourceId,
+    MeasurementScope, NativeActivityIdentity, NativeIdentity, NativeQueryIdentity, SourceId,
     plan::{ActivityClient, PayloadUnavailable},
 };
 use culprit_postgres_knowledge::retention::read::Kind as Reader;
@@ -123,52 +118,36 @@ fn shared(snapshot: &SnapshotDraft) -> SnapshotDraft {
 }
 
 #[test]
-fn shared_holders_keep_ties_and_references_without_promoting_claimed_tokens() {
-    for keyed in [false, true] {
-        let mut snapshot = original();
-        if keyed {
-            let mut entries = BTreeMap::new();
-            visit_snapshot_sensitive(&snapshot, &mut |kind, raw| {
-                let serial = entries.len() + 1;
-                entries
-                    .entry((kind, raw.to_owned()))
-                    .or_insert_with(|| RedactionToken::parse(&format!("redacted-{serial:064x}")).unwrap());
-            });
-            snapshot.redaction_stamps = Some(RedactionStamps::from_entries(entries));
-        }
-        let copy = shared(&snapshot);
-        let wire = serde_json::to_string(&copy).unwrap();
-        assert!(!wire.contains(PRIVATE));
-        assert!(!wire.contains(&format!("redacted-{}", "f".repeat(64))));
-        let pressure = copy.pressure.as_ref().unwrap();
-        let read = pressure.native.retention.as_ref().unwrap();
-        assert!(read.is_valid());
-        assert_eq!(read.oldest_observed(CleanupHorizon::Data).len(), 2);
-        let holder = &read.holders[0];
-        assert_eq!(holder.name, pressure.replicas[0].name);
-        assert_eq!(holder.name, pressure.oldest_transaction.as_ref().unwrap().session);
-        assert_ne!(holder.name, read.holders[1].name);
-        assert_eq!(RedactionToken::parse(&holder.name).is_ok(), keyed);
-        assert_eq!(holder.database.as_ref(), Some(&copy.server.database));
-        assert_eq!(holder.horizons[0].native_value, "123");
-        assert_eq!(holder.transactions_behind(CleanupHorizon::Data), Some(73482));
-        assert_eq!(holder.age_seconds, Some(23.0));
-        assert!(holder.client.is_none() && holder.native_state.is_none());
-        assert_eq!(pressure.native.wait_counters.as_ref().unwrap().sources[0].source, holder.source);
-        assert!(copy.sources.iter().any(|outcome| outcome.source.as_str() == holder.source));
-        assert!(copy.notes.iter().any(|note| note.collector == holder.source));
-        let replay = shared(&copy);
-        assert_eq!(replay.pressure.as_ref().unwrap().native.retention.as_ref(), Some(read));
-    }
+fn shared_holders_keep_their_names_ties_and_references() {
+    let snapshot = original();
+    let copy = shared(&snapshot);
+    let pressure = copy.pressure.as_ref().unwrap();
+    let read = pressure.native.retention.as_ref().unwrap();
+    assert!(read.is_valid());
+    assert_eq!(read.oldest_observed(CleanupHorizon::Data).len(), 2);
+    assert_eq!([&read.holders[0].name, &read.holders[1].name], [PRIVATE, &pressure.replicas[1].name]);
+    let holder = &read.holders[0];
+    assert_eq!(holder.name, pressure.replicas[0].name);
+    assert_eq!(holder.name, pressure.oldest_transaction.as_ref().unwrap().session);
+    assert_eq!(holder.database.as_ref(), Some(&copy.server.database));
+    assert_eq!(holder.horizons[0].native_value, "123");
+    assert_eq!(holder.transactions_behind(CleanupHorizon::Data), Some(73482));
+    assert_eq!(holder.age_seconds, Some(23.0));
+    assert_eq!(holder.client, snapshot.pressure.unwrap().native.retention.unwrap().holders[0].client);
+    assert!(holder.native_state.is_none());
+    assert_eq!(pressure.native.wait_counters.as_ref().unwrap().sources[0].source, holder.source);
+    assert!(copy.sources.iter().any(|outcome| outcome.source.as_str() == holder.source));
+    assert!(copy.notes.iter().any(|note| note.collector == holder.source));
+    assert_eq!(shared(&copy).pressure.as_ref().unwrap().native.retention.as_ref(), Some(read));
 }
 
 #[test]
-fn a_foreign_database_holder_cannot_become_local_evidence_when_masked() {
+fn a_holder_of_another_database_is_no_evidence_about_this_one() {
     let mut snapshot = original();
     snapshot.pressure.as_mut().unwrap().native.retention.as_mut().unwrap().holders[0].database =
         Some("private_retainer_other".into());
     let copy = shared(&snapshot);
-    assert!(!serde_json::to_string(&copy).unwrap().contains(PRIVATE));
+    assert!(!serde_json::to_string(&copy).unwrap().contains("private_retainer_other"));
     assert!(copy.pressure.as_ref().unwrap().native.retention.is_none());
     assert_eq!(copy.source_outcome(RetentionCoverage::SOURCE).unwrap().state, SourceState::Unavailable);
 }

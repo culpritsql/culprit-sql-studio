@@ -14,7 +14,7 @@ fn failed_insert() -> ClickHouseFailure {
 }
 
 #[test]
-fn private_failure_details_are_withheld_while_typed_measurements_survive() {
+fn an_unknown_error_is_withheld_and_the_names_and_measurements_stay() {
     let mut row = failed_insert();
     row.exception_name = "PRIVATE_CLICKHOUSE_DETAIL".into();
     let mut message = row.summary_message();
@@ -24,13 +24,9 @@ fn private_failure_details_are_withheld_while_typed_measurements_survive() {
     }
     culprit_model::redact::redact_recorded_message(&mut message, &str::to_owned);
     let withheld = culprit_model::REDACTED_PLACEHOLDER;
-    let expected = original
-        .replace(&row.exception_name, withheld)
-        .replace(&row.node, withheld)
-        .replace(&row.query_id, withheld)
-        .replace(&row.database, withheld);
+    let expected = original.replace(&row.exception_name, withheld);
     assert_eq!(message.render(), expected);
-    assert_eq!(expected.matches(withheld).count(), 4);
+    assert_eq!(expected.matches(withheld).count(), 1);
     let shared = message.clone();
     culprit_model::redact::redact_recorded_message(&mut message, &str::to_owned);
     assert_eq!(message, shared);
@@ -207,7 +203,7 @@ fn pressure_requires_material_native_work_and_preserves_the_exact_execution_and_
 }
 
 #[test]
-fn shared_execution_examples_and_views_do_not_expose_database_qualifiers() {
+fn shared_execution_examples_and_views_keep_their_names_and_hide_an_unknown_exception() {
     use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
     let mut failure = failed_insert();
     failure.database = "private.events_db".into();
@@ -250,15 +246,15 @@ fn shared_execution_examples_and_views_do_not_expose_database_qualifiers() {
         examples.redact_examples(&lookup);
         let example = &examples.examples[0];
         assert!(example.is_valid());
-        assert_eq!(example.focus.database, REDACTED_PLACEHOLDER);
-        assert_eq!(example.tables, [format!("{REDACTED_PLACEHOLDER}.events"), "….checkout".to_owned()]);
+        assert_eq!(example.focus.database, "private.events_db");
+        assert_eq!(example.tables, ["private.events_db.events", "….checkout"]);
         assert_eq!(example.read_rows, 13);
-        assert!(example.endpoint.is_none());
+        assert_eq!(example.endpoint.as_deref(), Some("private_endpoint"));
         view.redact_for_sharing(&lookup).unwrap();
         assert!(view.is_valid());
         let ClickHouseObservation::ViewEvent(row) = &view else { unreachable!() };
-        assert_eq!(row.database, REDACTED_PLACEHOLDER);
-        assert_eq!(row.view_name, format!("{REDACTED_PLACEHOLDER}.sales"));
+        assert_eq!(row.database, "private.events_db");
+        assert_eq!(row.view_name, "private.events_db.sales");
         assert_eq!(row.view_target, "….totals");
         assert_eq!(row.written_rows, 8);
         failure.redact_for_sharing(&lookup).unwrap();
@@ -283,16 +279,16 @@ fn async_insert(status: &str, table: &str) -> ClickHouseObservation {
 }
 
 #[test]
-fn shared_async_outcomes_preserve_only_declared_failure_and_success_states() {
-    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
-    for (status, failed) in [("Ok", false), ("ParsingError", true), ("FlushError", true), ("private_status", false)] {
+fn shared_async_outcomes_keep_the_state_that_the_server_reports() {
+    use culprit_model::StampLookup;
+    for (status, failed) in [("Ok", false), ("ParsingError", true), ("FlushError", true), ("NewStatus", false)] {
         let mut point = async_insert(status, "orders");
         let incident = failed.then_some(ClickHouseIncident::AsyncInsertFailure);
         assert_eq!(point.incident(), incident);
         point.redact_for_sharing(&StampLookup::unstamped()).unwrap();
         assert_eq!(point.incident(), incident);
         let ClickHouseObservation::AsyncInsert(row) = &point else { unreachable!() };
-        assert_eq!(row.status, if status == "private_status" { REDACTED_PLACEHOLDER } else { status });
+        assert_eq!(row.status, status);
         assert_eq!(row.bytes, 42);
         let shared = point.clone();
         point.redact_for_sharing(&StampLookup::shared()).unwrap();
@@ -301,56 +297,40 @@ fn shared_async_outcomes_preserve_only_declared_failure_and_success_states() {
 }
 
 #[test]
-fn native_part_states_share_the_identity_token_without_repeating_raw_text() {
-    use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
-    let event = |name: &str| {
-        ClickHouseObservation::PartEvent(ClickHousePartEvent {
-            node: "node".into(),
-            database: "shop".into(),
-            table: "events".into(),
-            partition_id: "partition".into(),
-            part_name: "part".into(),
-            query_id: "request".into(),
-            event: name.into(),
-            occurred_us: 4_000_000,
-            duration_ms: 20,
-            rows: 5,
-            size_in_bytes: 83,
-            error: 0,
-        })
-    };
+fn a_shared_part_keeps_its_state_and_hides_the_values_in_its_name() {
+    use culprit_model::{REDACTED_PLACEHOLDER, StampLookup};
     let retention = ClickHouseObservation::PartRetention(ClickHousePartRetention {
         node: "node".into(),
         database: "shop".into(),
         table: "events".into(),
-        part_name: "part".into(),
+        part_name: "customer-804512_1_1_0".into(),
         bytes_on_disk: 83,
         attempted_s: 2,
         observed_us: 4_000_000,
-        removal_state: "PRIVATE_STATE".into(),
+        removal_state: "NewState".into(),
     });
-    let token = RedactionToken::parse(&format!("redacted-{}", "3".repeat(64))).unwrap();
-    for mut point in [retention, event("PRIVATE_STATE"), async_insert("PRIVATE_STATE", "events")] {
-        let mut entries = std::collections::BTreeMap::new();
-        point.visit_sensitive(&mut |kind, value| {
-            if kind == SensitiveKind::NativeState {
-                entries.insert((kind, value.to_owned()), token.clone());
-            }
-        });
-        assert_eq!(entries.len(), 1);
-        let stamps = RedactionStamps::from_entries(entries);
-        point.redact_for_sharing(&stamps.lookup()).unwrap();
+    let event = ClickHouseObservation::PartEvent(ClickHousePartEvent {
+        node: "node".into(),
+        database: "shop".into(),
+        table: "events".into(),
+        partition_id: "customer-804512".into(),
+        part_name: "customer-804512_1_1_0".into(),
+        query_id: "request".into(),
+        event: "NewState".into(),
+        occurred_us: 4_000_000,
+        duration_ms: 20,
+        rows: 5,
+        size_in_bytes: 83,
+        error: 0,
+    });
+    for mut point in [retention, event] {
+        point.redact_for_sharing(&StampLookup::unstamped()).unwrap();
         let wire = serde_json::to_string(&point).unwrap();
-        assert!(!wire.contains("PRIVATE_STATE"));
-        assert!(wire.contains(token.as_str()));
+        assert!(wire.contains("NewState") && wire.contains(REDACTED_PLACEHOLDER), "{wire}");
+        assert!(!wire.contains("804512"), "{wire}");
         let shared = point.clone();
         point.redact_for_sharing(&StampLookup::shared()).unwrap();
         assert_eq!(point, shared);
-    }
-    for kind in ["NewPart", "MergeParts"] {
-        let mut known = event(kind);
-        known.redact_for_sharing(&StampLookup::unstamped()).unwrap();
-        assert_eq!(known.identity().qualifiers["event"], kind);
     }
 }
 

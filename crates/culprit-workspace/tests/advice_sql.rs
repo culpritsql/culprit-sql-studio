@@ -35,6 +35,15 @@ fn mssql_with_rcsi_off(database: &str) -> Snapshot {
     snapshot
 }
 
+/// The fix of a key lookup deadlock, for the database the deadlock happened in.
+fn row_versioning(database: &str) -> String {
+    let [alter, set] = [
+        culprit_mssql_portable::advice_fragments::ALTER_DATABASE,
+        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK,
+    ];
+    format!("{}[{database}]{}", alter.as_str(), set.as_str())
+}
+
 fn ddl_index(schema: &str, table: &str, name: &str, column: &str) -> culprit_core::IndexStat {
     culprit_core::IndexStat {
         base: culprit_model::catalog::IndexStat {
@@ -326,51 +335,17 @@ fn granted_dialect_and_deadlock_sql_pins_across_all_six_engines() {
         .iter()
         .find(|f| f.kind == Some(culprit_model::plan::DeadlockFixKind::ReadCommittedSnapshot))
         .expect("mssql key-lookup deadlock offers RCSI fix");
-    let expected_rcsi_granted = format!(
-        "{}[shop]{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
-    let expected_rcsi_redacted = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
-    assert_eq!(
-        rcsi_fix
-            .sql
-            .as_ref()
-            .map(|sql| culprit_model::present_advice(
-                sql,
-                culprit_model::AdviceDisclosure::Granted,
-                ms.dialect(),
-                ms.grammar()
-            )
-            .unwrap())
-            .as_deref(),
-        Some(expected_rcsi_granted.as_str())
-    );
-    assert_eq!(
-        rcsi_fix
-            .sql
-            .as_ref()
-            .map(|sql| culprit_model::present_advice(
-                sql,
-                culprit_model::AdviceDisclosure::Redacted,
-                ms.dialect(),
-                ms.grammar()
-            )
-            .unwrap())
-            .as_deref(),
-        Some(expected_rcsi_redacted.as_str())
-    );
+    let expected = row_versioning("shop");
+    let sql = rcsi_fix.sql.as_ref().unwrap();
+    for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
+        let shown = culprit_model::present_advice(sql, disclosure, ms.dialect(), ms.grammar()).unwrap();
+        assert_eq!(shown, expected, "{disclosure:?}");
+    }
 }
 
 #[test]
-fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canaries() {
-    // 1. MSSQL config fix naming the database: redacted rendering must preserve product SQL and
-    //    replace the database canary with [database].
+fn shared_advice_names_the_database_and_withholds_the_values_of_a_setting() {
+    // 1. MSSQL config fix naming the database.
     let ms = mssql_with_rcsi_off("canary_mssql_db");
     let ms_report = analyze(ms);
     let rcsi =
@@ -403,11 +378,7 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
         rcsi_redacted.fix.as_ref().unwrap().sql.as_ref(),
     )
     .unwrap();
-    assert_eq!(
-        rcsi_redacted_sql, "ALTER DATABASE [database] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;",
-        "redacted RCSI advice must replace database canary with [database] while keeping product SQL"
-    );
-    assert!(!rcsi_redacted_sql.contains("canary_mssql_db"));
+    assert_eq!(rcsi_redacted_sql, "ALTER DATABASE [canary_mssql_db] SET READ_COMMITTED_SNAPSHOT ON WITH NO_WAIT;");
 
     // 2. MySQL slow_query_log fix carrying a snapshot log_output value: redacted rendering must keep
     //    SET PERSIST product SQL and mask the snapshot-derived value to ?.
@@ -444,32 +415,6 @@ fn redacted_advice_preserves_product_sql_and_withholds_database_and_value_canari
         "SET PERSIST slow_query_log = 'ON';\nSET PERSIST long_query_time = 1;\nSET PERSIST log_output = ?;"
     );
     assert!(!slow_redacted_sql.contains("CANARY_LOG_TARGET") && !slow_redacted_sql.contains("canary_log_target"));
-}
-
-#[test]
-fn redacted_wire_report_contains_no_database_or_value_canaries_and_masks_two_part_database_qualifiers() {
-    let ms = mssql_with_rcsi_off("canary_mssql_wire_db");
-    let ms_report = analyze(ms);
-    let ms_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    let ms_resolved = ResolvedReport::resolve(&ms_report, &ms_roster).unwrap();
-    let ms_redacted = culprit_workspace::presentation::disclosure::report(&ms_resolved).unwrap();
-    let ms_wire = serde_json::to_string(&ms_redacted).expect("wire json");
-    assert!(
-        !ms_wire.contains("canary_mssql_wire_db"),
-        "redacted wire report must not retain sensitive database canary in AdviceSql parts"
-    );
-
-    let mut my = snapshot("mysql-demo.json");
-    set_setting(&mut my, "log_output", "canary_wire_log_target");
-    let my_report = analyze(my);
-    let my_roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
-    let my_resolved = ResolvedReport::resolve(&my_report, &my_roster).unwrap();
-    let my_redacted = culprit_workspace::presentation::disclosure::report(&my_resolved).unwrap();
-    let my_wire = serde_json::to_string(&my_redacted).expect("wire json");
-    assert!(
-        !my_wire.contains("canary_wire_log_target") && !my_wire.contains("CANARY_WIRE_LOG_TARGET"),
-        "redacted wire report must not retain user value canary in AdviceSql parts"
-    );
 }
 
 #[test]
@@ -1112,19 +1057,12 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         live_graph.processes.iter().all(|p| p.database.is_none()),
         "live redacted deadlock must clear process.database"
     );
-    let live_wire = serde_json::to_string(&live_graph).unwrap();
-    assert!(!live_wire.contains(canary_live), "live redacted deadlock wire leaked db canary: {live_wire}");
     let live_rcsi = live_graph
         .fixes
         .iter()
         .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
         .expect("live deadlock keeps RCSI fix");
-    let expected_rcsi = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
+    let expected_rcsi = row_versioning(canary_live);
     assert_eq!(
         live_rcsi
             .sql
@@ -1156,10 +1094,9 @@ fn deadlock_redaction_uses_one_path_scrubbing_fix_sql_and_process_database_acros
         culprit_model::present_json_for_engine(&batch, mssql, &roster, culprit_model::AdviceDisclosure::Granted)
             .unwrap();
     let batch_json = serde_json::to_string(&batch_presented).unwrap();
-    assert!(!batch_json.contains(canary_xml), "XE XML batch leaked db canary at Granted: {batch_json}");
     assert!(
-        batch_json.contains(&expected_rcsi),
-        "XE XML batch must render redacted RCSI placeholder ({expected_rcsi}): {batch_json}"
+        batch_json.contains(&row_versioning(canary_xml)),
+        "an imported deadlock names its database in the fix: {batch_json}"
     );
 
     // 3. Retained DeadlockEvent::redact_in must clear process.database as well.
@@ -1245,7 +1182,10 @@ fn sql_disclosure_for_owner_and_redacted_always_pair_same_owner_dialect_and_gram
             rendered_index.contains("[dbo].[orders]") && !rendered_index.contains("\"dbo\""),
             "for_owner must quote with the target owner's dialect, got: {rendered_index}"
         );
-        assert_eq!(switched.present_advice(&mssql_stats).unwrap(), "UPDATE STATISTICS [database].[dbo].[orders];");
+        assert_eq!(
+            switched.present_advice(&mssql_stats).unwrap(),
+            "UPDATE STATISTICS [canary_mssql_db].[dbo].[orders];"
+        );
     }
 
     // 2. Redacted disclosure constructed via SqlDisclosure::redacted must carry the owner's dialect
@@ -1319,12 +1259,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let mssql = roster.require(&MSSQL).unwrap();
     let pg = roster.require(&POSTGRES).unwrap();
 
-    let expected_rcsi = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
+    let expected_rcsi = row_versioning("canary_window_db");
     let mut dl = Deadlock::new(
         "system_health",
         Some("2026-10-25T03:30:00Z".into()),
@@ -1375,7 +1310,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let presented_single =
         culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
     let single_json = serde_json::to_string(&presented_single).unwrap();
-    for canary in ["canary_window_db", "CANARY_WINDOW_VAL", "canary_window_login"] {
+    for canary in ["CANARY_WINDOW_VAL", "canary_window_login"] {
         assert!(!single_json.contains(canary), "redacted window telemetry leaked `{canary}`: {single_json}");
     }
     assert!(
@@ -1400,7 +1335,7 @@ fn present_json_for_owners_presents_classified_deadlocks_with_zero_or_multiple_o
     let multi = MultiOwnerWindow { other_engine: POSTGRES, telemetry: telemetry.clone() };
     let presented_multi = culprit_model::present_json_for_owners(&multi, &roster, AdviceDisclosure::Redacted).unwrap();
     let multi_json = serde_json::to_string(&presented_multi).unwrap();
-    for canary in ["canary_window_db", "CANARY_WINDOW_VAL", "canary_window_login"] {
+    for canary in ["CANARY_WINDOW_VAL", "canary_window_login"] {
         assert!(!multi_json.contains(canary), "multi-owner window leaked `{canary}`: {multi_json}");
     }
     assert!(
@@ -1860,12 +1795,7 @@ fn deadlock_redaction_does_not_classify_and_is_idempotent_across_every_fix_kind(
         .iter()
         .find(|f| f.kind == Some(DeadlockFixKind::ReadCommittedSnapshot))
         .expect("MSSQL key-lookup keeps RCSI fix");
-    let expected_rcsi = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
+    let expected_rcsi = row_versioning("canary_idempotent_db");
     assert_eq!(
         rcsi.sql
             .as_ref()
@@ -2108,12 +2038,7 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
     let pg_only = culprit_portable_roster::builtin_subset(&[POSTGRES]).unwrap();
     let mssql = roster.require(&MSSQL).unwrap();
     let pg = roster.require(&POSTGRES).unwrap();
-    let expected_rcsi = format!(
-        "{}{}{}",
-        culprit_mssql_portable::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
-        culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
-    );
+    let expected_rcsi = row_versioning("canary_rt_db");
 
     let mut dl = Deadlock::new(
         "system_health",
@@ -2183,7 +2108,6 @@ fn deadlock_advice_engine_persists_on_wire_validates_on_read_and_survives_round_
     let zero_redacted =
         culprit_model::present_json_for_owners(&telemetry, &roster, AdviceDisclosure::Redacted).unwrap();
     let zero_redacted_json = serde_json::to_string(&zero_redacted).unwrap();
-    assert!(!zero_redacted_json.contains("canary_rt_db"), "redacted round-trip leaked db: {zero_redacted_json}");
     assert!(!zero_redacted_json.contains("CANARY_RT_VAL"), "redacted round-trip leaked val: {zero_redacted_json}");
     assert!(zero_redacted_json.contains(&expected_rcsi), "missing RCSI SQL: {zero_redacted_json}");
 
@@ -2637,427 +2561,68 @@ fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presen
 }
 
 #[test]
-fn real_engines_relation_advice_follows_one_chain_rule_with_collapsed_database_placeholder() {
-    use culprit_model::{AdviceDisclosure, AdviceRelation, AdviceSql, NewIndexSpec, Online, SuggestedSql};
-    use culprit_portable_roster::engine_ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+fn each_engine_shares_the_whole_names_in_the_sql_it_suggests() {
+    use culprit_model::{AdviceDisclosure, AdviceIndexKeys, AdviceRelation, NewIndexSpec, Online, SuggestedSql};
+    use culprit_portable_roster::engine_ids::CLICKHOUSE;
 
     let roster = culprit_portable_roster::builtin_roster();
-    let engines = [
-        (POSTGRES, 2usize, "public", "postgres-demo.json"),
-        (YUGABYTE, 2usize, "public", "yugabyte-demo.json"),
-        (MSSQL, 2usize, "dbo", "mssql-demo.json"),
-        (MYSQL, 1usize, "secret_db", "mysql-demo.json"),
-        (CLICKHOUSE, 1usize, "secret_db", "clickhouse-demo.json"),
-        (SQLITE, 1usize, "secret_db", "sqlite-demo.json"),
-    ];
-
-    let check_single_relation_advice = |engine_label: &str,
-                                        op_label: &str,
-                                        sql: &AdviceSql,
-                                        dialect: &dyn culprit_model::Dialect,
-                                        grammar: &culprit_model::dialect::GrammarProfile,
-                                        expected_granted_parts: &[&str],
-                                        expected_redacted_target: &str,
-                                        expects_database_placeholder: bool,
-                                        forbidden: &[&str]| {
-        let granted = sql
-            .render(AdviceDisclosure::Granted, dialect, grammar)
-            .unwrap_or_else(|e| panic!("{engine_label} {op_label} Granted render failed: {e}"));
-        for part in expected_granted_parts {
-            assert!(granted.contains(part), "{engine_label} {op_label} Granted must keep `{part}`, got: {granted}");
-        }
-
-        let redacted = sql
-            .render(AdviceDisclosure::Redacted, dialect, grammar)
-            .unwrap_or_else(|e| panic!("{engine_label} {op_label} Redacted render failed: {e}"));
-        assert!(
-            redacted.contains(expected_redacted_target),
-            "{engine_label} {op_label} Redacted must contain `{expected_redacted_target}`, got: {redacted}"
-        );
-        assert!(
-            !redacted.contains("[database].[database]"),
-            "{engine_label} {op_label} Redacted must collapse leading qualifiers into ONE [database], got: {redacted}"
-        );
-        assert_eq!(
-            redacted.matches("[database]").count(),
-            usize::from(expects_database_placeholder),
-            "{engine_label} {op_label} Redacted placeholder count mismatch: {redacted}"
-        );
-        for secret in forbidden {
-            assert!(!redacted.contains(secret), "{engine_label} {op_label} Redacted leaked `{secret}`: {redacted}");
-        }
-
-        let scrubbed = sql
-            .redact(AdviceDisclosure::Redacted, dialect, grammar)
-            .unwrap_or_else(|e| panic!("{engine_label} {op_label} redact failed: {e}"));
-        let scrubbed_twice = scrubbed
-            .redact(AdviceDisclosure::Redacted, dialect, grammar)
-            .unwrap_or_else(|e| panic!("{engine_label} {op_label} second redact failed: {e}"));
-        assert_eq!(scrubbed_twice, scrubbed, "{engine_label} {op_label} redact must be idempotent");
-        assert_eq!(
-            scrubbed.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap(),
-            redacted,
-            "{engine_label} {op_label} scrubbed render must match direct Redacted render"
-        );
-        let wire = serde_json::to_string(&scrubbed).unwrap();
-        for secret in forbidden {
-            assert!(!wire.contains(secret), "{engine_label} {op_label} redacted wire leaked `{secret}`: {wire}");
-        }
-    };
-
-    for (engine_id, expected_keep, two_part_lead, fixture_name) in engines {
+    for (engine_id, schema, fixture_name) in [
+        (engine_ids::POSTGRES, "public", "postgres-demo.json"),
+        (engine_ids::YUGABYTE, "public", "yugabyte-demo.json"),
+        (engine_ids::MSSQL, "dbo", "mssql-demo.json"),
+        (engine_ids::MYSQL, "shop", "mysql-demo.json"),
+        (CLICKHOUSE, "shop", "clickhouse-demo.json"),
+        (engine_ids::SQLITE, "shop", "sqlite-demo.json"),
+    ] {
         let engine = roster.require(&engine_id).unwrap();
-        let profile = engine.spec();
-        let dialect = engine.dialect();
-        let grammar = engine.grammar();
-        assert_eq!(
-            usize::from(profile.plan.plan_ident_keep_parts),
-            expected_keep,
-            "{engine_id}: expected plan_ident_keep_parts = {expected_keep}"
-        );
-
-        let is_sqlite = engine_id == SQLITE;
-        let q = |ident: &str| dialect.quote(ident).unwrap();
-        let q_strict = |ident: &str| grammar.quote_strict(ident).unwrap();
-
-        let two_parts = [two_part_lead, "orders"];
-        let three_parts = if expected_keep == 1 {
-            ["cat_secret", "secret_db", "orders"]
-        } else {
-            ["secret_db", two_part_lead, "orders"]
-        };
-        let four_parts = if expected_keep == 1 {
-            ["srv_secret", "cat_secret", "secret_db", "orders"]
-        } else {
-            ["srv_secret", "secret_db", two_part_lead, "orders"]
-        };
-
-        let target_for = |leaf: &str, arity: usize| -> (String, bool, Vec<&str>) {
-            let masked = arity > expected_keep;
-            let expected = if masked {
-                if expected_keep == 1 {
-                    format!("[database].{}", q(leaf))
-                } else {
-                    format!("[database].{}.{}", q(two_part_lead), q(leaf))
-                }
-            } else {
-                format!("{}.{}", q(two_part_lead), q(leaf))
-            };
-            let forbidden = if masked {
-                match (expected_keep, arity) {
-                    (1, 2) => vec!["secret_db"],
-                    (1, 3) => vec!["cat_secret", "secret_db"],
-                    (1, 4) => vec!["srv_secret", "cat_secret", "secret_db"],
-                    (2, 3) => vec!["secret_db"],
-                    (2, 4) => vec!["srv_secret", "secret_db"],
-                    _ => Vec::new(),
-                }
-            } else {
-                Vec::new()
-            };
-            (expected, masked, forbidden)
-        };
-
-        // 1. create_index_advice (2-, 3-, 4-part)
-        for (arity, relation, granted_parts) in [
-            (2usize, AdviceRelation::Qualified { schema: two_parts[0], table: two_parts[1] }, &two_parts[..]),
-            (3usize, AdviceRelation::Parts(&three_parts), &three_parts[..]),
-            (4usize, AdviceRelation::Parts(&four_parts), &four_parts[..]),
-        ] {
-            let spec = NewIndexSpec {
-                target: relation,
+        let (dialect, grammar) = (engine.dialect(), engine.grammar());
+        let relations = [
+            AdviceRelation::Qualified { schema, table: "orders" },
+            AdviceRelation::Parts(&["crm", schema, "orders"]),
+            AdviceRelation::Parts(&["srv", "crm", schema, "orders"]),
+        ];
+        let mut suggested = vec![dialect.drop_index_advice(schema, "orders", "ix_orders_status").unwrap()];
+        for target in relations {
+            let index = dialect.create_index_advice(&NewIndexSpec {
+                target,
                 unique: false,
                 name: "ix_orders_status",
-                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
+                keys: AdviceIndexKeys::Catalog(&["status".into()]),
                 include: &[],
                 filter: None,
                 online: Online::No,
-            };
-            if let Some(sql) = dialect.create_index_advice(&spec) {
-                let leaf = if is_sqlite { "ix_orders_status" } else { "orders" };
-                let (expected_target, expects_db, forbidden) = target_for(leaf, arity);
-                check_single_relation_advice(
-                    engine_id.as_str(),
-                    &format!("create_index_advice({arity}-part)"),
-                    &sql,
-                    dialect,
-                    grammar,
-                    granted_parts,
-                    &expected_target,
-                    expects_db,
-                    &forbidden,
-                );
-            } else {
-                assert_eq!(engine_id, CLICKHOUSE, "only ClickHouse omits create_index_advice");
-            }
-        }
-
-        // 2. drop_index_advice (2-part: schema/db + table or index)
-        let drop_sql = dialect
-            .drop_index_advice(two_part_lead, "orders", "ix_orders_status")
-            .unwrap_or_else(|| panic!("{engine_id} must produce drop_index_advice"));
-        let drop_leaf =
-            if engine_id == POSTGRES || engine_id == YUGABYTE || is_sqlite { "ix_orders_status" } else { "orders" };
-        let (expected_drop_target, expects_drop_db, drop_forbidden) = target_for(drop_leaf, 2);
-        check_single_relation_advice(
-            engine_id.as_str(),
-            "drop_index_advice(2-part)",
-            &drop_sql,
-            dialect,
-            grammar,
-            &[two_part_lead, drop_leaf],
-            &expected_drop_target,
-            expects_drop_db,
-            &drop_forbidden,
-        );
-
-        // 3. refresh_statistics_advice (2-, 3-, 4-part)
-        for (arity, relation, granted_parts) in [
-            (2usize, AdviceRelation::Qualified { schema: two_parts[0], table: two_parts[1] }, &two_parts[..]),
-            (3usize, AdviceRelation::Parts(&three_parts), &three_parts[..]),
-            (4usize, AdviceRelation::Parts(&four_parts), &four_parts[..]),
-        ] {
-            if let Some(sql) = dialect.refresh_statistics_advice(relation) {
-                let (expected_target, expects_db, forbidden) = target_for("orders", arity);
-                check_single_relation_advice(
-                    engine_id.as_str(),
-                    &format!("refresh_statistics_advice({arity}-part)"),
-                    &sql,
-                    dialect,
-                    grammar,
-                    granted_parts,
-                    &expected_target,
-                    expects_db,
-                    &forbidden,
-                );
-            } else {
-                assert_eq!(engine_id, CLICKHOUSE, "only ClickHouse omits refresh_statistics_advice");
-            }
-        }
-
-        // 4. snapshot_table_ddls_for (generated CREATE TABLE + FK REFERENCES + CREATE INDEX)
-        if dialect.advice_syntax().and_then(|s| s.ddl).is_some() {
-            let mut ddl_snap = snapshot(fixture_name);
-            // Reconstructing a distributed table requires its captured sharding facts.
-            let native =
-                ddl_snap.tables.iter_mut().find(|table| table.name == "orders").and_then(|table| table.native.take());
-            ddl_snap.tables.clear();
-            ddl_snap.columns.clear();
-            ddl_snap.indexes.clear();
-            ddl_snap.foreign_keys.clear();
-            let fk_lead = if expected_keep == 1 { "secret_db_ref" } else { two_part_lead };
-            let table: culprit_core::TableStat = serde_json::from_value(serde_json::json!({
-                "schema": two_part_lead,
-                "name": "orders",
-                "native": native,
-                "has_primary_key": false
-            }))
-            .unwrap();
-            ddl_snap.tables.push(table);
-            ddl_snap.columns.push(culprit_model::catalog::ColumnInfo {
-                schema: two_part_lead.into(),
-                table: "orders".into(),
-                name: "parent_id".into(),
-                ordinal: 1,
-                data_type: "bigint".into(),
-                nullable: false,
-                default: None,
-                generated: false,
             });
-            ddl_snap.foreign_keys.push(culprit_model::catalog::ForeignKey {
-                schema: two_part_lead.into(),
-                table: "orders".into(),
-                name: "fk_orders_parent".into(),
-                columns: vec!["parent_id".into()],
-                ref_schema: fk_lead.into(),
-                ref_table: "parent".into(),
-                ref_columns: vec!["id".into()],
-                delete_rule: None,
-            });
-            ddl_snap.indexes.push(ddl_index(two_part_lead, "orders", "ix_orders_parent", "parent_id"));
+            let statistics = dialect.refresh_statistics_advice(target);
+            assert_eq!((index.is_none(), statistics.is_none()), (engine_id == CLICKHOUSE, engine_id == CLICKHOUSE));
+            suggested.extend(index.into_iter().chain(statistics));
+        }
+        if dialect.advice_syntax().and_then(|syntax| syntax.ddl).is_some() {
+            // A default can hold a value, and an index can filter by one.
+            let mut demo = snapshot(fixture_name);
+            demo.indexes.clear();
+            for column in &mut demo.columns {
+                column.default = None;
+                // `char(2)` alone can also be a call with a value, so its length is hidden.
+                if column.data_type == "char(2)" {
+                    column.data_type = "varchar(2)".into();
+                }
+            }
             let ddls = culprit_core::dialect::snapshot_table_ddls_for(
-                &ddl_snap,
+                &demo,
                 culprit_model::engine_access::EngineAccess::admitted(engine),
             );
-            let advice_ddls: Vec<AdviceSql> = ddls
-                .into_iter()
-                .flat_map(|d| d.items)
-                .filter_map(|item| match item.sql {
-                    Some(SuggestedSql::Advice(sql)) => Some(sql),
-                    _ => None,
-                })
-                .collect();
-            // An index without its captured definition is never synthesized by SQLite.
-            let expected_ddl_count = if is_sqlite || profile.requires_native_index_definition() { 1 } else { 2 };
-            assert_eq!(
-                advice_ddls.len(),
-                expected_ddl_count,
-                "{engine_id}: expected {expected_ddl_count} generated AdviceSql DDL items"
-            );
-            for (idx, ddl_sql) in advice_ddls.iter().enumerate() {
-                let granted = ddl_sql.render(AdviceDisclosure::Granted, dialect, grammar).unwrap();
-                assert!(granted.contains(two_part_lead));
-                if idx == 0 {
-                    assert!(granted.contains(fk_lead));
-                }
-                let redacted = ddl_sql.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-                assert!(!redacted.contains("[database].[database]"));
-                if expected_keep == 1 {
-                    assert!(
-                        !redacted.contains("secret_db") && !redacted.contains("secret_db_ref"),
-                        "{engine_id} snapshot_table_ddls_for[{idx}] leaked db qualifier: {redacted}"
-                    );
-                    assert!(
-                        redacted.contains(&format!("[database].{}", q_strict("orders"))),
-                        "{engine_id} snapshot_table_ddls_for[{idx}] must mask table db qualifier: {redacted}"
-                    );
-                    if idx == 0 {
-                        assert!(
-                            redacted.contains(&format!("[database].{}", q_strict("parent"))),
-                            "{engine_id} snapshot_table_ddls_for[{idx}] must mask FK db qualifier: {redacted}"
-                        );
-                    }
-                    let scrubbed = ddl_sql.redact(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-                    assert_eq!(scrubbed.redact(AdviceDisclosure::Redacted, dialect, grammar).unwrap(), scrubbed);
-                    let wire = serde_json::to_string(&scrubbed).unwrap();
-                    assert!(!wire.contains("secret_db") && !wire.contains("secret_db_ref"));
-                } else {
-                    assert!(
-                        !redacted.contains("[database]"),
-                        "{engine_id} 2-part DDL[{idx}] must not mask schema: {redacted}"
-                    );
-                    assert!(
-                        redacted.contains(&format!("{}.{}", q_strict(two_part_lead), q_strict("orders"))),
-                        "{engine_id} 2-part DDL[{idx}] must keep schema.table: {redacted}"
-                    );
-                    if idx == 0 {
-                        assert!(
-                            redacted.contains(&format!("{}.{}", q_strict(fk_lead), q_strict("parent"))),
-                            "{engine_id} 2-part DDL[{idx}] must keep FK schema.table: {redacted}"
-                        );
-                    }
-                }
-            }
+            let before = suggested.len();
+            suggested.extend(ddls.into_iter().flat_map(|ddl| ddl.items).filter_map(|item| match item.sql {
+                Some(SuggestedSql::Advice(sql)) => Some(sql),
+                _ => None,
+            }));
+            assert!(suggested.len() > before, "{engine_id}: no generated table");
         }
-    }
-}
-
-/// R46b-H3 SQLite `main` / `temp` built-in qualifier control.
-///
-/// Expected red ONLY until staging merges lane A's `redact_two_part_builtin_qualifiers` data on
-/// SQLite's `GRAMMAR`; once present, 2-part `main.*`/`temp.*` stay unmasked while 3-part
-/// `cat_secret.main.*`/`cat_secret.temp.*` still collapse to ONE `[database]` placeholder.
-#[test]
-fn sqlite_advice_preserves_builtin_main_and_temp_qualifiers_when_declared_in_grammar() {
-    use culprit_model::{AdviceDisclosure, AdviceRelation, NewIndexSpec, Online, SuggestedSql};
-    use culprit_portable_roster::engine_ids::SQLITE;
-
-    let roster = culprit_portable_roster::builtin_roster();
-    let sqlite = roster.require(&SQLITE).unwrap();
-    let dialect = sqlite.dialect();
-    let grammar = sqlite.grammar();
-
-    for builtin in ["main", "temp"] {
-        let create_2 = dialect
-            .create_index_advice(&NewIndexSpec {
-                target: AdviceRelation::Qualified { schema: builtin, table: "orders" },
-                unique: false,
-                name: "ix_orders_status",
-                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
-                include: &[],
-                filter: None,
-                online: Online::No,
-            })
-            .unwrap();
-        let create_2_red = create_2.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            create_2_red.contains(&format!("\"{builtin}\".\"ix_orders_status\""))
-                && !create_2_red.contains("[database]"),
-            "SQLite 2-part create_index_advice must preserve builtin `{builtin}`, got: {create_2_red}"
-        );
-
-        let drop_2 = dialect.drop_index_advice(builtin, "orders", "ix_orders_status").unwrap();
-        let drop_2_red = drop_2.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            drop_2_red.contains(&format!("\"{builtin}\".\"ix_orders_status\"")) && !drop_2_red.contains("[database]"),
-            "SQLite 2-part drop_index_advice must preserve builtin `{builtin}`, got: {drop_2_red}"
-        );
-
-        let analyze_2 =
-            dialect.refresh_statistics_advice(AdviceRelation::Qualified { schema: builtin, table: "orders" }).unwrap();
-        let analyze_2_red = analyze_2.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            analyze_2_red.contains(&format!("\"{builtin}\".\"orders\"")) && !analyze_2_red.contains("[database]"),
-            "SQLite 2-part refresh_statistics_advice must preserve builtin `{builtin}`, got: {analyze_2_red}"
-        );
-
-        let mut ddl_snap = snapshot("sqlite-demo.json");
-        ddl_snap.tables.clear();
-        ddl_snap.columns.clear();
-        ddl_snap.indexes.clear();
-        ddl_snap.foreign_keys.clear();
-        ddl_snap.tables.push(
-            serde_json::from_value(serde_json::json!({
-                "schema": builtin,
-                "name": "orders",
-                "has_primary_key": false
-            }))
-            .unwrap(),
-        );
-        ddl_snap.columns.push(culprit_model::catalog::ColumnInfo {
-            schema: builtin.into(),
-            table: "orders".into(),
-            name: "id".into(),
-            ordinal: 1,
-            data_type: "integer".into(),
-            nullable: false,
-            default: None,
-            generated: false,
-        });
-        let ddl = culprit_core::dialect::snapshot_table_ddls_for(
-            &ddl_snap,
-            culprit_model::engine_access::EngineAccess::admitted(sqlite),
-        );
-        let SuggestedSql::Advice(create_table) = ddl[0].items[0].sql.as_ref().unwrap() else {
-            panic!("expected generated AdviceSql for SQLite table DDL");
-        };
-        let ddl_red = create_table.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            ddl_red.contains(&format!("\"{builtin}\".\"orders\"")) && !ddl_red.contains("[database]"),
-            "SQLite 2-part snapshot_table_ddls_for must preserve builtin `{builtin}`, got: {ddl_red}"
-        );
-
-        // 3-part with `main`/`temp` in the middle is NOT a 2-part built-in exception:
-        // both leading parts must collapse to ONE `[database]` placeholder.
-        let create_3 = dialect
-            .create_index_advice(&NewIndexSpec {
-                target: AdviceRelation::Parts(&["cat_secret", builtin, "orders"]),
-                unique: false,
-                name: "ix_orders_status",
-                keys: culprit_model::AdviceIndexKeys::Catalog(&["status".into()]),
-                include: &[],
-                filter: None,
-                online: Online::No,
-            })
-            .unwrap();
-        let create_3_red = create_3.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            create_3_red.contains("[database].\"ix_orders_status\"")
-                && !create_3_red.contains("[database].[database]")
-                && !create_3_red.contains("cat_secret")
-                && !create_3_red.contains(&format!("\"{builtin}\"")),
-            "SQLite 3-part create_index_advice must collapse cat_secret.{builtin} to one [database], got: {create_3_red}"
-        );
-
-        let analyze_3 =
-            dialect.refresh_statistics_advice(AdviceRelation::Parts(&["cat_secret", builtin, "orders"])).unwrap();
-        let analyze_3_red = analyze_3.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
-        assert!(
-            analyze_3_red.contains("[database].\"orders\"")
-                && !analyze_3_red.contains("[database].[database]")
-                && !analyze_3_red.contains("cat_secret")
-                && !analyze_3_red.contains(&format!("\"{builtin}\"")),
-            "SQLite 3-part refresh_statistics_advice must collapse cat_secret.{builtin} to one [database], got: {analyze_3_red}"
-        );
+        for sql in suggested {
+            let shared = sql.redact(AdviceDisclosure::Redacted, dialect, grammar).unwrap();
+            assert_eq!(shared.redact(AdviceDisclosure::Redacted, dialect, grammar).unwrap(), shared, "{engine_id}");
+            let named = sql.render(AdviceDisclosure::Granted, dialect, grammar).unwrap();
+            assert_eq!(shared.render(AdviceDisclosure::Redacted, dialect, grammar).unwrap(), named, "{engine_id}");
+        }
     }
 }

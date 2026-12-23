@@ -64,8 +64,9 @@ fn compact_original_keeps_partition_scope_and_partiality_without_native_owner_or
             assert!(!output.to_string().contains(private), "{private}");
         }
     }
-    assert_eq!(redacted["entries"][0]["parent_name"], culprit_model::REDACTED_PLACEHOLDER);
-    assert_eq!(granted["entries"][0]["parent_name"], report.entries[0].parent_name);
+    for output in [&redacted, &granted] {
+        assert_eq!(output["entries"][0]["parent_name"], report.entries[0].parent_name);
+    }
 }
 #[test]
 fn compact_presentation_caps_do_not_mutate_original_or_infer_whole_index_state() {

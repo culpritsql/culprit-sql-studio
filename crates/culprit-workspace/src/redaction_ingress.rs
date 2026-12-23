@@ -119,7 +119,7 @@ fn stamp_labels(
     snapshot.redaction_stamps = Some(stamps);
 }
 
-/// Only the completed analysis can introduce new finding and job links. Caller-supplied
+/// Only the completed analysis can introduce new job links. Caller-supplied
 /// selectors are never added. Source labels already stamped at intake keep their tokens.
 pub(crate) fn stamp_report_ids(report: &mut culprit_core::Report, ingress: &RedactionIngress) {
     let Some(stamps) = report.snapshot.redaction_stamps.as_mut() else { return };
@@ -133,9 +133,6 @@ pub(crate) fn stamp_report_ids(report: &mut culprit_core::Report, ingress: &Reda
             derived.entry((kind, raw.to_owned())).or_insert_with(|| ingress.stamp_kind(kind, raw));
         }
     };
-    for (_, raw) in report.findings.iter().filter_map(crate::presentation::mask::finding_mask_input) {
-        record(SensitiveKind::NativeIdentity, raw);
-    }
     if let Some(jobs) = report.sections.jobs() {
         for row in &jobs.rows {
             record(SensitiveKind::ObservationId, &row.observation_key);
@@ -400,7 +397,7 @@ mod tests {
         let once = published.clone();
         culprit_model::redact::redact_baseline(&mut published);
         assert_eq!(published, once);
-        assert_eq!(published.scan.database.as_ref().unwrap().database, database_token.as_str());
+        assert_eq!(published.scan.database.as_ref().unwrap().database, database);
     }
 
     #[test]
@@ -578,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn redacted_snapshot_and_report_contain_zero_cleartext_identities_and_zero_key_bytes() {
+    fn a_shared_snapshot_and_report_name_everything_and_hold_no_byte_of_the_key() {
         use culprit_portable_roster::engine_ids;
         let key_hex = "a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312a9b8c7d6e5f40312";
         let ingress = RedactionIngress::from_secret(&Secret::new(key_hex.to_owned())).unwrap();
@@ -637,29 +634,25 @@ mod tests {
         let shared_b = shared_from_input(same_workspace_second.into(), &[], &roster, owner).unwrap();
         let shared_other = shared_from_input(other_workspace.into(), &[], &roster, owner).unwrap();
 
-        // Same workspace key produces identical tokens across scans.
-        assert_eq!(shared_a.snapshot.identity, shared_b.snapshot.identity);
-        // Different workspace key produces different tokens.
-        assert_ne!(shared_a.snapshot.identity, shared_other.snapshot.identity);
+        // The identity is the database's own, so the key of a workspace doesn't change it.
+        for other in [&shared_b, &shared_other] {
+            assert_eq!(shared_a.snapshot.identity, other.snapshot.identity);
+            assert!(shared_a.snapshot.report_comparison(&other.snapshot).allows_comparison());
+        }
 
-        // Redacted output preserves comparison within the same workspace and refuses across workspaces.
-        assert!(shared_a.snapshot.report_comparison(&shared_b.snapshot).allows_comparison());
-        assert!(!shared_a.snapshot.report_comparison(&shared_other.snapshot).allows_comparison());
-
-        // Serialized shared report & snapshot contain zero cleartext identities and zero key bytes.
         let serialized_report = serde_json::to_string(&shared_a).unwrap();
         let serialized_snapshot = serde_json::to_string(&shared_a.snapshot).unwrap();
-        for needle in [
+        for name in [
             "canary-host.private.invalid",
             "CANARY_INSTANCE_01",
             "canary-incarnation-991",
             "/canary/private-mount/orders.mdf",
             "canary-replica-east.invalid",
-            "private socket error",
-            key_hex,
-            &key_hex[..16],
-            &key_hex[16..32],
         ] {
+            assert!(serialized_report.contains(name), "the shared report hides {name}");
+            assert!(serialized_snapshot.contains(name), "the shared snapshot hides {name}");
+        }
+        for needle in ["private socket error", key_hex, &key_hex[..16], &key_hex[16..32]] {
             assert!(!serialized_report.contains(needle), "leaked {needle} into shared report");
             assert!(!serialized_snapshot.contains(needle), "leaked {needle} into shared snapshot");
         }

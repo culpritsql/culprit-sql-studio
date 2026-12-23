@@ -7,7 +7,7 @@ use culprit_model::finding::{
     VerificationBasis,
 };
 use culprit_model::i18n::{Message, MessageValue};
-use culprit_model::redact::redact_message_with;
+use culprit_model::redact::{identity_kind_for_key, redact_message_with};
 use culprit_model::{CheckId, Error, FindingId, Severity};
 
 use super::{
@@ -66,7 +66,7 @@ pub fn findings_prepared(fixture: &FixtureScan, prepare: impl Fn(&FixtureScan) -
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     for finding in &full.found {
         let messages = &finding.facts.messages;
-        let unsorted = unsorted_arguments(messages, |_| false);
+        let unsorted = unsorted_arguments(messages);
         assert!(unsorted.is_empty(), "{}: {unsorted:?}", finding.id);
         let lost = without_a_recipe(finding, messages);
         assert!(lost.is_empty(), "{}: a shared copy withholds these texts whole: {lost:?}", finding.id);
@@ -133,24 +133,20 @@ pub fn without_a_recipe<Facts>(finding: &Finding<Facts>, messages: &FindingMessa
         .collect()
 }
 
-/// Text arguments that a shared copy withholds, and why. Every other argument is a name or has a type.
+/// Text arguments that a shared copy withholds, and why. Every other argument names something or has a type.
 pub const WITHHELD_ARGUMENTS: &[(&str, &str)] = &[
-    ("database", "a database's name is private"),
+    ("context", "the parameters that a plan was compiled with are values"),
     ("expression", "an expression can hold a value"),
-    ("label", "a file's name is private"),
-    ("node", "a server's name is private"),
+    ("literals", "a statement's constants are values"),
     ("parameters", "a statement's parameters can hold a value"),
     ("predicate", "a condition can hold a value"),
-    ("request", "a request is someone's own"),
     ("sample", "a statement can hold a value"),
-    ("session", "a session is someone's own"),
     ("statement", "a statement can hold a value"),
-    ("subject", "a database's name is private"),
 ];
 
-/// Text arguments nobody sorted into [`NAMES`] and [`WITHHELD_ARGUMENTS`], and numbers without a type. A shared copy
-/// withholds them, and nobody would notice. `is_id` knows the IDs of queries and plans, which are no measurements.
-pub fn unsorted_arguments(messages: &FindingMessages, is_id: impl Fn(&str) -> bool) -> Vec<String> {
+/// Text arguments nobody sorted into [`NAMES`] and [`WITHHELD_ARGUMENTS`], which a number without a type also is. A
+/// shared copy withholds them, and nobody would notice.
+pub fn unsorted_arguments(messages: &FindingMessages) -> Vec<String> {
     let texts = messages.metric_texts.values().filter_map(|value| match value {
         MessageValue::Message(message) => Some(&**message),
         _ => None,
@@ -160,10 +156,9 @@ pub fn unsorted_arguments(messages: &FindingMessages, is_id: impl Fn(&str) -> bo
     for recipe in own.chain(&messages.verify).chain(&messages.other).chain(texts) {
         redact_message_with(&mut recipe.clone(), &mut |name, value| {
             let withheld = WITHHELD_ARGUMENTS.iter().any(|(withheld, _)| *withheld == name);
-            if !withheld && !is_id(value) && value.replace(',', "").parse::<f64>().is_ok() {
-                unsorted.push(format!("`format::digits` gives {name} = {value} its type in {:?}", recipe.render()));
-            } else if !withheld && !value.is_empty() && !NAMES.contains(&name) {
-                unsorted.push(format!("is {name} = {value} a name or private in {:?}?", recipe.render()));
+            if !withheld && !value.is_empty() && !NAMES.contains(&name) && identity_kind_for_key(name).is_none() {
+                let said = recipe.render();
+                unsorted.push(format!("is {name} = {value} a name, a value or a number for `format` in {said:?}?"));
             }
             value.to_owned()
         });

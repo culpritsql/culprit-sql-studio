@@ -99,9 +99,8 @@ pub(crate) fn collect_claimed_engines<T: culprit_model::EngineOwners<EngineId>>(
     Ok(engines)
 }
 
-/// Enforce roster admission, destination database consistency, grammar-aware incident SQL/message redaction, and
-/// client/application/session-context withholding before `/api/archive/incident` or `/api/archive/window` publishes
-/// an [`culprit_core::IncidentReadReport`] (`A6`).
+/// Enforce roster admission, destination database consistency, and grammar-aware incident SQL/message redaction
+/// before `/api/archive/incident` or `/api/archive/window` publishes an [`culprit_core::IncidentReadReport`] (`A6`).
 pub(crate) fn incident_report(
     report: &mut culprit_core::IncidentReadReport,
     expected_database: &culprit_protocol::IncidentDatabaseSelector,
@@ -134,15 +133,6 @@ pub(crate) fn incident_report(
         };
         for owner in targets {
             incident.redact_for_grammar(owner.grammar())?;
-        }
-        incident.caller = None;
-        for query in incident
-            .affected_queries
-            .iter_mut()
-            .chain(&mut incident.culprit_queries)
-            .chain(&mut incident.candidate_queries)
-        {
-            query.caller = None;
         }
     }
     Ok(())

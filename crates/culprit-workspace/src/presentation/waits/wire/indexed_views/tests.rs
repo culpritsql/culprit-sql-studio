@@ -72,7 +72,7 @@ fn native_presentation_caps_preserve_the_raw_original_and_never_supply_current_s
 }
 
 #[test]
-fn redacted_indexed_views_masks_object_and_column_identities_while_keeping_counts() {
+fn shared_indexed_views_name_their_objects_and_columns() {
     let mut report = report(IndexedViewsCase::Present);
     report.entries[0].parent_schema = "canary_view_schema".into();
     report.entries[0].parent_name = "canary_view_name".into();
@@ -83,7 +83,7 @@ fn redacted_indexed_views_masks_object_and_column_identities_while_keeping_count
     assert_eq!(output["returned_entries"], 2);
     assert_eq!(output["entries"][0]["configuration"]["parent_kind"], "indexed-view");
     let encoded = output.to_string();
-    for secret in ["canary_view_schema", "canary_view_name", "canary_view_idx", "canary_view_col"] {
-        assert!(!encoded.contains(secret), "redacted indexed_views leaked `{secret}`");
+    for name in ["canary_view_schema", "canary_view_name", "canary_view_idx", "canary_view_col"] {
+        assert!(encoded.contains(name), "redacted indexed_views hides `{name}`");
     }
 }

@@ -3,10 +3,7 @@
 use culprit_core::{Finding, FindingFacts, Report, ResolvedReport};
 use culprit_model::redact::public;
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
-use culprit_model::{
-    Severity,
-    finding::{CatalogObjectRef, Category, SubjectKind},
-};
+use culprit_model::{Severity, finding::Category};
 
 use crate::presentation::mask::{IdentityMasker, mask_finding_id};
 
@@ -17,8 +14,8 @@ pub fn select(report: &Report, category: Option<Category>, min: Severity) -> imp
         .filter(move |finding| finding.severity >= min && category.is_none_or(|category| finding.category == category))
 }
 
-/// `finding` as this reader may see it. Without a grant to the original, Core keeps the fixed sentences, the
-/// measurements and the names in the scan's catalog. The IDs and links that hold another identity are masked here.
+/// `finding` as this reader may see it. Without a grant to the original, Core keeps the fixed sentences, the names and
+/// the measurements, and takes out each value of a query.
 pub fn shown(
     report: &ResolvedReport<'_>,
     finding: &Finding,
@@ -34,28 +31,8 @@ pub fn shown(
     if let Some(fix) = &mut shown.fix {
         fix.sql = fix.sql.as_ref().map(|sql| policy.redact_suggested(sql)).transpose()?;
     }
-    if !policy.allows_original() {
-        let name = &finding.subject.name;
-        match finding.subject.kind {
-            SubjectKind::Database if !names_a_sequence(&finding.facts, name) => {
-                shown.subject.name = masker.mask(SensitiveKind::DatabaseName, name);
-            }
-            SubjectKind::Query | SubjectKind::Setting if name.contains(['/', '\\']) => {
-                shown.subject.name = masker.mask(SensitiveKind::FilePath, name);
-            }
-            _ => {}
-        }
-    }
     project_facts(&mut shown.facts, policy, masker);
     Ok(shown)
-}
-
-/// A finding about a sequence has the database as its subject and the sequence as its name.
-fn names_a_sequence(facts: &FindingFacts, name: &str) -> bool {
-    facts
-        .catalog_refs
-        .iter()
-        .any(|reference| matches!(reference, CatalogObjectRef::Sequence { name: sequence } if sequence == name))
 }
 
 fn project_facts(facts: &mut FindingFacts, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {

@@ -170,8 +170,7 @@ fn member_snapshot_with(
     };
     if let Some(entries) = value["entries"].as_array_mut() {
         for (entry, original) in entries.iter_mut().zip(original_entries) {
-            entry["reference"] =
-                json!(entry_reference_with(analysis, &original.reference.observation_key, policy, masker));
+            entry["reference"] = json!(entry_reference(analysis, &original.reference.observation_key));
         }
     }
     value
@@ -224,7 +223,7 @@ fn participant_with_authority(
             "scope": row.scope,
             "state": policy.opaque(&row.state),
             "command": row.command.as_deref().map(|command| policy.opaque(command)),
-            "client": Value::Null,
+            "client": super::mask::shown_client(row.client.as_ref(), policy),
             "database": row.database.as_deref().map(|db| masker.mask(SensitiveKind::DatabaseName, db)),
             "idle": row.idle,
             "session_generation_disqualified": !session_authority,
@@ -296,23 +295,12 @@ pub fn summary(
         "entries_available":available,"entries_presented":entries.len(),"entries_omitted":available.saturating_sub(entries.len()),"entries_limited":available>ENTRY_LIMIT,"entries":entries})
 }
 pub fn entry_reference(analysis: &LocalSnapshotAnalysis, key: &str) -> String {
-    entry_reference_with(analysis, key, None, &IdentityMasker::unstamped())
-}
-
-pub(crate) fn entry_reference_with(
-    analysis: &LocalSnapshotAnalysis,
-    key: &str,
-    policy: Option<SqlDisclosure>,
-    masker: &IdentityMasker<'_>,
-) -> String {
     let capture = &analysis.original().read().origin.capture;
-    let raw = format!(
-        "local-snapshot-entry:{}:{}:{}:{key}",
-        capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
-    );
-    if policy.is_some_and(|policy| !policy.allows_original()) {
-        masker.mask(SensitiveKind::NativeIdentity, &raw)
-    } else {
-        digest(raw.as_bytes())
-    }
+    digest(
+        format!(
+            "local-snapshot-entry:{}:{}:{}:{key}",
+            capture.manifest_sha256, capture.source_scope_id, capture.capture.observation_id
+        )
+        .as_bytes(),
+    )
 }

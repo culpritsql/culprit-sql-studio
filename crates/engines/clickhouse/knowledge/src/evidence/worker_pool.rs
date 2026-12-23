@@ -55,7 +55,7 @@ impl ClickHouseWorkerPoolWindow {
         let minimum = self.minutes.iter().map(|minute| minute.wait_us).min().unwrap_or_default();
         culprit_model::message!(
             "provider.clickhouse.pressure.worker_queue.summary",
-            node = MessageValue::private_engine_text(&self.node),
+            node = self.node.as_str(),
             minutes = MessageValue::Count(self.minutes.len() as f64),
             wait = MessageValue::Duration(minimum as f64 / 1000.)
         )

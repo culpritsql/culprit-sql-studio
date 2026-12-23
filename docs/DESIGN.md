@@ -336,7 +336,7 @@ Two plans of the same statement (two Query Store plans, before and after an inde
 - **Properties**: the selected step and its match, grouped (what it does, rows, cost, warnings, engine properties), with ≠ on every difference and identical engine properties folded away. Database names are ignored so prod and test plans line up.
 - Diagrams tint identical regions alike on both sides; changed steps are dashed amber, steps only one plan has are dashed grey. Zoom and scroll move together unless Sync is off.
 
-**Share** (plans, comparisons, findings): copy Markdown for a pull request, save a self-contained HTML page (inline SVG diagram, light and dark, prints cleanly, no scripts or network), or save the plan's own text (.sqlplan opens in SSMS). "Redact values" is on by default and remembered; exports never include connection names, hosts or credentials. **Verify fix** on a finding re-scans and answers in place: fixed, still present (with why, e.g. the window still holds earlier runs), or can't tell, plus any new findings.
+**Share** (plans, comparisons, findings): copy Markdown for a pull request, save a self-contained HTML page (inline SVG diagram, light and dark, prints cleanly, no scripts or network), or save the plan's own text (.sqlplan opens in SSMS). "Redact values" is on by default and remembered; exports never include connection names or credentials. **Verify fix** on a finding re-scans and answers in place: fixed, still present (with why, e.g. the window still holds earlier runs), or can't tell, plus any new findings.
 
 ### Live
 

@@ -104,9 +104,7 @@ fn digest_escalation(digest: &Digest) -> &culprit_model::reports::digest::Digest
     let mut rows = digest.findings.iter().filter(|finding| finding.check == "lock-escalations");
     let finding = rows.next().expect("the escalation in the digest");
     assert!(rows.next().is_none());
-    let token = finding.id.strip_prefix("lock-escalations:").unwrap();
-    assert!(culprit_model::RedactionToken::parse(token).is_ok(), "{}", finding.id);
-    assert_ne!(finding.id, ID);
+    assert_eq!(finding.id, ID);
     finding
 }
 
@@ -458,7 +456,7 @@ fn server_scan(taken_at: &str, escalations: u32) -> Snapshot {
 }
 
 #[test]
-fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof() {
+fn a_digest_never_supplies_the_missing_per_index_counter_proof() {
     let home = temp_home("real-server");
     std::fs::create_dir_all(&home).unwrap();
     let ws =
@@ -482,8 +480,7 @@ fn a_redacted_digest_identity_never_supplies_the_missing_per_index_counter_proof
             top_queries: 5,
         })
         .unwrap();
-    let kept = first.identity.as_ref().expect("the digest's identity");
-    assert!(matches!(&kept.location, DatabaseLocation::Server { host, .. } if host.starts_with("redacted-")));
+    assert!(first.identity.is_some());
     let first_path = write("first.json", serde_json::to_vec(&first).unwrap());
 
     // Equal raw totals do not establish that this interval was quiet.

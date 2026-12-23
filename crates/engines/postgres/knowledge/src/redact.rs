@@ -328,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn timescale_job_state_and_cagg_visit_and_redact_consistently() {
+    fn a_shared_timescale_job_and_aggregate_keep_their_names_and_states() {
         let mut state = TimescaleJobState {
             position: 1,
             observed_at: "2026-01-01T00:00:00Z".into(),
@@ -376,19 +376,15 @@ mod tests {
             visit_timescale_job_state(&state, visit);
             visit_timescale_continuous_aggregate(&cagg, visit);
         });
+        let (job, aggregate) = (state.clone(), cagg.clone());
         let state_key = redact_timescale_job_state(&mut state, &stamps.lookup()).unwrap();
         let cagg_key = redact_timescale_continuous_aggregate(&mut cagg, &stamps.lookup()).unwrap();
-        assert_eq!(state_key, state.key().unwrap());
-        assert_eq!(cagg_key, cagg.key().unwrap());
-        assert_eq!(state.owner, cagg.owner);
-        let wire = format!("{} {}", serde_json::to_string(&state).unwrap(), serde_json::to_string(&cagg).unwrap());
-        for secret in ["private_role", "/private/proc", "custom_state", "custom_status", "/private/mat_hypertable"] {
-            assert!(!wire.contains(secret), "leaked {secret}");
-        }
+        assert_eq!((state_key, &state), (job.key().unwrap(), &job));
+        assert_eq!((cagg_key, &cagg), (aggregate.key().unwrap(), &aggregate));
     }
 
     #[test]
-    fn log_failures_visit_and_redact_resource_identity() {
+    fn shared_log_failures_name_the_server_they_come_from() {
         let mut failures = PostgresLogFailuresSnapshot::from_observations(
             "postgres-log".into(),
             "2026-01-01T00:00:00Z".into(),
@@ -403,9 +399,9 @@ mod tests {
         )
         .unwrap();
         let stamps = stamps_for(|visit| visit_log_failures(&failures, visit));
+        let named = failures.resource.clone();
+        assert!(named.is_some());
         redact_log_failures(&mut failures, &stamps.lookup());
-        let wire = serde_json::to_string(&failures).unwrap();
-        assert!(!wire.contains("cluster-private"));
-        assert!(!wire.contains("host-private"));
+        assert_eq!(failures.resource, named);
     }
 }

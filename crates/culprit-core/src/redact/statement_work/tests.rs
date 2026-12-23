@@ -127,7 +127,6 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
         assert!(!unavailable.coverage.complete_scope);
         let body = serde_json::to_string(&shared).unwrap();
         for private in [
-            "private-source-canary",
             "private-query-canary",
             "private-qualifier-canary",
             "private-counter-route",
@@ -154,7 +153,7 @@ fn a_genuine_partial_archive_roster_keeps_its_original_counts_and_exact_positive
     )
     .unwrap();
     assert_eq!(shared.coverage.records, 2);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-source-canary"));
+    assert_eq!(shared.source, "private-source-canary");
     assert_eq!(shared.coverage.source, shared.source);
     assert_eq!(shared.observations[0].source.as_str(), shared.source);
     assert_eq!(shared.observations.len(), 1);

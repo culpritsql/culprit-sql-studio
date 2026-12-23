@@ -86,8 +86,8 @@ impl ClickHouseExecutionPressure {
         };
         culprit_model::message!(
             "provider.clickhouse.execution_pressure.summary",
-            request = MessageValue::private_engine_text(&self.request.query_id),
-            node = MessageValue::private_engine_text(&self.request.node),
+            request = self.request.query_id.as_str(),
+            node = self.request.node.as_str(),
             duration = MessageValue::Duration(self.query_duration_ms as f64),
             event = self.event.native_name(),
             value = value

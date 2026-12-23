@@ -141,18 +141,15 @@ pub fn repeated_insert_context<'a>(
 pub(super) fn verification(point: &ClickHouseObservation) -> culprit_model::i18n::Message {
     let identity = point.identity();
     let node = identity.qualifiers.get("node").map(String::as_str).unwrap_or_default();
-    culprit_model::message!(
-        "provider.clickhouse.verify",
-        node = culprit_model::i18n::MessageValue::private_engine_text(node)
-    )
+    culprit_model::message!("provider.clickhouse.verify", node = node)
 }
 
-/// Retained explanations are shared. Only owner-declared identifiers, measured quantities
-/// and catalog wording can survive. Withhold native identity arguments before rendering.
+/// Stored explanations are shared, so one names what is at fault and leaves out a partition, a part and any other text
+/// that can hold a value of a table.
 fn shared_message(mut message: Message) -> Message {
     let grammar = culprit_clickhouse_portable::PROFILE.grammar;
-    culprit_model::redact::redact_recorded_message(&mut message, &|name| {
-        culprit_model::sql::redact_identifier_chain_for_grammar(name, grammar)
+    culprit_model::redact::redact_message_with(&mut message, &mut |role, name| {
+        culprit_check_kit::recipes::shown_argument(role, name, grammar)
             .unwrap_or_else(|| culprit_model::REDACTED_PLACEHOLDER.into())
     });
     message
@@ -244,7 +241,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         return (failure.family == family.family).then(|| {
             culprit_model::message!(
                 "provider.clickhouse.context_family",
-                family = MessageValue::private_engine_text(&family.family),
+                family = family.family.as_str(),
                 runs = MessageValue::Count(family.executions as f64),
                 from = MessageValue::Timestamp(family.from.clone()),
                 until = MessageValue::Timestamp(family.until.clone())
@@ -262,8 +259,8 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
             ClickHouseObservation::WorkerExecution(worker) if worker.belongs_to(&failure.request()) => {
                 return Some(culprit_model::message!(
                     "provider.clickhouse.worker_summary",
-                    node = MessageValue::private_engine_text(&worker.node),
-                    request = MessageValue::private_engine_text(&worker.query_id),
+                    node = worker.node.as_str(),
+                    request = worker.query_id.as_str(),
                     duration = MessageValue::Duration(worker.query_duration_ms as f64)
                 ));
             }
@@ -275,7 +272,7 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
             {
                 return Some(culprit_model::message!(
                     "provider.clickhouse.flush_context",
-                    request = MessageValue::private_engine_text(&row.query_id),
+                    request = row.query_id.as_str(),
                     table = crate::evidence::table_argument(&row.table)
                 ));
             }
@@ -308,12 +305,12 @@ fn context_message(point: &ClickHouseObservation, context: &ClickHouseObservatio
         ),
         ClickHouseObservation::Replica(row) => culprit_model::message!(
             "provider.clickhouse.context_replica",
-            replica = MessageValue::private_engine_text(&row.replica_name),
+            replica = row.replica_name.as_str(),
             tasks = MessageValue::Count(row.queue_size as f64)
         ),
         ClickHouseObservation::Mutation(row) => culprit_model::message!(
             "provider.clickhouse.context_mutation",
-            mutation = MessageValue::private_engine_text(&row.mutation_id),
+            mutation = row.mutation_id.as_str(),
             parts = MessageValue::Count(row.parts_to_do as f64)
         ),
         _ => return None,

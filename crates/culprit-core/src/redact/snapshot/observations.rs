@@ -99,8 +99,11 @@ impl SnapshotShare<'_, '_> {
         self.observation_rows(shared);
         self.log_rates_and_connections(shared);
         let redacted_statement_work = statement_work.map(|read| {
-            // Invalid original evidence must remain an explicit gap after masking.
-            let source = self.labels.name(&read.source);
+            // Invalid original evidence must remain an explicit gap after masking, also when it names no source.
+            let source = match read.source.as_str() {
+                "" => culprit_model::REDACTED_PLACEHOLDER.to_owned(),
+                source => self.labels.name(source),
+            };
             self.labels.try_read(|labels| statement_work::redact(read, self.lookup, labels)).unwrap_or_else(|error| {
                 Box::new(crate::telemetry::StatementCounterSnapshot::unavailable(
                     &source,

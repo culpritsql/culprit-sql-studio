@@ -561,14 +561,14 @@ mod tests {
     fn query_access_to_one_engine_never_publishes_the_saved_report_of_another() {
         let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
         let admitted = crate::fixture_admission::admit_report(&report);
-        let source = |engine: culprit_model::Engine| {
+        let shown = |engine: culprit_model::Engine| {
             let policy = crate::presentation::waits::wire::granted_policy_for(engine);
-            super::workload(&super::published(&admitted, policy).unwrap())["source"].clone()
+            json!(super::published(&admitted, policy).unwrap().report.snapshot)
         };
-        let saved = json!(report.snapshot.workload.as_ref().unwrap().source);
+        let saved = json!(report.snapshot);
         for engine in admitted.snapshot().roster().engines() {
             assert_eq!(
-                source(engine) == saved,
+                shown(engine) == saved,
                 engine.id() == report.snapshot.server.engine,
                 "{}",
                 engine.id().as_str()

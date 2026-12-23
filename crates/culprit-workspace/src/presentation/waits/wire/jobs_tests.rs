@@ -218,7 +218,7 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
     }
 }
 #[test]
-fn disclosure_masks_a_scheduler_identity_in_both_saved_arguments_and_rendered_words() {
+fn a_shared_section_names_the_job_in_both_saved_arguments_and_rendered_words() {
     use culprit_model::message;
 
     let report = report();
@@ -232,11 +232,10 @@ fn disclosure_masks_a_scheduler_identity_in_both_saved_arguments_and_rendered_wo
     let rows: Vec<JobEntryRow> = serde_json::from_value(output["job_section"]["rows"].clone()).unwrap();
     let failed = rows.iter().find(|row| row.source.as_str() == TIMESCALE_JOB_RUNS_SOURCE).unwrap();
     let job = failed.job_id.as_deref().unwrap();
-    assert_eq!(job, culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(job, "1000");
     let expected = message!("view.jobs.run.failed_title", job = job);
     assert_eq!(failed.entry.title.source(), Some(&expected));
     assert_eq!(failed.entry.title.text(), expected.render());
-    assert!(!serde_json::to_string(&failed.entry.title).unwrap().contains("1000"));
     assert!(failed.entry.explanation.source().unwrap().matches_rendering(failed.entry.explanation.text()));
 
     let original = culprit_core::analysis::jobs::published_section(snapshot).unwrap().unwrap();

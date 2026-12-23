@@ -634,14 +634,8 @@ pub fn events(log: &culprit_workspace::EventLog, policy: SqlDisclosure, masker: 
 }
 
 /// Each metric as average, worst and limit rather than every point; the episodes carry the times.
-pub fn cloud(
-    s: &culprit_model::cloud::CloudSignals,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) -> Result<Value> {
-    let mut projected = s.clone();
-    culprit_workspace::presentation::disclosure::cloud_signals(&mut projected, policy, masker);
-    let mut answer = records::cloud(&projected)?;
+pub fn cloud(signals: &culprit_model::cloud::CloudSignals, policy: SqlDisclosure) -> Result<Value> {
+    let mut answer = records::cloud(signals)?;
     records::shorten(&mut answer, policy, TEXT_FULL);
     Ok(answer)
 }
@@ -909,11 +903,9 @@ mod tests {
         let stats = progress_at_publication(&progress, None, test_policy(engine, AgentAccess::Stats), &masker, &roster)
             .unwrap();
         assert_eq!(query["session"], "42");
-        assert_eq!(stats["session"], culprit_model::REDACTED_PLACEHOLDER);
         assert_eq!(query["statement"], "SELECT 'fixture-value'");
         assert_eq!(stats["statement"], "SELECT '?'");
         assert_eq!(stats["elapsed_ms"], 42.0);
-        query["session"] = json!(culprit_model::REDACTED_PLACEHOLDER);
         query["statement"] = json!("SELECT '?'");
         assert_eq!(stats, query);
     }
@@ -1052,19 +1044,25 @@ mod tests {
         let insights = wire.insights.as_ref().unwrap();
         let public = publish_plan(&wire, stats).unwrap();
         let projected = serde_json::to_value(&public).unwrap();
-        assert!(!projected.to_string().contains("CANARY"), "{projected}");
+        // The database's name is no secret. The others are no names that the engine could have reported.
+        let refused = |output: &str| {
+            for hidden in ["CANARY_ALIAS", "CANARY_COLUMN", "CANARY_INDEX", "CANARY_TITLE"] {
+                assert!(!output.contains(hidden), "{hidden}: {output}");
+            }
+        };
+        refused(&projected.to_string());
         assert_eq!(public.root.object.as_deref(), Some("shop.orders"));
         assert!(public.root.index.is_none());
         assert_eq!(public.root.names.partition_parent.as_ref().unwrap().schema.as_ref().unwrap().as_str(), "shop");
         let labels = node_label(&wire.root, stats);
         assert!(labels.contains("shop.orders") && labels.contains("[customer index]"), "{labels}");
-        assert!(!labels.contains("CANARY"));
+        refused(&labels);
         let summary = plan_value(view, insights, stats);
-        assert!(!summary.to_string().contains("CANARY"), "{summary}");
+        refused(&summary.to_string());
         assert_eq!(summary["index_hints"][0]["equality"], json!(["customer_id"]));
         assert_eq!(summary["index_hints"][0]["target"]["schema"], "shop");
         let result = plan_insights_with(view, insights, stats, |_| Some(0.5)).unwrap();
-        assert!(!result.to_string().contains("CANARY"), "{result}");
+        refused(&result.to_string());
         assert!(result["insights"][0]["fix_sql"].as_str().unwrap().contains("customer_id"));
         assert!(plan_value(view, insights, granted).to_string().contains("CANARY_CATALOG"));
         assert!(node_label(&wire.root, granted).contains("CANARY_INDEX"));
@@ -1075,50 +1073,6 @@ mod tests {
         invalid.items[0].fix_sql = Some(sql.build());
         assert!(plan_insights_with(view, &invalid, stats, |_| None).is_err());
         assert!(project_insights(&mut invalid, stats).is_err());
-    }
-
-    #[test]
-    fn cloud_view_masks_resource_summary_episodes_and_notes_on_stats() {
-        use culprit_model::cloud::{CloudProvider, CloudSignals, ThrottleEpisode, ThrottleKind};
-        let roster = culprit_portable_roster::builtin_roster();
-        let engine = roster.require(&culprit_portable_roster::engine_ids::POSTGRES).unwrap();
-        let signals = CloudSignals {
-            provider: CloudProvider::Aws,
-            service: "Amazon RDS for PostgreSQL".into(),
-            resource: "prod-billing-canary.cluster-xyz.us-east-1.rds.amazonaws.com".into(),
-            tier: Some("db.r6g.large (secret-tier)".into()),
-            start: "2026-10-11T10:00:00Z".into(),
-            end: "2026-10-11T12:00:00Z".into(),
-            period_seconds: 300,
-            series: vec![],
-            episodes: vec![ThrottleEpisode {
-                kind: ThrottleKind::CpuCredits,
-                start: "2026-10-11T11:00:00Z".into(),
-                end: "2026-10-11T11:30:00Z".into(),
-                metric: "CPUCreditBalance".into(),
-                worst: 0.0,
-                title: "CPU credits ran out on prod-billing-canary".into(),
-                said: "CPU credits".into(),
-                detail: "Host prod-billing-canary was throttled".into(),
-                ongoing: false,
-                status: culprit_model::resources::SignalStatus::Bad,
-            }],
-            summary: "prod-billing-canary ran out of CPU credits".into(),
-            notes: vec!["Read from prod-billing-canary".into()],
-            fetched_at: "2026-10-11T12:00:00Z".into(),
-        };
-        let masker = IdentityMasker::unstamped();
-        let granted = cloud(&signals, test_policy(engine, AgentAccess::Query), &masker).unwrap();
-        assert_eq!(granted["resource"], signals.resource);
-        assert_eq!(granted["summary"], signals.summary);
-        let stats = cloud(&signals, test_policy(engine, AgentAccess::Stats), &masker).unwrap();
-        assert!(!stats.to_string().contains("prod-billing-canary"), "cloud leaked resource on Stats: {stats}");
-        assert!(!stats.to_string().contains("secret-tier"), "cloud leaked tier on Stats: {stats}");
-        assert_eq!(stats["resource"], culprit_model::REDACTED_PLACEHOLDER);
-        assert_eq!(stats["summary"], "…");
-        assert_eq!(stats["notes"], json!(["…"]));
-        assert_eq!(stats["episodes"][0]["title"], "…");
-        assert_eq!(stats["episodes"][0]["detail"], "…");
     }
 }
 

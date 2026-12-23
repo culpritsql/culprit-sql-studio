@@ -40,11 +40,11 @@ impl MssqlCleanupTransaction {
         self.log_record_count.is_some_and(|count| count.get() > 0)
     }
     pub fn is_valid(&self) -> bool {
-        let text = |value: &String| value.len() <= 2048;
+        let text = |value: &str| value.len() <= 2048;
         self.session.is_valid()
             && self.transaction.is_valid()
             && valid_key(&self.observed_time_without_offset)
-            && [&self.program, &self.native_status].into_iter().flatten().all(text)
+            && [self.program.as_deref(), self.native_status.as_deref()].into_iter().flatten().all(text)
             && self.begin_lsn.as_deref().is_none_or(|value| {
                 !value.is_empty() && value.len() <= 25 && value.bytes().all(|byte| byte.is_ascii_digit())
             })

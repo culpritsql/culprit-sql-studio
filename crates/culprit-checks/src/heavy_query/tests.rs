@@ -342,7 +342,7 @@ fn the_costliest_step_brings_its_own_advice() {
         impact: 0.0,
         fixed_weight: false,
         nodes,
-        title: String::new(),
+        title: ReportText::display_only(""),
         detail: ReportText::display_only(""),
         fix: ReportText::display_only("Cover the lookup."),
         fix_sql: None,

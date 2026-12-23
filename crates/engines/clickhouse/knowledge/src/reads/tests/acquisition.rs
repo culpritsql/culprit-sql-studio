@@ -323,9 +323,8 @@ fn declared_failure_read_binds_its_window_and_interprets_the_native_exception() 
     let summary = meaning.words.mechanism.render();
     assert!(summary.contains("TOO_MANY_PARTS"));
     assert!(summary.contains(&culprit_model::format::duration(2000.0)), "{summary}");
-    for private in ["failed-insert", owner.node.as_str(), owner.database.as_str()] {
-        assert!(!summary.contains(private), "{summary}");
-        assert!(!meaning.words.verify.render().contains(private));
+    for name in ["failed-insert", owner.node.as_str(), owner.database.as_str()] {
+        assert!(summary.contains(name), "{summary}");
     }
     script.assert_drained();
 }

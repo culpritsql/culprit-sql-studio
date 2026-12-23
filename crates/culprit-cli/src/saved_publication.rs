@@ -73,8 +73,8 @@ async fn report_exports_read_a_saved_original_and_withhold_values_by_default() {
     reports::save_for_connection(ws, name, &report).unwrap();
     for document in [saved.publish(&["export", name]).await, saved.publish(&["export", name, "--html"]).await] {
         assert_eq!(violation(&document), None);
-        let handle = format!("….{}.{}", disclosure_probe::SCHEMA, disclosure_probe::TABLE);
-        // Both the query handle in the finding and its SQL keep the complete public name.
+        let handle = format!("{}.{}", disclosure_probe::SCHEMA, disclosure_probe::TABLE);
+        // Both the query handle in the finding and its SQL keep the complete name.
         assert!(document.matches(&handle).count() >= 2, "{handle}");
     }
     let original = saved.publish(&["export", name, "--no-redact"]).await;
@@ -125,7 +125,7 @@ async fn a_plan_of_another_engine_is_masked_in_the_records_of_its_scan() {
 async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     use culprit_core::Report;
     use culprit_core::telemetry::TelemetryRecord;
-    use culprit_model::{AuthKind, SensitiveKind};
+    use culprit_model::AuthKind;
     use culprit_portable_roster::engine_ids;
     use culprit_workspace::fixture_admission::{cases::MssqlAgentJobsCase, recorded::mssql_agent_jobs_evidence};
     use culprit_workspace::{AgentAccess, NewConnection, reports};
@@ -218,7 +218,6 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
             .any(|metric| { metric["key"] == "view.mssql_agent_jobs.field.service_status" && metric["text"] == "4" })
     );
     assert!(!jobs.to_string().contains("private-recorded-server"));
-    let masker = ws.require_local_saved_report(name).unwrap().identity_masker().unwrap();
 
     ws.set_agent_access(name, AgentAccess::Query).unwrap();
     let reply = server.handle("contract", "waits", arguments).await;
@@ -230,19 +229,9 @@ async fn cli_and_mcp_publish_the_same_saved_sections_from_the_original() {
     assert_eq!(query["job_section"]["rows"], json!(original_rows[..presented]));
     assert_eq!(query["job_section"]["header"], original["job_section"]["header"]);
     assert_eq!(query["sections"], original["sections"]);
-    for (private, public) in original_rows.iter().zip(rows) {
-        assert_eq!(public["state"], private["state"]);
-        assert_eq!(public["occurred_at"], private["occurred_at"]);
-        let observation = private["observation_key"].as_str().unwrap();
-        let token = masker.stamp(SensitiveKind::ObservationId, observation).unwrap();
-        assert_eq!(public["observation_key"], token.as_str());
-        assert_ne!(public["observation_key"], observation);
-        if let Some(id) = private["job_id"].as_str() {
-            let token = masker.stamp(SensitiveKind::NativeIdentity, id).unwrap();
-            assert_eq!(public["job_id"], token.as_str());
-            assert_ne!(public["job_id"], id);
-        } else {
-            assert!(private["job_id"].is_null() && public["job_id"].is_null());
+    for (original, shared) in original_rows.iter().zip(rows) {
+        for field in ["state", "occurred_at", "observation_key", "job_id"] {
+            assert_eq!(shared[field], original[field], "{field}");
         }
     }
 }
@@ -397,13 +386,13 @@ async fn cli_and_mcp_publish_the_same_bounded_cluster_wait_evidence() {
                 Some("Native termination history unavailable.")
             );
         }
+        assert!(resources.to_string().contains(&private_node));
         for public in [cli.to_string(), mcp.to_string(), granted.to_string(), text] {
             for private in [
                 "Native cluster measurements",
                 "Native termination buffer",
                 "Login scope",
                 "Native termination history unavailable.",
-                private_node.as_str(),
             ] {
                 assert!(!public.contains(private), "shared cluster output exposed {private}");
             }

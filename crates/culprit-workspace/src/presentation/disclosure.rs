@@ -186,10 +186,9 @@ fn project_task_space(
         *execution_context_id = masker.mask_if(policy, SensitiveKind::NativeIdentity, execution_context_id);
         if let Some(current) = current_request {
             let TaskSpaceCurrentRequest { request, observed_from, observed_until, statement, client } = current;
-            public((observed_from, observed_until));
+            public((observed_from, observed_until, client));
             *request = mask_activity_key(request, policy, masker);
             project_definition(statement, policy);
-            *client = None;
         }
         *title = project_report_text(title, policy, masker);
         *explanation = project_report_text(explanation, policy, masker);
@@ -447,7 +446,7 @@ fn project_sections(sections: &mut SectionSet, policy: SqlDisclosure, masker: &I
     });
 }
 
-fn project_provenance(provenance: &mut culprit_model::analysis_provenance::AnalysisProvenance, policy: SqlDisclosure) {
+fn project_provenance(provenance: &mut culprit_model::analysis_provenance::AnalysisProvenance) {
     let culprit_model::analysis_provenance::AnalysisProvenance {
         analyzer,
         pipeline,
@@ -459,14 +458,7 @@ fn project_provenance(provenance: &mut culprit_model::analysis_provenance::Analy
     } = provenance;
     public((analyzer, pipeline, extensions, origin, collection, previous_analyzer));
     for baseline in baselines {
-        let culprit_model::identity::BaselineReference { purpose, scan, measurement, redaction_stamps } = baseline;
-        public(purpose);
-        let culprit_model::identity::ScanReference { id, taken_at, database } = scan;
-        public(taken_at);
-        mask_opt_string(id, policy);
-        *database = None;
-        *measurement = None;
-        *redaction_stamps = None;
+        baseline.redaction_stamps = None;
     }
 }
 
@@ -561,12 +553,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
         finding_ids.insert(finding.id.to_string(), shown.id.to_string());
         *finding = shown;
     }
-    snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::published_report(
-        findings
-            .iter()
-            .filter(|finding| crate::presentation::mask::finding_id_embeds_identity(finding))
-            .map(|finding| &finding.id),
-    ));
+    snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::published_report());
 
     // `locked` holds only static check IDs and missing capability enums (no database text).
     for LockedCheck { check, missing } in locked.iter() {
@@ -587,14 +574,6 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
             statement.cost = workload.cost_of(query);
         }
     }
-    // A note finds its finding by the names in the ID, which the shared ID hides.
-    for (note, linked) in summary.index_notes.iter_mut().zip(&original.index_notes) {
-        if (&note.table, &note.index) == (&linked.table, &linked.index) {
-            let shown = linked.finding.as_ref().and_then(|id| finding_ids.get(id.as_str()));
-            note.finding = shown.and_then(|id| culprit_model::FindingId::parse(id).ok());
-        }
-    }
-
     for CheckAssessment { check, title, status, reason, assessed_queries } in assessments {
         public((check, title, status, assessed_queries));
         mask_opt_string(reason, policy);
@@ -602,7 +581,7 @@ pub fn report(source: &ResolvedReport<'_>) -> Result<Report> {
 
     project_refinement(refinement, &finding_ids, policy, &masker);
 
-    project_provenance(provenance, policy);
+    project_provenance(provenance);
 
     // Raw replay snapshots and recorded change events stay private to the saved report on disk.
     *evidence = None;
@@ -1089,69 +1068,6 @@ pub fn query_progress(
     Ok(())
 }
 
-/// Shared disclosure projection for [`culprit_model::cloud::CloudSignals`] across CLI and MCP (`D3`).
-pub fn cloud_signals(
-    signals: &mut culprit_model::cloud::CloudSignals,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-) {
-    if policy.allows_original() {
-        return;
-    }
-    let culprit_model::cloud::CloudSignals {
-        provider,
-        service,
-        resource,
-        tier,
-        start,
-        end,
-        period_seconds,
-        series,
-        episodes,
-        summary,
-        notes,
-        fetched_at,
-    } = signals;
-    public((provider, service, period_seconds));
-    *resource = masker.mask_if(policy, SensitiveKind::HostEndpoint, resource);
-    mask_opt_string(tier, policy);
-    withhold_invalid_instant(start);
-    withhold_invalid_instant(end);
-    withhold_invalid_instant(fetched_at);
-    mask_string(summary, policy);
-    mask_strings(notes, policy);
-    for ep in episodes {
-        let culprit_model::cloud::ThrottleEpisode {
-            kind,
-            start,
-            end,
-            metric,
-            worst,
-            title,
-            said,
-            detail,
-            ongoing,
-            status,
-        } = ep;
-        public((kind, metric, worst, ongoing, status));
-        withhold_invalid_instant(start);
-        withhold_invalid_instant(end);
-        mask_string(title, policy);
-        mask_string(said, policy);
-        mask_string(detail, policy);
-    }
-    for m in series {
-        let culprit_model::cloud::CloudSeries { metric, label, unit, points, limit, limit_label, floor, limit_kind } =
-            m;
-        public((metric, unit, limit, floor, limit_kind));
-        mask_string(label, policy);
-        mask_opt_string(limit_label, policy);
-        for p in points {
-            withhold_invalid_instant(&mut p.at);
-        }
-    }
-}
-
 /// What is running now, as `policy` lets a reader see it. What only identifies a session to the database, or offers an
 /// action on it, is left out of a masked copy.
 pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -1213,7 +1129,7 @@ fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure, masker:
     let culprit_core::BlockNode { key, session, owner, context, lock, waits_for, children } = node;
     *session = masker.mask(SensitiveKind::SessionId, session);
     *key = masker.mask(SensitiveKind::SessionId, key);
-    *owner = None;
+    public(owner);
     *lock = None;
     *waits_for = masker.mask_opt(policy, SensitiveKind::SessionId, waits_for.as_deref());
     if let Some(session) = context {
@@ -1276,7 +1192,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replayed_section_reasons_cannot_publish_numeric_session_identities() {
+    fn a_replayed_section_still_names_the_session() {
         use culprit_model::{SectionProvenance, SourceState, UtcInstant, i18n::MessageValue, message};
         let engine = culprit_portable_roster::engine_ids::MSSQL;
         let roster = culprit_portable_roster::builtin_roster();
@@ -1305,7 +1221,7 @@ mod tests {
             project_sections(&mut replayed, policy, &IdentityMasker::unstamped());
             assert!(replayed.task_space().is_some());
             let projected = serde_json::to_string(&replayed).unwrap();
-            assert!(!projected.contains(session), "{projected}");
+            assert!(projected.contains(session), "{projected}");
         }
     }
 
@@ -1759,24 +1675,17 @@ mod tests {
     }
 
     #[test]
-    fn report_replay_preserves_only_issued_ids_and_exports_no_stamp_material() {
+    fn a_report_shared_twice_keeps_its_ids_and_holds_no_stamps() {
         let roster = culprit_portable_roster::builtin_roster();
         let original: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let publish = |report: &Report| super::report(&crate::resolve_report(report, &roster).unwrap()).unwrap();
         let first = publish(&original);
         let second = publish(&first);
-        let ids = |report: &Report| report.findings.iter().map(|finding| finding.id.to_string()).collect::<Vec<_>>();
-        let issued = ids(&first);
-        assert!(issued.contains(&"duplicate-index:[redacted]-1".to_owned()));
-        assert!(issued.contains(&"duplicate-index:[redacted]-2".to_owned()));
-        assert_eq!(ids(&second), issued);
-        assert!(serde_json::to_value(&first.snapshot).unwrap().get("redaction_stamps").is_none());
-        let mut forged = first.clone();
-        forged.snapshot.redaction_stamps = Some(culprit_model::RedactionStamps::shared());
-        let reissued = ids(&publish(&forged));
-        assert!(!reissued.contains(&"duplicate-index:[redacted]-1".to_owned()));
-        assert!(!reissued.contains(&"duplicate-index:[redacted]-2".to_owned()));
+        for shared in [&first, &second] {
+            assert!(shared.findings.iter().map(|f| &f.id).eq(original.findings.iter().map(|f| &f.id)));
+            assert!(serde_json::to_value(&shared.snapshot).unwrap().get("redaction_stamps").is_none());
+        }
     }
 
     #[test]
@@ -1824,7 +1733,7 @@ mod tests {
             VerificationIdentities { finding_ids: known, before_owned: false, holds_another_engine: false };
         redact_verification(&mut verification, Some(&identities), &masker);
         assert_eq!(verification.before_report_id.as_deref(), Some(kept_scan));
-        assert_eq!(verification.after_report_id.as_deref(), Some(culprit_model::REDACTED_PLACEHOLDER));
+        assert_eq!(verification.after_report_id.as_deref(), Some("canary-after-report-id"));
         assert_eq!(verification.before_taken_at, "…");
         assert_eq!(verification.after_taken_at, "2026-10-11T14:00:00Z");
         assert_eq!(verification.findings[0].id, "published-slow-query");
@@ -1862,20 +1771,17 @@ mod tests {
     }
 
     #[test]
-    fn a_published_storage_sentence_withholds_the_file_it_names() {
-        let mut report: Report = serde_json::from_str(include_str!(concat!(
+    fn a_published_storage_sentence_is_the_reports_own() {
+        let report: Report = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/mssql-demo.report.json"
         )))
         .unwrap();
-        for (at, file) in report.snapshot.pressure.as_mut().unwrap().files.iter_mut().enumerate() {
-            file.name = format!("private_file_{at}");
-        }
-
         let roster = culprit_portable_roster::builtin_roster();
         let published = super::report(&crate::resolve_report(&report, &roster).unwrap()).unwrap();
         let said = published.summary.storage.unwrap().text;
-        assert!(said.contains("has the highest recorded average") && !said.contains("private_file"), "{said}");
+        assert!(said.contains("has the highest recorded average"), "{said}");
+        assert_eq!(said, report.summary.storage.unwrap().text);
     }
 
     #[test]

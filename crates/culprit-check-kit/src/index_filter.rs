@@ -5,7 +5,7 @@ use culprit_model::GrammarProfile;
 use culprit_model::catalog::IndexFilterFacts;
 use culprit_model::dialect::{identifier_parts, quoted_end, skip_quoted_bytes};
 use culprit_model::redact::{public, redact_partition_parent};
-use culprit_model::sql::{split_top_level_and, strip_outer_parens};
+use culprit_model::sql::{redact_key_for_grammar, split_top_level_and, strip_outer_parens};
 
 mod statement;
 use statement::every_reading;
@@ -255,8 +255,10 @@ pub fn redact_index_stat<'a>(
         counters_since,
         filter_facts,
     } = index;
-    // The caller knows whether a schema is a database, whose name is private.
-    public((schema, &table, name, kind, columns, include, is_unique, is_primary_key, is_clustered, is_disabled));
+    public((schema, &table, name, kind, include, is_unique, is_primary_key, is_clustered, is_disabled));
+    for key in columns {
+        *key = redact_key_for_grammar(key, grammar);
+    }
     public((state, maintained, has_statistics, size_bytes, reads, writes, seeks, scans, lookups, last_read));
     public((created_at_latest, opclasses, counters_since));
     redact_partition_parent(partition_of, grammar);

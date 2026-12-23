@@ -1,6 +1,6 @@
-//! Compares a report with its shared copy, field by field. What changes or goes is a planted private value or is on a
-//! list below. Everything else (numbers, times, typed codes, operator numbers, declared source names, fixed sentences)
-//! has to arrive as it was.
+//! Compares a report with its shared copy, field by field. What changes or goes is a planted value of a table or is on a
+//! list below. Everything else (names, numbers, times, typed codes, operator numbers, fixed sentences) has to arrive as
+//! it was.
 //!
 //! A path ends in `*` when it covers everything below it, and in `[]` when entries of a list may go. The entries that
 //! stay are still compared.
@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Parts a shared report leaves out, each with its reason.
 const WITHHELD: &[(&str, &str)] = &[
     ("sections[]", "native detail sections have no masked form"),
+    ("snapshot.observations[].key", "an observation that doesn't confirm its key can hold any text there"),
+    ("snapshot.observations[].identity*", "an observation that doesn't confirm its identity can hold any text there"),
     ("snapshot.settings[]", "a setting can hold a path, a host or an account, so only known ones are shared"),
     ("snapshot.server.missing[].fix*", "a fix can name accounts and hosts"),
     ("snapshot.workload.source_label*", "the label can quote the name of a log file"),
@@ -21,28 +23,11 @@ const WITHHELD: &[(&str, &str)] = &[
 
 /// Fields whose text holds a private value.
 const MASKED: &[(&str, &str)] = &[
-    ("findings[].id", "a finding's ID can end in any name"),
-    ("refinement[].finding", "a finding's ID"),
-    ("refinement[].outcome.by[]", "a finding's ID"),
-    ("refinement[].outcome.into", "a finding's ID"),
-    ("summary.index_notes[].finding", "a finding's ID"),
-    ("findings[].fix.sql.parts[]*", "a fix can name the database"),
     ("snapshot.server.version", "a build string can name its packager, so only the numbers are shared"),
-    ("snapshot.workload.counter_set.members.*", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.events[].node", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.nodes[].node", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.nodes[]", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.period.nodes[]", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.observation.node", "a node's identity"),
-    ("snapshot.observations[].body.data.fact.data.observation.database", "the database"),
-    ("snapshot.observations[].body.data.fact.data.observation.tables[]", "tables qualified by their database"),
-    (
-        "snapshot.observations[].body.data.fact.data.observation.query_id",
-        "one run, which a server log ties to its login",
-    ),
-    ("snapshot.observations[].body.data.fact.data.observation.initial_query_id", "one run, as above"),
-    ("snapshot.observations[].body.data.fact.data.observation.flush_query_id", "one run, as above"),
     ("snapshot.observations[].body.data.fact.data.observation.partition_id", "made from the partition's values"),
+    // The next two name a table, and lose the server and the database in front of it.
+    ("snapshot.notes[].table", "a name of four parts is masked like SQL"),
+    ("snapshot.workload.queries[].object_name", "a name of four parts is masked like SQL"),
     ("snapshot.workload.queries[].text", "SQL with literals"),
     ("snapshot.workload.queries[].parameters", "parameter values"),
     ("snapshot.workload.queries[].plan.statement", "SQL with literals"),
@@ -59,23 +44,11 @@ const MASKED: &[(&str, &str)] = &[
 /// The engines on which a table's schema is a database, and where that name is hidden.
 const SCHEMA_IS_A_DATABASE: [&str; 3] = ["clickhouse", "mysql", "sqlite"];
 const DATABASE_NAMES: &[&str] = &[
-    "snapshot.columns[].schema",
-    "snapshot.foreign_keys[].schema",
-    "snapshot.foreign_keys[].ref_schema",
     "snapshot.indexes[].definition",
-    "snapshot.indexes[].schema",
-    "snapshot.tables[].schema",
     "snapshot.workload.queries[].plan.root.names.relation.schema",
     "snapshot.workload.queries[].plan.root.object",
     // This claim needs the table's whole name.
     "snapshot.workload.queries[].plan.root.facts.automatic_index.on_catalog_table",
-    "findings[].facts.catalog_refs[].schema",
-    "findings[].facts.table",
-    "findings[].subject.name",
-    "summary.foreign_key_indexes[].schema",
-    "summary.index_notes[].schema",
-    "summary.index_usage[].schema",
-    "summary.table_ddls[].schema",
     "summary.table_ddls[].items[].sql*",
 ];
 
@@ -83,19 +56,12 @@ const DATABASE_NAMES: &[&str] = &[
 const PRIVATE_ARGUMENTS: &[(&str, &str)] = &[
     ("expression", "a condition of the plan, which can hold a literal"),
     ("predicate", "a condition of the plan, which can hold a literal"),
-    ("node", "a node's identity"),
-    ("request", "one run, which a server log ties to its login"),
-    ("database", "the database"),
 ];
-
-/// Arguments that name an object, which begins with the name of its database on some engines.
-const OBJECT_ARGUMENTS: &[&str] = &["object", "table"];
 
 /// Fixed sentences that a shared report hides because the saved scan holds only their text. A scan taken now holds the
 /// recipe beside it, and then they stay.
 const HIDDEN_WITHOUT_A_RECIPE: &[&str] = &[
     "assessments[].reason",
-    "snapshot.notes[].collector",
     "snapshot.notes[].message*",
     "snapshot.observations[].body.data.fact.data.nodes[].process_memory.name*",
     "snapshot.observations[].body.data.fact.data.notes[]*",
@@ -156,7 +122,7 @@ impl Comparison {
 
     /// Listed paths that no difference needed, so the lists only hold what sharing really hides.
     pub fn unused(&self) -> Vec<&'static str> {
-        let arguments = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name).chain(OBJECT_ARGUMENTS.iter().copied());
+        let arguments = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name);
         let all = Self::listed().chain(DATABASE_NAMES.iter().copied()).chain(arguments);
         all.filter(|path| !self.needed.contains(path)).collect()
     }
@@ -183,8 +149,7 @@ impl Comparison {
     fn argument(&self, path: &str) -> Option<&'static str> {
         let (sentence, argument) = path.rsplit_once(".arguments.")?;
         let argument = argument.strip_suffix(".value")?;
-        let objects = OBJECT_ARGUMENTS.iter().copied().filter(|_| !self.database_names.is_empty());
-        let mut listed = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name).chain(objects);
+        let mut listed = PRIVATE_ARGUMENTS.iter().map(|(name, _)| *name);
         listed.find(|listed| *listed == argument && sentence.starts_with("findings[].facts.messages."))
     }
 

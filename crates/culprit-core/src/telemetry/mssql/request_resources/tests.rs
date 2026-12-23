@@ -256,7 +256,7 @@ fn detached_request_sharing_cannot_borrow_a_database_from_a_collapsed_label() {
 }
 
 #[test]
-fn sharing_request_memory_removes_client_identity_and_literals_without_changing_the_collected_evidence() {
+fn a_shared_memory_grant_shows_its_client_and_hides_the_values_of_its_statement() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -286,14 +286,13 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
     });
 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-    let serialized = serde_json::to_string(&shared).unwrap();
-    assert!(!serialized.contains("-canary"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private-query-canary"));
     let grants = shared.pressure.as_ref().unwrap().native.request_memory.as_ref().unwrap();
     assert!(grants.is_valid_for_database(&shared.server.database));
     let shared_grant = &grants.observations[0];
     assert_eq!(shared_grant.source, grants.source);
-    assert_ne!(shared_grant.source, value.source);
-    assert!(shared_grant.request.as_ref().unwrap().client.is_none());
+    assert_eq!(shared_grant.source, value.source);
+    assert_eq!(shared_grant.request.as_ref().unwrap().client, value.request.as_ref().unwrap().client);
     assert_eq!(shared_grant.identity, value.identity);
     assert_eq!(shared_grant.scope, value.scope);
     assert_eq!(shared_grant.requested_kibibytes, value.requested_kibibytes);

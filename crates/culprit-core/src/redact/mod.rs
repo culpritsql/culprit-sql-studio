@@ -10,8 +10,8 @@ use crate::model::SnapshotDraft as Snapshot;
 use culprit_model::RedactionStamps;
 use culprit_model::StampLookup;
 use culprit_model::dialect::grammar::GrammarProfile;
+use culprit_model::redact::redact_reference;
 pub(crate) use culprit_model::redact::redact_scoped_message;
-use culprit_model::redact::{redact_reference, redact_scope};
 pub(in crate::redact) use culprit_protocol::redact::redact_read_context;
 
 mod connection_outcomes;
@@ -89,9 +89,8 @@ pub(crate) fn redact_activity_context_for_sharing(
     lookup: &StampLookup<'_>,
 ) {
     culprit_model::redact::redact_database_name(&mut observation.database, lookup);
-    observation.client = None;
-    if let Some(session) = observation.session_context.as_deref_mut() {
-        session.redact_for_sharing(|native| native.redact_for_sharing(lookup));
+    if let Some(native) = observation.session_context.as_deref_mut().and_then(|session| session.native.as_deref_mut()) {
+        native.redact_for_sharing(lookup);
     }
 }
 
@@ -123,16 +122,31 @@ fn redact_plan_in_roster(
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
 /// Admit the finding's engine-bearing references, including any statement grant, before masking
 /// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
-/// Display names can survive a literal-looking spelling when the admitted catalog corroborates
-/// them. Use the original for joins.
+/// Use the original for joins.
 pub fn redact_finding_in(
     finding: &Finding,
     snapshot: &crate::ResolvedSnapshot<'_>,
 ) -> culprit_model::error::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
     add_finding_evidence_grammars(finding, snapshot.wire(), snapshot.roster(), &mut grammars)?;
-    let display_grammars: Vec<_> = snapshot.roster().engines().map(|owner| owner.grammar()).collect();
-    redact_finding_with_grammars(finding, &grammars, &display_grammars, Some(snapshot.wire()), snapshot.engine().spec())
+    let mut shared = redact_finding_with_grammars(finding, &grammars, snapshot.engine().spec())?;
+    // A file of the selected database names it as the shared scan does, so that the finding still opens its row.
+    let selected = snapshot.wire().server.database.as_str();
+    for file in &mut shared.facts.base.storage_files {
+        file.redact_labels(Some(selected), |_, name| name.to_owned());
+    }
+    // A quote or a bracket makes a name look like an expression. The scan's list of tables says that it's a name.
+    let is_table = |name: &str| snapshot.wire().tables.iter().any(|t| t.name == name || t.qualified() == name);
+    if shared.subject.name != finding.subject.name && is_table(&finding.subject.name) {
+        shared.base.subject.name.clone_from(&finding.subject.name);
+    }
+    if let (Some(shown), Some(table)) = (&mut shared.facts.base.table, &finding.facts.base.table)
+        && shown != table
+        && is_table(table)
+    {
+        shown.clone_from(table);
+    }
+    Ok(shared)
 }
 
 fn add_finding_evidence_grammars(
@@ -161,108 +175,18 @@ pub(crate) fn redact_finding_for_profile(
     finding: &Finding,
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
-    let grammar = profile.grammar();
-    redact_finding_with_grammars(finding, &[grammar], &[grammar], None, profile)
-}
-
-fn finding_prose_labels(
-    finding: &Finding,
-    snapshot: &Snapshot,
-    profile: &culprit_model::Profile,
-) -> culprit_model::sql::FindingProseLabels {
-    let query_object = finding
-        .queries
-        .first()
-        .filter(|first| finding.queries.iter().all(|other| other.id == first.id))
-        .and_then(|reference| snapshot.workload.as_ref()?.query(&reference.id)?.object_name.as_deref());
-    culprit_checks::finding_names::finding_prose_labels(
-        &finding.base,
-        culprit_checks::finding_names::FindingProseInput {
-            redaction_stamps: snapshot.redaction_stamps.as_ref(),
-            deadlocks: snapshot.deadlocks.as_ref(),
-            spaces: snapshot.spaces().collect(),
-            query_object,
-        },
-        profile,
-    )
-}
-
-/// What a shared snapshot shows by name besides its tables, columns, indexes, settings and queries.
-fn other_names<'a>(snapshot: &'a Snapshot, profile: &culprit_model::Profile) -> Vec<&'a str> {
-    let plans = snapshot.queries().iter().flat_map(|query| &query.plans).map(|plan| plan.id.as_str());
-    let keys = snapshot.foreign_keys.iter();
-    (plans.chain([profile.server_name(&snapshot.server)]))
-        .chain(snapshot.workload.iter().filter_map(|workload| workload.log.as_deref()))
-        .chain(keys.flat_map(|key| [Some(key.name.as_str()), key.delete_rule.as_deref()]).flatten())
-        .chain(snapshot.constraints.iter().map(|constraint| constraint.name.as_str()))
-        .chain(snapshot.columns.iter().map(|column| column.data_type.as_str()))
-        .collect()
-}
-
-/// A source, a wait or another word that the engine's owner registered.
-fn is_native_name(name: &str, profile: &culprit_model::Profile) -> bool {
-    public_source_name(profile.id, name)
-        || crate::engines::native_spec_for_id(profile.id).source_vocabulary().recognizes_word(name)
-        || wait_counters::is_wait_name(name, profile)
+    redact_finding_with_grammars(finding, &[profile.grammar()], profile)
 }
 
 fn redact_finding_with_grammars(
     finding: &Finding,
     grammars: &[&GrammarProfile],
-    display_grammars: &[&GrammarProfile],
-    snapshot: Option<&Snapshot>,
     profile: &culprit_model::Profile,
 ) -> culprit_model::error::Result<Finding> {
     let mut f = finding.clone();
     // A standalone finding has no shared snapshot against which to rebuild its private read/row reference.
     f.facts.statement_grant = None;
-    let stamps = snapshot.and_then(|snapshot| snapshot.redaction_stamps.as_ref());
-    let lookup = stamps.map(culprit_model::RedactionStamps::lookup).unwrap_or_default();
-    let source = snapshot.and_then(|snapshot| Some(snapshot.workload.as_ref()?.source.as_str()));
-    let native_name = |name: &str| match Some(name) == source {
-        true => Some(redact_scope(name, &lookup)),
-        false => is_native_name(name, profile).then(|| name.to_owned()),
-    };
-    let mut evidence = snapshot.map(|snapshot| culprit_checks::finding_names::CatalogNameEvidence {
-        database: &snapshot.server.database,
-        storage: snapshot.pressure.as_ref().zip(snapshot.redaction_stamps.as_ref()).map(|(pressure, stamps)| {
-            culprit_checks::slow_storage::StorageEvidence {
-                files: &pressure.files,
-                database: &snapshot.server.database,
-                taken_at: &snapshot.taken_at,
-                grouping: profile.storage_file_grouping(),
-                stamps,
-            }
-        }),
-        prose_labels: finding_prose_labels(finding, snapshot, profile),
-        native_name: &native_name,
-        other_names: other_names(snapshot, profile),
-        query_ids: snapshot.queries().iter().map(|q| q.id.as_str()).collect(),
-        statements: (snapshot.queries().iter())
-            .filter(|query| finding.queries.iter().any(|link| link.id == query.id))
-            .map(|query| query.text.as_str())
-            .collect(),
-        tables: snapshot.tables.iter().map(|t| (t.schema.as_str(), t.name.as_str())).collect(),
-        columns: snapshot.columns.iter().map(|c| (c.schema.as_str(), c.table.as_str(), c.name.as_str())).collect(),
-        indexes: snapshot.indexes.iter().map(|i| (i.schema.as_str(), i.table.as_str(), i.name.as_str())).collect(),
-        settings: snapshot.settings.iter().map(|s| s.name.as_str()).collect(),
-        sequences: snapshot.sequences().map(|s| s.name.as_str()).collect(),
-    });
-    if let Some(catalog) = &mut evidence {
-        catalog.bind_display_names(&finding.subject, &finding.facts.base, profile.grammar());
-    }
-    culprit_checks::finding_names::redact_finding_fields(
-        &mut f.base,
-        |facts| &mut facts.base,
-        grammars,
-        display_grammars,
-        evidence.as_ref(),
-        &native_name,
-        profile,
-    )?;
-    // The links name the same schemas as the shared snapshot, where a schema can be a database.
-    let schemas = f.facts.base.catalog_refs.iter_mut().filter_map(|reference| reference.schema_mut());
-    culprit_model::redact::redact_catalog_schema_names(profile.grammar(), &lookup, schemas);
+    culprit_checks::finding_names::redact_finding_fields(&mut f.base, |facts| &mut facts.base, grammars, profile)?;
     Ok(f)
 }
 
@@ -279,7 +203,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("127.0.0.1"));
+    assert!(wire.contains("127.0.0.1"));
     assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
     assert_eq!(shared.redaction_stamps.as_ref().unwrap().len(), 0);
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
@@ -295,7 +219,7 @@ fn admitted_postgres_snapshot_redaction_matches_saved_output() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&admitted).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
-    assert!(!wire.contains("127.0.0.1"));
+    assert!(wire.contains("127.0.0.1"));
     assert!(shared.redaction_stamps.as_ref().is_some_and(RedactionStamps::is_already_shared));
     let again = redact_snapshot_in(&crate::ResolvedSnapshot::resolve(&shared, &roster).unwrap()).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), wire);

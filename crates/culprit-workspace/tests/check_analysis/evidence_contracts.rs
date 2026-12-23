@@ -1086,7 +1086,7 @@ fn snapshot_with_slow_file() -> Snapshot {
 }
 
 #[test]
-fn sharing_file_evidence_keeps_finding_links_without_the_path() {
+fn sharing_file_evidence_keeps_finding_links_and_the_path() {
     let s = snapshot_with_slow_file();
     let original = {
         let snapshot = s.clone();
@@ -1131,10 +1131,10 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
     assert_eq!(published.facts.storage_files, [reference]);
     let mut forged = original_file.reference();
     forged.name_token = Some(super::fixture_file_token("another-file"));
-    assert!(identities.key(&forged).is_none());
+    assert_eq!(identities.key(&forged).as_ref(), Some(&key), "the name tells which file it is, not a token");
     let mut unbound = original_file.reference();
     unbound.context.replica_id = Some("unbound-replica".into());
-    assert!(identities.key(&unbound).is_none());
+    assert_ne!(identities.key(&unbound).unwrap(), key, "the same path on another replica is another file");
     let shared_again = {
         let snapshot = {
             let snapshot: &culprit_core::SnapshotDraft = &redacted;
@@ -1155,15 +1155,16 @@ fn sharing_file_evidence_keeps_finding_links_without_the_path() {
         serde_json::to_string(&shared_again).unwrap(),
         serde_json::to_string(&published).unwrap(),
     ] {
-        for marker in ["file-path-canary", "file-replica-canary", "file-epoch-canary"] {
-            assert!(!wire.contains(marker), "leaked {marker}");
+        for marker in ["file-path-canary", "file-replica-canary"] {
+            assert!(wire.contains(marker), "hides {marker}");
         }
     }
 }
 
 #[test]
-fn mismatched_file_claim_cannot_become_authoritative_through_shared_replay() {
+fn a_mismatched_file_token_changes_nothing_about_the_file() {
     let mut snapshot = snapshot_with_slow_file();
+    let honest = snapshot.clone();
     let forged = super::fixture_file_token("another-file");
     snapshot.pressure.as_mut().unwrap().files[0].name_token = Some(forged.clone());
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1174,10 +1175,11 @@ fn mismatched_file_claim_cannot_become_authoritative_through_shared_replay() {
     assert_ne!(file.name, forged.as_str());
     assert!(file.name_token.is_none());
     let replay: Snapshot = serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap();
-    for input in [snapshot, replay] {
+    let [honest, forged, replay] = [honest, snapshot, replay].map(|input| {
         let report = culprit_core::analysis::analyze_admitted(input, &[], &roster, owner).unwrap();
-        assert!(report.findings.iter().all(|finding| finding.check != "slow-storage"));
-    }
+        report.findings.iter().find(|finding| finding.check == "slow-storage").unwrap().id.clone()
+    });
+    assert_eq!((&forged, &replay), (&honest, &honest));
 }
 
 #[test]
@@ -1209,10 +1211,9 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
 
     let (selected_report, linked) =
         ws.reports().select_from_file(&path, |view| Ok(view.finding_index(finding_id.as_str()))).unwrap();
-    assert!(linked.is_none());
+    assert!(linked.is_some(), "a file without a key keeps the links to its findings");
     for detached in [ws.reports().analyze_file(&path).unwrap(), selected_report] {
-        assert!(detached.findings.iter().all(|finding| finding.id != finding_id));
-        assert!(detached.findings.iter().all(|finding| finding.check != "slow-storage"));
+        assert!(detached.findings.iter().any(|finding| finding.id == finding_id));
         let evidence = detached.evidence.unwrap();
         for snapshot in [&detached.snapshot, &*evidence.input, evidence.collected.as_deref().unwrap()] {
             assert!(snapshot.pressure.as_ref().unwrap().files[0].name_token.is_none());
@@ -1244,17 +1245,7 @@ fn detached_report_entry_points_clear_tokens_from_both_replay_copies() {
     let path_name = &owned.snapshot.pressure.as_ref().unwrap().files[0].name;
     let route_token = masker.stamp(culprit_model::SensitiveKind::FilePath, path_name).unwrap();
     assert_ne!(route_token, token);
-    assert_ne!(finding.id, finding_id);
-    assert!(
-        route
-            .select_report_finding(
-                None,
-                None,
-                finding_id.as_str(),
-                culprit_model::error::Error::not_found("stale finding")
-            )
-            .is_err()
-    );
+    assert_eq!(finding.id, finding_id, "the key of a workspace has no part in the ID of a finding");
     let (selected, index) = route
         .select_report_finding(None, None, &published_id, culprit_model::error::Error::not_found("fixture finding"))
         .unwrap()

@@ -305,26 +305,15 @@ mod tests {
             assert!(context.label.contains(explanation), "{}", context.label);
             assert!(context.label.contains("13 times"), "{}", context.label);
             let mechanism = original.words.mechanism.render();
-            assert!(mechanism.contains("….orders"), "{mechanism}");
-            for marker in ["private-node", "shop", "private-replica", "PRIVATE_TASK_TYPE", "private-queue-entry"] {
-                assert!(!context.label.contains(marker), "{}", context.label);
-                assert!(!mechanism.contains(marker), "{mechanism}");
-                assert!(!original.words.verify.render().contains(marker), "{}", original.words.verify.render());
+            for name in ["private-node", "shop.orders", "private-replica"] {
+                assert!(mechanism.contains(name), "{mechanism}");
             }
+            assert!(original.words.verify.render().contains("private-node"), "{}", original.words.verify.render());
             assert!(report.caveats.is_empty());
             let mut summary = culprit_model::i18n::recipe(|| words(case).summary);
             assert_eq!(summary.render(), report.summary);
             culprit_model::redact::redact_recorded_message(&mut summary, &str::to_owned);
-            let withheld = culprit_model::REDACTED_PLACEHOLDER;
-            let expected = report
-                .summary
-                .replace("PRIVATE_TASK_TYPE", withheld)
-                .replace("private-queue-entry", withheld)
-                .replace("private-node", withheld)
-                .replace("private-replica", withheld);
-            assert_eq!(summary.render(), expected);
-            let wire = serde_json::to_string(&summary).unwrap();
-            assert!(!wire.contains("private-") && !wire.contains("PRIVATE_TASK_TYPE"));
+            assert_eq!(summary.render(), report.summary);
         }
     }
 }

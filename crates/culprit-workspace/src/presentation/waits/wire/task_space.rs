@@ -3,7 +3,7 @@ use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use culprit_mssql_portable::reports::task_space::{TaskSpaceCurrentRequest, TaskSpaceExplanation};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, mask_activity_key};
+use crate::presentation::mask::{IdentityMasker, mask_activity_key, shown_client};
 use crate::presentation::statement;
 
 pub fn entry(entry: &TaskSpaceExplanation, policy: SqlDisclosure) -> Value {
@@ -53,7 +53,7 @@ fn current_request_in(request: &TaskSpaceCurrentRequest, policy: SqlDisclosure, 
         "request":mask_activity_key(&request.request, policy, masker),
         "request_check_bounds":{"from":request.observed_from,"until":request.observed_until},
         "statement":statement::public_json_with(&request.statement, policy),
-        "client":request.client.as_ref().filter(|_| policy.allows_original()),
+        "client":shown_client(request.client.as_ref(), policy),
         "qualification":culprit_model::t!("view.task_space.current_request.qualification"),
     })
 }

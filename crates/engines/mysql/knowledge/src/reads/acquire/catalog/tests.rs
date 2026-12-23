@@ -77,14 +77,12 @@ fn only_a_denied_performance_schema_read_offers_an_index_usage_grant() {
             assert!(missing.fix.is_none());
             assert_eq!(missing.action.is_some(), grant);
             if let Some(action) = missing.action {
-                assert_eq!(
-                    action.sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                    r"GRANT SELECT ON performance_schema.* TO 'o''brien\\'@'host''s';"
-                );
-                assert_eq!(
-                    action.sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                    "GRANT SELECT ON performance_schema.* TO [login-name]@[server];"
-                );
+                for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                    assert_eq!(
+                        action.sql.render(level, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                        r"GRANT SELECT ON performance_schema.* TO 'o''brien\\'@'host''s';"
+                    );
+                }
             }
         }
     });

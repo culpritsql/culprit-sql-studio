@@ -232,13 +232,13 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     }
     assert_eq!(
         culprit_model::plan::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "03b3cd45990535e0f3bd4cee7f2c6c275bccedaf19c996c1dc5f00db25899923"
+        "eb87451f42b47db4f38f55f3f8089ed3ac63c7edca27825ab4a36f72c10d57c7"
     );
     // Pin presentation independently from the storage layout of the advice parts.
     let target = culprit_model::AdvicePresentation::granted_for(owner);
     let presented = culprit_model::present_json_string(&admitted, target).unwrap();
     assert_eq!(
         culprit_model::plan::digest(presented.as_bytes()),
-        "c10d08d43befcaa54b533ccb0cd8fe47435f4c7f2968047b8972640afc1380be"
+        "0ae3de729a345337ffb66578e553535ebc27bfb9b126029f8c8bf564e25742b1"
     );
 }

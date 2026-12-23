@@ -185,7 +185,7 @@ enum Command {
     /// the latest two scans of a connection, or the report files given (no database access).
     Digest(share_cmd::DigestArgs),
     /// A finding (--finding <id>) or the whole latest scan as Markdown for a pull request, or a self-contained HTML page
-    /// (--html). Literal values are redacted unless --no-redact; connection names and hosts are never included.
+    /// (--html). Literal values are redacted unless --no-redact; the saved connection's name is never included.
     Export(share_cmd::ExportArgs),
     /// Current sessions, blocking and waits. On non-production connections, --cancel or --kill acts on one session.
     Live(LiveArgs),

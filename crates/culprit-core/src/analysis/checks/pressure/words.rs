@@ -422,7 +422,7 @@ fn held_cleanup_words() {
         seconds: 7200.0,
         activity: TransactionActivity::Prepared,
         holder: CleanupHolder::PreparedTransaction,
-        program: program.map(str::to_string),
+        program: program.map(Into::into),
         xid_age: behind,
         ..OpenTransaction::default()
     };

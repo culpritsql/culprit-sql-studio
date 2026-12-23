@@ -321,7 +321,7 @@ fn state() -> TimescaleJobState {
 }
 
 #[test]
-fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact_native_measurements() {
+fn a_shared_job_read_keeps_its_server_its_owner_and_its_measurements() {
     let roster = culprit_portable_roster::builtin_roster();
     let point = state();
     let row = crate::Observation::sample(
@@ -352,10 +352,10 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
-    for private in
+    for name in
         ["owned.invalid", "private-job-owner-canary", "/private/job-procedure-canary", "/private/job-check-canary"]
     {
-        assert!(!json.contains(private), "{private}");
+        assert!(json.contains(name), "{name}");
     }
     assert!(json.contains("9007199254740993"));
     assert!(json.contains("1 mon"));

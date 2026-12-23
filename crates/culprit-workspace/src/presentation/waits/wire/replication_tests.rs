@@ -186,7 +186,7 @@ fn contradictory_replication_membership_is_unavailable_instead_of_a_clean_empty_
 }
 
 #[test]
-fn redacted_replication_masks_channels_files_and_keys_while_keeping_exact_counts() {
+fn shared_replication_names_files_and_withholds_the_error_text() {
     let mut rows = (0..3).map(|index| channel(index, false)).collect::<Vec<_>>();
     let stopped = channel(9, true);
     let stopped_key = stopped.fact.key();
@@ -199,12 +199,11 @@ fn redacted_replication_masks_channels_files_and_keys_while_keeping_exact_counts
     assert_eq!(evidence["state_rows"], 1);
     assert_eq!(evidence["sources"][0]["state"], "partial");
     assert_eq!(evidence["entries"][0]["reference"]["source"], SOURCE);
-    assert_ne!(evidence["entries"][0]["reference"]["observation_key"], stopped_key);
+    assert_eq!(evidence["entries"][0]["reference"]["observation_key"], stopped_key);
     assert_eq!(evidence["entries"][0]["scope"], "server");
     assert_eq!(evidence["entries"][0]["conditions"][0], "receiver-stopped");
     let body = serde_json::to_string(evidence).unwrap();
     assert!(body.contains(&format::digits("9007199254740993".into())));
-    for private in ["bin.000007", "channel-9", stopped_key.as_str(), "private-error-sql-password-canary"] {
-        assert!(!body.contains(private), "redacted replication leaked `{private}`");
-    }
+    assert!(body.contains("bin.000007"), "{body}");
+    assert!(!body.contains("private-error-sql-password-canary"), "{body}");
 }

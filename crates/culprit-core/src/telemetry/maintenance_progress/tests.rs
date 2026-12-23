@@ -630,7 +630,7 @@ fn with_progress(point: MaintenanceProgressSnapshot) -> crate::SnapshotDraft {
 }
 
 #[test]
-fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
+fn a_shared_progress_read_names_its_server_and_hides_the_values_of_its_sql() {
     let roster = culprit_portable_roster::builtin_roster();
     let point = private_progress();
     let snapshot = with_progress(point.clone());
@@ -642,7 +642,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     assert_eq!(retained.result.database_writable, point.result.database_writable);
     let body = serde_json::to_string(retained).unwrap();
     assert!(!body.contains("private-canary"));
-    assert!(!body.contains("owned.invalid"));
+    assert!(body.contains("owned.invalid"));
     assert_eq!(
         serde_json::to_string(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
@@ -653,7 +653,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
 }
 
 #[test]
-fn sharing_masks_the_statement_of_a_maintenance_command_and_keeps_it_comparable() {
+fn a_shared_maintenance_command_keeps_the_id_of_its_statement() {
     let mut yugabyte: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/yugabyte-demo.json")).unwrap();
     let progress = ysql_snapshot();
@@ -664,15 +664,10 @@ fn sharing_masks_the_statement_of_a_maintenance_command_and_keeps_it_comparable(
     for mut original in [with_progress(snapshot()), yugabyte] {
         crate::redact::stamp_snapshot_for_test(&mut original);
         let engine = original.server.engine.clone();
-        assert!(serde_json::to_string(&original).unwrap().contains("native-statement"), "{engine}");
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert!(!serde_json::to_string(&shared).unwrap().contains("native-statement"), "{engine}");
         let row = &shared.maintenance_progress().unwrap().observations[0];
         let statement = row.body.engine_fact().unwrap().maintenance_statement().unwrap();
-        assert!(
-            culprit_model::RedactionToken::parse(&statement.id).is_ok(),
-            "two reads of it no longer match on {engine}: {statement:?}"
-        );
+        assert_eq!(statement.id, "native-statement", "{engine}");
     }
 }
 
@@ -689,7 +684,6 @@ fn sharing_refuses_a_second_progress_singleton_before_either_can_be_published() 
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let wire = serde_json::to_string(&shared).unwrap();
     assert!(!wire.contains("private-canary"));
-    assert!(!wire.contains("owned.invalid"));
     original.observations.push(duplicate);
     assert!(matches!(
         crate::ResolvedSnapshot::resolve(&original, &roster),
@@ -727,7 +721,7 @@ fn a_second_private_identity_on_a_progress_point_is_not_silently_discarded_to_ga
 }
 
 #[test]
-fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
+fn a_shared_progress_row_keeps_its_source_and_its_membership() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = private_progress();
     point.source = "private-progress-origin".into();
@@ -740,6 +734,5 @@ fn sharing_a_valid_progress_row_with_private_labels_preserves_membership() {
     assert!(retained.is_valid());
     assert!(retained.observations[0].identity.is_none());
     assert_eq!(retained.result.membership, FocusedRequestMembership::Observed);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-progress-"));
-    assert!(serde_json::to_string(&original).unwrap().contains("private-progress-origin"));
+    assert_eq!(retained.source, "private-progress-origin");
 }

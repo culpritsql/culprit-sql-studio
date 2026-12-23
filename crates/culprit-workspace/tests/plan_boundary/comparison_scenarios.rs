@@ -349,9 +349,9 @@ Estimates: plan A: estimated 12 rows from orders, got 40K. | Estimates this far 
 ## misestimate, stale
 Estimates: Plan 2: estimated 12 rows from orders, got 40K. | Statistics on orders are stale: 23% of the table changed since they were updated, 6.0 days before the scan.
 ## converts
-Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(?),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: Plan 2 converts a column's type before comparing it; plan A doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## converts no more
-Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(?),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
+Conversion: plan A converts a column's type before comparing it; Plan 2 doesn't. | A converted column can't be searched through its index, so the plan reads every entry instead. Here: CONVERT_IMPLICIT(nvarchar(64),status,?) = @p1. This usually means the application sent the parameter with a different type (e.g. nvarchar for a varchar column).
 ## parallel
 Parallelism: plan A runs in parallel (8 threads); Plan 2 runs on one thread. | Plan 2 couldn't go parallel: could not generate valid parallel plan.
 ## serial

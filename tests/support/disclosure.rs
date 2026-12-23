@@ -1,8 +1,15 @@
-//! Shared probes for the actual CLI, MCP, collector and workspace output paths. The markers are ASCII so every
-//! six-byte window is also a six-character window, even after the engine folds an identifier.
+//! Shared probes for the actual CLI, MCP, collector and workspace output paths. A shared copy hides the values of the
+//! user's tables and shows every name, since a reader needs the names to find what is at fault.
+//!
+//! The markers are ASCII so every six-byte window is also a six-character window, even after the engine folds an
+//! identifier.
 
+/// Values from a table or a statement, which no shared output may hold.
 pub const VALUE: &str = "ZzqVal9mX4qR";
 pub const HEX: &str = "F00DCAFEBABE1234";
+pub const TAG: &str = "Zzq7PTag6dLx";
+
+/// Names, which every shared output that has them shows.
 pub const DATABASE: &str = "QqDbName7kLp2";
 pub const LEAD: &str = "QqLeadQual8n";
 pub const SERVER: &str = "QqSrvQual3mT";
@@ -14,7 +21,8 @@ pub const COLLECTOR: &str = "QqCltr8mN6rP";
 pub const COLUMN: &str = "zzqcolaa91qw";
 pub const TABLE: &str = "zzqtblbb82er";
 pub const SCHEMA: &str = "zzqschcc73ty";
-pub const TAG: &str = "Zzq7PTag6dLx";
+pub const APPLICATION: &str = "QqAppl9sKw3t";
+pub const SESSION: &str = "7713406";
 /// A node's ID and a role's number, as a statement source names them.
 pub const NODE: &str = "9e7c41d05ab2f3868bd1c06e4f27a935";
 pub const ROLE: &str = "3987654321";
@@ -64,18 +72,22 @@ fn cut_name(output: &str, name: &str) -> Option<String> {
     window(rest, name).map(|part| format!("cut identifier {name} at {part}"))
 }
 
+/// The value that `output` leaks, or a name that is cut or joined to another one.
 pub fn violation(output: &str) -> Option<String> {
     let folded = output.to_ascii_lowercase();
     if let Some(part) = hex_window(&folded, &HEX.to_ascii_lowercase()) {
         return Some(format!("private marker {HEX} at {part}"));
     }
-    if let Some(part) = window_of(&folded, NODE, 12).or(folded.contains(ROLE).then_some(ROLE)) {
-        return Some(format!("private node or role at {part}"));
-    }
-    for marker in [VALUE, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
+    for marker in [VALUE, TAG] {
         if let Some(part) = window(&folded, &marker.to_ascii_lowercase()) {
             return Some(format!("private marker {marker} at {part}"));
         }
     }
     [COLUMN, TABLE, SCHEMA].into_iter().find_map(|name| cut_name(&folded, name))
+}
+
+/// The names that `output` should show and doesn't. Not every package that shares this file asks.
+#[allow(dead_code)]
+pub fn hidden_names(output: &str, names: &[&'static str]) -> Vec<&'static str> {
+    names.iter().copied().filter(|name| !output.contains(name)).collect()
 }

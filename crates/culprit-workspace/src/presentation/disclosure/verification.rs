@@ -1,6 +1,6 @@
 //! Resolve verification selectors against both admitted scans, then publish their original aliases.
 
-use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction, unique_scoped_finding_match};
+use crate::presentation::mask::{IdentityMasker, mask_finding_id_for_redaction, unique_finding_match};
 use culprit_core::Report;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::redact::public;
@@ -31,7 +31,7 @@ impl VerificationIdentities {
         let resolved = requested
             .iter()
             .map(|id| {
-                unique_scoped_finding_match(findings.clone(), id, allows_original)
+                unique_finding_match(findings.clone().map(|(finding, _)| finding), id)
                     .map(|(_, finding)| finding.id.to_string())
                     .unwrap_or_else(|| if allows_original { id.clone() } else { "[unknown]".to_owned() })
             })

@@ -5,6 +5,7 @@ use culprit_model::{
     EngineId, LocalizedText,
     coverage::{SourceOutcome, SourceState},
     identity::DatabaseIdentity,
+    resources::OpenTransaction,
 };
 use culprit_portable_roster::engine_ids;
 
@@ -78,6 +79,14 @@ pub fn marked_snapshot_with_sql(engine: &EngineId, sql: String) -> SnapshotDraft
         message: LocalizedText::raw(markup_probe()),
         table: Some(qualified),
     });
+    if let Some(pressure) = &mut snapshot.pressure {
+        pressure.oldest_transaction = Some(OpenTransaction {
+            session: SESSION.into(),
+            program: Some(APPLICATION.into()),
+            database: Some(DATABASE.into()),
+            ..Default::default()
+        });
+    }
     plant_source_coverage(&mut snapshot);
     snapshot
 }

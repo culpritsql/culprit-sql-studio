@@ -53,13 +53,9 @@ impl CulpritMcp {
         let source = self.start_agent_read(connections, &args.connection)?;
         let policy = source.policy()?;
         culprit_workspace::presentation::local_capture::check_analysis_grant(args.analysis, policy)?;
-        let masker = source.read.identity_masker()?;
         let resolved_observation_id = if policy.allows_original() {
             args.observation_id.clone()
         } else {
-            let Ok(requested) = culprit_model::RedactionToken::parse(&args.observation_id) else {
-                return Err(hidden_connection(&args.connection).into());
-            };
             let ids = reader
                 .list_scoped_observation_ids(source.read.local_capture_scope_request(operation.clone()))
                 .await
@@ -72,14 +68,7 @@ impl CulpritMcp {
                 });
             let ids = source.authorized(ids)?;
             check_operation(&operation)?;
-            let mut matched: Option<String> = None;
-            for id in ids {
-                let candidate = masker.mask(culprit_model::SensitiveKind::ObservationId, &id);
-                if culprit_model::RedactionToken::parse(&candidate).is_ok_and(|token| token.ct_eq(&requested)) {
-                    matched = Some(id);
-                }
-            }
-            let Some(resolved) = matched else {
+            let Some(resolved) = ids.into_iter().find(|id| *id == args.observation_id) else {
                 return Err(hidden_connection(&args.connection).into());
             };
             resolved

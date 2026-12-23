@@ -74,6 +74,11 @@ pub fn redact_expression_for_grammar(text: &str, grammar: &GrammarProfile) -> St
     redact_expression_checked(text, grammar).unwrap_or_else(|_| "…".to_owned())
 }
 
+/// Redact one key of an index, which is a name or an expression. A name can hold a number, and keeps it.
+pub fn redact_key_for_grammar(key: &str, grammar: &GrammarProfile) -> String {
+    if key.contains(['(', '\'']) { redact_expression_for_grammar(key, grammar) } else { key.to_owned() }
+}
+
 /// Redact a SQL expression under the grammar, returning a typed limit error when a resource cap is exceeded (S9).
 pub fn redact_expression_checked(text: &str, grammar: &GrammarProfile) -> Result<String, RedactLimit> {
     redact_expression_checked_inner(text, grammar)
@@ -159,9 +164,65 @@ enum PeekNonTrivia<'a> {
     Eof,
 }
 
+/// How far the scanner is into a type with a length, such as `nvarchar(200)` or `decimal(18, 2)`. The length is part of
+/// the schema, not a value.
+#[derive(Clone, Copy, Default)]
+enum SizedType {
+    #[default]
+    Outside,
+    /// After a quoted name or AS, where only a type can follow.
+    Named,
+    Name,
+    Open,
+    Length,
+}
+
+impl SizedType {
+    fn after(self, span: RawSpan<'_>) -> Self {
+        match (self, span) {
+            (at, RawSpan::Whitespace(_) | RawSpan::LineComment { .. } | RawSpan::BlockComment { .. }) => at,
+            (_, RawSpan::Word(name)) if is_sized_type(name) => Self::Name,
+            (_, RawSpan::QuotedIdentifier { raw, .. }) if is_sized_type(raw.trim_matches(['[', ']'])) => Self::Name,
+            (Self::Named, RawSpan::Word(name)) if is_sized_type_after_a_name(name) => Self::Name,
+            (_, RawSpan::QuotedIdentifier { .. }) => Self::Named,
+            (_, RawSpan::Word(word)) if word.eq_ignore_ascii_case("AS") => Self::Named,
+            (Self::Name, RawSpan::Punct("(")) | (Self::Length, RawSpan::Punct(",")) => Self::Open,
+            // MySQL has the longest: 65,535. A larger number isn't a length.
+            (Self::Open, RawSpan::Number(length)) if length.parse::<u16>().is_ok() => Self::Length,
+            _ => Self::Outside,
+        }
+    }
+}
+
+/// Types that share their name with a function in some engine, where the number in brackets is a value.
+fn is_sized_type_after_a_name(name: &str) -> bool {
+    ["binary", "bit", "char", "datetime", "float", "int", "nchar", "time", "timestamp"]
+        .iter()
+        .any(|sized| name.eq_ignore_ascii_case(sized))
+}
+
+fn is_sized_type(name: &str) -> bool {
+    [
+        "character",
+        "varchar",
+        "nvarchar",
+        "varbinary",
+        "varying",
+        "decimal",
+        "numeric",
+        "datetime2",
+        "datetimeoffset",
+        "fixedstring",
+        "datetime64",
+    ]
+    .iter()
+    .any(|sized| name.eq_ignore_ascii_case(sized))
+}
+
 struct MultiModeScanner<'a, 'grammar> {
     grammar: &'grammar GrammarProfile,
     scanners: Vec<Scanner<'a, 'grammar>>,
+    sized_type: SizedType,
     peek_buf: VecDeque<Token<'a>>,
     terminal: Option<TerminalState>,
     tokens_seen: usize,
@@ -186,7 +247,14 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
         }
         let scanners =
             modes.into_iter().map(|mode| Scanner::new(text, ScanOptions::for_redact_mode(grammar, mode))).collect();
-        Self { grammar, scanners, peek_buf: VecDeque::new(), terminal: None, tokens_seen: 0 }
+        Self {
+            grammar,
+            scanners,
+            sized_type: SizedType::default(),
+            peek_buf: VecDeque::new(),
+            terminal: None,
+            tokens_seen: 0,
+        }
     }
 
     #[cfg(test)]
@@ -226,6 +294,7 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
             return Ok(RawStep::Withhold);
         }
 
+        self.sized_type = self.sized_type.after(first_span);
         let mut saw_quoted_ident = matches!(first_span, RawSpan::QuotedIdentifier { .. });
         let mut saw_string_lit = matches!(first_span, RawSpan::StringLiteral { .. });
         let mut all_quote_or_string = saw_quoted_ident || saw_string_lit;
@@ -282,6 +351,7 @@ impl<'a, 'grammar> MultiModeScanner<'a, 'grammar> {
                 RawSpan::BlockComment { .. } => TokenKind::BlockComment,
                 RawSpan::DollarString { .. } => TokenKind::StringLiteral { pattern_mask: "'?'" },
                 RawSpan::Marker(m) => TokenKind::Marker(m),
+                RawSpan::Number(length) if matches!(self.sized_type, SizedType::Length) => TokenKind::Marker(length),
                 RawSpan::Number(_) | RawSpan::Guid(_) => TokenKind::MaskedValue,
                 RawSpan::Word(w) => TokenKind::Word(w),
                 RawSpan::Semicolon => TokenKind::Semicolon,
@@ -2219,91 +2289,6 @@ pub(crate) fn redact_backslash_modes(grammar: &GrammarProfile) -> [Option<Backsl
 // ---------------------------------------------------------------------------
 // Prose Redactor v2 (P1–P5 + ProseSource; 10:37 Amendment)
 // ---------------------------------------------------------------------------
-
-/// Whole names that the admitted evidence supports for a single finding.
-#[derive(Default)]
-pub struct FindingProseLabels(std::collections::BTreeMap<String, String>);
-
-impl FindingProseLabels {
-    pub fn include_query_object(&mut self, name: &str, grammar: &GrammarProfile) {
-        if let Some(projected) = redact_identifier_chain_for_grammar(name, grammar) {
-            self.include_object(name, projected, grammar);
-        }
-    }
-
-    /// Catalog rows distinguish the relation from its member. Project only the relation as
-    /// such, then attach the separately verified index or column to the result.
-    pub fn include_catalog_object(
-        &mut self,
-        schema: &str,
-        table: &str,
-        member: Option<&str>,
-        grammar: &GrammarProfile,
-    ) {
-        let relation = format!("{schema}.{table}");
-        let projected = if grammar.is_regular_identifier(schema) && grammar.is_regular_identifier(table) {
-            redact_identifier_chain_for_grammar(&relation, grammar)
-        } else {
-            None
-        };
-        let Some(projected) = projected else {
-            // A malformed spelling must not turn a database qualifier into free text.
-            if grammar.two_part_relation_leads_with_database {
-                if let Some(member) = member {
-                    self.0.insert(format!("{relation}.{member}"), "…".into());
-                }
-                self.0.insert(relation, "…".into());
-            }
-            return;
-        };
-        if let Some(member) = member {
-            let name = format!("{relation}.{member}");
-            if grammar.is_regular_identifier(member) {
-                self.include_object(&name, format!("{projected}.{member}"), grammar);
-            } else if relation != projected {
-                self.0.insert(name, "…".into());
-            }
-        }
-        self.include_object(&relation, projected, grammar);
-    }
-
-    pub fn projected_display_name(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(String::as_str)
-    }
-
-    pub fn include_deadlock_object(&mut self, name: &str, profile: &crate::Profile) {
-        if let Some(projected) = crate::plan::deadlock::projected_object(name, profile) {
-            self.include_object(name, projected, profile.grammar());
-        }
-    }
-
-    fn include_object(&mut self, name: &str, projected: String, grammar: &GrammarProfile) {
-        let bare = |name: &str| {
-            name.strip_prefix("….").unwrap_or(name).split('.').all(|part| grammar.is_regular_identifier(part))
-        };
-        if !bare(&projected) {
-            return;
-        }
-        // Some messages capture the original spelling, others the already projected display name.
-        // Neither can authorize an extra qualifier.
-        if bare(name) && name != projected {
-            self.0.insert(name.to_owned(), projected.clone());
-        }
-        self.0.insert(projected.clone(), projected);
-    }
-
-    /// Only a subject-bound file receipt can preserve a private path's issued alias.
-    /// Missing evidence still withholds the original path.
-    pub fn include_file(&mut self, raw: &str, token: Option<&crate::RedactionToken>) {
-        if raw.contains(['/', '\\']) {
-            self.0.insert(raw.to_owned(), crate::shareable_stamped_name(raw, token));
-        }
-        if let Some(token) = token {
-            let label = token.as_str().to_owned();
-            self.0.insert(label.clone(), label);
-        }
-    }
-}
 
 fn redact_prose_checked_inner(text: &str, source: ProseSource, withhold_on_span: bool) -> Result<String, RedactLimit> {
     if text.len() > MAX_REDACT_INPUT_BYTES {

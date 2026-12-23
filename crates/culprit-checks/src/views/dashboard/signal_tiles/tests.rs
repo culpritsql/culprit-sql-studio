@@ -91,7 +91,8 @@ fn matching_file_names_and_tokens_cannot_carry_severity_across_reset_epochs() {
 
 #[test]
 fn detached_storage_rows_show_timings_without_matching_findings_by_label() {
-    let detached = file("data", FileKind::Data);
+    // A scan from before names were shown holds no name to tell the files apart.
+    let detached = file(culprit_model::REDACTED_PLACEHOLDER, FileKind::Data);
     let bound = bound_file();
     let report = storage_report(vec![detached.clone(), detached.clone(), bound.clone()], &[&detached, &bound]);
 
@@ -330,7 +331,7 @@ fn a_scan_without_file_timings_says_why() {
     assert_eq!(refused(vec![untimed]).status, TileStatus::Unavailable);
 }
 
-/// The tile lists the four slowest files, and names each one by its place in the scan when it has no identity.
+/// The tile lists the four slowest files.
 #[test]
 fn the_slowest_files_are_listed_first() {
     let mut untimed = file("untimed", FileKind::Data);
@@ -344,8 +345,6 @@ fn the_slowest_files_are_listed_first() {
     );
     let tile = storage(&report(files));
     assert_eq!(labels(&tile), ["file 1", "file 3", "file 2", "file 4"]);
-    let ids: Vec<_> = tile.items.iter().map(|item| item.id.as_str()).collect();
-    assert_eq!(ids, ["file-row-1", "file-row-3", "file-row-2", "file-row-4"]);
 }
 
 /// How far the counters reach is said once when it is the same for every file shown.

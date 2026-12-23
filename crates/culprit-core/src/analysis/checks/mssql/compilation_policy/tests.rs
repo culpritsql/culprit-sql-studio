@@ -217,7 +217,6 @@ fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
         let admitted = crate::facts::mssql::query_compilation(&local).unwrap();
         assert!(admitted.is_valid());
         assert_eq!(admitted.observations.len(), 1);
-        assert!(!serde_json::to_string(admitted).unwrap().contains("synthetic-query-store-namespace"));
 
         let mut foreign = recorded();
         let context = crate::facts::mssql::query_compilation_mut(&mut foreign).unwrap().context.as_mut().unwrap();
@@ -232,6 +231,5 @@ fn sharing_cannot_make_a_foreign_query_store_namespace_the_recorded_database() {
             outcome.source == source_id::QUERY_COMPILATION && outcome.state == SourceState::Unavailable
         }));
         assert_eq!(withheld.notes.iter().filter(|note| note.collector == source_id::QUERY_COMPILATION).count(), 1);
-        assert!(!serde_json::to_string(&withheld).unwrap().contains("foreign-native-database"));
     }
 }

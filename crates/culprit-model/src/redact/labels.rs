@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn rejected_reads_release_only_their_own_ordinals() {
         let mut labels = DetachedLabels::default();
-        let kind = SensitiveKind::SourceName;
+        let kind = SensitiveKind::PartitionId;
         let lookup = StampLookup::unstamped();
         let first = labels.distinct(kind, "first", &lookup);
         let before = labels.checkpoint();

@@ -1661,7 +1661,7 @@ SQL detail uses the existing guarded activity reader;
 identity checks and confirmed shutdown precede accepting the result. Scan and collector limits are 200 rows,
 nine queries (at most six on Azure), three seconds per statement and ten seconds overall. These limits do not prove
 low server cost: qualify the source under representative load before scheduling it. Native application, login and host labels follow the
-existing activity collection policy; SQL literals are redacted. Snapshot sharing removes those client labels.
+existing activity collection policy; SQL literals are redacted. A shared snapshot keeps the labels.
 
 ## Session and request census
 

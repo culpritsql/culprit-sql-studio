@@ -457,7 +457,7 @@ mod leak {
     use super::config;
     use super::disclosure_probe::*;
     use super::disclosure_snapshot::{engines, marked_snapshot, marked_snapshot_with_sql, markup_probe};
-    use culprit_core::{ChangeEvent, QueryProgress, SnapshotDraft};
+    use culprit_core::{ChangeEvent, LiveState, QueryProgress, SnapshotDraft};
     use culprit_model::disclosure::SqlDisclosure;
     use culprit_model::plan::export::ExportOptions;
     use culprit_model::reports::verification::{Verification, VerifiedFinding, VerifyStatus};
@@ -586,6 +586,7 @@ mod leak {
             for surface in [
                 "snapshot-wire",
                 "query-progress",
+                "live",
                 "changes",
                 "index-advice",
                 "verification-json",
@@ -700,6 +701,23 @@ mod leak {
                 job_execution: None,
             }],
         };
+        let session = serde_json::json!({
+            "id": SESSION, "state": "running", "sql": sql, "user": LOGIN, "application": APPLICATION, "host": HOST,
+            "database": DATABASE, "command": VALUE,
+        });
+        let live: LiveState = serde_json::from_value(serde_json::json!({
+            "sessions": [session], "notes": [VALUE], "idle_in_transaction": [SESSION], "waits": [],
+            "taken_at": "2026-01-01T00:00:00Z", "session_actions": [], "blocking": null,
+        }))
+        .unwrap();
+        hits.project("live", label, live, |mut live| {
+            disclosure::live(&mut live, policy, &masker);
+            let missing =
+                hidden_names(&serde_json::to_string(&live).unwrap(), &[DATABASE, LOGIN, APPLICATION, HOST, SESSION]);
+            assert!(missing.is_empty(), "live | {label} | hid {missing:?}");
+            Ok(live)
+        });
+
         hits.project("changes", label, changes, |mut changes| {
             disclosure::changes(&mut changes, policy, &masker, roster)?;
             Ok(changes)
@@ -768,6 +786,10 @@ mod leak {
             deep_link: Some(format!("https://{HOST}/alerts/{DATABASE}")),
         };
         let first = serde_json::to_string(&event.sanitized_in(roster)).unwrap();
+        // An alert goes to a service outside, so it holds no name either.
+        for name in [LOGIN, DATABASE, TENANT, HOST] {
+            assert_eq!(window(&first, name), None, "alert | {name}");
+        }
         let replay: culprit_notify::RedactedAlertEvent = serde_json::from_str(&first).unwrap();
         assert_eq!(first, serde_json::to_string(&replay.sanitized_in(roster)).unwrap());
         first
@@ -849,9 +871,9 @@ mod leak {
             );
             assert!(found(&format!("{}{}", &random[12..], &HEX[..12])), "most of a value");
         }
-        for name in [VALUE, DATABASE, LEAD, SERVER, LOGIN, TENANT, HOST, TAG, SOURCE, COLLECTOR] {
-            for end in 6..=name.len() {
-                assert!(found(&format!("a{}z", &name[end - 6..end])), "{name}");
+        for value in [VALUE, TAG] {
+            for end in 6..=value.len() {
+                assert!(found(&format!("a{}z", &value[end - 6..end])), "{value}");
             }
         }
     }
@@ -866,7 +888,7 @@ mod leak {
     }
 
     #[test]
-    fn a_shared_report_hides_what_is_private_and_keeps_the_rest() {
+    fn a_shared_report_hides_the_values_and_shows_the_names() {
         let roster = crate::fixture_admission::fixture_roster();
         let mut comparison = super::disclosure_both_sides::Comparison::default();
         let mut found = Vec::new();
@@ -878,9 +900,15 @@ mod leak {
             let shared = disclosure::report(&admitted).unwrap();
             let json = |report: &culprit_core::Report| serde_json::to_value(report).unwrap();
             let shared_json = json(&shared);
-            if let Some(leak) = violation(&shared_json.to_string()) {
+            let text = shared_json.to_string();
+            if let Some(leak) = violation(&text) {
                 found.push(format!("{}: {leak}", engine.as_str()));
             }
+            let mut names = vec![DATABASE, HOST, LOGIN, TENANT, SOURCE];
+            if report.snapshot.pressure.is_some() {
+                names.extend([APPLICATION, SESSION]);
+            }
+            found.extend(hidden_names(&text, &names).iter().map(|name| format!("{}: hid {name}", engine.as_str())));
             let changed = comparison.differences(&json(&report), &shared_json);
             found.extend(changed.into_iter().map(|line| format!("{}: {line}", engine.as_str())));
         }

@@ -193,19 +193,11 @@ fn shared_read(snapshot: &SnapshotDraft) -> &ReplicationSnapshot {
     snapshot.pressure.as_ref().unwrap().native.replication.as_ref().unwrap()
 }
 
-fn assert_private_source_coverage(original: &SnapshotDraft, shared: &ReplicationSnapshot) {
-    let mut expected = shared_read(original).sources.clone();
-    let hidden = expected.iter_mut().find(|row| row.source == "denied-family").unwrap();
-    let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
-    hidden.source = lookup.mask(culprit_model::SensitiveKind::SourceName, &hidden.source);
-    assert!(culprit_model::RedactionToken::parse(&hidden.source).is_ok());
-    assert_eq!(shared.sources, expected);
-}
-
-fn assert_private_and_idempotent(original: &SnapshotDraft, shared: &SnapshotDraft) {
+fn assert_shared_once_and_twice(original: &SnapshotDraft, shared: &SnapshotDraft) {
     let roster = culprit_portable_roster::builtin_roster();
-    assert!(serde_json::to_string(original).unwrap().contains(PRIVATE), "the original must exercise private fields");
-    assert!(!serde_json::to_string(shared).unwrap().contains(PRIVATE));
+    let [original, wire] = [original, shared].map(|snapshot| serde_json::to_string(snapshot).unwrap());
+    assert!(original.contains(PRIVATE));
+    assert!(!wire.contains("REPLICATION-PRIVATE-password") && !wire.contains("REPLICATION-PRIVATE-secret"));
     assert_eq!(
         serde_json::to_value(shared).unwrap(),
         serde_json::to_value(
@@ -216,7 +208,7 @@ fn assert_private_and_idempotent(original: &SnapshotDraft, shared: &SnapshotDraf
 }
 
 #[test]
-fn availability_and_geo_names_and_complete_urls_are_private_without_changing_native_facts() {
+fn a_shared_replica_keeps_its_names_and_facts_and_hides_an_address_with_a_password() {
     let roster = culprit_portable_roster::builtin_roster();
     let rows = vec![
         ReplicationObservation {
@@ -237,7 +229,7 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let before = serde_json::to_value(&original).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     assert_eq!(before, serde_json::to_value(&original).unwrap(), "sharing cannot modify original captured facts");
     let original_read = shared_read(&original);
     let read = shared_read(&shared);
@@ -253,28 +245,16 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
         panic!()
     };
     let mut expected = availability();
-    expected.database_name = masked.database_name.clone();
-    expected.native_name = masked.native_name.clone();
-    for name in [&expected.database_name, &expected.native_name] {
-        assert!(name.as_ref().unwrap().starts_with("redacted-"));
-    }
-    let group = expected.group.as_mut().unwrap();
-    group.name = masked.group.as_ref().unwrap().name.clone();
-    group.primary_replica = masked.group.as_ref().unwrap().primary_replica.clone();
-    let replica = expected.replica.as_mut().unwrap();
-    replica.endpoint_url = masked.replica.as_ref().unwrap().endpoint_url.clone();
-    replica.read_only_routing_url = masked.replica.as_ref().unwrap().read_only_routing_url.clone();
-    replica.read_write_routing_url = masked.replica.as_ref().unwrap().read_write_routing_url.clone();
-    assert_eq!(masked.as_ref(), &expected, "all counters, codes, clocks, visibility and GUID keys stay exact");
+    let endpoint = expected.replica.as_mut().unwrap().endpoint_url.as_mut().unwrap();
+    assert!(endpoint.contains("REPLICATION-PRIVATE-password"));
+    *endpoint = endpoint.replace("REPLICATION-PRIVATE-password", "…");
+    assert_eq!(masked.as_ref(), &expected);
     let ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::GeoLink(masked))) =
         &read.observations[1].fact
     else {
         panic!()
     };
-    let mut expected = geo();
-    expected.partner_server = masked.partner_server.clone();
-    expected.partner_database = masked.partner_database.clone();
-    assert_eq!(masked.as_ref(), &expected);
+    assert_eq!(masked.as_ref(), &geo());
     assert!(masked.lag_seconds.is_none() && masked.last_replication_at.is_none(), "secondary unknowns remain unknown");
 }
 
@@ -311,7 +291,7 @@ fn native_sample_mut(row: &mut ReplicationObservation) -> &mut NativeReplication
 }
 
 #[test]
-fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_or_visibility() {
+fn a_shared_replication_read_names_its_sessions_slots_and_databases() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut sender = native_row(
         "pg_stat_replication",
@@ -384,48 +364,21 @@ fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_o
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     let input = shared_read(&original);
     let read = shared_read(&shared);
     assert!(read.is_valid());
-    assert_private_source_coverage(&original, read);
-    for (raw, masked) in input.observations.iter().zip(&read.observations) {
-        assert_eq!(raw.source, masked.source);
-        let raw = native_sample(raw);
-        let masked = native_sample(masked);
-        assert_ne!(masked.key, raw.key);
-        assert_eq!(masked.key, masked.measurements.key().unwrap());
-        assert_eq!(masked.measurements.counters, raw.measurements.counters);
-        assert_eq!(masked.measurements.scope, raw.measurements.scope);
-    }
-    let sender = native_sample(&read.observations[0]);
-    let slot = native_sample(&read.observations[1]);
-    assert_eq!(sender.session, slot.session);
-    assert_eq!(sender.slot_name, slot.slot_name);
-    assert_eq!(sender.slot_name.as_deref(), Some(sender.measurements.properties["slot_name"].as_str()));
-    assert_eq!(slot.slot_name.as_deref(), Some(slot.measurements.properties["name"].as_str()));
-    let session = sender.session.as_ref().unwrap();
-    assert_eq!(session.id, sender.measurements.properties["active_pid"]);
-    assert_eq!(session.id, sender.measurements.identity.qualifiers["native_id"]);
-    assert_eq!(session.generation, sender.measurements.identity.qualifiers["backend_start"]);
-    assert_eq!(sender.measurements.properties["backend_start"], STARTED);
-    assert_eq!(sender.measurements.properties["column_availability"], "{\"reply_time\":true}");
-    assert_eq!(sender.measurements.properties["full_visibility"], "false");
-    assert_eq!(slot.measurements.properties["wal_status"], "lost");
-    assert_eq!(slot.measurements.properties["invalidation_reason"], "wal_removed");
-    assert_eq!(slot.measurements.properties["kept_native"], "-9007199254740993");
-    let unresolved = native_sample(&read.observations[2]);
-    assert!(unresolved.session.is_none());
-    assert_eq!(
-        unresolved.unresolved_session_id.as_deref(),
-        Some(unresolved.measurements.properties["active_pid"].as_str())
-    );
-    assert_eq!(unresolved.measurements.properties["receiver"], "stopped");
-    assert_eq!(unresolved.measurements.properties["replay_pause_state"], "paused");
+    assert_eq!(read.sources, shared_read(&original).sources);
+    let property = "REPLICATION-PRIVATE-unrecognized-property";
+    let mut expected = input.observations.clone();
+    let hidden = &native_sample(&read.observations[1]).measurements.properties[property];
+    assert!(culprit_model::RedactionToken::parse(hidden).is_ok(), "nobody has vouched for this property");
+    native_sample_mut(&mut expected[1]).measurements.properties.insert(property.into(), hidden.clone());
+    assert_eq!(read.observations, expected);
 }
 
 #[test]
-fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_counter_semantics_remain_exact() {
+fn a_shared_mysql_channel_names_its_source_and_hides_a_password_in_its_state() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut row = native_row(
         "replication-channels",
@@ -485,40 +438,21 @@ fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_cou
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MYSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     let input = shared_read(&original);
     let read = shared_read(&shared);
     assert!(read.is_valid());
     assert_eq!(read.context, input.context);
     assert!(read.context.native().is_none(), "collector clocks cannot become native continuity proof");
     assert_eq!(read.sources, input.sources);
-    let raw = native_sample(&input.observations[0]);
-    let masked = native_sample(&read.observations[0]);
-    assert_eq!(masked.measurements.counters, raw.measurements.counters);
-    for name in [
-        "io_running",
-        "sql_running",
-        "using_gtid",
-        "io_error_at_without_offset",
-        "source_last_event_at_without_offset",
-        "withheld_fields",
-    ] {
-        assert_eq!(masked.measurements.properties[name], raw.measurements.properties[name], "{name}");
-    }
-    assert_eq!(
-        masked.measurements.properties["source_log_file"],
-        masked.measurements.properties["relay_source_log_file"]
-    );
-    assert_eq!(masked.measurements.properties["source_log_file"], masked.measurements.properties["until_log_file"]);
-    assert_eq!(
-        native_sample(&read.observations[1]).measurements.properties["channel"],
-        "",
-        "the default channel stays distinct from unavailable"
-    );
+    let mut expected = input.observations.clone();
+    let hidden = &native_sample(&read.observations[0]).measurements.properties["io_state"];
+    native_sample_mut(&mut expected[0]).measurements.properties.insert("io_state".into(), hidden.clone());
+    assert_eq!(read.observations, expected);
 }
 
 #[test]
-fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_known_measurement_fields() {
+fn a_property_with_an_unknown_value_is_hidden() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut row = native_row(
         "pg_replication_slots",
@@ -541,20 +475,20 @@ fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid());
     let sample = native_sample(&read.observations[0]);
-    assert!(
-        !sample.measurements.properties["invalidation_reason"].is_empty(),
-        "a recorded invalidation cannot become absent"
-    );
+    for (name, value) in &sample.measurements.properties {
+        assert_eq!(culprit_model::RedactionToken::parse(value).is_ok(), name != "kind", "{name}: {value}");
+    }
     let counter = &sample.measurements.counters[0];
     assert_eq!(counter.value, MeasurementValue::count(9_007_199_254_740_993));
     assert_eq!(counter.unit, CounterUnit::Bytes);
     assert_eq!(counter.nature, CounterNature::Gauge);
-    assert!(matches!(&counter.reset, ResetMarker::Generation(value) if value.starts_with("redacted-")));
-    assert!(counter.native_instance.as_ref().unwrap().starts_with("redacted-"));
+    assert_eq!(counter.reset, ResetMarker::Generation("REPLICATION-PRIVATE-reset".into()));
+    assert_eq!(counter.native_instance.as_deref(), Some("REPLICATION-PRIVATE-instance"));
+    assert_eq!(counter.native_name, "tcp://REPLICATION-PRIVATE-user@host");
 }
 
 #[test]
@@ -573,10 +507,10 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
     assert!(read.is_valid_read(false) && !read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid_read(false) && !read.is_valid());
-    assert_private_source_coverage(&original, read);
+    assert_eq!(read.sources, shared_read(&original).sources);
     assert!(read.context.native().is_none());
     assert_eq!(read.observations.len(), 1);
     assert_eq!(native_sample(&read.observations[0]).measurements.properties["wal_status"], "unreserved");
@@ -601,7 +535,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
     assert!(read.is_valid());
     let original = snapshot(culprit_portable_roster::engine_ids::MSSQL, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid());
     assert!(read.observations.is_empty());
@@ -621,7 +555,7 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
     let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, read);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().native.replication.is_none());
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
     assert!(!shared_read(&original).is_valid_read(false), "sharing does not repair the original receipt/key mismatch");
 }
 
@@ -686,7 +620,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
     assert_eq!(source.state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(source.records, 0);
     assert!(!source.complete_scope);
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
 }
 
 #[test]
@@ -736,11 +670,11 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
     assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Unavailable);
     assert_eq!(read.sources[0].records, 0);
     assert!(!read.sources[0].complete_scope);
-    assert_private_and_idempotent(&original, &shared);
+    assert_shared_once_and_twice(&original, &shared);
 }
 
 #[test]
-fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_native_counter_objects() {
+fn a_shared_replication_source_has_one_name_in_every_row() {
     let roster = culprit_portable_roster::builtin_roster();
     let source = "REPLICATION-PRIVATE-channel";
     for keyed in [false, true] {
@@ -764,15 +698,14 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
             original.redaction_stamps = None;
         }
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert_private_and_idempotent(&original, &shared);
+        assert_shared_once_and_twice(&original, &shared);
         let read = shared_read(&shared);
         assert!(read.is_valid());
         assert_eq!(read.sources[0].state, culprit_model::coverage::SourceState::Partial);
         assert_eq!(read.sources[0].records, 1);
         assert_eq!(read.sources[1].state, culprit_model::coverage::SourceState::Empty);
-        assert_ne!(read.sources[0].source, read.sources[1].source);
         let label = &read.sources[0].source;
-        assert_eq!(culprit_model::RedactionToken::parse(label).is_ok(), keyed);
+        assert_eq!(label, source);
         assert!(shared.sources.iter().any(|outcome| outcome.source.as_str() == label));
         let sample = native_sample(&read.observations[0]);
         assert_eq!(&read.observations[0].source, label);
@@ -781,59 +714,6 @@ fn private_replication_sources_cannot_escape_through_coverage_rows_or_their_nati
         assert!(sample.measurements.identity.qualifiers.contains_key("native_id"));
         assert!(sample.measurements.identity.qualifiers.contains_key("backend_start"));
         assert_eq!(sample.measurements.counters[0].value, MeasurementValue::count(9_007_199_254_740_993));
-    }
-}
-
-#[test]
-fn shared_replication_counter_labels_require_a_matching_registered_pair() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let pg = ("kept", "kept");
-    let mysql = ("relay-log-bytes", "relay_log_space");
-    for (engine, source, known, foreign) in [
-        (culprit_portable_roster::engine_ids::POSTGRES, "pg_replication_slots", pg, mysql),
-        (culprit_portable_roster::engine_ids::MYSQL, "replication-channels", mysql, pg),
-    ] {
-        for keyed in [false, true] {
-            let mut row = native_row(source, "REPLICATION-PRIVATE-slot", &[]);
-            let counters = &mut native_sample_mut(&mut row).measurements.counters;
-            let template = counters.pop().unwrap();
-            for (key, name) in [
-                known,
-                foreign,
-                ("REPLICATION-PRIVATE-key", known.1),
-                ("REPLICATION-PRIVATE-other", "REPLICATION-PRIVATE-name"),
-            ] {
-                counters.push(NativeCounterSample { key: key.into(), native_name: name.into(), ..template.clone() });
-            }
-            let context =
-                ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-            let mut original = snapshot(engine.clone(), carrier(context, vec![row]));
-            if !keyed {
-                original.redaction_stamps = None;
-            }
-            let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-            assert_private_and_idempotent(&original, &shared);
-            let read = shared_read(&shared);
-            assert!(read.is_valid());
-            let counters = &native_sample(&read.observations[0]).measurements.counters;
-            assert_eq!(counters.len(), 4);
-            for (index, counter) in counters.iter().enumerate() {
-                let mut expected = template.clone();
-                if index == 0 {
-                    expected.key = known.0.into();
-                    expected.native_name = known.1.into();
-                } else {
-                    assert_ne!(counter.key, foreign.0);
-                    assert_ne!(counter.native_name, foreign.1);
-                    assert_ne!(counter.native_name, known.1);
-                    assert_eq!(culprit_model::RedactionToken::parse(&counter.key).is_ok(), keyed);
-                    assert_eq!(culprit_model::RedactionToken::parse(&counter.native_name).is_ok(), keyed);
-                    expected.key.clone_from(&counter.key);
-                    expected.native_name.clone_from(&counter.native_name);
-                }
-                assert_eq!(counter, &expected);
-            }
-        }
     }
 }
 
@@ -867,39 +747,15 @@ fn replication_with_rejected_ratio_input(declared_base: bool) -> ReplicationObse
 }
 
 #[test]
-fn replication_ratio_gaps_keep_their_references_without_revealing_native_labels() {
+fn a_shared_ratio_keeps_the_inputs_it_refers_to() {
     let roster = culprit_portable_roster::builtin_roster();
-    for keyed in [false, true] {
-        for declared in [false, true] {
-            let row = replication_with_rejected_ratio_input(declared);
-            let context =
-                ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
-            let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
-            if !keyed {
-                original.redaction_stamps = None;
-            }
-            let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-            assert_private_and_idempotent(&original, &shared);
-            let read = shared_read(&shared);
-            assert!(read.is_valid());
-            let set = &native_sample(&read.observations[0]).measurements;
-            let ratio = &set.ratios[0];
-            let gap = &set.ratio_gaps[0];
-            let base = &set.counters[0];
-            assert_eq!(ratio.numerator.as_ref(), Some(&gap.key));
-            assert_eq!(ratio.base.as_ref(), Some(&base.key));
-            assert_eq!(base.key == "kept", declared);
-            let projected_type = base.native_type.as_deref().unwrap();
-            assert_ne!(projected_type, "1234".repeat(16));
-            assert_eq!(culprit_model::RedactionToken::parse(projected_type).is_ok(), keyed);
-            assert_eq!(ratio.support, CounterRatioSupport::Unknown);
-            assert_eq!(ratio.observed_at.as_deref(), Some(FROM));
-            assert_eq!(gap.raw_value, "-17");
-            assert_eq!(gap.native_type, "7");
-            for label in [&gap.key, &gap.native_object, &gap.native_name, gap.native_instance.as_ref().unwrap()] {
-                assert_eq!(culprit_model::RedactionToken::parse(label).is_ok(), keyed);
-            }
-        }
+    for declared in [false, true] {
+        let row = replication_with_rejected_ratio_input(declared);
+        let context = ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() };
+        let original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
+        assert_shared_once_and_twice(&original, &shared);
+        assert_eq!(shared_read(&shared).observations, shared_read(&original).observations);
     }
 }
 
@@ -950,7 +806,7 @@ fn detached_replication_ratios_cannot_gain_compatible_instances_or_reset_clocks(
         let mut original = snapshot(culprit_portable_roster::engine_ids::POSTGRES, carrier(context, vec![row]));
         original.redaction_stamps = None;
         let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-        assert_private_and_idempotent(&original, &shared);
+        assert_shared_once_and_twice(&original, &shared);
         let set = &native_sample(&shared_read(&shared).observations[0]).measurements;
         assert_eq!(set.ratios[0].issues(set), issues);
         assert_eq!(set.ratios[0].percent(set).is_some(), compatible);

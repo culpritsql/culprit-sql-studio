@@ -52,11 +52,11 @@ fn snapshot(mut files: Vec<FileIo>) -> Snapshot {
 }
 
 #[test]
-fn registered_storage_means_the_same_on_scan_and_replay_and_needs_trusted_labels() {
+fn registered_storage_means_the_same_on_scan_and_replay() {
     use crate::retained_synthesis::report_parts::{ReportInput, ReportPartsBuilder};
     use crate::synthesis_report::RetainedReportParts;
 
-    let mut observation = snapshot(vec![file("data")]);
+    let observation = snapshot(vec![file("data")]);
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&observation.server.engine)).unwrap();
     let owner = roster.require(&observation.server.engine).unwrap();
     let contributions = culprit_check_kit::Contributions::default();
@@ -72,12 +72,9 @@ fn registered_storage_means_the_same_on_scan_and_replay_and_needs_trusted_labels
     let native_storage = |findings: &[Finding]| {
         findings.iter().filter(|finding| !finding.facts.storage_files.is_empty()).cloned().collect::<Vec<_>>()
     };
-    let retained = replay(observation.clone());
+    let retained = replay(observation);
     let live = native_storage(&live.findings);
     let retained = native_storage(&retained.findings);
     assert_eq!(live.len(), 1);
     assert_eq!(serde_json::to_value(&retained).unwrap(), serde_json::to_value(&live).unwrap());
-
-    observation.pressure.as_mut().unwrap().files[0].name_token = None;
-    assert!(native_storage(&replay(observation).findings).is_empty());
 }

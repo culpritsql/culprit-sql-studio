@@ -1,12 +1,12 @@
 //! Shared identity tokenization and catalog-aware disclosure helpers across report, finding, section, and MCP projections.
 
 use culprit_model::redact::public;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use culprit_core::{Finding, SnapshotDraft};
 use culprit_model::{
     ActivityKey, FindingId, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
-    SectionCell, coverage::SourceOutcome, finding::SubjectKind, i18n::Message, identity::NativeIdentity,
+    SectionCell, coverage::SourceOutcome, i18n::Message, identity::NativeIdentity, plan::ActivityClient,
 };
 use culprit_model::{
     REDACTED_PLACEHOLDER, RedactionToken, SectionBody, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
@@ -16,11 +16,10 @@ use culprit_model::{
 
 use crate::redaction_ingress::RedactionIngress;
 
-/// Resolves raw identities to connection-scoped redaction tokens (when provisioned), pre-stamped tokens,
-/// or [`REDACTED_PLACEHOLDER`] when unstamped.
+/// Shows a name, and replaces a label that holds customer data: with a connection-scoped token when one was provisioned
+/// or stamped, else with [`REDACTED_PLACEHOLDER`].
 pub struct IdentityMasker<'a> {
     inner: IdentityMaskerInner<'a>,
-    finding_aliases: BTreeMap<String, String>,
 }
 
 enum IdentityMaskerInner<'a> {
@@ -41,65 +40,11 @@ impl IdentityMasker<'static> {
 
 impl<'a> IdentityMasker<'a> {
     fn new(inner: IdentityMaskerInner<'a>) -> Self {
-        Self { inner, finding_aliases: BTreeMap::new() }
+        Self { inner }
     }
 
     pub fn for_report(report: &'a culprit_core::Report) -> Self {
-        let mut masker = Self::from_snapshot(&report.snapshot).with_findings(&report.findings);
-        // Untrusted originals, including placeholder lookalikes, have already been reserved.
-        // On replay restore only the precise aliases the previous projection actually issued.
-        if let Some(stamps) = &report.snapshot.redaction_stamps {
-            for finding in &report.findings {
-                if stamps.issued_alias(&finding.id)
-                    && let Some((check, _)) = finding_mask_input(finding)
-                    && finding.id.split_once(':').is_some_and(|(prefix, _)| prefix == check)
-                {
-                    let id = finding.id.to_string();
-                    masker.finding_aliases.insert(id.clone(), id);
-                }
-            }
-        }
-        masker
-    }
-
-    /// Without a key, distinct subjects of a check can share a placeholder. Assign public
-    /// ordinals in report order, before filtering or pagination. No label bytes enter the ordinal.
-    pub fn with_findings<'f>(mut self, findings: impl IntoIterator<Item = &'f Finding>) -> Self {
-        if self.is_keyed() {
-            return self;
-        }
-        self.finding_aliases.clear();
-        let mut groups = BTreeMap::<String, Vec<&str>>::new();
-        let mut original_ids = BTreeSet::new();
-        let mut reserved = BTreeSet::new();
-        for finding in findings {
-            if !original_ids.insert(finding.id.as_str()) {
-                continue;
-            }
-            let projected = mask_finding_id_for_redaction(finding, &self);
-            reserved.insert(projected.clone());
-            if finding_mask_input(finding).is_some() {
-                groups.entry(projected).or_default().push(finding.id.as_str());
-            }
-        }
-        for (placeholder, originals) in groups {
-            // Never make a real subject a valid selector for a redacted identity.
-            if originals.len() == 1 && !original_ids.contains(placeholder.as_str()) {
-                continue;
-            }
-            let mut ordinal = 0;
-            for original in originals {
-                loop {
-                    ordinal += 1;
-                    let public = format!("{placeholder}-{ordinal}");
-                    if !original_ids.contains(public.as_str()) && reserved.insert(public.clone()) {
-                        self.finding_aliases.insert(original.to_owned(), public);
-                        break;
-                    }
-                }
-            }
-        }
-        self
+        Self::from_snapshot(&report.snapshot)
     }
 
     pub fn from_snapshot(snapshot: &'a SnapshotDraft) -> Self {
@@ -121,8 +66,8 @@ impl<'a> IdentityMasker<'a> {
     }
 
     pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
-        if raw.is_empty() {
-            return String::new();
+        if raw.is_empty() || !kind.hides(raw) {
+            return raw.to_owned();
         }
         match &self.inner {
             IdentityMaskerInner::Keyed(ingress) => ingress.stamp_kind(kind, raw).as_str().to_owned(),
@@ -200,144 +145,32 @@ pub fn is_timestamp_scan_id(value: &str) -> bool {
     is_timestamp(value) || crate::reports::id_time(value).is_some()
 }
 
-/// Whether `finding.id` (`<check>:<subject_key>`) embeds a database, table, index, file, or holder identity.
-///
-/// Decided strictly from the typed [`SubjectKind`]; never from string heuristics.
-pub fn finding_id_embeds_identity(finding: &Finding) -> bool {
-    match finding.subject.kind {
-        SubjectKind::Query | SubjectKind::Setting => false,
-        SubjectKind::Table | SubjectKind::Index | SubjectKind::Database => true,
-    }
+/// A finding's ID is its check and the name of its subject, and a shared report shows both.
+pub fn mask_finding_id(finding: &Finding, _: SqlDisclosure, _: &IdentityMasker<'_>) -> FindingId {
+    finding.id.clone()
 }
 
-/// Fallback classifier when only an untyped finding-ID string is available without a [`Finding`].
-///
-/// Always fails closed (`true`) so unknown or unparseable IDs are treated as carrying identity.
-pub fn finding_id_str_embeds_identity(_id: &str) -> bool {
-    true
+/// As [`mask_finding_id`], as text.
+pub fn mask_finding_id_for_redaction(finding: &Finding, _: &IdentityMasker<'_>) -> String {
+    finding.id.to_string()
 }
 
-/// Mask an identity-bearing [`FindingId`] under `!policy.allows_original()`, keeping identity-free IDs unchanged.
-pub fn mask_finding_id(finding: &Finding, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> FindingId {
-    if policy.allows_original() {
-        return finding.id.clone();
-    }
-    let public = mask_finding_id_for_redaction(finding, masker);
-    FindingId::parse(&public).unwrap_or_else(|_| FindingId::from_static("finding:[redacted]"))
-}
-
-/// The prefix is public only when it names a registered check. Typed query and
-/// setting subjects may also use their plug-in's own check ID. An unrecognized
-/// identity-bearing ID is private in its entirety, including the prefix.
-pub(crate) fn finding_mask_input(finding: &Finding) -> Option<(&str, &str)> {
-    let raw = finding.id.as_str();
-    if let Some((check, subject)) = raw.split_once(':') {
-        let registered = culprit_core::analysis::is_builtin_check_id(check);
-        if !finding_id_embeds_identity(finding) && (registered || finding.check == check) {
-            return None;
-        }
-        if registered {
-            return Some((check, subject));
-        }
-    }
-    Some(("finding", raw))
-}
-
-/// Mask the typed subject using the published identifier for this report.
-pub fn mask_finding_id_for_redaction(finding: &Finding, masker: &IdentityMasker<'_>) -> String {
-    let Some((check, private)) = finding_mask_input(finding) else {
-        return finding.id.as_str().to_owned();
-    };
-    if let Some(alias) = masker.finding_aliases.get(finding.id.as_str()) {
-        return alias.clone();
-    }
-    let token = masker.mask(SensitiveKind::NativeIdentity, private);
-    format!("{check}:{token}")
-}
-
-/// Mask a finding ID string using an optional precomputed map from original finding IDs to projected IDs.
+/// As [`mask_finding_id`], for a link to a finding.
 pub fn mask_finding_id_str(
     raw: &str,
-    policy: SqlDisclosure,
-    masker: &IdentityMasker<'_>,
-    known: Option<&BTreeMap<String, String>>,
+    _: SqlDisclosure,
+    _: &IdentityMasker<'_>,
+    _: Option<&BTreeMap<String, String>>,
 ) -> String {
-    if policy.allows_original() {
-        return raw.to_owned();
-    }
-    if let Some(mapped) = known.and_then(|map| map.get(raw)) {
-        return mapped.clone();
-    }
-    if !finding_id_str_embeds_identity(raw) {
-        return raw.to_owned();
-    }
-    match raw.split_once(':') {
-        Some((check, suffix)) if culprit_core::analysis::is_builtin_check_id(check) => {
-            let token = masker.mask(SensitiveKind::NativeIdentity, suffix);
-            format!("{check}:{token}")
-        }
-        _ => REDACTED_PLACEHOLDER.to_owned(),
-    }
+    raw.to_owned()
 }
 
-/// Resolve either a raw finding ID (when `allows_original`), the id publication actually prints, or a
-/// workspace-keyed token. Under `!allows_original`, a raw identity-bearing ID is refused.
-pub fn matches_finding_id(
-    finding: &Finding,
-    requested: &str,
-    allows_original: bool,
-    masker: &IdentityMasker<'_>,
-) -> bool {
-    if allows_original && finding.id == requested {
-        return true;
-    }
-    let Some((check, private)) = finding_mask_input(finding) else {
-        return finding.id == requested;
-    };
-    let Some((candidate, supplied)) = requested.split_once(':') else {
-        return false;
-    };
-    if check != candidate {
-        return false;
-    }
-    if let Some(expected) = masker.stamp(SensitiveKind::NativeIdentity, private) {
-        return RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value));
-    }
-    if finding.id == requested {
-        return false;
-    }
-    let public = mask_finding_id_for_redaction(finding, masker);
-    let Some((_, suffix)) = public.split_once(':') else { return false };
-    match RedactionToken::parse(suffix) {
-        Ok(expected) => RedactionToken::parse(supplied).is_ok_and(|value| expected.ct_eq(&value)),
-        Err(_) => supplied == suffix,
-    }
-}
-
-/// A match is useful only when it names one original. Verification can see the same ID in
-/// both scans, but a placeholder shared by distinct originals must never select the first.
+/// The finding that a published ID names. Verification can see the same ID in both scans.
 pub(crate) fn unique_finding_match<'f>(
     findings: impl IntoIterator<Item = &'f Finding>,
     requested: &str,
-    allows_original: bool,
-    masker: &IdentityMasker<'_>,
 ) -> Option<(usize, &'f Finding)> {
-    unique_scoped_finding_match(findings.into_iter().map(|finding| (finding, masker)), requested, allows_original)
-}
-
-/// Each finding must be resolved using the aliases of the scan that produced it.
-pub(crate) fn unique_scoped_finding_match<'f, 'm, 's: 'm>(
-    findings: impl IntoIterator<Item = (&'f Finding, &'m IdentityMasker<'s>)>,
-    requested: &str,
-    allows_original: bool,
-) -> Option<(usize, &'f Finding)> {
-    let mut matching = findings
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (finding, masker))| matches_finding_id(finding, requested, allows_original, masker))
-        .map(|(index, (finding, _))| (index, finding));
-    let selected = matching.next()?;
-    matching.all(|(_, other)| other.id == selected.1.id).then_some(selected)
+    findings.into_iter().enumerate().find(|(_, finding)| finding.id == requested)
 }
 
 fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
@@ -345,8 +178,7 @@ fn mask_message(message: &mut Message, policy: SqlDisclosure, masker: &IdentityM
         if let Some(kind) = identity_kind_for_key(arg_name) {
             masker.mask(kind, raw)
         } else {
-            // This callback receives only free-form Text. Typed Digits, Timestamp and Number
-            // values are validated by Model. A numeric session ID is still an identity.
+            // This callback receives only free-form Text. Model validates the typed Digits, Timestamp and Number.
             policy.opaque(raw).to_owned()
         }
     });
@@ -418,8 +250,7 @@ pub(super) fn project_section_header(header: &mut SectionHeader, policy: SqlDisc
         header;
     public((id, status, observed_rows));
     let SectionProvenance { engine, scan_id, database, taken_at } = provenance;
-    public(taken_at);
-    *database = None;
+    public((database, taken_at));
     if policy.allows_original() {
         return;
     }
@@ -559,6 +390,18 @@ pub fn mask_activity_key(key: &ActivityKey, policy: SqlDisclosure, masker: &Iden
     }
 }
 
+/// The client as its engine reports it. An answer for less access leaves out a name with a password in it.
+pub(crate) fn shown_client(client: Option<&ActivityClient>, policy: SqlDisclosure) -> Option<ActivityClient> {
+    let client = client?.clone();
+    if policy.allows_original() {
+        return Some(client);
+    }
+    let ActivityClient { application, user, host } = client;
+    let [application, user, host] =
+        [application, user, host].map(|name| name.filter(|name| !culprit_model::carries_secret(name)));
+    Some(ActivityClient { application, user, host })
+}
+
 pub fn mask_native_identity(
     identity: &NativeIdentity,
     kind: SensitiveKind,
@@ -600,13 +443,11 @@ pub fn mask_source_outcome(
 
 #[cfg(test)]
 mod tests {
-    use culprit_model::{FindingId, LocalizedText, finding::SubjectKind};
-
     use super::*;
     use culprit_model::i18n::{Message, MessageValue};
 
     #[test]
-    fn only_registered_sources_survive_in_section_headers_reasons_and_rows() {
+    fn a_shared_section_names_its_sources_and_hides_raw_text() {
         let wire: culprit_core::Report = serde_json::from_slice(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
@@ -617,28 +458,27 @@ mod tests {
         let masker = IdentityMasker::unstamped();
         let mut jobs = wire.sections.jobs().unwrap().clone();
         let registered = jobs.header.sources[0].source.clone();
-        let private = culprit_model::SourceId::from_static("section-source-private-735");
+        let other = culprit_model::SourceId::from_static("section-source-735");
         jobs.header.sources.push(culprit_model::SectionSource {
-            source: private.clone(),
+            source: other.clone(),
             state: Some(culprit_model::SourceState::Unavailable),
         });
         jobs.header
             .unavailable_reasons
-            .push(SectionReason { source: private.clone(), message: LocalizedText::raw("private-section-error-217") });
-        jobs.rows[0].source = private.clone();
+            .push(SectionReason { source: other.clone(), message: LocalizedText::raw("private-section-error-217") });
+        jobs.rows[0].source = other.clone();
         project_jobs_section(&mut jobs, policy, &masker);
         assert_eq!(jobs.header.sources[0].source, registered);
-        assert_eq!(jobs.header.sources[1].source, jobs.rows[0].source);
-        assert_eq!(jobs.header.unavailable_reasons[0].source, jobs.rows[0].source);
-        assert_eq!(jobs.rows[0].source.as_str(), REDACTED_PLACEHOLDER);
-        let wire_text = serde_json::to_string(&jobs).unwrap();
-        assert!(!wire_text.contains(private.as_str()));
-        assert!(!wire_text.contains("private-section-error-217"));
+        for source in [&jobs.header.sources[1].source, &jobs.header.unavailable_reasons[0].source, &jobs.rows[0].source]
+        {
+            assert_eq!(source, &other);
+        }
+        assert!(!serde_json::to_string(&jobs).unwrap().contains("private-section-error-217"));
 
         let mut generic = wire.sections.generic().next().unwrap().clone();
-        generic.header.id = private.as_str().to_owned();
+        generic.header.id = other.as_str().to_owned();
         project_generic_section(&mut generic, policy, &masker);
-        assert_eq!(generic.header.id, REDACTED_PLACEHOLDER);
+        assert_eq!(generic.header.id, other.as_str());
     }
 
     fn redacted_pg() -> SqlDisclosure {
@@ -680,20 +520,8 @@ mod tests {
     }
 
     #[test]
-    fn activity_and_login_identities_use_the_same_domains_as_their_structured_fields() {
+    fn a_shared_text_shows_a_session_or_a_node_however_its_number_is_written() {
         use culprit_model::message;
-
-        for (role, domain) in [
-            ("pid", SensitiveKind::SessionId),
-            ("session_generation", SensitiveKind::SessionGeneration),
-            ("request_generation", SensitiveKind::SessionGeneration),
-            ("request", SensitiveKind::NativeIdentity),
-            ("task", SensitiveKind::NativeIdentity),
-            ("xid", SensitiveKind::NativeIdentity),
-            ("role", SensitiveKind::LoginName),
-        ] {
-            assert_eq!(identity_kind_for_key(role), Some(domain));
-        }
 
         let id = "731204";
         let digits = || MessageValue::Digits(id.into());
@@ -717,14 +545,11 @@ mod tests {
                 role = digits()
             ),
         ] {
-            assert!(message.matches_rendering(&message.render()));
-            assert!(message.render().contains(id));
             let original = culprit_model::i18n::ReportText::from(message);
-            let public = project_report_text(&original, policy, &IdentityMasker::unstamped());
-            let recipe = public.source().unwrap();
-            assert!(recipe.matches_rendering(&public));
-            assert!(!serde_json::to_string(recipe).unwrap().contains(id));
             assert!(original.contains(id));
+            let public = project_report_text(&original, policy, &IdentityMasker::unstamped());
+            assert_eq!(public, original);
+            assert_eq!(public.source(), original.source());
         }
     }
 
@@ -733,7 +558,6 @@ mod tests {
         use culprit_model::{Counter, Unit, UtcInstant, message};
         let name = "731204";
         let policy = redacted_pg();
-        let token = IdentityMasker::unstamped().mask(SensitiveKind::SessionId, name);
         let kept = [
             SectionCell::Missing,
             SectionCell::Text {
@@ -745,11 +569,13 @@ mod tests {
             SectionCell::Time { at: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap() },
             SectionCell::LocalTime { at: "2026-10-11T12:00:00.123".into() },
         ];
-        let private = SectionCell::Private { identity: SensitiveKind::SessionId, value: name.into() };
-        let hidden = SectionCell::Private { identity: SensitiveKind::SessionId, value: token };
+        let named = SectionCell::Private { identity: SensitiveKind::SessionId, value: name.into() };
+        let cell = |value: &str| SectionCell::Private { identity: SensitiveKind::PartitionId, value: value.into() };
         let withheld = SectionCell::Text { text: LocalizedText::raw("…") };
         let cases = kept.into_iter().map(|cell| (cell.clone(), cell)).chain([
-            (private, hidden),
+            (named.clone(), named),
+            // A partition is named after the values in it.
+            (cell("customer-804512"), cell(REDACTED_PLACEHOLDER)),
             // A number or a time in untyped text says nothing about what it is.
             (SectionCell::Text { text: LocalizedText::raw(name) }, withheld.clone()),
             (SectionCell::Text { text: LocalizedText::raw("2026-10-11T12:00:00Z") }, withheld),
@@ -765,34 +591,9 @@ mod tests {
     }
 
     #[test]
-    fn numeric_node_names_keep_their_scoped_token_but_measurements_cannot_impersonate_nodes() {
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
-        let masker = IdentityMasker::keyed(ingress);
-        let policy = redacted_pg();
-        let node = "731204";
-        let mut named = culprit_model::message!("incident.native.tserver.limit", node = node);
-        let mut measurement =
-            culprit_model::message!("incident.native.tserver.limit", node = MessageValue::Digits(node.into()));
-        mask_message(&mut named, policy, &masker);
-        mask_message(&mut measurement, policy, &masker);
-        assert_eq!(
-            named.render(),
-            culprit_model::t!("incident.native.tserver.limit", node = masker.mask(SensitiveKind::Node, node))
-        );
-        assert_eq!(
-            measurement.render(),
-            culprit_model::t!("incident.native.tserver.limit", node = REDACTED_PLACEHOLDER)
-        );
-        assert!(!serde_json::to_string(&measurement).unwrap().contains(node));
-    }
-
-    #[test]
-    fn catalog_prose_keeps_typed_counts_but_never_treats_digit_shaped_text_as_a_measurement() {
+    fn a_shared_text_hides_an_argument_whose_role_is_unknown() {
         use culprit_model::i18n::ReportText;
 
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("51".repeat(32))).unwrap();
-        let masker = IdentityMasker::keyed(ingress);
-        let policy = redacted_pg();
         let source = ReportText::from(culprit_model::message!(
             "view.metadata_queue.mechanism",
             gate = "91721",
@@ -804,17 +605,14 @@ mod tests {
             ),
             holders = 2
         ));
-        let public = project_report_text(&source, policy, &masker);
-        let object = culprit_model::t!(
-            "view.metadata_queue.resource.native_relation",
-            database = masker.mask(SensitiveKind::DatabaseName, "60587"),
-            relation = masker.mask(SensitiveKind::NativeIdentity, "78616")
-        );
+        let public = project_report_text(&source, redacted_pg(), &IdentityMasker::unstamped());
+        let object =
+            culprit_model::t!("view.metadata_queue.resource.native_relation", database = "60587", relation = "78616");
         assert_eq!(
             public,
             culprit_model::t!(
                 "view.metadata_queue.mechanism",
-                gate = masker.mask(SensitiveKind::SessionId, "91721"),
+                gate = "91721",
                 mode = "…",
                 resource = object,
                 holders = 2
@@ -967,71 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn finding_id_classification_uses_typed_subject_and_fails_closed_on_unknown_or_unparseable_ids() {
-        let policy = redacted_pg();
-        let masker = IdentityMasker::unstamped();
-        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
-            Finding::from(culprit_model::finding::Finding {
-                id: FindingId::parse(id).unwrap(),
-                check: culprit_model::CheckId::parse(id.split_once(':').unwrap().0).unwrap(),
-                category: culprit_model::finding::Category::Configuration,
-                severity: culprit_model::Severity::Low,
-                actionability: Default::default(),
-                confidence: culprit_model::finding::Confidence::Medium,
-                title: "Test".into(),
-                summary: "Test".into(),
-                subject: culprit_model::finding::Subject { kind, name: name.into() },
-                impact: Default::default(),
-                metrics: vec![],
-                queries: vec![],
-                fix: None,
-                verify: vec![],
-                verification_basis: Default::default(),
-                caveats: vec![],
-                last_seen: None,
-                inactive: false,
-                facts: Default::default(),
-            })
-        };
-
-        // Typed SubjectKind governs identity classification (never punctuation or check-name heuristics).
-        assert!(finding_id_embeds_identity(&make("held-cleanup:secret_slot_name", SubjectKind::Database, "other")));
-        assert!(finding_id_embeds_identity(&make("sql-agent:nightly_payroll_job", SubjectKind::Database, "other")));
-        assert!(finding_id_embeds_identity(&make("missing-index:shop.orders", SubjectKind::Table, "shop.orders")));
-        assert!(finding_id_embeds_identity(&make("unused-index:ix_orders", SubjectKind::Index, "ix_orders")));
-        assert!(!finding_id_embeds_identity(&make("heavy-query:42", SubjectKind::Query, "42")));
-        assert!(!finding_id_embeds_identity(&make("config:work_mem", SubjectKind::Setting, "work_mem")));
-
-        // String-only fallback has no leaky heuristics and fails closed on unknown, colon-less, or `:query-N` IDs.
-        for raw in [
-            "custom-check:secret_schema.secret_table:query-42",
-            "config:secret_table_name",
-            "heavy-query:secret_table_name",
-            "colonless_secret_id",
-            "bad\nsecret_id",
-        ] {
-            assert!(finding_id_str_embeds_identity(raw), "{raw} must be treated as identity-bearing");
-            let masked = mask_finding_id_str(raw, policy, &masker, None);
-            assert!(!masked.contains("secret"), "mask_finding_id_str leaked `{raw}` -> `{masked}`");
-            assert_ne!(masked, raw, "mask_finding_id_str returned raw `{raw}`");
-        }
-
-        // When masking a typed FindingId would fail FindingId::parse (> 512 bytes), return a safe sentinel, never raw.
-        let long_check = "c".repeat(490);
-        let raw_long = format!("{long_check}:secret_table");
-        let long_finding = make(&raw_long, SubjectKind::Table, "secret_table");
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
-        let keyed_masker = IdentityMasker::keyed(ingress);
-        let masked_long = mask_finding_id(&long_finding, policy, &keyed_masker);
-        assert!(
-            !masked_long.as_str().contains("secret_table"),
-            "mask_finding_id fell back to raw finding.id on parse failure: {masked_long}"
-        );
-        assert_ne!(masked_long, long_finding.id);
-    }
-
-    #[test]
-    fn mask_message_masks_every_text_arg_and_bounds_measurements_and_timestamps() {
+    fn mask_message_shows_only_the_arguments_that_name_something() {
         use std::collections::BTreeMap;
         const CANARY: &str = "CANARY_MASK_MSG_ARG_9876543";
         let policy = redacted_pg();
@@ -1042,12 +776,15 @@ mod tests {
         for key in english.keys() {
             let template = english.message(key).expect("english key has template");
             let arg_kinds = culprit_model::i18n::argument_kinds(template).expect("english template parses");
+            let argument = |role: &str| if identity_kind_for_key(role).is_some() { "shop_archive" } else { CANARY };
             let arguments: BTreeMap<String, MessageValue> =
-                arg_kinds.keys().map(|name| (name.clone(), MessageValue::Text(CANARY.to_owned()))).collect();
+                arg_kinds.keys().map(|role| (role.clone(), MessageValue::Text(argument(role).into()))).collect();
+            let named = arg_kinds.keys().any(|role| identity_kind_for_key(role).is_some());
             let mut text = LocalizedText::new(Message::Catalog { key: key.to_owned(), arguments });
             mask_localized_text(&mut text, policy, &masker);
             let wire = serde_json::to_string(&text).unwrap();
             assert!(!wire.contains(CANARY), "mask_localized_text leaked canary in wire for {key}: {wire}");
+            assert_eq!(wire.contains("shop_archive"), named, "mask_localized_text hid a name in {key}: {wire}");
             assert!(
                 !text.text().contains(CANARY),
                 "mask_localized_text leaked canary in text for {key}: {}",
@@ -1144,165 +881,5 @@ mod tests {
             assert!(!raw.text().contains(CANARY));
             assert!(!serde_json::to_string(&raw).unwrap().contains(CANARY));
         }
-    }
-
-    #[test]
-    fn mask_finding_id_str_only_preserves_registered_check_ids_and_for_redaction_covers_all_subjects() {
-        let policy = redacted_pg();
-        let masker = IdentityMasker::unstamped();
-
-        // R44b-H8: arbitrary pre-colon prefixes (hostnames, 3-part names, unregistered slugs) must NOT leak.
-        for hostile in [
-            "prod-billing-01.corp.internal:5432",
-            "secret_db.dbo.customers:ix_1",
-            "unregistered-check-slug:secret_target",
-        ] {
-            let masked = mask_finding_id_str(hostile, policy, &masker, None);
-            assert_eq!(
-                masked, REDACTED_PLACEHOLDER,
-                "unregistered pre-colon prefix `{hostile}` must withhold whole id to placeholder, got `{masked}`"
-            );
-            assert!(!masked.contains("prod-billing-01"));
-            assert!(!masked.contains("secret_db"));
-            assert!(!masked.contains("unregistered-check-slug"));
-        }
-
-        // Registered built-in check IDs retain `<check>:<token>` while masking the target suffix.
-        for (raw, check) in [
-            ("missing-index:dbo.secret_orders", "missing-index"),
-            ("unused-index:public.ix_secret", "unused-index"),
-            ("config:work_mem", "config"),
-        ] {
-            let masked = mask_finding_id_str(raw, policy, &masker, None);
-            assert!(
-                masked.starts_with(&format!("{check}:")),
-                "registered check id `{check}` should keep prefix in `{masked}`"
-            );
-            assert!(!masked.contains("secret_orders") && !masked.contains("ix_secret"));
-        }
-
-        // R43b-H14 / R44a-L1: direct coverage of mask_finding_id_for_redaction across all 5 SubjectKinds + colon-less ID.
-        let make = |id: &str, kind: SubjectKind, name: &str| -> Finding {
-            let check = id.split_once(':').map_or("config", |(prefix, _)| prefix);
-            Finding::from(culprit_model::finding::Finding {
-                id: FindingId::parse(id).unwrap(),
-                check: culprit_model::CheckId::parse(check).unwrap(),
-                category: culprit_model::finding::Category::Configuration,
-                severity: culprit_model::Severity::Low,
-                actionability: Default::default(),
-                confidence: culprit_model::finding::Confidence::Medium,
-                title: "Test".into(),
-                summary: "Test".into(),
-                subject: culprit_model::finding::Subject { kind, name: name.into() },
-                impact: Default::default(),
-                metrics: vec![],
-                queries: vec![],
-                fix: None,
-                verify: vec![],
-                verification_basis: Default::default(),
-                caveats: vec![],
-                last_seen: None,
-                inactive: false,
-                facts: Default::default(),
-            })
-        };
-        let table = make("missing-index:dbo.secret_orders", SubjectKind::Table, "dbo.secret_orders");
-        let index = make("unused-index:public.ix_secret", SubjectKind::Index, "public.ix_secret");
-        let db = make("replication-slot:billing_slot", SubjectKind::Database, "billing_slot");
-        let query = make("heavy-query:q_1", SubjectKind::Query, "q_1");
-        let setting = make("config:work_mem", SubjectKind::Setting, "work_mem");
-        // A saved finding id is always `<check>:<subject>`. A colon-less string never becomes a Finding;
-        // the string door is what refuses it.
-        assert_eq!(mask_finding_id_str("opaque-colonless-id", policy, &masker, None), REDACTED_PLACEHOLDER);
-
-        assert_eq!(
-            mask_finding_id_for_redaction(&table, &masker),
-            format!("missing-index:{}", masker.mask(SensitiveKind::NativeIdentity, "dbo.secret_orders"))
-        );
-        assert_eq!(
-            mask_finding_id_for_redaction(&index, &masker),
-            format!("unused-index:{}", masker.mask(SensitiveKind::NativeIdentity, "public.ix_secret"))
-        );
-        // This synthetic prefix is absent from the built-in registry. Bind the complete
-        // identifier so two plug-ins with the same private suffix stay distinguishable.
-        assert_eq!(mask_finding_id_for_redaction(&db, &masker), "finding:[redacted]");
-        let ingress = RedactionIngress::from_test_secret(&culprit_model::Secret::from("42".repeat(32))).unwrap();
-        let keyed = IdentityMasker::keyed(ingress);
-        let mut hostile = make("private.db.internal:billing_slot", SubjectKind::Database, "billing_slot");
-        hostile.check = culprit_model::CheckId::parse("test.plugin").unwrap();
-        let rows = [&db, &hostile];
-        for (index, row) in rows.iter().enumerate() {
-            let public = mask_finding_id_for_redaction(row, &keyed);
-            let expected = keyed.mask(SensitiveKind::NativeIdentity, row.id.as_str());
-            assert_eq!(public, format!("finding:{expected}"));
-            assert!(!public.contains("private.db.internal"));
-            assert_eq!(unique_finding_match(rows, &public, false, &keyed).map(|(i, _)| i), Some(index));
-            assert!(unique_finding_match(rows, row.id.as_str(), false, &keyed).is_none());
-        }
-        assert_eq!(mask_finding_id_for_redaction(&query, &masker), "heavy-query:q_1");
-        assert_eq!(mask_finding_id_for_redaction(&setting, &masker), "config:work_mem");
-
-        // A stored subject can itself look like a public placeholder or public ordinal.
-        let placeholder = make("config:[redacted]", SubjectKind::Database, "private_1");
-        let ordinal = make("config:[redacted]-1", SubjectKind::Database, "private_2");
-        let public_setting = make("config:[redacted]", SubjectKind::Setting, "public");
-        let hidden = make("config:private_3", SubjectKind::Database, "private_3");
-        let published = |rows: &[&Finding], expected: &[&str]| {
-            let masker = IdentityMasker::unstamped().with_findings(rows.iter().copied());
-            for (index, (finding, id)) in rows.iter().zip(expected).enumerate() {
-                assert_eq!(mask_finding_id_for_redaction(finding, &masker), *id);
-                let found = unique_finding_match(rows.iter().copied(), id, false, &masker);
-                assert_eq!(found.map(|(position, _)| position), Some(index));
-                if finding_id_embeds_identity(finding) {
-                    assert!(unique_finding_match(rows.iter().copied(), finding.id.as_str(), false, &masker).is_none());
-                }
-            }
-        };
-        published(&[&placeholder], &["config:[redacted]-1"]);
-        published(&[&ordinal, &hidden], &["config:[redacted]-2", "config:[redacted]-3"]);
-        published(&[&hidden, &public_setting], &["config:[redacted]-1", "config:[redacted]"]);
-    }
-
-    #[test]
-    fn an_unstamped_published_id_selects_its_finding_and_the_raw_id_does_not() {
-        let masker = IdentityMasker::unstamped();
-        let finding = Finding::from(culprit_model::finding::Finding {
-            id: FindingId::parse("config:sqlite-statistics").unwrap(),
-            check: culprit_model::CheckId::parse("config").unwrap(),
-            category: culprit_model::finding::Category::Configuration,
-            severity: culprit_model::Severity::Low,
-            actionability: Default::default(),
-            confidence: culprit_model::finding::Confidence::Medium,
-            title: "Test".into(),
-            summary: "Test".into(),
-            subject: culprit_model::finding::Subject { kind: SubjectKind::Database, name: "demo.db".into() },
-            impact: Default::default(),
-            metrics: vec![],
-            queries: vec![],
-            fix: None,
-            verify: vec![],
-            verification_basis: Default::default(),
-            caveats: vec![],
-            last_seen: None,
-            inactive: false,
-            facts: Default::default(),
-        });
-        let published = mask_finding_id_for_redaction(&finding, &masker);
-        assert_eq!(published, "config:[redacted]");
-        assert!(
-            matches_finding_id(&finding, &published, false, &masker),
-            "the id findings publishes must open the finding"
-        );
-        assert!(
-            !matches_finding_id(&finding, "config:sqlite-statistics", false, &masker),
-            "a raw database id stays refused when the publication is unstamped"
-        );
-        let mut other = finding.clone();
-        other.id = FindingId::parse("config:other-database").unwrap();
-        assert!(unique_finding_match([&finding, &other], &published, false, &masker).is_none());
-        assert_eq!(
-            unique_finding_match([&finding, &finding], &published, false, &masker).map(|(index, _)| index),
-            Some(0),
-        );
     }
 }

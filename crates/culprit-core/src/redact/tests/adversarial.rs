@@ -305,8 +305,8 @@ fn stale_hint_and_sized_type_state_never_leaks_numbers_across_all_six_engines() 
         }
         assert_eq!(
             redact_expression_for_grammar("CAST(a AS decimal(12,2))", grammar),
-            "CAST(a AS decimal(?,?))",
-            "{id:?} expression entry masks a sized type"
+            "CAST(a AS decimal(12,2))",
+            "{id:?} a type's length is part of the schema"
         );
         assert_eq!(
             redact_sql_for_grammar("CAST(a AS decimal(12,2))", grammar),
@@ -634,17 +634,17 @@ fn statement_state_machine_hints_ddl_option_dollars_settings_and_copy_never_leak
 
         // 2. Sized types must leave DDL state at AS / SELECT.
         for sql in [
-            "CREATE VIEW v AS SELECT char(83), interval(42, 10), varchar(54321)",
-            "CREATE TABLE t AS SELECT char(83), interval(42, 10), varchar(54321)",
+            "CREATE VIEW v AS SELECT char(83), interval(42, 10), varchar(987654)",
+            "CREATE TABLE t AS SELECT char(83), interval(42, 10), varchar(987654)",
         ] {
-            for canary in ["83", "42", "10", "54321"] {
+            for canary in ["83", "42", "10", "987654"] {
                 assert_redacted_and_idempotent(&id, grammar, sql, canary);
             }
         }
         assert_eq!(
             redact_sql_for_grammar("CREATE TABLE t (a varchar(50), b decimal(12,2))", grammar),
-            "CREATE TABLE t (a varchar(?), b decimal(?,?))",
-            "{id:?} sized types are masked"
+            "CREATE TABLE t (a varchar(50), b decimal(12,2))",
+            "{id:?} a type's length is part of the schema"
         );
 
         // 3. OPTION(...) requires clause context and bounded hint values.

@@ -149,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn pressure_masks_context_without_merging_log_sources_or_changing_known_categories() {
+    fn shared_pressure_names_its_files_and_replicas_without_merging_log_sources() {
         let marker = "private-pressure-marker";
         let file = FileIo {
             name: marker.into(),
@@ -230,13 +230,12 @@ mod tests {
         }
         let profile = &culprit_postgres_portable::PROFILE;
         redact(&mut p, "selected", profile, &StampLookup::unstamped());
-        assert!(!serde_json::to_string(&p).unwrap().contains(marker));
         assert_eq!(p.oldest_transaction.as_ref().unwrap().state.as_deref(), Some("idle in transaction"));
         assert!(p.replicas[0].is_logical());
         assert_eq!(p.replicas[0].wal_status.as_deref(), Some("lost"));
-        assert_eq!(p.replicas[0].database.as_deref(), Some(REDACTED_PLACEHOLDER));
-        assert_ne!(p.replicas[0].database, p.replicas[1].database);
-        assert_eq!(p.replicas[1].database, p.files[0].database);
+        assert_eq!([&*p.replicas[0].name, &*p.replicas[1].name], [marker, marker]);
+        assert_eq!(p.replicas[0].database.as_deref(), Some("selected"));
+        assert_eq!(p.replicas[1].database.as_deref(), Some(marker));
         assert_eq!(p.replicas[1].state.as_deref(), Some("streaming"));
         assert_eq!(p.replicas[1].sync.as_deref(), Some("async"));
         assert_eq!(p.replicas[1].lag_seconds, Some(19.0));
@@ -248,7 +247,7 @@ mod tests {
         assert_eq!(p.signals[0].label, culprit_model::t!("provider.postgres.signal.connections"));
         assert_eq!(p.signals[1].value, 23.0);
         let once = p.clone();
-        redact(&mut p, REDACTED_PLACEHOLDER, profile, &StampLookup::shared());
+        redact(&mut p, "selected", profile, &StampLookup::shared());
         assert_eq!(once, p);
     }
 

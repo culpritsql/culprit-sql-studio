@@ -109,10 +109,9 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
     }
     assert_eq!(redacted["method"], "…");
     assert_eq!(redacted["categories"][0]["wait_ms"], 11.25);
-    assert!(!redacted.to_string().contains("canary"));
     assert_eq!(redacted["categories"][1]["top_wait"], "ASYNC_NETWORK_IO");
     assert_eq!(redacted["notes"][0], "…");
-    assert_eq!(redacted["signals"][0]["key"], culprit_model::REDACTED_PLACEHOLDER);
+    assert_eq!(redacted["signals"][0]["key"], "raw-signal-key-canary");
     assert_eq!(redacted["signals"][0]["label"], "…");
     assert_eq!(redacted["signals"][0]["healthy"], "…");
     assert_eq!(redacted["signals"][0]["value"], 42.0);
@@ -241,8 +240,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
         .iter()
         .find(|s| s["value"] == 73.5)
         .expect("redacted saved waits includes the original measurement");
-    assert_eq!(redacted_sig["key"], culprit_model::REDACTED_PLACEHOLDER);
-    assert!(!redacted.to_string().contains("custom-canary"));
+    assert_eq!(redacted_sig["key"], "custom-canary");
     assert!(!redacted.to_string().contains("raw-saved-signal-label-canary"), "saved waits leaked label: {redacted}");
     assert!(!redacted.to_string().contains("raw-saved-signal-healthy-canary"));
     assert!(!redacted.to_string().contains("raw-saved-healthy-canary"), "saved waits leaked healthy: {redacted}");
@@ -255,6 +253,7 @@ fn saved_waits_report_withholds_untranslatable_signals_and_healthy_on_redacted_p
 fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     use culprit_model::resources::{OpenTransaction, Replica, ReplicaRole};
     let marker = "private-pressure-marker";
+    let name = "shown-pressure-name";
     let mut saved: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/mssql-demo.report.json"
@@ -262,21 +261,21 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     .unwrap();
     let pressure = saved.snapshot.pressure.as_mut().unwrap();
     pressure.oldest_transaction = Some(OpenTransaction {
-        session: marker.into(),
+        session: name.into(),
         state: Some(marker.into()),
-        database: Some(marker.into()),
-        program: Some(marker.into()),
+        database: Some(name.into()),
+        program: Some(name.into()),
         seconds: 45.0,
         ..Default::default()
     });
     let private = Replica {
         state: Some(marker.into()),
-        database: Some(marker.into()),
+        database: Some(name.into()),
         sync: Some(marker.into()),
         wal_status: Some(marker.into()),
         error: Some(marker.into()),
         lag_bytes: Some(128.0),
-        ..Replica::new(marker, ReplicaRole::Replica)
+        ..Replica::new(name, ReplicaRole::Replica)
     };
     let public = Replica {
         state: Some("SYNCHRONIZED".into()),
@@ -291,6 +290,8 @@ fn saved_waits_use_typed_statuses_and_measured_lag_without_opaque_labels() {
     assert_eq!(granted["pressure"]["replicas"][0]["error"], marker);
     let redacted = render_redacted_fixture_report(&saved).unwrap();
     assert!(!redacted.to_string().contains(marker));
+    assert!(redacted["pressure"]["oldest_transaction"].to_string().contains(name), "{redacted}");
+    assert!(redacted["pressure"]["replicas"][0].to_string().contains(name), "{redacted}");
     assert_eq!(redacted["pressure"]["oldest_transaction"]["seconds"], 45.0);
     assert_eq!(redacted["pressure"]["replicas"][0]["lag_bytes"], 128.0);
     assert_eq!(redacted["pressure"]["replicas"][1]["state"], "SYNCHRONIZED");
@@ -648,15 +649,12 @@ fn native_compilation_preview_requires_its_query_grant() {
     let mut query = query["query_compilation"]["entries"][0].clone();
     assert_eq!(query["statement"]["preview"], sql_prefix);
     assert!(stats["statement"]["preview"].is_null());
-    assert_ne!(stats["observation_key"], query["observation_key"]);
-    assert_ne!(stats["identity"]["qualifiers"], query["identity"]["qualifiers"]);
-    assert_eq!(stats["identity"]["query_id"], query["identity"]["query_id"]);
+    assert_eq!(stats["observation_key"], query["observation_key"]);
+    assert_eq!(stats["identity"], query["identity"]);
     assert_eq!(stats["statement"]["explanation"], "…");
     assert_eq!(query["statement"]["explanation"], "Recorded definition");
     query["statement"]["preview"] = Value::Null;
     query["statement"]["explanation"] = stats["statement"]["explanation"].clone();
-    query["observation_key"] = stats["observation_key"].clone();
-    query["identity"]["qualifiers"] = stats["identity"]["qualifiers"].clone();
     assert_eq!(query, *stats);
 }
 
@@ -1323,7 +1321,7 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     let pool = response["sections"][0]["body"]["values"].as_array().unwrap();
     let cell = |key: &str| &pool.iter().find(|value| value["key"] == key).unwrap()["cell"];
     assert_eq!(cell("min_cpu"), &json!({"kind":"number","value":0.0,"unit":"ratio"}));
-    assert_ne!(cell("member_database")["value"], "recorded-member");
+    assert_eq!(cell("member_database")["value"], "recorded-member");
     assert_eq!(response["cleanup"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
     assert_eq!(response["page_waits"]["entries"][0]["task"]["execution_context_id"], 7);
     assert_eq!(response["query_compilation"]["entries"][0]["metrics"][0]["text"], "9007199254740993");
@@ -1335,15 +1333,10 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
     assert!(response["index_configuration"][0]["source_reason"].is_null());
 
     let encoded = serde_json::to_string(&response).unwrap();
-    for canary in [
-        "recorded-member",
-        "pool-logical-server",
+    for name in [
         "canary_idx_schema",
         "canary_idx_table",
         "canary_idx_name",
-        "CANARY_IDX_SOURCE_REASON",
-        "CANARY_PAGE_SOURCE_REASON",
-        "CANARY_TASK_SOURCE_REASON",
         "canary-login-gen",
         "canary-req-gen",
         "canary-page-obs-key",
@@ -1353,6 +1346,13 @@ fn redacted_waits_wire_masks_identities_and_withholds_free_text_while_keeping_me
         "canary-cleanup-obs-key",
         "canary-cleanup-holder",
         "canary-cleanup-gen",
+    ] {
+        assert!(encoded.contains(name), "redacted waits wire output hides `{name}`");
+    }
+    for canary in [
+        "CANARY_IDX_SOURCE_REASON",
+        "CANARY_PAGE_SOURCE_REASON",
+        "CANARY_TASK_SOURCE_REASON",
         "CANARY_CLEANUP_RAW_REASON",
         "native visibility was not qualified",
     ] {

@@ -116,42 +116,6 @@ fn digest_and_exports_preserve_literal_dependent_plugin_decisions_and_query_link
 }
 
 #[test]
-fn both_digest_inputs_publish_finding_stamps_after_releasing_the_key() {
-    use culprit_model::SensitiveKind;
-
-    let home = tempfile::tempdir().unwrap();
-    let paths = paths(home.path());
-    let secrets = digest_secrets(&paths);
-    let (prior, _) = save(&paths, "2026-11-01T10:00:00Z", None);
-    let (current, _) = save(&paths, "2026-11-01T11:00:00Z", None);
-    let ingress = Arc::new(
-        RedactionIngress::for_detached_digest(&paths.config, secrets.as_ref(), prior.parent().unwrap()).unwrap(),
-    );
-    let guard = Arc::downgrade(&ingress);
-    let mut before = detached_digest_input(&prior);
-    let mut after = detached_digest_input(&current);
-    before.bind_redaction(Some(ingress.clone()));
-    after.bind_redaction(Some(ingress));
-    let before = fixture_source(before);
-    let after = fixture_source(after);
-    assert!(guard.upgrade().is_none(), "publication must retain no key");
-
-    for report in [&before, &after] {
-        let issued = report.snapshot.redaction_stamps.as_ref().unwrap().lookup();
-        let digest = fixture_digest(report, None, 100, 5);
-        let mut aliases = std::collections::BTreeSet::new();
-        for finding in report.findings.iter().filter(|finding| finding.check == "duplicate-index") {
-            let (check, raw) = crate::presentation::mask::finding_mask_input(finding).unwrap();
-            let stamp = issued.token(SensitiveKind::NativeIdentity, raw).expect("stamp issued by analysis");
-            let id = format!("{check}:{}", stamp.as_str());
-            assert!(digest.findings.iter().any(|row| row.id == id));
-            assert!(aliases.insert(id), "different indexes must remain distinguishable");
-        }
-        assert!(aliases.len() >= 2);
-    }
-}
-
-#[test]
 fn native_advice_appended_after_ranking_masks_identifiers_and_preserves_links() {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let (owner, roster) = fixture_scope(&snapshot);

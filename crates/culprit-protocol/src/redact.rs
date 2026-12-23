@@ -553,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn read_context_and_statement_counter_sample_visit_and_redact_consistently() {
+    fn a_shared_read_and_its_counters_keep_the_same_names() {
         let owner = EngineId::from_static("fixture-owner");
         let member = SharedResourceIdentity {
             engine: owner.clone(),
@@ -588,23 +588,18 @@ mod tests {
             visit_read_context(&context, visit);
             visit_statement_counter_sample(&sample, visit);
         });
+        let named = (context.clone(), sample.clone());
         redact_read_context(&mut context, &stamps.lookup());
         let key = redact_statement_counter_sample(&mut sample, &stamps.lookup()).unwrap();
         assert_eq!(key, sample.key().unwrap());
         assert!(sample.matches_population(&context));
-        let wire = format!("{} {}", serde_json::to_string(&context).unwrap(), serde_json::to_string(&sample).unwrap());
-        for secret in
-            ["private-host.invalid", "cluster-a", "node-1", "az-private", "epoch-9", "private-q-1", "private-schema"]
-        {
-            assert!(!wire.contains(secret), "leaked {secret}");
-        }
+        assert_eq!((context, sample), named);
     }
 
     #[test]
-    fn connection_outcomes_keep_known_schema_and_mask_private_fields() {
+    fn shared_connection_outcomes_keep_their_names_and_hide_an_unknown_property() {
         let owner = EngineId::from_static("fixture-owner");
-        let mut target: CollectionTarget =
-            DatabaseIdentity::server(owner, "fixture", "private-db.invalid", 5432, None).into();
+        let mut target: CollectionTarget = DatabaseIdentity::server(owner, "fixture", "db.invalid", 5432, None).into();
         let mut context = ObservationReadContext::Native {
             context: Box::new(NativeReadContext {
                 target: target.clone(),
@@ -618,25 +613,25 @@ mod tests {
         let mut observations = vec![ConnectionOutcomeObservation {
             source: "conn_stats".into(),
             counters: NativeCounterSet {
-                identity: NativeIdentity::new("conn_stats").qualified("oid", "private-oid"),
+                identity: NativeIdentity::new("conn_stats").qualified("oid", "oid-7"),
                 scope: MeasurementScope::Database,
                 counters: vec![NativeCounterSample {
                     key: "sessions_total".into(),
                     native_object: "conn_stats".into(),
                     native_name: "sessions_total".into(),
-                    native_instance: Some("private-inst".into()),
+                    native_instance: Some("inst-2".into()),
                     native_type: None,
                     scope: MeasurementScope::Database,
                     unit: CounterUnit::Count,
                     nature: CounterNature::Cumulative,
                     value: MeasurementValue::count(12),
-                    reset: ResetMarker::Generation("gen-private".into()),
+                    reset: ResetMarker::Generation("generation-3".into()),
                 }],
                 ratios: Vec::new(),
                 ratio_gaps: Vec::new(),
                 properties: BTreeMap::from([
                     ("datname".into(), "fixture".into()),
-                    ("private_note".into(), "secret-connection-info".into()),
+                    ("native_note".into(), "customer-804512".into()),
                 ]),
             },
         }];
@@ -665,20 +660,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(observations[0].source, "conn_stats");
-        let database = &target.database().unwrap().database;
-        assert_eq!(database, &stamps.lookup().mask(SensitiveKind::DatabaseName, "fixture"));
-        assert_ne!(database, "fixture");
-        assert_eq!(observations[0].counters.properties.get("datname"), Some(database));
+        assert_eq!(target.database().unwrap().database, "fixture");
+        assert_eq!(observations[0].counters.properties.get("datname").map(String::as_str), Some("fixture"));
         let wire = serde_json::to_string(&(&target, &context, &sources, &observations)).unwrap();
-        for secret in [
-            "private-db.invalid",
-            "private-oid",
-            "private-inst",
-            "gen-private",
-            "private_note",
-            "secret-connection-info",
-        ] {
-            assert!(!wire.contains(secret), "leaked {secret}");
+        for name in ["db.invalid", "oid-7", "inst-2", "generation-3", "native_note"] {
+            assert!(wire.contains(name), "hid {name}: {wire}");
         }
+        assert!(!wire.contains("customer-804512"), "{wire}");
     }
 }

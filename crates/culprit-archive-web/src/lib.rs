@@ -1955,7 +1955,7 @@ mod tests {
             assert_eq!(err, serde_json::to_value(DeliveryProblem::DestinationChanged.error()).unwrap());
         }
 
-        // 4. Valid rostered `/api/archive/incident` redacts SQL literals and withholds caller/client/application/user/host.
+        // 4. Valid rostered `/api/archive/incident` hides SQL literals and names the caller.
         let report_ok = base_report.clone();
         let ok_reader = Arc::new(StubReader {
             incident_reply: Some(Arc::new(move || Ok(report_ok.clone()))),
@@ -1967,18 +1967,21 @@ mod tests {
             .await;
         assert_eq!(ok_resp.status, 200);
         let wire = String::from_utf8(ok_resp.body).unwrap();
-        for forbidden in ["CANARY_INCIDENT_SECRET", "canary_app", "canary_user", "canary_host"] {
-            assert!(!wire.contains(forbidden), "/api/archive/incident leaked `{forbidden}`: {wire}");
-        }
+        assert!(!wire.contains("CANARY_INCIDENT_SECRET"), "/api/archive/incident leaked a literal: {wire}");
         let ok_json: serde_json::Value = serde_json::from_str(&wire).unwrap();
-        assert!(ok_json["report"]["incidents"][0]["caller"].is_null());
-        assert!(ok_json["report"]["incidents"][0]["affected_queries"][0]["caller"].is_null());
-        assert!(ok_json["report"]["incidents"][0]["candidate_queries"][0]["caller"].is_null());
+        let incident = &ok_json["report"]["incidents"][0];
+        for shown in [incident, &incident["affected_queries"][0], &incident["candidate_queries"][0]] {
+            let client = &shown["caller"]["client"];
+            assert_eq!(
+                [&client["application"], &client["user"], &client["host"]],
+                ["canary_app", "canary_user", "canary_host"]
+            );
+        }
         let published_sql = ok_json["report"]["incidents"][0]["affected_queries"][0]["sql"]["text"].as_str().unwrap();
         assert!(published_sql.contains("'?'"), "expected redacted SQL literal in `{published_sql}`");
 
-        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted` (withholding private catalog qualifiers
-        // and deadlock participant details), masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
+        // 5. `/api/archive/window` serializes under `AdviceDisclosure::Redacted` (withholding deadlock participant
+        // details), masks `WindowSchemaCatalog` expressions, and redacts embedded incidents.
         let roster = culprit_portable_roster::builtin_roster();
         let mssql_owner = roster.require(&ids::MSSQL).unwrap();
         let advice = mssql_owner
@@ -2079,20 +2082,17 @@ mod tests {
         assert_eq!(win_resp.status, 200, "{}", String::from_utf8_lossy(&win_resp.body));
         let win_wire = String::from_utf8(win_resp.body).unwrap();
         for forbidden in [
-            "CANARY_ADVICE_CATALOG",
             "CANARY_DEADLOCK_SECRET",
             "canary_deadlock_login",
             "canary_deadlock_host",
             "canary_deadlock_app",
             "CANARY_SCHEMA_DEFAULT",
             "CANARY_INCIDENT_SECRET",
-            "canary_app",
-            "canary_user",
-            "canary_host",
         ] {
             assert!(!win_wire.contains(forbidden), "/api/archive/window leaked `{forbidden}`: {win_wire}");
         }
         let win_json: serde_json::Value = serde_json::from_str(&win_wire).unwrap();
+        assert_eq!(win_json["incidents"]["incidents"][0]["caller"]["client"]["application"], "canary_app");
         let presented_fix_sql = win_json["telemetry"]["deadlocks"][0]["fixes"][0]["sql"]
             .as_str()
             .expect("AdviceSql must be presented as a rendered string under AdviceDisclosure::Redacted");

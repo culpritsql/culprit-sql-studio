@@ -181,9 +181,6 @@ impl RetentionObservation {
             ..Default::default()
         }
     }
-    pub fn redact_context(&mut self) {
-        self.client = None;
-    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, culprit_model::EngineOwners)]

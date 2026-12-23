@@ -9,7 +9,7 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
         assert_sql_clean(
             &engine,
             "SELECT CAST(x AS varchar(64)), CONVERT(nvarchar(200), y, 121), CHAR(83) FROM t LIMIT 50",
-            &["64", "200", "121", "83", "50"],
+            &["121", "83", "50"],
         );
         assert_sql_clean(
             &engine,
@@ -21,13 +21,15 @@ fn s2_always_masks_numbers_booleans_hex_uuids_and_typed_strings() {
             "SELECT 550e8400-e29b-41d4-a716-446655440000, b'1010', X'4142', N'secret', _utf8mb4'secret', DATE'2026-01-01', U&'sec\\0061'",
             &["550e8400", "e29b", "1010", "4142", "secret", "2026-01-01", "0061"],
         );
-        // Round 38 #7: DDL CHECK / DEFAULT expressions must never keep char(N) / varchar(N) sizes.
+        // `char(83)` is a call with a value in several engines, and no type is 987,654 long.
         assert_sql_clean(&engine, "CREATE TABLE t (a bool CHECK (NOT char(83) = 'x'))", &["83", "'x'"]);
         assert_sql_clean(
             &engine,
-            "CREATE TABLE t (a text DEFAULT CASE WHEN flag THEN char(65) ELSE varchar(54321) END)",
-            &["65", "54321"],
+            "CREATE TABLE t (a text DEFAULT CASE WHEN flag THEN char(65) ELSE varchar(987654) END)",
+            &["65", "987654"],
         );
+        let cast = "SELECT CAST(x AS char(36)) FROM t WHERE y = char(65)";
+        assert!(assert_sql_clean(&engine, cast, &["65"]).contains("char(36)"), "{engine:?}");
         // R42a-L1: 16+ letter-only hex hashes are masked just like mixed-digit hex hashes.
         assert_eq!(
             assert_sql_clean(&engine, "SELECT deadbeefcafebabe FROM t", &["deadbeef", "cafebabe"]),

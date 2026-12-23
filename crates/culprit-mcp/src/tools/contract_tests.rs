@@ -843,7 +843,6 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
 
     let saved = server.ws.reports().latest("shop", Default::default()).unwrap().unwrap();
     let finding_id = saved.findings.iter().filter(|f| f.check == "missing-index").nth(1).unwrap().id.clone();
-    let public_id = "missing-index:[redacted]-2";
     let tools = [
         ("findings", json!({"connection":"shop", "limit":100})),
         ("finding", json!({"connection":"shop", "id":finding_id})),
@@ -860,20 +859,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
     }
     server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
     for ((name, args), full) in tools.iter().zip(query_grant) {
-        let mut args = args.as_object().unwrap().clone();
-        if let Some(key) = match *name {
-            "finding" => Some("id"),
-            "export_finding" => Some("finding_id"),
-            _ => None,
-        } {
-            for refused in [finding_id.as_str(), "missing-index:[redacted]"] {
-                args[key] = json!(refused);
-                let denial = server.handle("contract", name, args.clone()).await;
-                assert_eq!(body(&denial)["error"]["code"], "not_found");
-            }
-            args[key] = json!(public_id);
-        }
-        let reply = server.handle("contract", name, args).await;
+        let reply = server.handle("contract", name, args.as_object().unwrap().clone()).await;
         assert_ne!(reply.is_error, Some(true), "{name}: {}", body(&reply));
         assert_eq!(disclosure_probe::violation(&serde_json::to_string(&reply).unwrap()), None, "{name}");
         let limited = body(&reply);
@@ -891,27 +877,10 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 for (public, shared) in published.iter().zip(&shared.findings) {
                     assert_eq!(public["title"], shared.title, "an agent reads what a shared report says");
                 }
-                let mut unique = std::collections::BTreeSet::new();
                 for ((raw, public), finding) in originals.iter().zip(published).zip(&saved.findings) {
                     assert_eq!(raw["id"], finding.id.as_str());
-                    for key in ["severity", "confidence", "category"] {
+                    for key in ["id", "severity", "confidence", "category"] {
                         assert_eq!(public[key], raw[key]);
-                    }
-                    let id = public["id"].as_str().unwrap();
-                    assert!(unique.insert(id), "ambiguous public id {id}");
-                    match finding.subject.kind {
-                        culprit_model::finding::SubjectKind::Query | culprit_model::finding::SubjectKind::Setting => {
-                            assert_eq!(public["id"], raw["id"])
-                        }
-                        culprit_model::finding::SubjectKind::Database
-                        | culprit_model::finding::SubjectKind::Table
-                        | culprit_model::finding::SubjectKind::Index => {
-                            assert_ne!(public["id"], raw["id"]);
-                            assert!(id.starts_with(&format!("{}:[redacted]", finding.check)), "{id}");
-                        }
-                    }
-                    if finding.id == finding_id {
-                        assert_eq!(id, public_id);
                     }
                 }
                 let titles = |reply: &Value| {
@@ -924,8 +893,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 let (full, limited) = (&full["finding"], &limited["finding"]);
                 assert_ne!(limited["title"], "…");
                 assert_eq!(full["id"], finding_id.as_str());
-                assert_eq!(limited["id"], public_id);
-                for key in ["severity", "confidence", "actionability", "category"] {
+                for key in ["id", "severity", "confidence", "actionability", "category"] {
                     assert_eq!(limited[key], full[key]);
                 }
             }
@@ -958,8 +926,7 @@ async fn saved_tools_publish_the_same_evidence_after_query_access_is_removed() {
                 let markdown = limited["markdown"].as_str().unwrap();
                 let full_markdown = full["markdown"].as_str().unwrap();
                 assert_eq!(unstamped(markdown), unstamped(full_markdown));
-                assert!(markdown.contains(public_id));
-                assert!(!markdown.contains(finding_id.as_str()));
+                assert!(markdown.contains(finding_id.as_str()));
             }
             _ => unreachable!(),
         }
@@ -1320,11 +1287,7 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
                 input["connection"] = json!(connection);
                 let reply = server.handle("contract", name, input.as_object().unwrap().clone()).await;
                 let visible = access != AgentAccess::Off && connection == "shop";
-                if visible && name == "query_progress" {
-                    assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
-                } else {
-                    assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
-                }
+                assert_eq!(body(&reply)["error"]["code"], if visible { "invalid_input" } else { "not_found" });
                 let row = server.ws.audit_log(1).unwrap().pop().unwrap();
                 assert_eq!(row.connection.as_deref(), Some(connection));
                 assert!(row.sql.is_none() && row.with_indexes.is_none(), "{name}");
@@ -1422,13 +1385,10 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 
-    // Stats accepts only workspace tokens. Native syntax and malformed text have the same refusal.
+    // Less access changes nothing: the engine can't have such a session, so nothing is read to look for it.
     full.set_agent_access("shop", AgentAccess::Stats).unwrap();
-    for session in ["invalid session", "42"] {
-        let input = json!({"connection":"shop","session":session}).as_object().unwrap().clone();
-        let reply = full_server.handle("contract", "query_progress", input).await;
-        assert_eq!(body(&reply)["error"], json!(session_not_found("shop")));
-    }
+    let reply = full_server.handle("contract", "query_progress", args.clone()).await;
+    assert_eq!(body(&reply)["error"], json!(legacy));
     host.assert_source_free();
 
     let excluded = Arc::new(host.reopen(Arc::new(
@@ -2516,7 +2476,7 @@ async fn lint_sql_rejects_replaced_retargeted_or_revoked_rows_before_publication
 }
 
 #[tokio::test]
-async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_downgraded() {
+async fn lint_sql_preserves_decisions_and_names_the_column_when_query_access_is_downgraded() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -2561,7 +2521,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
         body(&on_query)
     );
 
-    // The private identifier is necessary to decide whether the migration breaks the workload.
+    // The column decides whether the migration breaks the workload, and its name is shown at every access level.
     server.ws.set_agent_access("pg-toctou", AgentAccess::Stats).unwrap();
     let clean_stats = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(clean_stats.is_error, Some(true), "{}", body(&clean_stats));
@@ -2570,7 +2530,7 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     assert_eq!(clean_stats_body["total"], body(&on_query)["total"]);
     assert_eq!(clean_stats_findings.len(), query_findings.len());
     assert!(body(&on_query).to_string().contains(hex_canary));
-    assert!(!clean_stats_body.to_string().contains(hex_canary));
+    assert!(clean_stats_body.to_string().contains(hex_canary));
     for (index, (original, projected)) in query_findings.iter().zip(clean_stats_findings).enumerate() {
         for field in ["category", "severity", "confidence"] {
             assert_eq!(original[field], projected[field], "{field} at {index}");
@@ -2613,7 +2573,6 @@ async fn lint_sql_preserves_decisions_and_masks_output_when_query_access_is_down
     let replaced = server.handle("contract", "lint_sql", args.as_object().unwrap().clone()).await;
     assert_ne!(replaced.is_error, Some(true), "{}", body(&replaced));
     let fresh_body = body(&replaced);
-    assert!(!fresh_body.to_string().contains(hex_canary));
     assert!(!fresh_body["findings"].as_array().unwrap().iter().any(|row| row["category"] == "queries"));
     assert!(fresh_body["total"].as_u64().unwrap() < clean_stats_body["total"].as_u64().unwrap());
     host.assert_source_free();

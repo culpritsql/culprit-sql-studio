@@ -293,7 +293,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::SnapshotDraft {
 }
 
 #[test]
-fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempotently() {
+fn a_shared_runtime_read_is_shown_as_it_was_taken() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut read = read();
     let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
@@ -328,20 +328,12 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let shared = crate::facts::mssql::cached_runtime(&first).unwrap();
     assert!(shared.is_valid());
-    let text = serde_json::to_string(shared).unwrap();
-    assert!(!text.contains("private-cache-"));
-    assert!(text.contains("9007199254740993"));
-    assert!(text.contains("2020-01-01T11:30:00.003"));
+    assert_eq!(Some(shared), crate::facts::mssql::cached_runtime(&original));
     assert_eq!(
         crate::facts::mssql::cached_runtime(
             &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap()
         ),
         crate::facts::mssql::cached_runtime(&first)
-    );
-    assert!(
-        serde_json::to_string(crate::facts::mssql::cached_runtime(&original).unwrap())
-            .unwrap()
-            .contains("private-cache-route.invalid")
     );
 }
 
@@ -382,41 +374,6 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         assert_eq!(gap.reason_text(), Some(culprit_model::t!("view.completed_spills.invalid").as_str()));
         assert!(crate::facts::mssql::cached_runtime(&second).is_none());
     }
-}
-
-#[test]
-fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overwriting_a_point() {
-    let roster = culprit_portable_roster::builtin_roster();
-    let mut read = read();
-    let original_label = "private-cache-source-collision-a";
-    let colliding_label = "private-cache-source-collision-b";
-    let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut read.description.observation
-    else {
-        panic!()
-    };
-    header.records = 2;
-    header.sources = vec![
-        StateSourceCoverage::observed(original_label.into(), 1, true),
-        StateSourceCoverage::observed(colliding_label.into(), 1, true),
-    ];
-    read.observations[0].source = original_label.into();
-    let mut second = read.observations[0].clone();
-    second.source = colliding_label.into();
-    read.observations.push(second);
-    assert!(read.is_valid(), "independent original native namespaces remain distinct before sharing");
-    let mut original = snapshot(read);
-    let shared_token = culprit_model::RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
-    original.redaction_stamps = Some(culprit_model::RedactionStamps::from_entries(std::collections::BTreeMap::from([
-        ((culprit_model::SensitiveKind::SourceName, original_label.to_owned()), shared_token.clone()),
-        ((culprit_model::SensitiveKind::SourceName, colliding_label.to_owned()), shared_token),
-    ])));
-    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
-    assert!(shared.sources.iter().any(|source| source.source == CACHED_RUNTIME_READ_SOURCE
-        && source.state == culprit_model::coverage::SourceState::Unavailable));
-    assert!(!serde_json::to_string(&shared).unwrap().contains(original_label));
-    assert!(!serde_json::to_string(&shared).unwrap().contains(colliding_label));
-    assert_eq!(crate::facts::mssql::cached_runtime(&original).unwrap().observations.len(), 2);
 }
 
 #[test]

@@ -58,7 +58,6 @@ impl MssqlSessionContext {
 
     pub fn redact_for_sharing(&mut self, lookup: &culprit_model::StampLookup<'_>) {
         culprit_model::redact::redact_database_name(&mut self.session_database_name, lookup);
-        self.idle_connection = None;
     }
 
     fn validate_admission_context(

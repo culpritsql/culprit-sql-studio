@@ -7,7 +7,7 @@ use culprit_model::{
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
 use serde_json::{Value, json};
 
-use crate::presentation::mask::{IdentityMasker, mask_activity_key, mask_native_identity};
+use crate::presentation::mask::{IdentityMasker, mask_activity_key, mask_native_identity, shown_client};
 use crate::presentation::statement::public_json_with as statement_json;
 
 pub(super) fn recorded_incident(
@@ -78,7 +78,7 @@ fn recorded_context(
 ) -> Value {
     json!({
         "historical_context":true, "observed_at":at, "request":mask_activity_key(request, policy, masker),
-        "statement":statement_json(sql, policy), "client":client.filter(|_| policy.allows_original()),
+        "statement":statement_json(sql, policy), "client":shown_client(client, policy),
     })
 }
 

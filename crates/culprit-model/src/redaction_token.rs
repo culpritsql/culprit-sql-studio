@@ -100,6 +100,14 @@ impl SensitiveKind {
         Self::MutationId,
     ];
 
+    /// Whether a shared report hides `label`. A partition key, the filter of an index and a property that nobody has
+    /// vouched for can hold a value of the user's tables. Every other kind names something that a reader needs to find
+    /// what is at fault, so it's shown unless a password is part of it.
+    pub fn hides(self, label: &str) -> bool {
+        matches!(self, Self::PartName | Self::PartitionId | Self::FilterFingerprint | Self::PropertyValue)
+            || crate::carries_secret(label)
+    }
+
     /// Stable ASCII kebab-case domain tag mixed into the workspace HMAC input.
     pub const fn domain_tag(self) -> &'static str {
         match self {
@@ -275,16 +283,6 @@ pub fn shared_sensitive_label(value: &SensitiveValue) -> &str {
     value.token.as_ref().map(RedactionToken::as_str).unwrap_or(REDACTED_PLACEHOLDER)
 }
 
-/// Physical paths are not public identifiers. Logical catalog names stay recognizable; path-shaped values
-/// use their workspace-stamped token or collapse to [`REDACTED_PLACEHOLDER`].
-pub fn shareable_stamped_name(raw: &str, token: Option<&RedactionToken>) -> String {
-    if raw.contains(['/', '\\']) {
-        token.map_or_else(|| REDACTED_PLACEHOLDER.to_owned(), |token| token.as_str().to_owned())
-    } else {
-        raw.to_owned()
-    }
-}
-
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -318,10 +316,9 @@ pub struct RedactionStamps {
     entries: Vec<RedactionStampEntry>,
     #[serde(default, skip_serializing_if = "is_false")]
     already_shared: bool,
-    // Only the in-memory publication owns its issued aliases. A saved or caller-supplied
-    // placeholder-shaped finding ID is never evidence that this process issued it.
+    /// Set on a report as readers see it, whose JSON doesn't say so.
     #[serde(skip)]
-    published_aliases: Option<Vec<crate::FindingId>>,
+    published: bool,
 }
 
 impl RedactionStamps {
@@ -346,35 +343,13 @@ impl RedactionStamps {
         Self { already_shared: true, ..Self::default() }
     }
 
-    /// Keep a receipt for previously projected public report IDs. Neither the receipt nor
-    /// its shared stamp marker belongs on the public report wire.
-    pub fn published_report<'a>(ids: impl IntoIterator<Item = &'a crate::FindingId>) -> Self {
-        let mut aliases = ids
-            .into_iter()
-            .filter(|id| {
-                let Some((_, subject)) = id.split_once(':') else { return false };
-                if let Some(suffix) = subject.strip_prefix(REDACTED_PLACEHOLDER) {
-                    return suffix.is_empty()
-                        || suffix.strip_prefix('-').is_some_and(|ordinal| {
-                            !ordinal.starts_with('0')
-                                && ordinal.parse::<usize>().is_ok_and(|value| value.to_string() == ordinal)
-                        });
-                }
-                RedactionToken::validate(subject).is_ok()
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        aliases.sort_unstable();
-        aliases.dedup();
-        Self { published_aliases: Some(aliases), ..Self::shared() }
-    }
-
-    pub fn issued_alias(&self, id: &crate::FindingId) -> bool {
-        self.published_aliases.as_ref().is_some_and(|aliases| aliases.binary_search(id).is_ok())
+    /// The receipt of a published report. Neither the receipt nor its shared stamp marker belongs on the public wire.
+    pub fn published_report() -> Self {
+        Self { published: true, ..Self::shared() }
     }
 
     pub fn omit_from_snapshot(stamps: &Option<Self>) -> bool {
-        stamps.as_ref().is_none_or(|stamps| stamps.published_aliases.is_some())
+        stamps.as_ref().is_none_or(|stamps| stamps.published)
     }
 
     pub fn is_already_shared(&self) -> bool {
@@ -429,13 +404,11 @@ impl<'a> StampLookup<'a> {
         self.tokens.get(&(kind, raw)).copied()
     }
 
-    /// Resolve a sensitive raw string to its workspace-stamped token.
-    /// Never hashes, never returns cleartext, and only preserves token-shaped text when this copy
-    /// already carries explicit shared provenance.
+    /// Show a name, and replace a label that [`SensitiveKind::hides`] with its workspace-stamped token. Never hashes,
+    /// and only preserves token-shaped text when this copy already carries explicit shared provenance.
     pub fn mask(&self, kind: SensitiveKind, raw: &str) -> String {
-        // A missing database label cannot become comparable by stamping it.
-        if kind == SensitiveKind::DatabaseName && !crate::identity::database_name_known(raw) {
-            return REDACTED_PLACEHOLDER.to_owned();
+        if !kind.hides(raw) {
+            return raw.to_owned();
         }
         if let Some(token) = self.token(kind, raw) {
             token.as_str().to_owned()
@@ -504,24 +477,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn only_a_live_report_projection_can_attest_a_placeholder_or_ordinal() {
-        let placeholder = crate::FindingId::from_static("config:[redacted]");
-        let ordinal = crate::FindingId::from_static("config:[redacted]-2");
-        let raw = crate::FindingId::from_static("config:[redacted]-private");
-        let stamps = RedactionStamps::published_report([&ordinal, &raw, &placeholder]);
-        assert!(stamps.issued_alias(&placeholder));
-        assert!(stamps.issued_alias(&ordinal));
-        assert!(!stamps.issued_alias(&raw));
-        assert_eq!(stamps.len(), 0);
-        let wire = serde_json::to_value(&stamps).unwrap();
-        assert_eq!(wire, serde_json::json!({"already_shared": true}));
-        let copy: RedactionStamps = serde_json::from_value(wire).unwrap();
-        assert!(!copy.issued_alias(&ordinal));
-        let forged = serde_json::json!({"already_shared": true, "published_aliases": [ordinal]});
-        assert!(serde_json::from_value::<RedactionStamps>(forged).is_err());
-    }
-
-    #[test]
     fn token_has_one_wire_spelling_and_makes_no_owner_claim() {
         let wire = format!("redacted-{}", "ae".repeat(32));
         let token = RedactionToken::parse(&wire).unwrap();
@@ -575,23 +530,28 @@ mod tests {
         let token_a = RedactionToken::parse(&format!("redacted-{}", "a".repeat(64))).unwrap();
         let token_b = RedactionToken::parse(&format!("redacted-{}", "b".repeat(64))).unwrap();
         let stamps = RedactionStamps::from_entries(BTreeMap::from([
-            ((SensitiveKind::HostEndpoint, "db.internal:5432".into()), token_a.clone()),
-            ((SensitiveKind::FilePath, token_a.as_str().into()), token_b.clone()),
+            ((SensitiveKind::PartName, "orders_2026_1_1_0".into()), token_a.clone()),
+            ((SensitiveKind::FilterFingerprint, token_a.as_str().into()), token_b.clone()),
         ]));
-        assert!(!format!("{stamps:?}").contains("db.internal"));
+        assert!(!format!("{stamps:?}").contains("orders_2026"));
         let lookup = stamps.lookup();
-        assert_eq!(lookup.mask(SensitiveKind::HostEndpoint, "db.internal:5432"), token_a.as_str());
+        assert_eq!(lookup.mask(SensitiveKind::PartName, "orders_2026_1_1_0"), token_a.as_str());
         // Different kind for the same string does not match the wrong domain.
-        assert_eq!(lookup.mask(SensitiveKind::Node, "db.internal:5432"), REDACTED_PLACEHOLDER);
+        assert_eq!(lookup.mask(SensitiveKind::PartitionId, "orders_2026_1_1_0"), REDACTED_PLACEHOLDER);
         // Token-shaped raw input on a fresh copy resolves to its stamped token, never bypassing.
-        assert_eq!(lookup.mask(SensitiveKind::FilePath, token_a.as_str()), token_b.as_str());
-        assert_eq!(lookup.mask(SensitiveKind::Node, token_a.as_str()), REDACTED_PLACEHOLDER);
+        assert_eq!(lookup.mask(SensitiveKind::FilterFingerprint, token_a.as_str()), token_b.as_str());
+        assert_eq!(lookup.mask(SensitiveKind::PartitionId, token_a.as_str()), REDACTED_PLACEHOLDER);
+
+        // A name is shown, whether or not this copy has a token for it.
+        for lookup in [&lookup, &StampLookup::unstamped()] {
+            assert_eq!(lookup.mask(SensitiveKind::HostEndpoint, "db.example.invalid"), "db.example.invalid");
+        }
 
         let shared = RedactionStamps::shared();
         assert!(shared.is_already_shared());
         let shared_lookup = shared.lookup();
-        assert_eq!(shared_lookup.mask(SensitiveKind::Node, token_a.as_str()), token_a.as_str());
-        assert_eq!(shared_lookup.mask(SensitiveKind::Node, "plain-node"), REDACTED_PLACEHOLDER);
+        assert_eq!(shared_lookup.mask(SensitiveKind::PartitionId, token_a.as_str()), token_a.as_str());
+        assert_eq!(shared_lookup.mask(SensitiveKind::PartitionId, "plain-partition"), REDACTED_PLACEHOLDER);
     }
 
     #[test]

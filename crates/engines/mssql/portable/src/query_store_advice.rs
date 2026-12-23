@@ -48,21 +48,18 @@ mod tests {
     use culprit_model::AdviceDisclosure;
 
     #[test]
-    fn query_store_ids_are_canonical_and_redacted_independently() {
+    fn query_store_ids_are_canonical_and_stay_in_a_shared_fix() {
         for invalid in ["", "+7", "08", "0; SELECT", "18446744073709551616"] {
             assert!(Command::Force(invalid).advice("123", None).is_none());
             assert!(Command::ClearHints.advice("123", Some(invalid)).is_none());
             assert!(Command::Unforce("456").advice(invalid, None).is_none());
         }
         let advice = Command::Force("456").advice("123", Some("789")).unwrap();
-        let render = |disclosure| advice.render(disclosure, PROFILE.dialect(), PROFILE.grammar()).unwrap();
-        assert_eq!(
-            render(AdviceDisclosure::Granted),
-            "EXEC sp_query_store_force_plan @query_id = 123, @plan_id = 456, @replica_group_id = 789;"
-        );
-        assert_eq!(
-            render(AdviceDisclosure::Redacted),
-            "EXEC sp_query_store_force_plan @query_id = [query-id], @plan_id = [native-identity], @replica_group_id = [availability-group];"
-        );
+        for disclosure in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+            assert_eq!(
+                advice.render(disclosure, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                "EXEC sp_query_store_force_plan @query_id = 123, @plan_id = 456, @replica_group_id = 789;"
+            );
+        }
     }
 }

@@ -252,7 +252,7 @@ fn an_operational_wrapper_cannot_substitute_another_source_for_the_native_sessio
 }
 
 #[test]
-fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_observation_references() {
+fn a_shared_session_allocation_names_the_same_server_in_its_resource_and_its_rows() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
@@ -260,8 +260,6 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
     crate::facts::mysql::set_session_memory(&mut original, Some(evidence.clone())).unwrap();
     crate::redact::stamp_snapshot_for_test(&mut original);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let serialized = serde_json::to_string(&shared).unwrap();
-    assert!(!serialized.contains(INSTANCE_UUID), "a row qualifier must not republish the sanitized hosting UUID");
     let shared_evidence = crate::facts::mysql::session_memory(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     assert_eq!(
@@ -270,23 +268,11 @@ fn sharing_session_allocations_sanitizes_physical_identity_in_both_resource_and_
         "the same physical identity must keep its equality relationships"
     );
     assert_eq!(shared_evidence.observations[0].current_bytes, evidence.observations[0].current_bytes);
-    let mut expected = evidence.observations[0].current_context.clone().unwrap();
-    let lookup = original.redaction_stamps.as_ref().unwrap().lookup();
-    let server = lookup.mask(culprit_model::SensitiveKind::NativeIdentity, INSTANCE_UUID);
-    assert_ne!(server, culprit_model::REDACTED_PLACEHOLDER);
-    assert_eq!(shared_evidence.resource.native.id, server);
+    assert_eq!(shared_evidence.resource.native.id, INSTANCE_UUID);
     let qualifiers = &shared_evidence.observations[0].identity.qualifiers;
-    assert_eq!(qualifiers["server_uuid"], server);
-    assert_eq!(
-        qualifiers["server_started_second"],
-        lookup.mask(culprit_model::SensitiveKind::NativeQualifierValue, "1770000000")
-    );
-    let database = expected.database.as_deref().unwrap();
-    let masked = lookup.mask(culprit_model::SensitiveKind::DatabaseName, database);
-    assert_ne!(masked, database);
-    assert_ne!(masked, culprit_model::REDACTED_PLACEHOLDER);
-    expected.database = Some(masked);
-    assert_eq!(shared_evidence.observations[0].current_context.as_ref(), Some(&expected));
+    assert_eq!(qualifiers["server_uuid"], INSTANCE_UUID);
+    assert_eq!(qualifiers["server_started_second"], "1770000000");
+    assert_eq!(shared_evidence.observations[0].current_context, evidence.observations[0].current_context);
     assert_eq!(crate::facts::mysql::session_memory(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
@@ -329,7 +315,7 @@ fn mysql_session_memory_refuses_another_engines_instance() {
 }
 
 #[test]
-fn sharing_projects_session_memory_labels_database_and_open_properties_without_losing_tracking() {
+fn shared_session_memory_names_its_source_and_database_and_drops_open_properties() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../../fixtures/mysql-demo.json")).unwrap();
@@ -346,8 +332,9 @@ fn sharing_projects_session_memory_labels_database_and_open_properties_without_l
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let retained = crate::facts::mysql::session_memory(&shared).unwrap();
     assert!(retained.is_valid());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-session-"));
     let sample = &retained.observations[0];
+    assert_eq!(sample.current_context, read.observations[0].current_context);
+    assert_eq!(retained.source, read.source);
     assert_eq!(sample.source, retained.source);
     assert_eq!(sample.current_bytes, read.observations[0].current_bytes);
     assert_eq!(sample.native_properties, std::collections::BTreeMap::from([("INSTRUMENTED".into(), "YES".into())]));

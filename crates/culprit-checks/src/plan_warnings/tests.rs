@@ -85,7 +85,7 @@ fn insight(rule: culprit_model::plan::PlanRuleId, title: &str) -> PlanInsight {
         impact: 1.0,
         fixed_weight: false,
         nodes: vec![1],
-        title: title.into(),
+        title: said(title),
         detail: said("What it did."),
         fix: said("What to do."),
         fix_sql: None,

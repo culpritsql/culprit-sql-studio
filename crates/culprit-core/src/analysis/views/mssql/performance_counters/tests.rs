@@ -314,7 +314,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
         serde_json::from_str(include_str!("../../../../../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.sources = vec![outcome(SourceState::Collected)];
     let mut set = sample();
-    set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
+    set.properties.insert("unknown".into(), "customer-804512".into());
     snapshot.pressure.get_or_insert_with(Default::default).native.resource_counters = Some(vec![set]);
     crate::redact::stamp_snapshot_for_test(&mut snapshot);
     let shared = {
@@ -326,7 +326,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     assert!(report.fields_withheld);
     assert!(report.entries.is_empty());
     assert_eq!(report.observed_counter_rows, 2);
-    assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("804512"));
     let again = {
         let snapshot: &crate::SnapshotDraft = &shared;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

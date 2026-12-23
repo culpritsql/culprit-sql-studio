@@ -70,7 +70,7 @@ fn attach_page_waits(original: &mut crate::SnapshotDraft, evidence: &mut PageWai
 }
 
 #[test]
-fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
+fn a_shared_page_wait_shows_its_client_and_hides_the_values_of_its_statement() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original = demo_snapshot();
     let mut evidence = snapshot();
@@ -93,14 +93,12 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
     });
     attach_page_waits(&mut original, &mut evidence);
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
-    let serialized = serde_json::to_string(&shared).unwrap();
-    assert!(!serialized.contains("-canary"));
-    assert!(!serialized.contains("native-database-guid"));
-    assert!(!serialized.contains("native-file-guid"));
+    assert!(!serde_json::to_string(&shared).unwrap().contains("page-query-canary"));
     let shared_evidence = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(shared_evidence.is_valid());
     let shared_row = &shared_evidence.observations[0];
-    assert!(shared_row.request.client.is_none());
+    assert_eq!(shared_row.request.client, evidence.observations[0].request.client);
+    assert_eq!(shared_row.source, evidence.source);
     assert_eq!(shared_row.request.key, evidence.observations[0].request.key);
     assert_eq!(shared_row.resource, evidence.observations[0].resource);
     assert_eq!(shared_row.target.as_ref().unwrap().header, evidence.observations[0].target.as_ref().unwrap().header);

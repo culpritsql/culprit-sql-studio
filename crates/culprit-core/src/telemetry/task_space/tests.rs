@@ -215,7 +215,7 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
 }
 
 #[test]
-fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_counter_evidence() {
+fn a_shared_task_shows_its_client_and_hides_the_values_of_its_statement() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut scan: crate::SnapshotDraft =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
@@ -244,9 +244,9 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     crate::facts::mssql::set_task_space(&mut scan, Some(evidence)).unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
     let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
-    assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
-    assert!(task.request.as_ref().unwrap().client.is_none());
-    assert!(task.request.as_ref().unwrap().database.is_some());
+    assert!(!serde_json::to_string(&shared).unwrap().contains("task-private-canary"));
+    assert_eq!(task.request.as_ref().unwrap().client, row.request.as_ref().unwrap().client);
+    assert_eq!(task.request.as_ref().unwrap().database, row.request.as_ref().unwrap().database);
     assert_eq!(task.task, row.task);
     assert_eq!(task.user_allocated_pages, row.user_allocated_pages);
     assert!(task.is_valid());

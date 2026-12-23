@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use super::{
     IdentityMasker, ToolRead, ToolResult, arguments::EngineAdmission, saved_report_error, session_not_found, view,
 };
-use culprit_model::{RedactionToken, Result, SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::{Result, disclosure::SqlDisclosure};
 use culprit_workspace::presentation::{records, waits::wire};
 use serde_json::{Value, json};
 
@@ -23,28 +23,23 @@ impl ToolRead<'_> {
     }
 
     pub(super) async fn progress(&self, selector: String, admitted: EngineAdmission) -> ToolResult<Value> {
-        let session = if self.policy()?.allows_original() {
+        // A caller that has just lost its access learns nothing, not even that an ID is malformed.
+        let policy = self.policy()?;
+        // An ID that the engine can't have is refused before any read.
+        let engine = self.server.roster().require(&self.read.engine())?;
+        admitted.session_in(engine.spec(), &selector)?;
+        let session = if policy.allows_original() {
             selector
         } else {
-            // A Stats selector is only a token. Never probe a raw id or expose native session syntax.
+            // Only a session of this connection that is still there can be probed.
             self.resolve_session(&selector).await?
         };
-        let engine = self.server.roster().require(&self.read.engine())?;
-        admitted.session_in(engine.spec(), &session)?;
         Ok(self.probe_progress(&session).await?)
     }
 
     async fn resolve_session(&self, selector: &str) -> Result<String> {
-        let requested = RedactionToken::parse(selector).map_err(|_| session_not_found(self.name))?;
         let live = self.authorized(self.read.live().await)?;
-        let masker = self.read.identity_masker()?;
-        let mut matched = None;
-        for session in &live.sessions {
-            let candidate = masker.mask(SensitiveKind::SessionId, &session.id);
-            if RedactionToken::parse(&candidate).is_ok_and(|token| token.ct_eq(&requested)) {
-                matched = Some(session.id.clone());
-            }
-        }
+        let matched = live.sessions.into_iter().find(|session| session.id == selector).map(|session| session.id);
         matched.ok_or_else(|| session_not_found(self.name))
     }
 

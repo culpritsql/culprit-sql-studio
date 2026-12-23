@@ -2119,8 +2119,7 @@ fn slow_storage_findings(snapshot: &Snapshot) -> Vec<OwnedFinding> {
         assert!(!original.is_empty());
         assert_eq!(original.len(), shared.len());
         for (raw, projected) in original.iter().zip(shared) {
-            assert_ne!(raw.name, projected.name);
-            assert_ne!(raw.database, projected.database);
+            assert_eq!(raw.name, projected.name);
             let key = identities.key(raw).expect("bound file population");
             assert_eq!(projected.custody_key().as_ref(), Some(&key));
         }
@@ -2175,7 +2174,7 @@ fn slow_storage_on_sql_server() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:d93ccb77ced52cfdf4e8aab2dd889e8ffae56df360340d3bd3d67cc686ba4fcd
+        r#"id: slow-storage:6817c050a7d3951c908203245f9475f6565d092982e50692c483d095d65c10a0
 title: Recorded reads from culprit_demo's data file shop_data averaged 40 ms
 summary: Reads from culprit_demo's data file shop_data took 40 ms on average across 50K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 40 ms per read
@@ -2188,7 +2187,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:0b545ea6f53bb1e4998b91d7006a2039c438d710e1f481b7381f92ffaf72eab7
+id: slow-storage:3ed8635cc33df80ff687a375f51b0e98b9c7dec535422a907997a015a570cc4a
 title: Recorded reads from reports's data files averaged 30 ms and 500 KB per operation
 summary: Reads from reports's data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay. These requests average 500 KB each. Large requests can take longer than smaller requests; this counter does not identify a backup, scan or issuing query.
 impact: 30 ms per read
@@ -2201,7 +2200,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:3310a907b857e49c7f13ceacc40a3f97d75765bea90df89ab83cec79be1c558a
+id: slow-storage:29df8d6154b1e25c648638d588a4a74a9280e779856f6f9b5c462b050034b08e
 title: Recorded reads from tempdb averaged 30 ms
 summary: Reads from tempdb took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2214,7 +2213,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:b438035902b701d97faf89471f47d15c283fa37b3bbf6b6af1770b517839df56
+id: slow-storage:6da3fed4b95948087b29d3b5cf52dd76b9d858586c8e11a635b1376c789a6823
 title: Recorded log writes to culprit_demo's log averaged 20 ms
 summary: Writes to culprit_demo's log took 20 ms on average across 20K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per write
@@ -2226,7 +2225,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:081bad111d796dd1a4f97c3a84ccf90c8cff8a67b2e0cf1f843d3b95bbf99a5d
+id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2238,7 +2237,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:081bad111d796dd1a4f97c3a84ccf90c8cff8a67b2e0cf1f843d3b95bbf99a5d
+id: slow-storage:d349ac632071cf96dfa9c7f5feb82b3f34c252d577aec10b338828f207de2924
 title: Recorded log flushes to culprit_demo's log averaged 20 ms
 summary: Flushes to culprit_demo's log took 20 ms on average across 20K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 20 ms per flush
@@ -2295,7 +2294,7 @@ fn slow_storage_on_postgres_and_mysql() {
     findings.extend(slow_storage_findings(&s));
     says(
         &findings,
-        r#"id: slow-storage:29c8f2b507b914764eea66bd3644a92b78733ab9d8c057879df4b95c07d53e93
+        r#"id: slow-storage:bcc9cd4e9ec273c4c234d6c62b597f8449daf49b15da046c64f83870e31e3028
 title: Recorded reads from table and index files averaged 30 ms
 summary: Reads from table and index files took 30 ms on average across 5.0K reads (this database, since Oct 1). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2307,7 +2306,7 @@ fix: Compare recent operations with the volume’s IOPS and throughput limits an
 verify: Compare two readings after the change with the same source and reset period: divide the additional read time by the additional operation count. Measure during representative load; the cumulative average includes older operations.
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 
-id: slow-storage:54ba22a27cea4d14f0903da2f19720e93f3d805d9fa11925d867849a87af6ab2
+id: slow-storage:6616205167519df730d3b9dea72eb416648ff460074a03a05649ad2605bffdd1
 title: Recorded reads from temporary tables averaged 30 ms
 summary: Reads from temporary tables took 30 ms on average across 5.0K reads (whole server, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2320,7 +2319,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:a76b9ab3476469bcc6f20ed171788f43a27657c7d9dd4f252fe1ee90a7cebf35
+id: slow-storage:8167f31d7acfc73263f0c842cb46940e2ebff8e17d8180bc6266f22d9bef1b92
 title: Recorded log writes to WAL averaged 30 ms
 summary: Writes to WAL took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2332,7 +2331,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:3a0d159dcb8a5057b87f9e234c4c4c498fcd48ad377740d212028c4de5e12bea
+id: slow-storage:539c83dd5c925fa5d7aee2c631f299784abbe4a60bd87edce6a131449ee74739
 title: Recorded reads from ./shop/orders.ibd averaged 30 ms
 summary: Reads from ./shop/orders.ibd took 30 ms on average across 5.0K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2345,7 +2344,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:d7cd8dfbc4e1a089465b0305aad20211c7173d1e0068e5600e8e90894c53202b
+id: slow-storage:46f2d55c80c09de0d201d06d7662f19b31956b251db0eceeac32465895e4da8b
 title: Recorded reads from temporary files averaged 30 ms
 summary: Reads from temporary files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2358,7 +2357,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:79b678f55b5f3cb0826c2aac6ce111cad20645c54f1247e3acf34cf7dce2ea39
+id: slow-storage:d9d6888357a3beb437df252d98f2851af01332d41457e4dfdcf946aad21cfcac
 title: Recorded log writes to the log files averaged 30 ms
 summary: Writes to the log files took 30 ms on average across 10K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -2397,7 +2396,7 @@ fn slow_storage_of_several_files_on_mysql() {
     );
     says(
         &slow_storage_findings(&s),
-        r#"id: slow-storage:a733e54f36acda5530f71922646fa0ebfbe56d16ee646ba837bfc6a247383dce
+        r#"id: slow-storage:8229c3c8a1c4541f18b0f51db295ac1ea691f410197d4e171ef21e6da263457d
 title: Recorded reads from data files averaged 30 ms
 summary: Reads from data files took 30 ms on average across 10K reads (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per read
@@ -2410,7 +2409,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:c8412e2989b31e82a1bc3682ce271792fd87a8bb9a6a6da3e86db3675df74123
+id: slow-storage:996434b87bf0d265f294a471b894198f5b977158881493e84c1da8e0a206ee2d
 title: Recorded log flushes to ./binlog.000001 averaged 30 ms
 summary: Flushes to ./binlog.000001 took 30 ms on average across 5.0K flushes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per flush
@@ -2422,7 +2421,7 @@ verify: Compare two readings after the change with the same source and reset per
 caveat: Historical averages: a slow hour long ago still counts, and a later scan does not isolate new operations without comparing counter differences.
 caveat: Historical file statistics do not establish that this database's queries are slow now; check the stated source scope and measure recent operations alongside query waits.
 
-id: slow-storage:5dc25764ea2191471e9223575487fa6e376a7e42ab0df6907c5bac378b1b74ee
+id: slow-storage:f60309136fd17db2bac68b5fcb06c9827bd63ff5fee59a8a22478acb7df2621e
 title: Recorded log writes to ./undo_001 averaged 30 ms
 summary: Writes to ./undo_001 took 30 ms on average across 5.0K writes (recorded file statistics, over an unknown statistics period). These are storage-interface timings and may include cache-served work. Compare recent operations with query waits before attributing a delay to storage; this historical average does not establish a current bottleneck or commit delay.
 impact: 30 ms per write
@@ -3429,33 +3428,6 @@ fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
         assert_eq!(shared.id, identity);
         assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
     }
-
-    let mut forged = finding.clone();
-    forged.subject.kind = SubjectKind::Table;
-    forged.facts.table = Some(name.into());
-    let roster = culprit_portable_roster::builtin_subset(&[
-        culprit_portable_roster::engine_ids::POSTGRES,
-        culprit_portable_roster::engine_ids::MYSQL,
-    ])
-    .unwrap();
-    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let shared = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
-    assert_eq!(shared.subject.name, "…");
-    assert_eq!(shared.facts.table.as_deref(), Some("…"));
-    assert_eq!(shared.facts.catalog_refs.as_slice(), std::slice::from_ref(&link));
-    assert_eq!(shared.id, identity);
-
-    snapshot.tables.push({
-        let mut derived_table = snapshot.tables[0].clone();
-        derived_table.base.schema = "public".into();
-        derived_table.base.name = r#"order_numbers "quoted-identifier""#.into();
-        derived_table
-    });
-    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let corroborated = culprit_core::redact::redact_finding_in(&forged, &checked).unwrap();
-    assert_eq!(corroborated.subject.name, name);
-    assert_eq!(corroborated.facts.table.as_deref(), Some(name));
-    assert_eq!(corroborated.facts.catalog_refs, [link]);
 }
 
 #[test]

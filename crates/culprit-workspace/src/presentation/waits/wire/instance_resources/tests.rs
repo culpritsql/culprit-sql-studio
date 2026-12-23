@@ -250,7 +250,7 @@ fn compact_cpu_populations_bound_fields_and_hide_manifest_and_native_owner_from_
 }
 
 #[test]
-fn redacted_instance_resources_withholds_free_text_and_masks_observation_ids_while_keeping_counts() {
+fn shared_instance_resources_withhold_free_text_and_keep_ids_and_counts() {
     let mut report = report();
     let schedulers = report.schedulers.as_mut().unwrap();
     schedulers.source_reason = Some("CANARY_SCHED_REASON".into());
@@ -262,7 +262,8 @@ fn redacted_instance_resources_withholds_free_text_and_masks_observation_ids_whi
     assert_eq!(schedulers["entries"][0]["fields"][0]["value"], "9007199254740993");
     assert!(schedulers["entries"][0]["fields"][0]["explanation"].is_null());
     let encoded = value.to_string();
-    for secret in ["CANARY_SCHED_REASON", "canary-sched-obs-key", "CANARY_FIELD_EXPLANATION"] {
+    assert!(encoded.contains("canary-sched-obs-key"));
+    for secret in ["CANARY_SCHED_REASON", "CANARY_FIELD_EXPLANATION"] {
         assert!(!encoded.contains(secret), "redacted instance_resources leaked `{secret}`");
     }
 }

@@ -251,7 +251,6 @@ impl ClickHousePartEvent {
 
 impl ClickHouseExecution {
     pub(super) fn redact_for_sharing(&mut self, lookup: &StampLookup<'_>) {
-        self.endpoint = None;
         for table in &mut self.tables {
             project_relation(table, &self.focus.database, lookup);
         }

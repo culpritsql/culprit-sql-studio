@@ -186,12 +186,12 @@ pub use profile::*;
 pub use provenance::ComponentVersion;
 pub use redaction_token::{
     REDACTED_PLACEHOLDER, RedactionStamps, RedactionToken, SensitiveKind, SensitiveValue, StampLookup,
-    shareable_stamped_name, shared_sensitive_label,
+    shared_sensitive_label,
 };
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
-pub use secret::{Secret, ZeroizeOnDrop, Zeroizing};
+pub use secret::{Secret, ZeroizeOnDrop, Zeroizing, carries_secret};
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
 #[cfg(not(culprit_browser_catalog))]

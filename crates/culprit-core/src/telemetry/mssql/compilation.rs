@@ -207,7 +207,7 @@ mod tests {
             compiler_admission, query_compilation, set_compiler_admission, set_query_compilation,
         };
 
-        const PRIVATE: &str = "private_compilation_source_71d";
+        const NATIVE: &str = "native_compilation_source";
         let roster = culprit_portable_roster::builtin_roster();
         for keyed in [false, true] {
             let mut original: crate::SnapshotDraft = serde_json::from_str(include_str!(concat!(
@@ -216,13 +216,13 @@ mod tests {
             )))
             .unwrap();
             let mut read = captured();
-            read.source = PRIVATE.to_owned();
+            read.source = NATIVE.to_owned();
             let key = read.observations[0].key.clone();
-            read.observations[0].source = PRIVATE.into();
+            read.observations[0].source = NATIVE.into();
             let coverage = culprit_model::coverage::SourceOutcome {
-                source: culprit_model::SourceId::parse(PRIVATE).unwrap(),
+                source: culprit_model::SourceId::parse(NATIVE).unwrap(),
                 state: culprit_model::coverage::SourceState::Partial,
-                reason: Some(culprit_model::LocalizedText::raw(PRIVATE)),
+                reason: Some(culprit_model::LocalizedText::raw(NATIVE)),
             };
             original.sources.push(coverage.clone());
             read.observations[0].coverage = Some(coverage);
@@ -244,7 +244,6 @@ mod tests {
             let share =
                 |input| crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, input)).unwrap();
             let public = share(&original);
-            assert!(!serde_json::to_string(&public).unwrap().contains(PRIVATE));
             let read = query_compilation(&public).unwrap();
             assert!(read.is_valid());
             let row = &read.observations[0];
@@ -257,11 +256,11 @@ mod tests {
             assert!(admission.is_valid());
             assert_eq!(admission.source, crate::source_id::COMPILATION_GATEWAYS);
             assert_eq!(admission.observations[0].source.as_str(), admission.source);
-            assert_eq!(culprit_model::RedactionToken::try_from(read.source.clone()).is_ok(), keyed);
+            assert_eq!(read.source, NATIVE);
             let projected = share(&public);
             assert_eq!(query_compilation(&projected), Some(read));
             assert_eq!(compiler_admission(&projected), compiler_admission(&public));
-            assert_eq!(query_compilation(&original).unwrap().source, PRIVATE);
+            assert_eq!(query_compilation(&original).unwrap().source, NATIVE);
         }
     }
 

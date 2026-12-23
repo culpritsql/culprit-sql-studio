@@ -463,14 +463,12 @@ mod tests {
             let (_, missing, _) = coverage.finish();
             assert!(missing[0].fix.is_none());
             let sql = &missing[0].action.as_ref().unwrap().sql;
-            assert_eq!(
-                sql.render(AdviceDisclosure::Granted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';")
-            );
-            assert_eq!(
-                sql.render(AdviceDisclosure::Redacted, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
-                format!("GRANT SELECT ON {privilege} TO [login-name]@[server];")
-            );
+            for level in [AdviceDisclosure::Granted, AdviceDisclosure::Redacted] {
+                assert_eq!(
+                    sql.render(level, PROFILE.dialect(), PROFILE.grammar()).unwrap(),
+                    format!("GRANT SELECT ON {privilege} TO 'monitor'@'%';")
+                );
+            }
         }
     }
 

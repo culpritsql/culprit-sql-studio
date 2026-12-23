@@ -5,13 +5,12 @@ use crate::telemetry::NativeDataset;
 use crate::telemetry::{
     CollectionDescription, SnapshotDataset, SourceObservation, StateSnapshotDescription, WaitCounterSnapshot,
 };
+use culprit_model::StampLookup;
 use culprit_model::coverage::{SourceOutcome, SourceState};
 use culprit_model::time::ResetMarker;
-use culprit_model::{RedactionStamps, RedactionToken, SensitiveKind, StampLookup};
 use culprit_model::{coverage::StateSourceCoverage, time::SourceContinuity};
 use culprit_mssql_portable::capture::MssqlDataset;
 use culprit_protocol::{ObservationReadContext, SourcePartition, wait_semantics::WaitCounterObservation};
-use std::collections::BTreeMap;
 
 fn read() -> Box<WaitCounterSnapshot> {
     let row = WaitCounterObservation {
@@ -38,7 +37,7 @@ fn read() -> Box<WaitCounterSnapshot> {
 }
 
 #[test]
-fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_masking_private_labels() {
+fn shared_wait_counters_keep_their_names_counts_and_missing_parts() {
     let mut original = read();
     let row = WaitCounterObservation {
         source: crate::source_id::WAITS.into(),
@@ -75,8 +74,8 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     assert_eq!(shared.sources[1].records, 2);
     assert!(!shared.read_complete);
     let encoded = serde_json::to_string(&shared).unwrap();
-    for canary in ["private-source-canary", "private-wait-canary", "private-reset-canary"] {
-        assert!(!encoded.contains(canary));
+    for name in ["private-source-canary", "private-wait-canary"] {
+        assert!(encoded.contains(name), "{name}");
     }
     assert!(encoded.contains("9007199254740993"));
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
@@ -97,65 +96,41 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
 }
 
 #[test]
-fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_gap() {
+fn an_invalid_wait_read_is_withheld_with_a_stable_explicit_gap() {
     let roster = culprit_portable_roster::builtin_roster();
-    for case in ["invalid", "collision"] {
-        let mut read = read();
-        let mut colliding_stamps = None;
-        if case == "invalid" {
-            read.observations[0].wait_type.clear();
-        } else {
-            let mut another = read.observations[0].clone();
-            another.wait_type = "private-wait-canary-second".into();
-            read.observations.push(another);
-            read.sources[0].records = 2;
-            assert!(
-                crate::telemetry::checked_wait_counters(&read, &culprit_portable_roster::engine_ids::MSSQL).is_some()
-            );
-            let shared_token = RedactionToken::parse(&format!("redacted-{}", "e".repeat(64))).unwrap();
-            colliding_stamps = Some(RedactionStamps::from_entries(BTreeMap::from([
-                ((SensitiveKind::WaitType, "private-wait-canary".into()), shared_token.clone()),
-                ((SensitiveKind::WaitType, "private-wait-canary-second".into()), shared_token),
-            ])));
-        }
-        let mut snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
-        snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
-        // An unrelated surviving source must get the same label after this rejected read disappears.
-        snapshot.sources.push(SourceOutcome {
-            source: culprit_model::SourceId::parse("surviving-private-source").unwrap(),
-            state: SourceState::Empty,
-            reason: None,
-        });
-        if let Some(stamps) = colliding_stamps {
-            snapshot.redaction_stamps = Some(stamps);
-        } else {
-            crate::redact::stamp_snapshot_for_test(&mut snapshot);
-        }
-        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
-        assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
-        let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
-        assert_eq!(gap.state, SourceState::Unavailable);
-        assert_eq!(
-            gap.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
-            Some(culprit_model::message!("view.wait_counters.invalid"))
-        );
-        let encoded = serde_json::to_string(&shared).unwrap();
-        assert!(!encoded.contains("private-source-canary"));
-        assert!(!encoded.contains("private-reset-canary"));
-        assert!(!encoded.contains("surviving-private-source"));
-        assert_eq!(
-            serde_json::to_value(
-                crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
-            )
-            .unwrap(),
-            serde_json::to_value(&shared).unwrap()
-        );
-    }
+    let mut read = read();
+    read.observations[0].wait_type.clear();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.pressure.get_or_insert_with(Default::default).native.wait_counters = Some(read);
+    // An unrelated surviving source must get the same label after this rejected read disappears.
+    snapshot.sources.push(SourceOutcome {
+        source: culprit_model::SourceId::parse("surviving-private-source").unwrap(),
+        state: SourceState::Empty,
+        reason: None,
+    });
+    crate::redact::stamp_snapshot_for_test(&mut snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
+    assert!(shared.pressure.as_ref().unwrap().native.wait_counters.is_none());
+    let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
+    assert_eq!(gap.state, SourceState::Unavailable);
+    assert_eq!(
+        gap.reason.as_ref().and_then(culprit_model::LocalizedText::source).cloned(),
+        Some(culprit_model::message!("view.wait_counters.invalid"))
+    );
+    let encoded = serde_json::to_string(&shared).unwrap();
+    assert!(!encoded.contains("private-reset-canary"));
+    assert!(encoded.contains("surviving-private-source"));
+    assert_eq!(
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&shared).unwrap()
+    );
 }
 
 #[test]
-fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
+fn shared_waits_name_their_source_and_the_server_they_were_read_from() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = read();
@@ -192,9 +167,9 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
     assert!(crate::telemetry::checked_wait_counters(read, &culprit_portable_roster::engine_ids::MSSQL).is_some());
     assert!(shared.sources.iter().any(|source| *source.source == *read.sources[0].source));
     let encoded = serde_json::to_string(&shared).unwrap();
-    assert!(!encoded.contains("private-host-canary"));
-    assert!(!encoded.contains("private-incarnation-canary"));
-    assert!(!encoded.contains("private-source-canary"));
+    for name in ["private-host-canary", "private-incarnation-canary", "private-source-canary"] {
+        assert!(encoded.contains(name), "{name}");
+    }
 }
 
 #[test]

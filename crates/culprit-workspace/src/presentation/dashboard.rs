@@ -176,31 +176,7 @@ mod tests {
     use crate::fixture_admission::{admit_report, analyze_fixture, fixture_engine};
 
     #[test]
-    fn signal_rows_distinguish_public_metrics_from_private_replica_names_and_plugin_keys() {
-        use culprit_model::resources::signal_id::CONNECTIONS;
-        let ingress =
-            crate::redaction_ingress::RedactionIngress::from_test_secret(&culprit_model::Secret::from("75".repeat(32)))
-                .unwrap();
-        let masker = IdentityMasker::keyed(ingress);
-        let id = |tile, value: &str| {
-            let mut id = value.to_owned();
-            project_signal(tile, &mut id, &masker);
-            id
-        };
-        assert_eq!(id(TileKey::Health, CONNECTIONS), CONNECTIONS);
-        assert_eq!(id(TileKey::Connections, CONNECTIONS), CONNECTIONS);
-        assert_eq!(id(TileKey::Replication, CONNECTIONS), masker.mask(SensitiveKind::Replica, CONNECTIONS));
-        let unknown = "private_provider_key";
-        for key in [TileKey::Connections, TileKey::Health, TileKey::Storage, TileKey::Failures] {
-            assert_eq!(id(key, unknown), masker.mask(SensitiveKind::MetricName, unknown));
-        }
-        assert_eq!(id(TileKey::Storage, "file-row-1"), "file-row-1");
-        assert_eq!(id(TileKey::Storage, &"1".repeat(64)), "1".repeat(64));
-        assert_eq!(id(TileKey::Failures, "1"), "1");
-    }
-
-    #[test]
-    fn a_live_tile_uses_the_route_key_without_reissuing_a_detached_reports_links() {
+    fn a_live_tile_names_its_session_and_links_to_its_finding() {
         let mut report =
             analyze_fixture(serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap());
         report.snapshot.redaction_stamps = None;
@@ -208,7 +184,7 @@ mod tests {
         let owner = fixture_engine(&dashboard.engine);
         let mut identities = DashboardIdentities::from_report(&report);
         identities.include_live_tile();
-        let (original, issued) = identities.finding_ids.iter().find(|(raw, public)| raw != public).unwrap();
+        let original = report.findings[0].id.to_string();
         let mut session = TileItem::new(ItemKind::Session, "private-session", "");
         session.finding_id = Some(original.clone());
         let mut live = dashboard.tiles[0].clone();
@@ -223,9 +199,9 @@ mod tests {
         let key = identities.publication_masker(|| Ok(IdentityMasker::keyed(ingress))).unwrap();
         project(&mut dashboard, owner, SqlDisclosure::redacted(owner), &key, &identities).unwrap();
         let item = &dashboard.tile(TileKey::Now).unwrap().items[0];
-        assert_eq!(item.id, key.mask(SensitiveKind::SessionId, "private-session"));
-        assert_eq!(item.finding_id.as_ref(), Some(issued));
-        assert_eq!(dashboard.database, culprit_model::REDACTED_PLACEHOLDER);
+        assert_eq!(item.id, "private-session");
+        assert_eq!(item.finding_id.as_ref(), Some(&original));
+        assert_eq!(dashboard.database, report.snapshot.server.database);
     }
 
     #[test]

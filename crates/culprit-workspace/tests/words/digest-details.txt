@@ -66,7 +66,7 @@
   ],
   "fix": {
     "summary": "Query Store counts the errors but doesn't keep them. Capture them for a while with an Extended Events session on error_reported for this database, read the ring buffer, then drop the session.",
-    "sql": "-- Capture errors raised in this database (one session for every failing statement: once is enough)\nIF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')\n    CREATE EVENT SESSION [culprit_errors] ON SERVER\n    ADD EVENT sqlserver.error_reported (\n      ACTION (sqlserver.client_app_name, sqlserver.sql_text)\n      WHERE severity >= 11 AND sqlserver.database_name = [database])\n    ADD TARGET package0.ring_buffer;\nIF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')\n    ALTER EVENT SESSION [culprit_errors] ON SERVER STATE = START;\n-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON SERVER;",
+    "sql": "-- Capture errors raised in this database (one session for every failing statement: once is enough)\nIF NOT EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'culprit_errors')\n    CREATE EVENT SESSION [culprit_errors] ON SERVER\n    ADD EVENT sqlserver.error_reported (\n      ACTION (sqlserver.client_app_name, sqlserver.sql_text)\n      WHERE severity >= 11 AND sqlserver.database_name = N'culprit_demo')\n    ADD TARGET package0.ring_buffer;\nIF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'culprit_errors')\n    ALTER EVENT SESSION [culprit_errors] ON SERVER STATE = START;\n-- Once it has caught what you need, stop and remove it: DROP EVENT SESSION [culprit_errors] ON SERVER;",
     "cost": null
   },
   "verify": [
@@ -383,7 +383,7 @@
 === pg-demo.report.json replica-lag:analytics_slot
 {
   "confidence": "high",
-  "summary": "The slot … has no active consumer in this observation. The reported value is a native WAL position distance; actual retained files, disk occupancy and expected use are not established. It is a physical slot: a standby or a backup tool streams WAL through it. The slot's configured WAL retention limit was not established. Check max_slot_wal_keep_size, actual disk headroom and consumer progress before changing retention.",
+  "summary": "The slot analytics_slot has no active consumer in this observation. The reported value is a native WAL position distance; actual retained files, disk occupancy and expected use are not established. It is a physical slot: a standby or a backup tool streams WAL through it. The slot's configured WAL retention limit was not established. Check max_slot_wal_keep_size, actual disk headroom and consumer progress before changing retention.",
   "metrics": [
     {
       "label": "WAL position distance",
@@ -433,7 +433,7 @@
   ],
   "fix": {
     "summary": "Another transaction holds the rows it needs for longer than innodb_lock_wait_timeout. Find what holds the locks while it waits (Live shows the blocking chain). Keep transactions short. The recent errors and their messages are in performance_schema.",
-    "sql": "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = [query-id] AND MYSQL_ERRNO <> 0;",
+    "sql": "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = '4515abd524a46f378b048f32e532cb1befdfd6c88178caeab12746b1f6c2b9c6' AND MYSQL_ERRNO <> 0;",
     "cost": null
   },
   "verify": [

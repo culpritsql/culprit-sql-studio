@@ -266,9 +266,9 @@ Unless you select `--no-redact`, Culprit replaces literals in statements and pre
 and masks parameter values. It follows the engine's quoting rules, keeps parameter markers such as
 `@P1` and `$1`, and can retain schema, table and column names. A SQL Server column reference such as
 `[demo].[shop].[orders].[customer_id]` becomes `….[shop].[orders].[customer_id]`.
-A shared finding keeps its title, summary, fix and measurements, and a value that isn't a known name becomes `…`.
-Treat retained identifiers as private to the intended reader. Shared analysis exports omit connection
-names, hosts and credentials. HTML exports include the CSS and SVG they need and use no scripts,
+A shared finding keeps its title, summary, fix and measurements, and a value from a query becomes `…`.
+Exports show the names of databases, tables, logins, applications and hosts, so share them only with
+readers who may know those names. They never include credentials. HTML exports include the CSS and SVG they need and use no scripts,
 external fonts or network requests. Editor CSV and JSON exports keep the loaded query values.
 
 MCP: `verify` (`connection`, optional `finding_ids`) and `export_finding` (`connection`, `finding_id`, `redact` default true) do the same for agents. `plan diff` results also carry `scenarios`: the conditions that differ (estimator version, parameter values, row estimates with stale statistics from the latest scan when the plans came from a connection, indexes, type conversions, parallelism, memory), each with a plain-language title and detail.

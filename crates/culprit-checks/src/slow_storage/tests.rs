@@ -1,16 +1,16 @@
 //! Which file timings are storage, and when they are enough to say that storage is slow.
-use super::{DECLARATION, SlowStorageDiagnosis, StorageEvidence};
+use super::{DECLARATION, SlowStorageDiagnosis};
 use culprit_check_kit::{
     evidence::requirements::assess_in,
     test_support::{ScanFixture, findings},
 };
 use culprit_model::{
-    FileKind, RedactionToken, Severity, StorageFileGrouping, Unit,
+    FileKind, RedactionToken, Severity, Unit,
     check_evidence::CheckEvidence,
     coverage::{SourceState, sources},
     engine_access::EngineAccess,
     finding::Finding,
-    resources::{FileIo, FileIoContext, FileReference, FileScope, FileWriteOperation, IoAccounting},
+    resources::{FileIo, FileIoContext, FileScope, FileWriteOperation, IoAccounting},
     t,
 };
 
@@ -371,51 +371,18 @@ fn a_queued_read_or_write_alone_names_governance() {
     assert!(!governed(None, None));
 }
 
-/// A saved finding is worded again only with the very files it was about, by their names or by their stand-ins.
-#[test]
-fn a_saved_finding_is_worded_again_with_its_own_files() {
-    let (one, two) = (file("one"), file("two"));
-    let scan = scan(vec![one.clone(), two.clone()]).admit();
-    let published = |files: &[FileIo], references: &[FileReference]| {
-        let evidence = StorageEvidence {
-            files,
-            database: "orders",
-            taken_at: ScanFixture::TAKEN_AT,
-            grouping: StorageFileGrouping::NamedFiles,
-            stamps: scan.file_stamps(),
-        };
-        evidence.published(references)
-    };
-    let both = [one.clone(), two.clone()];
-    let own = both.each_ref().map(FileIo::reference);
-    let (words, stand_ins) = published(&both, &own).unwrap();
-    assert!(!words.title.is_empty());
-    assert!(published(&both, &stand_ins).is_some(), "it was published before");
-    assert!(published(&both, &own[..1]).is_none());
-    assert!(published(&both, &[own[0].clone(), own[0].clone()]).is_none());
-    assert!(published(&both, &[own[1].clone(), own[1].clone()]).is_none());
-}
-
 /// The size of a request matters for reads in bulk. A log write has no such excuse.
 #[test]
-fn only_a_bulk_read_is_worded_again_with_its_size() {
+fn only_a_bulk_read_is_worded_with_its_size() {
     let sized = |kind: FileKind, kilobytes: f64| {
         let mut row = file("one");
         row.kind = kind;
+        (row.writes, row.write_ms) = (row.reads, row.read_ms);
         row.read_bytes = Some(row.reads * kilobytes * 1_024.0);
         row.write_bytes = Some(row.writes * kilobytes * 1_024.0);
-        let files = [row];
-        let scan = scan(files.to_vec()).admit();
-        let evidence = StorageEvidence {
-            files: &files,
-            database: "orders",
-            taken_at: ScanFixture::TAKEN_AT,
-            grouping: StorageFileGrouping::NamedFiles,
-            stamps: scan.file_stamps(),
-        };
-        let (words, _) = evidence.published(&[files[0].reference()]).unwrap();
+        let summary = slow_files(&scan(vec![row])).pop().unwrap().summary;
         let size = culprit_model::format::bytes(kilobytes * 1_024.0);
-        words.summary.contains(&t!("check.slow_storage.summary.bulk", size = size))
+        summary.contains(&t!("check.slow_storage.summary.bulk", size = size))
     };
     assert!(sized(FileKind::Data, 64.0));
     assert!(!sized(FileKind::Data, 63.0));

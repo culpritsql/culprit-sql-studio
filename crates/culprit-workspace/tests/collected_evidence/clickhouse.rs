@@ -71,17 +71,10 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     assert!(live.summary.contains("TOO_MANY_PARTS"));
     assert!(live.summary.contains("failed-insert-again"));
     assert!(live.summary.contains("node-a") && live.summary.contains("sales"));
-    let withheld = culprit_model::REDACTED_PLACEHOLDER;
-    let expected_summary =
-        live.summary.replace("node-a", withheld).replace("failed-insert-again", withheld).replace("sales", withheld);
-    assert_eq!(retained.finding.summary, expected_summary);
+    assert_eq!(retained.finding.summary, live.summary);
     assert_eq!(live.verify.len(), 1);
     assert!(live.verify[0].contains("node-a"));
-    assert_eq!(retained.finding.verify, [live.verify[0].replace("node-a", withheld)]);
-    let wire = serde_json::to_string(&retained.finding).unwrap();
-    for private in ["node-a", "failed-insert", "sales"] {
-        assert!(!wire.contains(private), "retained finding exposed {private}");
-    }
+    assert_eq!(retained.finding.verify, live.verify);
     let portable = portable.iter().find(|row| row.id == retained.finding.id).unwrap();
     assert_eq!(portable.summary, live.summary);
     assert_eq!(portable.title, live.title);
@@ -105,17 +98,10 @@ async fn retained_failed_insert_yields_an_actionable_finding_from_its_native_row
     let mechanism = message.render();
     assert!(mechanism.contains("TOO_MANY_PARTS"));
     assert!(message.is_translatable());
-    let wire = serde_json::to_string(message).unwrap();
-    let verification = explanation.verify.as_ref().unwrap().render();
-    for marker in ["node-a", "failed-insert", "sales"] {
-        assert!(!mechanism.contains(marker), "{mechanism}");
-        assert!(!verification.contains(marker), "{verification}");
-        assert!(!wire.contains(marker), "{wire}");
-    }
+    assert!(explanation.verify.as_ref().unwrap().render().contains("node-a"));
     let [context] = explanation.context_evidence.as_slice() else { panic!("one family from the same capture") };
     assert_eq!(context.reference.as_ref(), Some(&query.reference));
-    assert!(!context.label.contains(&query.identity.query_id), "{}", context.label);
-    assert!(context.label.contains(withheld), "{}", context.label);
+    assert!(context.label.contains(&query.identity.query_id), "{}", context.label);
     assert_eq!(context.capture, original.reference(position).unwrap().capture_ref());
     let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let refused = original_observation_in(&original, position, &excluded).err().unwrap();
@@ -146,14 +132,8 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
         let original_summary = point.summary();
         assert!(original_summary.contains(&pressure.request.query_id));
         assert!(original_summary.contains(&pressure.request.node));
-        let withheld = culprit_model::REDACTED_PLACEHOLDER;
-        let expected =
-            original_summary.replace(&pressure.request.query_id, withheld).replace(&pressure.request.node, withheld);
         assert!(finding.finding.summary.contains(pressure.event.native_name()));
-        assert_eq!(finding.finding.summary, expected);
-        let wire = serde_json::to_string(&finding.finding).unwrap();
-        assert!(!wire.contains(&pressure.request.query_id));
-        assert!(!wire.contains(&pressure.request.node));
+        assert_eq!(finding.finding.summary, original_summary);
         assert!(finding.finding.fix.is_some());
         verified += 1;
     }
@@ -161,7 +141,7 @@ async fn each_execution_pressure_finding_links_to_its_exact_archived_counter() {
 }
 
 #[tokio::test]
-async fn retained_clickhouse_object_findings_keep_their_evidence_without_private_labels() {
+async fn retained_clickhouse_object_findings_name_their_objects_and_hide_a_part() {
     let (mut source, mut records) = crate::capture_fixtures::clickhouse::clickhouse_incident_capture();
     let SourceObservation::Snapshot { snapshot: header, .. } = &mut source.observation else { panic!() };
     for point in [
@@ -201,46 +181,13 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     let diagnosis = synthesize(&capture);
     let original = capture.verified_original().unwrap();
-    let withheld = culprit_model::REDACTED_PLACEHOLDER;
     let mut verified = 0;
     for (position, stored) in original.records().iter().enumerate() {
         let Some(point) = stored.row().record.clickhouse_observation() else { continue };
-        let (table, private, expected) = match point {
-            ClickHouseObservation::ViewEvent(_) => (
-                "rollup",
-                "view-insert",
-                culprit_model::t!(
-                    "provider.clickhouse.view_summary",
-                    view = "….rollup",
-                    destination = "….daily",
-                    duration = culprit_model::format::duration(2.0),
-                    request = withheld,
-                    code = culprit_model::format::count(6.0)
-                ),
-            ),
-            ClickHouseObservation::Replica(_) => (
-                "orders",
-                "private-replica",
-                culprit_model::t!(
-                    "provider.clickhouse.replica_summary",
-                    node = withheld,
-                    table = "….orders",
-                    replica = withheld,
-                    tasks = culprit_model::format::count(11.0),
-                    lag = culprit_model::format::duration(540_000.0)
-                ),
-            ),
-            ClickHouseObservation::Mutation(_) => (
-                "events",
-                "private-mutation",
-                culprit_model::t!(
-                    "provider.clickhouse.table_summary",
-                    node = withheld,
-                    table = "events",
-                    database = withheld,
-                    record = withheld
-                ),
-            ),
+        let (table, names) = match point {
+            ClickHouseObservation::ViewEvent(_) => ("rollup", ["sales.daily", "view-insert"]),
+            ClickHouseObservation::Replica(_) => ("orders", ["node-a", "private-replica"]),
+            ClickHouseObservation::Mutation(_) => ("events", ["node-a", "private-mutation"]),
             _ => continue,
         };
         let reference = original.reference(position).unwrap();
@@ -249,14 +196,13 @@ async fn retained_clickhouse_object_findings_keep_their_evidence_without_private
             .iter()
             .find(|row| row.inputs.as_slice() == std::slice::from_ref(&reference))
             .expect("one supporting native observation");
-        let raw = point.summary();
-        assert!(raw.contains(private) && raw.contains("sales"));
-        assert_eq!(row.finding.summary, expected);
-        assert_eq!(row.finding.subject.name, format!("….{table}"));
-        let wire = serde_json::to_string(&row.finding).unwrap();
-        for marker in ["sales", "node-a", private, "private-part"] {
-            assert!(!wire.contains(marker), "retained object finding exposed {marker}");
+        assert_eq!(row.finding.summary, point.summary());
+        for name in names.into_iter().chain(["sales"]) {
+            assert!(row.finding.summary.contains(name), "{}", row.finding.summary);
         }
+        assert_eq!(row.finding.subject.name, format!("sales.{table}"));
+        // A part is named after the partition's value.
+        assert!(!serde_json::to_string(&row.finding).unwrap().contains("private-part"));
         verified += 1;
     }
     assert_eq!(verified, 3);

@@ -292,13 +292,6 @@ impl Message {
         }
     }
 
-    fn contains_measurement(&self) -> bool {
-        if let Self::Sequence { messages, .. } = self {
-            return messages.iter().any(Self::contains_measurement);
-        }
-        self.as_catalog().is_some_and(|(_, arguments)| arguments.values().any(MessageValue::contains_measurement))
-    }
-
     /// Mutably walk every leaf `Message::Text` and every non-message catalog argument recursively.
     pub(crate) fn visit_leaves_mut(&mut self, visit: &mut dyn FnMut(MessageLeafMut<'_>)) {
         self.visit_leaves_mut_inner(None, None, visit);
@@ -342,15 +335,6 @@ impl Message {
                 };
                 for (name, value) in arguments {
                     let role = list.unwrap_or(name);
-                    // Withhold the entire identity argument before descending. Replacing a
-                    // nested plural count with text would leave an invalid catalog recipe.
-                    if let Some(placeholder) = redact_placeholder
-                        && crate::redact::identity_kind_for_key(role).is_some()
-                        && value.contains_measurement()
-                    {
-                        *value = MessageValue::Text(placeholder.into());
-                        continue;
-                    }
                     match value {
                         MessageValue::Message(nested) => {
                             nested.visit_leaves_mut_inner(Some(role), redact_placeholder, visit)
@@ -383,21 +367,6 @@ impl Message {
 }
 
 impl MessageValue {
-    fn contains_measurement(&self) -> bool {
-        match self {
-            Self::Text(_) | Self::EngineError(_) | Self::Keyword(_) => false,
-            Self::Message(message) => message.contains_measurement(),
-            Self::Timestamp(_)
-            | Self::DateSpan { .. }
-            | Self::Digits(_)
-            | Self::Number(_)
-            | Self::Count(_)
-            | Self::Duration(_)
-            | Self::Bytes(_)
-            | Self::Percent(_) => true,
-        }
-    }
-
     /// Engine-supplied text that can be rendered verbatim only with a grant.
     pub fn private_engine_text(text: impl Into<String>) -> Self {
         Self::EngineError(text.into())

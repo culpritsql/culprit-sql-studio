@@ -1,7 +1,7 @@
 use super::*;
 use culprit_model::presentation::section::Section;
 use culprit_model::{
-    Environment, SensitiveKind,
+    Environment,
     error::{Error, FailureClass, HttpFailure, StorageCode},
     t,
 };
@@ -221,7 +221,7 @@ fn cli_report_publication_refuses_excluded_builtins_and_nested_progress_plans() 
 }
 
 #[test]
-fn cli_drift_and_advice_keep_their_owning_reports_public_ids() {
+fn cli_drift_names_both_databases_and_advice_links_to_the_findings_of_its_report() {
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());
     let fixture = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
@@ -230,20 +230,15 @@ fn cli_drift_and_advice_keep_their_owning_reports_public_ids() {
         original.snapshot.connection = name.to_owned();
         culprit_workspace::reports::save_for_connection(&ws, name, &original).unwrap();
         let source = ws.require_local_saved_report(name).unwrap();
-        let saved = source.report().unwrap().unwrap();
-        let db = source.identity_masker().unwrap().mask(SensitiveKind::DatabaseName, &saved.snapshot.server.database);
-        (saved, db)
+        source.report().unwrap().unwrap()
     };
-    let (left, left_id) = save("primary");
-    let (right, right_id) = save("staging");
-    assert_eq!(left.snapshot.server.database, right.snapshot.server.database);
-    assert_ne!(left_id, right_id);
+    let (left, right) = (save("primary"), save("staging"));
     let drift = culprit_workspace::drift_reports_in(&left, &right, ws.roster()).unwrap();
     let published =
         disclosure::drift(&drift, &IdentityMasker::for_report(&left), &IdentityMasker::for_report(&right), ws.roster())
             .unwrap();
-    assert_eq!(published.a.database, left_id);
-    assert_eq!(published.b.database, right_id);
+    assert_eq!(published.a.database, left.snapshot.server.database);
+    assert_eq!(published.b.database, right.snapshot.server.database);
 
     let selected = culprit_workspace::resolve_report(&left, ws.roster()).unwrap();
     let disclosed = disclosure::report(&selected).unwrap();
@@ -340,7 +335,7 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
 use culprit_workspace::fixture_admission::recorded::suspect_page_history_section as suspect_history;
 
 #[test]
-fn public_section_headers_withhold_the_original_database_address_and_preserve_the_admitted_source() {
+fn section_headers_name_the_database_and_the_admitted_source() {
     let scan: Report = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json"
@@ -356,13 +351,9 @@ fn public_section_headers_withhold_the_original_database_address_and_preserve_th
         ("/sections/0", &scan.sections.generic().next().unwrap().header),
         ("/job_section", &scan.sections.jobs().unwrap().header),
     ] {
-        let orig_database = serde_json::to_value(&header.provenance.database).unwrap();
-        assert_eq!(orig_database["location"]["host"], "agent.example");
-        assert!(output.pointer(&format!("{path}/header/provenance/database")).unwrap().is_null());
-    }
-    let serialized = serde_json::to_string(&golden).unwrap();
-    for leaked in ["culprit_demo", "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb", "original-agent-history", "agent.example"] {
-        assert!(!serialized.contains(leaked), "redacted section leaked `{leaked}`");
+        let database = serde_json::to_value(&header.provenance.database).unwrap();
+        assert_eq!(database["location"]["host"], "agent.example");
+        assert_eq!(output.pointer(&format!("{path}/header/provenance/database")), Some(&database));
     }
 }
 
@@ -394,7 +385,8 @@ fn compact_scan_history_stays_visible_without_an_event_finding_or_private_origin
             let value = shown["body"]["values"].as_array().unwrap().iter().find(|value| value["key"] == key).unwrap();
             assert_eq!(value["cell"], serde_json::to_value(history.value(key).unwrap()).unwrap());
         }
-        assert!(shown["header"]["provenance"]["database"].is_null());
+        let database = &history.header.provenance.database;
+        assert_eq!(shown["header"]["provenance"]["database"], serde_json::to_value(database).unwrap());
         for private in [
             "private-member",
             "private-process",
@@ -1059,11 +1051,17 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
     let md_out = markdown_report(&published);
     let text_out = culprit_workspace::presentation::native::scan_text(&published.sections, true).join("\n");
 
-    let canaries = [
-        "CANARY_TASK_SQL",
+    let names = [
         "canary-app-task",
         "canary-user-task",
         "canary-host-task.invalid",
+        "canary-baseline-host.invalid",
+        "canary-baseline-db",
+    ];
+    assert_eq!(names.into_iter().filter(|name| !json_out.contains(name)).collect::<Vec<_>>(), [""; 0]);
+    // Raw words and the evidence behind a report stay out.
+    let canaries = [
+        "CANARY_TASK_SQL",
         "CANARY_PAGE_INCIDENT_SQL",
         "canary-app-incident",
         "canary-user-incident",
@@ -1099,8 +1097,6 @@ fn report_disclosure_removes_sql_literals_client_pii_and_identities_across_opera
         "canary-maint-host.invalid",
         "canary-maint-relation",
         "canary-maint-index",
-        "canary-baseline-host.invalid",
-        "canary-baseline-db",
         "canary-evidence-host.invalid",
         "CANARY_EVIDENCE_SQL",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1208,9 +1204,6 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     assert_eq!(published_baselines.len(), 2);
     for baseline in published_baselines {
         assert!(baseline.redaction_stamps.is_none(), "baseline redaction_stamps must be stripped");
-        assert!(baseline.measurement.is_none(), "baseline measurement must be withheld");
-        assert!(baseline.scan.database.is_none(), "baseline scan.database must be withheld");
-        assert_eq!(baseline.scan.id.as_deref(), Some("…"), "baseline scan.id must be masked");
     }
 
     let raw_report_json = serde_json::to_string(&published).unwrap();
@@ -1221,30 +1214,11 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
 
-    let canaries = [
-        "canary-baseline-scan-id-1",
-        "canary-baseline-scan-id-2",
-        "canary-base-srv-db",
-        "canary-base-srv-host.invalid",
-        "14331",
-        "CANARY_BASE_INSTANCE",
-        "canary-base-incarnation",
-        "canary-meas-srv-db",
-        "canary-meas-srv-host.invalid",
-        "14332",
-        "CANARY_MEAS_INSTANCE",
-        "canary-meas-incarnation",
-        "canary-meas-file-db",
-        "/canary/private/baseline-path.mdf",
-        "canary-meas-source-server",
-        "canary-meas-source-file",
-        "canary-meas-pop-id",
-        "canary-meas-pop-qual",
-        "canary-meas-reset-gen",
-        "canary-stamp-cleartext-host.invalid",
-        "/canary/stamp-cleartext-file.mdf",
-        "redaction_stamps",
-    ];
+    for name in ["canary-baseline-scan-id-1", "canary-base-srv-db", "canary-base-srv-host.invalid"] {
+        assert!(raw_report_json.contains(name), "a shared report hides `{name}`");
+    }
+    // The stamps are bookkeeping of the saved report, which no reader needs.
+    let canaries = ["canary-stamp-cleartext-host.invalid", "/canary/stamp-cleartext-file.mdf", "redaction_stamps"];
     for (surface, body) in [
         ("report_json", &raw_report_json),
         ("cli_json", &cli_json),
@@ -1254,13 +1228,13 @@ fn redacted_report_strips_provenance_baseline_stamps_identities_measurement_and_
         ("export_html", &export_html),
     ] {
         for canary in canaries {
-            assert!(!body.contains(canary), "{surface} output leaked baseline canary `{canary}`");
+            assert!(!body.contains(canary), "{surface} output holds `{canary}`");
         }
     }
 }
 
 #[test]
-fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinement_ids() {
+fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
     use culprit_model::{
         Counter, FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, SensitiveKind,
         UtcInstant,
@@ -1403,9 +1377,8 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
 
     // Identity-free query finding ID stays unchanged.
     assert!(published.findings.iter().any(|f| f.id == query_finding_id.as_str()));
-    // The scan and its provenance have the same redacted identity.
     let sec = published.sections.generic().next().unwrap();
-    assert_ne!(published.snapshot.id, r.snapshot.id);
+    assert_eq!(published.snapshot.id, r.snapshot.id);
     assert_eq!(sec.header.provenance.scan_id.as_deref(), Some(published.snapshot.id.as_str()));
     // Exact count survives in section body.
     assert_eq!(sec.body.values[1].cell, SectionCell::Counter { value: Counter::new(42) });
@@ -1414,7 +1387,7 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
     let raw_json = serde_json::to_string(&published).unwrap();
     let cli_json = serde_json::to_string(&report_json(&published, None)).unwrap();
     let cli_md = markdown_report(&published);
-    // The name of a schema, a table, an index or a column is public where a typed field holds it.
+    // A name is shown where a typed field holds it. Words without a type stay hidden.
     for name in [
         "canary_schema",
         "canary_orders",
@@ -1422,28 +1395,27 @@ fn redacted_report_masks_generic_sections_finding_identities_facts_and_refinemen
         "canary_hist_col",
         "canary_idx_key",
         "canary_covered_col",
+        "/canary/private/storage/orders.mdf",
+        "canary_storage_db",
+        "canary_cleanup_slot",
+        "canary_retention_key",
+        "ix_old",
+        "canary-non-timestamp-scan-id",
+        "canary_section_db",
+        "canary_entry_table",
     ] {
         assert!(raw_json.contains(name), "{name}");
     }
     for (surface, body) in [("report_json", &raw_json), ("cli_json", &cli_json), ("cli_md", &cli_md)] {
         for canary in [
-            "canary_col",
-            "/canary/private/storage/orders.mdf",
-            "canary_storage_db",
-            "canary_cleanup_slot",
-            "canary_retention_key",
-            "ix_old",
-            "canary-non-timestamp-scan-id",
             "CANARY_UNCATALOGED_SECTION_TITLE",
             "CANARY_SECTION_REASON_TEXT",
             "CANARY_SECTION_LIMITATION",
             "CANARY_SECTION_SUMMARY",
             "CANARY_DB_LABEL",
-            "canary_section_db",
             "CANARY_ENTRY_TITLE",
             "CANARY_ENTRY_EXPLANATION",
             "CANARY_ENTRY_VAL_LABEL",
-            "canary_entry_table",
             "CANARY_ENTRY_INVESTIGATION",
             "CANARY_ENTRY_VERIFICATION",
             "CANARY_COL_LABEL",
@@ -1864,8 +1836,68 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
     let export_md = report_markdown_in(&admitted, &export_opts).unwrap();
     let export_html = report_html_in(&admitted, &export_opts).unwrap();
 
+    let names = [
+        "canary-ts-obs-key",
+        "canary_ts_session",
+        "canary_ts_request",
+        "canary_ts_ecid",
+        "canary-ts-act-sess",
+        "canary-ts-act-gen",
+        "canary-ts-act-req",
+        "canary-ts-act-req-gen",
+        "canary-pw-obs-key",
+        "canary-pw-sess",
+        "canary-pw-sess-gen",
+        "canary-pw-tx",
+        "0xCANARY_TASK_ADDR",
+        "canary-pw-resource-id",
+        "canary-pw-resource-qual",
+        "canary-pw-ctx-sess",
+        "canary-pw-ctx-gen",
+        "canary-pw-ctx-stmt",
+        "canary-pw-ctx-handle",
+        "canary-qc-obs-key",
+        "canary-qc-query-id",
+        "canary-qc-qualifier",
+        "canary-qc-template-id",
+        "canary-psr-template-id",
+        "canary-psr-source",
+    ];
+    assert_eq!(names.into_iter().filter(|name| !raw_json.contains(name)).collect::<Vec<_>>(), [""; 0]);
+    // A shared copy makes its own summary, and leaves out the evidence behind a report.
+    let withdrawn = [
+        "canary_note_schema",
+        "canary_note_table",
+        "ix_canary_note_index",
+        "canary_fk_schema",
+        "canary_fk_table",
+        "fk_canary_secret_ref",
+        "canary_ddl_schema",
+        "canary_ddl_table",
+        "canary_ddl_database",
+        "canary_usage_schema",
+        "canary_usage_table",
+        "ix_canary_usage",
+        "canary-pw-owner-sess",
+        "canary-pw-owner-gen",
+        "canary-pw-ctx-scope",
+        "canary-qc-def-scope",
+        "canary-psr-frag-obs",
+        "canary-psr-frag-scope",
+        "canary-psr-frag-key",
+        "canary-psr-frag-native",
+        "canary-psr-qlabel",
+        "canary-psr-plabel",
+        "canary-psr-plan-id",
+        "canary-psr-qid",
+        "canary-psr-qqual",
+        "canary-psr-pqual",
+        "canary-psr-nfrag-id",
+        "canary-psr-nfrag-q",
+        "canary-psr-nfrags",
+        "canary-psr-def-scope",
+    ];
     let canaries = [
-        "canary-snap-stamp.invalid",
         "CANARY_QUERY_PARAM_SECRET",
         "CANARY_COMPILED_PLAN_PARAM",
         "CANARY_COL_DEFAULT_SECRET",
@@ -1879,36 +1911,16 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "CANARY_COST_OVER",
         "CANARY_COST_TOTALS",
         "CANARY_COST_ACTIVITY_OVER",
-        "canary_note_schema",
-        "canary_note_table",
-        "ix_canary_note_index",
         "CANARY_INDEX_NOTE_TEXT",
         "CANARY_INDEX_COUNTING_PERIOD",
-        "canary_fk_schema",
-        "canary_fk_table",
-        "fk_canary_secret_ref",
-        "canary_ddl_schema",
-        "canary_ddl_table",
-        "canary_ddl_database",
         "CANARY_DDL_TEXT_SECRET",
         "CANARY_DDL_ITEM_SECRET",
         "CANARY_DDL_ITEM_NOTE",
-        "canary_usage_schema",
-        "canary_usage_table",
-        "ix_canary_usage",
         "CANARY_ASSESSMENT_REASON",
         "CANARY_TS_SOURCE_REASON",
         "CANARY_TS_TITLE",
         "CANARY_TS_SUMMARY",
         "CANARY_TS_LIMITATION",
-        "canary-ts-obs-key",
-        "canary_ts_session",
-        "canary_ts_request",
-        "canary_ts_ecid",
-        "canary-ts-act-sess",
-        "canary-ts-act-gen",
-        "canary-ts-act-req",
-        "canary-ts-act-req-gen",
         "CANARY_TS_STMT",
         "CANARY_TS_ENTRY_TITLE",
         "CANARY_TS_ENTRY_EXPL",
@@ -1918,20 +1930,6 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "CANARY_PW_TITLE",
         "CANARY_PW_SUMMARY",
         "CANARY_PW_LIMITATION",
-        "canary-pw-obs-key",
-        "canary-pw-sess",
-        "canary-pw-sess-gen",
-        "canary-pw-tx",
-        "0xCANARY_TASK_ADDR",
-        "canary-pw-resource-id",
-        "canary-pw-resource-qual",
-        "canary-pw-owner-sess",
-        "canary-pw-owner-gen",
-        "canary-pw-ctx-sess",
-        "canary-pw-ctx-gen",
-        "canary-pw-ctx-stmt",
-        "canary-pw-ctx-handle",
-        "canary-pw-ctx-scope",
         "CANARY_PW_CTX_STATE",
         "CANARY_PW_CTX_COMMAND",
         "CANARY_PW_ENTRY_TITLE",
@@ -1942,41 +1940,22 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "CANARY_QC_TITLE",
         "CANARY_QC_SUMMARY",
         "CANARY_QC_LIMITATION",
-        "canary-qc-obs-key",
-        "canary-qc-query-id",
-        "canary-qc-qualifier",
         "CANARY_QC_ENTRY_TITLE",
         "CANARY_QC_ENTRY_EXPL",
         "CANARY_QC_METRIC_LABEL",
         "CANARY_QC_METRIC_TEXT",
         "CANARY_QC_ENTRY_INV",
         "CANARY_QC_ENTRY_VERIFY",
-        "canary-qc-def-scope",
-        "canary-qc-template-id",
         "CANARY_QC_PREVIEW_SQL",
         "CANARY_QC_UNAVAIL_EXPL",
         "CANARY_QC_STMT_EXPL",
         "CANARY_QC_CMP_TITLE",
         "CANARY_QC_CMP_SUMMARY",
-        "canary-psr-source",
         "CANARY_PSR_SOURCE_REASON",
         "CANARY_PSR_TITLE",
         "CANARY_PSR_SUMMARY",
         "CANARY_PSR_LIMITATION",
-        "canary-psr-frag-obs",
-        "canary-psr-frag-scope",
-        "canary-psr-frag-key",
-        "canary-psr-frag-native",
         "CANARY_PSR_FRAG_TITLE",
-        "canary-psr-qlabel",
-        "canary-psr-plabel",
-        "canary-psr-plan-id",
-        "canary-psr-qid",
-        "canary-psr-qqual",
-        "canary-psr-pqual",
-        "canary-psr-nfrag-id",
-        "canary-psr-nfrag-q",
-        "canary-psr-nfrags",
         "CANARY_PSR_EXEC_TYPE",
         "CANARY_PSR_EXECUTIONS",
         "CANARY_PSR_ENTRY_TITLE",
@@ -1986,11 +1965,10 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         "CANARY_PSR_ENTRY_LIMIT",
         "CANARY_PSR_ENTRY_INV",
         "CANARY_PSR_ENTRY_VERIFY",
-        "canary-psr-def-scope",
-        "canary-psr-template-id",
         "CANARY_PSR_PREVIEW_SQL",
         "CANARY_PSR_UNAVAIL_EXPL",
         "CANARY_PSR_STMT_EXPL",
+        "canary-snap-stamp.invalid",
     ];
     for (surface, body) in [
         ("report_json", &raw_json),
@@ -2000,9 +1978,8 @@ fn redacted_report_masks_summary_identities_nested_operational_fields_and_snapsh
         ("export_md", &export_md),
         ("export_html", &export_html),
     ] {
-        for canary in canaries {
-            assert!(!body.contains(canary), "{surface} leaked `{canary}`");
-        }
+        let leaked: Vec<_> = canaries.iter().chain(&withdrawn).filter(|canary| body.contains(**canary)).collect();
+        assert!(leaked.is_empty(), "{surface} holds {leaked:?}");
     }
 }
 
@@ -2056,7 +2033,7 @@ fn cli_import_review_renders_not_imported_options_counts_and_skipped_notices_wit
 }
 
 #[test]
-fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds_banners_and_database() {
+fn a_shared_drift_names_its_databases_says_its_own_sentences_and_withholds_banners() {
     use culprit_model::Environment;
     use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
@@ -2121,17 +2098,11 @@ fn drift_disclosure_sanitizes_identifiers_renders_catalog_messages_and_withholds
     let projected =
         disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
-    for canary in [
-        "canary_secret_db_a",
-        "canary_secret_db_b",
-        "CANARY_BANNER_HOST_A",
-        "POISONED_DRIFT_SUMMARY_CANARY",
-        "secret_non_ident_canary",
-    ] {
+    assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_secret_db_a", "canary_secret_db_b"]);
+    for canary in ["raw title", "CANARY_BANNER_HOST_A", "POISONED_DRIFT_SUMMARY_CANARY", "secret_non_ident_canary"] {
         assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
     }
 
-    // Ordinary schema-qualified object names stay readable with database qualifier stripped.
     assert_eq!(projected.items[0].subject, "shop.orders.ix_orders_cust");
     assert_ne!(
         projected.items[0].title, projected.items[0].subject,
@@ -2195,9 +2166,9 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
     let projected =
         disclosure::drift(&drift, &IdentityMasker::unstamped(), &IdentityMasker::unstamped(), &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
+    assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_col_db_a", "canary_col_db_b"]);
     for canary in [
-        "canary_col_db_a",
-        "canary_col_db_b",
+        "raw column",
         "canary_col_val_a",
         "canary_setting_title",
         "canary_setting_val_a",
@@ -2215,7 +2186,7 @@ fn cli_drift_disclosure_covers_column_and_setting_items() {
 }
 
 #[test]
-fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
+fn cli_changes_json_shows_names_and_hides_values_and_untrusted_prose() {
     use culprit_core::ChangeEvent;
     use culprit_core::Changes;
     use culprit_model::changes::{Period, PeriodStats, PlanSwitch, QueryChange};
@@ -2283,12 +2254,11 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_portable_roster::engine_ids::MSSQL]).unwrap();
     let projected = diff::changes_json(&changes, &IdentityMasker::unstamped(), &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
+    let names = ["canary-pop-id", "canary_pop_db", "canary_secret_subject", "canary_admin_login", "ix_orders_secret"];
+    assert_eq!(names.into_iter().filter(|name| !serialized.contains(name)).collect::<Vec<_>>(), [""; 0]);
     for canary in [
-        "canary-pop-id",
-        "canary_pop_db",
         "CANARY_CHANGES_SUMMARY",
         "CANARY_CHANGES_SQL_SECRET",
-        "canary_db",
         "CANARY_PLAN_FROM_LABEL",
         "CANARY_PLAN_TO_LABEL",
         "CANARY_PLAN_SWITCH_WHAT",
@@ -2297,11 +2267,8 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
         "CANARY_EVENT_LINK_WHY",
         "CANARY_CHANGES_NOTE",
         "CANARY_PERIODS_FROM_SCANS",
-        "canary_secret_subject",
         "CANARY_EVENT_TITLE",
         "CANARY_EVENT_DETAIL",
-        "canary_admin_login",
-        "ix_orders_secret",
     ] {
         assert!(!serialized.contains(canary), "cli changes JSON leaked `{canary}`: {serialized}");
     }
@@ -2313,11 +2280,9 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());
     let source = ws.require_local_saved_report("primary").unwrap();
-    let masker = source.identity_masker().unwrap();
-    let keyed = diff::changes_json(&changes, &masker, ws.roster()).unwrap();
-    let event = masker.mask(SensitiveKind::NativeIdentity, &changes.events[0].id);
-    assert_eq!(keyed["events"][0]["id"], event);
-    assert_eq!(keyed["queries"][0]["context"][0]["event"], event);
+    let shared = diff::changes_json(&changes, &source.identity_masker().unwrap(), ws.roster()).unwrap();
+    assert_eq!(shared["events"][0]["id"], changes.events[0].id);
+    assert_eq!(shared["queries"][0]["context"][0]["event"], changes.events[0].id);
 
     let mut foreign = changes;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
@@ -2328,7 +2293,7 @@ fn cli_changes_json_redacts_sql_identities_and_untrusted_prose() {
 }
 
 #[test]
-fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context() {
+fn cli_query_progress_json_names_the_session_hides_the_statement_and_withholds_context() {
     use culprit_core::QueryProgress;
 
     let mut progress = QueryProgress::unobserved(
@@ -2396,23 +2361,15 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     let root = tempfile::tempdir().unwrap();
     let ws = saved_workspace(root.path());
     let source = ws.require_local_saved_report("primary").unwrap();
-    let masker = source.identity_masker().unwrap();
-    let keyed = views::query_progress_json(&progress, false, &masker, ws.roster()).unwrap();
     let next = views::query_progress_json(&progress, true, &source.identity_masker().unwrap(), ws.roster()).unwrap();
-    assert_eq!(keyed["session"], masker.mask(SensitiveKind::SessionId, &progress.session));
-    assert_eq!(keyed["session"], next["session"]);
-    assert_eq!(
-        keyed["request_key"],
-        masker.mask(SensitiveKind::NativeIdentity, progress.request_key.as_deref().unwrap())
-    );
+    assert_eq!(next["session"], progress.session);
+    assert_eq!(next["request_key"], *progress.request_key.as_ref().unwrap());
     assert!(next["plan"].is_null());
 
     let projected = views::query_progress_json(&progress, false, &IdentityMasker::unstamped(), ws.roster()).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     for canary in [
-        "canary-sess-99",
         "CANARY_PROGRESS_SQL_SECRET",
-        "canary-request-key-77",
         "CANARY_PROGRESS_NOTE",
         "CANARY_PSR_PROGRESS_TITLE",
         "CANARY_PSR_PROGRESS_SUMMARY",
@@ -2434,8 +2391,8 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
     assert!(projected["current_work"].is_null());
     assert!(projected["current_work_report"].is_null());
     assert!(projected["plan"]["raw"].is_null());
-    assert_ne!(projected["session"], "canary-sess-99");
-    assert_ne!(projected["request_key"], "canary-request-key-77");
+    assert_eq!(projected["session"], "canary-sess-99");
+    assert_eq!(projected["request_key"], "canary-request-key-77");
 
     let mut foreign = progress;
     foreign.engine = culprit_model::EngineId::from_static("unknown-engine");
@@ -2446,7 +2403,7 @@ fn cli_query_progress_json_redacts_statement_plan_session_and_withholds_context(
 }
 
 #[test]
-fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
+fn cli_index_advice_json_links_to_its_findings_and_hides_values_and_untrusted_prose() {
     use culprit_model::reports::advice::{
         AdviceQuery, CandidateSource, CleanupKind, IndexAdvice, IndexCandidate, IndexCleanup, MergedRequest,
         TableAdvice, TableAdviceKind,
@@ -2549,15 +2506,12 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
         "CANARY_ADVICE_QUERY_SECRET",
         "CANARY_WRITE_COST",
         "CANARY_VERIFY_STEP",
-        "canary_secret_finding_target",
         "CANARY_CLEANUP_REASON",
         "CANARY_CLEANUP_SQL",
         "CANARY_CLEANUP_CAVEAT",
-        "canary_secret_cleanup_target",
         "CANARY_TABLE_REASON",
         "CANARY_TABLE_SQL_SECRET",
         "CANARY_TABLE_QUERY_SECRET",
-        "canary_secret_table_target",
         "CANARY_ADVICE_NOTE",
     ] {
         assert!(!serialized.contains(canary), "cli index_advice JSON leaked `{canary}`: {serialized}");
@@ -2565,6 +2519,9 @@ fn cli_index_advice_json_redacts_sql_identifiers_prose_and_finding_ids() {
     assert_eq!(projected["candidates"][0]["db_time_share"], 0.25);
     assert_eq!(projected["candidates"][0]["schema"], culprit_model::REDACTED_PLACEHOLDER);
     assert_eq!(projected["candidates"][0]["table"], "orders");
+    assert_eq!(projected["candidates"][0]["finding_id"], "missing-index:canary_secret_finding_target");
+    assert_eq!(projected["cleanups"][0]["finding_id"], "unused-index:canary_secret_cleanup_target");
+    assert_eq!(projected["tables"][0]["finding_id"], "over-indexed:canary_secret_table_target");
     assert_eq!(projected["cleanups"][0]["size_bytes"], 4096.0);
     assert_eq!(projected["candidates"][0]["reason"], culprit_model::t!("engine.reporting.index.optimizer"));
     assert_eq!(projected["candidates"][0]["verify"][0], culprit_model::t!("view.advisor.plan_scan.verify_compare"));

@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 
 /// Each engine's demo, and a finding of it that names a query and (where the demo has one) a statement to run.
 const DEMOS: [(&str, &str, &str); 6] = [
-    ("mssql", "fixtures/mssql-demo.report.json", "missing-index:[redacted]-1"),
-    ("postgres", "fixtures/pg-demo.report.json", "filtered-scan:[redacted]-1"),
+    ("mssql", "fixtures/mssql-demo.report.json", "missing-index:shop.order_items(order_id)"),
+    ("postgres", "fixtures/pg-demo.report.json", "filtered-scan:public.orders(customer_id)"),
     ("mysql", "fixtures/mysql-demo.report.json", "failing-query:4515abd524a46f37"),
-    ("sqlite", "fixtures/sqlite-demo.report.json", "unindexed-fk:[redacted]-1"),
-    ("yugabyte", "fixtures/yugabyte-demo.report.json", "unindexed-fk:[redacted]"),
+    ("sqlite", "fixtures/sqlite-demo.report.json", "unindexed-fk:main.orders(customer_id)"),
+    ("yugabyte", "fixtures/yugabyte-demo.report.json", "unindexed-fk:public.orders(customer_id)"),
     ("clickhouse", "fixtures/clickhouse-demo.json", "heavy-query:18147323739976296011"),
 ];
 

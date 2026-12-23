@@ -155,7 +155,7 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
 }
 
 #[test]
-fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identities_idempotently() {
+fn a_shared_page_wait_names_the_instance_it_was_read_from() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original = super::demo_snapshot();
     let mut pages = snapshot();
@@ -170,22 +170,7 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
         &pages,
         "sharing never mutates native archive evidence"
     );
-    let original_target = pages.observations[0].target.as_ref().unwrap();
-    let shared_target = public.observations[0].target.as_ref().unwrap();
-    let PageTargetScope::SharedResource { context: before } = &original_target.scope else { panic!() };
-    let PageTargetScope::SharedResource { context: after } = &shared_target.scope else { panic!() };
-    assert_eq!(before.observed_from, after.observed_from);
-    assert_eq!(before.observed_until, after.observed_until);
-    assert_eq!(before.database_writable, after.database_writable);
-    assert_ne!(before.target, after.target);
-    assert_ne!(before.partition, after.partition);
-    assert!(shared_target.is_valid());
-    let encoded = serde_json::to_string(public).unwrap();
-    for canary in
-        ["native-machine", "native-instance", "native-process-epoch", "native-tempdb-guid", "native-tempdb-file"]
-    {
-        assert!(!encoded.contains(canary), "{canary}");
-    }
+    assert_eq!(public.observations[0].target, pages.observations[0].target);
     let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(crate::facts::mssql::page_waits(&twice), Some(public));
 }
@@ -255,7 +240,7 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
 }
 
 #[test]
-fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_authority_idempotently() {
+fn a_shared_primary_file_witness_keeps_its_facts() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut original = super::demo_snapshot();
     let mut pages = snapshot();
@@ -281,11 +266,8 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
         assert_eq!(target.database.qualifiers["database_created_without_offset"], "2026-11-13T09:00:00.0000000");
         assert!(target.is_valid());
     }
-    let encoded = serde_json::to_string(public).unwrap();
-    for canary in
-        ["native-machine", "native-instance", "native-process-epoch", "native-tempdb-guid", "native-tempdb-fork"]
-    {
-        assert!(!encoded.contains(canary), "{canary}");
+    for (row, original) in public.observations.iter().zip(&pages.observations) {
+        assert_eq!(row.target, original.target);
     }
     assert_eq!(
         crate::facts::mssql::page_waits(

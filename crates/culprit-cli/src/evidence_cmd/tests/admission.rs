@@ -781,9 +781,9 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                 for private in ["source", "capture", "capture_manifest_sha256", "recovery_manifest_sha256", "records"] {
                     assert!(projected["context"].get(private).is_none());
                 }
-                let entry = &projected["report"]["entries"][0];
-                assert_eq!(entry["observation_key"], culprit_model::REDACTED_PLACEHOLDER);
-                assert_eq!(entry["identity"]["qualifiers"]["query_hash"], culprit_model::REDACTED_PLACEHOLDER);
+                let (entry, own) = (&projected["report"]["entries"][0], &report.report.entries[0]);
+                assert_eq!(entry["observation_key"], own.observation_key);
+                assert_eq!(entry["identity"]["qualifiers"]["query_hash"], own.identity.qualifiers["query_hash"]);
                 saved
                     .for_source(full.roster(), original.source())
                     .emit(&projected, || native::collected_compilation(&report))

@@ -7,8 +7,7 @@ use culprit_protocol::CollectionTarget;
 use serde_json::{Value, json};
 
 use crate::presentation::local_capture::{
-    ENTRY_LIMIT, entry_reference as reference, entry_reference_with, focused_original, native_snapshot_with,
-    single_source_fact, summary,
+    ENTRY_LIMIT, entry_reference as reference, focused_original, native_snapshot_with, single_source_fact, summary,
 };
 
 pub(super) fn captured_with(
@@ -129,7 +128,7 @@ fn jobs(
                 .ok_or_else(|| DeliveryProblem::Integrity.error())?
                 .kind;
             Ok(json!({
-                "reference":entry_reference_with(analysis, raw_key, policy, masker),"job_id":row.job_id,"kind":kind,
+                "reference":reference(analysis, raw_key),"job_id":row.job_id,"kind":kind,
                 "state":row.state,"occurred_at":row.occurred_at,"entry":row.entry,"metrics":row.metrics,
             }))
         })

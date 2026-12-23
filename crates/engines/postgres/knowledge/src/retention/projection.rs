@@ -83,7 +83,6 @@ fn redact_holder(
     transaction_states: &[&str],
     project: &mut ProjectLabel<'_>,
 ) -> Result<()> {
-    holder.redact_context();
     holder.name = project(holder.holder.sensitive_kind(), &holder.name);
     holder.identity.id = project(Kind::NativeIdentity, &holder.identity.id);
     redact_qualifiers(&mut holder.identity.qualifiers, project)?;

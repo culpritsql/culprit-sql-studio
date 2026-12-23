@@ -40,7 +40,7 @@
           "cell": {
             "kind": "private",
             "identity": "database-name",
-            "value": "[redacted]"
+            "value": "culprit_demo"
           }
         },
         {

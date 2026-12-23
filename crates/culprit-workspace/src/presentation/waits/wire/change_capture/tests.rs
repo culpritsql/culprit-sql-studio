@@ -107,7 +107,7 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
 }
 
 #[test]
-fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keeping_bounds() {
+fn a_shared_change_capture_keeps_names_and_bounds_and_withholds_free_text() {
     let entry = ChangeCaptureEntry {
         source: "history".into(),
         observation_key: "private-original-reference".into(),
@@ -145,7 +145,9 @@ fn redacted_change_capture_masks_identities_and_withholds_free_text_while_keepin
     assert_eq!(value["entries"][0]["observed_at"], "2020-01-01T00:00:00Z");
     assert_eq!(value["entries"][0]["fields"][1]["value"], "42");
     let encoded = value.to_string();
-    for secret in ["secret_orders", "CANARY_CDC_TITLE", "CANARY_CDC_ERROR_TEXT", "private-original-reference"] {
+    assert!(encoded.contains("secret_orders"), "{encoded}");
+    // The key of the original row stays on the original, for every reader.
+    for secret in ["CANARY_CDC_TITLE", "CANARY_CDC_ERROR_TEXT", "private-original-reference"] {
         assert!(!encoded.contains(secret), "redacted change_capture leaked `{secret}`");
     }
 }

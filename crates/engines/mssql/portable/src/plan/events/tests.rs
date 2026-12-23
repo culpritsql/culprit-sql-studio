@@ -133,7 +133,7 @@ fn ssms_utf16_boms_share_the_existing_decoder_and_truncation_dtd_binary_and_malf
 }
 
 #[test]
-fn xe_xml_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
+fn a_key_lookup_deadlock_in_event_xml_names_its_database_in_the_fix() {
     let canary_db = "canary_xe_xml_secret_db";
     let xdl = KEY_LOOKUP_XDL.replace("currentdbname=\"shop\"", &format!("currentdbname=\"{canary_db}\""));
     let xml = event(
@@ -157,16 +157,12 @@ fn xe_xml_key_lookup_deadlock_redacts_fix_sql_and_clears_process_database() {
         .expect("key-lookup deadlock produces RCSI fix");
     let sql = rcsi.sql.as_ref().expect("RCSI fix carries AdviceSql");
     let expected_rcsi = format!(
-        "{}{}{}",
+        "{}[{canary_db}]{}",
         crate::advice_fragments::ALTER_DATABASE.as_str(),
-        culprit_model::SensitiveKind::DatabaseName.sql_placeholder(),
         crate::advice_fragments::SET_RCSI_WITH_ROLLBACK.as_str(),
     );
     for disclosure in [culprit_model::AdviceDisclosure::Granted, culprit_model::AdviceDisclosure::Redacted] {
         let rendered = sql.render(disclosure, crate::profile::PLAN.dialect, &crate::GRAMMAR).unwrap();
         assert_eq!(rendered, expected_rcsi);
-        assert!(!rendered.contains(canary_db), "rendered RCSI fix leaked canary db: {rendered}");
     }
-    let wire = serde_json::to_string(graph).unwrap();
-    assert!(!wire.contains(canary_db), "serialized XE XML deadlock leaked canary db: {wire}");
 }

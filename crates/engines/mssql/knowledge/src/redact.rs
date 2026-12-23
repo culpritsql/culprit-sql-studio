@@ -443,9 +443,9 @@ mod tests {
     }
 
     fn configured_log_rate_read() -> Box<ConfiguredLogRateRead> {
-        let secret = "credential-and-path-canary:/private/db/password";
-        let mut database = DatabaseIdentity::server(crate::ID, "app", "private-host-canary", 1433, None);
-        database.incarnation = Some(secret.into());
+        let incarnation = "2019-07-04T08:15:30.123";
+        let mut database = DatabaseIdentity::server(crate::ID, "app", "db.example", 1433, None);
+        database.incarnation = Some(incarnation.into());
         Box::new(ConfiguredLogRateRead {
             context: NativeReadContext {
                 target: database.into(),
@@ -458,7 +458,7 @@ mod tests {
             observation: Some(Box::new(ConfiguredLogRateLimits {
                 observed_at: Some(canonical_time("2020-01-01T12:00:00Z").unwrap()),
                 database_id: "7".into(),
-                database_incarnation: secret.into(),
+                database_incarnation: incarnation.into(),
                 workload_group_id: None,
                 workload_group_bytes_per_second: Some(Counter::new(9_007_199_254_740_993)),
                 resource_pool_bytes_per_second: Some(Counter::new(0)),
@@ -468,24 +468,15 @@ mod tests {
     }
 
     #[test]
-    fn sharing_keeps_exact_values_and_source_clocks_while_opaque_native_namespace_is_idempotent() {
+    fn a_shared_log_rate_keeps_its_database_its_values_and_its_clocks() {
         let original = configured_log_rate_read();
         assert!(original.is_valid_read(true));
         let stamps = stamps_for(|record| visit_configured_log_rates(&original, record));
-        let lookup = stamps.lookup();
-        let mut shared = original;
-        redact_configured_log_rates(&mut shared, &lookup).unwrap();
-        let text = serde_json::to_string(&shared).unwrap();
-        for secret in ["private-host-canary", "credential-and-path-canary", "/private/db/password"] {
-            assert!(!text.contains(secret));
+        let mut shared = original.clone();
+        for lookup in [stamps.lookup(), StampLookup::shared()] {
+            redact_configured_log_rates(&mut shared, &lookup).unwrap();
+            assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(&original).unwrap());
         }
-        assert!(text.contains("9007199254740993"));
-        assert_eq!(shared.observation.as_ref().unwrap().resource_pool_bytes_per_second, Some(Counter::new(0)));
-        assert_eq!(shared.context.observed_from, "2020-01-01T12:00:00Z");
-        let already_shared = RedactionStamps::shared();
-        let repeat = already_shared.lookup();
-        redact_configured_log_rates(&mut shared, &repeat).unwrap();
-        assert_eq!(serde_json::to_string(&shared).unwrap(), text);
     }
 
     #[test]
@@ -502,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn replication_samples_visit_and_redact_consistently() {
+    fn a_shared_replica_keeps_its_names_and_hides_a_password_in_an_address() {
         let mut ag = AvailabilityReplicaSample {
             group_id: "11111111-1111-1111-1111-111111111111".into(),
             group_database_id: "22222222-2222-2222-2222-222222222222".into(),
@@ -557,7 +548,7 @@ mod tests {
                 native_secondary_role_allow_connections: None,
                 seeding_mode: None,
                 native_seeding_mode: None,
-                endpoint_url: Some("TCP://private-node.invalid:5022".into()),
+                endpoint_url: Some("TCP://sync:pa55@node.invalid:5022".into()),
                 read_only_routing_url: Some("TCP://ro-node.invalid:1433".into()),
                 read_write_routing_url: Some("TCP://rw-node.invalid:1433".into()),
                 backup_priority: None,
@@ -578,21 +569,12 @@ mod tests {
             visit_availability_replica(&ag, visit);
             visit_geo_link(&geo, visit);
         });
+        let wire =
+            |ag: &AvailabilityReplicaSample, geo: &GeoReplicationSample| serde_json::to_string(&(ag, geo)).unwrap();
+        let expected = wire(&ag, &geo).replace("pa55", "…");
         redact_availability_replica(&mut ag, &stamps.lookup());
         redact_geo_link(&mut geo, &stamps.lookup());
-        assert_eq!(ag.database_name, geo.partner_database);
-        assert_eq!(ag.native_name, ag.group.as_ref().unwrap().primary_replica);
-        let wire = format!("{} {}", serde_json::to_string(&ag).unwrap(), serde_json::to_string(&geo).unwrap());
-        for secret in [
-            "private-db",
-            "private-ag",
-            "primary-node.invalid",
-            "ro-node.invalid",
-            "rw-node.invalid",
-            "partner.private.invalid",
-        ] {
-            assert!(!wire.contains(secret), "leaked {secret}");
-        }
+        assert_eq!(wire(&ag, &geo), expected);
     }
 
     #[test]

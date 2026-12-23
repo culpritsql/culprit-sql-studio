@@ -179,14 +179,7 @@ pub async fn cloud(ws: &Workspace, args: PeriodArgs, out: &Out) -> Result<u8> {
         request.hours = Some(24.0);
     }
     let source = ws.require_local_saved_report(&args.connection)?;
-    let owner = source.engine()?;
-    let mut signals = source.cloud(&request).await?;
-    let masker = source.identity_masker()?;
-    culprit_workspace::presentation::disclosure::cloud_signals(
-        &mut signals,
-        culprit_model::disclosure::SqlDisclosure::redacted(owner),
-        &masker,
-    );
+    let signals = source.cloud(&request).await?;
     if out.format() == Format::Json {
         out.value(&json!(signals));
         return Ok(0);

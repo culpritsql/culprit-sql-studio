@@ -6,7 +6,7 @@ use crate::{REDACTED_PLACEHOLDER, RedactionStamps, SensitiveKind, StampLookup};
 
 pub struct StorageIdentities<'a> {
     selected: &'a str,
-    stamps: Option<StampLookup<'a>>,
+    stamps: StampLookup<'a>,
 }
 
 impl<'a> StorageIdentities<'a> {
@@ -39,16 +39,11 @@ impl<'a> StorageIdentities<'a> {
     }
 
     pub fn new(selected: &'a str, stamps: Option<&'a RedactionStamps>) -> Self {
-        Self { selected, stamps: stamps.map(RedactionStamps::lookup) }
+        Self { selected, stamps: stamps.map_or_else(StampLookup::unstamped, RedactionStamps::lookup) }
     }
 
     pub fn key(&self, file: &FileReference) -> Option<String> {
-        let Some(stamps) = &self.stamps else {
-            // Embedders may supply an already projected reference. A name token
-            // alone cannot establish identity for a file with private context.
-            return file.custody_key();
-        };
-        file.clone().projected(Some(self.selected), stamps)?.key()
+        file.clone().projected(Some(self.selected), &self.stamps)?.key()
     }
 }
 
@@ -71,7 +66,7 @@ impl FileReference {
             complete &= masked != REDACTED_PLACEHOLDER;
             masked
         });
-        (complete && self.name_token.is_some()).then_some(ProjectedFile(self))
+        complete.then_some(ProjectedFile(self))
     }
 
     /// Share all private fields in the population together. A database's case
@@ -121,14 +116,6 @@ impl FileIo {
         let mut reference = self.reference();
         reference.redact_labels(Some(selected), mask);
         self.apply_labels(reference);
-    }
-
-    /// A finding can use only a complete projection bound to the original row.
-    pub fn projected(&self, selected: &str, stamps: &StampLookup<'_>) -> Option<Self> {
-        let ProjectedFile(reference) = self.reference().projected(Some(selected), stamps)?;
-        let mut row = self.clone();
-        row.apply_labels(reference);
-        Some(row)
     }
 
     fn apply_labels(&mut self, reference: FileReference) {

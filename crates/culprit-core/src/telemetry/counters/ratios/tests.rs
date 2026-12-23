@@ -162,15 +162,15 @@ fn malformed_duplicate_or_unbounded_declarations_fail_original_model_validation(
 }
 
 #[test]
-fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_labels_or_property_transcripts() {
+fn a_shared_ratio_keeps_its_inputs_and_names_and_hides_an_unknown_property() {
     let roster = culprit_portable_roster::builtin_roster();
     let mut point = sample();
-    point.identity.id = "private-cache-source-identity".into();
-    point.identity.qualifiers.insert("private-qualifier-key".into(), "private-native-endpoint".into());
-    point.properties.insert("private-property-key".into(), "private-password-transcript".into());
+    point.identity.id = "cache-source".into();
+    point.identity.qualifiers.insert("member".into(), "node-2".into());
+    point.properties.insert("unknown".into(), "customer-804512".into());
     for counter in &mut point.counters {
-        counter.native_object = "private-counter-object".into();
-        counter.native_instance = Some("private-cache-instance".into());
+        counter.native_object = "plan-cache".into();
+        counter.native_instance = Some("SQL Plans".into());
     }
     let mut snapshot: crate::SnapshotDraft =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -183,17 +183,10 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
     assert_eq!(sets[0].ratios[0].percent(&sets[0]).as_deref(), Some("99.99"));
     assert_eq!(sets[0].counters[0].value.integer(), Some(9_007_199_254_740_993));
     let json = serde_json::to_string(&sets).unwrap();
-    for private in [
-        "private-cache-source-identity",
-        "private-qualifier-key",
-        "private-native-endpoint",
-        "private-property-key",
-        "private-password-transcript",
-        "private-counter-object",
-        "private-cache-instance",
-    ] {
-        assert!(!json.contains(private), "{private}");
+    for name in ["cache-source", "node-2", "plan-cache", "SQL Plans"] {
+        assert!(json.contains(name), "{name}");
     }
+    assert!(!json.contains("804512"), "{json}");
     let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(sets).unwrap(),

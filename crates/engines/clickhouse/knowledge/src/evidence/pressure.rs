@@ -121,17 +121,17 @@ impl ClickHouseNodePressure {
         match self.metric {
             QuotaCpu => culprit_model::message!(
                 "provider.clickhouse.pressure.cpu.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 value = MessageValue::Percent(self.values.iter().copied().fold(f64::INFINITY, f64::min))
             ),
             MemoryHeadroom => culprit_model::message!(
                 "provider.clickhouse.pressure.memory.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 value = MessageValue::Percent(self.values.iter().copied().fold(0., f64::max))
             ),
             ReplicatedMergeQueue => culprit_model::message!(
                 "provider.clickhouse.pressure.merges.summary",
-                node = MessageValue::private_engine_text(&self.node),
+                node = self.node.as_str(),
                 earlier = MessageValue::Count(self.values[0]),
                 recent = MessageValue::Count(self.values[MINUTES - 1])
             ),
