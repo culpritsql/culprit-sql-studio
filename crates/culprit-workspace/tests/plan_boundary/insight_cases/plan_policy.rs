@@ -579,7 +579,6 @@ fn fixture_policy(
         plan_prop_enums: base.plan.plan_prop_enums,
         plan_fact_enums: base.plan.plan_fact_enums,
         plan_fact_catalog_keys: base.plan.plan_fact_catalog_keys,
-        plan_ident_keep_parts: base.plan.plan_ident_keep_parts,
         plan_text_syntax: base.plan.plan_text_syntax,
         plan_sensitive_operators: base.plan.plan_sensitive_operators,
         plan_synthetic_targets: base.plan.plan_synthetic_targets,

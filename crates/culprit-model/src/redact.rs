@@ -12,7 +12,7 @@ use crate::native_counters::NativeCounterSet;
 use crate::replication::NativeReplicationSample;
 use crate::resources::ResourceMetricSample;
 use crate::time::{MeasurementContext, MeasurementSource, ResetMarker};
-use crate::{REDACTED_PLACEHOLDER, hide_secrets, without_secrets};
+use crate::{hide_secrets, without_secrets};
 
 /// Names what goes with the value that holds it, which masking code drops as a whole.
 pub fn withheld<T>(_: T) {}

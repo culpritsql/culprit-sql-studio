@@ -152,15 +152,9 @@ fn validation_sql(case: &UntrustedTable<'_>, profile: &culprit_model::Profile) -
         let mut statement = AdviceSql::builder();
         statement
             .fragment(alter_table)
-            .qualified_relation(
-                &[&case.schema, &case.table],
-                syntax,
-                profile.grammar(),
-                profile.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .qualified_object(&[&case.schema, &case.table], syntax, Engine)
             .fragment(validate)
-            .schema_object(&constraint.name, Engine)
+            .identifier(&constraint.name, Engine)
             .fragment(syntax.semicolon);
         statement.build()
     });

@@ -2432,7 +2432,7 @@ fn a_deadlocks_story_loses_its_values_in_every_locale_and_unrecorded_prose_is_wi
 fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presentation_fails_closed_on_advice_error() {
     use culprit_core::{Report, Snapshot};
     use culprit_model::deadlock::{Deadlock, DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder};
-    use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, MeasurementScope, SensitiveKind};
+    use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, MeasurementScope};
     use culprit_portable_roster::engine_ids::{MSSQL, POSTGRES};
 
     let roster = culprit_portable_roster::builtin_roster();
@@ -2530,7 +2530,7 @@ fn deadlock_pinned_engine_refuses_foreign_owner_under_roster_and_redacted_presen
     let mut bad_ident_sql = AdviceSql::builder();
     bad_ident_sql
         .fragment(culprit_mssql_portable::advice_fragments::ALTER_DATABASE)
-        .sensitive(SensitiveKind::DatabaseName, "bad\0CANARY_ERR_IDENT", AdviceIdentifierQuote::Strict)
+        .identifier("bad\0CANARY_ERR_IDENT", AdviceIdentifierQuote::Strict)
         .fragment(culprit_mssql_portable::advice_fragments::SET_RCSI_WITH_ROLLBACK);
     let mut bad_ident_dl = mssql_dl.clone();
     bad_ident_dl.fixes.iter_mut().find(|f| f.sql.is_some()).unwrap().sql = Some(bad_ident_sql.build());

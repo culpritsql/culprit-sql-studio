@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use culprit_model::{
     Counter, DatabaseIdentity, GenericSection, LocalizedText, Result, SectionBody, SectionCell, SectionEntry,
-    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SensitiveKind,
-    SourceState, StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
+    SectionHeader, SectionProvenance, SectionReason, SectionSource, SectionStatus, SectionValue, SourceState,
+    StateSourceCoverage, UtcInstant, message, native_counters::NativeCounterSet,
 };
 
 use crate::{
@@ -257,7 +257,7 @@ fn sequence_entry(row: SequenceRow) -> SectionEntry {
 }
 
 fn object(name: String) -> SectionCell {
-    SectionCell::private(SensitiveKind::NativeIdentity, name)
+    SectionCell::name(name)
 }
 
 fn entry(title: String, explanation: LocalizedText, values: Vec<SectionValue>) -> SectionEntry {

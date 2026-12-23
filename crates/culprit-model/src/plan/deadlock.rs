@@ -595,7 +595,7 @@ pub fn classify_for(policy: DeadlockPolicy, deadlock: &mut Deadlock) {
 pub(crate) fn recorded_database(deadlock: &Deadlock) -> Option<crate::AdvicePart> {
     let name = deadlock.processes.iter().find_map(|process| process.database.as_ref())?;
     let quote = crate::AdviceIdentifierQuote::Strict;
-    Some(crate::AdvicePart::sensitive(crate::SensitiveKind::DatabaseName, name, quote))
+    Some(crate::AdvicePart::identifier(name, quote))
 }
 
 pub(crate) fn classify_with_database(

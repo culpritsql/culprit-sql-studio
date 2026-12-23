@@ -6,8 +6,7 @@ use crate::row::{
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, DatabaseIdentity, EngineId, Error, ErrorCode, GenericSection, OwnerVisitor, OwnerWalkResult, Result,
-    SectionBody, SectionCell, SectionEntry, SectionValue, SensitiveKind, SourceOutcome, SourceState,
-    StateSourceCoverage, catalog_key,
+    SectionBody, SectionCell, SectionEntry, SectionValue, SourceOutcome, SourceState, StateSourceCoverage, catalog_key,
     i18n::{Message, MessageValue},
     ids::valid_evidence_key,
     locate_error, message,
@@ -333,7 +332,7 @@ fn explain(read: &ComponentRead<'_>) -> Result<GenericSection> {
 }
 
 fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
-    let private = |identity, value: &Option<String>| value.as_ref().map(|value| SectionCell::private(identity, value));
+    let name = |value: &Option<String>| value.as_ref().map(SectionCell::name);
     SectionEntry {
         title: role(point.role).into(),
         explanation: message!("view.hyperscale_log_components.entry").into(),
@@ -341,18 +340,14 @@ fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
             SectionValue::new(
                 "component_id",
                 message!("view.hyperscale_log_components.field.component"),
-                SectionCell::private(SensitiveKind::NativeIdentity, &point.component_id),
+                SectionCell::name(&point.component_id),
             ),
             SectionValue::new(
                 "replica_id",
                 message!("view.hyperscale_log_components.field.replica"),
-                private(SensitiveKind::NativeIdentity, &point.replica_id),
+                name(&point.replica_id),
             ),
-            SectionValue::new(
-                "file_id",
-                message!("view.hyperscale_log_components.field.file"),
-                private(SensitiveKind::NativeIdentity, &point.file_id),
-            ),
+            SectionValue::new("file_id", message!("view.hyperscale_log_components.field.file"), name(&point.file_id)),
             SectionValue::new(
                 "role",
                 message!("view.hyperscale_log_components.field.role"),
@@ -361,7 +356,7 @@ fn entry(point: &HyperscaleLogComponent) -> SectionEntry {
             SectionValue::new(
                 "role_desc",
                 message!("view.hyperscale_log_components.field.role_desc"),
-                private(SensitiveKind::NativeState, &point.role_desc),
+                name(&point.role_desc),
             ),
             SectionValue::new(
                 "last_reported_time_without_offset",

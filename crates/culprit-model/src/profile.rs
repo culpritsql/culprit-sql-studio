@@ -294,17 +294,16 @@ pub struct PlanProfile {
     pub plan_prop_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_enums: &'static [(&'static str, &'static [&'static str])],
     pub plan_fact_catalog_keys: &'static [(&'static str, &'static [CatalogKey<'static>])],
-    pub plan_ident_keep_parts: u8,
     pub plan_text_syntax: crate::plan::PlanTextSyntax,
     pub plan_sensitive_operators: &'static [&'static str],
     /// Closed set of synthetic angle-bracket targets (`<temporary>`, `<derived#>`, etc.) allowed on operator lines.
     /// `#` matches 1..=10 ASCII digits.
     pub plan_synthetic_targets: &'static [&'static str],
-    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier (stripped to `plan_ident_keep_parts`).
+    /// Parenthesized-syntax operators whose `(...)` argument names a table identifier.
     pub plan_table_operators: &'static [&'static str],
     /// Closed set of static parenthesized operator descriptions and JSON descriptions.
     pub plan_safe_descriptions: &'static [&'static str],
-    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names (capped at `plan_ident_keep_parts`)
+    /// Text-plan `Key: value` labels whose value is a comma-separated list of object names
     /// rather than a SQL expression (e.g. `Relation`, `Trigger`, `Conflict Arbiter Indexes`).
     pub plan_object_labels: &'static [&'static str],
 }
@@ -377,7 +376,7 @@ impl StatisticsAdviceInput<'_> {
             if i != 0 {
                 out.fragment(syntax.comma_space);
             }
-            out.schema_object(column.as_str(), crate::AdviceIdentifierQuote::Engine);
+            out.identifier(column.as_str(), crate::AdviceIdentifierQuote::Engine);
         }
     }
 

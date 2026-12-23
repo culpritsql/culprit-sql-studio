@@ -996,9 +996,9 @@ Indexes
 
 Tables
   ◀ archive.child exists in mssql-demo but not in mssql-demo-staging.
-      …
+      0 rows, 1 index
   ◀ archive.hot exists in mssql-demo but not in mssql-demo-staging.
-      …
+      128K rows, 1 index
 
 Columns
   ≠ shop.customers.email is varchar(200) NOT NULL in mssql-demo and nvarchar(200) NOT NULL in mssql-demo-staging.

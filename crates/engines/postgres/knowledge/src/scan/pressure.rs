@@ -10,7 +10,7 @@ use crate::{
     row_helpers::{invalid, number},
 };
 use culprit_model::{
-    Counter, Coverage, Result, Source, SourceState, format,
+    Counter, Coverage, Result, Source, SourceState,
     native_counters::{CounterNature, NativeCounterSet, counter_number},
     resources::{CleanupHolder, ConnectionOutcomeMetricKind, Signal, SignalThresholds, SignalUnit, signal_id},
     t,
@@ -339,13 +339,17 @@ pub fn assemble_wait_sample(
     }
     let mut notes = Vec::new();
     if busy == 0.0 {
-        notes.push(t!("provider.postgres.sample.idle"));
+        notes.push(culprit_model::message!("provider.postgres.sample.idle").into());
     }
     WaitSample {
         engine: culprit_postgres_portable::ID,
         taken_at,
         seconds: elapsed,
-        method: t!("provider.postgres.sample.method", seconds = format::digits(seconds.to_string())),
+        method: culprit_model::message!(
+            "provider.postgres.sample.method",
+            seconds = culprit_model::i18n::MessageValue::Digits(seconds.to_string())
+        )
+        .into(),
         total_ms: busy / samples * elapsed * 1000.0,
         categories,
         signals,

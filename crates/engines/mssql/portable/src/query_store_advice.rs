@@ -1,6 +1,6 @@
 //! Query Store commands use validated native identifiers and never infer a replica scope.
 
-use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
 
 use crate::advice_fragments as sql;
 
@@ -25,16 +25,12 @@ impl Command<'_> {
             return None;
         }
         let mut statement = AdviceSql::builder();
-        statement.fragment(procedure).sensitive(SensitiveKind::QueryId, query_id, UnquotedDigits);
+        statement.fragment(procedure).identifier(query_id, UnquotedDigits);
         if let Some(plan) = plan {
-            statement.fragment(sql::PLAN_ID).sensitive(SensitiveKind::NativeIdentity, plan, UnquotedDigits);
+            statement.fragment(sql::PLAN_ID).identifier(plan, UnquotedDigits);
         }
         if let Some(group) = group {
-            statement.fragment(sql::REPLICA_GROUP_ID).sensitive(
-                SensitiveKind::AvailabilityGroup,
-                group,
-                UnquotedDigits,
-            );
+            statement.fragment(sql::REPLICA_GROUP_ID).identifier(group, UnquotedDigits);
         }
         statement.fragment(sql::SEMICOLON);
         Some(statement.build())

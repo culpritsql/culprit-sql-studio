@@ -48,7 +48,7 @@ pub(crate) fn measure_heap(table: &TableStat) -> Option<SuggestedSql> {
     let mut statement = AdviceSql::builder();
     statement
         .fragment(sql::PGSTATTUPLE)
-        .schema_object(target, AdviceIdentifierQuote::StringLiteral)
+        .identifier(target, AdviceIdentifierQuote::StringLiteral)
         .push_advice(table_statement(table, sql::REWRITE_OFFLINE, sql::family::SEMICOLON));
     Some(SuggestedSql::advice(statement.build()))
 }
@@ -58,9 +58,9 @@ pub(crate) fn brin(table: &TableStat, index: &str, column: &str) -> SuggestedSql
     let mut statement = AdviceSql::builder();
     statement
         .fragment(sql::BRIN_CREATE)
-        .schema_object(index, Engine)
+        .identifier(index, Engine)
         .push_advice(table_statement(table, sql::BRIN_ON, sql::BRIN_USING))
-        .schema_object(column, Engine)
+        .identifier(column, Engine)
         .fragment(sql::CLOSE_PAREN_SEMI);
     SuggestedSql::advice(statement.build())
 }
@@ -72,9 +72,9 @@ pub(crate) fn convert_json(schema: &str, table: &str, column: &str) -> Suggested
         .fragment(sql::family::CHECK_ALTER_TABLE)
         .qualified_object(&[schema, table], &sql::ADVICE_SYNTAX, Engine)
         .fragment(sql::ALTER_COLUMN)
-        .schema_object(column, Engine)
+        .identifier(column, Engine)
         .fragment(sql::TO_JSONB)
-        .schema_object(column, Engine)
+        .identifier(column, Engine)
         .fragment(sql::CAST_JSONB);
     SuggestedSql::advice(statement.build())
 }

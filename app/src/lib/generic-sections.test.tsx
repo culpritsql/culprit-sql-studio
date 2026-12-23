@@ -15,7 +15,7 @@ function logComponents(count: number): GenericSection {
       entries: Array.from({ length: count }, (_, index) => ({
         title: { text: "Page server" }, explanation: { text: "A native report." }, investigation: [], verification: [],
         values: [
-          sectionValue("component_id", "Component", { kind: "private", identity: "native-identity", value: `<b>${index}</b>` }),
+          sectionValue("component_id", "Component", { kind: "name", value: `<b>${index}</b>` }),
           sectionValue("rows", "Rows", { kind: "counter", value: "9007199254740993" }),
           sectionValue("replica_id", "Replica", { kind: "missing" }),
         ],

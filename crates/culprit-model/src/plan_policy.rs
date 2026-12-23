@@ -109,10 +109,6 @@ impl PlanPolicy {
         self.plan.xml_plan_redaction.is_some()
     }
 
-    pub fn plan_ident_keep_parts(self) -> usize {
-        usize::from(self.plan.plan_ident_keep_parts.max(1))
-    }
-
     pub fn plan_profile(self) -> &'static PlanProfile {
         self.plan
     }

@@ -49,8 +49,8 @@
               "text": "Database selected for this read"
             },
             "cell": {
-              "kind": "private",
-              "identity": "database-name",
+              "kind": "name",
+              
               "value": "culprit_demo"
             }
           },

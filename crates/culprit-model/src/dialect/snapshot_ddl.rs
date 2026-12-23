@@ -71,7 +71,6 @@ impl<'a> TableDefinition<'a> {
         missing_generated: crate::TextSpec,
     ) -> Result<SuggestedSql, Message> {
         let table = self.table;
-        let grammar = spec.grammar();
         let syntax = spec.dialect().advice_syntax();
         let (Some(syntax), Some(ddl)) = (syntax, syntax.and_then(|s| s.ddl)) else {
             return Err(if self.columns.iter().any(|column| column.generated) {
@@ -82,7 +81,7 @@ impl<'a> TableDefinition<'a> {
         };
         let mut b = AdviceSql::builder();
         b.fragment(ddl.create_table)
-            .qualified_relation(&[&table.schema, &table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
+            .qualified_object(&[&table.schema, &table.name], syntax, Strict)
             .fragment(ddl.open_body);
         let mut body = TableBody { spec, syntax, ddl, sql: &mut b, has_items: false };
         for column in self.columns {
@@ -132,16 +131,16 @@ impl<'a> TableDefinition<'a> {
             b.fragment(kind);
         }
         b.fragment(ddl.index_kw)
-            .schema_object(&idx.name, Strict)
+            .identifier(&idx.name, Strict)
             .fragment(ddl.on_kw)
-            .qualified_relation(&[&table.schema, &table.name], syntax, grammar, spec.plan.plan_ident_keep_parts, Strict)
+            .qualified_object(&[&table.schema, &table.name], syntax, Strict)
             .fragment(syntax.space_open_paren);
         for (i, col) in idx.columns.iter().enumerate() {
             if i > 0 {
                 b.fragment(syntax.comma_space);
             }
             let (name, desc) = strip_asc_desc(col);
-            b.schema_object(name, Strict);
+            b.identifier(name, Strict);
             if desc {
                 b.fragment(syntax.desc);
             }
@@ -181,7 +180,7 @@ impl TableBody<'_> {
         self.next_item();
         self.sql
             .fragment(self.ddl.col_indent)
-            .schema_object(&column.name, Strict)
+            .identifier(&column.name, Strict)
             .fragment(self.syntax.space)
             .column_type(&column.data_type)
             .fragment(self.syntax.space);
@@ -202,7 +201,7 @@ impl TableBody<'_> {
 
     fn primary_key(&mut self, key: &IndexStat, definition: PrimaryKeyDdl) -> Result<(), Message> {
         self.next_item();
-        self.sql.fragment(self.ddl.constraint_kw).schema_object(&key.name, Strict).fragment(self.ddl.primary_key_open);
+        self.sql.fragment(self.ddl.constraint_kw).identifier(&key.name, Strict).fragment(self.ddl.primary_key_open);
         match definition {
             PrimaryKeyDdl::Columns => {
                 identifiers(self.sql, self.syntax, key.columns.iter().map(|column| strip_asc_desc(column).0))
@@ -218,17 +217,11 @@ impl TableBody<'_> {
 
     fn foreign_key(&mut self, key: &ForeignKey) {
         self.next_item();
-        self.sql.fragment(self.ddl.constraint_kw).schema_object(&key.name, Strict).fragment(self.ddl.foreign_key_open);
+        self.sql.fragment(self.ddl.constraint_kw).identifier(&key.name, Strict).fragment(self.ddl.foreign_key_open);
         identifiers(self.sql, self.syntax, key.columns.iter().map(String::as_str));
         self.sql
             .fragment(self.ddl.references_kw)
-            .qualified_relation(
-                &[&key.ref_schema, &key.ref_table],
-                self.syntax,
-                self.spec.grammar(),
-                self.spec.plan.plan_ident_keep_parts,
-                Strict,
-            )
+            .qualified_object(&[&key.ref_schema, &key.ref_table], self.syntax, Strict)
             .fragment(self.syntax.space_open_paren);
         identifiers(self.sql, self.syntax, key.ref_columns.iter().map(String::as_str));
         self.sql.fragment(self.syntax.close_paren);
@@ -240,6 +233,6 @@ fn identifiers<'a>(sql: &mut AdviceSqlBuilder, syntax: &AdviceSyntax, names: imp
         if position != 0 {
             sql.fragment(syntax.comma_space);
         }
-        sql.schema_object(name, Strict);
+        sql.identifier(name, Strict);
     }
 }

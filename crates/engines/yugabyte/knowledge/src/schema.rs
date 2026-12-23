@@ -58,7 +58,7 @@ fn key_definition(table: &DocdbTable, index: &IndexStat, sharding: Option<&Docdb
             key.fragment(fam::COMMA_SPACE);
         }
         let (name, descending) = strip_asc_desc(column);
-        key.schema_object(name, Strict).fragment(if descending { fam::DESC } else { frag::ASC });
+        key.identifier(name, Strict).fragment(if descending { fam::DESC } else { frag::ASC });
     }
     PrimaryKeyDdl::Native(key.build())
 }
@@ -80,7 +80,7 @@ fn hash_prefix(key: &mut AdviceSqlBuilder, columns: &[String]) {
     match columns {
         [] => {}
         [single] => {
-            key.schema_object(single, Strict).fragment(frag::HASH);
+            key.identifier(single, Strict).fragment(frag::HASH);
         }
         group => {
             key.fragment(fam::OPEN_PAREN);
@@ -88,7 +88,7 @@ fn hash_prefix(key: &mut AdviceSqlBuilder, columns: &[String]) {
                 if position != 0 {
                     key.fragment(fam::COMMA_SPACE);
                 }
-                key.schema_object(column, Strict);
+                key.identifier(column, Strict);
             }
             key.fragment(frag::CLOSE_PAREN_HASH);
         }

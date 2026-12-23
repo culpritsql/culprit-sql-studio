@@ -1413,7 +1413,7 @@ fn a_malformed_fix_or_follow_up_refuses_the_whole_finding_before_publication() {
     let advice = |name| {
         AdviceSql::from_parts(vec![
             AdvicePart::fragment(prefix),
-            AdvicePart::schema_object(name, AdviceIdentifierQuote::Strict),
+            AdvicePart::identifier(name, AdviceIdentifierQuote::Strict),
         ])
     };
     let fix = |sql| Some(culprit_model::Fix { summary: "Review statistics".into(), sql: Some(sql), cost: None });

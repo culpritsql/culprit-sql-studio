@@ -2,12 +2,12 @@
 
 use crate::dialect::GrammarProfile;
 use crate::i18n::{LocalizedText, Message, MessageValue};
-use crate::redact::{identity_kind_for_key, redact_message_with, redact_recorded_value};
+use crate::redact::{names_something, redact_message_with, redact_recorded_value};
 use crate::sql::{is_session_statement, redact_expression_for_grammar, redact_key_for_grammar, redact_sql_for_grammar};
 use crate::{REDACTED_PLACEHOLDER, without_secrets};
 
 /// Arguments that name something: an object, a query, a plan, a setting, a source, the product or a word of the engine.
-/// A shared copy shows them, like the logins, hosts and sessions of [`identity_kind_for_key`]. Any other text argument
+/// A shared copy shows them, like the logins, hosts and sessions of [`names_something`]. Any other text argument
 /// is withheld, because it can hold a value from a query.
 ///
 /// `error`, `reason` and `value` are no names: the next check could put an engine's message there. What a check may say
@@ -129,8 +129,7 @@ const PARAMETERS: &[&str] = &["declaration", "declarations", "parameters"];
 
 /// Whether a shared copy shows arguments with this role.
 pub fn shows_argument(role: &str) -> bool {
-    [NAMES, STATEMENTS, FRAGMENTS, PARAMETERS].iter().any(|roles| roles.contains(&role))
-        || identity_kind_for_key(role).is_some()
+    [NAMES, STATEMENTS, FRAGMENTS, PARAMETERS].iter().any(|roles| roles.contains(&role)) || names_something(role)
 }
 
 /// The argument as a shared copy shows it, or nothing when its role can hold a value from a query.
@@ -152,7 +151,7 @@ pub fn shown_argument(role: &str, value: &str, grammar: &GrammarProfile) -> Opti
     if NAMES.contains(&role) && !WHOLE.contains(&role) {
         return Some(shown_name(value, grammar));
     }
-    (WHOLE.contains(&role) || identity_kind_for_key(role).is_some()).then(|| without_secrets(value).into_owned())
+    (WHOLE.contains(&role) || names_something(role)).then(|| without_secrets(value).into_owned())
 }
 
 /// Whether the name of a query is nothing but words and names. A mark, a number or a first word that SQL can have makes
@@ -310,7 +309,7 @@ mod tests {
         // An index can be on an expression.
         assert_eq!(shown_argument("table", "f(a, 'x')", &TEST_GRAMMAR).as_deref(), Some("f(a, '?')"));
         assert_eq!(shown_argument("by", "api (v2)", &TEST_GRAMMAR).as_deref(), Some("api (v2)"));
-        let mut grammar = test_grammar(&[]);
+        let mut grammar = test_grammar();
         grammar.redact_template_leads = &["SELECT"];
         let statement = ("SELECT total FROM orders WHERE id = 7", "SELECT total FROM orders WHERE id = ?");
         let cut = "SELECT 1 FROM t WHERE name = 'ali…";
@@ -330,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_name_of_a_query_is_shown_and_a_statement_in_its_place_loses_its_values() {
-        let mut grammar = test_grammar(&[]);
+        let mut grammar = test_grammar();
         grammar.redact_template_leads = &["SELECT"];
         grammar.redact_known_non_template_leads = &[&["SET"], &["VACUUM"]];
         let names = ["Order Details", "`Order Details`", "[Order Details]", "dbo.usp_2024_total", "-4503599627370496"];
@@ -372,7 +371,7 @@ mod tests {
 
     #[test]
     fn declared_parameters_are_shown_whole_or_not_at_all() {
-        let mut grammar = test_grammar(&[]);
+        let mut grammar = test_grammar();
         grammar.declares_parameters = Some(|text| text == "@id int");
         for role in PARAMETERS {
             for declared in ["@id int", "`@id int`"] {

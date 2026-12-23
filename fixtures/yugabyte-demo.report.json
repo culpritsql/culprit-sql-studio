@@ -1042,7 +1042,7 @@
               "text": "INDEX "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_orders_customer_id",
               "quote": "engine"
             },
@@ -1051,7 +1051,7 @@
               "text": "\n    ON "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "public",
               "quote": "engine"
             },
@@ -1060,7 +1060,7 @@
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "orders",
               "quote": "engine"
             },
@@ -1069,7 +1069,7 @@
               "text": " ("
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "customer_id",
               "quote": "engine"
             },
@@ -10340,7 +10340,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "public",
                   "quote": "strict"
                 },
@@ -10349,7 +10349,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -10362,7 +10362,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -10391,7 +10391,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "region",
                   "quote": "strict"
                 },
@@ -10420,7 +10420,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "name",
                   "quote": "strict"
                 },
@@ -10449,7 +10449,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers_pkey",
                   "quote": "strict"
                 },
@@ -10458,7 +10458,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -10516,7 +10516,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "public",
                   "quote": "strict"
                 },
@@ -10525,7 +10525,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders",
                   "quote": "strict"
                 },
@@ -10538,7 +10538,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -10567,7 +10567,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -10596,7 +10596,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "status",
                   "quote": "strict"
                 },
@@ -10625,7 +10625,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "total",
                   "quote": "strict"
                 },
@@ -10654,7 +10654,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "created_at",
                   "quote": "strict"
                 },
@@ -10683,7 +10683,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "notes",
                   "quote": "strict"
                 },
@@ -10712,7 +10712,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders_pkey",
                   "quote": "strict"
                 },
@@ -10721,7 +10721,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -10742,7 +10742,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders_customer_id_fkey",
                   "quote": "strict"
                 },
@@ -10751,7 +10751,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -10760,7 +10760,7 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "public",
                   "quote": "strict"
                 },
@@ -10769,7 +10769,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -10778,7 +10778,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },

@@ -2,7 +2,7 @@
 
 use culprit_check_kit::lock_advice::LockHolder;
 use culprit_check_kit::query_health::{FailureSource, NativeFailure, StatementError, StatementPolicy};
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SensitiveKind, SuggestedSql, t};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql, Fix, Profile, SuggestedSql, t};
 use culprit_mysql_portable::advice_fragments as sql;
 
 pub const STATEMENT_POLICY: StatementPolicy = StatementPolicy {
@@ -66,7 +66,7 @@ fn word(digest: Option<&str>, code: StatementError, holder: Option<LockHolder>) 
         let mut statement = AdviceSql::builder();
         statement
             .fragment(sql::ERROR_HISTORY)
-            .sensitive(SensitiveKind::QueryId, digest, AdviceIdentifierQuote::StringLiteral)
+            .identifier(digest, AdviceIdentifierQuote::StringLiteral)
             .fragment(sql::ERRORS_ONLY);
         Some(statement.build())
     });

@@ -1,11 +1,13 @@
 //! Recorded catalog message validation shared by native and browser presentation.
 
 use crate::i18n::{Message, MessageValue};
-use crate::{REDACTED_PLACEHOLDER, SensitiveKind};
 
 #[path = "roles.rs"]
 mod roles;
 pub use roles::{shown_argument, shown_name, shows_argument};
+
+/// Stands for text that a shared copy hides.
+pub const REDACTED_PLACEHOLDER: &str = "[redacted]";
 
 /// Names what masking code shares unchanged. Destructure a value without `..` or `_` and pass its public fields
 /// here: a new field then stops the build until someone masks it or calls it public.
@@ -13,24 +15,77 @@ pub fn public<T>(_: T) {}
 
 /// Roles of catalog arguments that name something, which a shared report shows. A role belongs to the declared name,
 /// independent of how a saved value is represented or rendered.
-pub fn identity_kind_for_key(key: &str) -> Option<SensitiveKind> {
-    match key.to_ascii_lowercase().as_str() {
-        "database" | "database_name" | "db" | "member_database" => Some(SensitiveKind::DatabaseName),
-        "file" | "path" | "file_path" | "source_log_file" | "relay_log_file" => Some(SensitiveKind::FilePath),
-        "host" | "server" | "logical_server" | "endpoint" | "address" => Some(SensitiveKind::HostEndpoint),
-        "login" | "user" | "username" | "owner" | "role" => Some(SensitiveKind::LoginName),
-        "replica" | "member" | "channel" => Some(SensitiveKind::Replica),
-        "slot" | "replication_slot" => Some(SensitiveKind::ReplicationSlot),
-        "node" | "node_id" => Some(SensitiveKind::Node),
-        "session" | "session_id" | "gate" | "pid" => Some(SensitiveKind::SessionId),
-        "session_generation" | "request_generation" => Some(SensitiveKind::SessionGeneration),
-        "table" | "schema" | "index" | "parent" | "parent_name" | "parent_schema" | "index_name" | "object"
-        | "relation" | "resource" | "job" | "job_id" | "pool" | "holder" | "application" | "program" | "procedure"
-        | "native_database_id" | "name" | "request" | "task" | "xid" | "tables" | "indexes" | "view"
-        | "destination" | "event" | "family" | "mutation" | "entry" | "record" | "counter" | "plan" | "setting"
-        | "wait" => Some(SensitiveKind::NativeIdentity),
-        _ => None,
-    }
+pub fn names_something(role: &str) -> bool {
+    matches!(
+        role.to_ascii_lowercase().as_str(),
+        "database"
+            | "database_name"
+            | "db"
+            | "member_database"
+            | "file"
+            | "path"
+            | "file_path"
+            | "source_log_file"
+            | "relay_log_file"
+            | "host"
+            | "server"
+            | "logical_server"
+            | "endpoint"
+            | "address"
+            | "login"
+            | "user"
+            | "username"
+            | "owner"
+            | "role"
+            | "replica"
+            | "member"
+            | "channel"
+            | "slot"
+            | "replication_slot"
+            | "node"
+            | "node_id"
+            | "session"
+            | "session_id"
+            | "gate"
+            | "pid"
+            | "session_generation"
+            | "request_generation"
+            | "table"
+            | "schema"
+            | "index"
+            | "parent"
+            | "parent_name"
+            | "parent_schema"
+            | "index_name"
+            | "object"
+            | "relation"
+            | "resource"
+            | "job"
+            | "job_id"
+            | "pool"
+            | "holder"
+            | "application"
+            | "program"
+            | "procedure"
+            | "native_database_id"
+            | "name"
+            | "request"
+            | "task"
+            | "xid"
+            | "tables"
+            | "indexes"
+            | "view"
+            | "destination"
+            | "event"
+            | "family"
+            | "mutation"
+            | "entry"
+            | "record"
+            | "counter"
+            | "plan"
+            | "setting"
+            | "wait"
+    )
 }
 
 /// Closed allow-list of separators permitted on `Message::Sequence` across redaction boundaries.
@@ -125,7 +180,7 @@ pub fn redact_text_with(
 /// Take the literals out of one text argument of a stored sentence. An argument that names something keeps its name, so a
 /// session ID or `slot_2` isn't taken for a value. Text in any other role goes through `hide`.
 pub fn redact_argument_values(role: &str, text: &str, hide: impl FnOnce(&str) -> String) -> String {
-    if identity_kind_for_key(role).is_some() { crate::without_secrets(text).into_owned() } else { hide(text) }
+    if names_something(role) { crate::without_secrets(text).into_owned() } else { hide(text) }
 }
 
 /// Take the literals out of a stored sentence: what names something stays, by [`redact_argument_values`]. Text without a

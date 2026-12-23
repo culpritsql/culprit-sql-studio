@@ -58,7 +58,7 @@ pub struct IndexTarget<'a> {
 impl IndexTarget<'_> {
     fn start(self, action: AdviceFragment, on: AdviceFragment) -> AdviceSqlBuilder {
         let mut builder = AdviceSql::builder();
-        builder.fragment(action).schema_object(self.name.as_str(), Engine).fragment(on).qualified_object(
+        builder.fragment(action).identifier(self.name.as_str(), Engine).fragment(on).qualified_object(
             &[self.schema.as_str(), self.table.as_str()],
             &sql::ADVICE_SYNTAX,
             Engine,
@@ -97,7 +97,7 @@ fn column_group<'a>(
         if index > 0 {
             builder.fragment(sql::COMMA_SPACE);
         }
-        builder.schema_object(name.as_str(), Engine);
+        builder.identifier(name.as_str(), Engine);
         if descending {
             builder.fragment(sql::DESC);
         }

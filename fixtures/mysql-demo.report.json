@@ -772,10 +772,9 @@
               "text": "SELECT MYSQL_ERRNO, RETURNED_SQLSTATE, MESSAGE_TEXT\n  FROM performance_schema.events_statements_history\n WHERE DIGEST = "
             },
             {
-              "kind": "sensitive-identifier",
-              "quote": "string-literal",
-              "sensitive": "query-id",
-              "value": "4515abd524a46f378b048f32e532cb1befdfd6c88178caeab12746b1f6c2b9c6"
+              "kind": "identifier",
+              "name": "4515abd524a46f378b048f32e532cb1befdfd6c88178caeab12746b1f6c2b9c6",
+              "quote": "string-literal"
             },
             {
               "kind": "product",
@@ -3752,17 +3751,16 @@
               "text": "ALTER TABLE "
             },
             {
-              "kind": "sensitive-identifier",
-              "quote": "engine",
-              "sensitive": "database-name",
-              "value": "shop"
+              "kind": "identifier",
+              "name": "shop",
+              "quote": "engine"
             },
             {
               "kind": "product",
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "orders",
               "quote": "engine"
             },
@@ -3771,7 +3769,7 @@
               "text": " DROP INDEX "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_orders_status",
               "quote": "engine"
             },
@@ -4002,17 +4000,16 @@
               "text": "ALTER TABLE "
             },
             {
-              "kind": "sensitive-identifier",
-              "quote": "engine",
-              "sensitive": "database-name",
-              "value": "shop"
+              "kind": "identifier",
+              "name": "shop",
+              "quote": "engine"
             },
             {
               "kind": "product",
               "text": "."
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "products",
               "quote": "engine"
             },
@@ -4021,7 +4018,7 @@
               "text": " DROP INDEX "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "ix_products_sku",
               "quote": "engine"
             },
@@ -4799,7 +4796,7 @@
               "text": "SET PERSIST "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "slow_query_log",
               "quote": "regular"
             },
@@ -4832,7 +4829,7 @@
               "text": "SET PERSIST "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "long_query_time",
               "quote": "regular"
             },
@@ -4857,7 +4854,7 @@
               "text": "SET PERSIST "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "log_output",
               "quote": "regular"
             },
@@ -12117,17 +12114,16 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -12140,7 +12136,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12173,7 +12169,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "email",
                   "quote": "strict"
                 },
@@ -12202,7 +12198,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "name",
                   "quote": "strict"
                 },
@@ -12231,7 +12227,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "region",
                   "quote": "strict"
                 },
@@ -12260,7 +12256,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "created_at",
                   "quote": "strict"
                 },
@@ -12289,7 +12285,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "PRIMARY",
                   "quote": "strict"
                 },
@@ -12298,7 +12294,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12340,17 +12336,16 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "products",
                   "quote": "strict"
                 },
@@ -12363,7 +12358,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12396,7 +12391,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "sku",
                   "quote": "strict"
                 },
@@ -12425,7 +12420,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "name",
                   "quote": "strict"
                 },
@@ -12454,7 +12449,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "category",
                   "quote": "strict"
                 },
@@ -12483,7 +12478,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "price",
                   "quote": "strict"
                 },
@@ -12512,7 +12507,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "PRIMARY",
                   "quote": "strict"
                 },
@@ -12521,7 +12516,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12570,17 +12565,16 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders",
                   "quote": "strict"
                 },
@@ -12593,7 +12587,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12626,7 +12620,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -12655,7 +12649,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "status",
                   "quote": "strict"
                 },
@@ -12684,7 +12678,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "channel",
                   "quote": "strict"
                 },
@@ -12713,7 +12707,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "promo_code",
                   "quote": "strict"
                 },
@@ -12742,7 +12736,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "total",
                   "quote": "strict"
                 },
@@ -12771,7 +12765,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "created_at",
                   "quote": "strict"
                 },
@@ -12800,7 +12794,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "shipped_at",
                   "quote": "strict"
                 },
@@ -12829,7 +12823,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "PRIMARY",
                   "quote": "strict"
                 },
@@ -12838,7 +12832,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12855,7 +12849,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "fk_orders_customer",
                   "quote": "strict"
                 },
@@ -12864,7 +12858,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customer_id",
                   "quote": "strict"
                 },
@@ -12873,17 +12867,16 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "customers",
                   "quote": "strict"
                 },
@@ -12892,7 +12885,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -12948,17 +12941,16 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_items",
                   "quote": "strict"
                 },
@@ -12971,7 +12963,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -13004,7 +12996,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_id",
                   "quote": "strict"
                 },
@@ -13033,7 +13025,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "product_id",
                   "quote": "strict"
                 },
@@ -13062,7 +13054,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "quantity",
                   "quote": "strict"
                 },
@@ -13091,7 +13083,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "price",
                   "quote": "strict"
                 },
@@ -13120,7 +13112,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "PRIMARY",
                   "quote": "strict"
                 },
@@ -13129,7 +13121,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -13146,7 +13138,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "fk_items_order",
                   "quote": "strict"
                 },
@@ -13155,7 +13147,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "order_id",
                   "quote": "strict"
                 },
@@ -13164,17 +13156,16 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "orders",
                   "quote": "strict"
                 },
@@ -13183,7 +13174,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -13200,7 +13191,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "fk_items_product",
                   "quote": "strict"
                 },
@@ -13209,7 +13200,7 @@
                   "text": " FOREIGN KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "product_id",
                   "quote": "strict"
                 },
@@ -13218,17 +13209,16 @@
                   "text": ") REFERENCES "
                 },
                 {
-                  "kind": "sensitive-identifier",
-                  "quote": "strict",
-                  "sensitive": "database-name",
-                  "value": "shop"
+                  "kind": "identifier",
+                  "name": "shop",
+                  "quote": "strict"
                 },
                 {
                   "kind": "product",
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "products",
                   "quote": "strict"
                 },
@@ -13237,7 +13227,7 @@
                   "text": " ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },

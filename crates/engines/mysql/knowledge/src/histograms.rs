@@ -497,7 +497,7 @@ pub(crate) fn histogram_sql(
         if index > 0 {
             statement.fragment(sql::COMMA_SPACE);
         }
-        statement.schema_object(column, AdviceIdentifierQuote::Engine);
+        statement.identifier(column, AdviceIdentifierQuote::Engine);
     }
     statement.fragment(end);
     SuggestedSql::advice(statement.build())

@@ -17,7 +17,7 @@ test("folded retained history keeps repaired-only zero separate from unavailable
 test("history labels and native local times render as text and Health retains an informational-only report", () => {
   const report = suspectPageHistoryReport();
   report.body.values = report.body.values.map(entry => entry.key === "database"
-    ? sectionValue("database", entry.label.text, { kind: "private", identity: "database-name", value: "<img src=x onerror=alert(1)>🧪" })
+    ? sectionValue("database", entry.label.text, { kind: "name", value: "<img src=x onerror=alert(1)>🧪" })
     : entry);
   report.body.values.push(sectionValue("last_active_at", t("view.suspect_pages.last_active_time"), { kind: "local-time", at: "2019-12-30T15:00:00.123" }));
   const html = renderToStaticMarkup(<GenericSectionView section={report} />); expect(html).toContain("&lt;img"); expect(html).not.toContain("<img"); expect(html).toContain("2019-12-30T15:00:00.123"); expect(html).toContain("🧪");

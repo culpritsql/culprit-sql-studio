@@ -1,5 +1,5 @@
 use culprit_model::presentation::section::Section;
-use culprit_model::{SectionCell, SensitiveKind, t};
+use culprit_model::{SectionCell, t};
 use culprit_workspace::fixture_admission::{
     cases::SuspectPageHistoryCase, recorded::suspect_page_history_section as report,
 };
@@ -27,8 +27,7 @@ fn human_original_history_preserves_counts_native_local_time_and_all_historical_
 fn native_database_labels_are_escaped_without_changing_the_original_report() {
     let mut report = report(SuspectPageHistoryCase::Active);
     let database = report.body.values.iter_mut().find(|value| value.key == "database").unwrap();
-    database.cell =
-        SectionCell::Private { identity: SensitiveKind::DatabaseName, value: "shop\n\u{1b}[31m🧪".into() };
+    database.cell = SectionCell::name("shop\n\u{1b}[31m🧪");
     let before = serde_json::to_value(&report).unwrap();
     let text = Section::Generic(&report).text();
     assert!(!text.contains("shop\n"));

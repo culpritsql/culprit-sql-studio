@@ -5,7 +5,7 @@ use culprit_model::i18n::Message;
 use culprit_model::{Capability, Engine, MissingCapability, Platform, Profile, ServerInfo};
 use culprit_protocol::NativeRow;
 
-use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+use culprit_model::{AdviceIdentifierQuote, AdviceSql};
 use culprit_postgres_portable::advice_fragments as advice;
 
 const STATEMENTS_LIBRARY: &str = "pg_stat_statements";
@@ -13,10 +13,7 @@ const CREATE_STATEMENTS_EXTENSION: &str = advice::CREATE_STATEMENTS_EXTENSION.as
 
 fn grant(permission: culprit_model::AdviceFragment, role: &str) -> AdviceSql {
     let mut statement = AdviceSql::builder();
-    statement
-        .fragment(permission)
-        .sensitive(SensitiveKind::LoginName, role, AdviceIdentifierQuote::Engine)
-        .fragment(advice::family::SEMICOLON);
+    statement.fragment(permission).identifier(role, AdviceIdentifierQuote::Engine).fragment(advice::family::SEMICOLON);
     statement.build()
 }
 

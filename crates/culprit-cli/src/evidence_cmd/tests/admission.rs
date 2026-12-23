@@ -105,7 +105,7 @@ async fn admitted_derived_advice_is_text_only_at_the_bounded_output_boundary() {
     let (source, mut diagnosis) = culprit_workspace::fixture_admission::recorded::derived_diagnosis_output();
     let engine = source.target.engine();
     let mut builder = culprit_model::AdviceSql::builder();
-    builder.schema_object("order details", culprit_model::AdviceIdentifierQuote::Strict);
+    builder.identifier("order details", culprit_model::AdviceIdentifierQuote::Strict);
     let advice = builder.build();
     let finding = &mut diagnosis.findings[0];
     finding.advice_engine = Some(engine.clone());

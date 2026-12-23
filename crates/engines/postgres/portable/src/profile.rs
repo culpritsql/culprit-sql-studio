@@ -226,11 +226,11 @@ fn trigram_index_sql(input: culprit_model::LeadingWildcardIndexInput<'_>) -> Opt
     }
     let column = input.column.as_str();
     let index = format!("ix_{}_{}_trgm", input.table_leaf.to_ascii_lowercase(), column.to_ascii_lowercase());
-    b.schema_object(index, Engine)
+    b.identifier(index, Engine)
         .fragment(sql::family::ON_NEWLINE)
-        .relation(input.target, &sql::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .relation(input.target, &sql::ADVICE_SYNTAX, Engine)
         .fragment(sql::GIN_OPEN)
-        .schema_object(column, Engine)
+        .identifier(column, Engine)
         .fragment(sql::GIN_CLOSE);
     Some(b.build())
 }
@@ -304,7 +304,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: family::plan::redaction::PROP_ENUMS,
     plan_fact_enums: family::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: family::plan::redaction::POSTGRES_FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
@@ -397,7 +396,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
     redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 
@@ -713,13 +711,7 @@ fn refresh_statistics(dialect: &dyn Dialect, target: culprit_model::AdviceRelati
             let mut b = culprit_model::AdviceSql::builder();
             b.push_advice(analyze)
                 .fragment(sql::ALTER_TABLE_ANALYZE)
-                .relation(
-                    target,
-                    &sql::ADVICE_SYNTAX,
-                    &GRAMMAR,
-                    PLAN.plan_ident_keep_parts,
-                    culprit_model::AdviceIdentifierQuote::Engine,
-                )
+                .relation(target, &sql::ADVICE_SYNTAX, culprit_model::AdviceIdentifierQuote::Engine)
                 .fragment(sql::LOWER_ANALYZE_SCALE);
             b.build().into()
         }),
@@ -824,19 +816,18 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
         b.fragment(sql::family::ANALYZE)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(sql::STATS_OPEN)
-            .schema_object(input.statistic_name("", "_stats"), culprit_model::AdviceIdentifierQuote::Regular)
+            .identifier(input.statistic_name("", "_stats"), culprit_model::AdviceIdentifierQuote::Regular)
             .fragment(sql::DEPENDENCIES);
         input.write_columns(&mut b, syntax);
         b.fragment(sql::STATS_FROM)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(syntax.semicolon)
             .fragment(syntax.newline)
             .fragment(sql::family::ANALYZE)
-            .relation(target, syntax, &GRAMMAR, keep, Engine)
+            .relation(target, syntax, Engine)
             .fragment(syntax.semicolon);
         b.build()
     });

@@ -563,7 +563,6 @@ mod tests {
         redact_external_relation_functions: &[],
         redact_parameter_markers: &["?", "$N", "@name"],
         redact_pattern_operators: &["LIKE", "ILIKE"],
-        redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     };
 
@@ -613,7 +612,6 @@ mod tests {
         plan_prop_enums: &[],
         plan_fact_enums: &[],
         plan_fact_catalog_keys: &[],
-        plan_ident_keep_parts: 2,
         plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
         plan_sensitive_operators: &[],
         plan_synthetic_targets: &[],

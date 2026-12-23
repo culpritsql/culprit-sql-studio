@@ -16,9 +16,7 @@ use culprit_model::{
     workload::{Cadence, QueryStat, Workload},
 };
 
-use culprit_model::{
-    AdviceFragment, AdviceIdentifierQuote, AdviceSql, AdviceSqlBuilder, SensitiveKind, SettingValue, SuggestedSql,
-};
+use culprit_model::{AdviceFragment, AdviceIdentifierQuote, AdviceSql, AdviceSqlBuilder, SettingValue, SuggestedSql};
 use culprit_mssql_portable::advice_fragments as frag;
 
 pub mod query_store;
@@ -26,7 +24,7 @@ pub mod subjects;
 
 pub(crate) fn alter_database(database: &str) -> AdviceSqlBuilder {
     let mut sql = AdviceSql::builder();
-    sql.fragment(frag::ALTER_DATABASE).sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine);
+    sql.fragment(frag::ALTER_DATABASE).identifier(database, AdviceIdentifierQuote::Engine);
     sql
 }
 

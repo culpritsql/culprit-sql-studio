@@ -131,7 +131,7 @@ fn retained_typed_fixes_require_the_collection_owner_on_export_and_replay() {
     let prefix = owner.dialect().advice_fragments().intern("UPDATE STATISTICS ").unwrap();
     let advice = AdviceSql::from_parts(vec![
         AdvicePart::fragment(prefix),
-        AdvicePart::schema_object("orders82", AdviceIdentifierQuote::Strict),
+        AdvicePart::identifier("orders82", AdviceIdentifierQuote::Strict),
     ]);
     let untyped = serde_json::to_value(&original).unwrap();
     assert!(untyped.get("advice_engine").is_none());

@@ -98,8 +98,6 @@ pub struct GrammarProfile {
     pub redact_parameter_markers: &'static [&'static str],
     /// Declared pattern operators directly preceding a single-quoted literal whose `%` wildcard shape is kept (S2).
     pub redact_pattern_operators: &'static [&'static str],
-    /// Built-in leading names that suggested SQL reads as a schema and not as a database (lowercase ASCII).
-    pub redact_two_part_builtin_qualifiers: &'static [&'static str],
     /// Optional statement-level recompile directive extracted as a typed boolean at ingress before cut clauses run.
     pub compilation_recheck_directive: Option<CompilationDirective>,
 }

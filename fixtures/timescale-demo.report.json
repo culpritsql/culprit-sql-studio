@@ -1096,7 +1096,7 @@
               "text": "ALTER SYSTEM SET "
             },
             {
-              "kind": "schema-object",
+              "kind": "identifier",
               "name": "track_io_timing",
               "quote": "engine"
             },
@@ -7866,7 +7866,7 @@
                   "text": "CREATE TABLE "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "public",
                   "quote": "strict"
                 },
@@ -7875,7 +7875,7 @@
                   "text": "."
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "devices",
                   "quote": "strict"
                 },
@@ -7888,7 +7888,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },
@@ -7917,7 +7917,7 @@
                   "text": "  "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "name",
                   "quote": "strict"
                 },
@@ -7946,7 +7946,7 @@
                   "text": "  CONSTRAINT "
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "devices_pkey",
                   "quote": "strict"
                 },
@@ -7955,7 +7955,7 @@
                   "text": " PRIMARY KEY ("
                 },
                 {
-                  "kind": "schema-object",
+                  "kind": "identifier",
                   "name": "id",
                   "quote": "strict"
                 },

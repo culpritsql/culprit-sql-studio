@@ -58,15 +58,15 @@ impl Dialect for Writing {
     }
     fn create_index_advice(&self, index: &NewIndexSpec<'_>) -> Option<AdviceSql> {
         let mut sql = AdviceSql::builder();
-        sql.fragment(CREATE_INDEX).schema_object(index.name, QUOTE).fragment(ON);
-        sql.relation(index.target, &SYNTAX, &GRAMMAR, 2, QUOTE).fragment(SPACE_OPEN_PAREN);
+        sql.fragment(CREATE_INDEX).identifier(index.name, QUOTE).fragment(ON);
+        sql.relation(index.target, &SYNTAX, QUOTE).fragment(SPACE_OPEN_PAREN);
         sql.index_keys(index.keys, false, &SYNTAX, QUOTE).fragment(CLOSE_PAREN).fragment(SEMICOLON);
         Some(sql.build())
     }
     fn drop_index_advice(&self, schema: &str, _: &str, index: &str) -> Option<AdviceSql> {
         let mut sql = AdviceSql::builder();
-        sql.fragment(DROP_INDEX).schema_object(schema, QUOTE).fragment(DOT);
-        sql.schema_object(index, QUOTE).fragment(SEMICOLON);
+        sql.fragment(DROP_INDEX).identifier(schema, QUOTE).fragment(DOT);
+        sql.identifier(index, QUOTE).fragment(SEMICOLON);
         Some(sql.build())
     }
     fn advice_fragments(&self) -> culprit_model::AdviceFragmentSet {

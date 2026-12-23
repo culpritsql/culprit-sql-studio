@@ -168,7 +168,7 @@ impl ProviderReads for FixtureProvider {
             engine: self.0.wait_engine.lock().unwrap().clone().ok_or_else(unused)?,
             taken_at: "2026-01-01T00:00:00Z".into(),
             seconds: f64::from(seconds),
-            method: String::new(),
+            method: culprit_model::i18n::ReportText::display_only(""),
             total_ms: 0.0,
             categories: Vec::new(),
             signals: Vec::new(),

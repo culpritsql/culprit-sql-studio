@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, ErrorCode, GenericSection, ObservationBounds, Result, SectionBody, SectionCell, SectionEntry,
-    SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant, catalog_key,
-    locate_error, message, native_counters::NativeCounterSet,
+    SectionValue, SourceOutcome, SourceState, StateSourceCoverage, UtcInstant, catalog_key, locate_error, message,
+    native_counters::NativeCounterSet,
 };
 use culprit_protocol::NativeReadContext;
 
@@ -188,7 +188,6 @@ fn entry(native: &TempdbMetadataConsumer<'_>) -> Result<SectionEntry> {
             _ => message!("view.tempdb_metadata_memory.usage.unknown"),
         }
     };
-    let private = |value: &String| SectionCell::private(SensitiveKind::NativeIdentity, value);
     Ok(SectionEntry {
         title: message!(
             "view.tempdb_metadata_memory.entry.title",
@@ -200,12 +199,12 @@ fn entry(native: &TempdbMetadataConsumer<'_>) -> Result<SectionEntry> {
             SectionValue::new(
                 "native_consumer_id",
                 message!("view.tempdb_metadata_memory.field.consumer"),
-                private(&sample.identity.id),
+                SectionCell::name(&sample.identity.id),
             ),
             SectionValue::new(
                 "description",
                 message!("ui.tempdb_metadata_memory.consumer_description"),
-                sample.properties.get("memory_consumer_desc").map(private),
+                sample.properties.get("memory_consumer_desc").map(SectionCell::name),
             ),
             SectionValue::new(
                 "observed_at",

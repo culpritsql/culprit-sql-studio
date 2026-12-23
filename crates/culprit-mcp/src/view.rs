@@ -1045,7 +1045,7 @@ mod tests {
 
         let mut invalid = insights.clone();
         let mut sql = culprit_model::AdviceSql::builder();
-        sql.schema_object("", culprit_model::AdviceIdentifierQuote::Engine);
+        sql.identifier("", culprit_model::AdviceIdentifierQuote::Engine);
         invalid.items[0].fix_sql = Some(sql.build());
         assert!(plan_insights_with(view, &invalid, stats, |_| None).is_err());
         assert!(project_insights(&mut invalid, stats).is_err());

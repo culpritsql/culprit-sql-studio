@@ -1842,7 +1842,7 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
                 engine: culprit_portable_roster::engine_ids::MSSQL,
                 taken_at: "2026-01-01T00:00:00Z".into(),
                 seconds: 1.0,
-                method: "native sample marker".into(),
+                method: culprit_model::i18n::ReportText::display_only("native sample marker"),
                 total_ms: 0.0,
                 categories: vec![],
                 signals: vec![],

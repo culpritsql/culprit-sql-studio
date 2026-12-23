@@ -30,8 +30,7 @@ pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {
 /// A stored deadlock names its database when the engine recorded one. A capture of a single database supports the fix
 /// without the name too, so the reader fills it in.
 pub fn classify_retained_in(profile: &crate::Profile, deadlock: &mut Deadlock, scope: crate::MeasurementScope) {
-    let unnamed = (scope == crate::MeasurementScope::Database)
-        .then(|| crate::AdvicePart::redacted_identifier(crate::SensitiveKind::DatabaseName));
+    let unnamed = (scope == crate::MeasurementScope::Database).then_some(crate::AdvicePart::UnnamedDatabase);
     let database = crate::plan::deadlock::recorded_database(deadlock).or(unnamed);
     crate::plan::deadlock::classify_with_database(policy_for(profile), deadlock, database);
 }

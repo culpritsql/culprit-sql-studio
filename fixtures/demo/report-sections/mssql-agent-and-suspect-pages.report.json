@@ -31,8 +31,7 @@
         "values": [
           {
             "cell": {
-              "identity": "database-name",
-              "kind": "private",
+              "kind": "name",
               "value": "culprit_demo"
             },
             "key": "database",

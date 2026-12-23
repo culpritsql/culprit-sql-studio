@@ -4,10 +4,10 @@ use culprit_model::redact::public;
 
 use culprit_core::Finding;
 use culprit_model::{
-    ActivityKey, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity,
-    REDACTED_PLACEHOLDER, SectionBody, SectionCell, SectionColumn, SectionEntry, SectionHeader, SectionProvenance,
-    SectionReason, SectionTable, SectionValue, coverage::SourceOutcome, disclosure::SqlDisclosure, hide_secrets,
-    plan::ActivityClient, redact::shown_argument, without_secrets,
+    ActivityKey, GenericSection, JobEntryRow, JobsSection, LocalizedText, Metric, NativeActivityIdentity, SectionBody,
+    SectionCell, SectionColumn, SectionEntry, SectionHeader, SectionProvenance, SectionReason, SectionTable,
+    SectionValue, coverage::SourceOutcome, disclosure::SqlDisclosure, hide_secrets, plan::ActivityClient,
+    redact::shown_argument, without_secrets,
 };
 
 /// True when `value` is a bounded ASCII signed integer, decimal, or grouped integer (such as `format::digits`).
@@ -112,13 +112,7 @@ pub fn mask_section_cell(cell: &mut SectionCell, policy: SqlDisclosure) {
                 *at = policy.opaque(at).to_owned();
             }
         }
-        SectionCell::Private { identity, value } => {
-            if identity.hides() {
-                REDACTED_PLACEHOLDER.clone_into(value)
-            } else {
-                hide_secrets([value])
-            }
-        }
+        SectionCell::Name { value } => hide_secrets([value]),
     }
 }
 
@@ -275,8 +269,11 @@ pub fn mask_source_outcome(outcome: &SourceOutcome, policy: SqlDisclosure) -> So
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::i18n::{Message, MessageValue};
     use culprit_model::redact::shows_argument;
+    use culprit_model::{
+        REDACTED_PLACEHOLDER,
+        i18n::{Message, MessageValue},
+    };
 
     #[test]
     fn a_shared_section_names_its_sources_and_hides_raw_text() {
@@ -385,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_shared_section_keeps_a_cell_by_its_type_whatever_its_key_says() {
-        use culprit_model::{Counter, SensitiveKind, Unit, UtcInstant, message};
+        use culprit_model::{Counter, Unit, UtcInstant, message};
         let name = "731204";
         let policy = redacted_pg();
         let kept = [
@@ -399,13 +396,11 @@ mod tests {
             SectionCell::Time { at: UtcInstant::parse("2026-10-11T12:00:00Z").unwrap() },
             SectionCell::LocalTime { at: "2026-10-11T12:00:00.123".into() },
         ];
-        let named = SectionCell::Private { identity: SensitiveKind::SessionId, value: name.into() };
-        let cell = |value: &str| SectionCell::Private { identity: SensitiveKind::PartitionId, value: value.into() };
+        let named = SectionCell::name(name);
         let withheld = SectionCell::Text { text: LocalizedText::engine("…") };
         let cases = kept.into_iter().map(|cell| (cell.clone(), cell)).chain([
             (named.clone(), named),
-            // A partition is named after the values in it.
-            (cell("customer-804512"), cell(REDACTED_PLACEHOLDER)),
+            (SectionCell::name("replica password=pa55"), SectionCell::name("replica password=…")),
             // A number or a time in untyped text says nothing about what it is.
             (SectionCell::Text { text: LocalizedText::engine(name) }, withheld.clone()),
             (SectionCell::Text { text: LocalizedText::engine("2026-10-11T12:00:00Z") }, withheld),

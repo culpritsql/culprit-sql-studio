@@ -105,7 +105,7 @@ impl SectionCell {
             Self::Code { code } => code.get().to_string(),
             Self::Time { at } => escaped(at.as_str()),
             Self::LocalTime { at } => escaped(at),
-            Self::Private { value, .. } => escaped(value),
+            Self::Name { value } => escaped(value),
         }
     }
 }

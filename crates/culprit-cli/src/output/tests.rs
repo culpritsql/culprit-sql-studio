@@ -457,10 +457,7 @@ fn markdown_scan_preserves_historical_counts_and_limits_as_bounded_text_without_
     scan.findings.clear();
     let mut history = suspect_history(SuspectPageHistoryCase::Active);
     history.body.values.iter_mut().find(|value| value.key == "database").unwrap().cell =
-        culprit_model::SectionCell::Private {
-            identity: culprit_model::SensitiveKind::DatabaseName,
-            value: "shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m".into(),
-        };
+        culprit_model::SectionCell::name("shop\n```\n<img src=x> [link](javascript:test)\u{1b}[31m");
     let original = serde_json::to_value(&history).unwrap();
     scan.set_generic(vec![history]);
     let output = markdown_report(&scan);
@@ -1229,8 +1226,7 @@ fn a_shared_report_names_the_scans_that_it_was_compared_with() {
 #[test]
 fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
     use culprit_model::{
-        Counter, FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, SensitiveKind,
-        UtcInstant,
+        Counter, FileKind, FindingId, GenericSection, LocalizedText, SectionCell, SectionStatus, UtcInstant,
         coverage::SourceState,
         finding::{CatalogObjectRef, Subject, SubjectKind},
         refinement::{RefinementDecision, RefinementOutcome},
@@ -1327,10 +1323,7 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
                 SectionValue {
                     key: "database".into(),
                     label: LocalizedText::engine("CANARY_DB_LABEL"),
-                    cell: SectionCell::Private {
-                        identity: SensitiveKind::DatabaseName,
-                        value: "canary_section_db".into(),
-                    },
+                    cell: SectionCell::name("canary_section_db"),
                 },
                 SectionValue {
                     key: "retained_rows".into(),
@@ -1344,10 +1337,7 @@ fn a_shared_report_names_what_a_finding_is_about_and_hides_untyped_words() {
                 values: vec![SectionValue {
                     key: "table".into(),
                     label: LocalizedText::engine("CANARY_ENTRY_VAL_LABEL"),
-                    cell: SectionCell::Private {
-                        identity: SensitiveKind::NativeIdentity,
-                        value: "canary_entry_table".into(),
-                    },
+                    cell: SectionCell::name("canary_entry_table"),
                 }],
                 investigation: vec![LocalizedText::engine("CANARY_ENTRY_INVESTIGATION")],
                 verification: vec![LocalizedText::engine("CANARY_ENTRY_VERIFICATION")],
@@ -2083,7 +2073,7 @@ fn a_shared_drift_names_its_databases_and_versions_and_says_its_own_sentences() 
 }
 
 #[test]
-fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
+fn a_shared_drift_shows_what_each_side_has() {
     use culprit_model::Environment;
     use culprit_model::reports::drift::{Drift, DriftItem, DriftKind, DriftPresence, DriftSide};
 
@@ -2121,6 +2111,16 @@ fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
                 sql: None,
                 sql_for: None,
             },
+            DriftItem {
+                kind: DriftKind::Table,
+                presence: DriftPresence::Different,
+                subject: "shop.orders.fk_customer".into(),
+                title: "raw key canary_key_title".into(),
+                a: Some("(customer_id) -> shop.customers(id) ON DELETE CASCADE".into()),
+                b: Some("disabled, 3 indexes and 1,200 rows".into()),
+                sql: None,
+                sql_for: None,
+            },
         ],
     };
 
@@ -2128,7 +2128,7 @@ fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
     let projected = disclosure::drift(&drift, &roster).unwrap();
     let serialized = serde_json::to_string(&projected).unwrap();
     assert_eq!([projected.a.database.as_str(), &projected.b.database], ["canary_col_db_a", "canary_col_db_b"]);
-    for canary in ["raw column", "canary_setting_title", "POISONED_SUMMARY"] {
+    for canary in ["raw column", "canary_setting_title", "canary_key_title", "POISONED_SUMMARY"] {
         assert!(!serialized.contains(canary), "projected drift leaked `{canary}`: {serialized}");
     }
     let shown = |item: usize| {
@@ -2137,7 +2137,9 @@ fn a_shared_drift_shows_the_types_of_columns_and_the_values_of_settings() {
     };
     assert_eq!(shown(0), ("canary_col_db_a.shop.orders.customer_id", "varchar(255) NULL", "bigint NOT NULL"));
     assert_eq!(shown(1), ("work_mem", "4MB", "64MB"));
-    assert!(projected.summary.contains("2 differences"), "{}", projected.summary);
+    let key = "(customer_id) -> shop.customers(id) ON DELETE CASCADE";
+    assert_eq!(shown(2), ("shop.orders.fk_customer", key, "disabled, 3 indexes and 1,200 rows"));
+    assert!(projected.summary.contains("3 differences"), "{}", projected.summary);
 }
 
 #[test]

@@ -17,7 +17,7 @@ use culprit_model::finding::{
 };
 use culprit_model::plan::{NodeKind, PlanNode, PortablePlan};
 use culprit_model::workload::{QueryMatch, QueryPositions, QueryStat, Workload};
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind, SuggestedSql};
+use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SuggestedSql};
 use culprit_model::{
     Fix, MetricKey, ResolvedServer, Result, Severity, SnapshotBaseFields, Unit, WorkloadKind, format, key, t,
 };
@@ -711,10 +711,7 @@ fn correction_decision(severity: Severity, extra_score: f64) -> Decision<()> {
 
 fn database_action(database: &str, action: culprit_model::AdviceFragment) -> SuggestedSql {
     let mut statement = AdviceSql::builder();
-    statement
-        .fragment(sql::ALTER_DATABASE)
-        .sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine)
-        .fragment(action);
+    statement.fragment(sql::ALTER_DATABASE).identifier(database, AdviceIdentifierQuote::Engine).fragment(action);
     SuggestedSql::advice(statement.build())
 }
 

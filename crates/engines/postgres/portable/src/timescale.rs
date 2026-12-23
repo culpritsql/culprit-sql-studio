@@ -42,15 +42,9 @@ impl Dialect for Timescale {
             b.fragment(fam::UNIQUE_KW);
         }
         b.fragment(fam::INDEX_KW)
-            .schema_object(index.name, Engine)
+            .identifier(index.name, Engine)
             .fragment(fam::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::CLOSE_PAREN)
@@ -71,13 +65,7 @@ impl Dialect for Timescale {
         use culprit_model::{AdviceIdentifierQuote::Engine, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::DROP_INDEX)
-            .qualified_relation(
-                &[schema, index],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                Engine,
-            )
+            .qualified_object(&[schema, index], &frag::ADVICE_SYNTAX, Engine)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }

@@ -375,11 +375,9 @@ compile plans. The digest masks literals in statements, plan predicates and quot
 parameter values. Escape database text such as table names and query handles for the destination.
 `--top` caps each list at five by default.
 
-Culprit applies today's checks to each input report before redaction. The workspace key gives the
-same finding a stable identifier within a saved connection. For scheduled `--report` jobs, keep the
-same workspace and source directory between runs. Explicit files use a separate scope from saved
-connections. A connection name inside a file cannot claim the saved connection's identifiers.
-Treat numbered placeholders as local to one response.
+Culprit applies today's checks to each input report before redaction. A finding has the same
+identifier in every run. The number in a placeholder such as `[partition]#1` counts only within one
+response.
 
 ## JSON shapes
 

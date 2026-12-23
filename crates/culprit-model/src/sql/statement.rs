@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn statements_after_comments_parameters_and_ctes_keep_their_original_text() {
-        let grammar = GrammarProfile { nested_block_comments: true, ..test_grammar(&[]) };
+        let grammar = GrammarProfile { nested_block_comments: true, ..test_grammar() };
         let sql = "(@p nvarchar(10)) ; /* outer /* nested */ */ with page as (select 'delete') UPDATE tasks SET done=1";
         assert_eq!(main_statement(sql, &grammar), "UPDATE tasks SET done=1");
         assert_eq!(main_statement("/* unfinished", &grammar), "/* unfinished");

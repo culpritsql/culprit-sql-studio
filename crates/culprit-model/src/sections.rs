@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    Counter, DatabaseIdentity, EngineId, EngineOwners, LocalizedText, Metric, SensitiveKind, SourceId, SourceState,
-    Unit, UtcInstant, i18n::Message,
+    Counter, DatabaseIdentity, EngineId, EngineOwners, LocalizedText, Metric, SourceId, SourceState, Unit, UtcInstant,
+    i18n::Message,
 };
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, EngineOwners)]
@@ -101,16 +101,16 @@ pub enum SectionCell {
     LocalTime {
         at: String,
     },
-    /// A value that says something about the user's own system. A shared report carries a token instead.
-    Private {
-        identity: SensitiveKind,
+    /// The name or the ID of something in the user's system, which a shared report shows. A value from a table or a
+    /// statement is text.
+    Name {
         value: String,
     },
 }
 
 impl SectionCell {
-    pub fn private(identity: SensitiveKind, value: impl Into<String>) -> Self {
-        Self::Private { identity, value: value.into() }
+    pub fn name(value: impl Into<String>) -> Self {
+        Self::Name { value: value.into() }
     }
 }
 

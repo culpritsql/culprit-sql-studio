@@ -1,7 +1,7 @@
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Coverage, GenericSection, Result, SectionBody, SectionCell, SectionProvenance, SectionReason, SectionValue,
-    SensitiveKind, SourceOutcome, catalog_key, message,
+    SourceOutcome, catalog_key, message,
 };
 use culprit_protocol::{CollectionStop, ObservationFrame};
 
@@ -27,8 +27,8 @@ pub fn build_section(
 
     let mut values = Vec::new();
     if let Some(point) = point {
-        let database = SectionCell::private(SensitiveKind::DatabaseName, &point.row.database);
-        let native_id = SectionCell::private(SensitiveKind::NativeIdentity, point.row.native_database_id.to_string());
+        let database = SectionCell::name(&point.row.database);
+        let native_id = SectionCell::name(point.row.native_database_id.to_string());
         values.extend([
             SectionValue::new("database", message!("view.suspect_pages.database"), database),
             SectionValue::new("native_database_id", message!("view.database_properties.native_database_id"), native_id),

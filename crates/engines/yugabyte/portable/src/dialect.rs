@@ -132,15 +132,9 @@ impl Dialect for Yugabyte {
             b.fragment(fam::UNIQUE_KW);
         }
         b.fragment(fam::INDEX_KW)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(fam::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::SPACE_OPEN_PAREN)
             .index_keys(index.keys, true, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::CLOSE_PAREN)
@@ -157,13 +151,7 @@ impl Dialect for Yugabyte {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(fam::DROP_INDEX)
-            .qualified_relation(
-                &[schema, name],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, name], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }
@@ -172,29 +160,21 @@ impl Dialect for Yugabyte {
         use crate::advice_fragments::{self as frag, family as fam};
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(fam::ANALYZE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(fam::SEMICOLON);
+        b.fragment(fam::ANALYZE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(fam::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments::{self as frag, family as fam};
-        use culprit_model::{AdviceIdentifierQuote, AdviceLiteralStyle, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote, AdviceLiteralStyle, AdviceSql};
         let (node, pid, started) = session_target(session).ok()?;
         let mut b = AdviceSql::builder();
         b.fragment(frag::TERMINATE_SESSION_PREFIX)
-            .sensitive(SensitiveKind::SessionId, pid.to_string(), AdviceIdentifierQuote::UnquotedDigits)
+            .identifier(pid.to_string(), AdviceIdentifierQuote::UnquotedDigits)
             .fragment(frag::TERMINATE_SESSION_MID)
             .shown_value(started, AdviceLiteralStyle::String)
             .fragment(frag::TERMINATE_SESSION_NODE)
-            .sensitive(SensitiveKind::Node, node, AdviceIdentifierQuote::StringLiteral)
+            .identifier(node, AdviceIdentifierQuote::StringLiteral)
             .fragment(fam::SEMICOLON);
         Some(b.build())
     }

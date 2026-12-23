@@ -303,9 +303,10 @@ pub fn drift(drift: &mut Drift, a: SqlDisclosure, b: SqlDisclosure, roster: &cul
         };
 
         let side_val = |text: &str, policy: SqlDisclosure, side_ver: &str, side_label: &str| match item.kind {
-            DriftKind::Index | DriftKind::Table => policy.sql(text).into_owned(),
+            // An index can have a filter, and a filter holds values.
+            DriftKind::Index => policy.sql(text).into_owned(),
             DriftKind::Column => text.to_owned(),
-            DriftKind::Setting => culprit_model::without_secrets(text).into_owned(),
+            DriftKind::Setting | DriftKind::Table => culprit_model::without_secrets(text).into_owned(),
             DriftKind::Version => {
                 if item.subject == "engine" {
                     side_label.to_owned()

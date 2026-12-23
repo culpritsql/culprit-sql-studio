@@ -15,7 +15,7 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
         engine,
         taken_at: "2026-03-01T10:00:00Z".into(),
         seconds: 1.0,
-        method: "fixture".into(),
+        method: ReportText::display_only("fixture"),
         total_ms: 20.0,
         categories: [("IO", None), ("Lock", Some(0.0)), ("Latch", Some(20.0))]
             .into_iter()
@@ -45,7 +45,7 @@ fn wait_sample_distinguishes_untimed_rows_from_measured_zero() {
 }
 
 #[test]
-fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
+fn a_shared_live_sample_shows_our_sentences_and_withholds_texts_without_a_recipe() {
     let engine = culprit_portable_roster::engine_ids::MSSQL;
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine).unwrap();
@@ -53,7 +53,7 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
         engine,
         taken_at: "2026-03-01T10:00:00Z".into(),
         seconds: 5.0,
-        method: "raw-method-canary".into(),
+        method: ReportText::display_only("raw-method-canary"),
         total_ms: 20.0,
         categories: vec![
             culprit_core::WaitStat {
@@ -84,7 +84,10 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
             label_message: culprit_model::i18n::Message::from("raw-signal-label-canary"),
         }],
         active_sessions: Some(2.0),
-        notes: vec!["raw-note-canary".into()],
+        notes: vec![
+            ReportText::display_only("raw-note-canary"),
+            culprit_model::message!("provider.mssql.sample.instance_wide").into(),
+        ],
     };
     let live = LiveSample::new(&sample, owner).unwrap();
     let published = |policy| records::wait_sample(&live.published(policy)).unwrap();
@@ -105,6 +108,7 @@ fn a_shared_live_sample_withholds_method_notes_and_untranslatable_signals() {
     assert_eq!(redacted["categories"][0]["wait_ms"], 11.25);
     assert_eq!(redacted["categories"][1]["top_wait"], "ASYNC_NETWORK_IO");
     assert_eq!(redacted["notes"][0], "…");
+    assert_eq!(redacted["notes"][1], culprit_model::t!("provider.mssql.sample.instance_wide"));
     assert_eq!(redacted["signals"][0]["key"], "raw-signal-key-canary");
     assert_eq!(redacted["signals"][0]["label"], "…");
     assert_eq!(redacted["signals"][0]["healthy"], "…");
@@ -1135,7 +1139,7 @@ fn waits_consumers_receive_the_measured_value_without_display_rounding() {
             engine: culprit_portable_roster::engine_ids::MSSQL,
             taken_at: report_data.snapshot.taken_at.clone(),
             seconds: 30.0,
-            method: "Two counter readings".into(),
+            method: ReportText::display_only("Two counter readings"),
             total_ms: 0.0,
             categories: vec![],
             signals: vec![measured],

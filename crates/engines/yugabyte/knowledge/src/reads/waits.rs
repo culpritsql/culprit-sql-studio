@@ -2,7 +2,9 @@
 use super::{global, probe};
 use crate::activity::wait_class;
 use culprit_model::{
-    Result, format, t,
+    Result,
+    i18n::{MessageValue, ReportText},
+    message, t,
     waits::{WaitClass, WaitSample, WaitStat},
 };
 use culprit_protocol::text_query::{NoticeRead, query};
@@ -96,24 +98,26 @@ impl WaitWindow {
             })
             .collect();
         categories.sort_by(|a, b| b.wait_ms.partial_cmp(&a.wait_ms).unwrap_or(std::cmp::Ordering::Equal));
-        let mut notes = vec![t!("provider.yugabyte.waits.weighted")];
+        let mut notes: Vec<ReportText> = vec![message!("provider.yugabyte.waits.weighted").into()];
         if partial {
-            notes.push(t!("provider.yugabyte.waits.partial"));
+            notes.push(message!("provider.yugabyte.waits.partial").into());
         }
         if !p.global {
-            notes.push(match p.node.as_deref() {
-                Some(node) => t!("provider.yugabyte.waits.node_scope", node = node),
-                None => t!("provider.yugabyte.waits.unknown_node_scope"),
-            });
+            let scope = match p.node.as_deref() {
+                Some(node) => message!("provider.yugabyte.waits.node_scope", node = node),
+                None => message!("provider.yugabyte.waits.unknown_node_scope"),
+            };
+            notes.push(scope.into());
         }
+        let seconds = MessageValue::Digits(seconds.to_string());
         Ok(WaitSample {
             engine: culprit_yugabyte_portable::ID,
             taken_at: p.now,
             seconds: elapsed,
             method: if p.global {
-                t!("provider.yugabyte.waits.method_cluster", seconds = format::digits(seconds.to_string()))
+                message!("provider.yugabyte.waits.method_cluster", seconds = seconds).into()
             } else {
-                t!("provider.yugabyte.waits.method_node", seconds = format::digits(seconds.to_string()))
+                message!("provider.yugabyte.waits.method_node", seconds = seconds).into()
             },
             total_ms: active * elapsed * 1000.0,
             categories,

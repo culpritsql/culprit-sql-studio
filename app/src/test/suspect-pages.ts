@@ -38,8 +38,8 @@ export function suspectPageHistoryReport(unavailable = false): GenericSection {
         sectionValue("observed_from", "", { kind: "time", at: "2020-01-01T00:00:00Z" }),
         sectionValue("observed_until", "", { kind: "time", at: "2020-01-01T00:00:01Z" }),
         ...unavailable ? [] : [
-          sectionValue("database", t("view.suspect_pages.database"), { kind: "private", identity: "database-name", value: "shop" }),
-          sectionValue("native_database_id", t("view.database_properties.native_database_id"), { kind: "private", identity: "native-identity", value: "7" }),
+          sectionValue("database", t("view.suspect_pages.database"), { kind: "name", value: "shop" }),
+          sectionValue("native_database_id", t("view.database_properties.native_database_id"), { kind: "name", value: "7" }),
           sectionValue("observed_at", t("view.database_properties.native_clock"), { kind: "time", at: "2020-01-01T00:00:00.5Z" }),
           sectionValue("retained_rows", t("view.suspect_pages.retained"), { kind: "counter", value: "3" }),
           sectionValue("active_rows", t("view.suspect_pages.active"), { kind: "counter", value: "0" }),

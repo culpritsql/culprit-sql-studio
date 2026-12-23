@@ -166,7 +166,7 @@ mod tests {
                 classify_in(owner.spec(), &mut d);
             }
             let mut builder = AdviceSql::builder();
-            builder.schema_object(name, AdviceIdentifierQuote::Engine);
+            builder.identifier(name, AdviceIdentifierQuote::Engine);
             d.fixes.push(DeadlockFix {
                 title: "title".into(),
                 detail: "detail".into(),

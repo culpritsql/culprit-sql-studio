@@ -625,7 +625,6 @@ mod relocated_predicate_tests {
         redact_external_relation_functions: &[],
         redact_parameter_markers: &["?"],
         redact_pattern_operators: &["LIKE"],
-        redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     };
 

@@ -417,7 +417,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
@@ -651,9 +650,9 @@ fn hide_index(_: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) 
     let mut statement = culprit_model::AdviceSql::builder();
     statement
         .fragment(frag::ALTER_INDEX)
-        .schema_object(index, Engine)
+        .identifier(index, Engine)
         .fragment(frag::ON_INLINE)
-        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, Engine)
         .fragment(frag::DISABLE_INDEX);
     Some(statement.build())
 }
@@ -668,7 +667,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
 
     let mut sql = AdviceSql::builder();
     sql.fragment(frag::EXEC_SP_CONFIGURE)
-        .schema_object(name, AdviceIdentifierQuote::StringLiteral)
+        .identifier(name, AdviceIdentifierQuote::StringLiteral)
         .fragment(frag::COMMA_SPACE)
         .setting_value_literal(value, &frag::ADVICE_SYNTAX)
         .fragment(frag::RECONFIGURE);
@@ -972,13 +971,12 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
-        b.fragment(sql::UPDATE_STATISTICS).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(sql::FULLSCAN);
+        b.fragment(sql::UPDATE_STATISTICS).relation(target, syntax, Engine).fragment(sql::FULLSCAN);
         if combined {
             b.fragment(sql::CREATE_STATISTICS)
-                .schema_object(input.statistic_name("st_", ""), culprit_model::AdviceIdentifierQuote::Regular)
+                .identifier(input.statistic_name("st_", ""), culprit_model::AdviceIdentifierQuote::Regular)
                 .fragment(sql::ON_INLINE)
-                .relation(target, syntax, &GRAMMAR, keep, Engine)
+                .relation(target, syntax, Engine)
                 .fragment(syntax.space_open_paren);
             input.write_columns(&mut b, syntax);
             b.fragment(syntax.close_paren).fragment(syntax.semicolon);

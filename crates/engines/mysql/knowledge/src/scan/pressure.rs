@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{activity::wait_category, reads::ScanRow};
 use culprit_model::{
-    ClientName, SignalScope, format,
+    ClientName, SignalScope,
+    i18n::{MessageValue, ReportText},
+    message,
     resources::{CleanupHolder, OpenTransaction, Signal, SignalUnit, TransactionActivity, signal_id},
     t,
     waits::WaitSample,
@@ -183,10 +185,10 @@ impl Sampled {
         };
         let samples = f64::from(ticks);
         let busy: f64 = observed.values().sum();
-        let mut notes = vec![t!("provider.mysql.wait_sample.whole_server")];
-        let span = t!("common.duration.s", n = format::digits(seconds.to_string()));
+        let mut notes: Vec<ReportText> = vec![message!("provider.mysql.wait_sample.whole_server").into()];
+        let span = message!("common.duration.s", n = MessageValue::Digits(seconds.to_string()));
         let (categories, method) = if instrumented.iter().filter_map(|c| c.measured_wait_ms()).sum::<f64>() > 0.0 {
-            (instrumented, t!("provider.mysql.wait_sample.method.instruments", span = &span))
+            (instrumented, message!("provider.mysql.wait_sample.method.instruments", span = span))
         } else {
             // Each observation stands for one second of one session's time.
             let mut by_category: BTreeMap<&'static str, (f64, String, f64)> = BTreeMap::new();
@@ -208,12 +210,13 @@ impl Sampled {
                 })
                 .collect();
             sampled.sort_by(|a, b| b.compare_duration(a));
-            notes.push(match (instruments_on, &first, &second) {
-                (Some(false), ..) => t!("provider.mysql.wait_sample.performance_schema_off"),
-                (_, Some(_), Some(_)) => t!("provider.mysql.wait_sample.no_instrument_recorded"),
-                _ => t!("provider.mysql.wait_sample.instruments_unread"),
-            });
-            (sampled, t!("provider.mysql.wait_sample.method.process_list", span = &span))
+            let why = match (instruments_on, &first, &second) {
+                (Some(false), ..) => message!("provider.mysql.wait_sample.performance_schema_off"),
+                (_, Some(_), Some(_)) => message!("provider.mysql.wait_sample.no_instrument_recorded"),
+                _ => message!("provider.mysql.wait_sample.instruments_unread"),
+            };
+            notes.push(why.into());
+            (sampled, message!("provider.mysql.wait_sample.method.process_list", span = span))
         };
         let total_ms: f64 = categories.iter().filter_map(|c| c.measured_wait_ms()).sum();
         let delta = |k: &str| {
@@ -241,13 +244,13 @@ impl Sampled {
             ));
         }
         if total_ms == 0.0 {
-            notes.push(t!("provider.mysql.wait_sample.nothing_seen"));
+            notes.push(message!("provider.mysql.wait_sample.nothing_seen").into());
         }
         WaitSample {
             engine: crate::ID,
             taken_at,
             seconds: elapsed,
-            method,
+            method: method.into(),
             total_ms,
             categories,
             signals,

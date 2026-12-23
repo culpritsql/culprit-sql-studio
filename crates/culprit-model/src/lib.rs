@@ -66,7 +66,7 @@ mod provenance;
 pub mod proxy_endpoint;
 #[cfg_attr(culprit_browser_catalog, path = "redact/recorded.rs")]
 pub mod redact;
-pub mod redaction_token;
+pub use redact::REDACTED_PLACEHOLDER;
 #[cfg(not(culprit_browser_catalog))]
 pub mod refinement;
 #[cfg(not(culprit_browser_catalog))]
@@ -185,7 +185,6 @@ pub use presentation::*;
 pub use products::*;
 pub use profile::*;
 pub use provenance::ComponentVersion;
-pub use redaction_token::{REDACTED_PLACEHOLDER, SensitiveKind};
 #[cfg(not(culprit_browser_catalog))]
 pub use refinement::{FixWithholdingBasis, HistoryBasis, PresentationAspect, RefinementDecision, RefinementOutcome};
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};

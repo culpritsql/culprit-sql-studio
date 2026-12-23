@@ -1595,7 +1595,9 @@ impl ProviderReads for CanarySweepProvider {
             engine: culprit_portable_roster::engine_ids::MSSQL,
             taken_at: "2026-10-11T12:00:00Z".into(),
             seconds: f64::from(seconds),
-            method: "CANARY_ENGINE_ERR_WAIT_METHOD_canary_secret_host_6352.internal".into(),
+            method: culprit_model::i18n::ReportText::display_only(
+                "CANARY_ENGINE_ERR_WAIT_METHOD_canary_secret_host_6352.internal",
+            ),
             total_ms: 20.0,
             categories: vec![culprit_core::WaitStat {
                 mechanism: None,
@@ -1619,7 +1621,9 @@ impl ProviderReads for CanarySweepProvider {
                 label_message: culprit_model::i18n::Message::from("CANARY_ENGINE_ERR_SIGNAL_canary_secret_app_5109"),
             }],
             active_sessions: Some(1.0),
-            notes: vec!["CANARY_ENGINE_ERR_WAIT_NOTE_canary_secret_login_9214".into()],
+            notes: vec![culprit_model::i18n::ReportText::display_only(
+                "CANARY_ENGINE_ERR_WAIT_NOTE_canary_secret_login_9214",
+            )],
         })
     }
     async fn deadlocks_in(

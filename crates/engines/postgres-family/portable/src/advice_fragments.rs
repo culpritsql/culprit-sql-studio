@@ -73,12 +73,12 @@ pub static TABLE_DDL_SYNTAX: TableDdlSyntax = TableDdlSyntax {
 
 /// Database names are private. Setting names are public, quoted identifiers.
 pub fn database_setting(database: &str, name: &str) -> culprit_model::AdviceSqlBuilder {
-    use culprit_model::{AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+    use culprit_model::{AdviceIdentifierQuote, AdviceSql};
     let mut sql = AdviceSql::builder();
     sql.fragment(ALTER_DATABASE)
-        .sensitive(SensitiveKind::DatabaseName, database, AdviceIdentifierQuote::Engine)
+        .identifier(database, AdviceIdentifierQuote::Engine)
         .fragment(SET_DATABASE_OPTION)
-        .schema_object(name, AdviceIdentifierQuote::Engine)
+        .identifier(name, AdviceIdentifierQuote::Engine)
         .fragment(SETTING_EQUALS);
     sql
 }

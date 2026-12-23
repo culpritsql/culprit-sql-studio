@@ -78,15 +78,9 @@ impl Dialect for Mssql {
             b.fragment(frag::UNIQUE_KW);
         }
         b.fragment(frag::NONCLUSTERED_INDEX)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(frag::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN)
@@ -107,15 +101,9 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX)
-            .schema_object(index, EngineQuote)
+            .identifier(index, EngineQuote)
             .fragment(frag::ON_INLINE)
-            .qualified_relation(
-                &[schema, table],
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -125,22 +113,16 @@ impl Dialect for Mssql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::UPDATE_STATISTICS)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        b.fragment(frag::KILL).identifier(session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -493,7 +475,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["openquery", "openrowset", "opendatasource", "openxml"],
     redact_parameter_markers: &["?", "@name"],
     redact_pattern_operators: &["LIKE"],
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: Some(culprit_model::dialect::CompilationDirective {
         clause: "option",
         word: "recompile",

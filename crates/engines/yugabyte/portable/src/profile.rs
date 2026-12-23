@@ -223,7 +223,6 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: family::plan::redaction::PROP_ENUMS,
     plan_fact_enums: family::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: family::plan::redaction::YUGABYTE_FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::CostedTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
@@ -316,7 +315,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: family::REDACT_EXTERNAL_RELATION_FUNCTIONS,
     redact_parameter_markers: family::REDACT_PARAMETER_MARKERS,
     redact_pattern_operators: family::REDACT_PATTERN_OPERATORS,
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 

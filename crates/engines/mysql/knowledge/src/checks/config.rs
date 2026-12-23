@@ -475,7 +475,7 @@ fn restart_change(server: &ServerInfo, profile: &Profile, changes: &[(&str, Sett
         if index != 0 {
             sql.fragment(frag::NEWLINE);
         }
-        sql.schema_object(*name, culprit_model::AdviceIdentifierQuote::Regular)
+        sql.identifier(*name, culprit_model::AdviceIdentifierQuote::Regular)
             .fragment(frag::SETTING_EQUALS)
             .setting_value_pragma(value);
     }

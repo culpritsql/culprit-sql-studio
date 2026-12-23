@@ -37,15 +37,9 @@ impl Dialect for Mysql {
             b.fragment(frag::UNIQUE_KW);
         }
         b.fragment(frag::INDEX_KW)
-            .schema_object(index.name, EngineQuote)
+            .identifier(index.name, EngineQuote)
             .fragment(frag::ON_NEWLINE)
-            .relation(
-                index.target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .relation(index.target, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::INPLACE_CREATE_SUFFIX);
@@ -57,15 +51,9 @@ impl Dialect for Mysql {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::ALTER_TABLE)
-            .qualified_relation(
-                &[schema, table],
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::DROP_INDEX_MID)
-            .schema_object(index, EngineQuote)
+            .identifier(index, EngineQuote)
             .fragment(frag::INPLACE_DROP_SUFFIX);
         Some(b.build())
     }
@@ -74,23 +62,15 @@ impl Dialect for Mysql {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::ANALYZE_TABLE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &crate::profile::GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(frag::SEMICOLON);
+        b.fragment(frag::ANALYZE_TABLE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
     fn end_session_advice(&self, session: &str) -> Option<culprit_model::AdviceSql> {
         use crate::advice_fragments as frag;
-        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql, SensitiveKind};
+        use culprit_model::{AdviceIdentifierQuote::UnquotedDigits, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::KILL).sensitive(SensitiveKind::SessionId, session, UnquotedDigits).fragment(frag::SEMICOLON);
+        b.fragment(frag::KILL).identifier(session, UnquotedDigits).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 

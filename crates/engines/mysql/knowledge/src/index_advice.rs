@@ -16,10 +16,7 @@ pub fn modify_existing_index(change: &ExistingIndexChange<'_>) -> ExistingIndexA
         IndexVisibility::Invisible => (sql::INDEX_VISIBLE, t!("common.bring_back.mysql", index = &index.name)),
     };
     let mut statement = table_statement(sql::ALTER_TABLE, &index.schema, &index.table);
-    statement
-        .fragment(sql::RESTORE_INDEX)
-        .schema_object(&index.name, AdviceIdentifierQuote::Engine)
-        .fragment(visibility);
+    statement.fragment(sql::RESTORE_INDEX).identifier(&index.name, AdviceIdentifierQuote::Engine).fragment(visibility);
     change.restore(Some(statement.build().into()), summary)
 }
 
@@ -29,12 +26,6 @@ pub(super) fn table_statement(
     table: &str,
 ) -> culprit_model::AdviceSqlBuilder {
     let mut statement = AdviceSql::builder();
-    statement.fragment(command).qualified_relation(
-        &[schema, table],
-        &sql::ADVICE_SYNTAX,
-        PROFILE.grammar(),
-        PROFILE.plan.plan_ident_keep_parts,
-        AdviceIdentifierQuote::Engine,
-    );
+    statement.fragment(command).qualified_object(&[schema, table], &sql::ADVICE_SYNTAX, AdviceIdentifierQuote::Engine);
     statement
 }

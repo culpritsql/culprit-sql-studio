@@ -188,7 +188,6 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: &[],
     plan_fact_enums: &[],
     plan_fact_catalog_keys: &[],
-    plan_ident_keep_parts: 2,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::None,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
@@ -443,7 +442,6 @@ pub const fn base_grammar() -> GrammarProfile {
         redact_external_relation_functions: &[],
         redact_parameter_markers: &[],
         redact_pattern_operators: &[],
-        redact_two_part_builtin_qualifiers: &[],
         compilation_recheck_directive: None,
     }
 }

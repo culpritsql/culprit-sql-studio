@@ -1,8 +1,8 @@
 //! Informational current native pool configuration, independent of demand, historical samples and member SLOs.
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
-    Counter, Error, GenericSection, Result, SectionBody, SectionCell, SectionValue, SensitiveKind, SourceOutcome,
-    SourceState, StateSourceCoverage, Unit, UtcInstant, catalog_key,
+    Counter, Error, GenericSection, Result, SectionBody, SectionCell, SectionValue, SourceOutcome, SourceState,
+    StateSourceCoverage, Unit, UtcInstant, catalog_key,
     i18n::{Message, MessageValue},
     locate_error, message,
 };
@@ -69,12 +69,12 @@ fn explain_read(
         SectionValue::new(
             "member_database",
             message!("view.pool_settings.database"),
-            SectionCell::private(SensitiveKind::DatabaseName, &membership.database.database),
+            SectionCell::name(&membership.database.database),
         ),
         SectionValue::new(
             "logical_server",
             message!("view.pool_settings.logical_server"),
-            SectionCell::private(SensitiveKind::HostEndpoint, &membership.member.id),
+            SectionCell::name(&membership.member.id),
         ),
         SectionValue::new("observed_at", message!("view.pool_settings.native_clock"), observed_at),
     ];
@@ -82,7 +82,7 @@ fn explain_read(
         values.push(SectionValue::new(
             "elastic_pool",
             message!("view.pool_settings.pool"),
-            SectionCell::private(SensitiveKind::NativeIdentity, &pool.native.id),
+            SectionCell::name(&pool.native.id),
         ));
     }
     let mut prose = Vec::new();

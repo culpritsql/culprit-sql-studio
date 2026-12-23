@@ -1,9 +1,7 @@
 //! Server identity, flavor, capabilities and source availability queries and interpretation.
 
 use culprit_model::i18n::Message;
-use culprit_model::{
-    AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail, SensitiveKind,
-};
+use culprit_model::{AdviceDisclosure, AdviceFragment, AdviceIdentifierQuote, AdviceSql, ErrorCode, ErrorDetail};
 use culprit_model::{Capability, Error, MissingCapability, Platform, Profile, Result, ServerInfo, t};
 use culprit_mysql_portable::{PROFILE, advice_fragments as advice};
 
@@ -112,13 +110,9 @@ impl Probe {
             None => (self.user.as_str(), None),
         };
         let mut sql = AdviceSql::builder();
-        sql.fragment(grant).sensitive(SensitiveKind::LoginName, login, AdviceIdentifierQuote::StringLiteral);
+        sql.fragment(grant).identifier(login, AdviceIdentifierQuote::StringLiteral);
         if let Some(host) = host {
-            sql.fragment(advice::ACCOUNT_HOST).sensitive(
-                SensitiveKind::HostEndpoint,
-                host,
-                AdviceIdentifierQuote::StringLiteral,
-            );
+            sql.fragment(advice::ACCOUNT_HOST).identifier(host, AdviceIdentifierQuote::StringLiteral);
         }
         sql.fragment(advice::SEMICOLON);
         let statement = sql.build();

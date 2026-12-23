@@ -15,9 +15,6 @@ pub trait SqlOwner: Copy {
     fn sql_dialect(self) -> &'static dyn Dialect;
     fn sql_grammar(self) -> &'static GrammarProfile;
     fn sql_plan_profile(self) -> &'static crate::PlanProfile;
-    fn sql_ident_keep_parts(self) -> u8 {
-        self.sql_plan_profile().plan_ident_keep_parts
-    }
 }
 
 impl SqlOwner for Engine {
@@ -135,7 +132,6 @@ impl SqlDisclosure {
             disclosure: self.disclosure_level(),
             dialect: self.dialect,
             grammar: self.grammar,
-            ident_keep_parts: self.plan.plan_ident_keep_parts,
         }
     }
 

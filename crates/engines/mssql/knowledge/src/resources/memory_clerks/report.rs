@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 use culprit_check_kit::sections::{GenericDecl, SectionTitle, read_between};
 use culprit_model::{
     Counter, Error, GenericSection, LocalizedText, MeasurementScope, ResetMarker, Result, SectionBody, SectionCell,
-    SectionEntry, SectionProvenance, SectionValue, SensitiveKind, SourceOutcome, SourceState, StateSourceCoverage,
-    catalog_key,
+    SectionEntry, SectionProvenance, SectionValue, SourceOutcome, SourceState, StateSourceCoverage, catalog_key,
     coverage::consistent_source,
     i18n::{Message, MessageValue},
     locate_error,
@@ -306,7 +305,6 @@ fn validate(sample: &NativeCounterSet) -> Result<Group<'_>> {
 }
 
 fn entry(group: &Group<'_>) -> SectionEntry {
-    let native = |value: &str| SectionCell::private(SensitiveKind::NativeIdentity, value);
     let measured = |field: &Field| {
         let counter = group.sample.counters.iter().find(|counter| counter.key == field.key)?;
         counter.value.integer().map(Counter::new)
@@ -315,8 +313,12 @@ fn entry(group: &Group<'_>) -> SectionEntry {
         title: message!("collected.memory_clerks.entry.title", native = group.clerk_type).into(),
         explanation: message!("collected.memory_clerks.entry.explanation").into(),
         values: [
-            SectionValue::new("name", message!("collected.memory_clerks.native.name"), native(group.name)),
-            SectionValue::new("memory_node_id", message!("collected.memory_clerks.native.node"), native(group.node)),
+            SectionValue::new("name", message!("collected.memory_clerks.native.name"), SectionCell::name(group.name)),
+            SectionValue::new(
+                "memory_node_id",
+                message!("collected.memory_clerks.native.node"),
+                SectionCell::name(group.node),
+            ),
         ]
         .into_iter()
         .chain(FIELDS.iter().map(|field| SectionValue::new(field.key, (field.label)(), measured(field))))
@@ -481,7 +483,7 @@ mod tests {
         assert_eq!(entry.value("shared_memory_reserved_kb"), Some(&SectionCell::Missing));
         assert_ne!(entry.value("memory_node_id"), report.body.entries[1].value("memory_node_id"));
         for name in ["name", "memory_node_id"] {
-            assert!(matches!(entry.value(name), Some(SectionCell::Private { .. })), "{name}");
+            assert!(matches!(entry.value(name), Some(SectionCell::Name { .. })), "{name}");
         }
         assert!(report.header.limitations.contains(&message!("collected.memory_clerks.limit.scope").into()));
         assert!(report.header.limitations.contains(&message!("collected.memory_clerks.limit.owner").into()));

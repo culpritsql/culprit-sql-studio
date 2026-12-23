@@ -443,7 +443,6 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::ArrowTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: crate::plan::redaction::SYNTHETIC_TARGETS,
@@ -756,9 +755,9 @@ fn hide_index(
     let mut statement = culprit_model::AdviceSql::builder();
     statement
         .fragment(frag::ALTER_TABLE)
-        .qualified_relation(&[schema, table], &frag::ADVICE_SYNTAX, &GRAMMAR, PLAN.plan_ident_keep_parts, Engine)
+        .qualified_object(&[schema, table], &frag::ADVICE_SYNTAX, Engine)
         .fragment(frag::RESTORE_INDEX)
-        .schema_object(index, Engine)
+        .identifier(index, Engine)
         .fragment(match visibility {
             IndexVisibility::Ignored => frag::INDEX_IGNORED,
             IndexVisibility::Invisible => frag::INDEX_INVISIBLE,
@@ -781,7 +780,7 @@ fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &culprit_mod
     };
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(prefix)
-        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
+        .identifier(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_literal(value, &frag::ADVICE_SYNTAX)
         .fragment(frag::SEMICOLON);
@@ -1153,7 +1152,6 @@ pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &[],
     redact_parameter_markers: &["?", "@name"],
     redact_pattern_operators: &["LIKE"],
-    redact_two_part_builtin_qualifiers: &[],
     compilation_recheck_directive: None,
 };
 
@@ -1296,8 +1294,7 @@ fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (Messag
         use culprit_model::AdviceIdentifierQuote::Engine;
         let mut b = culprit_model::AdviceSql::builder();
         let syntax = &sql::ADVICE_SYNTAX;
-        let keep = PLAN.plan_ident_keep_parts;
-        b.fragment(sql::ANALYZE_TABLE).relation(target, syntax, &GRAMMAR, keep, Engine).fragment(if mariadb {
+        b.fragment(sql::ANALYZE_TABLE).relation(target, syntax, Engine).fragment(if mariadb {
             sql::PERSISTENT_COLUMNS
         } else {
             sql::UPDATE_HISTOGRAM

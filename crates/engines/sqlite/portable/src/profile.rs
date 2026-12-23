@@ -182,7 +182,6 @@ static PLAN: PlanProfile = PlanProfile {
     plan_prop_enums: crate::plan::redaction::PROP_ENUMS,
     plan_fact_enums: crate::plan::redaction::FACT_ENUMS,
     plan_fact_catalog_keys: crate::plan::redaction::FACT_CATALOG_KEYS,
-    plan_ident_keep_parts: 1,
     plan_text_syntax: culprit_model::plan::PlanTextSyntax::BarTree,
     plan_sensitive_operators: &[],
     plan_synthetic_targets: &[],
@@ -455,7 +454,7 @@ fn change_setting(_: ServerPolicyInput<'_>, name: &str, value: &culprit_model::S
 
     let mut sql = culprit_model::AdviceSql::builder();
     sql.fragment(frag::PRAGMA)
-        .schema_object(name, culprit_model::AdviceIdentifierQuote::Regular)
+        .identifier(name, culprit_model::AdviceIdentifierQuote::Regular)
         .fragment(frag::SETTING_EQUALS)
         .setting_value_pragma(value)
         .fragment(frag::SEMICOLON);

@@ -680,9 +680,9 @@ impl<'a> LiveSample<'a> {
         if !culprit_model::redact::is_valid_timestamp(&sample.taken_at) {
             sample.taken_at = policy.opaque(&sample.taken_at).to_owned();
         }
-        sample.method = policy.opaque(&sample.method).to_owned();
+        sample.method = project_report_text(&sample.method, policy);
         for note in &mut sample.notes {
-            *note = policy.opaque(note).to_owned();
+            *note = project_report_text(note, policy);
         }
         for signal in &mut sample.signals {
             culprit_core::redact::redact_pressure_signal(signal, owner.spec());

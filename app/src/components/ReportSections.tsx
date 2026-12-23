@@ -144,7 +144,7 @@ function cellText(cell: SectionCell = { kind: "missing" }): string {
     case "code": return cell.code;
     case "time":
     case "local-time": return displayText(cell.at);
-    case "private": return displayText(cell.value);
+    case "name": return displayText(cell.value);
   }
 }
 

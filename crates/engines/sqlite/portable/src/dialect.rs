@@ -49,20 +49,14 @@ impl Dialect for Sqlite {
         b.fragment(frag::INDEX_IF_NOT_EXISTS);
         let leaf_table = match index.target {
             AdviceRelation::Table(table) => {
-                b.schema_object(index.name, EngineQuote);
+                b.identifier(index.name, EngineQuote);
                 table
             }
             AdviceRelation::Qualified { schema, table } => {
                 if schema.is_empty() {
-                    b.schema_object(index.name, EngineQuote);
+                    b.identifier(index.name, EngineQuote);
                 } else {
-                    b.qualified_relation(
-                        &[schema, index.name],
-                        &frag::ADVICE_SYNTAX,
-                        &GRAMMAR,
-                        crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                        EngineQuote,
-                    );
+                    b.qualified_object(&[schema, index.name], &frag::ADVICE_SYNTAX, EngineQuote);
                 }
                 table
             }
@@ -72,28 +66,22 @@ impl Dialect for Sqlite {
                     Some((&table, prefix)) if !prefix.is_empty() => {
                         let mut index_parts = prefix.to_vec();
                         index_parts.push(index.name);
-                        b.qualified_relation(
-                            &index_parts,
-                            &frag::ADVICE_SYNTAX,
-                            &GRAMMAR,
-                            crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                            EngineQuote,
-                        );
+                        b.qualified_object(&index_parts, &frag::ADVICE_SYNTAX, EngineQuote);
                         table
                     }
                     Some((&table, _)) => {
-                        b.schema_object(index.name, EngineQuote);
+                        b.identifier(index.name, EngineQuote);
                         table
                     }
                     None => {
-                        b.schema_object(index.name, EngineQuote);
+                        b.identifier(index.name, EngineQuote);
                         ""
                     }
                 }
             }
         };
         b.fragment(frag::ON_NEWLINE)
-            .schema_object(leaf_table, EngineQuote)
+            .identifier(leaf_table, EngineQuote)
             .fragment(frag::SPACE_OPEN_PAREN)
             .index_keys(index.keys, false, &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::CLOSE_PAREN);
@@ -109,13 +97,7 @@ impl Dialect for Sqlite {
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
         b.fragment(frag::DROP_INDEX_IF_EXISTS)
-            .qualified_relation(
-                &[schema, index],
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
+            .qualified_object(&[schema, index], &frag::ADVICE_SYNTAX, EngineQuote)
             .fragment(frag::SEMICOLON);
         Some(b.build())
     }
@@ -124,15 +106,7 @@ impl Dialect for Sqlite {
         use crate::advice_fragments as frag;
         use culprit_model::{AdviceIdentifierQuote::Engine as EngineQuote, AdviceSql};
         let mut b = AdviceSql::builder();
-        b.fragment(frag::ANALYZE)
-            .relation(
-                target,
-                &frag::ADVICE_SYNTAX,
-                &GRAMMAR,
-                crate::PLAN_POLICY.plan.plan_ident_keep_parts,
-                EngineQuote,
-            )
-            .fragment(frag::SEMICOLON);
+        b.fragment(frag::ANALYZE).relation(target, &frag::ADVICE_SYNTAX, EngineQuote).fragment(frag::SEMICOLON);
         Some(b.build())
     }
 
@@ -253,7 +227,6 @@ pub static GRAMMAR: GrammarProfile = GrammarProfile {
     redact_external_relation_functions: &["load_extension", "readfile", "writefile", "edit", "fts3_tokenizer"],
     redact_parameter_markers: &["?", "$N", "@name", ":name"],
     redact_pattern_operators: &["LIKE"],
-    redact_two_part_builtin_qualifiers: &["main", "temp"],
     compilation_recheck_directive: None,
 };
 
@@ -348,7 +321,7 @@ mod tests {
                     !advice
                         .parts()
                         .iter()
-                        .any(|p| matches!(p, AdvicePart::SchemaObject { name, .. } if name == "secret_db")),
+                        .any(|p| matches!(p, AdvicePart::Identifier { name, .. } if name == "secret_db")),
                     "SQLite create_index_advice shifted database qualifier into SchemaObject: {:?}",
                     advice.parts()
                 );

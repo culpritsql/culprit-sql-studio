@@ -8,15 +8,12 @@ use culprit_model::{
 };
 use culprit_protocol::CollectionStop;
 
-use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql, SensitiveKind};
+use culprit_model::{AdviceDisclosure, AdviceIdentifierQuote, AdviceSql};
 use culprit_mssql_portable::{PROFILE, advice_fragments as advice};
 
 fn grant(permission: culprit_model::AdviceFragment, principal: &str) -> AdviceSql {
     let mut statement = AdviceSql::builder();
-    statement
-        .fragment(permission)
-        .sensitive(SensitiveKind::LoginName, principal, AdviceIdentifierQuote::Strict)
-        .fragment(advice::SEMICOLON);
+    statement.fragment(permission).identifier(principal, AdviceIdentifierQuote::Strict).fragment(advice::SEMICOLON);
     statement.build()
 }
 

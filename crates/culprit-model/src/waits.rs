@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{EngineId, resources::Signal};
+use crate::{EngineId, i18n::ReportText, resources::Signal};
 
 pub use crate::{SignalScope, WaitClass, WaitScope};
 
@@ -319,7 +319,7 @@ pub struct WaitSample<W = WaitStat> {
     pub taken_at: String,
     pub seconds: f64,
     /// How it was measured, e.g. "difference of two readings of sys.dm_os_wait_stats 30 s apart".
-    pub method: String,
+    pub method: ReportText,
     pub total_ms: f64,
     /// Category, top wait, time waited during the sample, and (when sampled) how many observations.
     pub categories: Vec<W>,
@@ -327,7 +327,7 @@ pub struct WaitSample<W = WaitStat> {
     pub signals: Vec<Signal>,
     /// Sessions doing work on average during the sample, when the engine samples sessions.
     pub active_sessions: Option<f64>,
-    pub notes: Vec<String>,
+    pub notes: Vec<ReportText>,
 }
 
 /// One class of waiting in a live sample, under the same key and label as in a scan's waits. A class seen only in rows
