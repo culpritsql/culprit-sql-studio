@@ -2,14 +2,15 @@
 
 use culprit_core::telemetry::NativeDataset;
 use culprit_mssql::{
-    request_work::page_waits::capture::ActivityRequestSelector, resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
+    request_work::{mssql_request_statement_identity, page_waits::capture::ActivityRequestSelector},
+    resources::pool::settings::MSSQL_POOL_SETTINGS_SOURCE,
 };
 
 use culprit_mssql_portable::capture::MssqlDataset;
 
 use super::*;
 use culprit_core::facts::mssql as binding;
-use culprit_model::{CaptureIdentity, CaptureRevision, plan::digest};
+use culprit_model::{CaptureIdentity, CaptureRevision, NativeActivityIdentity, plan::digest};
 use culprit_mssql::focused_recipe::MssqlFocusedRecipeKind as Focused;
 use culprit_mssql::source_read::MssqlQuestion;
 use culprit_portable_roster::engine_ids;
@@ -28,11 +29,16 @@ use {
             memory::request_memory_investigation_fixture,
         },
         mssql_metadata_queue::{MssqlMetadataQueueCase, mssql_metadata_queue_evidence},
+        object_definitions::tvp_loops::TvpLoopCase,
+        output_grant::output_grant_original,
         page_task_holders::{PageTaskHolderCase, page_task_holder_evidence},
         page_waits::shared_page_wait_evidence_cases,
         page_writers::{PageWriterCase, page_writer_evidence},
+        query_compilation_followup::query_compilation_followup_original,
         readable_secondary_recovery::readable_secondary_original,
+        relational_input_question::relational_input_question_fixture,
         table_memory::{TableMemoryCase, table_memory_evidence},
+        temporary_resources::temporary_resource_basis,
         worker_starvation::worker_starvation_basis,
     },
     culprit_core::facts::{EngineFact, MssqlFact},
@@ -112,6 +118,79 @@ pub(super) fn worker_request(subject: &CollectionSubject) -> CollectionRequest {
         selection: CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) },
     }
 }
+fn cleanup_focus() -> (SourceReadFocus, NativeReadContext) {
+    let (source, records) = temporary_resource_basis();
+    let revision =
+        Some(CaptureRevision { outbox_id: "controlled-outbox".into(), owner_epoch: "1".into(), sequence: "1".into() });
+    let capture = CaptureIdentity { observation_id: "controlled-cleanup-basis".into(), revision };
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let row = ExportedRecord::new_in(&source, &capture, records[0].clone(), owner).unwrap();
+    let identity = |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T07:00:00Z".into() };
+    let focus = SourceReadFocus {
+        basis: Box::new(
+            DiagnosticEvidenceRef::from_export(&source, &digest(b"controlled-cleanup-basis"), &row, 0).unwrap(),
+        ),
+        target: source.target.clone(),
+        question: SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors),
+        prerequisite: SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedCleanupBoundary {
+            session: identity("51"),
+            transaction: identity("9001"),
+        }),
+    };
+    (focus, source.snapshot_read_context().unwrap())
+}
+/// The selection a collector sends for a question, from the original evidence that raised it.
+pub(super) fn source_read(question: SourceReadQuestion, subject: &CollectionSubject) -> CollectionSelection {
+    let execution = |focus: &SourceReadFocus, context: &NativeReadContext| {
+        SourceReadExecutionScope::from_context(focus.question, context).unwrap()
+    };
+    let (focus, execution) = match question {
+        SourceReadQuestion::ReadableSecondaryRecovery => {
+            let original = readable_secondary_original(engine_ids::MSSQL);
+            (original.focus, original.execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::WorkerStarvation) => return worker_request(subject).selection,
+        SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory) => {
+            let original = query_compilation_followup_original();
+            (original.focus, original.execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::OutputGrantRetention) => {
+            let original = output_grant_original();
+            (original.focus, original.execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::HyperscaleLogComponents) => {
+            let original = output_grant_original();
+            let mut context = original.source.activity_read_context().unwrap();
+            let CollectionTarget::Database(database) = &mut context.target else { panic!("a request's database") };
+            // The answer comes from the database's own history, which outlives the process that served the request.
+            database.incarnation = Some("controlled-logical-database".into());
+            let prerequisite = SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedLogRateWait);
+            let focus = SourceReadFocus { question, prerequisite, target: context.target.clone(), ..original.focus };
+            let execution = execution(&focus, &context);
+            (focus, execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::TemporarySpaceContributors) => {
+            let (focus, context) = cleanup_focus();
+            let execution = execution(&focus, &context);
+            (focus, execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::RelationalInputContext) => {
+            let original = relational_input_question_fixture(TvpLoopCase::RepeatedAccess);
+            let context = original.focus.original_context(&original.activity_source).unwrap();
+            let execution = execution(&original.focus, &context);
+            (original.focus, execution)
+        }
+        SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile) => {
+            let original = current_execution_profile_fixture(ExecutionProfileCase::Observed);
+            let context = original.focus.original_context(&original.basis_source).unwrap();
+            let execution = execution(&original.focus, &context);
+            (original.focus, execution)
+        }
+        SourceReadQuestion::Postgres(_) | SourceReadQuestion::Mysql(_) => panic!("a question of another engine"),
+    };
+    CollectionSelection::SourceRead { focus: Box::new(focus), execution: Box::new(execution) }
+}
 pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
     let from = "2020-01-01T06:00:00Z".to_owned();
     let until = "2020-01-01T07:00:00Z".to_owned();
@@ -137,17 +216,10 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::Native(NativeDataset::Mssql(
             MssqlDataset::CurrentExecutionProfile,
         )))) => {
-            let fixture = current_execution_profile_fixture(ExecutionProfileCase::Observed);
-            let execution = SourceReadExecutionScope::from_context(
-                fixture.focus.question,
-                &fixture.focus.original_context(&fixture.basis_source).unwrap(),
-            )
-            .unwrap();
-            CollectionSelection::SourceRead { focus: Box::new(fixture.focus), execution: Box::new(execution) }
+            source_read(SourceReadQuestion::Mssql(MssqlQuestion::CurrentExecutionProfile), &CollectionSubject::Database)
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(SnapshotDataset::ReadableSecondaryRecovery)) => {
-            let original = readable_secondary_original(engine_ids::MSSQL);
-            CollectionSelection::SourceRead { focus: Box::new(original.focus), execution: Box::new(original.execution) }
+            source_read(SourceReadQuestion::ReadableSecondaryRecovery, &CollectionSubject::Database)
         }
         RecipeSelector::Collection(TelemetryCollection::Snapshot(dataset)) => {
             CollectionSelection::plain_snapshot(dataset)
@@ -159,10 +231,23 @@ pub(super) fn selection(selector: RecipeSelector) -> CollectionSelection {
             record_selection(mssql_metadata_queue_evidence(MssqlMetadataQueueCase::Observed).0)
         }
         RecipeSelector::Focused(FocusedRecipeKind::Mssql(kind)) => match kind {
-            Focused::PageWait => shared_page_wait_evidence_cases()
-                .into_iter()
-                .find_map(|(source, _)| source.diagnostic_focus().and_then(|focus| focus.activity_selection()))
-                .expect("recorded original page wait"),
+            Focused::PageWait => {
+                let mut selection = shared_page_wait_evidence_cases()
+                    .into_iter()
+                    .find_map(|(source, _)| source.diagnostic_focus().and_then(|focus| focus.activity_selection()))
+                    .expect("recorded original page wait");
+                let CollectionSelection::Snapshot { input: Some(SnapshotInput::Focused { focus, .. }), .. } =
+                    &mut selection
+                else {
+                    panic!("a page wait selects its request")
+                };
+                let SnapshotSelectionFocus::Wait(wait) = focus else { panic!("a page wait selects its request") };
+                // The recorded one is a label. The reader looks for the statement that the server named.
+                let statement = mssql_request_statement_identity("AABB", 0, -1, 5).unwrap();
+                wait.participant_mut().original.statement_identity = Some(statement.clone());
+                wait.participant_mut().statement_identity = statement;
+                selection
+            }
             Focused::PageWaitTasks => {
                 let (source, _) = page_task_holder_evidence(PageTaskHolderCase::QualifiedBoth);
                 let focus = source.focus().unwrap();

@@ -16,7 +16,7 @@ use culprit_mssql_portable::capture::MssqlQuestion;
 use culprit_mssql_provider::MssqlProvider;
 use culprit_mysql_knowledge::capture_dataset::MysqlCaptureDataset as MysqlDataset;
 use culprit_portable_roster::engine_ids;
-use selections::{selection, worker_request};
+use selections::{selection, source_read, worker_request};
 use std::collections::BTreeSet;
 
 #[test]

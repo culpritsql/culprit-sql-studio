@@ -177,7 +177,7 @@ fn retained_page(
     (exported.record, reference)
 }
 
-pub(super) async fn holder_focus() -> PageTaskHolderFocus {
+pub(in crate::registry::mssql) async fn holder_focus() -> PageTaskHolderFocus {
     let (description, pages) = capture_page_waits(native::task_replies(vec![native::holder_task_row()])).await;
     let page = &pages[0];
     let waiter = wait_focus_from(&description, page);
@@ -194,7 +194,7 @@ pub(super) async fn holder_focus() -> PageTaskHolderFocus {
     focus
 }
 
-pub(super) async fn writer_focus() -> PageWaitWriterFocus {
+pub(in crate::registry::mssql) async fn writer_focus() -> PageWaitWriterFocus {
     let row = native::page_wait(42, "PAGELATCH_EX", "7:1:4144");
     let (description, pages) = capture_page_waits(native::coordinator_replies(vec![row])).await;
     let page = &pages[0];
