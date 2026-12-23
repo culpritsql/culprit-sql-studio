@@ -27,8 +27,6 @@ const DEMOS: [(&str, &str); 6] = [
 
 /// What a door prints that the record doesn't hold under that name. This list only gets shorter.
 const OWN_WORDS: &[(&str, &str)] = &[
-    ("query.hottest_operator.cost_share", "the plan's owner works it out, the app gets it with the plan's view"),
-    ("query.hottest_operator.time_share", "the plan's owner works it out, the app gets it with the plan's view"),
     ("locked.needs", "words for the codes in `missing`, which the app says itself"),
     ("tables.table", "a table's schema and name in the one word that the tool takes back"),
     ("tables.indexes", "how many indexes the table has"),
@@ -91,6 +89,8 @@ const CUTS: [(&str, usize); 2] = [("top_queries", 300), ("query", 8_000)];
 /// The record a door prints from, and where each printed record is in it.
 struct Published {
     report: Value,
+    /// The app's record of the same scan. It has each plan's view, which a printed document leaves out.
+    app: Value,
     /// The one brief of the finding that is asked for.
     brief: String,
     /// The schema and name of the table that is asked for.
@@ -115,7 +115,7 @@ impl Published {
                 let at = position(&self.report["snapshot"]["workload"]["queries"])?;
                 let mut query = self.report["snapshot"]["workload"]["queries"][at].clone();
                 query["cost"] = self.report["summary"]["workload_assessment"]["statements"][at]["cost"].clone();
-                query["hottest_operator"] = step(&query["plan"]["root"], &printed["hottest_operator"]["id"]);
+                query["hottest_operator"] = self.busiest_step(at, &query["plan"]["root"]);
                 Some(query)
             }
             "workload" => Some(self.report["snapshot"]["workload"].clone()),
@@ -138,6 +138,19 @@ impl Published {
             "referenced_by" => snapshot["foreign_keys"].as_array()?.iter().find(|key| *key == printed).cloned(),
             field => find_table(schema, table)?.get(field).cloned(),
         }
+    }
+
+    /// The step where the statement at `at` spends most of its work, with its shares, as the plan's view says.
+    fn busiest_step(&self, at: usize, root: &Value) -> Value {
+        let view = &self.app["snapshot"]["workload"]["queries"][at]["plan"]["view"];
+        let id = if view["hottest_time"].is_null() { &view["hottest_cost"] } else { &view["hottest_time"] };
+        let mut busiest = step(root, id);
+        if let Some(node) = view["nodes"].as_array().into_iter().flatten().find(|node| node["id"] == *id) {
+            for share in ["cost_share", "time_share"] {
+                busiest[share] = node[share].clone();
+            }
+        }
+        busiest
     }
 
     /// How many rows a list of `schema` has: all tables, or what belongs to the table that is asked for.
@@ -401,7 +414,7 @@ async fn every_door_says_a_saved_scan_in_the_words_of_its_record() {
             };
             // By its name alone, because the shared scan of some engines hides the schema.
             let selector = table[1].clone();
-            let report = Published { report, brief, table };
+            let report = Published { report, app: app.clone(), brief, table };
             for command in [&["top", "demo"][..], &["show", "demo", finding]].into_iter().filter(|_| !original) {
                 let answer = workspace.json(&[&["--format", "json"], command].concat()).await;
                 wrong.extend(check(&format!("{name}: culprit {}", command[0]), &answer, &report, None, &mut own));
