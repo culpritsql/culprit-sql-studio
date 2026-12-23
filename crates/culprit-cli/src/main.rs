@@ -746,6 +746,15 @@ mod tests {
     }
 
     #[test]
+    fn help_calls_notify_experimental_because_nothing_writes_the_alerts_it_reads() {
+        use clap::CommandFactory;
+
+        let command = Cli::command();
+        let notify = command.find_subcommand("collect").and_then(|collect| collect.find_subcommand("notify")).unwrap();
+        assert!(notify.get_about().unwrap().to_string().starts_with("Experimental: "));
+    }
+
+    #[test]
     fn unrelated_commands_do_not_retain_background_collection_state_on_their_stack() {
         let out = Out::new(Format::Json);
         let request = run(Command::Checks, &out, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));

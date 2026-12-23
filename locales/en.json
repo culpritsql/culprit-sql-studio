@@ -6009,7 +6009,7 @@
   "native_logs.partial": "The supplied log was not fully decoded. Retained rows are positive evidence only; inspect the read and parse limitations.",
   "native_logs.read_failed": "The supplied local log file could not be read.",
   "native_logs.unsupported_format": "This build does not include the selected native log format.",
-  "notify.cli.about": "Evaluate published warehouse alerts and deliver notifications through configured sinks",
+  "notify.cli.about": "Experimental: evaluate an alert batch and deliver notifications through configured sinks. Culprit does not write that batch itself",
   "notify.cli.config": "Path to the notification routes and policy configuration JSON file",
   "notify.cli.dry_run": "Evaluate deduplication transitions without dispatching HTTP deliveries",
   "notify.cli.evaluate": "Evaluate an alert batch and dispatch triggered or resolved events",

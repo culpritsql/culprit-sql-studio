@@ -470,7 +470,7 @@
   "native_logs.cli.output_bytes": "Maximum serialized output bytes, including the final newline.",
   "native_logs.cli.record_bytes": "Maximum encoded bytes in one log record.",
   "native_logs.cli.records": "Maximum native records to examine, including records without failures.",
-  "notify.cli.about": "Evaluate published warehouse alerts and deliver notifications through configured sinks",
+  "notify.cli.about": "Experimental: evaluate an alert batch and deliver notifications through configured sinks. Culprit does not write that batch itself",
   "notify.cli.config": "Path to the notification routes and policy configuration JSON file",
   "notify.cli.dry_run": "Evaluate deduplication transitions without dispatching HTTP deliveries",
   "notify.cli.evaluate": "Evaluate an alert batch and dispatch triggered or resolved events",
