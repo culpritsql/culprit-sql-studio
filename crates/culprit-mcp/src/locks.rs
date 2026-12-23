@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{BlockNode, LiveState};
+use culprit_core::LiveState;
 use culprit_model::{Engine, deadlock::DeadlockReport};
 use culprit_model::{SensitiveKind, disclosure::SqlDisclosure, plan::deadlock::disclosure as graph};
 use culprit_workspace::presentation::{
     disclosure::sanitize_relation_identifier,
     mask::{IdentityMasker, mask_finding_id_str},
+    records,
 };
 use serde_json::{Value, json};
 
@@ -19,64 +20,10 @@ fn clip(sql: &str, policy: SqlDisclosure) -> String {
     bounded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn round(v: f64) -> f64 {
-    v.round()
-}
-
-fn node(n: &BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let s = n.context.as_ref();
-    json!({
-        "session": masker.mask_if(policy, SensitiveKind::SessionId, &n.session),
-        "state": s.map(|s| s.state.clone()),
-        "user": masker.mask_opt(policy, SensitiveKind::LoginName, s.and_then(|s| s.user.as_deref())),
-        "host": masker.mask_opt(policy, SensitiveKind::HostEndpoint, s.and_then(|s| s.host.as_deref())),
-        "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, s.and_then(|s| s.application.as_deref())),
-        "waits_for": masker.mask_opt(policy, SensitiveKind::SessionId, n.waits_for.as_deref()),
-        "wait_type": s.and_then(|s| s.wait.clone()),
-        "wait_ms": s.and_then(|s| s.wait_ms).map(round),
-        "elapsed_ms": s.and_then(|s| s.elapsed_ms).map(round),
-        "transaction_ms": s.and_then(|s| s.transaction_ms).map(round),
-        "sql": s.and_then(|s| s.sql.as_deref()).map(|sql| clip(sql, policy)),
-        "maintenance": s.and_then(|s| s.maintenance),
-        "blocks": n.children.iter().map(|child| node(child, policy, masker)).collect::<Vec<_>>(),
-    })
-}
-
-pub fn blocking(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let incomplete = live.blocking_incomplete();
-    let chains: Vec<_> = live
-        .blocking
-        .as_ref()
-        .into_iter()
-        .flat_map(|blocking| &blocking.chains)
-        .map(|c| {
-            json!({
-                "head": masker.mask_if(policy, SensitiveKind::SessionId, &c.head),
-                "head_kind": c.head_kind,
-                "headline": policy.opaque(&c.headline),
-                "advice": policy.opaque(&c.advice),
-                "waiters": c.waiters,
-                "longest_wait_ms": c.longest_wait_ms.map(round),
-                "tree": node(&c.tree, policy, masker),
-            })
-        })
-        .collect();
-    let notes: Vec<_> = live.notes.iter().map(|note| policy.opaque(note)).collect();
-    let mut response = json!({
-        "taken_at": live.taken_at,
-        "waiting": live.blocking.as_ref().map_or(0, |blocking| blocking.waiting),
-        "chains": chains,
-        "incomplete": incomplete,
-        "notes": notes,
-    });
-    if live.blocking.is_none() {
-        response["summary"] = json!(if incomplete {
-            culprit_model::t!("cli.blocking.incomplete")
-        } else {
-            "Nothing is blocked.".to_string()
-        });
-    }
-    response
+pub fn blocking(live: &LiveState, policy: SqlDisclosure) -> culprit_model::error::Result<Value> {
+    let mut answer = records::blocking_listed(live)?;
+    records::shorten(&mut answer, policy, SQL_CLIP);
+    Ok(answer)
 }
 
 fn graph_field(raw: &str, policy: SqlDisclosure, public: fn(&str) -> &'static str) -> &str {
@@ -382,26 +329,23 @@ mod tests {
     fn complete_empty_observation_is_distinct_from_missing_permissions() {
         culprit_model::i18n::scope("en", || {
             let mut live = live();
-            let masker = IdentityMasker::unstamped();
-            let known = blocking(&live, granted_policy(), &masker);
+            let known = blocking(&live, granted_policy()).unwrap();
             assert_eq!(known["incomplete"], false);
             assert_eq!(known["notes"], json!([]));
-            assert_eq!(known["summary"], "Nothing is blocked.");
+            assert_eq!((&known["waiting"], &known["chains"]), (&json!(0), &json!([])));
             live.notes.push("Lock permissions are missing.".into());
-            let incomplete = blocking(&live, granted_policy(), &masker);
+            let incomplete = blocking(&live, granted_policy()).unwrap();
             assert_eq!(incomplete["incomplete"], true);
             assert_eq!(incomplete["notes"], json!(live.notes));
             assert_eq!(incomplete["waiting"], 0);
-            assert_ne!(incomplete["summary"], known["summary"]);
         });
     }
     #[test]
     fn an_unresolved_wait_does_not_report_a_healthy_empty_graph() {
         let mut live = live();
         live.sessions.push(session("51", None));
-        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
+        let response = blocking(&live, granted_policy()).unwrap();
         assert_eq!(response["incomplete"], true);
-        assert_ne!(response["summary"], "Nothing is blocked.");
     }
     #[test]
     fn established_chains_keep_partial_coverage_and_notes() {
@@ -417,7 +361,7 @@ mod tests {
             &[],
             &[],
         );
-        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
+        let response = blocking(&live, granted_policy()).unwrap();
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"].as_array().unwrap().len(), 1);
         assert_eq!(response["incomplete"], true);
@@ -442,10 +386,10 @@ mod tests {
         );
         live.sessions[0].sql = Some("DELETE FROM replacement_request".into());
         live.sessions[0].application = Some("replacement-program".into());
-        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
+        let response = blocking(&live, granted_policy()).unwrap();
         let tree = &response["chains"][0]["tree"];
-        assert_eq!(tree["sql"], "SELECT original_owner");
-        assert_eq!(tree["application"], "original-program");
+        assert_eq!(tree["context"]["sql"], "SELECT original_owner");
+        assert_eq!(tree["context"]["application"], "original-program");
         assert!(!response.to_string().contains("replacement"));
     }
 
@@ -470,17 +414,13 @@ mod tests {
             &[],
             &[culprit_protocol::ActivityWaitOwner::Session { id: "20".into(), generation: None }],
         );
-        let response = blocking(&live, granted_policy(), &IdentityMasker::unstamped());
-        let middle = &response["chains"][0]["tree"]["blocks"][0];
+        let response = blocking(&live, granted_policy()).unwrap();
+        let middle = &response["chains"][0]["tree"]["children"][0];
         assert_eq!(response["waiting"], 2);
         assert_eq!(middle["session"], "20");
-        for field in
-            ["state", "user", "host", "application", "wait_type", "wait_ms", "elapsed_ms", "transaction_ms", "sql"]
-        {
-            assert!(middle[field].is_null(), "unqualified {field} must not attach to the blocking relation");
-        }
-        assert_eq!(middle["blocks"][0]["session"], "10");
-        assert_eq!(middle["blocks"][0]["sql"], "SELECT qualified_waiter");
+        assert!(middle["context"].is_null(), "an unqualified owner must not attach a session to the relation");
+        assert_eq!(middle["children"][0]["session"], "10");
+        assert_eq!(middle["children"][0]["context"]["sql"], "SELECT qualified_waiter");
         assert!(!response.to_string().contains("stale-"));
         assert!(!response.to_string().contains("stale_owner_request"));
         assert_eq!(live.sessions[1].sql.as_deref(), Some("DELETE FROM stale_owner_request"));

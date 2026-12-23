@@ -665,24 +665,29 @@ fn masked_live_response(
             chain["advice"] = json!("…");
         }
         // The native capture records no maintenance classification on any participant.
-        for node in ["", "/blocks/0", "/blocks/0/blocks/0"] {
-            assert_eq!(chain["tree"].pointer(&format!("{node}/maintenance")), Some(&Value::Null));
+        for node in ["", "/children/0", "/children/0/children/0"] {
+            assert_eq!(chain["tree"].pointer(&format!("{node}/context/maintenance")), None);
         }
         let root = &mut chain["tree"];
         assert_eq!(root["session"], "41");
         root["session"] = json!(&t41);
-        assert_eq!(root["sql"], SQL);
-        root["sql"] = json!(MASKED);
-        let child = &mut root["blocks"][0];
+        root["context"]["id"] = json!(&t41);
+        assert_eq!(root["context"]["sql"], SQL);
+        root["context"]["sql"] = json!(MASKED);
+        let child = &mut root["children"][0];
         assert_eq!(child["session"], "42");
         child["session"] = json!(&t42);
-        assert_eq!(child["sql"], "SELECT N'private-tree'");
-        child["sql"] = json!("SELECT '?'");
-        let leaf = &mut child["blocks"][0];
+        child["context"]["id"] = json!(&t42);
+        child["context"]["blocked_by"] = json!(&t41);
+        assert_eq!(child["context"]["sql"], "SELECT N'private-tree'");
+        child["context"]["sql"] = json!("SELECT '?'");
+        let leaf = &mut child["children"][0];
         assert_eq!(leaf["session"], "43");
         leaf["session"] = json!(&t43);
-        assert_eq!(leaf["sql"], SQL);
-        leaf["sql"] = json!(MASKED);
+        leaf["context"]["id"] = json!(&t43);
+        leaf["context"]["blocked_by"] = json!(&t42);
+        assert_eq!(leaf["context"]["sql"], SQL);
+        leaf["context"]["sql"] = json!(MASKED);
     }
     original
 }
@@ -696,8 +701,8 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let mut stats_live = Value::Null;
     let mut stats_blocking = Value::Null;
     for (tool, digest) in [
-        ("live", "1bf882dfd18c06390262d53902d46a8030ea09bc632ff2e4a8981a16182ce82f"),
-        ("blocking", "cc276ff3eb12e9eb6e9d2d04f58a49a33592f2b82a0aa3ad5666b01795227a07"),
+        ("live", "6cb1e3985fe5a4c2fb04aa343a17fa30cc2dc8c5ee0740da7c760ea19e4d3d2b"),
+        ("blocking", "2b1b7d38e3beb704770e5d7f7ea9f8a3d66da4dbfc11467e97b5888f64a6b3f8"),
     ] {
         f.ws.set_agent_access(CONNECTION, AgentAccess::Query).unwrap();
         let original = success(&s, tool, args.clone()).await;
@@ -725,8 +730,8 @@ async fn live_and_blocking_disclose_only_the_permitted_session_and_tree_sql() {
     let chain = &stats_blocking["chains"][0];
     assert_eq!(chain["head"], live_blocker_id);
     assert_eq!(chain["tree"]["session"], live_blocker_id);
-    assert_eq!(chain["tree"]["blocks"][0]["session"], live_middle_id);
-    assert_eq!(chain["tree"]["blocks"][0]["blocks"][0]["session"], live_leaf_id);
+    assert_eq!(chain["tree"]["children"][0]["session"], live_middle_id);
+    assert_eq!(chain["tree"]["children"][0]["children"][0]["session"], live_leaf_id);
 }
 
 // A saved query has no provider await. Pause inside its normal report recheck instead.
@@ -3011,11 +3016,11 @@ async fn every_mcp_tool_on_stats_masks_planted_canaries_across_all_identities() 
     let chain = &blocking_reply["chains"][0];
     assert_eq!(chain["head"], expected_blocker_token, "blocking head must match live blocker token");
     assert_eq!(chain["tree"]["session"], expected_blocker_token);
-    assert_eq!(chain["tree"]["blocks"][0]["session"], expected_session_token);
+    assert_eq!(chain["tree"]["children"][0]["session"], expected_session_token);
     // `waits_for` is the lock phrase. This live fixture has no lock, so the waiter publishes none.
     // The masked session link is the parent node, checked above.
     assert!(
-        chain["tree"]["blocks"][0]["waits_for"].is_null(),
+        chain["tree"]["children"][0]["waits_for"].is_null(),
         "a waiter with no lock phrase publishes no waits_for: {chain}"
     );
 

@@ -341,7 +341,7 @@ async fn read_tools_answer_from_the_saved_report() {
 
     let (err, body) = call(&s, "live", json!({ "connection": "replay-demo" })).await;
     assert!(!err);
-    assert_eq!(body["blocked"], 0);
+    assert_eq!((&body["waiting"], &body["incomplete"]), (&json!(0), &json!(false)));
 
     let (err, body) = call(&s, "dashboard", json!({ "connection": "replay-demo" })).await;
     assert!(!err, "{body}");

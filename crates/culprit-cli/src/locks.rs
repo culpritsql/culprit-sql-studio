@@ -10,8 +10,11 @@ use culprit_model::{
     error::{Error, Result},
     format, t,
 };
-use culprit_workspace::{Workspace, presentation::statement::bounded_template};
-use serde_json::{Value, json};
+use culprit_workspace::{
+    Workspace,
+    presentation::{records, statement::bounded_template},
+};
+use serde_json::json;
 
 use crate::output::{Format, Out};
 
@@ -50,7 +53,7 @@ pub async fn blocking(ws: &Workspace, connection: &str, out: &Out) -> Result<u8>
     let prepared = ws.execution().live(&ws.connections().select(connection)?).await?;
     let live = prepared.view();
     if out.format() == Format::Json {
-        out.value(&blocking_json(live));
+        out.value(&records::blocking(live));
         return Ok(0);
     }
     let Some(blocking) = live.blocking.as_ref().filter(|b| !b.chains.is_empty()) else {
@@ -115,13 +118,6 @@ fn print_node(node: &BlockNode, out: &Out, policy: SqlDisclosure, depth: usize) 
     for child in &node.children {
         print_node(child, out, policy, depth + 1);
     }
-}
-
-fn blocking_json(live: &LiveState) -> Value {
-    let Some(b) = live.blocking.as_ref() else {
-        return json!({ "taken_at": live.taken_at, "waiting": 0, "chains": [], "incomplete": live.blocking_incomplete(), "notes": live.notes });
-    };
-    json!({ "taken_at": live.taken_at, "waiting": b.waiting, "chains": b.chains, "incomplete": live.blocking_incomplete(), "notes": live.notes })
 }
 
 pub async fn deadlocks(ws: &Workspace, args: DeadlocksArgs, out: &Out) -> Result<u8> {
@@ -358,7 +354,7 @@ mod tests {
         let mut live = blocking_live(&[]);
         live.sessions[0].sql = Some("DELETE FROM later_request".into());
         live.sessions[0].application = Some("later-program".into());
-        let response = blocking_json(&live);
+        let response = records::blocking(&live);
         assert!(response.get("sessions").is_none(), "qualified contexts live only under their tree nodes");
         assert_eq!(response["chains"][0]["tree"]["context"]["sql"], "SELECT original_head");
         let output = response.to_string();
@@ -372,7 +368,7 @@ mod tests {
     #[test]
     fn an_unqualified_blocker_keeps_topology_without_its_independent_client_or_sql() {
         let live = blocking_live(&[ActivityWaitOwner::Session { id: "20".into(), generation: None }]);
-        let response = blocking_json(&live);
+        let response = records::blocking(&live);
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"][0]["tree"]["session"], "20");
         assert!(response["chains"][0]["tree"]["context"].is_null());

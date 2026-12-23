@@ -5,7 +5,7 @@
 
 use culprit_checks::query_ranking::QueryOrder;
 use culprit_core::analysis::plan_presentation::PlanInput;
-use culprit_core::{QueryProgress, QueryStat, Report, ResolvedReport};
+use culprit_core::{BlockNode, LiveState, QueryProgress, QueryStat, Report, ResolvedReport};
 use culprit_model::Roster;
 use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::error::Result;
@@ -24,6 +24,96 @@ pub fn progress(progress: &QueryProgress) -> Result<Value> {
         fields.remove("plan");
     }
     Ok(record)
+}
+
+/// What a reader needs of a session to follow it: not what identifies it to the database, nor what may be done to it.
+const SESSION: &[&str] = &[
+    "id",
+    "state",
+    "user",
+    "host",
+    "application",
+    "wait",
+    "wait_ms",
+    "blocked_by",
+    "elapsed_ms",
+    "transaction_ms",
+    "sql",
+    "maintenance",
+];
+const CHAIN: &[&str] = &[
+    "head",
+    "head_kind",
+    "head_ms",
+    "transaction_ms",
+    "waiters",
+    "longest_wait_ms",
+    "status",
+    "wait_type",
+    "headline",
+    "advice",
+];
+
+/// The sessions running now, the blocked ones first and then the longest running, of which `limit` are listed. How many
+/// wait is counted by the record that saw them, so it doesn't depend on who is in the list.
+pub fn live(live: &LiveState, limit: usize) -> Result<Value> {
+    let mut sessions: Vec<_> = live.sessions.iter().collect();
+    sessions.sort_by(|a, b| {
+        b.blocked_by
+            .is_some()
+            .cmp(&a.blocked_by.is_some())
+            .then(b.elapsed_ms.unwrap_or(0.0).total_cmp(&a.elapsed_ms.unwrap_or(0.0)))
+    });
+    let rows = |rows: Vec<Result<Value>>, fields: &[&str]| {
+        rows.into_iter().map(|row| Ok(Value::Object(keep(row?, fields)))).collect::<Result<Vec<_>>>()
+    };
+    Ok(json!({
+        "taken_at": live.taken_at,
+        "waiting": waiting(live),
+        "incomplete": live.blocking_incomplete(),
+        "notes": live.notes,
+        "sessions_total": live.sessions.len(),
+        "sessions": rows(sessions.into_iter().take(limit).map(value).collect(), SESSION)?,
+        "waits": rows(live.waits.iter().take(10).map(value).collect(), &["category", "wait_type", "wait_ms"])?,
+    }))
+}
+
+/// Who blocks whom now. `incomplete` says that someone may be missing, so no chains then doesn't mean that nobody waits.
+pub fn blocking(live: &LiveState) -> Value {
+    json!({
+        "taken_at": live.taken_at,
+        "waiting": waiting(live),
+        "chains": live.blocking.as_ref().map(|blocking| &blocking.chains[..]).unwrap_or_default(),
+        "incomplete": live.blocking_incomplete(),
+        "notes": live.notes,
+    })
+}
+
+/// [`blocking`] with what a reader needs to follow each session.
+pub fn blocking_listed(live: &LiveState) -> Result<Value> {
+    let mut answer = blocking(live);
+    let chains = live.blocking.iter().flat_map(|blocking| &blocking.chains);
+    let chains = chains.map(|chain| {
+        let mut kept = keep(value(chain)?, CHAIN);
+        kept.insert("tree".into(), node(&chain.tree)?);
+        Ok(Value::Object(kept))
+    });
+    answer["chains"] = Value::Array(chains.collect::<Result<_>>()?);
+    Ok(answer)
+}
+
+fn waiting(live: &LiveState) -> u32 {
+    live.blocking.as_ref().map_or(0, |blocking| blocking.waiting)
+}
+
+fn node(node: &BlockNode) -> Result<Value> {
+    let context = node.context.as_ref().map(value).transpose()?.map(|session| keep(session, SESSION));
+    Ok(json!({
+        "session": node.session,
+        "waits_for": node.waits_for,
+        "context": context,
+        "children": node.children.iter().map(self::node).collect::<Result<Vec<_>>>()?,
+    }))
 }
 
 /// How much of a statement a row holds.
@@ -316,6 +406,44 @@ mod tests {
     fn mark(step: &mut culprit_model::plan::PlanNode) {
         step.predicate = Some(PRIVATE.into());
         step.children.iter_mut().for_each(mark);
+    }
+
+    #[test]
+    fn who_waits_is_counted_once_for_every_session_whether_it_is_listed_or_not() {
+        let session = |id: usize, blocked_by: Option<&str>| {
+            json!({ "id": id.to_string(), "state": "running", "elapsed_ms": 1000 * id, "blocked_by": blocked_by,
+                    "waiting_on_lock": blocked_by.is_some(), "sql": "SELECT 1" })
+        };
+        let mut sessions: Vec<_> = (1..60).map(|id| session(id, None)).collect();
+        sessions.push(session(60, Some("59")));
+        let mut live: culprit_core::LiveState = serde_json::from_value(
+            json!({ "taken_at": "2026-01-01T12:00:00Z", "sessions": sessions, "session_actions": [], "waits": [], "notes": [] }),
+        )
+        .unwrap();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap().spec();
+        live.blocking = culprit_core::blocking::analyze_in(owner, &live.sessions, &[], &[]);
+
+        let listed = super::live(&live, 1).unwrap();
+        let sessions = listed["sessions"].as_array().unwrap();
+        assert_eq!((sessions.len(), &sessions[0]["id"], &sessions[0]["blocked_by"]), (1, &json!("60"), &json!("59")));
+        assert_eq!(listed["sessions_total"], 60);
+        let blocking = super::blocking_listed(&live).unwrap();
+        for answer in [&listed, &super::live(&live, 0).unwrap(), &blocking, &super::blocking(&live)] {
+            assert_eq!((&answer["waiting"], &answer["incomplete"]), (&json!(1), &json!(false)));
+        }
+
+        // The short list keeps the chain's own names and values, and the desktop receives the whole chain.
+        let whole = json!(live.blocking.as_ref().unwrap().chains[0]);
+        let short = &blocking["chains"][0];
+        for (name, value) in short.as_object().unwrap().iter().filter(|(name, _)| *name != "tree") {
+            assert_eq!(*value, whole[name], "{name}");
+        }
+        let waiter = &short["tree"]["children"][0]["context"];
+        assert_eq!(waiter["sql"], "SELECT 1");
+        for (name, value) in waiter.as_object().unwrap() {
+            assert_eq!(*value, whole["tree"]["children"][0]["context"][name], "{name}");
+        }
     }
 
     #[test]

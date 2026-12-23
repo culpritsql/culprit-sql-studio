@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use culprit_core::{Changes, Finding, LiveState, QueryStat, Report, ResolvedReport, Workload};
 use culprit_model::events::qualified_subject;
-use culprit_model::{SensitiveKind, disclosure::SqlDisclosure};
+use culprit_model::disclosure::SqlDisclosure;
 use culprit_model::{
     Severity,
     error::{Error, Result},
@@ -420,38 +420,10 @@ fn plan_value(view: PlanView<'_>, found: &culprit_model::plan::PlanInsights, pol
     })
 }
 
-pub(super) fn redact_live_statements(live: &mut LiveState, policy: SqlDisclosure) {
-    culprit_workspace::presentation::disclosure::redact_live_statements(live, policy);
-}
-
-pub fn live(live: &LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) -> Value {
-    let mut sessions: Vec<_> = live.sessions.iter().collect();
-    sessions.sort_by(|a, b| {
-        b.blocked_by
-            .is_some()
-            .cmp(&a.blocked_by.is_some())
-            .then(b.elapsed_ms.unwrap_or(0.0).total_cmp(&a.elapsed_ms.unwrap_or(0.0)))
-    });
-    let blocking: Vec<&str> = live.sessions.iter().filter_map(|s| s.blocked_by.as_deref()).collect();
-    json!({
-        "taken_at": live.taken_at,
-        "sessions_total": live.sessions.len(),
-        "blocked": live.sessions.iter().filter(|s| s.blocked_by.is_some()).count(),
-        "sessions": sessions.into_iter().take(50).map(|s| json!({
-            "id": masker.mask_if(policy, SensitiveKind::SessionId, &s.id),
-            "state": s.state,
-            "user": masker.mask_opt(policy, SensitiveKind::LoginName, s.user.as_deref()),
-            "application": masker.mask_opt(policy, SensitiveKind::NativeIdentity, s.application.as_deref()),
-            "elapsed_ms": s.elapsed_ms.map(|v| round(v, 0)),
-            "wait": s.wait,
-            "wait_ms": s.wait_ms.map(|v| round(v, 0)),
-            "blocked_by": masker.mask_opt(policy, SensitiveKind::SessionId, s.blocked_by.as_deref()),
-            "blocking_others": blocking.contains(&s.id.as_str()).then_some(true),
-            "transaction_ms": s.transaction_ms.map(|v| round(v, 0)),
-            "sql": s.sql.as_deref().map(|t| bounded_template(&policy.sql(t), policy, TEXT_SHORT)),
-        })).collect::<Vec<_>>(),
-        "waits": live.waits.iter().take(10).map(|w| json!({ "category": w.category, "type": w.wait_type, "ms": w.measured_wait_ms().map(|ms| round(ms, 0)) })).collect::<Vec<_>>(),
-    })
+pub fn live(live: &LiveState, policy: SqlDisclosure) -> Result<Value> {
+    let mut answer = records::live(live, 50)?;
+    records::shorten(&mut answer, policy, TEXT_SHORT);
+    Ok(answer)
 }
 
 /// A user may select a table using a name from the list or SQL identifier syntax.

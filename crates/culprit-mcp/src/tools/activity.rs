@@ -12,16 +12,14 @@ use serde_json::Value;
 impl ToolRead<'_> {
     pub(super) async fn live(
         &self,
-        publish: impl FnOnce(&culprit_core::LiveState, SqlDisclosure, &IdentityMasker<'_>) -> Value,
+        publish: impl FnOnce(&culprit_core::LiveState, SqlDisclosure) -> Result<Value>,
     ) -> ToolResult<Value> {
         let live = self.read.live_admitted().await;
         let policy = self.policy()?;
         let masker = self.read.identity_masker()?;
         let mut live = live?;
-        if !policy.allows_original() {
-            view::redact_live_statements(&mut live, policy);
-        }
-        Ok(publish(&live, policy, &masker))
+        culprit_workspace::presentation::disclosure::live(&mut live, policy, &masker);
+        Ok(publish(&live, policy)?)
     }
 
     pub(super) async fn progress(&self, selector: String, admitted: EngineAdmission) -> ToolResult<Value> {

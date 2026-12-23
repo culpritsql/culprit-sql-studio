@@ -1227,30 +1227,119 @@ pub fn cloud_signals(
     }
 }
 
-/// Redact live session and blocking-tree SQL statements under `policy` (`D6`).
-pub fn redact_live_statements(live: &mut culprit_core::LiveState, policy: SqlDisclosure) {
-    fn redact_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure) {
-        if let Some(sql) = &mut session.sql {
-            *sql = policy.sql(sql).into_owned();
-        }
+/// What is running now, as `policy` lets a reader see it. What only identifies a session to the database, or offers an
+/// action on it, is left out of a masked copy.
+pub fn live(live: &mut culprit_core::LiveState, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    if policy.allows_original() {
+        return;
     }
+    let culprit_core::LiveState {
+        activity_census,
+        session_census,
+        notes,
+        taken_at,
+        sessions,
+        idle_in_transaction,
+        waits,
+        session_actions,
+        session_actions_note,
+        session_action_route,
+        blocking,
+    } = live;
+    public(waits);
+    *activity_census = None;
+    *session_census = None;
+    session_actions.clear();
+    *session_actions_note = None;
+    *session_action_route = None;
+    mask_strings(notes, policy);
+    withhold_invalid_instant(taken_at);
+    for session in idle_in_transaction {
+        *session = masker.mask(SensitiveKind::SessionId, session);
+    }
+    for session in sessions {
+        live_session(session, policy, masker);
+    }
+    for chain in blocking.iter_mut().flat_map(|blocking| &mut blocking.chains) {
+        let culprit_core::BlockingChain {
+            head,
+            head_kind,
+            head_ms,
+            transaction_ms,
+            waiters,
+            longest_wait_ms,
+            status,
+            wait_type,
+            lock,
+            headline,
+            advice,
+            tree,
+        } = chain;
+        public((head_kind, head_ms, transaction_ms, waiters, longest_wait_ms, status, wait_type));
+        *head = masker.mask(SensitiveKind::SessionId, head);
+        *lock = None;
+        mask_string(headline, policy);
+        mask_string(advice, policy);
+        block_node(tree, policy, masker);
+    }
+}
 
-    fn redact_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure) {
-        if let Some(session) = &mut node.context {
-            redact_session(session, policy);
-        }
-        for child in &mut node.children {
-            redact_node(child, policy);
-        }
+fn block_node(node: &mut culprit_core::BlockNode, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let culprit_core::BlockNode { key, session, owner, context, lock, waits_for, children } = node;
+    *session = masker.mask(SensitiveKind::SessionId, session);
+    *key = masker.mask(SensitiveKind::SessionId, key);
+    *owner = None;
+    *lock = None;
+    *waits_for = masker.mask_opt(policy, SensitiveKind::SessionId, waits_for.as_deref());
+    if let Some(session) = context {
+        live_session(session, policy, masker);
     }
+    for child in children {
+        block_node(child, policy, masker);
+    }
+}
 
-    for session in &mut live.sessions {
-        redact_session(session, policy);
-    }
-    if let Some(blocking) = &mut live.blocking {
-        for chain in &mut blocking.chains {
-            redact_node(&mut chain.tree, policy);
-        }
+fn live_session(session: &mut culprit_protocol::Session, policy: SqlDisclosure, masker: &IdentityMasker<'_>) {
+    let culprit_protocol::Session {
+        resource_usage,
+        progress_eligible,
+        sql_context,
+        activity_key,
+        id,
+        action_target,
+        user,
+        application,
+        host,
+        database,
+        state,
+        command,
+        wait,
+        wait_ms,
+        wait_resources,
+        blocked_by,
+        elapsed_ms,
+        transaction_ms,
+        cpu_ms,
+        reads,
+        sql,
+        maintenance,
+        waiting_on_lock,
+    } = session;
+    public((resource_usage, progress_eligible, state, wait, wait_ms, elapsed_ms, transaction_ms, cpu_ms, reads));
+    public((maintenance, waiting_on_lock));
+    *sql_context = None;
+    *activity_key = None;
+    *action_target = None;
+    *wait_resources = None;
+    mask_opt_string(command, policy);
+    *id = masker.mask(SensitiveKind::SessionId, id);
+    *blocked_by = masker.mask_opt(policy, SensitiveKind::SessionId, blocked_by.as_deref());
+    *user = masker.mask_opt(policy, SensitiveKind::LoginName, user.as_deref());
+    *application = masker.mask_opt(policy, SensitiveKind::NativeIdentity, application.as_deref());
+    *host = masker.mask_opt(policy, SensitiveKind::HostEndpoint, host.as_deref());
+    *database = masker.mask_opt(policy, SensitiveKind::DatabaseName, database.as_deref());
+    if let Some(sql) = sql {
+        *sql = policy.sql(sql).into_owned();
     }
 }
 
