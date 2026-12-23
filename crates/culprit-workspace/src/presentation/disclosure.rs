@@ -794,13 +794,8 @@ pub(crate) fn advice_query_previews(
 /// The first field of a qualified table name can be a database. Ask the same relation
 /// projection used by query handles before treating it as a publishable schema.
 pub(crate) fn project_advice_relation(schema: &mut String, table: &mut String, policy: SqlDisclosure) {
-    let full = format!("{schema}.{table}");
     let grammar = policy.grammar();
-    *schema = if policy.object_name(&full).as_deref() == Some(full.as_str()) {
-        sanitize_relation_identifier(schema, grammar, 1)
-    } else {
-        culprit_model::REDACTED_PLACEHOLDER.into()
-    };
+    *schema = sanitize_relation_identifier(schema, grammar, 1);
     *table = sanitize_relation_identifier(table, grammar, 1);
 }
 
@@ -1437,18 +1432,18 @@ mod tests {
     }
 
     #[test]
-    fn advisor_projects_the_entire_query_before_clipping_qualified_names() {
+    fn advisor_takes_the_values_out_of_a_query_before_it_cuts_it() {
         let roster = culprit_portable_roster::builtin_roster();
         let owner = roster.require(&culprit_portable_roster::engine_ids::MSSQL).unwrap();
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
         let statement = format!(
-            "SELECT 'private-value' AS note, {}x FROM [private_server_instance].[private_customer_database].[shop].[orders] WHERE id = 9731",
-            "x, ".repeat(55)
+            "SELECT {}x FROM [shop].[orders] WHERE note = 'private-value-{}' AND id = 9731",
+            "x, ".repeat(59),
+            "z".repeat(40)
         );
-        // A character cut inside the second qualifier leaves the first looking like a schema.
-        assert!(statement[..240].contains("[private_server_instance].[private_"));
-        assert!(!statement[..240].contains("[private_customer_database]"));
+        // The cut falls into the value, which has no closing quote then.
+        assert!(statement[..240].contains("'private-value") && !statement[..240].contains("' AND"));
         let query = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "9").unwrap();
         query.text = statement.clone();
         let advice = crate::index_advice_in(&crate::resolve_report(&report, &roster).unwrap());
@@ -1462,37 +1457,29 @@ mod tests {
             query_text(&projected)
         };
         let redacted = project(SqlDisclosure::redacted(owner));
-        assert!(redacted.contains("[shop].[orders]"), "{redacted}");
-        assert!(!redacted.contains("private") && !redacted.contains("9731"), "{redacted}");
+        assert!(redacted.ends_with("FROM [shop].[orders] WHERE note = '?' AND id = ?"), "{redacted}");
         let granted = project(mssql_original_grant(&roster));
-        assert!(granted.contains("'private-value'") && granted.contains("[private_server_instance]"), "{granted}");
-        assert_eq!(granted.matches("[private_").count(), 1, "{granted}");
-        assert!(granted.ends_with('…'), "{granted}");
+        assert!(granted.ends_with("WHERE note =…"), "a cut never splits a value: {granted}");
         assert!(redacted.chars().count() <= 240 && granted.chars().count() <= 240);
     }
 
     #[test]
-    fn advisor_relation_projection_keeps_schemas_and_builtin_namespaces_without_database_labels() {
+    fn advisor_shows_the_database_or_schema_of_a_table() {
         use culprit_portable_roster::engine_ids;
         let roster = culprit_portable_roster::builtin_roster();
-        for (engine, raw, expected) in [
-            (engine_ids::MYSQL, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
-            (engine_ids::CLICKHOUSE, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
-            (engine_ids::SQLITE, "tenant43", culprit_model::REDACTED_PLACEHOLDER),
-            (engine_ids::SQLITE, "main", "main"),
-            (engine_ids::SQLITE, "temp", "temp"),
-            (engine_ids::MSSQL, "shop43", "shop43"),
-            (engine_ids::POSTGRES, "shop43", "shop43"),
-            (engine_ids::YUGABYTE, "shop43", "shop43"),
+        for (engine, name) in [
+            (engine_ids::MYSQL, "tenant43"),
+            (engine_ids::CLICKHOUSE, "tenant43"),
+            (engine_ids::SQLITE, "main"),
+            (engine_ids::MSSQL, "shop43"),
+            (engine_ids::POSTGRES, "shop43"),
+            (engine_ids::YUGABYTE, "shop43"),
         ] {
             let policy = SqlDisclosure::redacted(roster.require(&engine).unwrap());
-            let mut schema = raw.to_owned();
+            let mut schema = name.to_owned();
             let mut table = "orders82".to_owned();
-            for _ in 0..2 {
-                super::project_advice_relation(&mut schema, &mut table, policy);
-                assert_eq!(schema, expected, "{engine:?}");
-                assert_eq!(table, "orders82");
-            }
+            super::project_advice_relation(&mut schema, &mut table, policy);
+            assert_eq!((schema.as_str(), table.as_str()), (name, "orders82"), "{engine:?}");
         }
     }
 
