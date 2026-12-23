@@ -106,16 +106,19 @@ fn sources(directory: &Path) -> Vec<String> {
     found
 }
 
-/// A declaration parses its ID and expects it to be valid. The ID is written there or in a constant beside it.
+/// A declaration parses its ID and expects it to be valid. The ID is written there or in a constant beside it. Each
+/// engine judges its own settings under the one ID that Check Kit declares for them.
 fn declared(source: &str) -> impl Iterator<Item = &str> {
+    let settings = source.contains("culprit_check_kit::settings::CONFIGURATION").then_some("config");
     let calls = source.split("CheckId::parse(").skip(1).filter_map(|call| call.split_once(").expect("));
-    calls.map(move |(id, _)| match id.strip_prefix('"') {
+    let own = calls.map(move |(id, _)| match id.strip_prefix('"') {
         Some(id) => id.strip_suffix('"').expect("a literal ID"),
         None => {
             let constant = source.split_once("const ID: &str = \"").expect("an ID is a literal or `const ID`").1;
             constant.split('"').next().unwrap()
         }
-    })
+    });
+    own.chain(settings)
 }
 
 fn reported(source: &str) -> impl Iterator<Item = &str> {

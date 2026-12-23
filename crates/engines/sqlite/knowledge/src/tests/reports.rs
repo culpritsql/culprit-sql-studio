@@ -3,7 +3,10 @@
 use culprit_check_kit::test_support::{ScanFixture, assert_reports, checks_without_a_scan, findings, severity};
 use culprit_model::{Severity, UtcInstant, measurement::CounterReading, workload::LoggedFailure};
 
-use crate::{checks::diagnoses, file::SqliteFileHealth};
+use crate::{
+    checks::{ConfigDiagnosis, diagnoses},
+    file::SqliteFileHealth,
+};
 
 fn healthy() -> ScanFixture {
     ScanFixture::of(&culprit_sqlite_portable::PROFILE)
@@ -30,6 +33,22 @@ fn a_write_ahead_log_that_isnt_checkpointed_reports() {
     assert_eq!(severity(wal(64.0 * MB, None)), Some(Severity::Low));
     assert_eq!(severity(wal(20.0 * MB, Some(4.0 * MB))), Some(Severity::Low), "it grew by 16 MB");
     assert_eq!(severity(wal(20.0 * MB, Some(4.0 * MB + 1.0))), None);
+}
+
+#[test]
+fn a_file_that_is_mostly_free_pages_reports() {
+    let free = |pages: u32, of: u32| {
+        let fixture = healthy()
+            .setting("page_size", "4096")
+            .setting("page_count", &of.to_string())
+            .setting("freelist_count", &pages.to_string())
+            .admit();
+        findings(&fixture, &ConfigDiagnosis)
+    };
+    assert_reports("config:sqlite-free-pages", Severity::Low, free(4_096, 16_384));
+
+    assert_eq!(severity(free(4_095, 4_095)), None, "under 16 MB");
+    assert_eq!(severity(free(4_096, 16_385)), None, "under a quarter of the file");
 }
 
 #[test]

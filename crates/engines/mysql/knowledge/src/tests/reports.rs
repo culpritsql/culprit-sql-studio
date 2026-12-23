@@ -9,7 +9,7 @@ use culprit_model::{
 };
 
 use crate::{
-    checks::{ClusterHealthDiagnosis, RowLockWaitsDiagnosis},
+    checks::{ClusterHealthDiagnosis, ConfigDiagnosis, RowLockWaitsDiagnosis},
     galera::ClusterHealth,
     histograms::{HistogramDiagnosis, HistogramQuery, HistogramStep},
 };
@@ -42,6 +42,21 @@ fn a_cluster_node_that_cant_serve_or_is_held_back_reports() {
     assert_eq!(severity(node(None, None)), None, "an unknown state isn't a problem");
     assert_eq!(severity(node(Some(true), Some(0.099))), None);
     assert_eq!(severity(node(Some(true), Some(0.1))), Some(Severity::Low));
+}
+
+#[test]
+fn settings_that_hide_what_statements_cost_report() {
+    let hidden = |performance_schema: &str, slow_query_log: &str| {
+        let fixture = healthy()
+            .setting("performance_schema", performance_schema)
+            .setting("slow_query_log", slow_query_log)
+            .setting("long_query_time", "10")
+            .admit();
+        findings(&fixture, &ConfigDiagnosis)
+    };
+    assert_reports("config:performance_schema", Severity::High, hidden("OFF", "OFF"));
+    assert_eq!(severity(hidden("ON", "OFF")), Some(Severity::Low));
+    assert_eq!(severity(hidden("ON", "ON")), None);
 }
 
 /// Row locks held statements up for `ms_an_hour`, and one statement recorded this share of its time as lock waits.

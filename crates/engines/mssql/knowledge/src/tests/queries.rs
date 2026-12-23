@@ -19,6 +19,7 @@ use culprit_protocol::{ObservedSample, ObservedSourceId};
 
 use super::healthy;
 use crate::{
+    config_check::MssqlConfigDiagnosis,
     facts::snapshot::SnapshotSample,
     last_actual_plans::LastActualPlans,
     optimizer_index_check::OptimizerIndexes,
@@ -281,6 +282,13 @@ fn setting_off(queries: bool) -> Vec<Finding> {
     findings(&fixture.admit(), &LastActualPlans)
 }
 
+/// SQL Server's own cost threshold lets small queries run in parallel, where any may.
+fn parallel_from(cost: &str, maxdop: &str) -> Vec<Finding> {
+    let fixture =
+        healthy().setting("cost threshold for parallelism", cost).setting("max degree of parallelism", maxdop).admit();
+    findings(&fixture, &MssqlConfigDiagnosis)
+}
+
 #[test]
 fn query_checks_report() {
     assert_reports("compilation-policy:orders", Severity::Low, recompiles(1_000, 1_000.0));
@@ -289,12 +297,16 @@ fn query_checks_report() {
     assert_reports("missing-index:app.orders(status)", Severity::Medium, requested_index(1_000_000.0, 100_000.0, 95.0));
     assert_reports("plan-regression:orders", Severity::High, replaced_plan(10.0, 200_000_000.0));
     assert_reports("last-actual-plans:last-query-plan-stats", Severity::Low, setting_off(true));
+    assert_reports("config:cost-threshold-for-parallelism", Severity::Low, parallel_from("5", "8"));
 }
 
 /// The first value of each rule that reports, or reports worse, beside the last that doesn't.
 #[test]
 fn query_checks_change_their_mind_at_the_stated_values() {
     use Severity::{High, Low, Medium};
+
+    assert_eq!(severity(parallel_from("6", "8")), None);
+    assert_eq!(severity(parallel_from("5", "1")), None);
 
     assert_eq!(severity(recompiles(1, 5_000.0)), None);
     assert_eq!(severity(recompiles(2, 2_499.0)), None);

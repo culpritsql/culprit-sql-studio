@@ -10,6 +10,7 @@ use culprit_model::{
 
 use crate::{
     checkpoint_pressure::CheckpointPressureDiagnosis,
+    checks::config::PostgresConfigDiagnosis,
     dead_rows::DeadRowsDiagnosis,
     hot_updates::HotUpdatesDiagnosis,
     jit_overhead::JitOverheadDiagnosis,
@@ -117,6 +118,17 @@ fn tables_that_vacuum_leaves_dead_rows_in_report() {
     assert_eq!(severity(dead_rows(1_000.0, 9_999.0, &[])), None);
     assert_eq!(severity(dead_rows(1_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::Medium));
     assert_eq!(severity(dead_rows(100_000.0, 0.0, &["autovacuum_enabled=false"])), Some(Severity::High));
+}
+
+#[test]
+fn a_setting_that_hides_time_reports() {
+    let judged = |fixture: ScanFixture| {
+        let fixture = fixture.admit();
+        findings(&fixture, &PostgresConfigDiagnosis::bind(fixture.contributed(None)))
+    };
+    let untimed = |timing: &str| judged(healthy().setting("track_io_timing", timing).setting("jit", "on"));
+    assert_reports("config:track_io_timing", Severity::Low, untimed("off"));
+    assert_eq!(severity(untimed("on")), None);
 }
 
 #[test]
