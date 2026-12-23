@@ -99,10 +99,12 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     });
     examples
         .push(QueryExample { name: "fleet-summary", query: format!("{name}FleetSummary(ago(24h),now(),now(),30m)") });
+    // A range is published only when all of its tables have arrived, so one that is left out keeps the old delay.
     #[cfg(feature = "write")]
     examples.push(QueryExample {
         name: "opt-in-adx-queued-batching",
-        query: include_str!("kql/operator_batching_opt_in.kql").into(),
+        query: include_str!("kql/operator_batching_opt_in.kql")
+            .replace("$TABLES", &catalog.tables().map(|schema| schema.table()).collect::<Vec<_>>().join(",")),
     });
     let script = format!(".execute database script with (ContinueOnErrors=false) <|\n{}\n", commands.join("\n\n"));
     let operator = operators::assets(&binding)?;

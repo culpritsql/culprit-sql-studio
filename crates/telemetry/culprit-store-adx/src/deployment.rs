@@ -25,7 +25,7 @@ impl DeploymentAssets {
         let catalog = SchemaCatalog::new()?;
         let mut commands = Vec::new();
         let mut routes = Vec::new();
-        for schema in catalog.schemas().map(|(_, schema)| schema).chain(std::iter::once(catalog.publication())) {
+        for schema in catalog.tables() {
             commands.push(schema.create_table());
             commands.push(schema.create_mapping()?);
             routes.push(IngestionRoute {

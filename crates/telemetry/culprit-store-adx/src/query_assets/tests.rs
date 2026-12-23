@@ -446,10 +446,9 @@ fn optional_queued_batching_is_adx_owned_and_never_part_of_helper_or_dashboard_i
     assert!(!assets.script.contains("ingestionbatching"));
     assert!(!serde_json::to_string(&assets.operator.dashboard).unwrap().contains("ingestionbatching"));
     let example = &assets.examples.iter().find(|example| example.name == "opt-in-adx-queued-batching").unwrap().query;
-    assert!(example.starts_with(".alter-merge tables ("));
-    for table in ["CulpritIncidentsV1", "CulpritFindingsV1", "CulpritChangesV1", "CulpritPublishedRangesV1"] {
-        assert!(example.contains(table));
-    }
+    let (tables, _) = example.strip_prefix(".alter-merge tables (").unwrap().split_once(')').unwrap();
+    let created = crate::deployment::DeploymentAssets::new().unwrap().routes;
+    assert_eq!(tables.split(',').collect::<Vec<_>>(), created.iter().map(|route| &route.table).collect::<Vec<_>>());
     assert!(example.contains("MaximumBatchingTimeSpan") && example.contains("00:00:30"));
     assert!(!example.contains("streaming") && !example.contains("MaximumRawDataSizeMB"));
 }

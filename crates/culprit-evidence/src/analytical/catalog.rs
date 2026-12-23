@@ -97,6 +97,10 @@ impl<S: super::RowProjection> PhysicalCatalog<S> {
     pub fn publication(&self) -> &S {
         &self.publication
     }
+    /// Every table that Culprit writes, the publication table last.
+    pub fn tables(&self) -> impl Iterator<Item = &S> {
+        self.schemas.iter().map(|(_, schema)| schema).chain(std::iter::once(&self.publication))
+    }
     pub fn get(&self, stream: TelemetryStream) -> Result<&S> {
         self.schemas.iter().find(|(known, _)| *known == stream).map(|(_, schema)| schema).ok_or_else(|| {
             locate_error!(DeliveryProblem::UnsupportedSchema.error(), "evidence.physical_catalog.stream")
