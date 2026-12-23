@@ -2,7 +2,7 @@
 
 use super::{Snapshot, SnapshotShare};
 use crate::model::{IndexStat, TableStat};
-use crate::{NativeTableFacts, ObservationBody};
+use crate::{NativeIndexFacts, NativeTableFacts, ObservationBody};
 use culprit_model::catalog::{ColumnHistogram, ColumnInfo, ConstraintIssue, ForeignKey, MissingIndex, StatisticsInfo};
 use culprit_model::identity::ScanReference;
 use culprit_model::redact::{
@@ -15,7 +15,7 @@ use culprit_model::snapshot_options::SnapshotOptions;
 use culprit_model::sql::redact_expression_for_grammar;
 use culprit_model::workload::{LoggedFailure, QueryFamily};
 use culprit_model::{MissingCapability, ServerInfo, SharedResourceIdentity, hide_secrets};
-use culprit_mssql::catalog::index_operations::contention::IndexContention;
+use culprit_mssql::catalog::{index_operations::contention::IndexContention, projection::MssqlIndexExt};
 
 /// Fields an earlier pass masked, because withdrawing one read also records a gap in the coverage fields.
 fn masked<T>(_: T) {}
@@ -306,8 +306,16 @@ impl SnapshotShare<'_> {
     }
 
     fn index(&mut self, index: &mut IndexStat) {
-        let IndexStat { mssql, base, contention, docdb } = index;
-        public((mssql, docdb));
+        let IndexStat { base, native } = index;
+        // Settings, counts and column names, so nothing of the customer's data. A new engine has to be judged here.
+        let contention = match native {
+            None | Some(NativeIndexFacts::Yugabyte(_)) => None,
+            Some(NativeIndexFacts::Mssql(facts)) => {
+                let MssqlIndexExt { columnstore, configuration, contention } = &mut **facts;
+                public((columnstore, configuration));
+                contention.as_mut()
+            }
+        };
         if let Some(contention) = contention {
             let IndexContention {
                 source_owner,

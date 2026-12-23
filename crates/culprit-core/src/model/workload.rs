@@ -1,7 +1,7 @@
 //! Portable workload values and the exact positions of their native snapshot companions.
 
 mod native;
-pub use native::{PlanAttachment, QueryCostsNative, QueryNative, WorkloadNative, WorkloadPlanSlot};
+pub use native::{PlanAttachment, QueryNative, WorkloadNative, WorkloadPlanSlot};
 
 use crate::{WaitStat, signals::QueryCosts};
 use culprit_portable_roster::BuiltinPlan as Plan;

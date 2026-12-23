@@ -25,7 +25,8 @@ fn fixture() -> Report {
             {"index_column_id":2,"column_id":2,"name":"payload","column_store_order_ordinal":0,"data_clustering_ordinal":null}
         ]
     });
-    target.mssql_mut().columnstore = serde_json::from_value(configuration).unwrap();
+    target.native = Some(culprit_core::NativeIndexFacts::Mssql(Default::default()));
+    target.mssql_mut().unwrap().columnstore = serde_json::from_value(configuration).unwrap();
     report
 }
 
@@ -33,7 +34,7 @@ fn fixture() -> Report {
 fn selected_index_json_keeps_native_null_zero_availability_and_bounded_exact_counts() {
     let mut report = fixture();
     let index = &mut report.snapshot.indexes[0];
-    let metadata = index.mssql_mut().columnstore.as_mut().unwrap();
+    let metadata = index.mssql_mut().unwrap().columnstore.as_mut().unwrap();
     for id in 3..=20 {
         let mut column = metadata.columns[1].clone();
         column.index_column_id = id;
@@ -78,9 +79,11 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
                     .state = culprit_model::coverage::SourceState::Unavailable
             }
             "name" => report.snapshot.indexes[0].name = "other-index".into(),
-            "owner" => report.snapshot.indexes[0].mssql_mut().columnstore.as_mut().unwrap().table.object_id = 0,
+            "owner" => {
+                report.snapshot.indexes[0].mssql_mut().unwrap().columnstore.as_mut().unwrap().table.object_id = 0
+            }
             "ordinal" => {
-                report.snapshot.indexes[0].mssql_mut().columnstore.as_mut().unwrap().columns[1]
+                report.snapshot.indexes[0].mssql_mut().unwrap().columnstore.as_mut().unwrap().columns[1]
                     .column_store_order_ordinal = Some(1)
             }
             _ => unreachable!(),

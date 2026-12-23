@@ -207,7 +207,7 @@ pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservati
 pub(crate) fn split_workload(
     captured: Option<culprit_clickhouse_knowledge::evidence::CapturedWorkload>,
 ) -> culprit_model::error::Result<(Option<culprit_model::workload::Workload>, crate::WorkloadNative)> {
-    use crate::{QueryCostsNative, QueryNative, WorkloadNative};
+    use crate::{NativeQueryCosts, QueryNative, WorkloadNative};
 
     let Some(captured) = captured else { return Ok((None, WorkloadNative::default())) };
     let positioned = captured.into_positioned()?;
@@ -217,10 +217,7 @@ pub(crate) fn split_workload(
         .map(|(position, distribution)| {
             (
                 position,
-                QueryNative {
-                    costs: Some(QueryCostsNative { clickhouse: Some(Box::new(distribution)), ..Default::default() }),
-                    ..Default::default()
-                },
+                QueryNative { costs: Some(NativeQueryCosts::Clickhouse(Box::new(distribution))), ..Default::default() },
             )
         })
         .collect();

@@ -710,13 +710,13 @@ fn latched(
     mut c: culprit_mssql::catalog::index_operations::contention::IndexContention,
 ) -> Vec<OwnedFinding> {
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     c.reset = uptime_hours.map_or(culprit_model::time::ResetMarker::Unknown, |hours| {
         culprit_model::time::ResetMarker::At(culprit_model::format::iso_from_epoch(
             culprit_model::format::epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0,
         ))
     });
-    s.indexes[0].contention = Some(c);
+    s.indexes[0].native = Some(c.into());
     s.pressure.get_or_insert_with(Default::default).uptime_hours = uptime_hours;
     if uptime_hours.is_none() {
         s.server.started_at = None;
@@ -1820,25 +1820,31 @@ type IndexWaits = (usize, (f64, f64), (f64, f64), f64);
 fn hot(before_hours: Option<f64>, rcsi: &str, counts: &[IndexWaits]) -> Vec<OwnedFinding> {
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     crate::check_analysis::set_database_option(&mut s, "is_read_committed_snapshot_on", rcsi);
     let mut before = s.clone();
     for &(i, then, now, escalations) in counts {
-        before.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(contention_owner()),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            row_lock_waits: then.0,
-            row_lock_wait_ms: then.1,
-            ..Default::default()
-        });
-        s.indexes[i].contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(contention_owner()),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            row_lock_waits: now.0,
-            row_lock_wait_ms: now.1,
-            lock_escalations: escalations,
-            ..Default::default()
-        });
+        before.indexes[i].native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(contention_owner()),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                row_lock_waits: then.0,
+                row_lock_wait_ms: then.1,
+                ..Default::default()
+            }
+            .into(),
+        );
+        s.indexes[i].native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(contention_owner()),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                row_lock_waits: now.0,
+                row_lock_wait_ms: now.1,
+                lock_escalations: escalations,
+                ..Default::default()
+            }
+            .into(),
+        );
     }
     if let Some(hours) = before_hours {
         before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).expect("a time") - hours * 3600.0);
@@ -3560,28 +3566,35 @@ fn contention_owner() -> culprit_model::identity::SharedResourceIdentity {
 /// metadata-counter reset, independent of the probe, and query history contains only `SELECT 1`.
 fn escalated(table: &str, escalations: f64, lock_wait_ms: f64, started: Option<&str>) -> Snapshot {
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let owner = contention_owner();
     let schema = s.indexes.iter().find(|i| i.table == table).unwrap().schema.clone();
     for index in s.indexes.iter_mut().filter(|i| i.schema == schema && i.table == table) {
-        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(owner.clone()),
+        index.native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(owner.clone()),
+                reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
+                    culprit_model::time::ResetMarker::At(at.into())
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+    }
+    let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
+    i.native = Some(
+        culprit_mssql::catalog::index_operations::contention::IndexContention {
+            source_owner: Some(owner),
             reset: started.map_or(culprit_model::time::ResetMarker::Unknown, |at| {
                 culprit_model::time::ResetMarker::At(at.into())
             }),
+            lock_escalations: escalations,
+            row_lock_waits: if lock_wait_ms > 0.0 { 10.0 } else { 0.0 },
+            row_lock_wait_ms: lock_wait_ms,
             ..Default::default()
-        });
-    }
-    let i = s.indexes.iter_mut().find(|i| i.table == table).expect("an index");
-    i.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-        source_owner: Some(owner),
-        reset: started
-            .map_or(culprit_model::time::ResetMarker::Unknown, |at| culprit_model::time::ResetMarker::At(at.into())),
-        lock_escalations: escalations,
-        row_lock_waits: if lock_wait_ms > 0.0 { 10.0 } else { 0.0 },
-        row_lock_wait_ms: lock_wait_ms,
-        ..Default::default()
-    });
+        }
+        .into(),
+    );
     s.server.started_at = started.map(str::to_string);
     if let Some(p) = s.pressure.as_mut() {
         p.uptime_hours = None;
@@ -3604,8 +3617,9 @@ fn scanned_before(s: &mut Snapshot, hours: f64, table: &str, escalations: f64, r
     use culprit_model::format::{epoch_seconds, iso_from_epoch};
     let mut before = s.clone();
     before.taken_at = iso_from_epoch(epoch_seconds(&s.taken_at).unwrap() - hours * 3600.0);
-    for (position, i) in before.indexes.iter_mut().filter(|i| i.table == table && i.contention.is_some()).enumerate() {
-        if let Some(c) = i.contention.as_mut() {
+    for (position, i) in before.indexes.iter_mut().filter(|i| i.table == table && i.contention().is_some()).enumerate()
+    {
+        if let Some(c) = i.contention_mut() {
             c.lock_escalations = if position == 0 { escalations } else { 0.0 };
             if let Some(at) = reset_at {
                 c.reset = culprit_model::time::ResetMarker::At(at.into());

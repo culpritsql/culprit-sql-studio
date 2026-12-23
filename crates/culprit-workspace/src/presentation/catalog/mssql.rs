@@ -27,8 +27,7 @@ impl<'a> NativeCatalog<'a> {
 
     pub fn columnstore_configuration(&self, index: &IndexStat) -> Option<Value> {
         let configuration = index
-            .mssql
-            .as_ref()
+            .mssql()
             .and_then(|m| m.columnstore.as_ref())
             .filter(|value| value.is_for_index(&index.schema, &index.table, &index.name))?;
         let source =

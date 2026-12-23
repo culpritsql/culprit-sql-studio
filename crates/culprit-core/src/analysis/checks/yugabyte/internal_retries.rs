@@ -39,7 +39,10 @@ mod tests {
         ] {
             query.executions = calls;
             query.costs = Some(crate::QueryCosts {
-                docdb: Some(DocdbStatementMetrics { retries: total, ..Default::default() }),
+                native: Some(crate::NativeQueryCosts::Yugabyte(DocdbStatementMetrics {
+                    retries: total,
+                    ..Default::default()
+                })),
                 ..Default::default()
             });
             let mut snapshot = crate::analysis::waits::snapshot_with(culprit_portable_roster::engine_ids::YUGABYTE);

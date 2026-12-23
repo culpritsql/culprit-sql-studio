@@ -192,10 +192,10 @@ fn explicit_information_stays_visible_without_an_opportunity_or_digest_alert() {
 fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     for i in &mut s.indexes {
-        i.contention = None;
+        i.native = None;
     }
-    s.indexes[0].contention =
-        Some(IndexContention { row_lock_waits: 1.0, row_lock_wait_ms: 13_000.0, ..native_contention() });
+    s.indexes[0].native =
+        Some(IndexContention { row_lock_waits: 1.0, row_lock_wait_ms: 13_000.0, ..native_contention() }.into());
     let mut old = s.clone();
     old.taken_at = "2026-10-18T10:00:00Z".into();
     let classify = |s: Snapshot| {
@@ -216,8 +216,8 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     let f = classify(s.clone());
     assert_eq!(f.actionability, Actionability::History);
     assert!(f.title.starts_with("No new lock waits"));
-    s.indexes[0].contention.as_mut().unwrap().row_lock_waits = 101.0;
-    s.indexes[0].contention.as_mut().unwrap().row_lock_wait_ms = 1_213_000.0;
+    s.indexes[0].contention_mut().unwrap().row_lock_waits = 101.0;
+    s.indexes[0].contention_mut().unwrap().row_lock_wait_ms = 1_213_000.0;
     let f = classify(s.clone());
     assert_eq!(f.actionability, Actionability::NeedsAttention);
     assert_eq!(f.severity, Severity::High);
@@ -245,10 +245,9 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
     assert!(s.index_baselines_from(&old).contention.is_some());
     old.server.started_at = Some("2026-10-18T09:00:00Z".into());
     assert!(s.index_baselines_from(&old).contention.is_some());
-    old.indexes[0].contention.as_mut().unwrap().source_owner = None;
+    old.indexes[0].contention_mut().unwrap().source_owner = None;
     assert!(s.index_baselines_from(&old).contention.is_none());
-    old.indexes[0].contention.as_mut().unwrap().source_owner =
-        s.indexes[0].contention.as_ref().unwrap().source_owner.clone();
+    old.indexes[0].contention_mut().unwrap().source_owner = s.indexes[0].contention().unwrap().source_owner.clone();
     old.taken_at = "2026-10-18T13:00:00Z".into();
     assert!(s.index_baselines_from(&old).contention.is_none());
 }
@@ -257,17 +256,18 @@ fn timed_lock_counters_distinguish_current_history_missing_and_reset() {
 fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
     let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     let reset = culprit_model::time::ResetMarker::At("2026-10-18T10:00:00Z".into());
-    current.indexes[0].contention =
-        Some(IndexContention { reset, row_lock_waits: 100.0, row_lock_wait_ms: 100_000.0, ..native_contention() });
+    current.indexes[0].native = Some(
+        IndexContention { reset, row_lock_waits: 100.0, row_lock_wait_ms: 100_000.0, ..native_contention() }.into(),
+    );
     let mut previous = current.clone();
     previous.taken_at = "2026-10-18T10:30:00Z".into();
-    let counters = previous.indexes[0].contention.as_mut().unwrap();
+    let counters = previous.indexes[0].contention_mut().unwrap();
     counters.row_lock_waits = 0.0;
     counters.row_lock_wait_ms = 0.0;
     let baseline = current.index_baselines_from(&previous).contention.unwrap();
     let increase = baseline.since(&current.index_counters(), &current.indexes[0].base).unwrap();
     assert_eq!(increase.waits, 100.0);
-    current.indexes[0].contention.as_mut().unwrap().reset =
+    current.indexes[0].contention_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-18T11:00:00Z".into());
     assert!(baseline.since(&current.index_counters(), &current.indexes[0].base).is_none());
 }
@@ -276,20 +276,20 @@ fn a_known_index_reset_prevents_comparison_even_when_its_counts_grew() {
 fn missing_or_unowned_escalation_counters_are_unknown_and_native_qualified_zero_is_comparable() {
     let mut current = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     current.indexes.truncate(1);
-    current.indexes[0].contention = Some(IndexContention::default());
+    current.indexes[0].native = Some(IndexContention::default().into());
     let mut previous = current.clone();
     previous.taken_at = "2026-10-18T10:00:00Z".into();
     assert!(current.index_baselines_from(&previous).escalations.is_none());
-    current.indexes[0].contention = Some(native_contention());
-    previous.indexes[0].contention = Some(native_contention());
+    current.indexes[0].native = Some(native_contention().into());
+    previous.indexes[0].native = Some(native_contention().into());
     let baseline = current.index_baselines_from(&previous).escalations.unwrap();
     let index = &current.indexes[0];
     let (schema, table) = (index.schema.clone(), index.table.clone());
     assert_eq!(baseline.since(&current.index_counters(), &schema, &table), Some(0.0));
-    current.indexes[0].contention.as_mut().unwrap().lock_escalations = 2.0;
+    current.indexes[0].contention_mut().unwrap().lock_escalations = 2.0;
     assert_eq!(baseline.since(&current.index_counters(), &schema, &table), Some(2.0));
     assert_eq!(baseline.since(&current.index_counters(), "missing", "table"), None);
-    current.indexes[0].contention = None;
+    current.indexes[0].native = None;
     assert_eq!(baseline.since(&current.index_counters(), &schema, &table), None);
 }
 
@@ -480,11 +480,12 @@ fn a_digest_cannot_call_missing_cumulative_evidence_fixed() {
 fn query_lock_evidence_does_not_inherit_lifetime_wait_totals() {
     let mut s = snapshot(culprit_portable_roster::engine_ids::MSSQL);
     for i in &mut s.indexes {
-        i.contention = None;
+        i.native = None;
     }
     let index = &mut s.indexes[0];
-    index.contention =
-        Some(IndexContention { row_lock_waits: 100_000.0, row_lock_wait_ms: 360_000_000.0, ..Default::default() });
+    index.native = Some(
+        IndexContention { row_lock_waits: 100_000.0, row_lock_wait_ms: 360_000_000.0, ..Default::default() }.into(),
+    );
     let table = format!("{}.{}", index.schema, index.table);
     let w = s.workload.as_mut().unwrap();
     w.windowed = true;

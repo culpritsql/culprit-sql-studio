@@ -11,12 +11,11 @@ mod snapshot_pair;
 mod tests;
 mod workload;
 
-pub use native_facts::{NativeSnapshotFacts, NativeTableFacts};
+pub use native_facts::{NativeIndexFacts, NativeQueryCosts, NativeSnapshotFacts, NativeTableFacts};
 pub use snapshot_pair::{IndexNative, Snapshot, SnapshotAcquisition, SnapshotNative, TableNative};
 
 pub use workload::{
-    PlanAttachment, PlanHistory, PlanVariant, QueryCostsNative, QueryNative, QueryStat, Workload, WorkloadNative,
-    WorkloadPlanSlot,
+    PlanAttachment, PlanHistory, PlanVariant, QueryNative, QueryStat, Workload, WorkloadNative, WorkloadPlanSlot,
 };
 
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
@@ -51,8 +50,6 @@ mod telemetry_model {
     };
     use culprit_model::{Environment, MissingCapability, ServerInfo, SessionAction, catalog::StatisticsInfo};
     use culprit_protocol::{Session, SessionActionRequest, SessionActionRoute, SessionActionTarget};
-
-    use culprit_mssql::catalog::projection::MssqlIndexExt;
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
@@ -94,25 +91,16 @@ mod telemetry_model {
     #[ts(export)]
     #[derive(culprit_model::EngineOwners)]
     pub struct IndexStat {
-        /// SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub mssql: Option<MssqlIndexExt>,
         #[serde(flatten)]
         #[ts(flatten)]
         pub base: culprit_model::catalog::IndexStat,
-        /// Lock and latch waits on this index (SQL Server).
-        pub contention: Option<culprit_mssql::catalog::index_operations::contention::IndexContention>,
+        /// What only this index's own engine knows about it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<culprit_yugabyte_knowledge::catalog_scan::DocdbIndex>,
+        pub native: Option<super::NativeIndexFacts>,
     }
 
     impl IndexStat {
-        pub fn mssql_mut(&mut self) -> &mut MssqlIndexExt {
-            self.mssql.get_or_insert_with(MssqlIndexExt::default)
-        }
-
         /// Catalog key layout as interpreted by the owning engine specification.
         pub fn key_layout_for(
             &self,

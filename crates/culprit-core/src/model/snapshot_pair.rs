@@ -14,12 +14,12 @@ use crate::{
     waits::PressureNative,
 };
 use culprit_model::error::Result;
-use culprit_mssql::catalog::{index_operations::contention::IndexContention, projection::MssqlIndexExt};
 use culprit_portable_roster::BuiltinPlan as Plan;
 use culprit_protocol::runtime_population::RuntimePopulationProperties;
-use culprit_yugabyte_knowledge::catalog_scan::DocdbIndex;
 
-use super::{NativeSnapshotFacts, NativeTableFacts, SnapshotDraft, native_facts::validate_native_facts};
+use super::{
+    NativeIndexFacts, NativeSnapshotFacts, NativeTableFacts, SnapshotDraft, native_facts::validate_native_facts,
+};
 use culprit_model::snapshot_options::RecordedScanRequest;
 
 mod acquisition;
@@ -57,9 +57,7 @@ pub struct IndexNative {
     pub schema: String,
     pub table: String,
     pub name: String,
-    pub mssql: Option<MssqlIndexExt>,
-    pub contention: Option<IndexContention>,
-    pub docdb: Option<DocdbIndex>,
+    pub facts: NativeIndexFacts,
 }
 
 impl SnapshotNative {

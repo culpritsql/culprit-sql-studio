@@ -5,7 +5,7 @@ use culprit_model::measurement::CounterReading;
 
 /// Whether retained scan history can supply a baseline for any recorded counter.
 pub fn has_baseline_inputs(snapshot: &Snapshot) -> bool {
-    snapshot.indexes.iter().any(|index| index.contention.is_some())
+    snapshot.indexes.iter().any(|index| index.contention().is_some())
         || snapshot.counters().next().is_some()
         || snapshot
             .observations

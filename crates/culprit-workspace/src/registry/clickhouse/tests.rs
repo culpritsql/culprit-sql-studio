@@ -321,7 +321,7 @@ async fn disposable_http_source() {
     assert_eq!(retired.close().await, SourceShutdown::Quiescent);
     let (position, _) = snapshot.queries().iter().enumerate().find(|(_, q)| q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     assert_eq!(resources.latency_samples, 2);
     let sample = &resources.examples[0];
     let selection = culprit_core::facts::clickhouse::investigation_selection(Box::new(ClickHouseInvestigation {
@@ -418,7 +418,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
     let (position, query) =
         queries.iter().enumerate().find(|(_, q)| q.executions == 2.0 && q.text.contains("SELECT sum(n)")).unwrap();
     let checked = snapshot.checked_pair().unwrap();
-    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+    let resources = checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     let plan = provider.sampled_execution_plan(target, query).await.unwrap();
     assert_eq!(plan.is_some(), expected);
     if let Some(plan) = plan {
@@ -441,7 +441,7 @@ async fn verify_sampled_plans(provider: &ClickHouseBinding, restricted: &ClickHo
         .find(|(_, q)| q.text.contains("countIf") && q.text.contains("fixture-private-value"))
         .unwrap();
     let _unlogged_resources =
-        checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse.as_ref().unwrap();
+        checked.native().workload.queries[&position].costs.as_ref().unwrap().clickhouse().unwrap();
     assert!(provider.sampled_execution_plan(target, unlogged).await.unwrap().is_none());
     assert!(restricted.sampled_execution_plan(target, query).await.unwrap().is_none());
     assert_eq!(restricted.source_shutdown(), SourceShutdown::Quiescent);

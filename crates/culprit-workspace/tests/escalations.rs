@@ -39,17 +39,20 @@ fn demo(escalations: u32) -> Snapshot {
     let mut s: Snapshot = serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot");
     let mut orders =
         s.indexes.iter().find(|i| i.schema == "shop" && i.table == "orders").expect("an orders index").clone();
-    orders.contention = Some(IndexContention {
-        source_owner: Some(SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
-            kind: SharedResourceKind::Node,
-            namespace: NativeIdentity::new("controlled-native-cluster"),
-            native: NativeIdentity::new("controlled-native-member"),
-        }),
-        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-        lock_escalations: f64::from(escalations),
-        ..Default::default()
-    });
+    orders.native = Some(
+        IndexContention {
+            source_owner: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Node,
+                namespace: NativeIdentity::new("controlled-native-cluster"),
+                native: NativeIdentity::new("controlled-native-member"),
+            }),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+            lock_escalations: f64::from(escalations),
+            ..Default::default()
+        }
+        .into(),
+    );
     s.indexes = vec![orders];
     // Server uptime does not establish the metadata counters' epoch.
     let started = chrono::Utc::now() - chrono::Duration::hours(12);

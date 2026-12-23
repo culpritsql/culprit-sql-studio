@@ -83,14 +83,16 @@
       "title": "Tables read in full over and over"
     },
     {
-      "assessed_queries": [
-        "-6927356924371546951",
-        "3152047327284928468",
-        "-2225272007542897168"
-      ],
       "check": "query-family",
-      "reason": null,
-      "status": "assessed",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "status": "insufficient-evidence",
       "title": "Statements with literals baked in"
     },
     {
@@ -1459,7 +1461,6 @@
           "observed_at",
           "device_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX sensor_readings_pkey ON public.sensor_readings USING btree (observed_at, device_id)",
@@ -1490,7 +1491,6 @@
         "columns": [
           "observed_at DESC"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX sensor_readings_observed_at_idx ON public.sensor_readings USING btree (observed_at DESC)",
@@ -1521,7 +1521,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX devices_pkey ON public.devices USING btree (id)",
@@ -2556,7 +2555,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": 0.0,
             "jit_ms": 0.0,
@@ -5518,7 +5516,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": 0.0,
             "jit_ms": 0.0,
@@ -7552,7 +7549,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": 0.0,
             "jit_ms": 0.0,

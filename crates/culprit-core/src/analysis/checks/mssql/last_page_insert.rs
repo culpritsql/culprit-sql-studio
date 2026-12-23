@@ -16,7 +16,7 @@ pub(crate) fn bind(source: crate::ResolvedSnapshot<'_>, base: &SnapshotBase) -> 
         .iter()
         .enumerate()
         .filter_map(|(position, index)| {
-            let contention = index.contention.as_ref()?;
+            let contention = index.contention()?;
             Some((position, PageLatchReading::from_contention(contention, &snapshot.taken_at)))
         })
         .collect();

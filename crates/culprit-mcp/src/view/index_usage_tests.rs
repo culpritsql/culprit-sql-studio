@@ -118,7 +118,7 @@ fn listed_table_names_select_exact_indexes_even_when_flattened_spellings_collide
         stat.base.schema = schema.into();
         stat.base.table = name.into();
         stat.base.name = index.into();
-        stat.mssql = None;
+        stat.native = None;
         report.snapshot.indexes.push(stat);
     }
     report.summary.index_usage.push(PlanIndexUse {

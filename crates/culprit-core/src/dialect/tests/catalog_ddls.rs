@@ -216,18 +216,19 @@ fn table_ddl_preserves_postgres_identity_generated_sqlite_virtual_and_yugabyte_s
             counters_since: None,
             filter_facts: None,
         },
-        mssql: None,
-        contention: None,
-        docdb: Some(DocdbIndex { hash_columns: vec!["tenant".into(), "id".into()], tablets: Some(3) }),
+        native: Some(crate::NativeIndexFacts::Yugabyte(DocdbIndex {
+            hash_columns: vec!["tenant".into(), "id".into()],
+            tablets: Some(3),
+        })),
     };
-    let incomplete_key = IndexStat { docdb: None, ..yb_pk.clone() };
+    let incomplete_key = IndexStat { native: None, ..yb_pk.clone() };
     let missing_key = TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[&incomplete_key], &[]);
     let [item] = missing_key.items.as_slice() else { panic!("one missing sharding note") };
     assert!(item.sql.is_none());
     assert_eq!(item.note, Some(culprit_model::message!("ui.schema_model.primary_key_sharding_missing")));
     for hashes in [vec!["unrelated", "id"], vec!["id", "tenant"], vec!["tenant"], vec!["tenant", "tenant"]] {
         let mut disputed = yb_pk.clone();
-        disputed.docdb.as_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
+        disputed.docdb_mut().unwrap().hash_columns = hashes.into_iter().map(str::to_owned).collect();
         let definition = TableDdlRenderer::new(yugabyte).render(&yb_table, &[], &[&disputed], &[]);
         assert!(definition.items.iter().all(|item| item.sql.is_none()));
         assert_eq!(definition.items[0].note, item.note);

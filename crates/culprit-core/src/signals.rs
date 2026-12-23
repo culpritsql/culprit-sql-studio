@@ -18,7 +18,7 @@ impl Snapshot {
         } else {
             culprit_model::identity::ScanReference::dated(&self.taken_at)
         };
-        IndexPopulation::from_scan(reference, self.indexes.iter().map(|index| (&index.base, index.contention.as_ref())))
+        IndexPopulation::from_scan(reference, self.indexes.iter().map(|index| (&index.base, index.contention())))
     }
 
     pub fn index_baselines_from(&self, previous: &Self) -> IndexBaselines {
@@ -30,30 +30,22 @@ mod telemetry_signals {
     use super::{Deserialize, Serialize, Snapshot, TS};
     use culprit_model::resources::SizeBaseline;
 
-    use culprit_mssql::query_store::compilation::CompileHistory;
-
-    use culprit_yugabyte_knowledge::statement_metrics::DocdbStatementMetrics;
-
     /// Common statement measurements accompanied by the admitted engine's observations.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
     #[ts(export)]
     #[serde(deny_unknown_fields)]
     pub struct QueryCosts {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pub clickhouse: Option<Box<culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources>>,
         #[serde(flatten)]
         #[ts(flatten)]
         pub base: culprit_model::workload::QueryCosts,
-        pub compile_history: Option<CompileHistory>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        pub docdb: Option<DocdbStatementMetrics>,
+        pub native: Option<crate::NativeQueryCosts>,
     }
 
     impl QueryCosts {
         pub fn is_empty(&self) -> bool {
-            self.base.is_empty() && self.compile_history.is_none() && self.clickhouse.is_none() && self.docdb.is_none()
+            self.base.is_empty() && self.native.is_none()
         }
     }
 

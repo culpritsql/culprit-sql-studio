@@ -78,30 +78,16 @@
       "title": "Tables read in full over and over"
     },
     {
-      "assessed_queries": [
-        "9065391607317686058",
-        "5308963031944094559",
-        "-8886085649470066503",
-        "4911431806993420100",
-        "-3722457391793582113",
-        "2004611025554862962",
-        "2885972271926804069",
-        "3432126458605143571",
-        "4237762245898133153",
-        "8465053948014496855",
-        "-6576252161252119529",
-        "5306524445554315840",
-        "2169115237613314459",
-        "-8017746645856686016",
-        "6097083398544187049",
-        "4854991825702068830",
-        "-463560455567765064",
-        "-967240904657798800",
-        "6425265648074738764"
-      ],
       "check": "query-family",
-      "reason": null,
-      "status": "assessed",
+      "reason": {
+        "source": {
+          "arguments": {},
+          "key": "evidence.source_outcome_missing",
+          "kind": "catalog"
+        },
+        "text": "This scan did not record the required source's collection outcome."
+      },
+      "status": "insufficient-evidence",
       "title": "Statements with literals baked in"
     },
     {
@@ -6563,7 +6549,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)",
@@ -6594,7 +6579,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX products_pkey ON public.products USING btree (id)",
@@ -6625,7 +6609,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX products_sku_key ON public.products USING btree (sku)",
@@ -6656,7 +6639,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX orders_pkey ON public.orders USING btree (id)",
@@ -6687,7 +6669,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX order_items_pkey ON public.order_items USING btree (id)",
@@ -6718,7 +6699,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX events_pkey ON public.events USING btree (id)",
@@ -6749,7 +6729,6 @@
         "columns": [
           "customer_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX events_customer_idx ON public.events USING btree (customer_id)",
@@ -6780,7 +6759,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX products_sku_idx ON public.products USING btree (sku)",
@@ -6811,7 +6789,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX orders_status_idx ON public.orders USING btree (status)",
@@ -6843,7 +6820,6 @@
           "status",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX orders_status_created_idx ON public.orders USING btree (status, created_at)",
@@ -6874,7 +6850,6 @@
         "columns": [
           "region"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX customers_region_idx ON public.customers USING btree (region)",
@@ -6905,7 +6880,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX wide_pkey ON archive.wide USING btree (id)",
@@ -6936,7 +6910,6 @@
         "columns": [
           "touched"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX wide_touched ON archive.wide USING btree (touched)",
@@ -7749,7 +7722,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -8108,7 +8080,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -8551,7 +8522,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -8741,7 +8711,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -9018,7 +8987,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -9455,7 +9423,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -9950,7 +9917,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -10286,7 +10252,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -10491,7 +10456,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -10833,7 +10797,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -11020,7 +10983,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -11281,7 +11243,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -11640,7 +11601,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -11916,7 +11876,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -13671,7 +13630,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": 600.0,
             "jit_ms": 3727.272406000001,

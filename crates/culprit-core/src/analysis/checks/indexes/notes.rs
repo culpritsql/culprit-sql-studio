@@ -261,7 +261,7 @@ mod tests {
             let mut s: Snapshot = serde_json::from_str(fixture).unwrap();
             let mut off = index("ix_off", &["channel"]);
             (off.is_disabled, off.reads) = (true, Some(4.0));
-            off.mssql = None;
+            off.native = None;
             s.indexes = vec![off];
             s.foreign_keys.clear();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -477,10 +477,11 @@ unknown ix_orders_status: No reads recorded over a period the counters don't est
             None,
             "no sharding metadata: absence isn't established"
         );
-        s.indexes[0].docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
-            hash_columns: vec!["status".into()],
-            tablets: Some(3),
-        });
+        s.indexes[0].native =
+            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+                hash_columns: vec!["status".into()],
+                tablets: Some(3),
+            }));
         let mut elsewhere = index("ix_customers_email", &["email"]);
         elsewhere.table = "customers".into();
         s.indexes.push(elsewhere);

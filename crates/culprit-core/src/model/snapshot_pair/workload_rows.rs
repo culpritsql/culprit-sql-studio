@@ -1,5 +1,5 @@
 use super::{Result, WorkloadNative, WorkloadPlanSlot, join_waits};
-use crate::{PlanAttachment, QueryCosts, QueryCostsNative, QueryNative, QueryStat, Workload};
+use crate::{PlanAttachment, QueryCosts, QueryNative, QueryStat, Workload};
 use culprit_model::workload as portable_workload;
 use culprit_model::workload::QueryEvidence;
 use culprit_portable_roster::BuiltinPlan as Plan;
@@ -111,11 +111,8 @@ fn split_query(position: usize, row: QueryStat) -> Result<(portable_workload::Qu
         let (waits, categories) = crate::WaitStat::split(row.waits);
         native.wait_categories = categories;
         let costs = row.costs.map(|costs| {
-            let QueryCosts { base, compile_history, clickhouse, docdb } = costs;
-            if compile_history.is_some() || clickhouse.is_some() || docdb.is_some() {
-                native.costs = Some(QueryCostsNative { compile_history, clickhouse, docdb });
-            }
-            base
+            native.costs = costs.native;
+            costs.base
         });
         evidence = native.into_evidence();
         Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
@@ -153,10 +150,7 @@ fn join_query(position: usize, row: portable_workload::QueryStat, mut native: Qu
             .map(|(i, row)| row.map_remote_reads(|_| native.variant_page_server_reads.remove(&i)))
             .collect();
         let waits = join_waits(row.waits, native.wait_categories);
-        let costs = row.costs.map(|base| {
-            let QueryCostsNative { compile_history, clickhouse, docdb } = native.costs.unwrap_or_default();
-            QueryCosts { base, compile_history, clickhouse, docdb }
-        });
+        let costs = row.costs.map(|base| QueryCosts { base, native: native.costs });
         Ok(QueryEvidence { plan, plan_history, plans, waits, costs })
     })
 }

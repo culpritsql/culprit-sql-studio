@@ -32,13 +32,13 @@ fn current_and_previous_worker_counts_require_canonical_exact_counters_at_decode
 
 #[test]
 fn query_costs_keep_native_and_portable_fields_flat_and_refuse_unknown_fields() {
-    let mut row = QueryCosts { clickhouse: Some(Box::default()), ..Default::default() };
+    let mut row =
+        QueryCosts { native: Some(crate::NativeQueryCosts::Clickhouse(Box::default())), ..Default::default() };
     row.failed = Some(2.0);
     row.aborted = Some(3.0);
     let json = serde_json::to_string(&row).unwrap();
-    assert!(json.starts_with(r#"{"clickhouse":{"bytes_read":"#));
-    assert!(json.contains(r#""failed":2.0,"aborted":3.0"#));
-    assert!(json.ends_with(r#""compile_history":null}"#));
+    assert!(json.starts_with(r#"{"failed":2.0,"aborted":3.0"#));
+    assert!(json.contains(r#""native":{"engine":"clickhouse","facts":{"bytes_read":"#));
     let decoded: QueryCosts = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, row);
     assert_eq!(decoded.unfinished(), Some(5.0));

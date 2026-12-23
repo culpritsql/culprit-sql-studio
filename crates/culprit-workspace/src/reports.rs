@@ -1533,8 +1533,8 @@ mod tests {
             let mut r = fixture_report(id, 60);
             r.snapshot.taken_at = at.into();
             r.snapshot.server.started_at = Some("2026-10-01T00:00:00Z".into());
-            r.snapshot.indexes[0].contention =
-                Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
+            r.snapshot.indexes[0].native = Some(
+                culprit_mssql::catalog::index_operations::contention::IndexContention {
                     source_owner: Some(culprit_model::identity::SharedResourceIdentity {
                         engine: engine_ids::MSSQL,
                         kind: culprit_model::identity::SharedResourceKind::Node,
@@ -1545,7 +1545,9 @@ mod tests {
                     row_lock_waits: 1.0,
                     row_lock_wait_ms: 13_000.0,
                     ..Default::default()
-                });
+                }
+                .into(),
+            );
             r
         };
         let old = make("20261018T100000Z", "2026-10-18T10:00:00Z");
@@ -1587,7 +1589,7 @@ mod tests {
         assert_eq!(contents(), original);
         // A matching probe uptime cannot let the nearest point's unknown counter generation borrow an older one.
         let mut unknown = make("20261018T113000Z", "2026-10-18T11:30:00Z");
-        unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
+        unknown.snapshot.indexes[0].contention_mut().unwrap().reset = culprit_model::time::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
         rebase_on_scans_in(&dir, &mut current, &roster, owner).unwrap();
         assert!(current.mssql().unwrap().contention_before.is_none());

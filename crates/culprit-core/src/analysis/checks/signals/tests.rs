@@ -113,7 +113,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
     query.total_time_ms = 2000.0;
     query.costs = Some(QueryCosts {
         base: culprit_model::workload::QueryCosts { plan_ms: Some(6000.0), plans: Some(100.0), ..Default::default() },
-        compile_history: Some(culprit_mssql::query_store::compilation::CompileHistory {
+        native: Some(crate::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
             count: 100.0,
             total_ms: 6000.0,
             within_window: true,
@@ -123,8 +123,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
                 maximum_kb: Some(65536.0),
             }),
             ..Default::default()
-        }),
-        ..Default::default()
+        })),
     });
     let query_id = query.id.clone();
     let finding = crate::analysis::checks::test_kit_run(&PlanningTimeCheck, &snapshot).remove(0);
@@ -487,16 +486,19 @@ fn hot_rows_and_last_page() {
     let mut s = snapshot_with(culprit_portable_roster::engine_ids::MSSQL);
     let i = &mut s.indexes[0];
     let (table, index) = (i.table.clone(), i.name.clone());
-    i.contention = Some(IndexContention {
-        row_lock_waits: 40.0,
-        row_lock_wait_ms: 120_000.0,
-        page_latch_waits: 50_000.0,
-        page_latch_wait_ms: 900_000.0,
-        lock_escalations: 2.0,
-        sequential_key: true,
-        optimize_for_sequential_key: Some(false),
-        ..Default::default()
-    });
+    i.native = Some(
+        IndexContention {
+            row_lock_waits: 40.0,
+            row_lock_wait_ms: 120_000.0,
+            page_latch_waits: 50_000.0,
+            page_latch_wait_ms: 900_000.0,
+            lock_escalations: 2.0,
+            sequential_key: true,
+            optimize_for_sequential_key: Some(false),
+            ..Default::default()
+        }
+        .into(),
+    );
     let hot = crate::analysis::checks::test_kit_run(&HotRowsCheck, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, culprit_model::finding::Actionability::Information);
@@ -533,21 +535,21 @@ fn escalations_on(table: &str, mut first: IndexContention, mut second: IndexCont
         native: NativeIdentity::new("controlled-native-member"),
     });
     second.source_owner = first.source_owner.clone();
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let mut a = s.indexes[0].clone();
     a.schema = "dbo".into();
     a.table = table.into();
     a.name = format!("pk_{table}");
-    a.contention = Some(first);
+    a.native = Some(first.into());
     let mut b = a.clone();
     b.name = format!("ix_{table}_created_at");
-    b.contention = Some(second);
+    b.native = Some(second.into());
     s.indexes.extend([a, b]);
     s
 }
 
 fn reset_contention_at(s: &mut Snapshot, at: &str) {
-    for c in s.indexes.iter_mut().filter_map(|index| index.contention.as_mut()) {
+    for c in s.indexes.iter_mut().filter_map(|index| index.contention_mut()) {
         c.reset = culprit_model::time::ResetMarker::At(at.into());
     }
 }
@@ -556,7 +558,7 @@ fn reset_contention_at(s: &mut Snapshot, at: &str) {
 fn index_contention_never_borrows_server_or_workload_uptime() {
     let mut s = escalations_on("orders", escalating(50_000.0, 0.0, 0.0), IndexContention::default());
     s.server.started_at = Some("2026-10-11T11:13:03Z".into());
-    for c in s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()) {
+    for c in s.indexes.iter_mut().filter_map(|i| i.contention_mut()) {
         c.reset = culprit_model::time::ResetMarker::Unknown;
         c.sequential_key = true;
         c.page_latch_waits = 50_000.0;
@@ -576,7 +578,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
 #[test]
 fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
-    s.indexes.last_mut().unwrap().contention.as_mut().unwrap().reset =
+    s.indexes.last_mut().unwrap().contention_mut().unwrap().reset =
         culprit_model::time::ResetMarker::At("2026-10-11T06:00:00Z".into());
     let finding = &crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
@@ -667,7 +669,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
         f[0].facts.catalog_refs,
         s.indexes
             .iter()
-            .filter(|index| index.contention.is_some())
+            .filter(|index| index.contention().is_some())
             .map(|index| culprit_model::finding::CatalogObjectRef::from(&index.base))
             .collect::<Vec<_>>(),
         "only positive members of the total can explain the event"
@@ -726,16 +728,16 @@ fn with_earlier_scan_at(mut s: Snapshot, taken_at: &str, counts: &[(&str, f64)],
     if let Some(at) = started_at {
         earlier.server.started_at = Some(at.into());
     }
-    for i in earlier.indexes.iter_mut().filter_map(|i| i.contention.as_mut()) {
+    for i in earlier.indexes.iter_mut().filter_map(|i| i.contention_mut()) {
         i.lock_escalations = 0.0;
     }
     for (index, n) in counts {
         let i = earlier
             .indexes
             .iter_mut()
-            .find(|i| i.schema == "dbo" && i.name == *index && i.contention.is_some())
+            .find(|i| i.schema == "dbo" && i.name == *index && i.contention().is_some())
             .expect("native index point");
-        i.contention.as_mut().unwrap().lock_escalations = *n;
+        i.contention_mut().unwrap().lock_escalations = *n;
     }
     s.mssql_mut().unwrap().escalations_before = s.index_baselines_from(&earlier).escalations;
     s
@@ -788,7 +790,7 @@ fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
-    s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()).for_each(|c| c.lock_escalations = 3.0);
+    s.indexes.iter_mut().filter_map(|i| i.contention_mut()).for_each(|c| c.lock_escalations = 3.0);
     assert_eq!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].severity, Severity::Medium);
     assert!(crate::analysis::checks::test_kit_run(&LockEscalationsCheck, &s)[0].is_actionable());
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.

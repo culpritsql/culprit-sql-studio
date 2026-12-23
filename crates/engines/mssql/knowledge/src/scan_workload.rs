@@ -12,6 +12,7 @@ pub type QueryStat = workload::QueryStat<MssqlPlan, QueryCosts, PlanVariant>;
 pub struct QueryCosts {
     #[serde(flatten)]
     pub measurements: workload::QueryCosts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compile_history: Option<CompileHistory>,
 }
 

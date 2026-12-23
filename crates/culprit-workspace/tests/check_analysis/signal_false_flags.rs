@@ -487,9 +487,9 @@ fn hot_rows_are_one_finding_per_table() {
     let waits = |ms: f64| IndexContention { row_lock_waits: 10.0, row_lock_wait_ms: ms, ..Default::default() };
     let mut n = 0;
     for i in s.indexes.iter_mut() {
-        i.contention = None;
+        i.native = None;
         if i.table == "orders" && n < 2 {
-            i.contention = Some(waits(if n == 0 { 400_000.0 } else { 300_000.0 }));
+            i.native = Some(waits(if n == 0 { 400_000.0 } else { 300_000.0 }).into());
             n += 1;
         }
     }
@@ -918,8 +918,7 @@ fn aggregate_page_latches_do_not_authorize_a_cause_specific_change_or_hide_paced
                     .iter_mut()
                     .find(|index| index.schema == "archive" && index.name == "pk_hot")
                     .unwrap()
-                    .contention
-                    .as_mut()
+                    .contention_mut()
                     .unwrap();
                 contention.sequential_key = sequential;
                 contention.leaf_inserts = inserts;
@@ -963,12 +962,12 @@ fn an_explicit_recompile_hint_is_the_planning_time_fix() {
     super::record_compilation_policy(&s.server.engine, query);
     assert_eq!(query.recompile_on_execution, Some(true));
     let c = query.costs.as_mut().unwrap();
-    c.compile_history = Some(culprit_mssql::query_store::compilation::CompileHistory {
+    c.native = Some(culprit_core::NativeQueryCosts::Mssql(culprit_mssql::query_store::compilation::CompileHistory {
         count: 300.0,
         total_ms: 6900.0,
         within_window: true,
         ..Default::default()
-    });
+    }));
     (c.plan_ms, c.plans) = (Some(6900.0), Some(300.0));
     let r = {
         let snapshot = s.clone();
@@ -1094,17 +1093,20 @@ fn selects_into_a_table_or_variable_and_exports_are_not_big_results() {
 fn counts_since_the_start_rise_only_on_a_measured_rate() {
     // The native metadata counter epoch is unknown, independently of the server's start time.
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.table == "orders").unwrap();
-    i.contention = Some(IndexContention {
-        row_lock_waits: 20.0,
-        row_lock_wait_ms: 900_000.0,
-        page_latch_waits: 50_000.0,
-        page_latch_wait_ms: 900_000.0,
-        sequential_key: true,
-        optimize_for_sequential_key: Some(false),
-        ..Default::default()
-    });
+    i.native = Some(
+        IndexContention {
+            row_lock_waits: 20.0,
+            row_lock_wait_ms: 900_000.0,
+            page_latch_waits: 50_000.0,
+            page_latch_wait_ms: 900_000.0,
+            sequential_key: true,
+            optimize_for_sequential_key: Some(false),
+            ..Default::default()
+        }
+        .into(),
+    );
     let r = {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1128,7 +1130,7 @@ fn counts_since_the_start_rise_only_on_a_measured_rate() {
     assert_eq!(of(&r, "last-page-insert")[0].actionability, culprit_model::finding::Actionability::Information);
     // Only explicitly observed native reset evidence establishes twelve hours of counting.
     for index in &mut s.indexes {
-        if let Some(counts) = &mut index.contention {
+        if let Some(counts) = index.contention_mut() {
             counts.reset = culprit_model::time::ResetMarker::At("2026-10-11T00:13:03Z".into());
         }
     }
@@ -1825,9 +1827,9 @@ fn an_update_of_some_large_values_is_the_large_rows_finding_too() {
 fn an_escalation_lists_the_writes_to_its_own_table() {
     let mut s = fixture("mssql-demo");
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "pk_order_items").unwrap();
-    i.contention = Some(IndexContention { lock_escalations: 2.0, ..Default::default() });
+    i.native = Some(IndexContention { lock_escalations: 2.0, ..Default::default() }.into());
     let w = s.workload.as_mut().unwrap();
     let exists = w.queries.iter_mut().find(|q| q.id == "7").unwrap();
     exists.text = "INSERT INTO [shop].[orders] ([customer_id]) SELECT @P1 WHERE EXISTS (SELECT 1 FROM [shop].[order_items] WHERE [order_id] = @P2)".into();
@@ -1883,9 +1885,9 @@ fn an_escalation_lists_the_writes_to_its_own_table() {
 #[test]
 fn an_escalation_with_no_write_names_the_read_that_keeps_its_locks() {
     let mut s = fixture("mssql-demo");
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "ix_support_tickets_priority").unwrap();
-    i.contention = Some(IndexContention { lock_escalations: 5.0, ..Default::default() });
+    i.native = Some(IndexContention { lock_escalations: 5.0, ..Default::default() }.into());
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -1943,9 +1945,10 @@ fn an_escalation_with_no_write_names_the_read_that_keeps_its_locks() {
 fn a_total_wait_is_said_to_the_second() {
     let mut s = fixture("mssql-demo");
     s.server.started_at = Some("2026-10-11T00:13:03Z".into());
-    s.indexes.iter_mut().for_each(|i| i.contention = None);
+    s.indexes.iter_mut().for_each(|i| i.native = None);
     let i = s.indexes.iter_mut().find(|i| i.name == "pk_orders").unwrap();
-    i.contention = Some(IndexContention { row_lock_waits: 3_901.0, row_lock_wait_ms: 88_960.0, ..Default::default() });
+    i.native =
+        Some(IndexContention { row_lock_waits: 3_901.0, row_lock_wait_ms: 88_960.0, ..Default::default() }.into());
     let r = {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();

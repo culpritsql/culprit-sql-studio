@@ -2843,7 +2843,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2874,7 +2873,6 @@
         "columns": [
           "email"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2905,7 +2903,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2936,7 +2933,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2967,7 +2963,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -2998,7 +2993,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3030,7 +3024,6 @@
           "customer_id",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3061,7 +3054,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3093,7 +3085,6 @@
           "status",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3124,7 +3115,6 @@
         "columns": [
           "channel"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3155,7 +3145,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3186,7 +3175,6 @@
         "columns": [
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3217,7 +3205,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3248,7 +3235,6 @@
         "columns": [
           "customer_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3279,7 +3265,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -3310,7 +3295,6 @@
         "columns": [
           "order_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,

@@ -139,7 +139,7 @@ fn plant_catalog(snapshot: &mut SnapshotDraft) {
         counters_since: None,
         filter_facts: None,
     };
-    snapshot.indexes.push(culprit_core::IndexStat { base, mssql: None, contention: None, docdb: None });
+    snapshot.indexes.push(culprit_core::IndexStat { base, native: None });
     let column = snapshot.columns.first_mut().expect("each engine fixture has a column");
     column.default = Some(format!("'{VALUE}'"));
 }

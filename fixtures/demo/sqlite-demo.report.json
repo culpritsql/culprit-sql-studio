@@ -1610,7 +1610,6 @@
         "columns": [
           "email"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1642,7 +1641,6 @@
           "order_id",
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -1673,7 +1671,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX ix_orders_status_again ON orders (status)",
@@ -1704,7 +1701,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX ix_orders_status ON orders (status)",

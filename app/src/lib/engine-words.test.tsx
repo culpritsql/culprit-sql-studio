@@ -28,7 +28,7 @@ function costs(engine: Engine, product: string, lead: "planning" | "log" | null)
   query.costs = {
     plan_ms: 7000, plans: 214, failed: 1, aborted: null, aborted_mean_ms: null, warnings: null,
     top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000_000, log_share: 0.4,
-    log_full_pages: null, row_bytes: null, compile_history: null,
+    log_full_pages: null, row_bytes: null,
   };
   assessFirstQuery(report, [
     { kind: "planning", share: 0.09, average_ms: 32.7, runs_per_plan: 1.0, each: true },
@@ -71,7 +71,7 @@ test("A small log share reads as the log's share in each engine's words", () => 
     query.costs = {
       plan_ms: null, plans: null, failed: null, aborted: null, aborted_mean_ms: null, warnings: null,
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: 2_000_000, log_share: 0.4,
-      log_full_pages: null, row_bytes: null, compile_history: null,
+      log_full_pages: null, row_bytes: null,
     };
     assessFirstQuery(report, [{ kind: "log", bytes_per_run: 20_000, bytes_per_row: null, row_takeaway: false }], 0);
     const html = renderToStaticMarkup(createElement(QueryCostsPanel, { report, query }));

@@ -5728,7 +5728,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`customers` ADD PRIMARY KEY (id)",
@@ -5759,7 +5758,6 @@
         "columns": [
           "region"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_customers_region` ON `shop`.`customers` (region)",
@@ -5790,7 +5788,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`order_items` ADD PRIMARY KEY (id)",
@@ -5821,7 +5818,6 @@
         "columns": [
           "order_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_order` ON `shop`.`order_items` (order_id)",
@@ -5852,7 +5848,6 @@
         "columns": [
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_items_product` ON `shop`.`order_items` (product_id)",
@@ -5883,7 +5878,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`orders` ADD PRIMARY KEY (id)",
@@ -5914,7 +5908,6 @@
         "columns": [
           "customer_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `fk_orders_customer` ON `shop`.`orders` (customer_id)",
@@ -5945,7 +5938,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status` ON `shop`.`orders` (status)",
@@ -5977,7 +5969,6 @@
           "status",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_orders_status_created` ON `shop`.`orders` (status, created_at)",
@@ -6008,7 +5999,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "ALTER TABLE `shop`.`products` ADD PRIMARY KEY (id)",
@@ -6039,7 +6029,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX `ix_products_sku` ON `shop`.`products` (sku)",
@@ -6070,7 +6059,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX `uq_products_sku` ON `shop`.`products` (sku)",
@@ -7145,7 +7133,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -7721,7 +7708,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -8246,7 +8232,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -8828,7 +8813,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -9445,7 +9429,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -9985,7 +9968,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -10641,7 +10623,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -10977,7 +10958,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 12.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -11260,7 +11240,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -11704,7 +11683,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 1.0,
             "jit_functions": null,
             "jit_ms": null,

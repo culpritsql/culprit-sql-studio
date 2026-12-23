@@ -9,7 +9,7 @@ import { CachedGrantStatement } from "./CachedGrantStatement";
 import { CdcEnrollment } from "./CdcEnrollment";
 import { ColumnstoreConfiguration } from "./ColumnstoreConfiguration";
 import { FindingEvidence } from "./FindingEvidence";
-import { tableFacts } from "./facts";
+import { compileHistory, tableFacts } from "./facts";
 import { IndexConfiguration } from "./IndexConfiguration";
 import { StorageConfiguration } from "./StorageConfiguration";
 import { TableSignalFacts } from "./TableSignalFacts";
@@ -41,6 +41,7 @@ function MssqlSchemaIndexRows({ report, index, sourceState }: { report: Report; 
 export const panels = Object.freeze<EnginePanels>({
   StatementGrantPanel: CachedGrantStatement,
   FindingEvidence,
+  compileHistory,
   SchemaTableFacts: TableSignalFacts,
   HealthPanels: MssqlHealthPanels,
   sectionGroups: MSSQL_SECTIONS,

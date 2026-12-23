@@ -26,10 +26,10 @@ pub async fn collect(
                     summary.forwarded.get(&(table.row.schema.clone(), table.row.name.clone())).copied();
             }
             for index in indexes {
-                index.contention = summary
-                    .contention
-                    .get(&(index.row.schema.clone(), index.row.table.clone(), index.row.name.clone()))
-                    .cloned();
+                let key = (index.row.schema.clone(), index.row.table.clone(), index.row.name.clone());
+                if let Some(contention) = summary.contention.get(&key) {
+                    index.native.get_or_insert_default().contention = Some(contention.clone());
+                }
             }
             for (source, complete, rows) in [
                 (&crate::sources::FORWARDED_FETCHES, summary.forwarded_complete, summary.forwarded.len()),

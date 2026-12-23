@@ -14,7 +14,7 @@ import { Id } from "../components/ui/Id";
 import { InfoTip } from "../components/ui/InfoTip";
 import { Menu, MenuItem } from "../components/ui/Menu";
 import { TimedText } from "../components/ui/When";
-import { NativeQueryWork } from "./engine-panels";
+import { NativeQueryWork, nativeCompileHistory } from "./engine-panels";
 import { RESOURCE_MEASURES, formatResource, hasStorageEntries, isResourceMeasure, readsPerRun, resourceLabel, resourceValue, runsFigure, runsNote, type ResourceMeasure } from "./query-measurements";
 import { queryLookup, type PlanVariant, type QueryStat } from "../lib/report-workload";
 import type { Finding } from "../gen/Finding";
@@ -514,7 +514,7 @@ function QueryDetail({ report, query }: { report: Report; query: QueryStat }) {
             {w.timeline && query.trend && <QueryTrend query={query} timeline={w.timeline} onSince={compareSince} />}
             <RuntimeSpread query={query} engine={engine} windowed={w.windowed} product={report.snapshot.server.product} kind={workloadKind(w)} />
             {query.requests && <RequestGroups requests={query.requests} />}
-            <QueryCostsPanel report={report} query={query} />
+            <QueryCostsPanel report={report} query={query} compileHistory={nativeCompileHistory(report, query)} />
             <NativeQueryWork query={query} target={report.snapshot.identity ?? null} />
           </>
         )}

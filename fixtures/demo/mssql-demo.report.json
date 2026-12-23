@@ -90,36 +90,25 @@
       "reason": {
         "source": {
           "arguments": {},
+          "key": "evidence.source_not_recorded",
+          "kind": "catalog"
+        },
+        "text": "This source was not recorded, was not applicable, or did not expose visible objects. No clean result can be established from its absence."
+      },
+      "status": "insufficient-evidence",
+      "title": "SQL Server's own tuning advice"
+    },
+    {
+      "check": "query-family",
+      "reason": {
+        "source": {
+          "arguments": {},
           "key": "evidence.source_outcome_missing",
           "kind": "catalog"
         },
         "text": "This scan did not record the required source's collection outcome."
       },
       "status": "insufficient-evidence",
-      "title": "SQL Server's own tuning advice"
-    },
-    {
-      "assessed_queries": [
-        "7",
-        "9",
-        "10",
-        "8",
-        "6",
-        "5",
-        "35",
-        "146",
-        "138",
-        "143",
-        "161",
-        "246",
-        "249",
-        "255",
-        "263",
-        "264"
-      ],
-      "check": "query-family",
-      "reason": null,
-      "status": "assessed",
       "title": "Statements with literals baked in"
     },
     {
@@ -9120,22 +9109,6 @@
         "columns": [
           "id"
         ],
-        "contention": {
-          "leaf_inserts": 0.0,
-          "lock_escalation_attempts": 0.0,
-          "lock_escalations": 0.0,
-          "optimize_for_sequential_key": false,
-          "page_latch_wait_ms": 0.0,
-          "page_latch_waits": 0.0,
-          "page_lock_wait_ms": 0.0,
-          "page_lock_waits": 0.0,
-          "reset": {
-            "kind": "unknown"
-          },
-          "row_lock_wait_ms": 2704.0,
-          "row_lock_waits": 1.0,
-          "sequential_key": true
-        },
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9151,6 +9124,29 @@
         "lookups": 600.0,
         "maintained": true,
         "name": "pk_customers",
+        "native": {
+          "engine": "mssql",
+          "facts": {
+            "columnstore": null,
+            "configuration": null,
+            "contention": {
+              "leaf_inserts": 0.0,
+              "lock_escalation_attempts": 0.0,
+              "lock_escalations": 0.0,
+              "optimize_for_sequential_key": false,
+              "page_latch_wait_ms": 0.0,
+              "page_latch_waits": 0.0,
+              "page_lock_wait_ms": 0.0,
+              "page_lock_waits": 0.0,
+              "reset": {
+                "kind": "unknown"
+              },
+              "row_lock_wait_ms": 2704.0,
+              "row_lock_waits": 1.0,
+              "sequential_key": true
+            }
+          }
+        },
         "opclasses": null,
         "partition_of": null,
         "reads": 600.0,
@@ -9166,7 +9162,6 @@
         "columns": [
           "email"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9197,7 +9192,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9228,7 +9222,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9259,7 +9252,6 @@
         "columns": [
           "sku"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9290,22 +9282,6 @@
         "columns": [
           "id"
         ],
-        "contention": {
-          "leaf_inserts": 0.0,
-          "lock_escalation_attempts": 0.0,
-          "lock_escalations": 0.0,
-          "optimize_for_sequential_key": false,
-          "page_latch_wait_ms": 0.0,
-          "page_latch_waits": 1.0,
-          "page_lock_wait_ms": 0.0,
-          "page_lock_waits": 0.0,
-          "reset": {
-            "kind": "unknown"
-          },
-          "row_lock_wait_ms": 186660.0,
-          "row_lock_waits": 5.0,
-          "sequential_key": true
-        },
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9321,6 +9297,29 @@
         "lookups": 2000.0,
         "maintained": true,
         "name": "pk_orders",
+        "native": {
+          "engine": "mssql",
+          "facts": {
+            "columnstore": null,
+            "configuration": null,
+            "contention": {
+              "leaf_inserts": 0.0,
+              "lock_escalation_attempts": 0.0,
+              "lock_escalations": 0.0,
+              "optimize_for_sequential_key": false,
+              "page_latch_wait_ms": 0.0,
+              "page_latch_waits": 1.0,
+              "page_lock_wait_ms": 0.0,
+              "page_lock_waits": 0.0,
+              "reset": {
+                "kind": "unknown"
+              },
+              "row_lock_wait_ms": 186660.0,
+              "row_lock_waits": 5.0,
+              "sequential_key": true
+            }
+          }
+        },
         "opclasses": null,
         "partition_of": null,
         "reads": 2150.0,
@@ -9337,7 +9336,6 @@
           "customer_id",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9368,7 +9366,6 @@
         "columns": [
           "status"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9400,7 +9397,6 @@
           "status",
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9431,7 +9427,6 @@
         "columns": [
           "channel"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9462,7 +9457,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9493,7 +9487,6 @@
         "columns": [
           "product_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9524,7 +9517,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9555,7 +9547,6 @@
         "columns": [
           "customer_id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9586,22 +9577,6 @@
         "columns": [
           "priority"
         ],
-        "contention": {
-          "leaf_inserts": 0.0,
-          "lock_escalation_attempts": 0.0,
-          "lock_escalations": 5.0,
-          "optimize_for_sequential_key": false,
-          "page_latch_wait_ms": 0.0,
-          "page_latch_waits": 0.0,
-          "page_lock_wait_ms": 0.0,
-          "page_lock_waits": 0.0,
-          "reset": {
-            "kind": "unknown"
-          },
-          "row_lock_wait_ms": 0.0,
-          "row_lock_waits": 0.0,
-          "sequential_key": false
-        },
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9617,6 +9592,29 @@
         "lookups": 0.0,
         "maintained": true,
         "name": "ix_support_tickets_priority",
+        "native": {
+          "engine": "mssql",
+          "facts": {
+            "columnstore": null,
+            "configuration": null,
+            "contention": {
+              "leaf_inserts": 0.0,
+              "lock_escalation_attempts": 0.0,
+              "lock_escalations": 5.0,
+              "optimize_for_sequential_key": false,
+              "page_latch_wait_ms": 0.0,
+              "page_latch_waits": 0.0,
+              "page_lock_wait_ms": 0.0,
+              "page_lock_waits": 0.0,
+              "reset": {
+                "kind": "unknown"
+              },
+              "row_lock_wait_ms": 0.0,
+              "row_lock_waits": 0.0,
+              "sequential_key": false
+            }
+          }
+        },
         "opclasses": null,
         "partition_of": null,
         "reads": 2005.0,
@@ -9632,7 +9630,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9663,7 +9660,6 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9694,22 +9690,6 @@
         "columns": [
           "id"
         ],
-        "contention": {
-          "leaf_inserts": 128000.0,
-          "lock_escalation_attempts": 0.0,
-          "lock_escalations": 0.0,
-          "optimize_for_sequential_key": false,
-          "page_latch_wait_ms": 53595.0,
-          "page_latch_waits": 105601.0,
-          "page_lock_wait_ms": 0.0,
-          "page_lock_waits": 0.0,
-          "reset": {
-            "kind": "unknown"
-          },
-          "row_lock_wait_ms": 0.0,
-          "row_lock_waits": 0.0,
-          "sequential_key": true
-        },
         "counters_since": null,
         "created_at_latest": null,
         "definition": null,
@@ -9725,6 +9705,29 @@
         "lookups": 0.0,
         "maintained": true,
         "name": "pk_hot",
+        "native": {
+          "engine": "mssql",
+          "facts": {
+            "columnstore": null,
+            "configuration": null,
+            "contention": {
+              "leaf_inserts": 128000.0,
+              "lock_escalation_attempts": 0.0,
+              "lock_escalations": 0.0,
+              "optimize_for_sequential_key": false,
+              "page_latch_wait_ms": 53595.0,
+              "page_latch_waits": 105601.0,
+              "page_lock_wait_ms": 0.0,
+              "page_lock_waits": 0.0,
+              "reset": {
+                "kind": "unknown"
+              },
+              "row_lock_wait_ms": 0.0,
+              "row_lock_waits": 0.0,
+              "sequential_key": true
+            }
+          }
+        },
         "opclasses": null,
         "partition_of": null,
         "reads": 0.0,
@@ -11155,7 +11158,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -11663,7 +11665,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -12118,7 +12119,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -12592,7 +12592,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -13084,7 +13083,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -13371,7 +13369,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -13907,7 +13904,6 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
@@ -14275,7 +14271,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -14826,7 +14821,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -15076,7 +15070,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 1.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -15312,7 +15305,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 50.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -15381,7 +15373,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -16896,7 +16887,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -17281,7 +17271,6 @@
           "costs": {
             "aborted": 6.0,
             "aborted_mean_ms": 15015.279166666667,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,
@@ -18140,7 +18129,6 @@
           "costs": {
             "aborted": 0.0,
             "aborted_mean_ms": null,
-            "compile_history": null,
             "failed": 0.0,
             "jit_functions": null,
             "jit_ms": null,

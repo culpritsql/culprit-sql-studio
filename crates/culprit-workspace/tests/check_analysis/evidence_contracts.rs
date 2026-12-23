@@ -513,7 +513,7 @@ fn unknown_docdb_sharding_cannot_prove_that_a_foreign_key_lacks_an_index() {
         },
         CheckEvidence::Available
     ));
-    s.indexes[0].docdb = None;
+    s.indexes[0].native = None;
     assert!(matches!(
         {
             let snapshot: &culprit_core::SnapshotDraft = &s;

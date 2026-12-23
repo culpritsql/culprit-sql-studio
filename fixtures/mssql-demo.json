@@ -452,8 +452,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 127,
-          "compile_history": null
+          "row_bytes": 127
         },
         "rows_affected": null,
         "plan_id": null
@@ -761,8 +760,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 24,
-          "compile_history": null
+          "row_bytes": 24
         },
         "rows_affected": null,
         "plan_id": null
@@ -1121,8 +1119,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 233,
-          "compile_history": null
+          "row_bytes": 233
         },
         "rows_affected": null,
         "plan_id": null
@@ -1445,8 +1442,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 24,
-          "compile_history": null
+          "row_bytes": 24
         },
         "rows_affected": null,
         "plan_id": null
@@ -1662,8 +1658,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 224,
-          "compile_history": null
+          "row_bytes": 224
         },
         "rows_affected": null,
         "plan_id": null
@@ -2065,8 +2060,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 44,
-          "compile_history": null
+          "row_bytes": 44
         },
         "rows_affected": null,
         "plan_id": null
@@ -2281,8 +2275,7 @@
           "log_bytes": null,
           "log_share": null,
           "log_full_pages": null,
-          "row_bytes": 43,
-          "compile_history": null
+          "row_bytes": 43
         },
         "rows_affected": null,
         "plan_id": null
@@ -2562,7 +2555,6 @@
       "lookups": 600,
       "last_read": "2026-10-11T12:13:36Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2593,7 +2585,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:36Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2624,7 +2615,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:25Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2655,7 +2645,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2686,7 +2675,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:19Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2717,7 +2705,6 @@
       "lookups": 2000,
       "last_read": "2026-10-11T12:13:40Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2749,7 +2736,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:20Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2780,7 +2766,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2812,7 +2797,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2843,7 +2827,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:19Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2874,7 +2857,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:44Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2905,7 +2887,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2936,7 +2917,6 @@
       "lookups": 2005,
       "last_read": "2026-10-11T12:13:47Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2967,7 +2947,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -2998,7 +2977,6 @@
       "lookups": 0,
       "last_read": "2026-10-11T12:13:47Z",
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,
@@ -3029,7 +3007,6 @@
       "lookups": 0,
       "last_read": null,
       "definition": null,
-      "contention": null,
       "created_at_latest": null,
       "partition_of": null,
       "opclasses": null,

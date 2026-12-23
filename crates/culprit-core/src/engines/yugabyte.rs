@@ -152,16 +152,16 @@ impl super::NativeCatalogPolicy for Yugabyte {
     ) -> culprit_model::catalog::TableDdlSource {
         culprit_yugabyte_knowledge::schema::table_ddl_source(
             table.docdb(),
-            primary_key.map(|pk| (&pk.base, pk.docdb.as_ref())),
+            primary_key.map(|pk| (&pk.base, pk.docdb())),
         )
     }
 
     fn index_key_layout<'a>(&self, index: &'a crate::IndexStat) -> culprit_checks::indexes::catalog::KeyLayout<'a> {
-        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb.as_ref())
+        culprit_yugabyte_knowledge::catalog_scan::index_key_layout(&index.kind, index.docdb())
     }
 
     fn permits_drift_index(&self, _target: Option<&crate::TableStat>, source: &crate::IndexStat) -> bool {
-        source.docdb.is_some()
+        source.docdb().is_some()
     }
 }
 impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::SnapshotDraft> for Yugabyte {
@@ -182,7 +182,7 @@ impl culprit_check_kit::evidence::requirements::EvidenceContribution<crate::Snap
             .indexes
             .iter()
             .filter(|index| judged(&index.schema, &index.table))
-            .any(|index| index.docdb.is_none());
+            .any(|index| index.docdb().is_none());
         culprit_yugabyte_knowledge::evidence_rules::index_catalog_problem(&snapshot.sources, missing)
     }
 
@@ -267,7 +267,7 @@ fn qualified_query_retries(
     culprit_yugabyte_knowledge::retries::StatementRetryCounts,
 )> {
     let identity = query.native_identity.as_ref()?;
-    let costs = query.costs.as_ref()?.docdb.as_ref()?;
+    let costs = query.costs.as_ref()?.docdb()?;
     let (member, counts) = costs.query_retries(&query.id, identity)?;
     Some((identity, member, counts))
 }

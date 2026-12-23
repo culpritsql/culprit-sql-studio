@@ -27,7 +27,7 @@ test(`Query cost rendering follows shared statement metrics for all ${profiles.l
     query.costs = {
       plan_ms: 50, plans: 10, failed: 1, aborted: null, aborted_mean_ms: null, warnings: null,
       top_error: null, jit_ms: null, jit_functions: null, log_bytes: null, log_share: null,
-      log_full_pages: null, row_bytes: null, compile_history: null,
+      log_full_pages: null, row_bytes: null,
     };
     const unfinished = { kind: "unfinished", share: 0.1, timeout: false, all: false } as const;
     assessFirstQuery(report, [unfinished, { kind: "planning", share: 0.2, average_ms: 5, runs_per_plan: 1, each: true }]);

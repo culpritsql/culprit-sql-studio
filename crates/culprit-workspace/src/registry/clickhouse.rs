@@ -97,7 +97,7 @@ impl ProviderReads for ClickHouseBinding {
         }))
     }
     async fn sampled_execution_plan(&self, target: &DatabaseIdentity, query: &QueryStat) -> Result<Option<Plan>> {
-        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
+        let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse()) else {
             return Ok(None);
         };
         let acquired = self.0.sampled_execution_plan_with_resources(target, &query.id, resources).await?;

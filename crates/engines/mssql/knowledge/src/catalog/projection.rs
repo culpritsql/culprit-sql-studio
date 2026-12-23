@@ -1,5 +1,8 @@
 //! One SQL Server interpretation for scan and retained catalog rows.
-use super::{columns::MssqlColumnDefinition, indexes, statistics::MssqlStatisticsSnapshot, tables};
+use super::{
+    columns::MssqlColumnDefinition, index_operations::contention::IndexContention, indexes,
+    statistics::MssqlStatisticsSnapshot, tables,
+};
 use culprit_model::Counter;
 use culprit_model::catalog::{ColumnInfo, IndexFilterFacts, IndexStat, StatisticsInfo, TableStat};
 use indexes::{MssqlIndexParentKind, MssqlIndexSnapshot, MssqlIndexUsage, MssqlIndexUsageCounters};
@@ -32,18 +35,20 @@ pub struct MssqlTableExt {
     pub heap_configuration: Option<Box<indexes::MssqlIndexConfiguration>>,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
+#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, fixed = crate::ID)]
 pub struct MssqlIndexExt {
     /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
     pub columnstore: Option<Box<indexes::MssqlColumnstoreConfiguration>>,
     /// Persisted native options and a bounded per-partition configuration, never physical state or advice.
     pub configuration: Option<Box<indexes::MssqlIndexConfiguration>>,
+    /// Lock and latch waits on this index.
+    pub contention: Option<IndexContention>,
 }
 
 impl MssqlIndexExt {
     pub fn is_empty(&self) -> bool {
-        self.columnstore.is_none() && self.configuration.is_none()
+        self.columnstore.is_none() && self.configuration.is_none() && self.contention.is_none()
     }
 }
 
@@ -80,7 +85,6 @@ pub struct ProjectedTable {
 pub struct ProjectedIndex {
     pub row: IndexStat,
     pub native: Option<MssqlIndexExt>,
-    pub contention: Option<super::index_operations::contention::IndexContention>,
 }
 
 impl MssqlTableSnapshot {
@@ -153,7 +157,8 @@ impl MssqlIndexSnapshot {
             .into_iter()
             .map(|column| if column.descending { format!("{} DESC", column.name) } else { column.name.clone() })
             .collect();
-        let mssql = MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration };
+        let mssql =
+            MssqlIndexExt { columnstore: index.columnstore, configuration: index.configuration, contention: None };
         Some(ProjectedIndex {
             row: IndexStat {
                 filter_facts: presentation.filter_facts,
@@ -185,7 +190,6 @@ impl MssqlIndexSnapshot {
                 counters_since: None,
             },
             native: (!mssql.is_empty()).then_some(mssql),
-            contention: None,
         })
     }
 }

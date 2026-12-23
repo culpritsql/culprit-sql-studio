@@ -39,17 +39,17 @@ mod tests {
         let mut a = snapshot.indexes[0].clone();
         a.kind = "lsm".into();
         a.columns = vec!["tenant_id".into()];
-        a.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
+        a.native = Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
             hash_columns: vec!["tenant_id".into()],
             tablets: Some(3),
-        });
+        }));
         a.is_primary_key = false;
         a.is_unique = false;
         a.is_clustered = false;
         a.is_disabled = false;
         let mut b = a.clone();
         b.name = format!("{}_second", a.name);
-        b.docdb.as_mut().unwrap().hash_columns.clear();
+        b.docdb_mut().unwrap().hash_columns.clear();
         snapshot.indexes = vec![a, b];
         assert!(
             {
@@ -66,7 +66,7 @@ mod tests {
             "HASH and ASC serve different access paths"
         );
         snapshot.indexes[1].columns.push("id".into());
-        snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
+        snapshot.indexes[1].docdb_mut().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
         assert!(
             {
                 let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -85,7 +85,7 @@ mod tests {
         assert!(
             snapshot.indexes[1].key_layout_for(&snapshot.server.engine).can_seek(&["tenant_id".into(), "id".into()])
         );
-        snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns.pop();
+        snapshot.indexes[1].docdb_mut().unwrap().hash_columns.pop();
         assert_eq!(
             {
                 let snapshot: &crate::SnapshotDraft = &snapshot;
@@ -101,7 +101,7 @@ mod tests {
             1,
             "the same hash plus ordered suffix can cover a prefix"
         );
-        snapshot.indexes[1].docdb = None;
+        snapshot.indexes[1].native = None;
         assert!(
             {
                 let snapshot: &crate::SnapshotDraft = &snapshot;

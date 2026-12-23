@@ -45,12 +45,13 @@ const JOINS_FAILED_INSERTS: [&str; 3] = [
 ];
 
 /// Values of one engine whose absence doesn't mean "not measured".
-const NOT_A_MEASUREMENT: [(&str, &str, &str); 2] = [
+const NOT_A_MEASUREMENT: [(&str, &str, &str); 3] = [
     (
         "mssql",
-        ".indexes[].contention",
+        ".indexes[].native.facts.contention",
         "an index unused since the server loaded it has no counters, and their source says if they were read",
     ),
+    ("mssql", ".indexes[].native", "it holds those counters"),
     (
         "mysql",
         ".tables[].storage",
@@ -76,7 +77,7 @@ fn rows_of(source: &str) -> Option<&'static [&'static str]> {
         "table storage" | "partitions" => &[".tables[].storage"],
         "sizes" => &[".tables[].total_bytes", ".tables[].data_bytes", ".tables[].index_bytes", ".indexes[].size_bytes"],
         "indexes" => &[".indexes"],
-        "index contention" => &[".indexes[].contention"],
+        "index contention" => &[".indexes[].native.facts.contention"],
         "columns" => &[".columns"],
         "foreign_keys" => &[".foreign_keys"],
         "constraints" => &[".constraints"],

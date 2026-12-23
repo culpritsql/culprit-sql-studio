@@ -39,11 +39,9 @@ fn sql_server_pair_preserves_snapshot_and_disclosure_and_refuses_a_foreign_sourc
 fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() {
     let mut draft = clickhouse_demo();
     let query = &mut draft.workload.as_mut().unwrap().queries[0];
-    query.costs.as_mut().unwrap().clickhouse =
-        Some(Box::new(culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources {
-            bytes_read: 4_096,
-            ..Default::default()
-        }));
+    query.costs.as_mut().unwrap().native = Some(crate::NativeQueryCosts::Clickhouse(Box::new(
+        culprit_clickhouse_knowledge::evidence::ClickHouseQueryResources { bytes_read: 4_096, ..Default::default() },
+    )));
     let expected = serde_json::to_value(&draft).unwrap();
     let sealed = || {
         let points = observations(&draft).cloned().collect();
@@ -56,7 +54,7 @@ fn typed_clickhouse_acquisition_keeps_the_scan_wire_and_checks_the_host_owner() 
                 .queries
                 .iter()
                 .filter_map(|(&position, native)| {
-                    let costs = native.costs.as_ref()?.clickhouse.as_deref()?;
+                    let costs = native.costs.as_ref()?.clickhouse()?;
                     Some((workload.queries[position].id.clone(), costs.clone()))
                 })
                 .collect();

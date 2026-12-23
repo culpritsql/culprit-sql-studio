@@ -1,6 +1,6 @@
 //! Bind SQL Server plans and statement companions at their retained query and variant positions.
 use super::super::{SnapshotNative, WorkloadNative, workload_rows};
-use crate::{QueryCostsNative, facts::mssql::bind_plan};
+use crate::{NativeQueryCosts, facts::mssql::bind_plan};
 use culprit_model::error::Result;
 use culprit_model::workload::{self, QueryEvidence};
 use culprit_mssql::scan_workload;
@@ -29,9 +29,7 @@ fn split_query(
         let mut attachments = bound.attachments;
         let plans = workload_rows::split_variants(row.plans, &mut attachments);
         let costs = row.costs.map(|costs| {
-            attachments.costs = costs
-                .compile_history
-                .map(|history| QueryCostsNative { compile_history: Some(history), ..Default::default() });
+            attachments.costs = costs.compile_history.map(NativeQueryCosts::Mssql);
             costs.measurements
         });
         if let Some(attachments) = attachments.into_evidence() {

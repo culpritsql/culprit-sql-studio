@@ -5,8 +5,8 @@ use culprit_yugabyte_knowledge::scan::{ScanFacts, YugabyteAcquisition, YugabyteW
 use super::{Acquisition, SnapshotAcquisition};
 use crate::model::snapshot_pair::workload_rows;
 use crate::{
-    IndexNative, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotNative, TableNative,
-    facts::EngineFact,
+    IndexNative, NativeIndexFacts, NativeTableFacts, Observation, ObservationBody, Snapshot, SnapshotNative,
+    TableNative, facts::EngineFact,
 };
 use culprit_model::snapshot_options::RecordedScanRequest;
 use culprit_model::{error::Result, snapshot_options::SnapshotOptions};
@@ -57,9 +57,7 @@ impl YugabytePending {
                     schema: docdb.schema,
                     table: docdb.table,
                     name: docdb.name,
-                    mssql: None,
-                    contention: None,
-                    docdb: Some(docdb.facts),
+                    facts: NativeIndexFacts::Yugabyte(docdb.facts),
                 },
             );
         }
@@ -106,14 +104,14 @@ fn split_statement(
     position: usize,
     query: culprit_yugabyte_knowledge::scan::YugabyteStatement,
 ) -> Result<(culprit_model::workload::QueryStat, Option<crate::QueryNative>)> {
-    use crate::{QueryCostsNative, facts::yugabyte::bind_plan};
+    use crate::{NativeQueryCosts, facts::yugabyte::bind_plan};
     use culprit_model::workload::{QueryCosts, QueryEvidence};
     let mut evidence = None;
     let portable = query.try_map_evidence(|id, plan_id, row| {
         let bound = workload_rows::split_plans(row.plan, row.plan_history, bind_plan, position, id, plan_id)?;
         let mut attached = bound.attachments;
         let costs = row.costs.map(|metrics| {
-            attached.costs = Some(QueryCostsNative { docdb: Some(metrics), ..Default::default() });
+            attached.costs = Some(NativeQueryCosts::Yugabyte(metrics));
             QueryCosts::default()
         });
         evidence = attached.into_evidence();
@@ -179,7 +177,7 @@ mod tests {
         assert!(absent.costs.is_none() && absent.plan.is_none());
         assert!(absent.plan_history.as_ref().unwrap().captured_plan.is_none());
         let selected = &workload.queries[1];
-        let costs = selected.costs.as_ref().unwrap().docdb.as_ref().unwrap();
+        let costs = selected.costs.as_ref().unwrap().docdb().unwrap();
         assert_eq!(costs.read_requests, Some(0.0));
         assert_eq!(costs.write_requests, None);
         let retained = selected.plan_history.as_ref().unwrap();

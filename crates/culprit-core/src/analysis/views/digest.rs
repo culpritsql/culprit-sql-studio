@@ -480,17 +480,20 @@ mod tests {
         let mut index = report.snapshot.indexes[0].clone();
         index.schema = "dbo".into();
         index.table = "orders".into();
-        index.contention = Some(culprit_mssql::catalog::index_operations::contention::IndexContention {
-            source_owner: Some(SharedResourceIdentity {
-                engine: culprit_portable_roster::engine_ids::MSSQL,
-                kind: SharedResourceKind::Node,
-                namespace: NativeIdentity::new("controlled-native-cluster"),
-                native: NativeIdentity::new("controlled-native-member"),
-            }),
-            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-            lock_escalations: count,
-            ..Default::default()
-        });
+        index.native = Some(
+            culprit_mssql::catalog::index_operations::contention::IndexContention {
+                source_owner: Some(SharedResourceIdentity {
+                    engine: culprit_portable_roster::engine_ids::MSSQL,
+                    kind: SharedResourceKind::Node,
+                    namespace: NativeIdentity::new("controlled-native-cluster"),
+                    native: NativeIdentity::new("controlled-native-member"),
+                }),
+                reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+                lock_escalations: count,
+                ..Default::default()
+            }
+            .into(),
+        );
         let owner = culprit_model::finding::CatalogObjectRef::from(&index.base);
         report.snapshot.indexes = vec![index];
         let mut report = with_escalations(report, count);
@@ -506,7 +509,7 @@ mod tests {
             let mut second = observed.snapshot.indexes[0].clone();
             second.schema = "shop".into();
             second.table = "sales.orders".into();
-            second.contention.as_mut().unwrap().lock_escalations = other;
+            second.contention_mut().unwrap().lock_escalations = other;
             let first = &mut observed.snapshot.indexes[0];
             first.schema = "shop.sales".into();
             first.table = "orders".into();
@@ -632,7 +635,7 @@ mod tests {
             .again
             .is_empty()
         );
-        current.snapshot.indexes[0].contention.as_mut().unwrap().source_owner = None;
+        current.snapshot.indexes[0].contention_mut().unwrap().source_owner = None;
         assert!(
             {
                 let report: &crate::Report = &current;

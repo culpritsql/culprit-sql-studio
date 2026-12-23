@@ -1,5 +1,6 @@
 import type { QueryStat } from "../lib/report-workload";
 import type { CompilationMemory } from "../gen/CompilationMemory";
+import type { CompileHistory } from "../gen/CompileHistory";
 import type { Report } from "../gen/Report";
 import type { SignalStatus } from "../gen/SignalStatus";
 import type { StatementMetric } from "../gen/StatementMetric";
@@ -127,10 +128,9 @@ function compilationMemoryRow(memory: CompilationMemory | null | undefined): Row
   };
 }
 
-function compilationRows(metrics: Metrics, c: QueryStat["costs"]): Row[] {
+function compilationRows(metrics: Metrics, c: QueryStat["costs"], history: CompileHistory | undefined): Row[] {
   const rows: Row[] = [];
   if (metrics.compilation_history && c?.plan_ms == null) {
-    const history = c?.compile_history;
     rows.push({
       key: "compile-history", label: t("ui.beyond_time.compile_history"),
       value: history ? t("ui.beyond_time.compiles", { n: history.count, count: count(history.count), duration: duration(history.total_ms) }) : t("ui.beyond_time.compiles_unmeasured"),
@@ -139,7 +139,7 @@ function compilationRows(metrics: Metrics, c: QueryStat["costs"]): Row[] {
     });
   }
 
-  const memory = compilationMemoryRow(c?.compile_history?.memory);
+  const memory = compilationMemoryRow(history?.memory);
   if (memory) rows.push(memory);
 
   return rows;
@@ -151,14 +151,14 @@ function notKept(report: Report, q: QueryStat): string | null {
   return note ? t(note, { engine: serverName(report.snapshot.server.engine, report.snapshot.server.product) }) : null;
 }
 
-export function QueryCostsPanel({ report, query }: { report: Report; query: QueryStat }) {
+export function QueryCostsPanel({ report, query, compileHistory }: { report: Report; query: QueryStat; compileHistory?: CompileHistory }) {
   const assessment = assessmentFor(report, query);
   const metrics = statementMetrics(report.snapshot.server.engine);
   const rows: Row[] = (assessment?.signals ?? []).map(({ status, detail }) => ({
     key: detail.kind, status, ...signalWords(detail, query.costs, metrics),
   }));
   const lead = assessment?.lead == null ? null : rows[assessment.lead];
-  const compilation = compilationRows(metrics, query.costs);
+  const compilation = compilationRows(metrics, query.costs, compileHistory);
   if (compilation.length) {
     const afterPlanning = rows.findLastIndex((row) => row.key === "planning" || row.key === "planning-disabled" || row.key === "unfinished");
     rows.splice(afterPlanning + 1, 0, ...compilation);

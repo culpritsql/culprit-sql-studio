@@ -1,10 +1,12 @@
 import type { DatabasePropertiesRead } from "../../gen/DatabasePropertiesRead";
 import type { EngineFact } from "../../gen/EngineFact";
+import type { IndexStat } from "../../gen/IndexStat";
 import type { MemoryFailureSnapshot } from "../../gen/MemoryFailureSnapshot";
 import type { MssqlIndexedViewCatalog } from "../../gen/MssqlIndexedViewCatalog";
 import type { RecordedRead } from "../../gen/RecordedRead";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { TableStat } from "../../gen/TableStat";
+import type { QueryStat } from "../../lib/report-workload";
 
 type HasObservations = Pick<Snapshot, "observations">;
 type MssqlFact = Extract<EngineFact, { engine: "mssql" }>["fact"];
@@ -23,6 +25,8 @@ export type PageWaitObservation = PageWaitSnapshot["observations"][number];
 export type TaskSpaceSnapshot = MssqlPayloadByKind["task-space-read"];
 
 export const tableFacts = (table: TableStat | undefined) => table?.native?.engine === "mssql" ? table.native.facts : undefined;
+export const indexFacts = (index: IndexStat | undefined) => index?.native?.engine === "mssql" ? index.native.facts : undefined;
+export const compileHistory = ({ costs }: QueryStat) => costs?.native?.engine === "mssql" ? costs.native.facts : undefined;
 
 function* matchingMssqlData<K extends keyof MssqlPayloadByKind>(snapshot: HasObservations, kind: K): Generator<MssqlPayloadByKind[K]> {
   for (const { body } of snapshot.observations ?? []) {

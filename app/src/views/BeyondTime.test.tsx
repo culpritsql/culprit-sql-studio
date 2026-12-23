@@ -12,10 +12,10 @@ import { SignalEvidence, TableSignalFacts } from "./report-evidence";
 const table = partial<TableStat>({ schema: "sales", name: "orders" });
 const index = partial<IndexStat>({
   schema: table.schema, table: table.name, name: "orders_by_id", columns: ["id"],
-  contention: {
+  native: { engine: "mssql", facts: { contention: {
     row_lock_wait_ms: 200, row_lock_waits: 2, page_lock_wait_ms: 0, page_lock_waits: 0,
     page_latch_wait_ms: 1_000, page_latch_waits: 1, sequential_key: true, lock_escalations: 3,
-  },
+  } } },
 });
 
 const member = { kind: "index", schema: index.schema, table: index.table, index: index.name } as const;

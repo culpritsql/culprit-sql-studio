@@ -273,18 +273,21 @@ fn lock_and_growth_baselines_keep_exact_source_ids_and_legacy_dates_do_not_borro
         None,
     ));
     previous.indexes.truncate(1);
-    previous.indexes[0].contention = Some(IndexContention {
-        source_owner: Some(SharedResourceIdentity {
-            engine: engine_ids::MSSQL,
-            kind: SharedResourceKind::Node,
-            namespace: NativeIdentity::new("controlled-native-cluster"),
-            native: NativeIdentity::new("controlled-native-member"),
-        }),
-        reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
-        row_lock_waits: 2.0,
-        row_lock_wait_ms: 4.0,
-        ..Default::default()
-    });
+    previous.indexes[0].native = Some(
+        IndexContention {
+            source_owner: Some(SharedResourceIdentity {
+                engine: engine_ids::MSSQL,
+                kind: SharedResourceKind::Node,
+                namespace: NativeIdentity::new("controlled-native-cluster"),
+                native: NativeIdentity::new("controlled-native-member"),
+            }),
+            reset: culprit_model::time::ResetMarker::Generation("controlled-native-index-generation".into()),
+            row_lock_waits: 2.0,
+            row_lock_wait_ms: 4.0,
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut current = previous.clone();
     current.id = "20261012T000000.456Z".into();
     current.taken_at = "2026-10-12T00:00:00Z".into();

@@ -2376,14 +2376,8 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                         counters_since: None,
                         filter_facts: None,
                     },
-                    mssql: None,
-                    contention: None,
-                    docdb: (after.server.engine == engine_ids::YUGABYTE).then_some(
-                        culprit_yugabyte_knowledge::catalog_scan::DocdbIndex {
-                            hash_columns: Vec::new(),
-                            tablets: None,
-                        },
-                    ),
+                    native: (after.server.engine == engine_ids::YUGABYTE)
+                        .then(|| culprit_core::NativeIndexFacts::Yugabyte(Default::default())),
                 });
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();

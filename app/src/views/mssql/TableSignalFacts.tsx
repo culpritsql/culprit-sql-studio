@@ -3,11 +3,13 @@ import { count, duration } from "../../lib/format";
 import { tableSignalWarning } from "../../lib/health";
 import { t } from "../../lib/i18n";
 import type { TableSignalProps } from "../../components/BeyondTime";
+import { indexFacts } from "./facts";
 
 export function TableSignalFacts({ report, table }: TableSignalProps) {
-  const contended = report.snapshot.indexes.flatMap((index) =>
-    index.schema === table.schema && index.table === table.name && index.contention
-      ? [{ name: index.name, contention: index.contention }] : []);
+  const contended = report.snapshot.indexes.flatMap((index) => {
+    const contention = indexFacts(index)?.contention;
+    return index.schema === table.schema && index.table === table.name && contention ? [{ name: index.name, contention }] : [];
+  });
   if (!contended.length) return null;
   const lockMs = contended.reduce((total, { contention: c }) => total + c.row_lock_wait_ms + c.page_lock_wait_ms, 0);
   const waits = contended.reduce((total, { contention: c }) => total + c.row_lock_waits + c.page_lock_waits, 0);

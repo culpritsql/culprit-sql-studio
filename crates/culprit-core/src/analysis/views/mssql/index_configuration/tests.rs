@@ -94,10 +94,11 @@ fn current() -> Snapshot {
     index.schema = "dbo".into();
     index.table = "Orders".into();
     index.name = "ix_orders".into();
-    index.mssql = Some(culprit_mssql::catalog::projection::MssqlIndexExt {
+    let native = culprit_mssql::catalog::projection::MssqlIndexExt {
         configuration: Some(Box::new(configuration())),
-        columnstore: None,
-    });
+        ..Default::default()
+    };
+    index.native = Some(native.into());
     let mut heap = configuration();
     heap.index_id = 0;
     heap.type_code = 0;
@@ -145,7 +146,7 @@ fn current_families_keep_independent_scope_and_no_configuration_finding() {
     assert!(explain_snapshot(&changed, SnapshotDataset::Tables).is_err());
     assert!(explain_snapshot(&changed, SnapshotDataset::Indexes).unwrap().is_some());
     let mut without = input.clone();
-    without.indexes[0].mssql = None;
+    without.indexes[0].native = None;
     without.tables[0].native = None;
     assert_eq!(
         serde_json::to_value(

@@ -22,8 +22,8 @@ export function TableSignalFacts({ table }: TableSignalProps) {
 }
 
 export function IndexKeyDetail({ index }: { index: IndexStat }) {
-  const native = index.docdb;
-  if (!native) return null;
+  if (index.native?.engine !== "yugabyte") return null;
+  const native = index.native.facts;
   return <div className="muted">
     {native.hash_columns.length ? `HASH (${native.hash_columns.join(", ")})` : t("ui.indexes.range_sharded")}
     {native.tablets != null ? ` · ${t("ui.indexes.tablets", { n: native.tablets, count: String(native.tablets) })}` : ""}

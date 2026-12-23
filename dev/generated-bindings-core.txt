@@ -85,7 +85,7 @@ RuntimePopulation.ts RuntimePopulationCatalog.ts
 RuntimePopulationMembership.ts RuntimeQuantile.ts
 SessionNativeContext.ts
 SensitiveKind.ts SeverityCount.ts Signal.ts SignalStatus.ts SignalUnit.ts
-Snapshot.ts NativeDataset.ts NativeSnapshotFacts.ts NativeTableFacts.ts
+Snapshot.ts NativeDataset.ts NativeIndexFacts.ts NativeQueryCosts.ts NativeSnapshotFacts.ts NativeTableFacts.ts
 SourceReadAnswer.ts SourceReadFocus.ts
 SourceReadPrerequisite.ts SourceReadQuestion.ts
 StatementEvidence.ts

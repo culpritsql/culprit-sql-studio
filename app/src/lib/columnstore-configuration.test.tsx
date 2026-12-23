@@ -7,14 +7,15 @@ import type { Report } from "../gen/Report";
 import type { TableStat } from "../gen/TableStat";
 import { partial } from "../test/fixtures";
 import { ColumnstoreConfiguration } from "../views/mssql/ColumnstoreConfiguration";
+import { indexFacts } from "../views/mssql/facts";
 import { Indexes } from "../views/schema-table/Indexes";
 import { t } from "./i18n";
 
 function configured(): IndexStat {
   return partial<IndexStat>({
     schema: "dbo", table: "Readings", name: "cci_readings", columns: ["id", "payload"], include: [],
-    mssql: {
-      configuration: null,
+    native: { engine: "mssql", facts: {
+      configuration: null, contention: null,
       columnstore: {
         table: { database_id: 7, object_id: 100, created_without_offset: "2026-01-02T03:04:05.000" },
         index_id: 1, schema: "dbo", table_name: "Readings", name: "cci_readings",
@@ -26,7 +27,7 @@ function configured(): IndexStat {
           { index_column_id: 2, column_id: 2, name: "payload", column_store_order_ordinal: 0, data_clustering_ordinal: null },
         ],
       },
-    },
+    } },
   });
 }
 
@@ -65,7 +66,7 @@ test("schema index details withhold unavailable source facts and preserve partia
 test("native compression NULL, zero and configured minutes remain three distinct values", () => {
   for (const [value, expected] of [[null, "Native NULL"], [0, "0"], [15, "15"]] as const) {
     const index = configured();
-    index.mssql!.columnstore!.compression_delay_minutes = value;
+    indexFacts(index)!.columnstore!.compression_delay_minutes = value;
     const html = render(index);
     expect(html.match(/<dd>[^<]*<\/dd>/g)).toEqual([
       `<dd>${expected}</dd>`, "<dd>Available</dd>", "<dd>Not supported</dd>",
@@ -77,7 +78,7 @@ test("native compression NULL, zero and configured minutes remain three distinct
 test("unsupported, denied and unknown fields retain availability independently of known native ordinals", () => {
   for (const state of ["unsupported", "permission-denied", "unknown"] as const) {
     const index = configured();
-    const configuration = index.mssql!.columnstore!;
+    const configuration = indexFacts(index)!.columnstore!;
     configuration.compression_delay_availability = state;
     configuration.compression_delay_minutes = null;
     configuration.data_clustering_availability = "available";
@@ -93,7 +94,7 @@ test("unsupported, denied and unknown fields retain availability independently o
 
 test("column details are bounded, preserve Unicode and render native names as text", () => {
   const index = configured();
-  const configuration = index.mssql!.columnstore!;
+  const configuration = indexFacts(index)!.columnstore!;
   configuration.columns = Array.from({ length: 17 }, (_, position) => ({
     index_column_id: position + 1, column_id: position + 1,
     name: position === 16 ? "hidden-column-canary" : `column_${position}`,
@@ -113,11 +114,11 @@ test("column details are bounded, preserve Unicode and render native names as te
 
 test("missing or contradictory attached metadata and other engines do not acquire a disclosure", () => {
   const missing = configured();
-  missing.mssql = undefined;
+  missing.native = undefined;
   expect(render(missing)).toBe("<table><tbody></tbody></table>");
   for (const field of ["schema", "table_name", "name"] as const) {
     const index = configured();
-    index.mssql!.columnstore![field] = "another native owner";
+    indexFacts(index)!.columnstore![field] = "another native owner";
     expect(render(index)).toBe("<table><tbody></tbody></table>");
   }
   for (const engine of ["postgres", "mysql", "sqlite", "yugabyte"] as const) {

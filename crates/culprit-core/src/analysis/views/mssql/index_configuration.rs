@@ -8,7 +8,7 @@ use culprit_model::{Result, locate_error};
 use culprit_mssql::catalog::{indexes::configuration_report as owner, interpretation::scan::Index};
 
 fn index(stat: &IndexStat) -> Option<Index<'_>> {
-    Some(Index { schema: &stat.schema, table: &stat.table, name: &stat.name, native: stat.mssql.as_ref()? })
+    Some(Index { schema: &stat.schema, table: &stat.table, name: &stat.name, native: stat.mssql()? })
 }
 
 pub fn explain_snapshot(snapshot: &Snapshot, dataset: SnapshotDataset) -> Result<Option<IndexConfigurationReport>> {

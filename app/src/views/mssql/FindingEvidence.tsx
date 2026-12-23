@@ -4,6 +4,7 @@ import { findingTable } from "../../lib/findings";
 import { count, duration, when } from "../../lib/format";
 import { key, t } from "../../lib/i18n";
 import type { FindingEvidenceProps } from "../../components/BeyondTime";
+import { indexFacts } from "./facts";
 
 /** The metric the lock-escalations check counts new escalations under, when an earlier scan is there to compare with. */
 const ESCALATIONS_SINCE = key("check.lock_escalations.metric.since_previous");
@@ -30,8 +31,11 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
     if (!owner) return null;
     const { schema, table } = owner;
     const members = new Set(indexReferences(finding).map((ref) => ref.index));
-    const indexes = snapshot.indexes.filter((i) =>
-      i.schema === schema && i.table === table && members.has(i.name) && i.contention && i.contention.lock_escalations > 0);
+    const indexes = snapshot.indexes.flatMap((i) => {
+      const contention = indexFacts(i)?.contention;
+      return i.schema === schema && i.table === table && members.has(i.name) && contention && contention.lock_escalations > 0
+        ? [{ name: i.name, contention }] : [];
+    });
     if (!indexes.length) return null;
     return (
       <section>
@@ -42,13 +46,12 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
             <IoHeader>{t("ui.beyond_time.escalations.table_locks")}</IoHeader>
             <IoHeader>{t("ui.beyond_time.lock_waits")}</IoHeader>
           </IoRow>
-          {indexes.map((i) => {
-            const c = i.contention!;
+          {indexes.map(({ name, contention: c }) => {
             const waits = c.row_lock_waits + c.page_lock_waits;
             return (
-              <IoRow key={i.name}>
+              <IoRow key={name}>
                 <span className="io-name" role="cell">
-                  {i.name}
+                  {name}
                 </span>
                 <span className="io-cell" role="cell">
                   {c.lock_escalations > 0 ? <b>{count(c.lock_escalations)}</b> : t("ui.beyond_time.none")}
@@ -77,7 +80,7 @@ export function FindingEvidence({ report, finding }: FindingEvidenceProps) {
       const matches = snapshot.indexes.filter((i) => i.schema === owner.schema && i.table === owner.table && i.name === name);
       if (matches.length !== 1) return null;
       const index = matches[0];
-      const c = index?.contention;
+      const c = indexFacts(index)?.contention;
       if (!index || !c) return null;
       const rows: [string, number, number][] = [
         [t("ui.beyond_time.waits.row_locks"), c.row_lock_waits, c.row_lock_wait_ms],

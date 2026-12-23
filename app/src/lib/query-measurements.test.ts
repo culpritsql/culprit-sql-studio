@@ -15,7 +15,7 @@ test("a statement with CPU but no execution log exposes only its measured CPU", 
 });
 
 test("an execution window preserves zero bytes and a missing latency percentile", () => {
-  const query = partial<QueryStat>({ cpu_time_ms: null, costs: { clickhouse: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] } } });
+  const query = partial<QueryStat>({ cpu_time_ms: null, costs: { native: { engine: "clickhouse", facts: { bytes_read: 0n, max_memory_bytes: 13n, p95_ms: null, examples: [] } } } });
   expect(resourceValue(query, "bytes_read")).toBe(0);
   expect(resourceValue(query, "memory")).toBe(13);
   expect(resourceValue(query, "p95")).toBeNull();
@@ -23,7 +23,7 @@ test("an execution window preserves zero bytes and a missing latency percentile"
 });
 
 test("DocDB storage entries take precedence over logical reads, including zero", () => {
-  const query = partial<QueryStat>({ costs: { docdb: { rows_scanned: 0 } }, executions: 2 });
+  const query = partial<QueryStat>({ costs: { native: { engine: "yugabyte", facts: { rows_scanned: 0 } } }, executions: 2 });
   expect(readsPerRun(query, { readsPerRun: 6 })).toBe(0);
   expect(readsPerRun({ ...query, executions: 0 }, { readsPerRun: 6 })).toBeNull();
 });

@@ -50,7 +50,7 @@ fn index_snapshot(host: &str, at: &str) -> Snapshot {
     scan.taken_at = at.into();
     scan.id = at.replace(['-', ':'], "");
     scan.indexes.truncate(1);
-    scan.indexes[0].contention = Some(native_contention());
+    scan.indexes[0].native = Some(native_contention().into());
     bind_index_endpoint(&mut scan, host);
     scan
 }

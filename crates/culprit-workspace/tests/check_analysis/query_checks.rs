@@ -1015,7 +1015,7 @@ fn an_unstable_insert_says_what_its_foreign_keys_lock() {
         derived_index.base.name = "order_items_order_product_key".into();
         derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
         derived_index.base.is_primary_key = false;
-        derived_index.mssql = None;
+        derived_index.native = None;
         derived_index
     });
     let report = {
@@ -1204,7 +1204,7 @@ fn unstable_queries_say_what_their_slow_runs_waited_for_in_english() {
         derived_index.base.name = "order_items_order_product_key".into();
         derived_index.base.columns = vec!["order_id".into(), "product_id".into()];
         derived_index.base.is_primary_key = false;
-        derived_index.mssql = None;
+        derived_index.native = None;
         derived_index
     });
     let q = query(&mut keyed, PG);

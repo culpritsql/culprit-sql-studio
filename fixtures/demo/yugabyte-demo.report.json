@@ -69,19 +69,6 @@
       "title": "Overlapping indexes"
     },
     {
-      "assessed_queries": [
-        "8345917977273313509",
-        "466454478821061062",
-        "4357247400045295631",
-        "-71879613880347319",
-        "-1395695495724611761"
-      ],
-      "check": "query-family",
-      "reason": null,
-      "status": "assessed",
-      "title": "Statements with literals baked in"
-    },
-    {
       "check": "repeated-request",
       "reason": {
         "source": {
@@ -2771,16 +2758,9 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX customers_pkey ON public.customers USING lsm (id HASH)",
-        "docdb": {
-          "hash_columns": [
-            "id"
-          ],
-          "tablets": 1
-        },
         "filter": null,
         "has_statistics": null,
         "include": [],
@@ -2793,6 +2773,15 @@
         "lookups": null,
         "maintained": true,
         "name": "customers_pkey",
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "hash_columns": [
+              "id"
+            ],
+            "tablets": 1
+          }
+        },
         "opclasses": [
           ""
         ],
@@ -2810,16 +2799,9 @@
         "columns": [
           "created_at"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE INDEX orders_created_idx ON public.orders USING lsm (created_at HASH)",
-        "docdb": {
-          "hash_columns": [
-            "created_at"
-          ],
-          "tablets": 1
-        },
         "filter": null,
         "has_statistics": null,
         "include": [],
@@ -2832,6 +2814,15 @@
         "lookups": null,
         "maintained": true,
         "name": "orders_created_idx",
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "hash_columns": [
+              "created_at"
+            ],
+            "tablets": 1
+          }
+        },
         "opclasses": [
           ""
         ],
@@ -2849,16 +2840,9 @@
         "columns": [
           "id"
         ],
-        "contention": null,
         "counters_since": null,
         "created_at_latest": null,
         "definition": "CREATE UNIQUE INDEX orders_pkey ON public.orders USING lsm (id HASH)",
-        "docdb": {
-          "hash_columns": [
-            "id"
-          ],
-          "tablets": 1
-        },
         "filter": null,
         "has_statistics": null,
         "include": [],
@@ -2871,6 +2855,15 @@
         "lookups": null,
         "maintained": true,
         "name": "orders_pkey",
+        "native": {
+          "engine": "yugabyte",
+          "facts": {
+            "hash_columns": [
+              "id"
+            ],
+            "tablets": 1
+          }
+        },
         "opclasses": [
           ""
         ],
@@ -7338,32 +7331,34 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
-            "docdb": {
-              "catalog_ms": 9.000368,
-              "conflict_retries": "0",
-              "nexts": 600182.0,
-              "obsolete_rows_scanned": 0.0,
-              "prevs": 0.0,
-              "read_ms": 151.289,
-              "read_operations": 210.0,
-              "read_requests": 210.0,
-              "read_restarts": "0",
-              "retries": "0",
-              "rows_returned": 211230.0,
-              "rows_scanned": 600000.0,
-              "seeks": 212.0,
-              "wait_ms": 161.38412,
-              "write_ms": 0.0,
-              "write_operations": 0.0,
-              "write_requests": 0.0
-            },
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
             "log_bytes": null,
             "log_full_pages": null,
             "log_share": null,
+            "native": {
+              "engine": "yugabyte",
+              "facts": {
+                "catalog_ms": 9.000368,
+                "conflict_retries": "0",
+                "nexts": 600182.0,
+                "obsolete_rows_scanned": 0.0,
+                "prevs": 0.0,
+                "read_ms": 151.289,
+                "read_operations": 210.0,
+                "read_requests": 210.0,
+                "read_restarts": "0",
+                "retries": "0",
+                "rows_returned": 211230.0,
+                "rows_scanned": 600000.0,
+                "seeks": 212.0,
+                "wait_ms": 161.38412,
+                "write_ms": 0.0,
+                "write_operations": 0.0,
+                "write_requests": 0.0
+              }
+            },
             "plan_ms": null,
             "plans": null,
             "row_bytes": 22.0,
@@ -7973,32 +7968,34 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
-            "docdb": {
-              "catalog_ms": 7.763743,
-              "conflict_retries": "0",
-              "nexts": 600000.0,
-              "obsolete_rows_scanned": 0.0,
-              "prevs": 0.0,
-              "read_ms": 107.91299999999998,
-              "read_operations": 30.0,
-              "read_requests": 30.0,
-              "read_restarts": "0",
-              "retries": "0",
-              "rows_returned": 300.0,
-              "rows_scanned": 600000.0,
-              "seeks": 30.0,
-              "wait_ms": 111.65011900000005,
-              "write_ms": 0.0,
-              "write_operations": 0.0,
-              "write_requests": 0.0
-            },
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
             "log_bytes": null,
             "log_full_pages": null,
             "log_share": null,
+            "native": {
+              "engine": "yugabyte",
+              "facts": {
+                "catalog_ms": 7.763743,
+                "conflict_retries": "0",
+                "nexts": 600000.0,
+                "obsolete_rows_scanned": 0.0,
+                "prevs": 0.0,
+                "read_ms": 107.91299999999998,
+                "read_operations": 30.0,
+                "read_requests": 30.0,
+                "read_restarts": "0",
+                "retries": "0",
+                "rows_returned": 300.0,
+                "rows_scanned": 600000.0,
+                "seeks": 30.0,
+                "wait_ms": 111.65011900000005,
+                "write_ms": 0.0,
+                "write_operations": 0.0,
+                "write_requests": 0.0
+              }
+            },
             "plan_ms": null,
             "plans": null,
             "row_bytes": 22.0,
@@ -8507,32 +8504,34 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
-            "docdb": {
-              "catalog_ms": 1.561776,
-              "conflict_retries": "0",
-              "nexts": 600000.0,
-              "obsolete_rows_scanned": 0.0,
-              "prevs": 0.0,
-              "read_ms": 101.75400000000003,
-              "read_operations": 30.0,
-              "read_requests": 30.0,
-              "read_restarts": "0",
-              "retries": "0",
-              "rows_returned": 30.0,
-              "rows_scanned": 600000.0,
-              "seeks": 30.0,
-              "wait_ms": 105.357362,
-              "write_ms": 0.0,
-              "write_operations": 0.0,
-              "write_requests": 0.0
-            },
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
             "log_bytes": null,
             "log_full_pages": null,
             "log_share": null,
+            "native": {
+              "engine": "yugabyte",
+              "facts": {
+                "catalog_ms": 1.561776,
+                "conflict_retries": "0",
+                "nexts": 600000.0,
+                "obsolete_rows_scanned": 0.0,
+                "prevs": 0.0,
+                "read_ms": 101.75400000000003,
+                "read_operations": 30.0,
+                "read_requests": 30.0,
+                "read_restarts": "0",
+                "retries": "0",
+                "rows_returned": 30.0,
+                "rows_scanned": 600000.0,
+                "seeks": 30.0,
+                "wait_ms": 105.357362,
+                "write_ms": 0.0,
+                "write_operations": 0.0,
+                "write_requests": 0.0
+              }
+            },
             "plan_ms": null,
             "plans": null,
             "row_bytes": 8.0,
@@ -9024,32 +9023,34 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
-            "docdb": {
-              "catalog_ms": 15.34737,
-              "conflict_retries": "0",
-              "nexts": 200562.0,
-              "obsolete_rows_scanned": 0.0,
-              "prevs": 0.0,
-              "read_ms": 38.423,
-              "read_operations": 20.0,
-              "read_requests": 20.0,
-              "read_restarts": "0",
-              "retries": "0",
-              "rows_returned": 400.0,
-              "rows_scanned": 200200.0,
-              "seeks": 202.0,
-              "wait_ms": 49.398397,
-              "write_ms": 0.0,
-              "write_operations": 0.0,
-              "write_requests": 0.0
-            },
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
             "log_bytes": null,
             "log_full_pages": null,
             "log_share": null,
+            "native": {
+              "engine": "yugabyte",
+              "facts": {
+                "catalog_ms": 15.34737,
+                "conflict_retries": "0",
+                "nexts": 200562.0,
+                "obsolete_rows_scanned": 0.0,
+                "prevs": 0.0,
+                "read_ms": 38.423,
+                "read_operations": 20.0,
+                "read_requests": 20.0,
+                "read_restarts": "0",
+                "retries": "0",
+                "rows_returned": 400.0,
+                "rows_scanned": 200200.0,
+                "seeks": 202.0,
+                "wait_ms": 49.398397,
+                "write_ms": 0.0,
+                "write_operations": 0.0,
+                "write_requests": 0.0
+              }
+            },
             "plan_ms": null,
             "plans": null,
             "row_bytes": 21.0,
@@ -9759,32 +9760,34 @@
           "costs": {
             "aborted": null,
             "aborted_mean_ms": null,
-            "compile_history": null,
-            "docdb": {
-              "catalog_ms": 6.939964,
-              "conflict_retries": "0",
-              "nexts": 2029.0,
-              "obsolete_rows_scanned": 0.0,
-              "prevs": 0.0,
-              "read_ms": 0.8850000000000002,
-              "read_operations": 30.0,
-              "read_requests": 30.0,
-              "read_restarts": "0",
-              "retries": "0",
-              "rows_returned": 30.0,
-              "rows_scanned": 2029.0,
-              "seeks": 30.0,
-              "wait_ms": 9.362433,
-              "write_ms": 0.0,
-              "write_operations": 0.0,
-              "write_requests": 0.0
-            },
             "failed": null,
             "jit_functions": null,
             "jit_ms": null,
             "log_bytes": null,
             "log_full_pages": null,
             "log_share": null,
+            "native": {
+              "engine": "yugabyte",
+              "facts": {
+                "catalog_ms": 6.939964,
+                "conflict_retries": "0",
+                "nexts": 2029.0,
+                "obsolete_rows_scanned": 0.0,
+                "prevs": 0.0,
+                "read_ms": 0.8850000000000002,
+                "read_operations": 30.0,
+                "read_requests": 30.0,
+                "read_restarts": "0",
+                "retries": "0",
+                "rows_returned": 30.0,
+                "rows_scanned": 2029.0,
+                "seeks": 30.0,
+                "wait_ms": 9.362433,
+                "write_ms": 0.0,
+                "write_operations": 0.0,
+                "write_requests": 0.0
+              }
+            },
             "plan_ms": null,
             "plans": null,
             "row_bytes": 13.0,

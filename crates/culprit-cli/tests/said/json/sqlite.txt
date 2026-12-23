@@ -237,7 +237,6 @@ snapshot.identity.incarnation = null
 snapshot.identity.location.kind = "file"
 snapshot.identity.location.path = "/data/demo.db"
 snapshot.indexes[].columns[] = "email"  (first of 5, #293987d5)
-snapshot.indexes[].contention = null  (all 4)
 snapshot.indexes[].counters_since = null  (all 4)
 snapshot.indexes[].created_at_latest = null  (all 4)
 snapshot.indexes[].definition = "CREATE INDEX ix_orders_status_again ON orders (status)"  (first of 4, 2 null, #998037ba)

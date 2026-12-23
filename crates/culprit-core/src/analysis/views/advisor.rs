@@ -601,7 +601,8 @@ mod tests {
         invalid.name = "idx_orders_unfinished_build".into();
         invalid.columns = vec!["status".into()];
         invalid.definition = None;
-        invalid.docdb = Some(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default());
+        invalid.native =
+            Some(crate::NativeIndexFacts::Yugabyte(culprit_yugabyte_knowledge::catalog_scan::DocdbIndex::default()));
         invalid.is_disabled = true;
         invalid.state = Some(culprit_model::IndexState::Invalid);
         invalid.maintained = Some(true);

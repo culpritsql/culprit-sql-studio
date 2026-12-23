@@ -1,6 +1,6 @@
 use super::{BuiltinPlan, Snapshot, SnapshotShare};
 use crate::model::PlanVariant;
-use crate::{PlanHistory, QueryCosts, QueryStat, Workload};
+use crate::{NativeQueryCosts, PlanHistory, QueryCosts, QueryStat, Workload};
 use culprit_model::redact::{is_valid_timestamp, public, redact_baseline, redact_native_identity};
 use culprit_model::sql::redact_sql_for_grammar;
 use culprit_model::{
@@ -201,7 +201,7 @@ impl SnapshotShare<'_> {
     }
 
     fn query_costs(&self, costs: &mut QueryCosts) {
-        let QueryCosts { clickhouse, base, compile_history, docdb } = costs;
+        let QueryCosts { base, native } = costs;
         let culprit_model::workload::QueryCosts {
             preceding_work,
             parallel_workers,
@@ -219,10 +219,12 @@ impl SnapshotShare<'_> {
             log_full_pages,
             row_bytes,
         } = base;
-        public((compile_history, docdb, preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
+        public((preceding_work, parallel_workers, failed, aborted, aborted_mean_ms, warnings));
         public((plan_ms, plans, jit_ms, jit_functions, log_bytes, log_share, log_full_pages, row_bytes));
-        if let Some(resources) = clickhouse {
-            resources.redact_examples();
+        match native {
+            // Counts, times and sizes. A new engine has to be judged here.
+            None | Some(NativeQueryCosts::Mssql(_) | NativeQueryCosts::Yugabyte(_)) => {}
+            Some(NativeQueryCosts::Clickhouse(resources)) => resources.redact_examples(),
         }
         if let Some(error) = top_error
             && !error.is_empty()
