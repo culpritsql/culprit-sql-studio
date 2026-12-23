@@ -126,6 +126,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
         error_code: None,
         diagnostic: None,
         gap: None,
+        refused_followup: None,
     };
     health.collection(&event).unwrap();
     assert_eq!(schedule_attempts(&health), expected_attempts(0));

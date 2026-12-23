@@ -4,6 +4,7 @@ import type { CollectionStatus } from "./CollectionStatus";
 import type { ErrorCode } from "./ErrorCode";
 import type { ErrorDiagnostic } from "./ErrorDiagnostic";
 import type { FleetWork } from "./FleetWork";
+import type { RefusedFollowup } from "./RefusedFollowup";
 import type { SourceState } from "./SourceState";
 import type { TelemetryRange } from "./TelemetryRange";
 
@@ -19,4 +20,8 @@ diagnostic?: ErrorDiagnostic,
 /**
  * Failed or missed work remains visible even when no rows arrived at a destination.
  */
-gap: TelemetryRange | null, };
+gap: TelemetryRange | null, 
+/**
+ * Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+ */
+refused_followup?: RefusedFollowup, };

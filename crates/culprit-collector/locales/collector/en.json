@@ -32,6 +32,7 @@
   "fleet.cli.complete": "Background collection completed for {connection} ({schedule}).",
   "fleet.cli.definitions": "Read a batch of query and plan definitions for {connection} ({schedule}).",
   "fleet.cli.discovered": "Closed intervals discovered for {connection} ({schedule}).",
+  "fleet.cli.followup_refused": "{connection} refused {recipe} because the login lacks a right. The collector won't send it to this connection again for {hours} hours.",
   "fleet.cli.incomplete": "Background collection is incomplete for {connection} ({schedule}); check source coverage.",
   "fleet.cli.inventory": "Path to the validated static fleet inventory JSON.",
   "fleet.cli.limit": "Stop after this many work items; otherwise continue until shutdown.",

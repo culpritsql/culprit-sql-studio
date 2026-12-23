@@ -1,7 +1,7 @@
 //! Existing fleet admission owns targeted work; offline evidence never grants native authority by itself.
 
 use culprit_model::{ErrorCode, error_detail::CollectionStop};
-use culprit_protocol::{CollectionStatus, CollectionSubject, FleetWork, SourceWorkState};
+use culprit_protocol::{CollectionStatus, CollectionSubject, FleetWork, RefusedFollowup, SourceWorkState};
 mod evidence;
 mod execution;
 mod planning;
@@ -16,7 +16,7 @@ pub(super) use routes::RouteBindings;
 #[cfg(test)]
 mod tests;
 
-use super::{admission_state::FocusedJob, schedule::Job, scheduler::Outcome, work::WorkResult};
+use super::{FleetJournal, admission_state::FocusedJob, schedule::Job, scheduler::Outcome, work::WorkResult};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::locate_error;
@@ -46,12 +46,29 @@ impl Investigations {
 
     /// Only the source itself can say that a login lacks a right. A refusal before the read was sent doesn't count, and
     /// neither does a failed login or a busy server.
-    pub fn completed_focus(&mut self, job: &FocusedJob, result: &WorkResult, now: std::time::Duration) {
+    pub async fn completed_focus(
+        &mut self,
+        journal: &FleetJournal,
+        job: &FocusedJob,
+        result: &mut WorkResult,
+        now: std::time::Duration,
+    ) -> Result<()> {
         let refused = result.event.error_code == Some(ErrorCode::PermissionDenied)
             && matches!(result.outcome, Outcome::FocusedRetry { source_work: SourceWorkState::Quiescent, .. });
-        if refused {
-            self.bindings.remember_refusal(job, now);
+        if !refused {
+            return Ok(());
         }
+        self.bindings.remember_refusal(job, now);
+        let question = journal.focused_intent(&job.key).await?.map(|intent| intent.focus);
+        let missing_right = match question {
+            Some(DiagnosticFocus::SourceRead { focus }) => focus.question.missing_right(),
+            _ => None,
+        };
+        result.event.refused_followup = Some(RefusedFollowup {
+            rest_hours: (refusals::REST.as_secs() / 3600) as u32,
+            missing_right: missing_right.map(|right| right.render()),
+        });
+        Ok(())
     }
 
     pub async fn completed_baseline(

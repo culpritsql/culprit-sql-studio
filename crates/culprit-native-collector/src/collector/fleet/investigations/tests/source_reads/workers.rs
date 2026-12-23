@@ -253,6 +253,12 @@ async fn two_waiting_incidents(refusal: ErrorCode, asked_again: bool) {
         let before = runtime.native_calls();
         let result = runtime.execute(&job).await;
         assert_eq!(runtime.native_calls() != before, first || asked_again, "first: {first}");
+        let rest = result.event.refused_followup;
+        assert_eq!(rest.is_some(), first && !asked_again, "the log says it once: {rest:?}");
+        if let Some(rest) = rest {
+            assert_eq!(rest.rest_hours, 24);
+            assert!(rest.missing_right.unwrap().contains("##MS_ServerStateReader##"));
+        }
         runtime.finish(result.outcome).await;
         runtime.reconcile().await;
     }

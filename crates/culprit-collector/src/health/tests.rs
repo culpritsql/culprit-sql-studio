@@ -76,6 +76,7 @@ fn event(status: CollectionStatus) -> FleetCollectionEvent {
         error_code: None,
         diagnostic: None,
         gap: None,
+        refused_followup: None,
     }
 }
 

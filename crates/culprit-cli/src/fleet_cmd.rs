@@ -72,6 +72,18 @@ fn event_line(event: &FleetCollectionEvent, format: Format) -> Result<String> {
             .map_err(|_| Error::internal(culprit_model::t!("collection.manifest_failed")));
     }
     let mut line = description(event);
+    if let Some(refused) = &event.refused_followup {
+        line = culprit_model::t!(
+            "fleet.cli.followup_refused",
+            connection = &event.connection,
+            recipe = &event.schedule,
+            hours = refused.rest_hours
+        );
+        if let Some(right) = &refused.missing_right {
+            line.push('\n');
+            line.push_str(right);
+        }
+    }
     for diagnostic in crate::output::diagnostic_lines(event.diagnostic.as_ref()) {
         line.push('\n');
         line.push_str(&diagnostic);
@@ -120,7 +132,7 @@ fn description(event: &FleetCollectionEvent) -> String {
 #[cfg(test)]
 mod tests {
     use culprit_model::error_detail::CollectionStop;
-    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork};
+    use culprit_protocol::{CollectionStatus, FleetCollectionEvent, FleetWork, RefusedFollowup};
 
     use super::*;
     use clap::Parser;
@@ -164,6 +176,7 @@ mod tests {
             error_code: Some(failure.code),
             diagnostic: None,
             gap: None,
+            refused_followup: None,
         };
         let prior = event_line(&event, Format::Text).unwrap();
         let prior_json = event_line(&event, Format::Json).unwrap();
@@ -180,6 +193,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_followup_says_how_long_it_rests_and_which_right_is_missing() {
+        let event = FleetCollectionEvent {
+            target: "database".into(),
+            connection: "shop".into(),
+            schedule: "mssql.worker-starvation".into(),
+            work: FleetWork::Capture,
+            status: CollectionStatus::Incomplete(CollectionStop::SourceUnavailable),
+            native_coverage: None,
+            capture: None,
+            error_code: Some(culprit_model::ErrorCode::PermissionDenied),
+            diagnostic: None,
+            gap: None,
+            refused_followup: Some(RefusedFollowup { rest_hours: 24, missing_right: Some("It needs a role.".into()) }),
+        };
+        assert_eq!(
+            event_line(&event, Format::Text).unwrap(),
+            "shop refused mssql.worker-starvation because the login lacks a right. The collector won't send it to this \
+             connection again for 24 hours.\nIt needs a role."
+        );
+    }
+
+    #[test]
     fn a_completed_operation_reports_native_coverage_gaps_without_claiming_a_failed_transfer() {
         let mut event = FleetCollectionEvent {
             target: "database".into(),
@@ -192,6 +227,7 @@ mod tests {
             error_code: None,
             diagnostic: None,
             gap: None,
+            refused_followup: None,
         };
         let complete = description(&event);
         for state in [

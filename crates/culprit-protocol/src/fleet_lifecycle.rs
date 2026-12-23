@@ -71,6 +71,19 @@ pub struct FleetCollectionEvent {
     pub diagnostic: Option<ErrorDiagnostic>,
     /// Failed or missed work remains visible even when no rows arrived at a destination.
     pub gap: Option<TelemetryRange>,
+    /// Only on the attempt that was refused. The incidents that follow record the reason without another attempt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused_followup: Option<RefusedFollowup>,
+}
+
+/// The source refused the scheduled follow-up because the login lacks a right, so it rests on this connection.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[ts(export)]
+pub struct RefusedFollowup {
+    pub rest_hours: u32,
+    /// What the source requires, when the owner of the question knows it.
+    pub missing_right: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

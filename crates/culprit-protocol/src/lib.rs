@@ -178,7 +178,7 @@ pub use file_feed::{FileFeedPosition, FileFeedRange};
 pub use fleet_lifecycle::{
     FleetCollectionEvent, FleetGap, FleetGapPage, FleetGapReason, FleetHealthInventory, FleetHealthSchedule,
     FleetScheduleRetry, FleetSummary, FleetWork, MonitoringEnrollmentSummary, MonitoringGap, MonitoringGapReason,
-    MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus,
+    MonitoringScheduleSummary, OutboxHealthSample, OutboxHealthStatus, RefusedFollowup,
 };
 pub use incident_read::*;
 pub use native_read_sql::{CatalogDefinitionKind, GenericExplain, NativeRow};

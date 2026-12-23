@@ -180,7 +180,7 @@ impl Runtime {
 
     pub(super) async fn try_execute(&mut self, job: &FocusedJob) -> culprit_model::Result<WorkResult> {
         let admitted = AdmittedBackend::new(&self.fixture.backend, Instant::now());
-        let result = self
+        let mut result = self
             .investigations
             .execute(
                 &self.fixture.backend,
@@ -191,8 +191,9 @@ impl Runtime {
                 &CancellationToken::new(),
             )
             .await;
-        if let Ok(result) = &result {
-            self.investigations.completed_focus(job, result, self.started.elapsed());
+        if let Ok(result) = &mut result {
+            let now = self.started.elapsed();
+            self.investigations.completed_focus(&self.fixture.journal, job, result, now).await?;
         }
         result
     }
@@ -670,6 +671,7 @@ async fn successful_history_steps_keep_an_existing_activity_route_only_while_it_
             error_code: None,
             diagnostic: None,
             gap: None,
+            refused_followup: None,
         },
         source: None,
         cost: Default::default(),

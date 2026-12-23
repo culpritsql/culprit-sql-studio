@@ -219,7 +219,7 @@ PROTOCOL = frozenset(name + ".ts" for name in """
     DiagnosticAncestryRole WindowOriginalTime WindowRowTime WindowRowPlacement WindowPublishedRules
     IncidentAnalysisContext IncidentDatabaseSelector IncidentEvidenceAvailability IncidentEvidenceRelationship IncidentReadGap IncidentReadReport
     CollectionManifest
-    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork
+    FleetCollectionEvent FleetGap FleetGapPage FleetGapReason FleetSummary FleetWork RefusedFollowup
     MonitoringEnrollmentSummary MonitoringGap MonitoringGapReason MonitoringScheduleSummary
     ActivityMonitorEvent ActivityMonitorOptions ActivityMonitorSummary
     IncidentHistoryEntry IncidentHistoryEvidence IncidentHistoryProvenance IncidentHistoryReport

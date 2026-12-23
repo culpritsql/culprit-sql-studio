@@ -369,12 +369,13 @@ impl<'a> FleetRunner<'a> {
                 Ok(result)
             }
             Work::Focused(job) => {
-                let result = self
+                let mut result = self
                     .investigations
                     .execute(self.backend, &backend, self.journal, &mut self.storage, job, cancellation)
                     .await;
-                if let Ok(result) = &result {
-                    self.investigations.completed_focus(job, result, self.started.elapsed());
+                if let Ok(result) = &mut result {
+                    let now = self.started.elapsed();
+                    self.investigations.completed_focus(self.journal, job, result, now).await?;
                 }
                 match result {
                     Err(error)

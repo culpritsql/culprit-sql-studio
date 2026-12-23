@@ -1362,7 +1362,8 @@ existing pool timers unchanged. A zero query count alone cannot establish that p
 
 When the source refuses an investigation because the login lacks a right, the collector doesn't send that
 investigation to the same connection again for 24 hours. Each new incident records the missing permission
-as its reason. The next incident after a day asks once more, so a right that you grant later is noticed.
+as its reason, and the collector's log names the investigation and the missing right once. The next incident
+after a day asks once more, so a right that you grant later is noticed.
 A restart or a changed connection ends the wait at once. A failed login, a timeout or a busy server
 doesn't start it.
 
