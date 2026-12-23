@@ -107,7 +107,7 @@ async fn committed_capabilities_are_reused_within_one_process_but_not_across_sto
     let key = format!("manifests/{sha}.json");
     let reads = || blobs.0.lock().unwrap().reads.get(&key).copied().unwrap_or(0);
     let before = reads();
-    let mut cache = CommittedRangeCache::default();
+    let cache = CommittedRangeCache::default();
     for _ in 0..100 {
         assert_eq!(cache.get(&store, id, sha, bytes).await.unwrap().manifest(), committed.manifest());
     }
@@ -120,7 +120,7 @@ async fn committed_capabilities_are_reused_within_one_process_but_not_across_sto
     assert_eq!(reads(), before + 1, "a conflicting local manifest cannot reuse a capability");
     let (_, empty_store, _) = fixture().await;
     assert!(cache.get(&empty_store, id, sha, bytes).await.is_err(), "capabilities are scoped to the recovery store");
-    let mut restarted = CommittedRangeCache::default();
+    let restarted = CommittedRangeCache::default();
     restarted.get(&store, id, sha, bytes).await.unwrap();
     assert_eq!(reads(), before + 2, "a new process must ask the authoritative store again");
 }

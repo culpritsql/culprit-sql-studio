@@ -104,7 +104,12 @@ impl RetainedRecord for FixtureRow {
         NativeRecordIdentity::ResourceSample { at: self.data.at.clone(), replica_id: None }
     }
     fn is_valid(&self) -> bool {
-        self.stream == STREAM && self.data.at == END && self.data.data_io_accounting == "unknown"
+        // Every sample lies in the second that ends the capture.
+        let at = self.data.at.strip_prefix(END.trim_end_matches('Z'));
+        self.stream == STREAM
+            && at.is_some_and(|rest| rest == "Z" || rest.starts_with('.'))
+            && culprit_model::parse_utc_instant(&self.data.at).is_ok()
+            && self.data.data_io_accounting == "unknown"
     }
     fn measurement_references_resolved(&self) -> Option<bool> {
         None
@@ -233,6 +238,10 @@ impl FixtureRecovery {
     }
 
     pub fn with_sequence(destination: &str, catalog: &dyn ProjectionCatalog, sequence: u32) -> Result<Self> {
+        Self::with_rows(destination, catalog, sequence, 1)
+    }
+
+    pub fn with_rows(destination: &str, catalog: &dyn ProjectionCatalog, sequence: u32, rows: u32) -> Result<Self> {
         let contract = Contract::new("fixture".into(), "fixture".into(), destination.into(), catalog.digest().into())?;
         let source =
             FixtureSource { owner: EngineId::from_static("fixture-owner"), scope_id: digest(b"fixture source") };
@@ -244,13 +253,20 @@ impl FixtureRecovery {
                 owner_epoch: "1".into(),
             }),
         };
-        let row = FixtureRow::export(
-            &source,
-            &capture,
-            FixtureRow { stream: STREAM, data: FixtureSample { at: END.into(), data_io_accounting: "unknown".into() } },
-        )?;
-        let mut bytes = serde_json::to_vec(&row).map_err(|_| invalid())?;
-        bytes.push(b'\n');
+        let row = |index: u32| {
+            let at = if index == 0 { END.into() } else { END.replace('Z', &format!(".{index:06}Z")) };
+            let data = FixtureSample { at, data_io_accounting: "unknown".into() };
+            FixtureRow::export(&source, &capture, FixtureRow { stream: STREAM, data })
+        };
+        let mut bytes = Vec::new();
+        let mut receipts = Vec::new();
+        for index in 0..rows {
+            let row = row(index)?;
+            serde_json::to_writer(&mut bytes, &row).map_err(|_| invalid())?;
+            bytes.push(b'\n');
+            receipts.push(RowReceipt::from_export(&row, index + 1)?);
+        }
+        let row = row(0)?;
         let sha256 = digest(&bytes);
         let batch = BatchManifest {
             batch_id: row.batch_id.clone(),
@@ -258,7 +274,7 @@ impl FixtureRecovery {
             object: format!("payloads/{sha256}.ndjson"),
             sha256,
             bytes: bytes.len() as u64,
-            rows: vec![RowReceipt::from_export(&row, 1)?],
+            rows: receipts,
             delivery_required: true,
         };
         let manifest = RangeManifest {

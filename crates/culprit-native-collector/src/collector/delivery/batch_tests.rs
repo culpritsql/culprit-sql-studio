@@ -320,7 +320,7 @@ async fn transfers_larger_than_one_operation_budget_resume_at_the_next_batch_aft
     for _ in 0..32 {
         let state = {
             let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-            let mut driver =
+            let driver =
                 DeliveryDriver::new(&mut journal, &transfers, &transfers, &mut capabilities, policy).unwrap();
             driver.step(&id, &owner, now).await.unwrap()
         };

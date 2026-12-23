@@ -2195,6 +2195,14 @@ available for current observations; exhausting the remaining budget backpressure
 observations and older backlog receive delivery work. Verified
 manifests are cached within bounded process-local limits; restarting reopens their authoritative recovery commits.
 
+Eight ranges are delivered side by side, so a slow answer from the warehouse holds up only its own range. The archive
+tells delivery about each new range at once. When the warehouse answers that it gets too many requests, all eight pause
+together, and that uses up none of a range's attempts. A large manifest waits until there is memory for it. After half
+a minute nothing else may start ahead of it. It then waits only for the steps that are already running, and each of
+them may take as long as one request to the destination: five minutes at most by default.
+
+On the scratch volume, the files of all batches that are being sent take up to 1 GiB together.
+
 Native archive commits precede analytical dispatch. Successful upload alone does not publish a range: readback
 must establish exact distinct row membership and every projected field, then the exact completion record. Verified
 publication removes the range from the remote unfinished index; native history and captured-range receipts remain.
@@ -2517,13 +2525,15 @@ format and records the business status and per-stream results.
 The delivery and archive SQLite journals store `quarantine_rule` in the range state together with its phase and problem.
 The Outbox stores the rule in `captures.quarantine_rule` in the same transaction as the quarantine. Both save the stable
 rule name or null. A module-and-line locator cannot be saved, and a value that fails the rule-name grammar reads as
-absent. The delivery and archive journals require SQLite format marker 1. The Outbox requires the marker of its
-current schema and its application ID. Owners check the format with a read-only connection before opening the journal for writing.
+absent. Each journal requires the SQLite format marker of this version, and the Outbox also its application ID. Owners check the format with a read-only connection before opening the journal for writing.
 A format refusal preserves the main database and any existing WAL byte-for-byte, including committed frames left
 by a crash. Reading those frames can create or update SQLite's `-shm` file, which indexes the WAL and holds reader
 coordination state. A clean Outbox inspection uses a sidecar-free read while it can hold a shared owner lock.
 An inspection alongside an active owner uses SQLite's coordinated WAL reader. During the owner's WAL setup
 SQLite can create empty sidecars to establish the read snapshot.
+
+Delivery also quarantines a range whose saved manifest or state it can no longer read. The other ranges go on, and the
+archive still has the capture.
 
 A quarantined capture keeps its slot, because the archive never takes it. To give one up, stop the collector and run
 `culprit collect outbox discard DIRECTORY OBSERVATION`. The command shows the rule and since when the capture is

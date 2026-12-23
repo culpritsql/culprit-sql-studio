@@ -58,26 +58,26 @@ impl DeliveryPolicy {
     }
 }
 pub struct DeliveryDriver<'a, D: RangeDomain + PartialEq> {
-    journal: &'a mut DeliveryJournal,
+    journal: &'a DeliveryJournal,
     store: &'a dyn RecoveryStore<D>,
     sink: &'a dyn TelemetrySink<D>,
-    committed: &'a mut CommittedRangeCache<D>,
+    committed: &'a CommittedRangeCache<D>,
     policy: DeliveryPolicy,
 }
 impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
     pub fn new(
-        journal: &'a mut DeliveryJournal,
+        journal: &'a DeliveryJournal,
         store: &'a dyn RecoveryStore<D>,
         sink: &'a dyn TelemetrySink<D>,
-        committed: &'a mut CommittedRangeCache<D>,
+        committed: &'a CommittedRangeCache<D>,
         policy: DeliveryPolicy,
     ) -> Result<Self> {
         policy.validate()?;
         Ok(Self { journal, store, sink, committed, policy })
     }
-    pub async fn step(&mut self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
+    pub async fn step(&self, id: &str, fence: &Fence, now_ms: i64) -> Result<DeliveryEntry> {
         self.journal.bind_store(self.store.id()).await?;
-        let mut entry = self.journal.load::<D>(id).await?;
+        let mut entry = self.journal.load_or_set_aside::<D>(id).await?;
         if entry.state.retry_at_ms > now_ms {
             return Ok(entry.status());
         }
@@ -98,7 +98,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         .await
     }
 
-    async fn advance(&mut self, entry: &mut PendingRange<D>, fence: &Fence, now: i64) -> Result<()> {
+    async fn advance(&self, entry: &mut PendingRange<D>, fence: &Fence, now: i64) -> Result<()> {
         let started = tokio::time::Instant::now();
         match entry.state.phase {
             DeliveryPhase::Captured => {
@@ -209,7 +209,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         }
         Ok(())
     }
-    async fn committed(&mut self, entry: &PendingRange<D>) -> Result<CommittedRange<D>> {
+    async fn committed(&self, entry: &PendingRange<D>) -> Result<CommittedRange<D>> {
         self.committed.get(self.store, entry.id(), &entry.manifest_digest, entry.manifest_bytes).await
     }
     async fn verify_page(
@@ -237,7 +237,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
             }
         }
     }
-    async fn transition(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
+    async fn transition(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, retry_at: i64) -> Result<()> {
         entry.state.verification = None;
         entry.state.phase = phase;
         entry.state.retry_at_ms = retry_at;
@@ -247,17 +247,12 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         }
         self.journal.save(entry).await
     }
-    async fn begin_visibility_wait(
-        &mut self,
-        entry: &mut PendingRange<D>,
-        phase: DeliveryPhase,
-        now: i64,
-    ) -> Result<()> {
+    async fn begin_visibility_wait(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         let timeout = self.policy.visibility_timeout_ms.unwrap_or(self.policy.visibility_delay_ms);
         entry.state.visibility_deadline_ms = Some(now.saturating_add(i64::from(timeout)));
         self.transition(entry, phase, now.saturating_add(i64::from(self.policy.visibility_delay_ms))).await
     }
-    async fn retry_visibility(&mut self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
+    async fn retry_visibility(&self, entry: &mut PendingRange<D>, resend: DeliveryPhase, now: i64) -> Result<()> {
         let deadline = entry
             .state
             .visibility_deadline_ms
@@ -269,7 +264,7 @@ impl<'a, D: RangeDomain + PartialEq> DeliveryDriver<'a, D> {
         let phase = entry.state.phase;
         self.transition(entry, phase, next).await
     }
-    async fn attempt(&mut self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
+    async fn attempt(&self, entry: &mut PendingRange<D>, phase: DeliveryPhase, now: i64) -> Result<()> {
         if phase == DeliveryPhase::DispatchPending {
             entry.state.dispatched_batches = 0;
         }

@@ -105,7 +105,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
     {
         let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
         for _ in 0..32 {
-            let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
+            let driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
             driver.step(&id, &owner, now).await.unwrap();
             now += 1000;
             let pending = journal.load::<NativeRange>(&id).await.unwrap();
@@ -133,7 +133,7 @@ async fn verification_exceeding_one_request_deadline_resumes_across_restart_and_
         for _ in 0..80 {
             now += 1000;
             let result = {
-                let mut driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
+                let driver = DeliveryDriver::new(&mut journal, &store, &sink, &mut capabilities, policy).unwrap();
                 driver.step(&id, &owner, now).await
             };
             let phase = match result {

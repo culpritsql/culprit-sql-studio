@@ -42,7 +42,7 @@ async fn a_fresh_delivery_journal_publishes_remote_ranges_after_all_original_loc
     let sink = FileTelemetrySink::create(&remote.path().join("warehouse"), contract(), store.clone()).unwrap();
     let policy = DeliveryPolicy { visibility_delay_ms: 1, ..Default::default() };
     let mut capabilities = crate::collector::delivery::committed_cache::CommittedRangeCache::default();
-    let mut driver = DeliveryDriver::new(&mut journal, &*store, &sink, &mut capabilities, policy).unwrap();
+    let driver = DeliveryDriver::new(&mut journal, &*store, &sink, &mut capabilities, policy).unwrap();
     let mut now = 0;
     for _ in 0..10 {
         let status = driver.step(&id, &owner, now).await.unwrap();

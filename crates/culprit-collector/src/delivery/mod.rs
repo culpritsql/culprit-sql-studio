@@ -10,6 +10,7 @@ mod hydration;
 pub mod journal;
 #[doc(hidden)]
 pub mod operation;
+mod queue;
 pub mod recovery;
 pub mod restore;
 #[cfg(test)]

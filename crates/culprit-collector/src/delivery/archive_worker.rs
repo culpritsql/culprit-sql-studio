@@ -3,7 +3,7 @@ use super::archive_driver::ArchiveDriver;
 use super::archive_driver::{ArchiveProgress, ArchiveStep};
 use super::driver::DeliveryPolicy;
 use super::evidence::PreparedRange;
-use super::journal::DeliveryJournal;
+use super::journal::{DeliveryJournal, HydrationPriority};
 use super::recovery::{RecoveryStore, is_lost};
 use super::worker::Report;
 use super::worker::fatal;
@@ -13,7 +13,6 @@ use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, DeliveryEntry, DeliveryPhase};
-use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub outbox: Box<dyn ArchiveOutbox<Contract, PreparedRange<D>, CommittedRange<D>> + 'a>,
@@ -22,7 +21,7 @@ pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
     pub fence: Fence,
     pub contract: Contract,
     pub policy: DeliveryPolicy,
-    pub committed: mpsc::Sender<CommittedRange<D>>,
+    pub delivery: &'a DeliveryJournal,
 }
 impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     pub async fn work_once(
@@ -68,6 +67,7 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
         cancellation: &CancellationToken,
         report: &Report<'_>,
     ) -> Result<ArchiveProgress> {
+        let started = tokio::time::Instant::now();
         let before = self.journal.status(id).await?;
         // The archive transaction may have survived a crash before its nonfatal quarantine reached the Outbox.
         if before.phase == DeliveryPhase::Quarantined && before.problem == Some(DeliveryProblem::Integrity) {
@@ -86,8 +86,12 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                     };
                     self.outbox.mark_archived(&committed).await?;
                     self.journal.forget_archive(&committed).await?;
-                    // Delivery's scan of the store finds whatever doesn't fit here.
-                    let _ = self.committed.try_send(committed);
+                    // A delivery journal that is full or broken must not hold up the archive. Delivery reports a broken
+                    // one itself, and its scan of the store finds the range once there is room.
+                    let _ = self
+                        .delivery
+                        .restore(&committed, HydrationPriority::Current, super::operation::after_elapsed(now, started))
+                        .await;
                 }
                 report.emit(Some(&before), Ok(entry))?;
                 Ok(progress)

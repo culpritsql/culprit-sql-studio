@@ -13,7 +13,7 @@ use culprit_protocol::RangeDomain;
 use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use sha2::{Digest, Sha256};
 
-const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;
+pub(super) const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;
 
 pub(super) fn after_elapsed(now: i64, started: tokio::time::Instant) -> i64 {
     now.saturating_add(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -35,6 +35,12 @@ pub(super) fn retry_delay_ms(id: &str, failures: u32, base_ms: u32, error: &Erro
         _ => 0,
     };
     (minimum + jitter % (spread + 1)).max(server_delay) as i64
+}
+
+/// The service asked for fewer requests. That is no failure of the work it refused, so it costs no retry.
+pub(super) fn asked_to_wait(error: &Error) -> bool {
+    let class = error.diagnostic().and_then(|diagnostic| diagnostic.class.as_ref());
+    matches!(class, Some(FailureClass::Http(HttpFailure::Throttled { .. })))
 }
 
 pub async fn finish<D: RangeDomain>(
@@ -68,7 +74,7 @@ pub async fn finish<D: RangeDomain>(
         if entry.state.phase != DeliveryPhase::Quarantined {
             if permanent {
                 entry.state.phase = DeliveryPhase::Quarantined;
-            } else {
+            } else if !asked_to_wait(&error) {
                 entry.state.retry_failures = entry.state.retry_failures.saturating_add(1);
                 if entry.state.retry_failures >= policy.max_attempts {
                     entry.state.phase = DeliveryPhase::Quarantined;
@@ -84,8 +90,8 @@ pub async fn finish<D: RangeDomain>(
         if entry.state.phase == DeliveryPhase::Quarantined {
             entry.state.retry_at_ms = 0;
         } else {
-            entry.state.retry_at_ms =
-                now.saturating_add(retry_delay_ms(id, entry.state.retry_failures, policy.retry_delay_ms, &error));
+            let failures = entry.state.retry_failures.max(1);
+            entry.state.retry_at_ms = now.saturating_add(retry_delay_ms(id, failures, policy.retry_delay_ms, &error));
         }
         if problem == DeliveryProblem::Conflict {
             entry.state.head_known = false;
@@ -120,7 +126,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn transport_failures_exhaust_the_durable_retry_budget_after_reopen() {
+    async fn transport_failures_exhaust_the_durable_retry_budget_after_reopen_and_refusals_do_not() {
         let root = tempfile::tempdir().unwrap();
         let delivery = root.path().join("delivery");
         let catalog = PhysicalCatalog::<JsonProjection>::new().unwrap();
@@ -131,18 +137,20 @@ mod tests {
         let journal = DeliveryJournal::create(&delivery, contract.clone()).unwrap();
         journal.register(&prepared).await.unwrap();
         let policy = DeliveryPolicy { max_attempts: 2, ..DeliveryPolicy::default() };
-        let fail = || {
-            Ok(Err(DeliveryProblem::Transport
-                .error()
-                .with_class(FailureClass::Http(HttpFailure::Throttled { retry_after_seconds: Some(50) }))))
-        };
+        let fail = |class| Ok(Err(DeliveryProblem::Transport.error().with_class(FailureClass::Http(class))));
+        for refusal in 0..3 {
+            let entry = journal.load::<FixtureDomain>(id).await.unwrap();
+            let throttled = HttpFailure::Throttled { retry_after_seconds: Some(50) };
+            assert!(finish(&journal, id, entry, fail(throttled), refusal, policy).await.is_err());
+            assert_eq!(journal.status(id).await.unwrap().retry_at_ms, (50_000 + refusal).to_string());
+        }
         let entry = journal.load::<FixtureDomain>(id).await.unwrap();
-        assert!(finish(&journal, id, entry, fail(), 100, policy).await.is_err());
-        assert_eq!(journal.status(id).await.unwrap().retry_at_ms, "50100");
+        assert!(finish(&journal, id, entry, fail(HttpFailure::Server), 100, policy).await.is_err());
+        assert_eq!(journal.status(id).await.unwrap().phase, DeliveryPhase::Captured);
         drop(journal);
         let journal = DeliveryJournal::open(&delivery, contract).unwrap();
         let entry = journal.load::<FixtureDomain>(id).await.unwrap();
-        let error = finish(&journal, id, entry, fail(), 50_100, policy).await.unwrap_err();
+        let error = finish(&journal, id, entry, fail(HttpFailure::Server), 50_100, policy).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         let stopped = journal.status(id).await.unwrap();
         assert_eq!(stopped.phase, DeliveryPhase::Quarantined);

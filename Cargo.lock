@@ -1233,6 +1233,7 @@ dependencies = [
  "culprit-model",
  "culprit-process",
  "culprit-protocol",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",

@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-const JOURNAL_VERSION: i64 = 4;
+const JOURNAL_VERSION: i64 = 5;
 const QUARANTINE_PAGE_ROWS: u32 = 32;
 const MAX_PENDING: u32 = 100_000;
 const JOURNAL_PAGES: u32 = 131_072;
@@ -50,14 +50,24 @@ impl HydrationPriority {
     }
 }
 const BACKLOG_QUERY: &str = "SELECT phase,count(*),min(captured_at) FROM deliveries GROUP BY phase";
-const LONGEST_DUE_QUERY: &str = "SELECT id FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
+const LONGEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM deliveries WHERE phase NOT IN ('retired','quarantined') AND json_extract(state,'$.retry_at_ms')<=?1 ORDER BY json_extract(state,'$.retry_at_ms'),ordinal LIMIT ?2";
 /// Looks at a fixed number of ranges, whatever the size of a backlog. The other query reaches the rest.
-const NEWEST_DUE_QUERY: &str = "SELECT id FROM (SELECT ordinal,id,state FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT 128) WHERE json_extract(state,'$.retry_at_ms')<=?1 ORDER BY ordinal DESC LIMIT ?2";
+const NEWEST_DUE_QUERY: &str = "SELECT id,manifest_bytes,json_extract(state,'$.retry_at_ms') FROM (SELECT ordinal,id,state,manifest_bytes FROM deliveries WHERE phase NOT IN ('retired','quarantined') ORDER BY ordinal DESC LIMIT 128) WHERE json_extract(state,'$.retry_at_ms')<=?1 ORDER BY ordinal DESC LIMIT ?2";
 fn storage() -> culprit_model::Error {
     DeliveryProblem::Storage.error()
 }
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
+}
+/// A value of the wrong kind is damage to one row. Anything else is a failure of the storage.
+fn unreadable(cause: &rusqlite::Error) -> culprit_model::Error {
+    use rusqlite::Error::{FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, Utf8Error};
+    match cause {
+        FromSqlConversionFailure(..) | IntegralValueOutOfRange(..) | InvalidColumnType(..) | Utf8Error(..) => {
+            locate_error!(integrity(), "delivery.journal.columns_read")
+        }
+        _ => journal_failure(locate_error!(storage()), cause),
+    }
 }
 fn encode(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| locate_error!(integrity(), "delivery.journal.record_encodes"))
@@ -130,10 +140,29 @@ impl<D: RangeDomain> PendingRange<D> {
         }
     }
 }
+/// A range of which nothing but the ID is known.
+pub(super) fn unread(range_id: &str, phase: DeliveryPhase) -> DeliveryEntry {
+    DeliveryEntry {
+        range_id: range_id.into(),
+        phase,
+        attempt: 0,
+        retry_at_ms: "0".into(),
+        problem: None,
+        quarantine_rule: None,
+        times: DeliveryTimes::default(),
+    }
+}
+pub(super) struct DueRange {
+    pub entry: DeliveryEntry,
+    pub due_at_ms: i64,
+    pub manifest_bytes: u64,
+}
 struct Journal {
     contract: Contract,
     connection: Connection,
     _owner: durable_fs::FileLock,
+    /// When the oldest committed range was collected that there is no room for yet.
+    without_room_ms: Option<i64>,
 }
 impl Journal {
     pub fn create(root: &Path, contract: Contract) -> Result<Self> {
@@ -158,7 +187,7 @@ impl Journal {
         tx.execute_batch("CREATE TABLE identity(contract TEXT NOT NULL,store_id TEXT);
           CREATE TABLE delivery_manifests(id TEXT PRIMARY KEY,manifest TEXT NOT NULL,sha TEXT NOT NULL,bytes INTEGER NOT NULL);
           CREATE INDEX immutable_manifest_bytes ON delivery_manifests(bytes);
-          CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')));
+          CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL REFERENCES delivery_manifests(id) ON DELETE CASCADE,directory TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL,captured_at INTEGER NOT NULL,phase TEXT NOT NULL CHECK(phase=json_extract(state,'$.phase')),manifest_bytes INTEGER NOT NULL);
           CREATE INDEX retired_delivery ON deliveries(phase,ordinal);
           CREATE INDEX delivery_backlog ON deliveries(phase,captured_at);
           CREATE INDEX due_delivery ON deliveries(json_extract(state,'$.retry_at_ms'),ordinal) WHERE phase NOT IN ('retired','quarantined');").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -168,7 +197,7 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         durable_fs::sync_directory(root).map_err(|io| io_failure_at(locate_error!(storage()), &io, root))?;
-        Ok(Self { contract, connection, _owner: owner })
+        Ok(Self { contract, connection, _owner: owner, without_room_ms: None })
     }
     pub fn open(root: &Path, contract: Contract) -> Result<Self> {
         contract.validate()?;
@@ -192,14 +221,14 @@ impl Journal {
         if decode::<Contract>(&stored)? != contract {
             return Err(locate_error!(DeliveryProblem::DestinationChanged.error()));
         }
-        Ok(Self { contract, connection, _owner: owner })
+        Ok(Self { contract, connection, _owner: owner, without_room_ms: None })
     }
     pub fn register<D: RangeDomain>(&mut self, range: &PreparedRange<D>) -> Result<()> {
         self.insert_range(range.manifest(), &range.directory, &State::default(), HydrationPriority::Current)
     }
     fn check_store(&self, store_id: &str) -> Result<()> {
         if !valid_digest(store_id) {
-            return Err(locate_error!(integrity()));
+            return Err(locate_error!(DeliveryProblem::InvalidContract.error(), "delivery.journal.store_id"));
         }
         let existing: Option<String> = self
             .connection
@@ -232,7 +261,17 @@ impl Journal {
         self.bind_store(range.store_id())?;
         let times = DeliveryTimes { admitted_ms: Some(now), ..DeliveryTimes::default() };
         let state = State { phase: DeliveryPhase::Committed, times, retry_at_ms: now, ..State::default() };
-        self.insert_range(range.manifest(), Path::new(""), &state, priority)?;
+        let inserted = self.insert_range(range.manifest(), Path::new(""), &state, priority);
+        // The historical scan asks for the oldest one first, and again until it gets in.
+        if let HydrationPriority::Historical = priority {
+            let full = Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity));
+            match &inserted {
+                Ok(()) => self.without_room_ms = None,
+                Err(error) if error.detail == full => self.without_room_ms = Some(collected_ms(range.manifest())?),
+                Err(_) => (),
+            }
+        }
+        inserted?;
         let existing = self.load::<D>(&range.manifest().range_id)?;
         if existing.state.phase == DeliveryPhase::Captured {
             self.save(existing.id(), &state, existing.version)?;
@@ -292,14 +331,13 @@ impl Journal {
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute(
-            "INSERT INTO deliveries(id,directory,state,version,captured_at,phase) VALUES(?1,?2,?3,0,?4,json_extract(?3,'$.phase'))",
+            "INSERT INTO deliveries(id,directory,state,version,captured_at,phase,manifest_bytes) VALUES(?1,?2,?3,0,?4,json_extract(?3,'$.phase'),?5)",
             params![
                 manifest.range_id,
                 directory,
                 encode(initial)?,
-                culprit_model::parse_utc_instant(&manifest.collected_until)
-                    .map_err(|_| locate_error!(integrity()))?
-                    .timestamp_millis()
+                collected_ms(manifest)?,
+                json.len() as i64
             ],
         )
         .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
@@ -308,7 +346,7 @@ impl Journal {
     }
     pub(crate) fn load<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
         if !valid_digest(id) {
-            return Err(locate_error!(integrity()));
+            return Err(locate_error!(integrity(), "delivery.journal.range_id"));
         }
         let (json, sha, directory, state, version): (String, String, String, String, i64) = self
             .connection
@@ -316,24 +354,44 @@ impl Journal {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
             })
             .optional()
-            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
-            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
+            .map_err(|journal_error| unreadable(&journal_error))?
+            .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error(), "delivery.journal.range_exists"))?;
         if json.len() > MAX_MANIFEST_BYTES || digest(json.as_bytes()) != sha {
-            return Err(locate_error!(integrity()));
+            return Err(locate_error!(integrity(), "delivery.journal.manifest_digest"));
         }
-        let manifest: RangeManifest<D> = decode(&json)?;
-        manifest.validate()?;
+        let manifest: RangeManifest<D> =
+            decode(&json).map_err(|_| locate_error!(integrity(), "delivery.journal.manifest_decodes"))?;
+        manifest.validate().map_err(|invalid| integrity().with_diagnostic_from(&invalid))?;
         if manifest.contract != self.contract || manifest.range_id != id {
-            return Err(locate_error!(integrity()));
+            return Err(locate_error!(integrity(), "delivery.journal.manifest_matches"));
         }
         Ok(PendingRange {
             manifest: Arc::new(manifest),
             manifest_digest: sha,
             manifest_bytes: json.len(),
             directory: directory.into(),
-            state: decode(&state)?,
+            state: decode(&state).map_err(|_| locate_error!(integrity(), "delivery.journal.state_decodes"))?,
             version,
         })
+    }
+    /// Takes a range off the list that can't be loaded. Whatever is still readable of its state stays.
+    fn set_aside(&self, id: &str, error: &culprit_model::Error) -> Result<()> {
+        let saved: rusqlite::Result<String> =
+            self.connection.query_row("SELECT state FROM deliveries WHERE id=?1", [id], |row| row.get(0));
+        let state = State {
+            phase: DeliveryPhase::Quarantined,
+            retry_at_ms: 0,
+            problem: Some(DeliveryProblem::Integrity),
+            quarantine_rule: quarantine::code_rule(error),
+            ..saved.ok().and_then(|saved| decode(&saved).ok()).unwrap_or_default()
+        };
+        self.connection
+            .execute(
+                "UPDATE deliveries SET state=?1,phase=json_extract(?1,'$.phase'),version=version+1 WHERE id=?2",
+                params![encode(&state)?, id],
+            )
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        Ok(())
     }
     fn save(&mut self, id: &str, state: &State, version: i64) -> Result<i64> {
         let next_version =
@@ -375,7 +433,8 @@ impl Journal {
             .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows =
             statement.query([]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-        let mut result = DeliveryBacklog::default();
+        let mut result =
+            DeliveryBacklog { oldest_pending_collection_ms: self.without_room_ms, ..DeliveryBacklog::default() };
         while let Some(row) =
             rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
         {
@@ -422,7 +481,7 @@ impl Journal {
                 quarantine::read_rule(row.get_ref(4)?),
                 row.get::<_, String>(5)?,
             )),
-        ).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+        ).optional().map_err(|journal_error| unreadable(&journal_error))?;
         let (phase, attempt, retry, problem, quarantine_rule, times) =
             row.ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         let decode_enum = |text: String| serde_json::Value::String(text);
@@ -504,28 +563,46 @@ impl Journal {
         Ok((ids, next))
     }
     /// The newest half first, then those that have waited longest since they were due. So neither a cold backlog nor a
-    /// steady stream of new ranges holds up the other, and a range that isn't due takes nobody's place.
-    fn due(&self, now: i64, limit: u32) -> Result<Vec<DeliveryEntry>> {
+    /// steady stream of new ranges holds up the other, and a range that isn't due takes nobody's place. A range that is
+    /// `held` already has one.
+    fn due(&self, now: i64, limit: u32, held: &[String]) -> Result<Vec<DueRange>> {
         if limit == 0 || limit > 128 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        let mut entries: Vec<DeliveryEntry> = Vec::new();
-        for (query, rows) in [(NEWEST_DUE_QUERY, limit / 2), (LONGEST_DUE_QUERY, limit)] {
+        let mut due: Vec<DueRange> = Vec::new();
+        for (query, until) in [(NEWEST_DUE_QUERY, limit / 2), (LONGEST_DUE_QUERY, limit)] {
             let mut statement = self
                 .connection
                 .prepare_cached(query)
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            let ids = statement
-                .query_map([now, i64::from(rows)], |row| row.get::<_, String>(0))
+            let rows = statement
+                .query_map([now, i64::from(until) + held.len() as i64], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+                })
                 .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-            for id in ids {
-                let id = id.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
-                if entries.len() < limit as usize && entries.iter().all(|entry| entry.range_id != id) {
-                    entries.push(self.entry(&id)?);
+            for row in rows {
+                let (id, manifest_bytes, due_at_ms) =
+                    row.map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+                if due.len() < until as usize
+                    && !held.contains(&id)
+                    && due.iter().all(|range| range.entry.range_id != id)
+                {
+                    let entry = match self.entry(&id) {
+                        // Only its ID is certain. The others don't wait for it, and its own step sets it aside.
+                        Err(error)
+                            if error.detail
+                                == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Integrity)) =>
+                        {
+                            unread(&id, DeliveryPhase::Committed)
+                        }
+                        entry => entry?,
+                    };
+                    let manifest_bytes = u64::try_from(manifest_bytes).unwrap_or(MAX_MANIFEST_BYTES as u64);
+                    due.push(DueRange { entry, due_at_ms, manifest_bytes });
                 }
             }
         }
-        Ok(entries)
+        Ok(due)
     }
 }
 /// Runtime journal I/O is serialized on an owned blocking worker. Retiring an async caller cannot release the
@@ -627,6 +704,24 @@ impl DeliveryJournal {
             })
             .await
     }
+    /// Nobody could deliver a range that can't be loaded, and it would stay due. So it is quarantined with the rule
+    /// that it breaks.
+    pub(super) async fn load_or_set_aside<D: RangeDomain>(&self, id: &str) -> Result<PendingRange<D>> {
+        self.state
+            .run(|| {
+                let id = id.to_owned();
+                move |journal| {
+                    let loaded = journal.load::<D>(&id);
+                    if let Err(error) = &loaded
+                        && !super::worker::fatal(error)
+                    {
+                        journal.set_aside(&id, error)?;
+                    }
+                    loaded
+                }
+            })
+            .await
+    }
     pub async fn status(&self, id: &str) -> Result<DeliveryEntry> {
         self.state
             .run(|| {
@@ -638,8 +733,8 @@ impl DeliveryJournal {
 
     /// Scheduling uses only the small mutable row. The driver still verifies
     /// the complete immutable manifest and deadline before each operation.
-    pub(super) async fn due(&self, now: i64, limit: u32) -> Result<Vec<DeliveryEntry>> {
-        self.state.run(|| move |journal| journal.due(now, limit)).await
+    pub(super) async fn due(&self, now: i64, limit: u32, held: Vec<String>) -> Result<Vec<DueRange>> {
+        self.state.run(|| move |journal| journal.due(now, limit, &held)).await
     }
     pub async fn compact_retired(&self, limit: u32) -> Result<()> {
         if limit == 0 || limit > 128 {
@@ -687,6 +782,11 @@ fn own(root: &Path) -> Result<durable_fs::FileLock> {
     })
 }
 
+fn collected_ms<D: RangeDomain>(manifest: &RangeManifest<D>) -> Result<i64> {
+    let collected = culprit_model::parse_utc_instant(&manifest.collected_until);
+    Ok(collected.map_err(|_| locate_error!(integrity()))?.timestamp_millis())
+}
+
 fn configure(connection: &Connection) -> Result<()> {
     const JOURNAL_SIZE_LIMIT: i64 = 2 * 1024 * 1024;
     crate::journal_open::configure_wal(
@@ -723,6 +823,10 @@ mod health_tests {
         let error = journal.restore(&committed[1], HydrationPriority::Historical, 0).unwrap_err();
         assert_eq!(error.detail, Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)));
         journal.restore(&committed[2], HydrationPriority::Current, 0).unwrap();
+        let collected = collected_ms(committed[1].manifest()).unwrap();
+        journal.connection.execute("UPDATE deliveries SET captured_at=?1", [collected + 1]).unwrap();
+        let oldest = journal.backlog().unwrap().oldest_pending_collection_ms;
+        assert_eq!(oldest, Some(collected), "the age includes a range that has no room yet");
         assert_eq!(
             journal.load::<FixtureDomain>(&committed[2].manifest().range_id).unwrap().manifest_digest,
             committed[2].manifest_digest()
@@ -730,6 +834,7 @@ mod health_tests {
         assert!(journal.load::<FixtureDomain>(&committed[1].manifest().range_id).is_err());
         journal.connection.execute("UPDATE delivery_manifests SET bytes=length(CAST(manifest AS BLOB))", []).unwrap();
         journal.restore(&committed[1], HydrationPriority::Historical, 0).unwrap();
+        assert_eq!(journal.without_room_ms, None);
         assert_eq!(
             journal.load::<FixtureDomain>(&committed[1].manifest().range_id).unwrap().state.phase,
             DeliveryPhase::Committed
@@ -761,8 +866,9 @@ mod health_tests {
             (expected.clone(), None),
             "finished work cannot hide the first live range"
         );
-        let due = journal.due(0, 1).unwrap();
-        assert_eq!(due.into_iter().map(|entry| entry.range_id).collect::<Vec<_>>(), expected);
+        let due = journal.due(0, 1, &[]).unwrap();
+        assert_eq!(due.into_iter().map(|range| range.entry.range_id).collect::<Vec<_>>(), expected);
+        assert!(journal.due(0, 1, &expected).unwrap().is_empty(), "a range that is held isn't handed out again");
         assert_eq!(
             backlog.oldest_pending_collection_ms,
             Some(culprit_model::parse_utc_instant(&captures[2].manifest().collected_until).unwrap().timestamp_millis())
@@ -926,8 +1032,8 @@ mod quarantine_tests {
                 )
                 .unwrap();
             journal.connection.execute(
-                "INSERT INTO deliveries(id,directory,state,version,captured_at,phase)
-                 SELECT ?1,directory,json_set(state,'$.quarantine_rule',?2),version,captured_at,phase FROM deliveries WHERE id=?3",
+                "INSERT INTO deliveries(id,directory,state,version,captured_at,phase,manifest_bytes)
+                 SELECT ?1,directory,json_set(state,'$.quarantine_rule',?2),version,captured_at,phase,manifest_bytes FROM deliveries WHERE id=?3",
                 params![id, format!("forged.rule_{index}"), original],
             ).unwrap();
         }

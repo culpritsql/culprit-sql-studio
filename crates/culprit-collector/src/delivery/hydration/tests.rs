@@ -92,9 +92,10 @@ async fn a_range_that_never_reached_delivery_is_found_by_a_scan_and_sent_once() 
         let outbox = ScriptedOutbox::new(&store);
         let warehouse = ScriptedWarehouse::arriving_after(NEVER);
         let mut machine = Machine::new(root.path());
-        // Delivery gets no turn while the archive commits more than the hand-off holds.
+        // The process that committed the other half ended before it told delivery.
         let ranges = captures(1..=100);
-        outbox.finish(ranges.clone());
+        ranges[..50].iter().for_each(|range| store.commit_elsewhere(range));
+        outbox.finish(ranges[50..].to_vec());
         let mut worker = machine.worker(&outbox, &store, &warehouse);
         archive_all(&mut worker, &outbox, 0).await;
         if restart {

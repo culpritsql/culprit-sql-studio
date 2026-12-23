@@ -24,16 +24,23 @@ use culprit_evidence::{
         recovery::*,
     },
 };
-use culprit_model::{CaptureIdentity, Result, error::NamedRule, error_detail::DeliveryProblem, plan::digest};
+use culprit_model::{
+    CaptureIdentity, Result,
+    error::{FailureClass, HttpFailure, NamedRule},
+    error_detail::DeliveryProblem,
+    plan::digest,
+};
 use culprit_protocol::{ArchiveOutbox, ArchivedCapture, CapturedRange, DiagnosticCaptureRef};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     },
+    time::Duration,
 };
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 pub type Manifest = RangeManifest<FixtureDomain>;
@@ -51,6 +58,10 @@ pub fn contract() -> Contract {
 }
 
 pub struct ScriptedStore {
+    /// How long a page of pending ranges is on its way.
+    pub page_takes: Duration,
+    /// Another collector owns the store now.
+    pub replaced: AtomicBool,
     /// How often a manifest was opened.
     pub opened: AtomicUsize,
     id: String,
@@ -65,7 +76,13 @@ struct Saved {
 }
 impl ScriptedStore {
     pub fn new() -> Self {
-        Self { opened: AtomicUsize::new(0), id: digest(b"scripted store"), saved: Mutex::default() }
+        Self {
+            page_takes: Duration::ZERO,
+            replaced: AtomicBool::new(false),
+            opened: AtomicUsize::new(0),
+            id: digest(b"scripted store"),
+            saved: Mutex::default(),
+        }
     }
     pub fn fence(&self) -> Fence {
         Fence::issued(1, "owner".into(), self.id.clone()).unwrap()
@@ -141,9 +158,12 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         unreachable!()
     }
     async fn pending_ranges(&self, cursor: Option<&str>, limit: u32, order: RecoveryOrder) -> Result<PendingPage> {
-        let saved = self.saved.lock().unwrap();
-        let (range_ids, next_cursor) = saved.pending.page(cursor, limit, &self.id, saved.order, order)?;
-        Ok(PendingPage { range_ids, next_cursor })
+        let page = {
+            let saved = self.saved.lock().unwrap();
+            saved.pending.page(cursor, limit, &self.id, saved.order, order)?
+        };
+        pause(self.page_takes).await;
+        Ok(PendingPage { range_ids: page.0, next_cursor: page.1 })
     }
     async fn pending_diagnostic_inputs(&self, _: Option<&str>, _: u32) -> Result<RecoveryPage<FixtureDomain>> {
         unreachable!()
@@ -152,6 +172,9 @@ impl RecoveryStore<FixtureDomain> for ScriptedStore {
         unreachable!()
     }
     async fn retire(&self, _: &Fence, publication: &PublishedRange) -> Result<()> {
+        if self.replaced.load(Ordering::SeqCst) {
+            return Err(DeliveryProblem::Fenced.error());
+        }
         self.saved.lock().unwrap().pending.retire(&publication.receipt().range_id);
         Ok(())
     }
@@ -209,23 +232,91 @@ impl ArchiveOutbox<Contract, PreparedRange<FixtureDomain>, CommittedRange<Fixtur
     }
 }
 
+/// Nothing at all for a zero pause, so a test that never waits keeps its clock.
+async fn pause(time: Duration) {
+    if !time.is_zero() {
+        tokio::time::sleep(time).await;
+    }
+}
+
 /// Shows rows and markers only `arrival_ms` after they were sent.
 pub struct ScriptedWarehouse {
+    /// Added to the time that the test's clock has moved.
     pub now: AtomicI64,
+    /// How long each call takes, and how long it takes for some ranges.
+    pub call_takes: Duration,
+    pub slow: BTreeMap<String, Duration>,
+    /// Ranges whose calls all fail.
+    pub refused: BTreeSet<String>,
+    /// When it refuses every call as one too many, and how many seconds it asks the caller to wait.
+    pub busy: Option<(std::ops::Range<Duration>, Option<u32>)>,
+    pub refusals: AtomicUsize,
+    started: Instant,
     arrival_ms: i64,
+    calls: Mutex<Calls>,
     sent: Mutex<BTreeMap<String, Vec<i64>>>,
     marked: Mutex<BTreeMap<String, i64>>,
 }
+#[derive(Default)]
+struct Calls {
+    open: BTreeSet<String>,
+    most: usize,
+}
 impl ScriptedWarehouse {
     pub fn arriving_after(arrival_ms: i64) -> Self {
-        Self { now: AtomicI64::new(0), arrival_ms, sent: Mutex::default(), marked: Mutex::default() }
+        Self {
+            now: AtomicI64::new(0),
+            call_takes: Duration::ZERO,
+            slow: BTreeMap::new(),
+            refused: BTreeSet::new(),
+            busy: None,
+            refusals: AtomicUsize::new(0),
+            started: Instant::now(),
+            arrival_ms,
+            calls: Mutex::default(),
+            sent: Mutex::default(),
+            marked: Mutex::default(),
+        }
     }
-    /// Each time this range's rows were sent.
+    /// Each time a transfer of this range's rows began.
     pub fn sent(&self, range_id: &str) -> Vec<i64> {
         self.sent.lock().unwrap().get(range_id).cloned().unwrap_or_default()
     }
+    pub fn most_calls_at_once(&self) -> usize {
+        self.calls.lock().unwrap().most
+    }
+    fn clock(&self) -> i64 {
+        self.now.load(Ordering::SeqCst) + self.started.elapsed().as_millis() as i64
+    }
     fn arrived(&self, sent_at: Option<i64>) -> bool {
-        sent_at.is_some_and(|at| at + self.arrival_ms <= self.now.load(Ordering::SeqCst))
+        sent_at.is_some_and(|at| at + self.arrival_ms <= self.clock())
+    }
+    async fn answer(&self, range_id: &str) -> Result<()> {
+        let _open = Call::open(&self.calls, range_id);
+        pause(self.slow.get(range_id).copied().unwrap_or(self.call_takes)).await;
+        if let Some((_, retry_after_seconds)) =
+            self.busy.as_ref().filter(|(at, _)| at.contains(&self.started.elapsed()))
+        {
+            self.refusals.fetch_add(1, Ordering::SeqCst);
+            let throttled = HttpFailure::Throttled { retry_after_seconds: *retry_after_seconds };
+            return Err(DeliveryProblem::Transport.error().with_class(FailureClass::Http(throttled)));
+        }
+        if self.refused.contains(range_id) { Err(DeliveryProblem::Transport.error()) } else { Ok(()) }
+    }
+}
+/// Ends with the call, also when the call is given up.
+struct Call<'a>(&'a Mutex<Calls>, &'a str);
+impl<'a> Call<'a> {
+    fn open(calls: &'a Mutex<Calls>, range_id: &'a str) -> Self {
+        let mut open = calls.lock().unwrap();
+        assert!(open.open.insert(range_id.into()), "two steps of one range at the same time");
+        open.most = open.most.max(open.open.len());
+        Self(calls, range_id)
+    }
+}
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().open.remove(self.1);
     }
 }
 #[async_trait]
@@ -239,22 +330,26 @@ impl TelemetrySink<FixtureDomain> for ScriptedWarehouse {
         _: &DeliveryAttempt,
         _: &str,
     ) -> Result<Submission> {
-        let now = self.now.load(Ordering::SeqCst);
-        self.sent.lock().unwrap().entry(range.manifest().range_id.clone()).or_default().push(now);
+        let (id, now) = (&range.manifest().range_id, self.clock());
+        self.sent.lock().unwrap().entry(id.clone()).or_default().push(now);
+        self.answer(id).await?;
         Ok(Submission::Accepted)
     }
     async fn receipts(&self, range: &CommittedRange<FixtureDomain>, _: Option<&str>, _: u32) -> Result<ReceiptPage> {
+        self.answer(&range.manifest().range_id).await?;
         let first = self.sent(&range.manifest().range_id).first().copied();
         let rows = if self.arrived(first) { range.manifest().expected_receipts().cloned().collect() } else { vec![] };
         Ok(ReceiptPage { rows, next_cursor: None, complete: true })
     }
     async fn publish(&self, range: &VerifiedRange<FixtureDomain>, _: &DeliveryAttempt) -> Result<Publication> {
         let range = range.committed();
-        let now = self.now.load(Ordering::SeqCst);
+        self.answer(&range.manifest().range_id).await?;
+        let now = self.clock();
         self.marked.lock().unwrap().entry(range.manifest().range_id.clone()).or_insert(now);
         Ok(Publication { range_id: range.manifest().range_id.clone(), manifest_digest: range.manifest_digest().into() })
     }
     async fn publication_visible(&self, publication: &Publication, _: &CommittedRange<FixtureDomain>) -> Result<bool> {
+        self.answer(&publication.range_id).await?;
         let marked = self.marked.lock().unwrap().get(&publication.range_id).copied();
         Ok(self.arrived(marked))
     }
@@ -267,16 +362,19 @@ pub const NEVER: i64 = i64::MAX / 2;
 pub struct Machine {
     archive: DeliveryJournal,
     pub analytical: DeliveryJournal,
+    pub policy: DeliveryPolicy,
 }
 impl Machine {
     pub fn new(root: &Path) -> Self {
         let create = |name| DeliveryJournal::create(&root.join(name), contract()).unwrap();
-        Self { archive: create("archive"), analytical: create("analytical") }
+        let policy = DeliveryPolicy { visibility_timeout_ms: Some(360_000), ..Default::default() };
+        Self { archive: create("archive"), analytical: create("analytical"), policy }
     }
     pub fn restarted(self, root: &Path) -> Self {
+        let policy = self.policy;
         drop(self);
         let open = |name| DeliveryJournal::open(&root.join(name), contract()).unwrap();
-        Self { archive: open("archive"), analytical: open("analytical") }
+        Self { archive: open("archive"), analytical: open("analytical"), policy }
     }
     /// Commits these ranges and puts them in delivery's queue, as an earlier hour would have done.
     pub async fn holds(&self, store: &ScriptedStore, ranges: &[Manifest]) {
@@ -304,7 +402,7 @@ impl Machine {
             warehouse,
             store.fence(),
             contract(),
-            DeliveryPolicy { visibility_timeout_ms: Some(360_000), ..Default::default() },
+            self.policy,
         )
         .unwrap()
     }

@@ -1,7 +1,7 @@
 //! Current observations and cold history have independent, bounded metadata admission.
 //!
-//! The archive hands each range over as it commits it, so new evidence never waits for a scan. The scans find
-//! what was committed before this process started, and what the hand-off had no room for.
+//! The archive admits each range as it commits it, so new evidence never waits for a scan. The scans find what was
+//! committed before this process started, and what the journal had no room for.
 use super::driver::DeliveryPolicy;
 use super::journal::DeliveryJournal;
 use super::journal::HydrationPriority;
@@ -12,58 +12,42 @@ use culprit_evidence::delivery::recovery::RecoveryOrder;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_protocol::RangeDomain;
-use tokio::sync::mpsc;
 
 const DISCOVERY_INTERVAL_MS: i64 = 60_000;
 const DISCOVERY_PAGE: u32 = 128;
-/// Manifests held in memory while delivery is busy. More than that waits for the scan.
-const MAX_COMMITTED_RANGES: usize = 64;
+const COMPACTED_A_TURN: u32 = 32;
 
-pub(super) struct Hydration<D: RangeDomain + PartialEq> {
-    committed: mpsc::Receiver<CommittedRange<D>>,
+pub(super) struct Scans<'a, D: RangeDomain + PartialEq> {
+    journal: &'a DeliveryJournal,
+    store: &'a dyn RecoveryStore<D>,
+    policy: DeliveryPolicy,
     current: Lane<D>,
     historical: Lane<D>,
 }
-impl<D: RangeDomain + PartialEq> Hydration<D> {
-    /// The archive's end of the hand-off never waits, because a slow warehouse must not hold up the archive.
-    pub fn new() -> (mpsc::Sender<CommittedRange<D>>, Self) {
-        let (archived, committed) = mpsc::channel(MAX_COMMITTED_RANGES);
-        let hydration = Self {
-            committed,
+impl<'a, D: RangeDomain + PartialEq> Scans<'a, D> {
+    pub fn new(journal: &'a DeliveryJournal, store: &'a dyn RecoveryStore<D>, policy: DeliveryPolicy) -> Self {
+        Self {
+            journal,
+            store,
+            policy,
             current: Lane::new(RecoveryOrder::NewestFirst, HydrationPriority::Current),
             historical: Lane::new(RecoveryOrder::OldestFirst, HydrationPriority::Historical),
-        };
-        (archived, hydration)
+        }
     }
-    pub async fn step(
-        &mut self,
-        journal: &DeliveryJournal,
-        store: &dyn RecoveryStore<D>,
-        policy: DeliveryPolicy,
-        now: i64,
-    ) -> Result<()> {
-        self.take_committed(journal, now).await?;
-        let current = self.current.step(journal, store, policy, now).await;
+    pub async fn step(&mut self, now: i64) -> Result<()> {
+        self.journal.bind_store(self.store.id()).await?;
+        // Only here, before a page is read: a range that this forgets is no longer on any page that follows, so it
+        // can't be taken for one that delivery never had.
+        self.journal.compact_retired(COMPACTED_A_TURN).await?;
+        let current = self.current.step(self.journal, self.store, self.policy, now).await;
         if current.as_ref().err().is_some_and(fatal) {
             return current;
         }
-        let historical = self.historical.step(journal, store, policy, now).await;
+        let historical = self.historical.step(self.journal, self.store, self.policy, now).await;
         if historical.as_ref().err().is_some_and(fatal) {
             return historical;
         }
         current.and(historical)
-    }
-    async fn take_committed(&mut self, journal: &DeliveryJournal, now: i64) -> Result<()> {
-        while let Ok(range) = self.committed.try_recv() {
-            match journal.restore(&range, HydrationPriority::Current, now).await {
-                Ok(()) => (),
-                // The store still lists this range as pending, so a scan admits it once there is room.
-                Err(error) if error.detail == Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(())
     }
 }
 /// Admits one unknown range a turn. A page is read again until delivery holds all of it, because a range that was

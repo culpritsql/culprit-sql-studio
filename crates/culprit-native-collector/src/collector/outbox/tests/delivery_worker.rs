@@ -337,32 +337,27 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
         Some(chrono::DateTime::parse_from_rfc3339(first.finished_at.as_ref().unwrap()).unwrap().timestamp_millis())
     );
     let second = outbox.reserve("fixture", &request()).await.unwrap();
-    // The failed transport schedules its next turn after elapsed I/O plus backoff.
-    // Before then the worker must report the unchanged range without dispatching it.
+    // The failed transport schedules its next turn after elapsed I/O plus backoff, and nothing is sent before it.
     let mut errors = 0;
-    for _ in 0..2 {
-        let mut due = None;
+    for _ in 0..12 {
         worker
             .work_once(now, &tokio_util::sync::CancellationToken::new(), |before, result| {
                 let before = before.expect("a pending range owns the destination attempt");
                 assert_eq!(before.range_id, first_id);
-                let retry_at = before.retry_at_ms.parse::<i64>().unwrap();
-                if retry_at > now {
-                    assert_eq!(&result.unwrap(), before);
-                    due = Some(retry_at);
-                } else {
-                    assert_eq!(
-                        result.unwrap_err().detail,
-                        Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
-                    );
-                    errors += 1;
-                }
+                assert!(before.retry_at_ms.parse::<i64>().unwrap() <= now);
+                assert_eq!(
+                    result.unwrap_err().detail,
+                    Some(culprit_model::ErrorDetail::Delivery(DeliveryProblem::Transport))
+                );
+                errors += 1;
                 Ok(())
             })
             .await
             .unwrap();
-        let Some(retry_at) = due else { break };
-        now = retry_at;
+        if errors > 0 {
+            break;
+        }
+        now += 1_000;
     }
     assert_eq!(errors, 1);
     let mut second = second;
@@ -379,7 +374,7 @@ async fn destination_outage_does_not_prevent_remote_commit_eviction_or_more_sour
     assert_eq!(store.recover(None, 50).await.unwrap().ranges.len(), 2);
     sink.available.store(true, Ordering::Release);
     for _ in 0..60 {
-        let mut next = now + 1;
+        let mut next = now + 1_000;
         worker
             .work_once(now, &tokio_util::sync::CancellationToken::new(), |_, result| {
                 let status = result.unwrap();
