@@ -279,6 +279,9 @@ fn render<Request: PageWaitRequest>(
             context = MessageValue::Digits(task.execution_context_id.to_string())
         ));
     }
+    if observation.task_wait.is_none() && observation.request.was_between_statements() {
+        details.push(message!("view.page_waits.no_statement"));
+    }
     if let Some(target) = &observation.target {
         details.push(Message::catalog(kind_message(target.kind), &[]));
         if let Investigation::MemoryLeaf(position) = case.investigation {

@@ -1882,6 +1882,7 @@
   "ui.page_waits.recheck.request.changed": "Request/statement changed",
   "ui.page_waits.recheck.request.missing": "Request no longer visible",
   "ui.page_waits.recheck.request.same": "Same statement",
+  "ui.page_waits.recheck.request.same_without_statement": "Same request, still no active statement",
   "ui.page_waits.recheck.request.unverified": "Request identity unverified",
   "ui.page_waits.recheck.wait": "Original wait resource",
   "ui.page_waits.recheck.wait.different": "Different wait observed",

@@ -563,6 +563,10 @@ focused captures, through the scan's pure view. It distinguishes
 memory-page contention from page I/O and references the original request and wait resource. Page mapping and
 request rechecks are independent: checked current page metadata can remain after an original wait or request ends.
 Before/after clocks distinguish a matching statement, a changed request and a wait that is no longer observed.
+SQL Server can show a request as `AWAITING COMMAND`, without an active statement, while it still waits for a page.
+Its wait is followed up like any other. The rechecks compare its login, request and start time, and it stays the
+same request only while it still has no statement. The report says that there is no SQL to show. When SQL Server
+named no session as the holder, the report says that too and offers no current session instead.
 Statement links require matching statement checks and trusted source context; plan links require matching native
 plans too. Unresolved context outside the database remains unowned. Equal page metadata does not establish
 continuous physical identity, a latch holder or an exact causal share. Parallel workers keep separate capture-local

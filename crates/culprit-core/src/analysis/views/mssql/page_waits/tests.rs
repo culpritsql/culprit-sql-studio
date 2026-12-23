@@ -25,6 +25,7 @@ use culprit_mssql_portable::reports::focus::FocusSourceState;
 use culprit_mssql_portable::reports::page_waits::PageWaitBlockingIssue;
 use culprit_protocol::{
     ActivityPopulation, ActivitySnapshotDescription, ActivityWaitOwner, DiagnosticEvidenceRef, SourcePartition,
+    UnknownWaitOwner,
 };
 
 fn source(state: SourceState) -> SourceOutcome {
@@ -288,6 +289,7 @@ fn authenticated_original_frame_exposes_all_mars_commands_as_historical_session_
     assert_eq!(entry.blocking.contexts[0].command.as_deref(), Some("INSERT"));
     assert_eq!(entry.blocking.contexts[1].command.as_deref(), Some("SELECT"));
     assert!(entry.explanation.contains(&t!("view.page_waits.blocking.historical")));
+    assert!(!entry.explanation.contains(&t!("view.page_waits.no_statement")));
     assert!(entry.explanation.contains(&t!("view.page_waits.blocking.multiple_requests")));
     let encoded = serde_json::to_string(&report).unwrap();
     for raw in ["private owner SQL", "secret=8821", "9007199254740993", "private-app-label", "SELECT payload"] {
@@ -295,6 +297,34 @@ fn authenticated_original_frame_exposes_all_mars_commands_as_historical_session_
     }
     assert_eq!(entry.blocking.basis.as_ref().unwrap().waiter.evidence.as_ref(), Some(&original.original.parent));
     assert_eq!(report.source_state, Some(SourceState::Partial));
+}
+
+#[test]
+fn a_followed_page_wait_between_commands_says_that_it_has_no_sql_and_that_no_holder_was_named() {
+    let mut page: PageWaitObservation = observation("61", WaitResourceKind::MemoryPage);
+    page.statement_identity = None;
+    page.request.command = Some("AWAITING COMMAND".into());
+    page.request.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing };
+    let mut original = OriginalFrame::new(&mut page);
+    let unnamed = vec![ActivityWaitOwner::Unknown { native_id: "-5".into(), reason: UnknownWaitOwner::UntrackedLatch }];
+    page.request.wait.as_mut().unwrap().owners = unnamed.clone();
+    original.rows[0].wait.as_mut().unwrap().owners = unnamed;
+    original.rebind();
+    let frame = ActivityFrameEvidence::new(&original.source, &original.borrowed(), true).unwrap();
+    let page_source = original.page_source(&page);
+    let report = explain(
+        &[&page],
+        Some(&source(SourceState::Partial)),
+        Some(PageWaitActivityEvidence::Focused { source: &page_source, original: &original.original, frame: &frame }),
+        crate::analysis::test_access(&culprit_portable_roster::engine_ids::MSSQL),
+    )
+    .unwrap();
+    let entry = &report.entries[0];
+    assert!(entry.explanation.contains(&t!("view.page_waits.no_statement")));
+    assert!(entry.explanation.contains(&t!("view.page_waits.blocking.owner_unavailable")));
+    assert_eq!(entry.blocking.issues, [PageWaitBlockingIssue::WaitOwnerUnavailable]);
+    assert!(entry.blocking.contexts.is_empty(), "the sessions of the same poll are not offered instead");
+    assert!(entry.explanation.contains("app.orders"), "the page itself was read");
 }
 
 #[test]
