@@ -3,6 +3,7 @@
 
 use super::shard::{Reads, Samples, Shard, schedule};
 use super::*;
+use culprit_core::evidence::RangeManifest;
 use culprit_native_collector::collector::delivery::recovery::RecoveryStore as _;
 use culprit_protocol::DiagnosisRefusal;
 use tokio::time::Instant;
@@ -12,6 +13,7 @@ const DATABASES: [(&str, &str); 2] = [(LOST, "west"), ("other", "north")];
 /// Three or four samples of each database.
 const A_WHILE: Duration = Duration::from_secs(200);
 
+/// Every database has an incident.
 async fn shard() -> Shard<Samples> {
     let reads = Reads::recorded();
     let activity = schedule("activity", 60, ScheduledCollection::Activity { policy: ActivityPolicy::default() });
@@ -20,6 +22,11 @@ async fn shard() -> Shard<Samples> {
 }
 
 impl Shard<Samples> {
+    async fn first_sample(&self) -> RangeManifest {
+        let first = self.log.taken.lock().unwrap()[LOST][0].1.clone();
+        self.archived().await.into_iter().find(|range| range.capture.observation_id == first).unwrap()
+    }
+
     /// Both databases are polled on time for a while.
     async fn goes_on(&self) {
         let start = Instant::now();
@@ -44,6 +51,7 @@ impl Shard<Samples> {
             assert!(diagnoses.last().unwrap().records > 0, "{database} has an open incident");
         }
         assert_eq!(*self.log.refused.lock().unwrap(), reported);
+        assert!(self.log.quarantined.lock().unwrap().is_empty(), "the archive still has every sample");
     }
 }
 
@@ -53,8 +61,7 @@ async fn the_lost_first_sample_of_an_open_incident_stops_no_database_before_or_a
     for (rows, damaged) in [(false, false), (false, true), (true, false), (true, true)] {
         let shard = shard().await;
         shard.during(shard.goes_on()).await;
-        let first = shard.log.taken.lock().unwrap()[LOST][0].1.clone();
-        let sample = shard.archived().await.into_iter().find(|range| range.capture.observation_id == first).unwrap();
+        let sample = shard.first_sample().await;
         let manifest = format!("manifests/{}.json", sample.digest().unwrap());
         shard.archive.lose(if rows { &sample.batches[0].object } else { &manifest }, damaged);
 

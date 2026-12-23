@@ -369,6 +369,15 @@ impl ServiceReporter for Reporter<'_> {
         });
         Ok(())
     }
+    fn capture_quarantined(&self, observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> Result<()> {
+        if self.out.format() == Format::Json {
+            return self.out.event(serde_json::json!({
+                "kind":"capture-quarantined","observation_id":observation,"rule":rule
+            }));
+        }
+        self.out.warning(&culprit_model::t!("outbox.only_copy", observation = observation, rule = rule_text(rule)));
+        Ok(())
+    }
     fn archive(&self, outage: Option<ArchiveOutage>) -> Result<()> {
         if self.out.format() == Format::Json {
             return self.out.event(match outage {
@@ -690,6 +699,30 @@ mod tests {
         assert_eq!(records[1], serde_json::json!({"kind":"outbox-unconfirmed","captures":2}));
         let text = unconfirmed_text(2);
         assert!(text.contains(": 2.") && text.contains("`culprit collect admission acknowledge OBSERVATION"), "{text}");
+    }
+
+    #[test]
+    fn a_capture_that_only_the_queue_has_is_named_with_what_to_do() {
+        use super::*;
+        let rule = culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy");
+        let rule = rule.diagnostic().and_then(culprit_model::error::ErrorDiagnostic::code_rule);
+        let output = tempfile::tempfile().unwrap();
+        let out = Out::plain(Format::Json, Some(output.try_clone().unwrap()));
+        Reporter::new(&out).capture_quarantined("sample", rule.as_ref()).unwrap();
+        let expected = serde_json::json!({
+            "kind":"capture-quarantined","observation_id":"sample","rule":"delivery.archive.only_copy"
+        });
+        assert_eq!(read_events(output), [expected]);
+
+        let mut discarded = DiscardedQuarantine {
+            observation_id: "sample".into(),
+            quarantine_rule: rule,
+            quarantined_at: Some("2026-01-01T00:00:00Z".into()),
+        };
+        let refused = crate::outbox_cmd::discard_refusal(&discarded);
+        assert!(refused.contains("--quarantined") && refused.contains("copy `captures/sample`"), "{refused}");
+        discarded.quarantine_rule = None;
+        assert!(!crate::outbox_cmd::discard_refusal(&discarded).contains("captures/sample"));
     }
 
     #[test]

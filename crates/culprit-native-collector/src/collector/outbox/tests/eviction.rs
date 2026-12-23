@@ -158,6 +158,16 @@ pub(super) async fn capture_activity(
 
 #[tokio::test]
 async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_archive_queue() {
+    retire_a_released_baseline(false).await;
+}
+
+#[tokio::test]
+async fn a_capture_that_the_archive_lost_stays_for_an_operator_and_the_next_ones_leave() {
+    retire_a_released_baseline(true).await;
+}
+
+/// Its diagnosis held the baseline until the archive had that too.
+async fn retire_a_released_baseline(lost: bool) {
     use crate::collector::delivery::{
         file_sink::FileTelemetrySink,
         journal::DeliveryJournal,
@@ -204,10 +214,26 @@ async fn a_pinned_baseline_retires_after_its_successor_even_with_a_continuous_ar
         Default::default(),
     )
     .unwrap();
-    worker.work_once(0, &tokio_util::sync::CancellationToken::new(), |_, result| result.map(|_| ())).await.unwrap();
-    assert_eq!(delivery.eviction_candidate(&first.capture.observation_id).await.unwrap(), None);
-    assert!(delivery.next_archive().await.unwrap().is_some());
-    assert_eq!(outbox.status(50, None).await.unwrap().captures, 2);
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    if !lost {
+        worker.work_once(0, &cancellation, |_, result| result.map(|_| ())).await.unwrap();
+        assert_eq!(delivery.eviction_candidate(&first.capture.observation_id).await.unwrap(), None);
+        assert!(delivery.next_archive().await.unwrap().is_some());
+        assert_eq!(outbox.status(50, None).await.unwrap().captures, 2);
+        return;
+    }
+    let manifest = format!("recovery/manifests/{}.json", native.manifest_digest());
+    std::fs::remove_file(root.path().join(manifest)).unwrap();
+    for _ in 0..20 {
+        // The delivery to the warehouse can't read the lost range either.
+        worker.work_once(0, &cancellation, |_, _| Ok(())).await.unwrap();
+    }
+    let left = outbox.status(50, None).await.unwrap().entries;
+    let left = left.iter().map(|entry| (&entry.capture.observation_id, entry.state)).collect::<Vec<_>>();
+    assert_eq!(left, [(&first.capture.observation_id, OutboxCaptureState::Quarantined)]);
+    let told = delivery.take_quarantined();
+    let told = told.iter().map(|(id, rule)| (id, rule.as_ref().unwrap().as_str())).collect::<Vec<_>>();
+    assert_eq!(told, [(&first.capture.observation_id, ONLY_COPY)], "once, although it stays");
 }
 
 #[tokio::test]

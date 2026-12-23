@@ -1,6 +1,7 @@
 use crate::output::{Format, Out};
 use clap::Subcommand;
 use culprit_model::error::Result;
+use culprit_native_collector::collector::delivery::recovery::ONLY_COPY;
 use culprit_native_collector::collector::{fleet::settle_outbox, outbox::Outbox};
 use culprit_protocol::{DiscardedQuarantine, OutboxCaptureState, OutboxLimits, OutboxRecovery, QuarantineCounts};
 use culprit_workspace::Workspace;
@@ -117,12 +118,7 @@ pub(crate) async fn run(
                     quarantined_at: entry.quarantined_at,
                 };
                 if !quarantined {
-                    return Err(culprit_model::error::Error::invalid(t!(
-                        "outbox.cli.discard_refused",
-                        observation = given_up.observation_id,
-                        since = given_up.quarantined_at.unwrap_or_default(),
-                        rule = rule_text(given_up.quarantine_rule.as_ref())
-                    )));
+                    return Err(culprit_model::error::Error::invalid(discard_refusal(&given_up)));
                 }
                 outbox.discard_quarantined(&given_up.observation_id).await?;
                 let mut value = encode(&given_up)?;
@@ -154,6 +150,22 @@ pub(crate) fn rule_text(rule: Option<&culprit_model::error::NamedRule>) -> Strin
 
 pub(crate) fn capture_quarantine_line(observation: &str, rule: Option<&culprit_model::error::NamedRule>) -> String {
     culprit_model::t!("collector.quarantine.capture", observation = observation, rule = rule_text(rule))
+}
+
+/// Nothing is deleted before somebody has read this.
+pub(crate) fn discard_refusal(quarantined: &DiscardedQuarantine) -> String {
+    let observation = &quarantined.observation_id;
+    let mut text = culprit_model::t!(
+        "outbox.cli.discard_refused",
+        observation = observation,
+        since = quarantined.quarantined_at.as_deref().unwrap_or_default(),
+        rule = rule_text(quarantined.quarantine_rule.as_ref())
+    );
+    if quarantined.quarantine_rule.as_ref().is_some_and(|rule| rule.as_str() == ONLY_COPY) {
+        text.push(' ');
+        text.push_str(&culprit_model::t!("outbox.cli.discard_only_copy", observation = observation));
+    }
+    text
 }
 
 pub(crate) fn discarded_line(discarded: &DiscardedQuarantine) -> String {

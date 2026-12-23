@@ -26,6 +26,7 @@ use std::{path::Path, sync::Arc};
 type StaleSlot = tokio::sync::watch::Sender<Option<(String, Option<culprit_model::error::NamedRule>)>>;
 
 /// How many samples ended without findings, by connection and reason. The rules in our code bound the reasons.
+type QuarantinedCapture = (String, Option<culprit_model::error::NamedRule>);
 pub(crate) type RefusedDiagnoses = std::collections::BTreeMap<(String, culprit_protocol::DiagnosisRefusal), u64>;
 
 pub struct Outbox {
@@ -35,6 +36,7 @@ pub struct Outbox {
     room: Room,
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
 }
 /// Delivery can inspect and prepare sealed captures while the source runner owns the capture interface.
 /// Every handle retains the same filesystem owner and serialized journal access.
@@ -46,6 +48,7 @@ pub struct OutboxDelivery {
     room: Room,
     stale_input: StaleSlot,
     refused_diagnoses: tokio::sync::watch::Sender<RefusedDiagnoses>,
+    quarantined: tokio::sync::watch::Sender<Vec<QuarantinedCapture>>,
 }
 /// A host may fence publication with the authority captured before the source was read.
 pub trait CapturePublication: Send + 'static {
@@ -128,6 +131,7 @@ impl Outbox {
             room: Room::default(),
             stale_input: StaleSlot::new(None),
             refused_diagnoses: Default::default(),
+            quarantined: Default::default(),
         }
     }
     /// Room freed after this call wakes the receiver, so take it before trying.
@@ -179,6 +183,7 @@ impl Outbox {
             room: self.room.clone(),
             stale_input: self.stale_input.clone(),
             refused_diagnoses: self.refused_diagnoses.clone(),
+            quarantined: self.quarantined.clone(),
         }
     }
     pub(crate) async fn inspect_with_metadata(path: &Path, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
@@ -426,6 +431,10 @@ impl OutboxDelivery {
     pub(crate) fn refusal(&self) -> Option<Error> {
         self.room.refusal()
     }
+    /// The captures that the archive couldn't take or has lost since the last call.
+    pub(crate) fn take_quarantined(&self) -> Vec<QuarantinedCapture> {
+        self.quarantined.send_replace(Vec::new())
+    }
     pub(crate) fn refused_diagnoses(&self) -> RefusedDiagnoses {
         self.refused_diagnoses.borrow().clone()
     }
@@ -463,12 +472,17 @@ impl OutboxDelivery {
         id: &str,
         rule: Option<culprit_model::error::NamedRule>,
     ) -> Result<()> {
-        self.files
+        let quarantined = self
+            .files
             .run(|| {
-                let id = id.to_owned();
+                let (id, rule) = (id.to_owned(), rule.clone());
                 move |files| files.quarantine_archive(&id, rule.as_ref())
             })
-            .await
+            .await?;
+        if quarantined {
+            self.quarantined.send_modify(|captures| captures.push((id.to_owned(), rule)));
+        }
+        Ok(())
     }
     pub fn recovery_store_id(&self) -> Option<&str> {
         self.recovery_store_id.as_deref()

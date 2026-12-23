@@ -4,7 +4,7 @@ use super::archive_driver::{ArchiveProgress, ArchiveStep};
 use super::driver::DeliveryPolicy;
 use super::evidence::PreparedRange;
 use super::journal::DeliveryJournal;
-use super::recovery::RecoveryStore;
+use super::recovery::{RecoveryStore, is_lost};
 use super::worker::Report;
 use super::worker::fatal;
 use culprit_evidence::delivery::contract::Contract;
@@ -12,7 +12,7 @@ use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use culprit_protocol::RangeDomain;
-use culprit_protocol::{ArchiveOutbox, DeliveryEntry, DeliveryPhase};
+use culprit_protocol::{ArchiveOutbox, ArchivedCapture, DeliveryEntry, DeliveryPhase};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 pub(super) struct ArchiveWorker<'a, D: RangeDomain + PartialEq> {
@@ -111,6 +111,20 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
     }
     async fn retire_one(&self) -> Result<bool> {
         let Some(capture) = self.outbox.next_eviction().await? else { return Ok(false) };
+        match self.archived_copy(&capture).await {
+            Ok(range) => self.outbox.evict(&range).await,
+            // It stays for an operator. The next captures don't wait for it.
+            Err(error) if is_lost(&error) => {
+                let only_copy =
+                    culprit_model::locate_error!(DeliveryProblem::Integrity.error(), "delivery.archive.only_copy");
+                let rule = crate::quarantine::code_rule(&only_copy);
+                self.outbox.quarantine_archive(&capture.observation_id, rule).await?;
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    async fn archived_copy(&self, capture: &ArchivedCapture) -> Result<CommittedRange<D>> {
         let range = culprit_evidence::delivery::recovery::reopen(self.store, &capture.range_id).await?;
         if range.manifest().capture.observation_id != capture.observation_id
             || range.manifest_digest() != capture.manifest_sha256
@@ -120,6 +134,6 @@ impl<D: RangeDomain + PartialEq> ArchiveWorker<'_, D> {
                 "delivery.archive.retirement_receipt"
             ));
         }
-        self.outbox.evict(&range).await
+        Ok(range)
     }
 }

@@ -1,7 +1,7 @@
 //! Reporting durable and live collection outcomes without opening a native source.
 use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use culprit_model::t;
-use culprit_model::{Error, Result};
+use culprit_model::{Error, Result, error::NamedRule};
 use culprit_protocol::lost_read::{EndUnknown, ReadEnd};
 use culprit_protocol::{
     DeliveryBacklog, DeliveryEntry, DiagnosisRefusal, DiscardedQuarantine, FleetCollectionEvent, FleetScheduleRetry,
@@ -46,6 +46,10 @@ pub trait ServiceReporter: Sync {
     }
     /// Samples of this connection stay in the archive but have no findings.
     fn diagnosis_refused(&self, _connection: &str, _refusal: &DiagnosisRefusal, _samples: u64) -> Result<()> {
+        Ok(())
+    }
+    /// The archive has no usable copy of this capture, so it stays in the queue until an operator discards it.
+    fn capture_quarantined(&self, _observation: &str, _rule: Option<&NamedRule>) -> Result<()> {
         Ok(())
     }
     /// The archive doesn't answer, or answers again.

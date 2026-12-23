@@ -2457,6 +2457,12 @@ most for each of them. `culprit_collector_diagnosis_refused_total{connection,rea
   before still accepts later diagnoses that carry it on unchanged. It accepts nothing new that refers to it.
 - Any other reason is the rule that the sample broke.
 
+The outbox keeps some samples for as long as their incident lasts. If the archive has lost such a sample by the time it
+could leave, the outbox has the only copy. It stays there as a quarantined capture with the rule
+`delivery.archive.only_copy`. The event `capture-quarantined` names it, as it does for a capture that the archive
+couldn't take. `culprit collect outbox discard` deletes it for good, so copy its folder `captures/OBSERVATION` first if
+you need the data. An archive that doesn't answer never leads there.
+
 An uncertain incident from before a server restart or a failover never ends by itself. When the saved state of a
 database is full (4 MiB), the oldest quarter of its uncertain incidents leaves it. They stay uncertain in the archive.
 

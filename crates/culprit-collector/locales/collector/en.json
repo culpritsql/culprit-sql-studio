@@ -82,6 +82,7 @@
   "outbox.journal.unsupported_format": "This Outbox journal uses an unsupported format.",
   "outbox.locked": "Another process owns this telemetry outbox.",
   "outbox.missing_capture": "This capture is not present in the telemetry outbox.",
+  "outbox.only_copy": "The archive has no usable copy of capture {observation} (rule {rule}). The only one is `captures/{observation}` in the telemetry outbox, where it keeps taking up room. Copy this folder if you need its data. To free the room, stop the collector and run `culprit collect outbox discard` for {observation} with `--quarantined`.",
   "outbox.quarantined": "Captures that stay in the telemetry outbox because an integrity check failed: {count}. `culprit collect outbox status` names the rule for each. Stop the collector, then run `culprit collect outbox discard` for each one you can do without.",
   "outbox.recovery_required": "Recover the interrupted telemetry capture before collecting again.",
   "outbox.source_unconfirmed": "Database work from an earlier capture is unconfirmed. Verify it has stopped, then acknowledge source quiescence before collecting again.",

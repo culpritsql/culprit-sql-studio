@@ -138,6 +138,9 @@ impl HealthSources {
             health.outbox(&status)?;
             health.stale_input(self.outbox.stale_input().await?)?;
             refusals.update(observed, self.outbox.refused_diagnoses())?;
+            for (observation, rule) in self.outbox.take_quarantined() {
+                observed.delegate.capture_quarantined(&observation, rule.as_ref())?;
+            }
             health.archive_backlog(self.archive.backlog().await?)?;
             health.backlog(self.analytical.backlog().await?)?;
             tokio::select! {

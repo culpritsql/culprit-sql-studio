@@ -60,12 +60,12 @@ impl Files {
         &mut self,
         id: &str,
         rule: Option<&culprit_model::error::NamedRule>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let capture = match self.journal.capture(id) {
             Ok(capture) => capture,
             // An operator discarded it, and its delivery only noticed the missing files afterwards.
             Err(error) if error.detail == Some(culprit_model::ErrorDetail::Outbox(OutboxProblem::MissingCapture)) => {
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(error),
         };
@@ -73,8 +73,9 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::SourceUnconfirmed)));
         }
         if capture.state == OutboxCaptureState::Quarantined {
-            return Ok(());
+            return Ok(false);
         }
-        self.quarantine_capture(&capture, capture.charged_bytes, rule)
+        self.quarantine_capture(&capture, capture.charged_bytes, rule)?;
+        Ok(true)
     }
 }

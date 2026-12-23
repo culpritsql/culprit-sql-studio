@@ -487,6 +487,7 @@
   "outbox.cli.about": "Manage durable local telemetry captures and replay.",
   "outbox.cli.destination": "Existing local outbox to own this capture; use instead of --output.",
   "outbox.cli.discard": "Discard a failed or quarantined capture that can't leave the outbox.",
+  "outbox.cli.discard_only_copy": "The archive has lost its copy, so this is the only one. If you need its data, copy `captures/{observation}` from the outbox first.",
   "outbox.cli.discard_quarantined": "Confirm that you can do without the data of a quarantined capture.",
   "outbox.cli.discard_refused": "Capture {observation} has been quarantined since {since}. Rule: {rule}. Discarding it deletes its data from this outbox. To do that, run the command again with `--quarantined`.",
   "outbox.cli.discarded": "Discarded capture {observation}.",
