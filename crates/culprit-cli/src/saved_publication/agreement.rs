@@ -137,6 +137,7 @@ impl Published {
             }
             "brief" => Some(json!(self.brief)),
             "total" => Some(json!(self.report["findings"].as_array()?.len())),
+            "queries_total" => Some(json!(snapshot["workload"]["queries"].as_array()?.len())),
             "locked" => {
                 let locked = self.report["locked"].as_array()?;
                 locked.iter().find(|locked| locked["check"]["id"] == printed["check"]["id"]).cloned()

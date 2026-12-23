@@ -434,12 +434,14 @@ pub fn brief(report: &Published<'_>, finding: &Finding) -> Result<String> {
     })
 }
 
-/// The heaviest statements of a published report, with the period they were counted over. A scan without statements says
-/// why in `no_workload`.
+/// The heaviest statements of a published report, with the period they were counted over. `queries_total` says how many
+/// the scan has when these are only some of them. A scan without statements says why in `no_workload`.
 pub fn top_queries(report: &Published<'_>, by: QueryOrder, limit: usize, detail: QueryDetail) -> Result<Value> {
-    let queries = report.snapshot.workload.as_ref().map(|workload| by.ranked(workload, limit)).unwrap_or_default();
+    let ranked = report.snapshot.workload.as_ref().map(|workload| by.ranked(workload, usize::MAX));
+    let queries = ranked.unwrap_or_default();
     let rows = queries.into_iter().map(|entry| query(report, entry, detail)).collect::<Result<Vec<_>>>()?;
     let mut answer = json!({ "workload": workload(report), "queries": rows });
+    cut(&mut answer, "/queries", limit);
     if report.snapshot.workload.is_none() {
         answer["no_workload"] = json!(report.summary.no_workload);
     }
@@ -552,7 +554,7 @@ fn fewer_digits(exact: f64) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut, fewer_digits, hottest_operator};
+    use super::{QueryDetail, QueryOrder, SqlDisclosure, cut, fewer_digits, hottest_operator};
     use serde_json::{Value, json};
 
     #[test]
@@ -642,6 +644,22 @@ mod tests {
         }
         let pressure = json!({ "files": [1, 2], "files_total": 3, "signals": [1, 2] });
         assert_eq!(record, json!({ "tables": [1, 2], "tables_total": 3, "pressure": pressure }));
+    }
+
+    #[test]
+    fn the_heaviest_statements_say_how_many_the_scan_has_when_they_are_not_all() {
+        let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let admitted = crate::fixture_admission::admit_report(&report);
+        let engine = admitted.snapshot().engine();
+        let published = super::published(&admitted, SqlDisclosure::redacted(engine)).unwrap();
+        let all = report.snapshot.queries().len();
+        let top = |limit| super::top_queries(&published, QueryOrder::Time, limit, QueryDetail::Listed).unwrap();
+
+        let some = top(2);
+        assert_eq!((some["queries"].as_array().unwrap().len(), &some["queries_total"]), (2, &json!(all)));
+        let every = top(all);
+        assert_eq!((every["queries"].as_array().unwrap().len(), every.get("queries_total")), (all, None));
+        assert_eq!(some["queries"].as_array().unwrap()[..], every["queries"].as_array().unwrap()[..2]);
     }
 
     #[test]

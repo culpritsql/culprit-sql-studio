@@ -797,6 +797,7 @@ queries[].trend = null  (all 3)
 queries[].trend.executions[] = 27.0  (first of 84, 2 null, #a9a44766)
 queries[].trend.time_ms[] = 10247.08  (first of 84, 2 null, #e790c50f)
 queries[].trend.unknown[] = true  (first of 7, #075131fa)
+queries_total = 19
 workload.log = null
 workload.source = "pg_stat_statements"
 workload.window_end = "2026-10-11T11:54:21Z"

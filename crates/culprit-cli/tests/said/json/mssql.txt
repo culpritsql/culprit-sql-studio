@@ -960,6 +960,7 @@ queries[].total_time_ms = 114972.03  (first of 15, #c7e4e3dd)
 queries[].trend = null  (all 9)
 queries[].trend.executions[] = 2.0  (first of 114, #a77fd00a)
 queries[].trend.time_ms[] = 36.86  (first of 114, #ee48db88)
+queries_total = 16
 workload.log = null
 workload.source = "Query Store"
 workload.window_end = "2026-10-11T12:13:47Z"
