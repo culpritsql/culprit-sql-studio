@@ -113,3 +113,26 @@ impl ActiveStatement<'_> {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_check_kit::test_support::profile::PROFILE;
+
+    /// Text that is too long to read says so. It doesn't count as a statement that leaves the column alone.
+    #[test]
+    fn a_statement_is_searched_up_to_the_length_that_is_read() {
+        let target = TableTarget::from_catalog("orders", "app", "orders", [("app", "orders")].into_iter());
+        let search = |bytes: usize| {
+            let mut text = "SELECT total FROM app.orders --".to_owned();
+            text.push_str(&"x".repeat(bytes - text.len()));
+            let statement = ActiveStatement { id: "orders", text: &text, grammar: PROFILE.grammar, plan: None };
+            let mut limitations = Vec::new();
+            (statement.touches(&target, Some("total"), &mut limitations), limitations)
+        };
+        assert_eq!(search(MAX_LINT_SQL_BYTES), (true, Vec::new()));
+        let bytes = MAX_LINT_SQL_BYTES + 1;
+        let too_long = SqlLintLimitation::WorkloadQueryTooLarge { bytes, max_bytes: MAX_LINT_SQL_BYTES };
+        assert_eq!(search(bytes), (false, vec![too_long]));
+    }
+}

@@ -103,3 +103,24 @@ fn repeated_caveats_preserve_complete_messages_in_every_script() {
         ["It costs every write. Measure it first.", "Quoted, as recorded:\nIt costs every write.",]
     );
 }
+
+/// A finding about two statements costs more than the one its title names, until the other's share is no more than
+/// rounding.
+#[test]
+fn a_title_says_the_cost_only_of_the_statement_it_names() {
+    let titled = |other_ms: f64| {
+        let mut s = snapshot();
+        let workload = s.workload.as_mut().unwrap();
+        workload.total_time_ms = 1e9;
+        workload.queries[0].total_time_ms = 1.0;
+        workload.queries[1].total_time_ms = other_ms;
+        let mut f = measured();
+        f.queries.push(QueryRef { id: "orders-by-day".into(), plan_node: None, note: None });
+        f.impact.db_time_share = Some((1.0 + other_ms) / 1e9);
+        let mut findings = vec![f];
+        assert_eq!(refine(Rule(Policy::AbsoluteCost), &s, &mut findings).len(), 1);
+        !findings[0].title.is_empty()
+    };
+    assert!(titled(0.9));
+    assert!(!titled(1.0));
+}

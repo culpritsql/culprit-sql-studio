@@ -100,3 +100,19 @@ fn write_merges_keep_schemas_distinct_and_leave_ambiguous_names_alone() {
     assert_eq!(findings[0].queries.len(), 1);
     assert!(findings[0].summary.contains("The statement below writes them"));
 }
+
+/// Eight kilobytes of log a row is what a row's large values take. A smaller row can be logged for its other columns.
+#[test]
+fn log_volume_joins_large_rows_only_when_each_row_logs_a_page() {
+    let mut s = snapshot();
+    let owner = s.tables[0].clone();
+    let (large, log) = write_findings(&mut s, &owner);
+    s.workload.as_mut().unwrap().queries[0].text = "UPDATE shop.orders SET payload = @p0".into();
+    let joined = |per_row: f64| {
+        let mut log = log.clone();
+        log.facts.log_write.as_mut().unwrap().per_row = Some(per_row);
+        refine(Rule(Policy::LargeValues), &s, &mut vec![large.clone(), log]).len()
+    };
+    assert_eq!(joined(8_192.0), 1);
+    assert_eq!(joined(8_191.0), 0);
+}

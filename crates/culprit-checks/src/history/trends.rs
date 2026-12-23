@@ -701,6 +701,7 @@ fn started_over<P, C, V, W>(before: &Workload<P, C, V, W>, after: &Workload<P, C
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_check_kit::test_support::ScanFixture;
 
     #[test]
     fn growth_is_bounded_by_the_measured_step_and_a_known_restart() {
@@ -721,6 +722,33 @@ mod tests {
         // sum, not what ran.
         assert_eq!(step([4_000.0, 450.0], Some(at("2026-09-20T00:00:00Z"))), None);
         assert_eq!(entry_step(StepKind::Unknown, before, [4_000.0, 450.0], ta, None), None);
+    }
+
+    /// A line has at most 120 points. Beyond that, neighbours are folded together.
+    #[test]
+    fn a_trend_has_at_most_120_points() {
+        let points = |scans: usize| {
+            let counted = |hour: usize| Counters {
+                reference: None,
+                taken_at: String::new(),
+                database: "orders".into(),
+                total_time_ms: hour as f64,
+                total_executions: hour as f64,
+                queries: BTreeMap::new(),
+                meta: BTreeMap::new(),
+                evictions: None,
+                measurement: None,
+            };
+            let at = |hour: usize| hour as f64 * 3_600.0;
+            let earlier: Vec<_> = (0..scans).map(counted).collect();
+            let earlier: Vec<_> = earlier.iter().enumerate().map(|(hour, scan)| (at(hour), scan)).collect();
+            let fixture = ScanFixture::healthy().admit();
+            let mut workload = fixture.base().fields().workload.clone().unwrap();
+            timeline_from_scans(&mut workload, &counted(scans), at(scans), &earlier);
+            workload.timeline.unwrap().starts.len()
+        };
+        assert_eq!(points(120), 120);
+        assert_eq!(points(121), 61);
     }
 
     /// An entry with fewer runs started again, or is a sum that lost a part: only the time of its first run tells.
