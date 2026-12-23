@@ -827,11 +827,11 @@ class DependencyBoundaryTests(unittest.TestCase):
             altered = overlay / manifest
             altered.parent.mkdir(parents=True)
             actual = (BOUNDARIES.ROOT / manifest).read_text()
-            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-collector-host", ', 1))
+            altered.write_text(actual.replace('evidence = [', 'evidence = ["dep:culprit-native-collector", ', 1))
             result = subprocess.run([sys.executable, "-B", BOUNDARIES.ROOT / "dev/warehouse-read-boundary.py",
                                      "--overlay", overlay], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-collector-host'")
+            self.assertRegex(result.stderr, r"\('evidence',\): forbidden packages \[[^]]*'culprit-native-collector'")
 
     def test_portable_target_queries_keep_normal_build_edges_and_one_package(self):
         reply = subprocess.CompletedProcess([], 0, stdout="culprit-wasm v0.5.6\nculprit-plans v0.5.6\n")
